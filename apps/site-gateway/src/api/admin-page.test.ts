@@ -404,6 +404,28 @@ describe('the gateway pages', () => {
   });
 });
 
+interface SubmitAnswer {
+  status: number;
+  body: unknown;
+  gaveUp?: boolean;
+}
+
+const waitHelpers = new Function(
+  SETUP_HELPERS_JS +
+    '; return { submitUntilPicked, NOT_PICKED_WAIT_TEXT, NOT_PICKED_GIVE_UP_TEXT, NOT_PICKED_DELAY_MS, NOT_PICKED_MAX_TRIES };'
+)() as {
+  submitUntilPicked: (
+    send: () => Promise<SubmitAnswer>,
+    delay: () => Promise<void>,
+    maxTries: number,
+    onWaiting: () => void
+  ) => Promise<SubmitAnswer>;
+  NOT_PICKED_WAIT_TEXT: string;
+  NOT_PICKED_GIVE_UP_TEXT: string;
+  NOT_PICKED_DELAY_MS: number;
+  NOT_PICKED_MAX_TRIES: number;
+};
+
 describe('setup page decisions', () => {
   const helpers = new Function(
     SETUP_HELPERS_JS + '; return { describeLinkFailure, pollUntilLinked };'
@@ -473,6 +495,77 @@ describe('setup page decisions', () => {
     await app.close();
     expect(js).toContain(GIVE_UP_TEXT);
     expect(js).toMatch(/if \(linked\) \{ setMsg\('', ''\); return; \}/);
+  });
+
+  it('a code sent before the wizard picked this gateway is retried until it is accepted', async () => {
+    // The route's answer, as cloud-link-routes.ts sends a CloudLinkError with a kind.
+    const notPicked = {
+      status: 400,
+      body: {
+        error: { code: 'GATEWAY_MISMATCH', kind: 'NOT_PICKED', message: 'Gateway nije izabran.' },
+      },
+    };
+    const answers = [notPicked, notPicked, { status: 201, body: { linked: true } }];
+    let waited = 0;
+    let i = 0;
+    const result = await waitHelpers.submitUntilPicked(
+      async () => answers[i++]!,
+      async () => {},
+      waitHelpers.NOT_PICKED_MAX_TRIES,
+      () => waited++
+    );
+    expect(result).toEqual({ status: 201, body: { linked: true } });
+    expect(i).toBe(3);
+    expect(waited).toBe(2);
+    expect(waitHelpers.NOT_PICKED_WAIT_TEXT).toBe('Čeka se potvrda u Upravljanju lokalom…');
+  });
+
+  it('waits at most a minute (every 3 s) and then gives up honestly', async () => {
+    expect(waitHelpers.NOT_PICKED_DELAY_MS).toBe(3000);
+    expect(waitHelpers.NOT_PICKED_MAX_TRIES).toBe(21);
+    const notPicked = {
+      status: 400,
+      body: { error: { code: 'GATEWAY_MISMATCH', kind: 'NOT_PICKED', message: 'x' } },
+    };
+    let calls = 0;
+    const result = await waitHelpers.submitUntilPicked(
+      async () => {
+        calls++;
+        return notPicked;
+      },
+      async () => {},
+      waitHelpers.NOT_PICKED_MAX_TRIES,
+      () => {}
+    );
+    expect(calls).toBe(21);
+    expect(result.gaveUp).toBe(true);
+    expect(waitHelpers.NOT_PICKED_GIVE_UP_TEXT).toBe(
+      'Gateway još nije izabran u Upravljanju lokalom. Izaberite ovaj gateway u čarobnjaku, pa pošaljite kod ponovo.'
+    );
+  });
+
+  it('a verdict is not retried: another gateway, or any other refusal, is answered at once', async () => {
+    for (const answer of [
+      {
+        status: 400,
+        body: { error: { code: 'GATEWAY_MISMATCH', kind: 'OTHER_GATEWAY', message: 'x' } },
+      },
+      { status: 400, body: { error: { code: 'CLOUD_LINK_FAILED', message: 'x' } } },
+      { status: 400, body: { error: { code: 'GATEWAY_MISMATCH', message: 'x' } } },
+    ]) {
+      let calls = 0;
+      const result = await waitHelpers.submitUntilPicked(
+        async () => {
+          calls++;
+          return answer;
+        },
+        async () => {},
+        21,
+        () => {}
+      );
+      expect(calls).toBe(1);
+      expect(result).toEqual(answer);
+    }
   });
 
   it('keeps asking through a gateway that is restarting, and stops when it is linked', async () => {

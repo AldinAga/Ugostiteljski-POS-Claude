@@ -722,6 +722,9 @@ export class DeviceService {
           if (!fresh?.redeemedAt) {
             throw new BadRequestException({
               code: 'GATEWAY_MISMATCH',
+              // The gateway's setup page tells the two apart: NOT_PICKED is a wait (the owner has
+              // not picked a gateway in the wizard yet, so it retries), OTHER_GATEWAY a verdict.
+              kind: pairingCode.locatedAnnounceId ? 'OTHER_GATEWAY' : 'NOT_PICKED',
               message: pairingCode.locatedAnnounceId
                 ? 'Ovaj kod je vezan za drugi gateway od onog koji je izabran u čarobnjaku.'
                 : 'Gateway za ovaj kod nije izabran u čarobnjaku.',

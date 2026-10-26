@@ -224,7 +224,12 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       } catch (err) {
         if (err instanceof CloudLinkError) {
           return reply.status(err.status).send({
-            error: { code: err.code ?? 'CLOUD_LINK_FAILED', message: err.message },
+            error: {
+              code: err.code ?? 'CLOUD_LINK_FAILED',
+              // The setup page waits and retries on GATEWAY_MISMATCH of kind NOT_PICKED.
+              ...(err.kind ? { kind: err.kind } : {}),
+              message: err.message,
+            },
           });
         }
         logger.error({ err }, 'Linking the gateway to the cloud failed');

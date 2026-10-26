@@ -390,6 +390,57 @@ describe('linkToCloud with an announcement', () => {
     expect(fs.existsSync(cloudLinkPath(dataDir))).toBe(false);
   });
 
+  it("passes the cloud's kind through: picked for another gateway is OTHER_GATEWAY", async () => {
+    const { fetchImpl } = fakeCloud({
+      // device.service.ts claimPairingCode: the BadRequestException body as Nest sends it.
+      '/devices/pairing-codes/redeem': () =>
+        json(400, {
+          code: 'GATEWAY_MISMATCH',
+          kind: 'OTHER_GATEWAY',
+          message: 'Ovaj kod je vezan za drugi gateway od onog koji je izabran u čarobnjaku.',
+        }),
+    });
+    await expect(
+      linkToCloud({
+        dataDir,
+        cloudApiUrl: 'https://c.rs',
+        code: 'K7QM4XP2RA',
+        name: 'G',
+        announce: { id: 'a'.repeat(32), secret: SECRET },
+        fetchImpl,
+      })
+    ).rejects.toMatchObject({ status: 400, code: 'GATEWAY_MISMATCH', kind: 'OTHER_GATEWAY' });
+  });
+
+  it('a code whose gateway is not picked yet says so, with the kind the setup page waits on', async () => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () =>
+        json(400, {
+          code: 'GATEWAY_MISMATCH',
+          kind: 'NOT_PICKED',
+          message: 'Gateway za ovaj kod nije izabran u čarobnjaku.',
+        }),
+    });
+    await expect(
+      linkToCloud({
+        dataDir,
+        cloudApiUrl: 'https://c.rs',
+        code: 'K7QM4XP2RA',
+        name: 'G',
+        announce: { id: 'a'.repeat(32), secret: SECRET },
+        fetchImpl,
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: 'GATEWAY_MISMATCH',
+      kind: 'NOT_PICKED',
+      message:
+        'Gateway za ovaj kod još nije izabran u Upravljanju lokalom. Izaberite ovaj gateway ' +
+        `(oznaka ${FINGERPRINT}) u čarobnjaku.`,
+    });
+    expect(fs.existsSync(cloudLinkPath(dataDir))).toBe(false);
+  });
+
   it('sends no announcement fields when it never announced', async () => {
     const { fetchImpl, calls } = fakeCloud({
       '/devices/pairing-codes/redeem': () => redeemOk(),
@@ -646,6 +697,22 @@ describe('cloud-link routes', () => {
     });
     const input = (link.mock.calls[0] as unknown as [{ cloudApiUrl: string }])[0];
     expect(input.cloudApiUrl).toBe('http://cloud-api:3000');
+  });
+
+  it('POST /api/cloud-link passes a mismatch kind through to the setup page', async () => {
+    const link = vi.fn(async () => {
+      throw new CloudLinkError('Čeka se izbor.', 400, 'GATEWAY_MISMATCH', 'NOT_PICKED');
+    });
+    const { app } = await makeApp({}, link);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({
+      error: { code: 'GATEWAY_MISMATCH', kind: 'NOT_PICKED', message: 'Čeka se izbor.' },
+    });
   });
 
   it('without the token the names in the body are ignored', async () => {

@@ -393,6 +393,10 @@ describe('locate / announce / where (Postgres)', () => {
         await expect(redeem(code, attempt)).rejects.toBeInstanceOf(BadRequestException);
         expect((await codeRow(code)).redeemedAt).toBeNull();
       }
+      // Picked for another gateway is a verdict, not a wait: the setup page must not retry it.
+      await expect(
+        redeem(code, { announceId: fake.announceId, announceSecret: fake.secret })
+      ).rejects.toMatchObject({ response: { code: 'GATEWAY_MISMATCH', kind: 'OTHER_GATEWAY' } });
 
       const ok: any = await redeem(code, {
         announceId: real.announceId,
@@ -560,8 +564,11 @@ describe('locate / announce / where (Postgres)', () => {
       // Even the gateway holding a perfectly valid secret is refused until a pick is recorded.
       await expect(
         redeem(code, { announceId: real.announceId, announceSecret: real.secret })
-      ).rejects.toMatchObject({ response: { code: 'GATEWAY_MISMATCH' } });
-      await expect(redeem(code)).rejects.toMatchObject({ response: { code: 'GATEWAY_MISMATCH' } });
+      ).rejects.toMatchObject({ response: { code: 'GATEWAY_MISMATCH', kind: 'NOT_PICKED' } });
+      // The gateway's setup page waits on this kind: the owner simply has not picked it yet.
+      await expect(redeem(code)).rejects.toMatchObject({
+        response: { code: 'GATEWAY_MISMATCH', kind: 'NOT_PICKED' },
+      });
       expect((await codeRow(code)).redeemedAt).toBeNull();
 
       await service.selectCandidate(code, real.announceId, a.tenantId);

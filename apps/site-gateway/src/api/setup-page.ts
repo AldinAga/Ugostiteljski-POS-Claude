@@ -98,6 +98,30 @@ function describeLinkFailure(status, body) {
   if (status === 401 || status === 409) return 'Gateway je već povezan sa oblakom.';
   return 'Povezivanje nije uspelo.';
 }
+// A code typed here before the owner picked this gateway in the wizard is refused with
+// GATEWAY_MISMATCH of kind NOT_PICKED. That is a wait, not a verdict: the page resends it every
+// 3 s for up to a minute, then gives up honestly. Any other answer is returned at once.
+var NOT_PICKED_WAIT_TEXT = 'Čeka se potvrda u Upravljanju lokalom…';
+var NOT_PICKED_GIVE_UP_TEXT = 'Gateway još nije izabran u Upravljanju lokalom. Izaberite ovaj gateway u čarobnjaku, pa pošaljite kod ponovo.';
+var NOT_PICKED_DELAY_MS = 3000;
+var NOT_PICKED_MAX_TRIES = 21;
+function isNotPickedYet(answer) {
+  var err = answer && answer.body && answer.body.error ? answer.body.error : null;
+  return answer.status === 400 && !!err && err.code === 'GATEWAY_MISMATCH' && err.kind === 'NOT_PICKED';
+}
+function submitUntilPicked(send, delay, maxTries, onWaiting) {
+  var tries = 0;
+  function next() {
+    tries++;
+    return send().then(function (answer) {
+      if (!isNotPickedYet(answer)) return answer;
+      if (tries >= maxTries) return { status: answer.status, body: answer.body, gaveUp: true };
+      onWaiting();
+      return delay().then(next);
+    });
+  }
+  return next();
+}
 function pollUntilLinked(load, delay, maxTries) {
   var tries = 0;
   function next() {
@@ -183,22 +207,32 @@ ${SETUP_HELPERS_JS}
     var code = clean(input.value);
     if (busy || code.length !== 8) return;
     busy = true; send.disabled = true; setMsg('', '');
-    fetch('/api/cloud-link', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: code })
-    }).then(function (res) {
-      return res.json().catch(function () { return null; }).then(function (body) {
-        if (res.status === 201) {
-          title.textContent = 'Povezivanje…';
-          form.hidden = true;
-          setMsg('', '');
-          waitForRestart();
-          return;
-        }
-        setMsg(describeLinkFailure(res.status, body), 'err');
-        busy = false; send.disabled = clean(input.value).length !== 8;
+    function sendOnce() {
+      return fetch('/api/cloud-link', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: code })
+      }).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (body) {
+          return { status: res.status, body: body };
+        });
       });
+    }
+    submitUntilPicked(
+      sendOnce,
+      function () { return new Promise(function (r) { setTimeout(r, NOT_PICKED_DELAY_MS); }); },
+      NOT_PICKED_MAX_TRIES,
+      function () { setMsg(NOT_PICKED_WAIT_TEXT, ''); }
+    ).then(function (answer) {
+      if (answer.status === 201) {
+        title.textContent = 'Povezivanje…';
+        form.hidden = true;
+        setMsg('', '');
+        waitForRestart();
+        return;
+      }
+      setMsg(answer.gaveUp ? NOT_PICKED_GIVE_UP_TEXT : describeLinkFailure(answer.status, answer.body), 'err');
+      busy = false; send.disabled = clean(input.value).length !== 8;
     }).catch(function () {
       setMsg('Gateway nije odgovorio. Pokušajte ponovo.', 'err');
       busy = false; send.disabled = clean(input.value).length !== 8;

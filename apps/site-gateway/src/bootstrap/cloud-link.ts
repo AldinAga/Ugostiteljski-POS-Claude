@@ -185,7 +185,12 @@ export class CloudLinkError extends Error {
     message: string,
     readonly status: number,
     /** A stable machine code for the page; absent = the generic CLOUD_LINK_FAILED. */
-    readonly code?: string
+    readonly code?: string,
+    /**
+     * For GATEWAY_MISMATCH, the cloud's kind: NOT_PICKED (the wizard has not picked a gateway
+     * yet, so the setup page waits and retries) or OTHER_GATEWAY (a verdict).
+     */
+    readonly kind?: string
   ) {
     super(message);
     this.name = 'CloudLinkError';
@@ -212,10 +217,20 @@ function describeRedeemFailure(
   status: number,
   message: string,
   code: string | undefined,
-  fingerprint: string | null
+  fingerprint: string | null,
+  kind?: string
 ): string {
   if (code === 'TENANT_MISMATCH') {
     return 'Na ovom gateway-u ima neposlatih računa — povežite ga ponovo sa istim lokalom.';
+  }
+  if (code === 'GATEWAY_MISMATCH' && kind === 'NOT_PICKED') {
+    // The owner has not picked a gateway in the wizard yet; the setup page waits for it.
+    const which = fingerprint ? ' (oznaka ' + fingerprint + ')' : '';
+    return (
+      'Gateway za ovaj kod još nije izabran u Upravljanju lokalom. Izaberite ovaj gateway' +
+      which +
+      ' u čarobnjaku.'
+    );
   }
   if (code === 'GATEWAY_MISMATCH') {
     // The code was picked in the wizard for a different gateway on this network, or for none.
@@ -342,15 +357,21 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
       ? body.message.join(', ')
       : String(body?.message ?? '');
     const code: string | undefined = typeof body?.code === 'string' ? body.code : undefined;
+    const kind: string | undefined =
+      code === 'GATEWAY_MISMATCH' && (body?.kind === 'NOT_PICKED' || body?.kind === 'OTHER_GATEWAY')
+        ? body.kind
+        : undefined;
     throw new CloudLinkError(
       describeRedeemFailure(
         res.status,
         message,
         code,
-        input.announce ? fingerprintOf(input.announce.secret) : null
+        input.announce ? fingerprintOf(input.announce.secret) : null,
+        kind
       ),
       res.status === 429 ? 429 : 400,
-      code === 'GATEWAY_MISMATCH' || code === 'TENANT_MISMATCH' ? code : undefined
+      code === 'GATEWAY_MISMATCH' || code === 'TENANT_MISMATCH' ? code : undefined,
+      kind
     );
   }
 
