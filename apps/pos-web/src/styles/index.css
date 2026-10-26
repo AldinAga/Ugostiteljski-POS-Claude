@@ -742,6 +742,24 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * The cloud's 8-character code is typed, not tapped (it holds letters), so on the gateway origin
+ * the readout is a real input: it brings up the tablet's own keyboard. Large, spaced monospace so
+ * K7QM 3XPA can be checked against the screen it came from at a glance.
+ */
+.pairing-code-input {
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: var(--font-size-2xl, 1.75rem);
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  transform: none;
+}
+
 .login-submit {
   margin-top: var(--spacing-md);
   gap: var(--spacing-sm);

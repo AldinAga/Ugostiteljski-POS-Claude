@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const postMock = vi.fn();
 
 vi.mock('@/api/gatewayClient', () => ({
   gatewayClient: { post: (...args: unknown[]) => postMock(...args) },
   PAIRING_VERIFY_PATH: '/api/pairing/verify',
+  PAIRING_REDEEM_PATH: '/api/pairing/redeem',
 }));
 
 const {
@@ -259,5 +260,99 @@ describe('pairing copy', () => {
     const source = readFileSync(join(__dirname, 'cart.ts'), 'utf8');
     expect(source).not.toMatch(/administrator/i);
     expect(source).toContain('Obratite se menadžeru.');
+  });
+});
+
+/** Contract: apps/site-gateway/src/api/routes.ts POST /api/pairing/redeem -> 200. */
+function redeemResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    ...verifyResponse(overrides),
+    locatorToken: 'locator-token-1',
+    deviceType: 'pos',
+    kitchenStationId: null,
+  };
+}
+
+function gatewayError(status: number, code: string, message: string) {
+  return {
+    isAxiosError: true,
+    response: { status, headers: {}, data: { error: { code, message } } },
+  };
+}
+
+describe('pairing on the gateway origin', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_SERVED_BY_GATEWAY', '1');
+    postMock.mockReset();
+    localStorage.clear();
+    resetStore();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('submits the normalized code', async () => {
+    postMock.mockResolvedValueOnce(redeemResponse());
+
+    await usePairingStore.getState().pair('k7qm 3xpa');
+
+    expect(postMock).toHaveBeenCalledWith('/api/pairing/redeem', { code: 'K7QM3XPA' });
+  });
+
+  it('pairing screen routes 6 digits to verify and 8 characters to redeem', async () => {
+    postMock.mockResolvedValueOnce(verifyResponse());
+    await usePairingStore.getState().pair('123456');
+    expect(postMock).toHaveBeenLastCalledWith('/api/pairing/verify', { code: '123456' });
+
+    postMock.mockResolvedValueOnce(redeemResponse());
+    await usePairingStore.getState().pair('K7QM3XPA');
+    expect(postMock).toHaveBeenLastCalledWith('/api/pairing/redeem', { code: 'K7QM3XPA' });
+  });
+
+  it('sends nothing for a code of neither shape', async () => {
+    const ok = await usePairingStore.getState().pair('ABC');
+    expect(ok).toBe(false);
+    expect(postMock).not.toHaveBeenCalled();
+    expect(usePairingStore.getState().errorKind).toBe('invalid-code');
+  });
+
+  it('keeps the locator token with the credential', async () => {
+    postMock.mockResolvedValueOnce(redeemResponse());
+    await usePairingStore.getState().pair('K7QM3XPA');
+    expect(readDeviceCredential()).toMatchObject({
+      deviceId: 'dev-1234abcd',
+      locatorToken: 'locator-token-1',
+    });
+  });
+
+  it('a 503 shows the CLOUD_UNREACHABLE copy', async () => {
+    const message =
+      'Nema veze sa oblakom. Proverite internet gateway-a ili zamolite menadžera da doda uređaj sa već povezane kase.';
+    postMock.mockRejectedValueOnce(gatewayError(503, 'CLOUD_UNREACHABLE', message));
+
+    await usePairingStore.getState().pair('K7QM3XPA');
+
+    expect(usePairingStore.getState().errorKind).toBe('cloud-unreachable');
+    expect(usePairingStore.getState().error).toBe(message);
+  });
+
+  it('a code for another restaurant shows the other-location copy', async () => {
+    const message =
+      'Ovaj kod je napravljen za drugi lokal. U Upravljanju lokalom ovog lokala napravite novi kod.';
+    postMock.mockRejectedValueOnce(gatewayError(400, 'CODE_OTHER_LOCATION', message));
+
+    await usePairingStore.getState().pair('K7QM3XPA');
+
+    expect(usePairingStore.getState().errorKind).toBe('other-location');
+    expect(usePairingStore.getState().error).toBe(message);
+  });
+
+  it('never shows a gateway message that names an admin', async () => {
+    postMock.mockRejectedValueOnce(
+      gatewayError(503, 'GATEWAY_NOT_LINKED', 'Povežite ga na svojoj admin stranici.')
+    );
+    await usePairingStore.getState().pair('K7QM3XPA');
+    expect(usePairingStore.getState().error).not.toMatch(/admin/i);
+    expect(usePairingStore.getState().error).toBeTruthy();
   });
 });

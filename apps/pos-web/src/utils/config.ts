@@ -1,3 +1,5 @@
+import { servedByGateway } from './gatewayMode';
+
 export const config = {
   api: {
     // nginx maps this same-origin path to cloud-api's internal /api/v1 prefix.
@@ -7,7 +9,10 @@ export const config = {
   gateway: {
     // Site Gateway runs locally at the restaurant (see apps/site-gateway/src/config,
     // PORT default 3100) — printing and fiscalization go through it, not cloud-api.
-    baseUrl: import.meta.env.VITE_GATEWAY_BASE_URL || 'http://localhost:3100',
+    // Served by the gateway itself (/kasa/), its routes are on the page's own origin.
+    baseUrl: servedByGateway()
+      ? ''
+      : import.meta.env.VITE_GATEWAY_BASE_URL || 'http://localhost:3100',
     timeout: Number(import.meta.env.VITE_GATEWAY_TIMEOUT) || 15000,
   },
   ws: {
@@ -18,6 +23,12 @@ export const config = {
     // Fallback ONLY for an unpaired dev build. A paired terminal uses the tenant of its gateway
     // device (utils/tenant.ts getActiveTenantId); never read this directly. See .env.example.
     defaultTenantId: import.meta.env.VITE_DEFAULT_TENANT_ID || '',
+  },
+  startPage: {
+    // The cloud's device start page (<cloud>/uredjaj). After pairing, the till hands it the
+    // gateway's address so a later visit finds the gateway again. Build-time because the gateway
+    // bundle is served from a LAN address and cannot infer the cloud's origin from its own.
+    url: import.meta.env.VITE_START_PAGE_URL || '',
   },
   guest: {
     // Where a table's printed QR code points a guest's phone (apps/guest-web,

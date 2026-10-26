@@ -54,12 +54,16 @@ const DEVICE_ID_KEY = 'gateway_device_id';
 const DEVICE_CREDENTIAL_KEY = 'gateway_device_credential';
 /** The tenant of the gateway device row, kept at pairing: see utils/tenant.ts. */
 const DEVICE_TENANT_KEY = 'gateway_device_tenant_id';
+/** What the cloud start page uses to find this gateway again (see utils/startPage.ts). */
+const DEVICE_LOCATOR_KEY = 'gateway_device_locator_token';
 
 export interface DeviceCredential {
   deviceId: string;
   credential: string;
   /** Absent for a pairing stored by an older bundle. */
   tenantId?: string;
+  /** Only set by a pairing through the cloud code (/api/pairing/redeem). */
+  locatorToken?: string;
 }
 
 /**
@@ -74,7 +78,13 @@ export function readDeviceCredential(): DeviceCredential | null {
     const credential = localStorage.getItem(DEVICE_CREDENTIAL_KEY);
     if (!deviceId || !credential) return null;
     const tenantId = localStorage.getItem(DEVICE_TENANT_KEY) || undefined;
-    return tenantId ? { deviceId, credential, tenantId } : { deviceId, credential };
+    const locatorToken = localStorage.getItem(DEVICE_LOCATOR_KEY) || undefined;
+    return {
+      deviceId,
+      credential,
+      ...(tenantId ? { tenantId } : {}),
+      ...(locatorToken ? { locatorToken } : {}),
+    };
   } catch {
     // localStorage can throw in a locked-down/private-mode browser. An unreadable store is an
     // unpaired terminal, which sends the cashier to the pairing screen rather than crashing.
@@ -88,6 +98,8 @@ export function saveDeviceCredential(value: DeviceCredential): void {
   // Always written (or removed): a re-pairing must never keep the previous restaurant's tenant.
   if (value.tenantId) localStorage.setItem(DEVICE_TENANT_KEY, value.tenantId);
   else localStorage.removeItem(DEVICE_TENANT_KEY);
+  if (value.locatorToken) localStorage.setItem(DEVICE_LOCATOR_KEY, value.locatorToken);
+  else localStorage.removeItem(DEVICE_LOCATOR_KEY);
 }
 
 /**
@@ -103,6 +115,7 @@ export function clearDeviceCredential(): void {
     localStorage.removeItem(DEVICE_ID_KEY);
     localStorage.removeItem(DEVICE_CREDENTIAL_KEY);
     localStorage.removeItem(DEVICE_TENANT_KEY);
+    localStorage.removeItem(DEVICE_LOCATOR_KEY);
   } catch {
     // Nothing useful to do: the redirect to /pairing below still happens.
   }

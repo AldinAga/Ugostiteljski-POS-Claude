@@ -1,3 +1,12 @@
+import { readDeviceCredential } from '@/utils/deviceCredential';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  DEVICE_ID_HEADER,
+  handleGatewayUnauthorized,
+  isDeviceRejectionBody,
+} from '@/utils/deviceRejected';
+import { servedByGateway } from '@/utils/gatewayMode';
+
 export const COOKIE_CAPABLE_HEADER = 'X-Client-Cookie-Capable';
 export const CSRF_HEADER = 'X-CSRF-Token';
 export const PROXIED_API_BASE = '/api/backend';
@@ -28,7 +37,19 @@ let bootstrapResult: SessionUser | null | undefined;
 let bootstrapPromise: Promise<SessionUser | null> | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
-const sessionHeaders = (): HeadersInit => ({ [COOKIE_CAPABLE_HEADER]: '1' });
+// Behind the gateway these raw fetches go through its proxy too, which wants the terminal's
+// credential on every call; outside that mode the credential is never sent to the cloud.
+const sessionHeaders = (): Record<string, string> => {
+  const headers: Record<string, string> = { [COOKIE_CAPABLE_HEADER]: '1' };
+  if (servedByGateway()) {
+    const device = readDeviceCredential();
+    if (device) {
+      headers[DEVICE_ID_HEADER] = device.deviceId;
+      headers[DEVICE_CREDENTIAL_HEADER] = device.credential;
+    }
+  }
+  return headers;
+};
 
 export function getCsrfToken(): string | null {
   return csrfToken;
@@ -65,6 +86,9 @@ export function notifyUnauthorized(): void {
 export function bootstrapSession(): Promise<SessionUser | null> {
   if (bootstrapResult !== undefined) return Promise.resolve(bootstrapResult);
   if (bootstrapPromise) return bootstrapPromise;
+  // An unpaired till has nothing the gateway's proxy would accept: skip the doomed call, so the
+  // pairing screen (and a #kod= fragment on its address) is not raced by a redirect.
+  if (servedByGateway() && !readDeviceCredential()) return Promise.resolve(null);
 
   bootstrapPromise = fetch(`${PROXIED_API_BASE}/auth/me`, {
     method: 'GET',
@@ -74,6 +98,10 @@ export function bootstrapSession(): Promise<SessionUser | null> {
   })
     .then(async (response) => {
       if (response.status === 401) {
+        // The proxy refusing the DEVICE is not a missing session: the till itself is dead.
+        if (servedByGateway() && isDeviceRejectionBody(await response.json().catch(() => null))) {
+          handleGatewayUnauthorized();
+        }
         notifyUnauthorized();
         return null;
       }

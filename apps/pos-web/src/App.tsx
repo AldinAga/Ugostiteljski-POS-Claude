@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ErrorBoundary, OrderReadyToast } from '@/components';
 import { Footer } from '@/components/Footer';
 import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
 import { useOrderReadyNotifications, useTheme } from '@/hooks';
+import { appBasePath } from '@/utils/gatewayMode';
 import { useGuestRequestsRefresh } from '@/hooks/useGuestRequestsRefresh';
 import {
   CustomerDisplayPage,
@@ -27,9 +28,11 @@ import {
  */
 function PairingGuard({ children }: { children: React.ReactNode }) {
   const isPaired = usePairingStore((state) => state.isPaired);
+  const location = useLocation();
 
   if (!isPaired) {
-    return <Navigate to="/pairing" replace />;
+    // The fragment is kept: a till opened with #kod=... pairs itself on the pairing screen.
+    return <Navigate to={{ pathname: '/pairing', hash: location.hash }} replace />;
   }
 
   return <>{children}</>;
@@ -84,7 +87,8 @@ export function App() {
   return (
     <ErrorBoundary>
       <OrderReadyToast />
-      <BrowserRouter>
+      {/* '/kasa' behind the site gateway, otherwise the root. */}
+      <BrowserRouter basename={appBasePath() || undefined}>
         {/* Inside the router: it hides itself on the payment screen (see Footer.tsx). */}
         <Footer />
         <Routes>

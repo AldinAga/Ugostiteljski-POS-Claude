@@ -13,6 +13,11 @@ import { GATEWAY_BASE_URL } from './e2e/fixtures/endpoints';
 const HOST = process.env.E2E_HOST ?? '127.0.0.1';
 const PORT = Number(process.env.E2E_PORT ?? 3000);
 const BASE_URL = process.env.E2E_BASE_URL ?? `http://${HOST}:${PORT}`;
+// The gateway-origin build (served under /kasa/ by the site gateway) is a different bundle, so it
+// gets its own dev server and its own project; see e2e/tests/pairing-code.spec.ts.
+const GATEWAY_PORT = Number(process.env.E2E_GATEWAY_PORT ?? PORT + 1);
+const GATEWAY_BUILD_BASE_URL = `http://${HOST}:${GATEWAY_PORT}`;
+const GATEWAY_BUILD_SPECS = /(pairing-code|pin-login).spec.ts$/;
 
 export default defineConfig({
   testDir: './e2e/tests',
@@ -44,30 +49,53 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: GATEWAY_BUILD_SPECS,
       use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'gateway-build',
+      testMatch: GATEWAY_BUILD_SPECS,
+      use: { ...devices['Desktop Chrome'], baseURL: GATEWAY_BUILD_BASE_URL },
     },
   ],
 
-  webServer: {
-    // Uses the workspace's own Vite, from apps/pos-web (the config's directory).
-    command: `npx vite --host ${HOST} --port ${PORT} --strictPort`,
-    url: BASE_URL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-    stdout: 'pipe',
-    stderr: 'pipe',
-    env: {
-      // No VITE_DEFAULT_TENANT_ID: the terminal gets its restaurant from the pairing (the
-      // fixture seeds gateway_device_tenant_id), exactly as on a real till.
-      // Point the gateway at a dedicated port so that (a) it never collides with the dev
-      // server's own port and (b) any request the fixture does not model fails as a
-      // visible connection error instead of quietly receiving Vite's index.html.
-      // cloud-api needs no variable: the app hard-codes the same-origin /api/backend path,
-      // which the fixture intercepts.
-      VITE_GATEWAY_BASE_URL: GATEWAY_BASE_URL,
-      // Empty disables the KDS order-ready WebSocket entirely (see utils/config.ts) —
-      // there is no cloud-api to connect to and it is not under test here.
-      VITE_WS_URL: '',
+  webServer: [
+    {
+      // Uses the workspace's own Vite, from apps/pos-web (the config's directory).
+      command: `npx vite --host ${HOST} --port ${PORT} --strictPort`,
+      url: BASE_URL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: {
+        // No VITE_DEFAULT_TENANT_ID: the terminal gets its restaurant from the pairing (the
+        // fixture seeds gateway_device_tenant_id), exactly as on a real till.
+        // Point the gateway at a dedicated port so that (a) it never collides with the dev
+        // server's own port and (b) any request the fixture does not model fails as a
+        // visible connection error instead of quietly receiving Vite's index.html.
+        // cloud-api needs no variable: the app hard-codes the same-origin /api/backend path,
+        // which the fixture intercepts.
+        VITE_GATEWAY_BASE_URL: GATEWAY_BASE_URL,
+        // Empty disables the KDS order-ready WebSocket entirely (see utils/config.ts) —
+        // there is no cloud-api to connect to and it is not under test here.
+        VITE_WS_URL: '',
+      },
     },
-  },
+    {
+      // The same app built the way the site gateway serves it: under /kasa/, on its own origin,
+      // with the gateway and the cloud both behind that one origin. Nothing here is cross-origin.
+      command: `npx vite --host ${HOST} --port ${GATEWAY_PORT} --strictPort`,
+      url: `${GATEWAY_BUILD_BASE_URL}/kasa/`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: {
+        VITE_SERVED_BY_GATEWAY: '1',
+        VITE_START_PAGE_URL: 'https://start.example.test/uredjaj',
+        VITE_WS_URL: '',
+      },
+    },
+  ],
 });

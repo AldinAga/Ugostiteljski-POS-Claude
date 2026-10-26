@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { AxiosError } from 'axios';
-import { gatewayClient, PAIRING_VERIFY_PATH } from '@/api/gatewayClient';
+import { isWellFormedCode, normalizeCode } from '@pos/contracts';
+import { gatewayClient, PAIRING_REDEEM_PATH, PAIRING_VERIFY_PATH } from '@/api/gatewayClient';
+import { servedByGateway } from '@/utils/gatewayMode';
 import {
   clearDeviceCredential,
   readDeviceCredential,
@@ -16,11 +18,24 @@ import {
  *     400 -> { error: "Invalid or expired pairing code" | "Pairing code expired" }
  *     429 -> { error: "Too many pairing attempts. Try again later." } + Retry-After: <seconds>
  *
- * The gateway's own error strings are English and written for an operator reading logs. They are
- * NOT surfaced to the cashier; each status is mapped to Serbian copy that says what to DO.
+ *   POST /api/pairing/redeem  { code: "<8 chars>", name?: string }   (gateway origin, cloud code)
+ *     200 -> the same plus { locatorToken, deviceType, kitchenStationId }
+ *     400/429/500/503 -> { error: { code, message } } with the message already in Serbian
+ *
+ * The legacy verify route's error strings are English and written for an operator reading logs.
+ * They are NOT surfaced to the cashier; each status is mapped to Serbian copy that says what to
+ * DO. The redeem route's own Serbian messages are shown (see classifyPairingError).
  */
 
-export type PairingErrorKind = 'invalid-code' | 'rate-limited' | 'unconfigured-gateway' | 'network';
+export type PairingErrorKind =
+  | 'invalid-code'
+  | 'rate-limited'
+  | 'unconfigured-gateway'
+  | 'network'
+  // Gateway origin only (POST /api/pairing/redeem):
+  | 'cloud-unreachable'
+  | 'other-location'
+  | 'gateway-fault';
 
 interface PairedDeviceResponse {
   id: string;
@@ -36,6 +51,8 @@ interface PairedDeviceResponse {
 interface VerifyPairingResponse {
   device: PairedDeviceResponse;
   credential: string;
+  /** Redeem only: what the cloud start page uses to find this gateway again. */
+  locatorToken?: string;
 }
 
 export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
@@ -50,6 +67,14 @@ export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
     'Gateway još nije povezan sa oblakom, pa se ovaj uređaj ne može povezati. Kod je iskorišćen — u Upravljanju lokalom napravite novi.',
   network:
     'Nema veze sa lokalnim Gateway uređajem. Proverite da li je uključen i povezan na mrežu.',
+  // The gateway's own Serbian answers are shown when it sends one (it knows the detail); these
+  // are the same words for when the body is missing or unusable.
+  'cloud-unreachable':
+    'Nema veze sa oblakom. Proverite internet gateway-a ili zamolite menadžera da doda uređaj sa već povezane kase.',
+  'other-location':
+    'Ovaj kod je napravljen za drugi lokal. U Upravljanju lokalom ovog lokala napravite novi kod.',
+  'gateway-fault':
+    'Gateway ne može da primi kod. Zamolite menadžera da proveri povezanost gateway-a u Upravljanju lokalom.',
 };
 
 export const REPAIR_MESSAGE = 'Terminal treba ponovo povezati — zatražite novi kod od menadžera.';
@@ -88,16 +113,67 @@ export function formatRetryAfter(seconds: number): string {
   return `Sačekajte oko ${Math.ceil(seconds / 60)} minuta i pokušajte ponovo.`;
 }
 
+/** The gateway's {error:{code,message}} body, when the failure carried one. */
+function gatewayErrorBody(error: unknown): { code?: string; message?: string } {
+  const data = (error as AxiosError | undefined)?.response?.data as
+    { error?: { code?: unknown; message?: unknown } } | undefined;
+  const body = data?.error;
+  return {
+    code: typeof body?.code === 'string' ? body.code : undefined,
+    message: typeof body?.message === 'string' ? body.message : undefined,
+  };
+}
+
+/**
+ * A gateway-written message is shown as is, except one that names an admin: the product has no
+ * such role for staff (the back office is Upravljanje lokalom), so the fixed copy replaces it.
+ */
+function usableServerMessage(message: string | undefined): string | undefined {
+  return message && !/admin/i.test(message) ? message : undefined;
+}
+
 export function classifyPairingError(error: unknown): {
   kind: PairingErrorKind;
   retryAfterSeconds: number | null;
+  /** The gateway's own wording for this failure, when it sent a usable one. */
+  serverMessage?: string;
 } {
   const status = (error as AxiosError | undefined)?.response?.status;
+  const { code, message } = gatewayErrorBody(error);
   if (status === 429) {
     const headers = (error as AxiosError).response?.headers as Record<string, unknown> | undefined;
     return {
       kind: 'rate-limited',
       retryAfterSeconds: parseRetryAfterSeconds(headers?.['retry-after']),
+    };
+  }
+  if (status === 400 && code === 'CODE_OTHER_LOCATION') {
+    return {
+      kind: 'other-location',
+      retryAfterSeconds: null,
+      serverMessage: usableServerMessage(message),
+    };
+  }
+  if (code === 'CLOUD_UNREACHABLE') {
+    return {
+      kind: 'cloud-unreachable',
+      retryAfterSeconds: null,
+      serverMessage: usableServerMessage(message),
+    };
+  }
+  if (
+    code &&
+    [
+      'GATEWAY_NOT_LINKED',
+      'GATEWAY_REJECTED',
+      'LOCAL_STORE_FAILED',
+      'CLOUD_CLAIM_MISMATCH',
+    ].includes(code)
+  ) {
+    return {
+      kind: 'gateway-fault',
+      retryAfterSeconds: null,
+      serverMessage: usableServerMessage(message),
     };
   }
   if (status === 400) {
@@ -133,10 +209,32 @@ export const usePairingStore = create<PairingState>((set) => {
     pair: async (code: string, name?: string) => {
       set({ isSubmitting: true, error: null, errorKind: null, retryAfterSeconds: null });
 
+      // On the gateway origin the code's shape decides the route: 8 characters from the cloud's
+      // alphabet redeem through the cloud, 6 digits are the old gateway-minted code. Anything else
+      // is no code at all, so nothing is sent (and no rate-limit slot is spent).
+      let path = PAIRING_VERIFY_PATH;
+      let sentCode = code;
+      if (servedByGateway()) {
+        const normalized = normalizeCode(code);
+        if (isWellFormedCode(normalized)) {
+          path = PAIRING_REDEEM_PATH;
+          sentCode = normalized;
+        } else if (/^[0-9]{6}$/.test(normalized)) {
+          sentCode = normalized;
+        } else {
+          set({
+            isSubmitting: false,
+            errorKind: 'invalid-code',
+            error: PAIRING_MESSAGES['invalid-code'],
+          });
+          return false;
+        }
+      }
+
       try {
         const response = await gatewayClient.post<VerifyPairingResponse>(
-          PAIRING_VERIFY_PATH,
-          name ? { code, name } : { code }
+          path,
+          name ? { code: sentCode, name } : { code: sentCode }
         );
 
         // A device paired while the gateway has no TENANT_ID configured gets a credential that
@@ -158,6 +256,7 @@ export const usePairingStore = create<PairingState>((set) => {
           credential: response.credential,
           // The gateway's own device row says which restaurant this terminal belongs to.
           tenantId: response.device.tenantId,
+          locatorToken: response.locatorToken,
         });
         set({
           deviceId: response.device.id,
@@ -169,11 +268,11 @@ export const usePairingStore = create<PairingState>((set) => {
         });
         return true;
       } catch (err) {
-        const { kind, retryAfterSeconds } = classifyPairingError(err);
+        const { kind, retryAfterSeconds, serverMessage } = classifyPairingError(err);
         const message =
           kind === 'rate-limited' && retryAfterSeconds !== null
             ? `${PAIRING_MESSAGES['rate-limited']} ${formatRetryAfter(retryAfterSeconds)}`
-            : PAIRING_MESSAGES[kind];
+            : (serverMessage ?? PAIRING_MESSAGES[kind]);
         set({
           isSubmitting: false,
           errorKind: kind,

@@ -6,6 +6,14 @@ import axios, {
 } from 'axios';
 import { config as appConfig } from '@/utils/config';
 import { getActiveTenantId } from '@/utils/tenant';
+import { readDeviceCredential } from '@/utils/deviceCredential';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  DEVICE_ID_HEADER,
+  handleGatewayUnauthorized,
+  isDeviceRejectionBody,
+} from '@/utils/deviceRejected';
+import { appPath, servedByGateway } from '@/utils/gatewayMode';
 import {
   bootstrapSession,
   COOKIE_CAPABLE_HEADER,
@@ -40,6 +48,40 @@ export function withTenantHeader<T extends InternalAxiosRequestConfig>(config: T
   return config;
 }
 
+/**
+ * Behind the gateway the cloud is reached through its /api/backend proxy, which authenticates the
+ * TERMINAL on every call (the same headers as a gateway route) and adds the cloud-side identity
+ * itself. Outside that mode the credential must never go to the cloud, so nothing is sent.
+ */
+export function withDeviceHeaders<T extends InternalAxiosRequestConfig>(config: T): T {
+  if (!servedByGateway()) return config;
+  const stored = readDeviceCredential();
+  if (stored) {
+    config.headers.set(DEVICE_ID_HEADER, stored.deviceId);
+    config.headers.set(DEVICE_CREDENTIAL_HEADER, stored.credential);
+  }
+  return config;
+}
+
+/**
+ * A 401 means one of two different things. A rejected DEVICE (revoked or unknown terminal) kills
+ * the stored credential and sends the till to the code screen, because the cloud start page falls
+ * back to this gateway on any failure and a revoked till must end on an honest screen. Any other
+ * 401 is the staff session (or a PIN refusal) and only sends the cashier to the login screen; it
+ * says nothing about the till, so the credential stays.
+ */
+export function handleApiError(error: AxiosError): void {
+  if (error.response?.status !== 401) return;
+  if (servedByGateway() && isDeviceRejectionBody(error.response.data)) {
+    handleGatewayUnauthorized();
+    return;
+  }
+  if (window.location.pathname !== appPath('/login')) {
+    notifyUnauthorized();
+    window.location.href = appPath('/login');
+  }
+}
+
 class ApiClient {
   private instance: AxiosInstance;
 
@@ -61,7 +103,7 @@ class ApiClient {
       async (config) => {
         // The terminal's restaurant comes from its pairing (utils/tenant.ts). Individual calls
         // may still override via their own headers.
-        return withSessionHeaders(withTenantHeader(config));
+        return withSessionHeaders(withDeviceHeaders(withTenantHeader(config)));
       },
       (error) => Promise.reject(error)
     );
@@ -69,10 +111,7 @@ class ApiClient {
     this.instance.interceptors.response.use(
       (response) => response,
       (error: AxiosError) => {
-        if (error.response?.status === 401 && window.location.pathname !== '/login') {
-          notifyUnauthorized();
-          window.location.href = '/login';
-        }
+        handleApiError(error);
         return Promise.reject(error);
       }
     );

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveDeviceCredential } from '@/utils/deviceCredential';
 import {
   acceptSession,
   bootstrapSession,
@@ -69,5 +70,36 @@ describe('session bootstrap', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(getCsrfToken()).toBeNull();
+  });
+});
+
+describe('session bootstrap on the gateway origin', () => {
+  beforeEach(() => {
+    clearSessionMemory();
+    localStorage.clear();
+    vi.restoreAllMocks();
+    vi.stubEnv('VITE_SERVED_BY_GATEWAY', '1');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('sends the device headers on the session probe', async () => {
+    saveDeviceCredential({ deviceId: 'dev-1', credential: 'secret-1', tenantId: 't1' });
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify(session), { status: 200 }));
+
+    await bootstrapSession();
+
+    const headers = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(headers['X-Device-ID']).toBe('dev-1');
+    expect(headers['X-Device-Credential']).toBe('secret-1');
+  });
+
+  it('does not call the cloud at all from an unpaired till', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    expect(await bootstrapSession()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

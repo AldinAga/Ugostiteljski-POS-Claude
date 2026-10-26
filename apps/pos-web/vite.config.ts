@@ -9,59 +9,68 @@ export default defineConfig(({ mode }) => {
   // non-VITE_-prefixed var like PROXY_IDENTITY_POS_WEB stays out of the
   // client bundle while still being readable here.
   const env = loadEnv(mode, process.cwd(), '');
+  // The bundle the site gateway serves at <gateway origin>/kasa/. A service worker cannot register
+  // on a plain-http LAN origin, and the PWA manifest's scope/start_url ('/') are wrong under
+  // /kasa/, so that build gets neither (the cloud start page is what the user installs).
+  const servedByGateway = env.VITE_SERVED_BY_GATEWAY === '1';
   return {
+    base: servedByGateway ? '/kasa/' : '/',
     plugins: [
       react(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
-        manifest: {
-          name: 'Ugostiteljski POS',
-          short_name: 'POS',
-          description: 'Touchscreen POS aplikacija za ugostiteljske objekte',
-          theme_color: '#1a1a2e',
-          background_color: '#0f0f1a',
-          display: 'standalone',
-          orientation: 'landscape',
-          scope: '/',
-          start_url: '/',
-          icons: [
-            {
-              src: 'pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-            },
-            {
-              src: 'pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-            },
-            {
-              src: 'pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any maskable',
-            },
-          ],
-        },
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/api\./i,
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'api-cache',
-                networkTimeoutSeconds: 10,
-                expiration: {
-                  maxEntries: 100,
-                  maxAgeSeconds: 60 * 60 * 24,
-                },
+      ...(servedByGateway
+        ? []
+        : [
+            VitePWA({
+              registerType: 'autoUpdate',
+              includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
+              manifest: {
+                name: 'Ugostiteljski POS',
+                short_name: 'POS',
+                description: 'Touchscreen POS aplikacija za ugostiteljske objekte',
+                theme_color: '#1a1a2e',
+                background_color: '#0f0f1a',
+                display: 'standalone',
+                orientation: 'landscape',
+                scope: '/',
+                start_url: '/',
+                icons: [
+                  {
+                    src: 'pwa-192x192.png',
+                    sizes: '192x192',
+                    type: 'image/png',
+                  },
+                  {
+                    src: 'pwa-512x512.png',
+                    sizes: '512x512',
+                    type: 'image/png',
+                  },
+                  {
+                    src: 'pwa-512x512.png',
+                    sizes: '512x512',
+                    type: 'image/png',
+                    purpose: 'any maskable',
+                  },
+                ],
               },
-            },
-          ],
-        },
-      }),
+              workbox: {
+                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+                runtimeCaching: [
+                  {
+                    urlPattern: /^https:\/\/api\./i,
+                    handler: 'NetworkFirst',
+                    options: {
+                      cacheName: 'api-cache',
+                      networkTimeoutSeconds: 10,
+                      expiration: {
+                        maxEntries: 100,
+                        maxAgeSeconds: 60 * 60 * 24,
+                      },
+                    },
+                  },
+                ],
+              },
+            }),
+          ]),
     ],
     resolve: {
       alias: {

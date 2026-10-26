@@ -5,8 +5,24 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { config as appConfig } from '@/utils/config';
-import { clearDeviceCredential, readDeviceCredential } from '@/utils/deviceCredential';
+import { readDeviceCredential } from '@/utils/deviceCredential';
 import { readEmployeeAssertion } from '@/utils/employeeAssertion';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  DEVICE_ID_HEADER,
+  PAIRING_ROUTE,
+  handleGatewayUnauthorized,
+  isDeviceRejectionBody,
+} from '@/utils/deviceRejected';
+
+// Re-exported: this is where the rest of the app (and its tests) has always found them.
+export {
+  DEVICE_CREDENTIAL_HEADER,
+  DEVICE_ID_HEADER,
+  PAIRING_ROUTE,
+  handleGatewayUnauthorized,
+  isDeviceRejectionBody,
+};
 
 /**
  * Client for Site Gateway (local, per-location — orders, payments, printing and fiscalization).
@@ -22,9 +38,6 @@ import { readEmployeeAssertion } from '@/utils/employeeAssertion';
  * have been an invitation to remove the headers below.)
  */
 
-/** Header names must match DEVICE_ID_HEADER / DEVICE_CREDENTIAL_HEADER on the gateway. */
-export const DEVICE_ID_HEADER = 'X-Device-ID';
-export const DEVICE_CREDENTIAL_HEADER = 'X-Device-Credential';
 /** Must match EMPLOYEE_ASSERTION_HEADER on the gateway (core/employee-assertion.ts). */
 export const EMPLOYEE_ASSERTION_HEADER = 'X-Employee-Assertion';
 
@@ -34,9 +47,8 @@ export const EMPLOYEE_ASSERTION_HEADER = 'X-Employee-Assertion';
  * but pointless, and it would muddy the invariant that this path is the unauthenticated one.
  */
 export const PAIRING_VERIFY_PATH = '/api/pairing/verify';
-
-/** Where an unauthenticated terminal is sent. Must match the route registered in App.tsx. */
-export const PAIRING_ROUTE = '/pairing';
+/** Redeems the 8-character code the cloud issues (gateway origin only); equally credential-free. */
+export const PAIRING_REDEEM_PATH = '/api/pairing/redeem';
 
 /** POST /orders/:id/payments/:pid/void and /orders/:id/items/:iid/void on the gateway. */
 function isVoidRequest(url: string | undefined): boolean {
@@ -47,7 +59,8 @@ function isVoidRequest(url: string | undefined): boolean {
 }
 
 function isPairingRequest(url: string | undefined): boolean {
-  return (url ?? '').includes(PAIRING_VERIFY_PATH);
+  const path = url ?? '';
+  return path.includes(PAIRING_VERIFY_PATH) || path.includes(PAIRING_REDEEM_PATH);
 }
 
 /**
@@ -79,31 +92,6 @@ export function withDeviceAuthHeaders<T extends InternalAxiosRequestConfig>(requ
 /** True for the gateway's uniform device-auth rejection. */
 export function isDeviceUnauthorized(error: AxiosError): boolean {
   return error.response?.status === 401 && !isPairingRequest(error.config?.url);
-}
-
-/**
- * Reaction to a gateway 401: drop the credential and go to the pairing screen.
- *
- * The gateway answers ONE uniform 401 for unknown device / revoked device / wrong credential
- * (device-auth.ts returns the same body for all three, on purpose — anything finer is a
- * device-id enumeration oracle). So this cannot and does not try to tell those cases apart, and
- * the cashier-facing copy on the pairing screen must not pretend to either. What all three mean
- * operationally is identical: the credential this terminal holds is dead and only a fresh
- * pairing brings it back.
- *
- * There is no retry and no refresh. A gateway credential has no refresh flow — it is minted once
- * at redemption and never reissued — so retrying a 401 can only ever produce another 401. Every
- * retry would also spend one of the ten failed-attempt slots the operator will need in a moment
- * to actually re-pair. Clear once, redirect once, stop.
- */
-export function handleGatewayUnauthorized(): void {
-  clearDeviceCredential();
-  if (window.location.pathname !== PAIRING_ROUTE) {
-    // Full navigation rather than a router push: this is called from an axios interceptor with
-    // no router context, and a hard reload also drops any in-memory state built against the now
-    // invalid credential. Same pattern as apiClient's 401 -> /login redirect.
-    window.location.href = PAIRING_ROUTE;
-  }
 }
 
 class GatewayClient {

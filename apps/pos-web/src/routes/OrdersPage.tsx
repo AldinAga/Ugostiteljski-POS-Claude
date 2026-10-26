@@ -8,6 +8,7 @@ import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
 import type { SelectedModifier } from '@/utils/modifierSelection';
 import { readableTextColor } from '@/utils/color';
+import { appPath } from '@/utils/gatewayMode';
 
 const FALLBACK_CATEGORY_COLOR = '#60a5fa';
 
@@ -145,7 +146,11 @@ export function OrdersPage() {
             variant="secondary"
             size="sm"
             onClick={() =>
-              window.open('/customer-display', 'pos-customer-display', 'noopener,noreferrer')
+              window.open(
+                appPath('/customer-display'),
+                'pos-customer-display',
+                'noopener,noreferrer'
+              )
             }
           >
             Ekran za gosta
