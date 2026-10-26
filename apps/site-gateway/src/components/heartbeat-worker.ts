@@ -96,11 +96,13 @@ export class HeartbeatWorker {
       'Heartbeat worker started'
     );
 
-    this.schedule();
+    // The first beat goes out at once: after a restart the cloud (and the wizard watching it)
+    // should learn the gateway's state and LAN address now, not a whole cadence later.
+    this.schedule(0);
   }
 
   /** A timeout chain, not an interval: the cloud decides how long to wait after each beat. */
-  private schedule(): void {
+  private schedule(delayMs: number = this.nextDelayMs): void {
     if (!this.running) return;
     this.timer = setTimeout(() => {
       void this.tickOnce()
@@ -108,7 +110,7 @@ export class HeartbeatWorker {
           this.logger.error({ err: error }, 'Heartbeat tick threw unexpectedly');
         })
         .finally(() => this.schedule());
-    }, this.nextDelayMs);
+    }, delayMs);
     if (typeof this.timer.unref === 'function') {
       this.timer.unref();
     }

@@ -53,7 +53,7 @@ describe('HeartbeatWorker', () => {
     expect(body.credential).toBe('the-secret-credential');
   });
 
-  it('sends a heartbeat on every timer tick once started', async () => {
+  it('sends the first beat at once on start, then one on every timer tick', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     const worker = new HeartbeatWorker(
       logger,
@@ -66,17 +66,21 @@ describe('HeartbeatWorker', () => {
     );
 
     worker.start();
-    expect(fetchMock).not.toHaveBeenCalled(); // no immediate beat on start()
-
-    await vi.advanceTimersByTimeAsync(5000);
+    // The cloud learns the gateway's state and LAN address at once, not 45 s after a restart.
+    await vi.advanceTimersByTimeAsync(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
 
     worker.stop();
     await vi.advanceTimersByTimeAsync(10000);
-    expect(fetchMock).toHaveBeenCalledTimes(2); // no more beats after stop()
+    expect(fetchMock).toHaveBeenCalledTimes(3); // no more beats after stop()
   });
 
   it('does not throw and logs a warning when the cloud is unreachable', async () => {
@@ -121,7 +125,7 @@ describe('HeartbeatWorker', () => {
     );
 
     worker.start();
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledTimes(1);
 
@@ -170,8 +174,10 @@ describe('HeartbeatWorker', () => {
     worker.start();
     worker.start();
 
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     worker.stop();
   });
@@ -214,7 +220,7 @@ describe('HeartbeatWorker', () => {
         fetchMock as any
       );
       worker.start();
-      await vi.advanceTimersByTimeAsync(45000); // first beat at the default cadence
+      await vi.advanceTimersByTimeAsync(0); // the first beat goes out at once
       expect(fetchMock).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(4999);
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -235,7 +241,7 @@ describe('HeartbeatWorker', () => {
         fetchMock as any
       );
       worker.start();
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(0);
       expect(fetchMock).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(5000); // 1 s raised to 5 s
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -257,7 +263,7 @@ describe('HeartbeatWorker', () => {
         fetchMock as any
       );
       worker.start();
-      await vi.advanceTimersByTimeAsync(45000);
+      await vi.advanceTimersByTimeAsync(0);
       expect(fetchMock).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(44999);
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -282,7 +288,7 @@ describe('HeartbeatWorker', () => {
         fetchMock as any
       );
       worker.start();
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(0);
       expect(fetchMock).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(119999);
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -433,7 +439,7 @@ describe('HeartbeatWorker', () => {
         fetchMock as any
       );
       worker.start();
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(5000);
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(logger.error).toHaveBeenCalled();
