@@ -36,6 +36,8 @@ function contextFor(request: any) {
   return { context, response };
 }
 
+const KDS_CREATED_AT = new Date('2026-10-26T08:00:00.000Z');
+
 describe('GatewayTerminalGuard', () => {
   const credential = 'gw-secret';
   let db: FakeDevicesDb;
@@ -60,7 +62,12 @@ describe('GatewayTerminalGuard', () => {
     db = new FakeDevicesDb();
     guard = new GatewayTerminalGuard(db as any);
     gateway = row({ deviceType: 'site_gateway', credentialHash: sha(credential) });
-    kds = row({ deviceType: 'kds', parentDeviceId: gateway.id, kitchenStationId: 'station-1' });
+    kds = row({
+      deviceType: 'kds',
+      parentDeviceId: gateway.id,
+      kitchenStationId: 'station-1',
+      createdAt: KDS_CREATED_AT,
+    });
     pos = row({ deviceType: 'pos', parentDeviceId: gateway.id });
     db.rows.push(gateway, kds, pos);
   });
@@ -90,6 +97,8 @@ describe('GatewayTerminalGuard', () => {
       tenantId: 'tenant-1',
       locationId: 'loc-1',
       kitchenStationId: 'station-1',
+      // From the stored row: the PIN limiter decides from it whether the terminal is new.
+      terminalCreatedAt: KDS_CREATED_AT,
     });
     expect(request.tenantId).toBe('tenant-1');
   });

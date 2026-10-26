@@ -23,7 +23,7 @@ import { Throttle } from '@nestjs/throttler';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { RbacService } from './rbac.service';
-import { PinAttemptLimiter, pinLimiterKey } from './pin-attempt-limiter';
+import { PinAttemptLimiter, newTerminalBudgetKey, pinLimiterKey } from './pin-attempt-limiter';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import {
   AssignRoleDto,
@@ -273,7 +273,14 @@ export class EmployeeController {
     response: Response | undefined
   ): Promise<{ employee: schema.Employee; succeeded: () => void } | null> {
     const key = pinLimiterKey(terminal);
-    const claim = this.pinLimiter.claim(key);
+    // A terminal created in the last 24 h also spends from its gateway's shared new-terminal
+    // budget, so a burst of fresh terminals cannot multiply the per-terminal limit.
+    const claim = this.pinLimiter.claim(
+      key,
+      this.pinLimiter.isNewTerminal(terminal.terminalCreatedAt)
+        ? newTerminalBudgetKey(terminal.gatewayId)
+        : undefined
+    );
     if (!claim.allowed) {
       response?.setHeader('Retry-After', String(Math.ceil(claim.retryAfterMs / 1000)));
       const minutes = Math.max(1, Math.ceil(claim.retryAfterMs / 60_000));

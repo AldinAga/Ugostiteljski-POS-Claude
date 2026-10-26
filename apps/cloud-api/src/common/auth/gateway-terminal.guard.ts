@@ -22,6 +22,8 @@ export interface GatewayTerminalPrincipal {
   tenantId: string;
   locationId: string;
   kitchenStationId: string | null;
+  /** When the cloud row was created: under 24 h old, it shares the new-terminal PIN budget. */
+  terminalCreatedAt: Date | null;
 }
 
 export const TERMINAL_ID_HEADER = 'x-terminal-id';
@@ -159,6 +161,7 @@ export class GatewayTerminalGuard implements CanActivate {
         tenantId: schema.devices.tenantId,
         locationId: schema.devices.locationId,
         kitchenStationId: schema.devices.kitchenStationId,
+        createdAt: schema.devices.createdAt,
       })
       .from(schema.devices)
       .where(
@@ -184,6 +187,7 @@ export class GatewayTerminalGuard implements CanActivate {
       tenantId: terminal.tenantId,
       locationId: terminal.locationId,
       kitchenStationId: terminal.kitchenStationId ?? null,
+      terminalCreatedAt: terminal.createdAt ?? null,
     };
   }
 

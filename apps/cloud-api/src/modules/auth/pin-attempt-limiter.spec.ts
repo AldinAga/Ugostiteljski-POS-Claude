@@ -2,7 +2,9 @@ import {
   PIN_FAILURE_LIMIT,
   PIN_LOCK_BASE_MS,
   PIN_LOCK_MAX_MS,
+  NEW_TERMINAL_FAILURE_LIMIT,
   PinAttemptLimiter,
+  newTerminalBudgetKey,
   pinLimiterKey,
 } from './pin-attempt-limiter';
 
@@ -142,5 +144,75 @@ describe('PinAttemptLimiter', () => {
 
   it('builds the key from gateway and terminal, never from tenant', () => {
     expect(pinLimiterKey({ gatewayId: 'g1', terminalId: 'T-ABC' } as any)).toBe('gw:g1:t:t-abc');
+  });
+
+  describe('the shared budget of a gateway\'s new terminals ("Limit za nove uređaje")', () => {
+    const SHARED = newTerminalBudgetKey('g1');
+
+    function failShared(key: string, n: number) {
+      for (let i = 0; i < n; i++) expect(limiter.claim(key, SHARED).allowed).toBe(true);
+    }
+
+    it('is 20 failures per 15 minutes, keyed per gateway', () => {
+      expect(NEW_TERMINAL_FAILURE_LIMIT).toBe(20);
+      expect(SHARED).toBe('gw-new:g1');
+    });
+
+    it('a new terminal fails into it; an old terminal does not', () => {
+      // 9 per terminal: below each terminal's own limit, 18 in the shared budget.
+      failShared('gw:g1:t:new-1', 9);
+      failShared('gw:g1:t:new-2', 9);
+      // Old terminals claim without the shared key, so they add nothing to it.
+      for (let i = 0; i < 5; i++) failTimes(`gw:g1:t:old-${i}`, 9);
+      failShared('gw:g1:t:new-3', 2);
+      // Exactly 20 new-terminal failures: the next new-terminal attempt is refused.
+      const refused = limiter.claim('gw:g1:t:new-4', SHARED);
+      expect(refused.allowed).toBe(false);
+    });
+
+    it('the 21st failure across two new terminals locks both; an old terminal still logs in', () => {
+      failShared('gw:g1:t:new-1', 10);
+      failShared('gw:g1:t:new-2', 10);
+      // Each terminal's own lock ends after a minute; the shared window still holds 20.
+      now += PIN_LOCK_BASE_MS;
+      const a = limiter.claim('gw:g1:t:new-1', SHARED);
+      const b = limiter.claim('gw:g1:t:new-2', SHARED);
+      expect(a.allowed).toBe(false);
+      expect(b.allowed).toBe(false);
+      // It lasts until the oldest of those failures leaves the 15-minute window.
+      expect(a.allowed === false && a.retryAfterMs).toBe(15 * 60_000 - PIN_LOCK_BASE_MS);
+      const old = limiter.claim('gw:g1:t:old-1');
+      expect(old.allowed).toBe(true);
+      // A gateway's budget is its own.
+      expect(limiter.claim('gw:g2:t:new-9', newTerminalBudgetKey('g2')).allowed).toBe(true);
+    });
+
+    it("a refusal by the shared budget spends nothing of the terminal's own", () => {
+      failShared('gw:g1:t:new-1', 10);
+      failShared('gw:g1:t:new-2', 10);
+      for (let i = 0; i < 30; i++) {
+        expect(limiter.claim('gw:g1:t:new-3', SHARED).allowed).toBe(false);
+      }
+      // Seen on its own, new-3 still has all ten of its attempts: the refusals counted nowhere.
+      failTimes('gw:g1:t:new-3', 10);
+      expect(limiter.claim('gw:g1:t:new-3').allowed).toBe(false);
+    });
+
+    it('a success hands back only its own attempt, never the whole budget', () => {
+      failShared('gw:g1:t:new-1', 9);
+      failShared('gw:g1:t:new-2', 9);
+      const ok = limiter.claim('gw:g1:t:new-3', SHARED);
+      expect(ok.allowed).toBe(true);
+      if (ok.allowed) ok.succeeded();
+      failShared('gw:g1:t:new-3', 2);
+      expect(limiter.claim('gw:g1:t:new-4', SHARED).allowed).toBe(false);
+    });
+
+    it('a terminal created in the last 24 h is new, an older one is not', () => {
+      expect(limiter.isNewTerminal(new Date(now - 23 * 3600_000))).toBe(true);
+      expect(limiter.isNewTerminal(new Date(now - 25 * 3600_000))).toBe(false);
+      expect(limiter.isNewTerminal(null)).toBe(false);
+      expect(limiter.isNewTerminal(undefined)).toBe(false);
+    });
   });
 });

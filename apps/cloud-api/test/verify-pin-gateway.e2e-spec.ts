@@ -68,6 +68,10 @@ interface World {
   pos2: FakeDeviceRow;
   kds: FakeDeviceRow;
   kds2: FakeDeviceRow;
+  /** Paired an hour ago: they share the gateway's new-terminal budget. */
+  new1: FakeDeviceRow;
+  new2: FakeDeviceRow;
+  new3: FakeDeviceRow;
 }
 
 async function buildWorld(opts: { throttle?: boolean; legacy?: boolean } = {}): Promise<World> {
@@ -78,7 +82,13 @@ async function buildWorld(opts: { throttle?: boolean; legacy?: boolean } = {}): 
   const pos2 = device({ deviceType: 'pos', parentDeviceId: gateway.id });
   const kds = device({ deviceType: 'kds', parentDeviceId: gateway.id });
   const kds2 = device({ deviceType: 'kds', parentDeviceId: gateway.id });
-  db.rows.push(gateway, pos1, pos2, kds, kds2);
+  const clock = { now: 1_000_000_000 };
+  // The other rows carry no createdAt: an old terminal, outside the new-terminal budget.
+  const hourAgo = new Date(clock.now - 3600_000);
+  const new1 = device({ deviceType: 'pos', parentDeviceId: gateway.id, createdAt: hourAgo });
+  const new2 = device({ deviceType: 'pos', parentDeviceId: gateway.id, createdAt: hourAgo });
+  const new3 = device({ deviceType: 'pos', parentDeviceId: gateway.id, createdAt: hourAgo });
+  db.rows.push(gateway, pos1, pos2, kds, kds2, new1, new2, new3);
 
   const employees: FakeEmployee[] = [
     {
@@ -137,7 +147,6 @@ async function buildWorld(opts: { throttle?: boolean; legacy?: boolean } = {}): 
         e.tenantId === tenantId && e.id === employeeId && e.manager && key === 'settings.manage'
     )
   );
-  const clock = { now: 1_000_000 };
   const config: Record<string, unknown> = {
     appEnv: 'test',
     auth: { legacyPinLoginEnabled: opts.legacy ?? false },
@@ -191,6 +200,9 @@ async function buildWorld(opts: { throttle?: boolean; legacy?: boolean } = {}): 
     pos2,
     kds,
     kds2,
+    new1,
+    new2,
+    new3,
     headers: (terminal) => ({
       'x-device-id': gateway.id,
       'x-device-credential': credential,
@@ -428,6 +440,43 @@ describe('PIN-only login on a paired till (e2e through the global guard chain)',
       const locked = await verify(w.pos1, { pin: '0000' });
       expect(locked.status).toBe(429);
       expect(locked.body.message).toBe('Previše pogrešnih PIN-ova. Pokušajte ponovo za 2 min.');
+    });
+
+    it("new terminals share one budget of 20 per gateway; old terminals' failures add nothing", async () => {
+      // 27 failures on old terminals, then 9 + 9 on the new ones: 18 in the shared budget.
+      await wrong(w.pos1, 9);
+      await wrong(w.pos2, 9);
+      for (let i = 0; i < 9; i++) await manager(w.kds, { pin: '0000' });
+      await wrong(w.new1, 9);
+      await wrong(w.new2, 9);
+      // A success hands back only its own attempt.
+      expect((await verify(w.new1, { pin: '1234' })).body.verified).toBe(true);
+      await wrong(w.new3, 2);
+      // 20 failures of new terminals, none of them at its own limit: the next attempt on a new
+      // terminal is refused before any lookup.
+      w.findByPin.mockClear();
+      const locked = await verify(w.new3, { pin: '1234' });
+      expect(locked.status).toBe(429);
+      expect(locked.body.code).toBe('PIN_LOCKED');
+      expect(w.findByPin).not.toHaveBeenCalled();
+    });
+
+    it('the 21st failure across two new terminals locks both; an old terminal still logs in', async () => {
+      await wrong(w.new1, 10);
+      await wrong(w.new2, 10);
+      // Each terminal's own one-minute lock is over; the shared 15-minute window is not.
+      w.clock.now += 60_000;
+      for (const t of [w.new1, w.new2]) {
+        const res = await verify(t, { pin: '1234' });
+        expect(res.status).toBe(429);
+        expect(res.body).toMatchObject({
+          code: 'PIN_LOCKED',
+          message: 'Previše pogrešnih PIN-ova. Pokušajte ponovo za 14 min.',
+        });
+      }
+      const old = await verify(w.pos1, { pin: '1234' });
+      expect(old.status).toBe(201);
+      expect(old.body.verified).toBe(true);
     });
 
     it('an attempt that fails the location rule counts as a failure', async () => {

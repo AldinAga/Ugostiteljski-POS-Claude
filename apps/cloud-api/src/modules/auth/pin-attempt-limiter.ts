@@ -8,6 +8,21 @@ export const PIN_FAILURE_WINDOW_MS = 15 * 60_000;
 export const PIN_LOCK_BASE_MS = 60_000;
 export const PIN_LOCK_MAX_MS = 15 * 60_000;
 
+/**
+ * "Limit za nove uređaje" (owner decision): terminals whose cloud row is younger than this share
+ * ONE failure budget per gateway, on top of their own. Without it, anyone who can get codes made
+ * (or a stolen gateway credential minting terminals) multiplies the per-terminal limit by the
+ * number of fresh terminals. Older terminals are untouched by it.
+ */
+export const NEW_TERMINAL_AGE_MS = 24 * 3600_000;
+/** Failures the new terminals of one gateway may make together inside PIN_FAILURE_WINDOW_MS. */
+export const NEW_TERMINAL_FAILURE_LIMIT = 20;
+
+/** The shared budget's key: per gateway, from the authenticated principal only. */
+export function newTerminalBudgetKey(gatewayId: string): string {
+  return `gw-new:${gatewayId}`;
+}
+
 export type PinClaim =
   { allowed: true; succeeded: () => void } | { allowed: false; retryAfterMs: number };
 
@@ -62,16 +77,44 @@ export function pinLimiterKey(
  */
 export class PinAttemptLimiter {
   private readonly terminals = new Map<string, TerminalState>();
+  /** Failures inside the window per shared budget (`gw-new:<gatewayId>`). */
+  private readonly shared = new Map<string, Attempt[]>();
 
   constructor(private readonly clock: () => number = Date.now) {}
 
-  claim(key: string): PinClaim {
+  /** Whether a terminal created at `createdAt` counts as new, on this limiter's clock. */
+  isNewTerminal(createdAt: Date | null | undefined): boolean {
+    if (!createdAt) return false;
+    return this.clock() - createdAt.getTime() < NEW_TERMINAL_AGE_MS;
+  }
+
+  /**
+   * `sharedKey` is given for a NEW terminal only: the attempt then also needs room in that
+   * gateway's shared budget, and counts there too. The shared budget is a plain sliding window
+   * with the per-terminal semantics: a success hands back only its own attempt, and a refusal
+   * (by either budget) spends nothing in either. While it is full, the attempt is refused until
+   * its oldest failure leaves the window.
+   */
+  claim(key: string, sharedKey?: string): PinClaim {
     const now = this.clock();
     let state = this.terminals.get(key);
     if (state) this.expire(state, now);
     if (state && state.lockedUntil > now) {
       // A refused attempt changes nothing, so hammering a locked terminal cannot extend its lock.
       return { allowed: false, retryAfterMs: state.lockedUntil - now };
+    }
+    let sharedFailures: Attempt[] | undefined;
+    if (sharedKey) {
+      sharedFailures = (this.shared.get(sharedKey) ?? []).filter(
+        (a) => now - a.at <= PIN_FAILURE_WINDOW_MS
+      );
+      this.shared.set(sharedKey, sharedFailures);
+      if (sharedFailures.length >= NEW_TERMINAL_FAILURE_LIMIT) {
+        return {
+          allowed: false,
+          retryAfterMs: sharedFailures[0]!.at + PIN_FAILURE_WINDOW_MS - now,
+        };
+      }
     }
     if (state && this.isIdle(state, now)) {
       this.terminals.delete(key);
@@ -84,6 +127,7 @@ export class PinAttemptLimiter {
     }
     const attempt: Attempt = { at: now };
     state.failures.push(attempt);
+    sharedFailures?.push(attempt);
     let lockSetHere = 0;
     if (state.failures.length >= PIN_FAILURE_LIMIT) {
       state.locks += 1;
@@ -97,6 +141,8 @@ export class PinAttemptLimiter {
         // Only this attempt is handed back; the other failures stay in the window.
         const i = owner.failures.indexOf(attempt);
         if (i >= 0) owner.failures.splice(i, 1);
+        const j = sharedFailures?.indexOf(attempt) ?? -1;
+        if (j >= 0) sharedFailures!.splice(j, 1);
         // Forgive the lock level, and undo the lock this claim set, ONLY when fewer than ten failures
         // remain in the window (nine typos and then the right PIN is an honest login). With the window still nearly full, a success is exactly what a guesser
         // with a valid PIN of their own can produce after every lock; resetting then would give
@@ -119,6 +165,11 @@ export class PinAttemptLimiter {
   }
 
   private prune(now: number): void {
+    if (this.shared.size >= 1000) {
+      for (const [key, list] of this.shared) {
+        if (list.every((a) => now - a.at > PIN_FAILURE_WINDOW_MS)) this.shared.delete(key);
+      }
+    }
     if (this.terminals.size < 1000) return;
     for (const [key, s] of this.terminals) {
       this.expire(s, now);
