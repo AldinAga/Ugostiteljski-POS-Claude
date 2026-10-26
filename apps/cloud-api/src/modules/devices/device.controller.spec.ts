@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { DeviceController } from './device.controller';
+import { PERMISSION_KEY } from '../../common/guards/permissions.decorator';
 
 /**
  * Cross-tenant IDOR fix (CRITICAL): PermissionGuard's @RequirePermission('settings.manage')
@@ -74,6 +75,24 @@ describe('DeviceController — tenant-scoping (IDOR fixes)', () => {
       await controller.revoke('dev-1', request);
 
       expect(deviceService.revoke).toHaveBeenCalledWith('dev-1', 'tenant-a');
+    });
+  });
+
+  describe('replaceGateway ("Zameni gateway")', () => {
+    it('threads request.tenantId into DeviceService.replaceGateway and needs settings.manage', async () => {
+      const deviceService = {
+        ...makeService(),
+        replaceGateway: jest.fn().mockResolvedValue({ revokedGatewayIds: ['gw-1'] }),
+      };
+      const controller = new DeviceController(deviceService as any, {} as any, {} as any);
+
+      await controller.replaceGateway('gw-1', { tenantId: 'tenant-a' });
+
+      expect(deviceService.replaceGateway).toHaveBeenCalledWith('gw-1', 'tenant-a');
+      expect(
+        Reflect.getMetadata(PERMISSION_KEY, DeviceController.prototype.replaceGateway)
+      ).toEqual(Reflect.getMetadata(PERMISSION_KEY, DeviceController.prototype.revoke));
+      expect(Reflect.getMetadata(PERMISSION_KEY, DeviceController.prototype.revoke)).toBeDefined();
     });
   });
 

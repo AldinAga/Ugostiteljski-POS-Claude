@@ -8,6 +8,7 @@ import type { DeviceSummary, GatewayCandidates, LocationDevices, PairingCodeStat
 const issueGateway = vi.fn();
 const issueTerminal = vi.fn();
 const revoke = vi.fn();
+const replaceGateway = vi.fn();
 const locate = vi.fn();
 const select = vi.fn();
 let status: PairingCodeStatus | undefined;
@@ -42,6 +43,7 @@ vi.mock('@/hooks', () => ({
   }),
   useIssueTerminalCode: () => ({ mutateAsync: issueTerminal, isPending: false }),
   useRevokeDevice: () => ({ mutateAsync: revoke, isPending: false }),
+  useReplaceGateway: () => ({ mutateAsync: replaceGateway, isPending: false }),
   useKitchenStations: () => ({
     data: [
       { id: 'st-1', name: 'Roštilj', code: 'RST' },
@@ -128,6 +130,8 @@ describe('Povezivanje restorana wizard', () => {
     issueGateway.mockReset();
     issueTerminal.mockReset();
     revoke.mockReset();
+    replaceGateway.mockReset();
+    replaceGateway.mockResolvedValue({ revokedGatewayIds: ['gw-1'], revokedTerminalIds: [] });
     locate.mockReset();
     select.mockReset();
     issueGateway.mockResolvedValue({
@@ -565,11 +569,15 @@ describe('Povezivanje restorana wizard', () => {
         )
       ).toBeTruthy();
       expect(revoke).not.toHaveBeenCalled();
+      expect(replaceGateway).not.toHaveBeenCalled();
 
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Potvrdi' }));
       });
-      expect(revoke).toHaveBeenCalledWith('gw-1');
+      // Every active gateway of the location goes, not only the one shown (the cloud decides
+      // which from the gateway's own row); a plain per-device revoke is not used for this.
+      expect(replaceGateway).toHaveBeenCalledWith('gw-1');
+      expect(revoke).not.toHaveBeenCalled();
       // A new gateway code is issued for the same location right away.
       expect(issueGateway).toHaveBeenCalledWith({
         tenantId: 'tenant-1',

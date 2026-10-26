@@ -213,6 +213,22 @@ export class DeviceController {
     return this.deviceService.revoke(id, request.tenantId);
   }
 
+  @Post(':id/replace-gateway')
+  @RequirePermission('settings.manage')
+  @ApiOperation({
+    summary: 'Zameni gateway: revoke every active gateway of this gateway’s location',
+  })
+  @ApiResponse({ status: 200, description: 'Gateways and their terminals revoked' })
+  @ApiResponse({
+    status: 404,
+    description: "Gateway not found (or does not belong to the caller's tenant)",
+  })
+  async replaceGateway(@Param('id') id: string, @Req() request: any) {
+    // Same tenant threading as revoke: the location is read from the gateway's own row in the
+    // caller's tenant, never from the client.
+    return this.deviceService.replaceGateway(id, request.tenantId);
+  }
+
   @Get()
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'List devices for a tenant' })
@@ -232,7 +248,10 @@ export class DeviceController {
   @ApiOperation({
     summary: 'Gateway, terminals and open codes of one location, with their live status',
   })
-  @ApiResponse({ status: 200, description: 'Location status; the empty shape for a foreign location' })
+  @ApiResponse({
+    status: 200,
+    description: 'Location status; the empty shape for a foreign location',
+  })
   async locationStatus(@Query('locationId') locationId: string | undefined, @Req() request: any) {
     if (!request.tenantId) {
       throw new BadRequestException('Tenant context is required');

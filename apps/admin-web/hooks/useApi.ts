@@ -1448,6 +1448,22 @@ export function useRevokeDevice() {
   });
 }
 
+/**
+ * POST /devices/:id/replace-gateway ("Zameni gateway"): revokes every active gateway of that
+ * gateway's location, with their terminals, not only the one the wizard shows.
+ */
+export function useReplaceGateway() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (gatewayId: string) =>
+      apiClient.post<{ revokedGatewayIds: string[]; revokedTerminalIds: string[] }>(
+        `/devices/${gatewayId}/replace-gateway`,
+        {}
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: LOCATION_DEVICES_KEY }),
+  });
+}
+
 /** GET /kds/stations: the stations a kitchen screen can be bound to. */
 export function useKitchenStations(locationId: string | null) {
   return useQuery({

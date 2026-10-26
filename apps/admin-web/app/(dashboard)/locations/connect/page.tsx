@@ -28,6 +28,7 @@ import {
   useLocations,
   usePairingCodeStatus,
   useRevokeDevice,
+  useReplaceGateway,
   useSelectGateway,
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
@@ -135,6 +136,7 @@ export default function ConnectRestaurantPage() {
   const generate = useGeneratePairingCode();
   const issueTerminal = useIssueTerminalCode();
   const revoke = useRevokeDevice();
+  const replaceGateway = useReplaceGateway();
   const gatewayCandidates = useGatewayCandidates();
   const selectGateway = useSelectGateway();
   const statusQuery = usePairingCodeStatus(issued?.pairingCodeId ?? null);
@@ -309,7 +311,9 @@ export default function ConnectRestaurantPage() {
       }
       if (!gateway) return;
       setReplacedGatewayId(gateway.id);
-      await revoke.mutateAsync(gateway.id);
+      // Every active gateway of the location, not only the one shown: an older one left active
+      // would keep vouching for its terminals.
+      await replaceGateway.mutateAsync(gateway.id);
       setConfirm(null);
       setTerminalCodes({});
       // The old gateway and its terminals are gone; the new gateway needs a code right away.
@@ -647,7 +651,7 @@ export default function ConnectRestaurantPage() {
             {confirm?.kind === 'gateway' && (
               <ConfirmBar
                 text="Stari gateway prestaje da radi. Neposlati računi na njemu ostaju sačuvani i šalju se kad se ponovo poveže sa ovim lokalom."
-                busy={revoke.isPending}
+                busy={replaceGateway.isPending}
                 onConfirm={confirmRemoval}
                 onCancel={() => setConfirm(null)}
               />

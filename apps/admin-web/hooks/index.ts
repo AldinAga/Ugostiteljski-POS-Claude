@@ -43,6 +43,7 @@ export {
   useIssueTerminalCode,
   useLocationDevices,
   useRevokeDevice,
+  useReplaceGateway,
   useKitchenStations,
   useGatewayCandidates,
   useSelectGateway,

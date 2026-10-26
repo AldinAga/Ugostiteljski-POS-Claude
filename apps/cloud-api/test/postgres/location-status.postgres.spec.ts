@@ -73,7 +73,13 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
   async function grant(
     f: Fixture,
     type: 'site_gateway' | 'pos' | 'kds',
-    o: { redeemedAt?: Date; deviceId?: string; authority?: string; station?: string; ttlMs?: number }
+    o: {
+      redeemedAt?: Date;
+      deviceId?: string;
+      authority?: string;
+      station?: string;
+      ttlMs?: number;
+    }
   ) {
     await db.execute(
       sql`insert into device_pairing_codes (id, tenant_id, location_id, device_type, code_hash,
@@ -128,11 +134,7 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     // the device query stands between B and these rows.
     await device(a.tenantId, t.loc, 'pos', { credential: true, name: 'Tudja kasa' });
     await device(a.tenantId, t.loc, 'site_gateway', { credential: true, name: 'Tudji gateway' });
-    await grant(
-      { ...a, loc: t.loc },
-      'pos',
-      { authority: t.gateway, ttlMs: 600_000 }
-    );
+    await grant({ ...a, loc: t.loc }, 'pos', { authority: t.gateway, ttlMs: 600_000 });
 
     const own = await service.locationStatus(t.tenantId, t.loc);
     expect(own.gateway?.id).toBe(t.gateway);
@@ -166,11 +168,18 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     const t = await makeTenant('Status');
     const gwGrantAt = minutesAgo(60);
     await grant(t, 'site_gateway', { redeemedAt: gwGrantAt, deviceId: t.gateway });
-    const claimed = (name: string, seen: Date | null, redeemedAt = minutesAgo(30), type: 'pos' | 'kds' = 'pos') =>
-      device(t.tenantId, t.loc, type, { parent: t.gateway, lastSeenAt: seen, name }).then(async (id) => {
-        await grant(t, type, { redeemedAt, deviceId: id, authority: t.gateway });
-        return id;
-      });
+    const claimed = (
+      name: string,
+      seen: Date | null,
+      redeemedAt = minutesAgo(30),
+      type: 'pos' | 'kds' = 'pos'
+    ) =>
+      device(t.tenantId, t.loc, type, { parent: t.gateway, lastSeenAt: seen, name }).then(
+        async (id) => {
+          await grant(t, type, { redeemedAt, deviceId: id, authority: t.gateway });
+          return id;
+        }
+      );
     // Never heard after the claim; heard before the claim only; fresh; stale.
     await claimed('Cekanje', null);
     await claimed('Pre koda', minutesAgo(40));
@@ -211,6 +220,37 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     expect(await statusOf(other)).toBe('active');
   });
 
+  it('"Zameni gateway" revokes every active gateway of the location, with their terminals', async () => {
+    const t = await makeTenant('Zamena');
+    const t1 = await device(t.tenantId, t.loc, 'pos', { parent: t.gateway });
+    // An older gateway the status read never shows (only the newest is listed) but still active.
+    const older = await device(t.tenantId, t.loc, 'site_gateway', { credential: true });
+    const olderChild = await device(t.tenantId, t.loc, 'kds', { parent: older });
+    // Another location of the same tenant, and another tenant: neither is touched.
+    const loc2 = randomUUID();
+    const le: any = await db.execute(
+      sql`select id from legal_entities where tenant_id = ${t.tenantId} limit 1`
+    );
+    await db.execute(
+      sql`insert into locations (id, tenant_id, legal_entity_id, name, code)
+          values (${loc2}, ${t.tenantId}, ${le.rows[0].id}, 'Drugi', 'L2')`
+    );
+    const elsewhere = await device(t.tenantId, loc2, 'site_gateway', { credential: true });
+    const stranger = await makeTenant('Tudji');
+
+    const result: any = await service.replaceGateway(t.gateway, t.tenantId);
+
+    expect(result.revokedGatewayIds.sort()).toEqual([t.gateway, older].sort());
+    for (const id of [t.gateway, t1, older, olderChild]) expect(await statusOf(id)).toBe('revoked');
+    expect(await statusOf(elsewhere)).toBe('active');
+    expect(await statusOf(stranger.gateway)).toBe('active');
+    // Another tenant cannot use it on this tenant's gateway.
+    await expect(service.replaceGateway(stranger.gateway, t.tenantId)).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+    expect(await statusOf(stranger.gateway)).toBe('active');
+  });
+
   it('a second revoke answers with the revoked device and leaves revoked_at alone', async () => {
     const t = await makeTenant('Dvaput');
     const till = await device(t.tenantId, t.loc, 'pos', { parent: t.gateway });
@@ -249,4 +289,3 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     expect(await statusOf(foreignChild)).toBe('active');
   });
 });
-

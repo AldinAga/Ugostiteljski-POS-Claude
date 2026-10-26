@@ -1096,6 +1096,70 @@ export class DeviceService {
   }
 
   /**
+   * "Zameni gateway": revokes EVERY active gateway of the named gateway's location, with their
+   * terminals, not only the one the wizard shows. The status read lists only the newest active
+   * gateway, so an older one that is somehow still active would otherwise survive a replacement
+   * unseen and keep vouching for its terminals. A plain revoke stays per device.
+   *
+   * The location comes from the named gateway's own tenant-scoped row, never from the client. Each
+   * revoke is the same conditional UPDATE as revoke(), inside one transaction.
+   */
+  async replaceGateway(
+    id: string,
+    tenantId: string
+  ): Promise<{ revokedGatewayIds: string[]; revokedTerminalIds: string[] }> {
+    return this.db.transaction(async (tx: any) => {
+      const [named] = await tx
+        .select({ locationId: schema.devices.locationId })
+        .from(schema.devices)
+        .where(
+          and(
+            eq(schema.devices.id, id),
+            eq(schema.devices.tenantId, tenantId),
+            eq(schema.devices.deviceType, 'site_gateway')
+          )
+        )
+        .limit(1);
+      if (!named) throw new NotFoundException('Device not found');
+
+      const now = new Date();
+      // The named gateway itself always (even with no location), plus every active gateway of
+      // its location in this tenant.
+      const gateways: Array<{ id: string }> = await tx
+        .update(schema.devices)
+        .set({ status: 'revoked', revokedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(schema.devices.tenantId, tenantId),
+            eq(schema.devices.deviceType, 'site_gateway'),
+            ne(schema.devices.status, 'revoked'),
+            named.locationId
+              ? or(eq(schema.devices.id, id), eq(schema.devices.locationId, named.locationId))
+              : eq(schema.devices.id, id)
+          )
+        )
+        .returning({ id: schema.devices.id });
+      // The named one too when it was already revoked: that completes a half-finished cascade.
+      const parents = [...new Set([id, ...gateways.map((g) => g.id)])];
+      const terminals: Array<{ id: string }> = await tx
+        .update(schema.devices)
+        .set({ status: 'revoked', revokedAt: now, updatedAt: now })
+        .where(
+          and(
+            inArray(schema.devices.parentDeviceId, parents),
+            eq(schema.devices.tenantId, tenantId),
+            ne(schema.devices.status, 'revoked')
+          )
+        )
+        .returning({ id: schema.devices.id });
+      return {
+        revokedGatewayIds: gateways.map((g) => g.id),
+        revokedTerminalIds: terminals.map((t) => t.id),
+      };
+    });
+  }
+
+  /**
    * What the connect wizard shows for one location: its gateway, the terminals behind it and
    * the codes still waiting to be typed. Every statement filters on the authenticated tenant; a
    * location of another tenant gets the same empty answer as an unknown one.
