@@ -365,12 +365,21 @@ describe('locate / announce / where (Postgres)', () => {
       return r;
     };
 
+    // locate is what records the address; terminals and expired codes are never marked by it, so
+    // those rows are marked directly to prove select refuses them on their own.
+    const markLocated = (code: string, fromIp: string) =>
+      db.execute(
+        sql`update device_pairing_codes set located_at = now(), located_ip = ${fromIp}
+            where code_hash = ${sha(code)}`
+      );
+
     it('the right id and secret redeem; a wrong secret or another announcement does not', async () => {
       const callerIp = ip('203.0.113.120');
       const real = await announceOne(callerIp, 'pravi');
       const fake = await announceOne(callerIp, 'lazni');
       const code = await insertCode(a, { deviceType: 'site_gateway' });
-      await service.selectCandidate(code, real.announceId, callerIp, a.tenantId);
+      await service.locate(code, callerIp);
+      await service.selectCandidate(code, real.announceId, a.tenantId);
       expect((await codeRow(code)).locatedAnnounceId).toBe(real.announceId);
 
       // The impostor holds a valid announcement of its own and has heard the code.
@@ -419,26 +428,36 @@ describe('locate / announce / where (Postgres)', () => {
       expect(crossed.locationName).toBeNull();
     });
 
-    it('select only works for a live announcement from the caller IP and a live gateway code', async () => {
-      const callerIp = ip('203.0.113.121');
-      const mine = await announceOne(callerIp, 'm');
+    it('select only works for a live announcement on the located address and a live located gateway link code', async () => {
+      const locatedFrom = ip('203.0.113.121');
+      const mine = await announceOne(locatedFrom, 'm');
+      const thirdParty = await announceOne(ip('198.51.100.20'), 'tudj');
       const code = await insertCode(a, { deviceType: 'site_gateway' });
+      // Never located: nothing to pick from.
       await expect(
-        service.selectCandidate(code, mine.announceId, ip('198.51.100.20'), a.tenantId)
+        service.selectCandidate(code, mine.announceId, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await service.locate(code, locatedFrom);
+
+      // An announcement on a third address is refused, as is an unknown id.
+      await expect(
+        service.selectCandidate(code, thirdParty.announceId, a.tenantId)
       ).rejects.toBeInstanceOf(NotFoundException);
       await expect(
-        service.selectCandidate(code, randomBytes(12).toString('hex'), callerIp, a.tenantId)
+        service.selectCandidate(code, randomBytes(12).toString('hex'), a.tenantId)
       ).rejects.toBeInstanceOf(NotFoundException);
       const expired = await insertCode(a, {
         deviceType: 'site_gateway',
         expiresAt: new Date(clock.getTime() - 1000),
       });
+      await markLocated(expired, locatedFrom);
       await expect(
-        service.selectCandidate(expired, mine.announceId, callerIp, a.tenantId)
+        service.selectCandidate(expired, mine.announceId, a.tenantId)
       ).rejects.toBeInstanceOf(NotFoundException);
       const terminal = await insertCode(a, { deviceType: 'pos' });
+      await markLocated(terminal, locatedFrom);
       await expect(
-        service.selectCandidate(terminal, mine.announceId, callerIp, a.tenantId)
+        service.selectCandidate(terminal, mine.announceId, a.tenantId)
       ).rejects.toBeInstanceOf(NotFoundException);
       expect((await codeRow(code)).locatedAnnounceId).toBeNull();
     });
@@ -448,16 +467,85 @@ describe('locate / announce / where (Postgres)', () => {
       const one = await announceOne(callerIp, 'jedan');
       const two = await announceOne(callerIp, 'dva');
       const code = await insertCode(a, { deviceType: 'site_gateway' });
+      await service.locate(code, callerIp);
       await expect(
-        service.selectCandidate(code, one.announceId, callerIp, b.tenantId)
+        service.selectCandidate(code, one.announceId, b.tenantId)
       ).rejects.toBeInstanceOf(NotFoundException);
       expect((await codeRow(code)).locatedAnnounceId).toBeNull();
 
-      await service.selectCandidate(code, one.announceId, callerIp, a.tenantId);
+      await service.selectCandidate(code, one.announceId, a.tenantId);
       await expect(
-        service.selectCandidate(code, two.announceId, callerIp, a.tenantId)
+        service.selectCandidate(code, two.announceId, a.tenantId)
       ).rejects.toBeInstanceOf(ConflictException);
       expect((await codeRow(code)).locatedAnnounceId).toBe(one.announceId);
+    });
+
+    describe('the owner is not on the restaurant network', () => {
+      it("a code located from IP X lists X's announcements to an owner calling from IP Y", async () => {
+        const x = ip('203.0.113.130');
+        const onX = await announceOne(x, 'na-x');
+        const onZ = await announceOne(ip('203.0.113.131'), 'na-z');
+        const code = await insertCode(a, { deviceType: 'site_gateway' });
+
+        // Before the device at the restaurant (IP X) asks, there is nothing to show.
+        await expect(service.candidatesForCode(code, a.tenantId)).resolves.toEqual({
+          located: false,
+          picked: null,
+          candidates: [],
+        });
+
+        await service.locate(code, x);
+        expect((await codeRow(code)).locatedIp).toBe(x);
+        // The owner's own address never enters the call: candidatesForCode has no caller IP.
+        const seen = await service.candidatesForCode(code, a.tenantId);
+        expect(seen.located).toBe(true);
+        expect(seen.picked).toBeNull();
+        expect(seen.candidates.map((c) => c.announceId)).toEqual([onX.announceId]);
+        expect(seen.candidates[0].fingerprint).toBe(fingerprintOf(sha(onX.secret)));
+        expect(seen.candidates.map((c) => c.announceId)).not.toContain(onZ.announceId);
+      });
+
+      it('select from IP Y picks an announcement on X, and a third IP announcement is refused', async () => {
+        const x = ip('203.0.113.132');
+        const onX = await announceOne(x, 'na-x');
+        const onZ = await announceOne(ip('203.0.113.133'), 'na-z');
+        const code = await insertCode(a, { deviceType: 'site_gateway' });
+        await service.locate(code, x);
+
+        await expect(
+          service.selectCandidate(code, onZ.announceId, a.tenantId)
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect((await codeRow(code)).locatedAnnounceId).toBeNull();
+
+        await service.selectCandidate(code, onX.announceId, a.tenantId);
+        expect((await codeRow(code)).locatedAnnounceId).toBe(onX.announceId);
+        const after = await service.candidatesForCode(code, a.tenantId);
+        expect(after.picked).toBe(onX.announceId);
+      });
+
+      it("a candidates read for another tenant's, an unknown, an expired or a terminal code is the same empty answer", async () => {
+        const x = ip('203.0.113.134');
+        await announceOne(x, 'na-x');
+        const code = await insertCode(a, { deviceType: 'site_gateway' });
+        await service.locate(code, x);
+        const empty = { located: false, picked: null, candidates: [] };
+
+        // Positive control: the owner does see it.
+        expect((await service.candidatesForCode(code, a.tenantId)).candidates).toHaveLength(1);
+        await expect(service.candidatesForCode(code, b.tenantId)).resolves.toEqual(empty);
+        await expect(
+          service.candidatesForCode(generatePairingCode(), a.tenantId)
+        ).resolves.toEqual(empty);
+        const expired = await insertCode(a, {
+          deviceType: 'site_gateway',
+          expiresAt: new Date(clock.getTime() - 1000),
+        });
+        await markLocated(expired, x);
+        await expect(service.candidatesForCode(expired, a.tenantId)).resolves.toEqual(empty);
+        const terminal = await insertCode(a, { deviceType: 'pos' });
+        await markLocated(terminal, x);
+        await expect(service.candidatesForCode(terminal, a.tenantId)).resolves.toEqual(empty);
+      });
     });
 
     it('a code locate offered to a browser cannot be redeemed without a recorded pick', async () => {
@@ -476,7 +564,7 @@ describe('locate / announce / where (Postgres)', () => {
       await expect(redeem(code)).rejects.toMatchObject({ response: { code: 'GATEWAY_MISMATCH' } });
       expect((await codeRow(code)).redeemedAt).toBeNull();
 
-      await service.selectCandidate(code, real.announceId, callerIp, a.tenantId);
+      await service.selectCandidate(code, real.announceId, a.tenantId);
       await expect(
         redeem(code, { announceId: real.announceId, announceSecret: real.secret })
       ).resolves.toBeDefined();

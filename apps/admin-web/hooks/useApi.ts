@@ -86,7 +86,7 @@ import type {
   DevicePairingCode,
   PairingCodeStatus,
   LocationDevices,
-  GatewayLocateResult,
+  GatewayCandidates,
   KitchenStationOption,
 } from '@/types';
 
@@ -1460,10 +1460,15 @@ export function useKitchenStations(locationId: string | null) {
   });
 }
 
-/** POST /onboarding/locate: which announced gateways the cloud sees for this link code. Never consumes the code. */
-export function useLocateGatewayCode() {
+/**
+ * POST /onboarding/locate/candidates: the announced gateways offered for the wizard's own link
+ * code. Matched by the cloud on the address the device at the restaurant was seen at, so it works
+ * from wherever the owner is.
+ */
+export function useGatewayCandidates() {
   return useMutation({
-    mutationFn: (code: string) => apiClient.post<GatewayLocateResult>('/onboarding/locate', { code }),
+    mutationFn: (code: string) =>
+      apiClient.post<GatewayCandidates>('/onboarding/locate/candidates', { code }),
   });
 }
 

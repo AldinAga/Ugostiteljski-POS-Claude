@@ -23,7 +23,7 @@ import {
   useGeneratePairingCode,
   useIssueTerminalCode,
   useKitchenStations,
-  useLocateGatewayCode,
+  useGatewayCandidates,
   useLocationDevices,
   useLocations,
   usePairingCodeStatus,
@@ -45,11 +45,23 @@ const STEPS: { id: Step; label: string; icon: typeof Store }[] = [
 ];
 
 /**
- * How often the wizard asks which gateways announced themselves. The cloud allows 10 a minute
- * per address for this lookup, and the same address also serves the devices typing their codes,
- * so the page stays well under it.
+ * How often the wizard asks which gateways were offered for its code. The device at the
+ * restaurant navigates to the gateway as soon as it has located it, so the pick has to follow
+ * quickly; the cloud allows 40 a minute for this route, and 3 s is 20.
  */
-const LOCATE_EVERY_MS = 10_000;
+const CANDIDATES_EVERY_MS = 3_000;
+/** A device list older than this is not shown as current: the poll cannot reach the cloud. */
+const STALE_AFTER_MS = 15_000;
+
+/**
+ * Only a transient failure is worth asking again: no HTTP status at all (the network), a server
+ * error, or "too many requests". Anything else, a 409 above all (the first pick for a code is
+ * final), will answer the same next time, so it is shown and left alone.
+ */
+function isTransient(err: unknown): boolean {
+  const status = (err as { statusCode?: number } | null)?.statusCode;
+  return status === undefined || status >= 500 || status === 408 || status === 429;
+}
 
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -96,6 +108,11 @@ export default function ConnectRestaurantPage() {
   // Gateway choice: the announced gateways the cloud sees for this code, and the one picked.
   const [candidates, setCandidates] = useState<GatewayCandidate[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
+  // locate has offered gateways for this code (the device at the restaurant asked), and the
+  // announcement whose automatic pick failed, so it can be offered as a button.
+  const [located, setLocated] = useState(false);
+  const [failedPick, setFailedPick] = useState<string | null>(null);
+  // Announcements whose pick was refused for good (not worth asking again).
   const attempted = useRef<Set<string>>(new Set());
 
   // The gateway being replaced stays in the cloud's list for a poll or two after the revoke;
@@ -117,7 +134,7 @@ export default function ConnectRestaurantPage() {
   const generate = useGeneratePairingCode();
   const issueTerminal = useIssueTerminalCode();
   const revoke = useRevokeDevice();
-  const locateCode = useLocateGatewayCode();
+  const gatewayCandidates = useGatewayCandidates();
   const selectGateway = useSelectGateway();
   const statusQuery = usePairingCodeStatus(issued?.pairingCodeId ?? null);
   const status = statusQuery.data;
@@ -147,15 +164,22 @@ export default function ConnectRestaurantPage() {
   }, [step, devices]);
 
   const now = useNow(step === 'code' || step === 'devices');
+  // The list refreshes every 3 s; when that stops working the last answer must not keep looking
+  // current (a green "Na mreži" on a page that cannot reach the cloud is a false claim).
+  const stale =
+    Boolean(devices) &&
+    (devicesQuery.isError ||
+      (devicesQuery.dataUpdatedAt ? now - devicesQuery.dataUpdatedAt > STALE_AFTER_MS : false));
   const gatewayLeft = issued ? countdown(issued.expiresAt, now) : null;
   const expired = Boolean(issued) && (gatewayLeft === null || Boolean(status?.expired));
   const selectedLocation = locations.find((l) => l.id === locationId);
 
-  // Ask the cloud which gateways announced themselves while the code is waiting. The lookup also
-  // marks the code as "offered to a browser", after which the cloud only lets the gateway link
-  // with a recorded pick, so a single candidate is recorded here too rather than left dangling.
-  const locateRef = useRef(locateCode.mutateAsync);
-  locateRef.current = locateCode.mutateAsync;
+  // Ask the cloud which gateways were offered for this code while it waits. The route is matched
+  // on the address the device at the restaurant was seen at, so this works wherever the owner is.
+  // Once a device has asked, the cloud only lets a gateway link with a recorded pick, so a single
+  // candidate is recorded here too rather than left dangling.
+  const candidatesRef = useRef(gatewayCandidates.mutateAsync);
+  candidatesRef.current = gatewayCandidates.mutateAsync;
   const selectRef = useRef(selectGateway.mutateAsync);
   selectRef.current = selectGateway.mutateAsync;
   useEffect(() => {
@@ -168,37 +192,42 @@ export default function ConnectRestaurantPage() {
         await selectRef.current({ code, announceId: candidate.announceId });
         if (!cancelled) {
           setPicked(candidate.announceId);
+          setFailedPick(null);
           setError(null);
         }
       } catch (err) {
-        if (!cancelled) setError(errorText(err, 'Izbor gateway-a nije sačuvan. Pokušajte ponovo.'));
+        if (cancelled) return;
+        // The candidate becomes a button either way; only a refusal that will not change stops
+        // the automatic attempts, a flaky network or a busy server is asked again next round.
+        setFailedPick(candidate.announceId);
+        if (!isTransient(err)) {
+          attempted.current.add(candidate.announceId);
+          setError(errorText(err, 'Izbor gateway-a nije sačuvan. Pokušajte ponovo.'));
+        }
       }
     }
 
     async function look() {
       try {
-        const result = await locateRef.current(code);
+        const result = await candidatesRef.current(code);
         if (cancelled) return;
-        if (result.kind !== 'gateway') {
-          setCandidates([]);
+        setLocated(result.located);
+        setCandidates(result.candidates);
+        if (result.picked) {
+          setPicked(result.picked);
           return;
         }
-        setCandidates(result.candidates);
         if (result.candidates.length === 1) {
           const only = result.candidates[0];
-          // One automatic attempt per announcement: a refusal is shown, not retried every 10 s.
-          if (!attempted.current.has(only.announceId)) {
-            attempted.current.add(only.announceId);
-            await pick(only);
-          }
+          if (!attempted.current.has(only.announceId)) await pick(only);
         }
       } catch {
-        // A failed lookup only means nothing is shown yet; the next round asks again.
+        // A failed lookup only means nothing new is shown; the next round asks again.
       }
     }
 
     void look();
-    const timer = setInterval(() => void look(), LOCATE_EVERY_MS);
+    const timer = setInterval(() => void look(), CANDIDATES_EVERY_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -211,6 +240,7 @@ export default function ConnectRestaurantPage() {
     try {
       await selectGateway.mutateAsync({ code: issued.code, announceId: candidate.announceId });
       setPicked(candidate.announceId);
+      setFailedPick(null);
     } catch (err) {
       setError(errorText(err, 'Izbor gateway-a nije sačuvan. Pokušajte ponovo.'));
     }
@@ -221,6 +251,8 @@ export default function ConnectRestaurantPage() {
     setCopied(false);
     setCandidates([]);
     setPicked(null);
+    setLocated(false);
+    setFailedPick(null);
     attempted.current = new Set();
     try {
       const code = await generate.mutateAsync({
@@ -309,7 +341,7 @@ export default function ConnectRestaurantPage() {
 
   const stepIndex = STEPS.findIndex((s) => s.id === step);
   const startPage = `${origin}/uredjaj`;
-  const gatewayOnline = gateway?.status === 'online';
+  const gatewayOnline = gateway?.status === 'online' && !stale;
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -506,7 +538,9 @@ export default function ConnectRestaurantPage() {
               {`Unesite ovaj kod na prvom uređaju u lokalu, na adresi ${startPage}.`}
             </p>
 
-            {candidates.length > 1 && !picked && (
+            {!picked &&
+              (candidates.length > 1 ||
+                (candidates.length === 1 && failedPick === candidates[0].announceId)) && (
               <div className="space-y-2" role="group" aria-label="Izaberite gateway">
                 <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
                   Izaberite gateway
@@ -535,7 +569,17 @@ export default function ConnectRestaurantPage() {
               </div>
             )}
 
-            {!expired && (
+            {!expired && located && !picked && candidates.length === 0 && (
+              <p
+                role="status"
+                className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+              >
+                Gateway je pronađen, ali još nije potvrđen. Napravite novi kod ako se ovo ne
+                promeni.
+              </p>
+            )}
+
+            {!expired && !(located && !picked && candidates.length === 0) && (
               <p
                 role="status"
                 className="flex items-center gap-2 rounded-lg bg-primary-50/70 px-4 py-3 text-sm text-primary-800 dark:bg-primary-950/30 dark:text-primary-200"
@@ -563,6 +607,15 @@ export default function ConnectRestaurantPage() {
               </div>
             </div>
 
+            {stale && (
+              <p
+                role="alert"
+                className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+              >
+                Veza sa oblakom je prekinuta. Prikazano stanje uređaja možda nije tačno.
+              </p>
+            )}
+
             <div
               data-testid="gateway-row"
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 dark:border-white/10"
@@ -573,7 +626,7 @@ export default function ConnectRestaurantPage() {
                 </span>
                 <div>
                   <p className="font-medium text-gray-900 dark:text-white">{gateway.name}</p>
-                  <StatusLabel device={gateway} now={now} />
+                  <StatusLabel device={gateway} now={now} stale={stale} />
                 </div>
               </div>
               <button
@@ -602,6 +655,7 @@ export default function ConnectRestaurantPage() {
                 now={now}
                 startPage={startPage}
                 disabled={!gatewayOnline || issueTerminal.isPending}
+                reason={gatewayOnline ? null : 'Dostupno kad je gateway na mreži.'}
                 onIssue={() => issueTerminalCode('pos')}
               />
               <AddCard
@@ -612,6 +666,13 @@ export default function ConnectRestaurantPage() {
                 now={now}
                 startPage={startPage}
                 disabled={!gatewayOnline || issueTerminal.isPending || !stationId}
+                reason={
+                  !gatewayOnline
+                    ? 'Dostupno kad je gateway na mreži.'
+                    : !stationId
+                      ? 'Prvo izaberite stanicu.'
+                      : null
+                }
                 onIssue={() => issueTerminalCode('kds')}
               >
                 <label className="block text-xs font-medium text-gray-600 dark:text-gray-300">
@@ -663,7 +724,7 @@ export default function ConnectRestaurantPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-3">
-                        <StatusLabel device={t} now={now} />
+                        <StatusLabel device={t} now={now} stale={stale} />
                         {t.status !== 'waiting' && (
                           <button
                             type="button"
@@ -733,7 +794,15 @@ export default function ConnectRestaurantPage() {
 }
 
 /** The one place a status becomes words. The status itself is the cloud's, never derived here. */
-function StatusLabel({ device, now }: { device: DeviceSummary; now: number }) {
+function StatusLabel({
+  device,
+  now,
+  stale,
+}: {
+  device: DeviceSummary;
+  now: number;
+  stale: boolean;
+}) {
   if (device.status === 'waiting') {
     return <Badge tone="amber">Čeka kod</Badge>;
   }
@@ -741,7 +810,8 @@ function StatusLabel({ device, now }: { device: DeviceSummary; now: number }) {
     return <Badge tone="sky">Povezan</Badge>;
   }
   if (device.status === 'online') {
-    return <Badge tone="emerald">Na mreži</Badge>;
+    // The last answer, no longer confirmed: never green while the page cannot reach the cloud.
+    return <Badge tone={stale ? 'gray' : 'emerald'}>Na mreži</Badge>;
   }
   const minutes = device.lastSeenAt
     ? Math.max(1, Math.floor((now - new Date(device.lastSeenAt).getTime()) / 60000))
@@ -816,6 +886,7 @@ function AddCard({
   now,
   startPage,
   disabled,
+  reason,
   onIssue,
   children,
 }: {
@@ -826,6 +897,8 @@ function AddCard({
   now: number;
   startPage: string;
   disabled: boolean;
+  /** Why the button is disabled, said next to it; null when it is not. */
+  reason: string | null;
   onIssue: () => void;
   children?: ReactNode;
 }) {
@@ -870,6 +943,7 @@ function AddCard({
           </button>
         </div>
       )}
+      {reason && <p className="text-xs text-gray-500">{reason}</p>}
     </div>
   );
 }

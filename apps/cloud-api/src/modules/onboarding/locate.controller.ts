@@ -42,12 +42,21 @@ export class LocateController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Record which announced gateway the operator picked for a link code' })
   select(@Body() body: SelectCandidateDto, @Req() request: any) {
-    return this.locateService.selectCandidate(
-      body.code,
-      body.announceId,
-      request.ip,
-      request.tenantId
-    );
+    // The caller's address plays no part: the announcements are matched on the address locate
+    // recorded on the code, so an owner away from the restaurant can pick too.
+    return this.locateService.selectCandidate(body.code, body.announceId, request.tenantId);
+  }
+
+  // Authenticated twin of locate for the wizard's OWN code: same candidates, but matched on the
+  // address locate recorded on the code rather than on the caller. Polled every few seconds while
+  // the code waits, so the limit is higher than locate's.
+  @Post('locate/candidates')
+  @RequirePermission('settings.manage')
+  @Throttle({ default: { limit: 40, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Announced gateways offered for the wizard link code, wherever the owner is' })
+  candidates(@Body() body: LocateDto, @Req() request: any) {
+    return this.locateService.candidatesForCode(body.code, request.tenantId);
   }
 
   @Post('gateways/announce')

@@ -2311,6 +2311,10 @@ export const devicePairingCodes = pgTable(
     // Set by locate when it offered announced gateways for this code. From then on the code can
     // only be redeemed with a recorded pick (located_announce_id), never without one.
     locatedAt: timestamp('located_at', { withTimezone: true }),
+    // The public IP locate saw when it offered announced gateways for this code. The announcements
+    // the code may be picked from are matched on THIS address, not on whoever calls later, so an
+    // owner working away from the restaurant can still pick (the pick itself stays authenticated).
+    locatedIp: varchar('located_ip', { length: 64 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

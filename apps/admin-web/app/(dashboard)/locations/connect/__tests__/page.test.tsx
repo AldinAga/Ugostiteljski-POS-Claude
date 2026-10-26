@@ -1,13 +1,8 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import type {
-  DeviceSummary,
-  GatewayLocateResult,
-  LocationDevices,
-  PairingCodeStatus,
-} from '@/types';
+import type { DeviceSummary, GatewayCandidates, LocationDevices, PairingCodeStatus } from '@/types';
 
 const issueGateway = vi.fn();
 const issueTerminal = vi.fn();
@@ -16,6 +11,8 @@ const locate = vi.fn();
 const select = vi.fn();
 let status: PairingCodeStatus | undefined;
 let devices: LocationDevices | undefined;
+let devicesError = false;
+let devicesUpdatedAt: number | undefined;
 let canManage = true;
 
 vi.mock('@/stores/auth-store', () => ({
@@ -37,7 +34,11 @@ vi.mock('@/hooks', () => ({
   }),
   useGeneratePairingCode: () => ({ mutateAsync: issueGateway, isPending: false }),
   usePairingCodeStatus: (id: string | null) => ({ data: id ? status : undefined }),
-  useLocationDevices: (id: string | null) => ({ data: id ? devices : undefined }),
+  useLocationDevices: (id: string | null) => ({
+    data: id ? devices : undefined,
+    isError: devicesError,
+    dataUpdatedAt: devicesUpdatedAt,
+  }),
   useIssueTerminalCode: () => ({ mutateAsync: issueTerminal, isPending: false }),
   useRevokeDevice: () => ({ mutateAsync: revoke, isPending: false }),
   useKitchenStations: () => ({
@@ -46,7 +47,7 @@ vi.mock('@/hooks', () => ({
       { id: 'st-2', name: 'Hladna kuhinja', code: 'HLD' },
     ],
   }),
-  useLocateGatewayCode: () => ({ mutateAsync: locate, isPending: false }),
+  useGatewayCandidates: () => ({ mutateAsync: locate, isPending: false }),
   useSelectGateway: () => ({ mutateAsync: select, isPending: false }),
 }));
 
@@ -121,6 +122,8 @@ describe('Povezivanje restorana wizard', () => {
     canManage = true;
     status = undefined;
     devices = undefined;
+    devicesError = false;
+    devicesUpdatedAt = undefined;
     issueGateway.mockReset();
     issueTerminal.mockReset();
     revoke.mockReset();
@@ -140,7 +143,7 @@ describe('Povezivanje restorana wizard', () => {
       expiresAt: new Date(Date.now() + 600_000).toISOString(),
     });
     revoke.mockResolvedValue({});
-    locate.mockResolvedValue({ kind: 'none', reason: 'no_gateway_seen' } as GatewayLocateResult);
+    locate.mockResolvedValue({ located: false, picked: null, candidates: [] } as GatewayCandidates);
     select.mockResolvedValue({ ok: true });
   });
 
@@ -261,17 +264,25 @@ describe('Povezivanje restorana wizard', () => {
   });
 
   describe('which gateway answers to the code', () => {
-    const cands = (n: number): GatewayLocateResult => ({
-      kind: 'gateway',
+    const cands = (n: number, picked: string | null = null): GatewayCandidates => ({
+      located: true,
+      picked,
       candidates: Array.from({ length: n }, (_, i) => ({
-        url: `http://192.168.1.${50 + i}:3100/#kod=K7QM3XPA`,
         hostname: `gw-${i + 1}`,
         announceId: `announce-${i + 1}`.padEnd(16, '0'),
         fingerprint: ['H4B5', 'Q9RW'][i],
       })),
     });
+    const err = (message: string, statusCode?: number) =>
+      Object.assign(new Error(message), statusCode ? { statusCode } : {});
+    const tick = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
 
-    it('lists several gateways with their fingerprints and records the pick', async () => {
+    it('the owner sees candidates from elsewhere: the page asks the candidates route with its own code', async () => {
+      // The cloud answers with what the device at the restaurant was offered; nothing in the
+      // request depends on where the owner's browser is.
       locate.mockResolvedValue(cands(2));
       render(<ConnectRestaurantPage />);
       await issueCode();
@@ -279,8 +290,15 @@ describe('Povezivanje restorana wizard', () => {
       expect(locate).toHaveBeenCalledWith('K7QM3XPA');
       expect(screen.getByText('H4B5')).toBeTruthy();
       expect(screen.getByText('Q9RW')).toBeTruthy();
-      expect(select).not.toHaveBeenCalled();
+      expect(screen.getByText(/Oznaka mora da se poklapa/)).toBeTruthy();
+    });
 
+    it('lists several gateways with their fingerprints and records the pick', async () => {
+      locate.mockResolvedValue(cands(2));
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+
+      expect(select).not.toHaveBeenCalled();
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: /gw-2/ }));
       });
@@ -306,8 +324,9 @@ describe('Povezivanje restorana wizard', () => {
     it('shows the cloud refusal when the first pick is already final', async () => {
       locate.mockResolvedValue(cands(2));
       select.mockRejectedValue(
-        new Error(
-          'Gateway je za ovaj kod već izabran. Napravite novi kod ako ste izabrali pogrešan.'
+        err(
+          'Gateway je za ovaj kod već izabran. Napravite novi kod ako ste izabrali pogrešan.',
+          409
         )
       );
       render(<ConnectRestaurantPage />);
@@ -318,6 +337,87 @@ describe('Povezivanje restorana wizard', () => {
       expect(screen.getByRole('alert').textContent).toContain(
         'Gateway je za ovaj kod već izabran.'
       );
+    });
+
+    describe('when the automatic pick of a single gateway fails', () => {
+      beforeEach(() => {
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('a 429 then success picks the candidate', async () => {
+        locate.mockResolvedValue(cands(1));
+        select.mockRejectedValueOnce(err('Previše zahteva.', 429)).mockResolvedValue({ ok: true });
+        render(<ConnectRestaurantPage />);
+        await issueCode();
+        expect(select).toHaveBeenCalledTimes(1);
+        // Not final: no error is shown, the next round asks again.
+        expect(screen.queryByRole('alert')).toBeNull();
+
+        await tick(3000);
+        expect(select).toHaveBeenCalledTimes(2);
+        expect(screen.queryByRole('button', { name: /gw-1/ })).toBeNull();
+
+        // Picked: the polling stops.
+        await tick(9000);
+        expect(select).toHaveBeenCalledTimes(2);
+      });
+
+      it('a 409 stops retrying and shows the message', async () => {
+        locate.mockResolvedValue(cands(1));
+        select.mockRejectedValue(
+          err(
+            'Gateway je za ovaj kod već izabran. Napravite novi kod ako ste izabrali pogrešan.',
+            409
+          )
+        );
+        render(<ConnectRestaurantPage />);
+        await issueCode();
+        await tick(9000);
+
+        expect(select).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('alert').textContent).toContain(
+          'Gateway je za ovaj kod već izabran.'
+        );
+      });
+
+      it('the single candidate is offered as a button after a failure', async () => {
+        locate.mockResolvedValue(cands(1));
+        select.mockRejectedValueOnce(err('Nema veze.')).mockResolvedValue({ ok: true });
+        render(<ConnectRestaurantPage />);
+        await issueCode();
+
+        const button = screen.getByRole('button', { name: /gw-1/ });
+        expect(screen.getByText('H4B5')).toBeTruthy();
+        await act(async () => {
+          fireEvent.click(button);
+        });
+        expect(select).toHaveBeenLastCalledWith({
+          code: 'K7QM3XPA',
+          announceId: 'announce-1'.padEnd(16, '0'),
+        });
+      });
+    });
+
+    it('says honestly that the gateway was found but not confirmed when no candidate is visible', async () => {
+      locate.mockResolvedValue({ located: true, picked: null, candidates: [] });
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+
+      expect(
+        screen.getByText(
+          'Gateway je pronađen, ali još nije potvrđen. Napravite novi kod ako se ovo ne promeni.'
+        )
+      ).toBeTruthy();
+      expect(screen.queryByText(/Čekam da gateway iskoristi kod/)).toBeNull();
+    });
+
+    it('keeps the plain waiting line while nothing has been located', async () => {
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+      expect(screen.getByText(/Čekam da gateway iskoristi kod/)).toBeTruthy();
     });
   });
 
@@ -456,6 +556,51 @@ describe('Povezivanje restorana wizard', () => {
       const link = within(panel).getByRole('link', { name: /192\.168\.1\.50:3100/ });
       expect(link.getAttribute('href')).toBe('http://192.168.1.50:3100');
       expect(within(panel).getByRole('img', { name: /QR/ })).toBeTruthy();
+    });
+
+    it('a failed poll never leaves a green Na mreži on the page', async () => {
+      devices = devicesWith({
+        terminals: [terminal({ status: 'online', lastSeenAt: minutesAgo(0) })],
+      });
+      devicesError = true;
+      await openDevices();
+      expect(screen.getByText(/Veza sa oblakom je prekinuta/)).toBeTruthy();
+      // The last answer is still shown, but not as a confirmed, green state.
+      const row = screen.getByTestId('device-row');
+      expect(within(row).getByText('Na mreži').className).not.toMatch(/emerald/);
+      expect(
+        (screen.getByRole('button', { name: /Dodaj kasu/ }) as HTMLButtonElement).disabled
+      ).toBe(true);
+    });
+
+    it('an answer older than 15 seconds counts as stale too', async () => {
+      devices = devicesWith();
+      devicesUpdatedAt = Date.now() - 30_000;
+      await openDevices();
+      expect(screen.getByText(/Veza sa oblakom je prekinuta/)).toBeTruthy();
+    });
+
+    it('a fresh answer shows no warning and a green Na mreži', async () => {
+      devices = devicesWith({
+        terminals: [terminal({ status: 'online', lastSeenAt: minutesAgo(0) })],
+      });
+      devicesUpdatedAt = Date.now();
+      await openDevices();
+      expect(screen.queryByText(/Veza sa oblakom je prekinuta/)).toBeNull();
+      expect(within(screen.getByTestId('device-row')).getByText('Na mreži').className).toMatch(
+        /emerald/
+      );
+    });
+
+    it('says why the add buttons are disabled until the gateway is Na mreži', async () => {
+      devices = devicesWith({
+        gateway: { ...devicesWith().gateway!, status: 'linked', lastSeenAt: null },
+      });
+      await openDevices();
+      expect(screen.getAllByText('Dostupno kad je gateway na mreži.')).toHaveLength(2);
+      expect(
+        (screen.getByRole('button', { name: /Dodaj kasu/ }) as HTMLButtonElement).disabled
+      ).toBe(true);
     });
 
     it('never prints a raw id in the normal view', async () => {

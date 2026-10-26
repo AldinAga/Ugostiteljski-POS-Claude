@@ -24,6 +24,15 @@ const STALE_AFTER_MS = 2 * 60 * 1000;
 /** Also the cap on live announcements per public IP, so a flood cannot crowd out the real one. */
 const MAX_CANDIDATES = 5;
 
+/** What the wizard may see of the gateways its own link code was offered. */
+export interface LocatedCandidates {
+  /** locate has offered announced gateways for this code (from the restaurant's address). */
+  located: boolean;
+  /** The announcement already picked for the code, if any. */
+  picked: string | null;
+  candidates: { hostname: string; announceId: string; fingerprint: string }[];
+}
+
 export type LocateResult =
   | { kind: 'terminal'; url: string; stale: boolean }
   | {
@@ -223,13 +232,14 @@ export class LocateService {
           fingerprint: fingerprintOf(r.secretHash as string),
         }));
       if (!candidates.length) return NO_GATEWAY;
-      // The ONE write locate makes. It marks the code as "offered to a browser", which can only
-      // tighten things: redeem then demands a recorded pick. It is a conditional UPDATE on a code
+      // The ONE write locate makes. It marks the code as "offered to a browser" and remembers the
+      // public address it was offered to (the candidates and the owner's pick are matched on that
+      // address, not on whoever calls later). It can only tighten things: redeem then demands a recorded pick. It is a conditional UPDATE on a code
       // that already proved live above, idempotent (located_at IS NULL), and it grants nothing, so
       // a repeated or racing locate cannot widen who may redeem. It never touches redeemed_at.
       await this.db
         .update(schema.devicePairingCodes)
-        .set({ locatedAt: now })
+        .set({ locatedAt: now, locatedIp: callerIp })
         .where(
           and(
             eq(schema.devicePairingCodes.codeHash, sha256Hex(code)),
@@ -247,24 +257,85 @@ export class LocateService {
   }
 
   /**
-   * Public: the wizard records which announcement the operator picked for this gateway link
-   * code. Separate from locate, which never writes. That the announcement is live, from the
-   * caller's IP and has a secret is part of the UPDATE itself, so the grant is only touched when
-   * it is still a live, unredeemed gateway link code of the caller's tenant. A miss is the same 404; a
-   * code that already has a pick answers 409, because the first pick is final.
+   * Authenticated: the wizard asks which announced gateways its own live link code was offered.
+   * The announcements are matched on the address LOCATE recorded on the code (located_ip), not on
+   * the caller's, so an owner away from the restaurant still sees what the device at the
+   * restaurant was shown. The code is looked up with the session's tenant in the predicate; an
+   * unknown code, another tenant's code and a code that was never located all answer the same
+   * empty shape. The fingerprint on each candidate stays the check against a planted announcement.
+   */
+  async candidatesForCode(rawCode: string, tenantId: string): Promise<LocatedCandidates> {
+    const empty: LocatedCandidates = { located: false, picked: null, candidates: [] };
+    if (typeof rawCode !== 'string' || !isWellFormedCode(rawCode) || !tenantId) return empty;
+    const now = this.now();
+    const [code] = await this.db
+      .select({
+        locatedIp: schema.devicePairingCodes.locatedIp,
+        picked: schema.devicePairingCodes.locatedAnnounceId,
+      })
+      .from(schema.devicePairingCodes)
+      .where(
+        and(
+          eq(schema.devicePairingCodes.codeHash, sha256Hex(normalizeCode(rawCode))),
+          eq(schema.devicePairingCodes.tenantId, tenantId),
+          eq(schema.devicePairingCodes.deviceType, 'site_gateway'),
+          isNull(schema.devicePairingCodes.authorityDeviceId),
+          isNull(schema.devicePairingCodes.redeemedAt),
+          gt(schema.devicePairingCodes.expiresAt, now),
+          isNotNull(schema.devicePairingCodes.locatedIp)
+        )
+      )
+      .limit(1);
+    if (!code?.locatedIp) return empty;
+
+    const rows: { announceId: string; hostname: string; secretHash: string | null }[] =
+      await this.db
+        .select({
+          announceId: schema.gatewayAnnouncements.announceId,
+          hostname: schema.gatewayAnnouncements.hostname,
+          secretHash: schema.gatewayAnnouncements.secretHash,
+        })
+        .from(schema.gatewayAnnouncements)
+        .where(
+          and(
+            eq(schema.gatewayAnnouncements.publicIp, code.locatedIp),
+            isNotNull(schema.gatewayAnnouncements.secretHash),
+            gt(
+              schema.gatewayAnnouncements.lastSeenAt,
+              new Date(now.getTime() - ANNOUNCEMENT_WINDOW_MS)
+            )
+          )
+        )
+        // Oldest first, as in locate: fresh announcements must not displace the real gateway.
+        .orderBy(asc(schema.gatewayAnnouncements.firstSeenAt))
+        .limit(MAX_CANDIDATES);
+    return {
+      located: true,
+      picked: code.picked ?? null,
+      candidates: rows
+        .filter((r) => r.secretHash)
+        .map((r) => ({
+          hostname: r.hostname,
+          announceId: r.announceId,
+          fingerprint: fingerprintOf(r.secretHash as string),
+        })),
+    };
+  }
+
+  /**
+   * Authenticated: the wizard records which announcement the owner picked for this gateway link
+   * code. Separate from locate, which only marks the code. That the announcement is live, from the
+   * address locate recorded on the code (not the caller's) and has a secret is part of the UPDATE
+   * itself, so the grant is only touched when it is still a live, unredeemed, already located
+   * gateway link code of the session's tenant. A miss is the same 404; a code that already has a
+   * pick answers 409, because the first pick is final.
    */
   async selectCandidate(
     rawCode: string,
     announceId: string,
-    callerIp: string,
     tenantId: string
   ): Promise<{ ok: true }> {
-    if (
-      typeof rawCode !== 'string' ||
-      !isWellFormedCode(rawCode) ||
-      isPrivateOrLoopbackIp(callerIp) ||
-      !tenantId
-    ) {
+    if (typeof rawCode !== 'string' || !isWellFormedCode(rawCode) || !tenantId) {
       throw new NotFoundException(SELECT_NOT_FOUND);
     }
     const now = this.now();
@@ -282,13 +353,14 @@ export class LocateService {
           // (or one from a session of another tenant) matches nothing.
           eq(schema.devicePairingCodes.tenantId, tenantId),
           isNull(schema.devicePairingCodes.locatedAnnounceId),
+          isNotNull(schema.devicePairingCodes.locatedIp),
           eq(schema.devicePairingCodes.deviceType, 'site_gateway'),
           isNull(schema.devicePairingCodes.authorityDeviceId),
           isNull(schema.devicePairingCodes.redeemedAt),
           gt(schema.devicePairingCodes.expiresAt, now),
           sql`exists (select 1 from ${schema.gatewayAnnouncements}
                 where ${schema.gatewayAnnouncements.announceId} = ${announceId}
-                  and ${schema.gatewayAnnouncements.publicIp} = ${callerIp}
+                  and ${schema.gatewayAnnouncements.publicIp} = ${schema.devicePairingCodes.locatedIp}
                   and ${schema.gatewayAnnouncements.secretHash} is not null
                   and ${schema.gatewayAnnouncements.lastSeenAt} > ${liveSince})`
         )

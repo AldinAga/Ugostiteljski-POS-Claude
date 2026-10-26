@@ -1,0 +1,12 @@
+-- Picking the gateway for a link code used to require the owner's browser to share the restaurant's
+-- public IP: locate and select both matched announcements on the CALLER's address. The device that
+-- types the code (the /uredjaj page) is at the restaurant, the owner running the wizard often is
+-- not, so locate there marked the code "located" (redeem then demands a recorded pick) while the
+-- wizard could never see the candidates or make the pick, and the code simply died.
+--
+-- located_ip records the public IP locate saw when it offered announced gateways. The wizard's
+-- candidate list and select now match announcements on that stored address, so the owner can pick
+-- from anywhere. The pick stays authenticated, tenant scoped and first-pick-final; the
+-- fingerprint shown beside each candidate remains the protection against a planted announcement.
+-- Codes located before this migration have no address and cannot be picked; they live 10 minutes.
+ALTER TABLE "device_pairing_codes" ADD COLUMN IF NOT EXISTS "located_ip" varchar(64);

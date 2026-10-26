@@ -44,7 +44,7 @@ export {
   useLocationDevices,
   useRevokeDevice,
   useKitchenStations,
-  useLocateGatewayCode,
+  useGatewayCandidates,
   useSelectGateway,
   useCreateLocation,
   useUpdateLocation,

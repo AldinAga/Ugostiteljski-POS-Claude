@@ -1181,18 +1181,22 @@ export interface LocationDevices {
   legacyTerminalCount: number;
 }
 
-// POST /onboarding/locate — the gateways that announced themselves from the caller's public IP.
+// POST /onboarding/locate/candidates — `settings.manage`. The gateways that announced themselves
+// at the address the device at the restaurant was seen at, for the wizard's own live link code.
 export interface GatewayCandidate {
-  url: string;
   hostname: string;
   announceId: string;
+  /** Four characters the gateway shows on its own screen; the owner compares them. */
   fingerprint: string;
 }
 
-export type GatewayLocateResult =
-  | { kind: 'terminal'; url: string; stale: boolean }
-  | { kind: 'gateway'; candidates: GatewayCandidate[] }
-  | { kind: 'none'; reason: 'not_found' | 'no_gateway_seen' };
+export interface GatewayCandidates {
+  /** A device at the restaurant has already asked for this code. */
+  located: boolean;
+  /** The announcement already picked for the code, if any. */
+  picked: string | null;
+  candidates: GatewayCandidate[];
+}
 
 export interface KitchenStationOption {
   id: string;

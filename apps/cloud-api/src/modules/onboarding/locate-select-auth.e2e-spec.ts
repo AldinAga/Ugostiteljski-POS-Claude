@@ -20,14 +20,19 @@ import { MetricsService } from '../metrics/metrics.service';
 import { LocateController } from './locate.controller';
 import { LocateService } from './locate.service';
 
-function post(app: INestApplication, headers: Record<string, string>, body: unknown) {
+function post(
+  app: INestApplication,
+  headers: Record<string, string>,
+  body: unknown,
+  path = '/onboarding/locate/select'
+) {
   const addr: any = app.getHttpServer().address();
   return new Promise<{ status: number }>((resolve, reject) => {
     const req = http.request(
       {
         host: '127.0.0.1',
         port: addr.port,
-        path: '/onboarding/locate/select',
+        path,
         method: 'POST',
         headers: { 'content-type': 'application/json', ...headers },
       },
@@ -46,13 +51,14 @@ describe('POST /onboarding/locate/select authentication', () => {
   let tokens: AuthTokenService;
   const canAccess = jest.fn();
   const selectCandidate = jest.fn();
+  const candidatesForCode = jest.fn();
   const body = { code: 'K7QM3XPA', announceId: 'a'.repeat(24) };
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [LocateController],
       providers: [
-        { provide: LocateService, useValue: { selectCandidate } },
+        { provide: LocateService, useValue: { selectCandidate, candidatesForCode } },
         { provide: SessionCookieService, useValue: new SessionCookieService(new ConfigService()) },
         Reflector,
         {
@@ -76,6 +82,7 @@ describe('POST /onboarding/locate/select authentication', () => {
   beforeEach(() => {
     canAccess.mockReset();
     selectCandidate.mockReset();
+    candidatesForCode.mockReset();
   });
 
   it('answers 401 without a session and never reaches the service', async () => {
@@ -98,11 +105,38 @@ describe('POST /onboarding/locate/select authentication', () => {
     const { token } = tokens.issueAccessToken('emp-1', 't-1');
     const res = await post(app, { authorization: `Bearer ${token}`, 'x-tenant-id': 't-1' }, body);
     expect(res.status).toBe(200);
-    expect(selectCandidate).toHaveBeenCalledWith(
-      body.code,
-      body.announceId,
-      expect.anything(),
-      't-1'
-    );
+    expect(selectCandidate).toHaveBeenCalledWith(body.code, body.announceId, 't-1');
+  });
+
+  describe('POST /onboarding/locate/candidates', () => {
+    const path = '/onboarding/locate/candidates';
+
+    it('answers 401 without a session and 403 without settings.manage', async () => {
+      expect((await post(app, {}, { code: body.code }, path)).status).toBe(401);
+      canAccess.mockResolvedValue(false);
+      const { token } = tokens.issueAccessToken('emp-1', 't-1');
+      const res = await post(
+        app,
+        { authorization: 'Bearer ' + token, 'x-tenant-id': 't-1' },
+        { code: body.code },
+        path
+      );
+      expect(res.status).toBe(403);
+      expect(candidatesForCode).not.toHaveBeenCalled();
+    });
+
+    it('reads the tenant from the session, never from the body', async () => {
+      canAccess.mockResolvedValue(true);
+      candidatesForCode.mockResolvedValue({ located: false, picked: null, candidates: [] });
+      const { token } = tokens.issueAccessToken('emp-1', 't-1');
+      const res = await post(
+        app,
+        { authorization: 'Bearer ' + token, 'x-tenant-id': 't-1' },
+        { code: body.code, tenantId: 't-evil' },
+        path
+      );
+      expect(res.status).toBe(200);
+      expect(candidatesForCode).toHaveBeenCalledWith(body.code, 't-1');
+    });
   });
 });
