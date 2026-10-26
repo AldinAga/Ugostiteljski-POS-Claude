@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { stationApi } from '@/api/endpoints';
 import { KDSStation } from '@/types/kds';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useDeviceLivenessPoll } from '@/hooks/useDeviceLivenessPoll';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { logger } from '@/utils/logger';
 import styles from './Dashboard.module.css';
@@ -19,6 +20,11 @@ export function Dashboard() {
   // A screen that already has its station (from its code, or chosen earlier) goes straight to
   // that board and never lists the others.
   const skipList = gateway && !!chosenStationId;
+
+  // The picker makes no request after its first load, so a screen revoked while it waits here
+  // would never find out; the poll sends it back to the code screen. Not needed once it has a
+  // station: the board syncs on its own interval.
+  useDeviceLivenessPoll(!skipList);
 
   useEffect(() => {
     if (skipList) return;

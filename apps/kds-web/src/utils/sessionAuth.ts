@@ -80,6 +80,34 @@ export function deviceHeaders(): Record<string, string> {
     : {};
 }
 
+/**
+ * Asks the proxy whether this screen is still accepted, without any session. Twin of pos-web's
+ * probeDeviceAccepted (apps/pos-web/src/utils/sessionAuth.ts); the two apps share no package for
+ * this, so it is mirrored deliberately and the two must change together.
+ *
+ * It exists for screens that make no request of their own (the station picker), so a screen
+ * revoked while it waits there would otherwise never notice. GET /auth/me passes the same device
+ * authentication as every proxied call. Only a rejection BY CODE clears the credential: a plain
+ * 401 (there is no staff session here), a 503 from a cloud outage, TERMINAL_PENDING and a failed
+ * request say nothing about the screen being dead.
+ */
+export async function probeDeviceAccepted(): Promise<void> {
+  if (!servedByGateway() || !readDeviceCredential()) return;
+  let response: Response;
+  try {
+    response = await fetch(`${PROXIED_API_BASE}/auth/me`, {
+      method: 'GET',
+      headers: { [COOKIE_CAPABLE_HEADER]: '1', ...deviceHeaders() },
+      cache: 'no-store',
+    });
+  } catch {
+    return; // Gateway or network unreachable: nothing is known about the credential.
+  }
+  if (response.ok) return;
+  const body = await response.json().catch(() => null);
+  if (isDeviceRejectionBody(body)) handleDeviceRejection(body);
+}
+
 /** A refused terminal clears itself and lands on the code screen; anything else is an error. */
 async function failRequest(response: Response, what: string): Promise<never> {
   let body: unknown;
