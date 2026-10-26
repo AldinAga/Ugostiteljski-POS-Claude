@@ -9,6 +9,8 @@ import axios from 'axios';
 export const PAIRING_VERIFY_PATH = '/api/pairing/verify';
 /** Redeems the 8-character code the cloud issues (gateway origin only). */
 export const PAIRING_REDEEM_PATH = '/api/pairing/redeem';
+/** A screen on the gateway's NEW address proves itself with its locator token (utils/adopt.ts). */
+export const PAIRING_ADOPT_PATH = '/api/pairing/adopt';
 
 const instance = axios.create({
   timeout: Number(import.meta.env.VITE_API_TIMEOUT) || 10000,
