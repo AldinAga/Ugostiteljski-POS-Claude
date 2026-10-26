@@ -272,6 +272,10 @@ const EXEMPT_ROUTES = new Set<string>([
   // control is the code (single-use at the cloud, 8 characters) plus the SAME limiter as /verify,
   // applied before any cloud call; see the route in api/routes.ts.
   'POST /api/pairing/redeem',
+  // A terminal paired through the cloud code, on the gateway's NEW address, holds no credential
+  // on that origin. Its control is the 256-bit locator token (stored here only as SHA-256) plus
+  // the same limiter; success rotates the credential. See the route in api/routes.ts.
+  'POST /api/pairing/adopt',
   // The local service page (api/admin-page.ts): static markup and its script, no data and no
   // secret. Everything the page DOES goes through the protected API with the service token.
   'GET /admin',

@@ -81,12 +81,20 @@ CREATE TABLE IF NOT EXISTS device (
   cloud_device_id TEXT,
   last_seen_at TEXT,
   app_version TEXT,
+  -- v19: SHA-256 of the cloud locator token handed to the terminal at redeem. When the gateway's
+  -- address changes, the terminal's new origin has no stored credential; it proves it is this
+  -- terminal with the token (POST /api/pairing/adopt) and gets a fresh credential. NULL for
+  -- offline-paired (6-digit) terminals, which never received a token and cannot adopt.
+  locator_hash TEXT,
+  -- v19: the station the cloud code named, so an adopted kitchen screen opens on it again.
+  kitchen_station_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_device_site ON device(site_id);
 CREATE INDEX IF NOT EXISTS idx_device_status ON device(status);
+CREATE INDEX IF NOT EXISTS idx_device_locator_hash ON device(locator_hash);
 
 -- Local config storage
 CREATE TABLE IF NOT EXISTS local_config (

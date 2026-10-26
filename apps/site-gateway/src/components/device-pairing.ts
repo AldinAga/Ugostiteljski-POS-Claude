@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
-import { generateDeviceCredential, sha256Hex } from '../core/device-auth.js';
+import { generateDeviceCredential, sha256Hex, timingSafeEqualHex } from '../core/device-auth.js';
 import type { TerminalClaimClient } from './cloud-terminal-claim.js';
 
 export interface DevicePairingCode {
@@ -412,8 +412,9 @@ export class DevicePairingService {
         .prepare(
           `INSERT INTO device
              (id, site_id, name, credential_hash, tenant_id, location_id, status,
-              device_type, origin, cloud_device_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'cloud', ?, ?, ?)`
+              device_type, origin, cloud_device_id, locator_hash, kitchen_station_id,
+              created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'cloud', ?, ?, ?, ?, ?)`
         )
         .run(
           claim.deviceId,
@@ -424,6 +425,9 @@ export class DevicePairingService {
           claim.locationId,
           claim.deviceType,
           claim.deviceId,
+          // Only the digest: the token itself stays with the terminal (see adoptByLocator).
+          sha256Hex(claim.locatorToken),
+          claim.kitchenStationId ?? null,
           now,
           now
         );
@@ -455,6 +459,70 @@ export class DevicePairingService {
       locatorToken: claim.locatorToken,
       deviceType: claim.deviceType,
       kitchenStationId: claim.kitchenStationId ?? null,
+    };
+  }
+
+  /**
+   * A terminal paired through the cloud code proves who it is with its locator token after the
+   * gateway's address changed (the browser's storage is per origin, so the new address holds no
+   * credential). The row is found by the token's digest, the digests are compared in constant
+   * time, and the credential is ROTATED: the old one, wherever it still sits, stops working.
+   *
+   * Unknown, revoked and malformed all answer the same refusal as an invalid code, so the route
+   * tells a guesser nothing. The token is never logged. Offline-paired (6-digit) terminals never
+   * received a token, so they have no locator_hash and cannot adopt: they ask for a code.
+   */
+  adoptByLocator(locatorToken: unknown): CloudRedeemOutcome {
+    const refused = { ...INVALID_CODE_OUTCOME, countsAsFailure: true } as const;
+    // The cloud mints the token as 32 random bytes in lowercase hex and hashes it as is.
+    if (typeof locatorToken !== 'string' || !/^[0-9a-f]{64}$/.test(locatorToken)) {
+      return refused;
+    }
+    const digest = sha256Hex(locatorToken);
+    const row = this.db
+      .prepare(
+        `SELECT * FROM device
+         WHERE locator_hash = ? AND status = 'active' AND origin = 'cloud'
+           AND credential_hash IS NOT NULL
+         LIMIT 1`
+      )
+      .get(digest) as
+      | (DeviceRow & {
+          locator_hash: string;
+          credential_hash: string;
+          device_type: string | null;
+          kitchen_station_id: string | null;
+        })
+      | undefined;
+    if (!row || !timingSafeEqualHex(row.locator_hash, digest)) {
+      this.logger.warn('A terminal adoption was refused (unknown or revoked locator)');
+      return refused;
+    }
+    if (row.device_type !== 'pos' && row.device_type !== 'kds') return refused;
+
+    // A claim, not a read-then-write: the UPDATE only lands while the row is still active and
+    // still holds the credential read above, so two adoptions at once give one credential.
+    const credential = generateDeviceCredential();
+    const now = new Date().toISOString();
+    const changed = this.db
+      .prepare(
+        `UPDATE device SET credential_hash = ?, updated_at = ?
+         WHERE id = ? AND status = 'active' AND locator_hash = ? AND credential_hash = ?`
+      )
+      .run(sha256Hex(credential), now, row.id, digest, row.credential_hash).changes;
+    if (changed !== 1) return refused;
+
+    this.logger.info(
+      { deviceId: row.id, deviceType: row.device_type },
+      'Terminal adopted on a new gateway address; its credential was rotated'
+    );
+    return {
+      ok: true,
+      device: toPairedDevice({ ...row, updated_at: now }),
+      credential,
+      locatorToken,
+      deviceType: row.device_type,
+      kitchenStationId: row.kitchen_station_id ?? null,
     };
   }
 

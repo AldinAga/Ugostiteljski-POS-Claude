@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -198,6 +198,14 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     addColumnIfMissing(db, 'device', 'cloud_device_id', 'cloud_device_id TEXT');
     addColumnIfMissing(db, 'device', 'last_seen_at', 'last_seen_at TEXT');
     addColumnIfMissing(db, 'device', 'app_version', 'app_version TEXT');
+  }
+
+  // v18 -> v19: a terminal can adopt itself after the gateway's LAN address changes (DHCP). The
+  // locator token was never stored before, so existing rows keep NULL and cannot adopt: such a
+  // terminal asks for a code after an address change, exactly as before. Nothing is guessed.
+  if (fromVersion > 0 && fromVersion < 19 && tableExistsSync(db, 'device')) {
+    addColumnIfMissing(db, 'device', 'locator_hash', 'locator_hash TEXT');
+    addColumnIfMissing(db, 'device', 'kitchen_station_id', 'kitchen_station_id TEXT');
   }
 }
 

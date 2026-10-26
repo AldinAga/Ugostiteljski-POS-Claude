@@ -27,6 +27,8 @@ const OTHER_LOCATION_CODE = 'ZZZZ2222';
 const UNREADABLE_CODE = 'UNRD2222';
 /** The cloud hands back a terminal of another tenant. */
 const FOREIGN_TENANT_CODE = 'FRGN2222';
+/** The cloud mints a locator as 32 random bytes in hex (onboarding LOCATOR_RE). */
+const LOCATOR_TOKEN = 'a1'.repeat(32);
 
 interface FakeCloud {
   baseUrl: string;
@@ -74,7 +76,7 @@ async function startFakeCloud(): Promise<FakeCloud> {
         kitchenStationId: 'station-1',
         tenantId: body.code === FOREIGN_TENANT_CODE ? 'tenant-b' : 'tenant-a',
         locationId: 'loc-a',
-        locatorToken: 'locator-secret',
+        locatorToken: LOCATOR_TOKEN,
       });
     });
   });
@@ -90,7 +92,14 @@ async function startFakeCloud(): Promise<FakeCloud> {
   };
 }
 
-const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
+/** Everything logged, serialised, so a test can prove a secret never reached the log. */
+const logged: string[] = [];
+const record =
+  () =>
+  (...args: unknown[]) => {
+    logged.push(JSON.stringify(args));
+  };
+const logger = { info: record(), warn: record(), error: record(), debug: record() } as any;
 
 function makeConfig(): Config {
   return {
@@ -156,7 +165,7 @@ describe('POST /api/pairing/redeem', () => {
     expect(body.device.id).toBe(CLOUD_TERMINAL_ID);
     expect(body.deviceType).toBe('kds');
     expect(body.kitchenStationId).toBe('station-1');
-    expect(body.locatorToken).toBe('locator-secret');
+    expect(body.locatorToken).toBe(LOCATOR_TOKEN);
     expect(typeof body.credential).toBe('string');
     expect(body.credential).toMatch(/^[0-9a-f]{64}$/);
 
@@ -391,5 +400,103 @@ describe('POST /api/pairing/redeem', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('GATEWAY_REJECTED');
     expect(rows()).toHaveLength(0);
+  });
+
+  describe('POST /api/pairing/adopt (the gateway moved to a new address)', () => {
+    const adopt = (payload: unknown) =>
+      app.inject({ method: 'POST', url: '/api/pairing/adopt', payload: payload as never });
+    const asDevice = (id: string, credential: string) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/pairing/devices',
+        headers: { 'x-device-id': id, 'x-device-credential': credential },
+      });
+
+    it('a redeem stores only the SHA-256 of the locator token, and the station', async () => {
+      await redeem({ code: GOOD_CODE });
+      const [row] = rows();
+      expect(row.locator_hash).toBe(sha256Hex(LOCATOR_TOKEN));
+      expect(row.kitchen_station_id).toBe('station-1');
+      expect(JSON.stringify(row)).not.toContain(LOCATOR_TOKEN);
+    });
+
+    it('rotates the credential: the new one works, the old one stops working', async () => {
+      const paired = (await redeem({ code: GOOD_CODE })).json();
+      const res = await adopt({ locatorToken: LOCATOR_TOKEN });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.device.id).toBe(CLOUD_TERMINAL_ID);
+      expect(body.device.tenantId).toBe('tenant-a');
+      expect(body.device.locationId).toBe('loc-a');
+      expect(body.deviceType).toBe('kds');
+      expect(body.kitchenStationId).toBe('station-1');
+      expect(body.credential).toMatch(/^[0-9a-f]{64}$/);
+      expect(body.credential).not.toBe(paired.credential);
+      expect(rows()[0].credential_hash).toBe(sha256Hex(body.credential));
+
+      expect((await asDevice(CLOUD_TERMINAL_ID, body.credential)).statusCode).toBe(200);
+      expect((await asDevice(CLOUD_TERMINAL_ID, paired.credential)).statusCode).toBe(401);
+    });
+
+    it('an unknown token gets the same refusal as an invalid code', async () => {
+      await redeem({ code: GOOD_CODE });
+      const unknownCode = (await redeem({ code: 'ABCD2345' })).json();
+      const res = await adopt({ locatorToken: 'b2'.repeat(32) });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual(unknownCode);
+      expect(res.json().credential).toBeUndefined();
+    });
+
+    it('a revoked terminal cannot adopt, and keeps no credential', async () => {
+      await redeem({ code: GOOD_CODE });
+      await pairing.removeDevice(CLOUD_TERMINAL_ID);
+      const res = await adopt({ locatorToken: LOCATOR_TOKEN });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe('INVALID_CODE');
+      expect(rows()[0].credential_hash).toBeNull();
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['empty', ''],
+      ['a number', 12],
+      ['an object', { $ne: '' }],
+      ['too long', 'a'.repeat(500)],
+    ])('a malformed token (%s) is refused like an unknown one', async (_label, token) => {
+      await redeem({ code: GOOD_CODE });
+      const res = await adopt(token === undefined ? {} : { locatorToken: token });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe('INVALID_CODE');
+    });
+
+    it('failures share the pairing limiter, and a success gives its slot back', async () => {
+      await redeem({ code: GOOD_CODE });
+      expect((await adopt({ locatorToken: LOCATOR_TOKEN })).statusCode).toBe(200);
+      for (let i = 0; i < 3; i++) {
+        expect((await adopt({ locatorToken: 'c3'.repeat(32) })).statusCode).toBe(400);
+      }
+      // maxPerClient is 3: the success did not count, the three failures did.
+      const blocked = await adopt({ locatorToken: LOCATOR_TOKEN });
+      expect(blocked.statusCode).toBe(429);
+      expect(blocked.headers['retry-after']).toBeDefined();
+      // ...and the same budget now refuses a code, too.
+      expect((await redeem({ code: 'ABCD2345' })).statusCode).toBe(429);
+    });
+
+    it('never logs the locator token', async () => {
+      await redeem({ code: GOOD_CODE });
+      logged.length = 0;
+      await adopt({ locatorToken: LOCATOR_TOKEN });
+      await adopt({ locatorToken: 'd4'.repeat(32) });
+      expect(logged.length).toBeGreaterThan(0);
+      expect(logged.join('\n')).not.toContain(LOCATOR_TOKEN);
+      expect(logged.join('\n')).not.toContain('d4'.repeat(32));
+    });
+
+    it('is reachable without a device credential', async () => {
+      await redeem({ code: GOOD_CODE });
+      const res = await adopt({ locatorToken: LOCATOR_TOKEN });
+      expect(res.statusCode).not.toBe(401);
+    });
   });
 });

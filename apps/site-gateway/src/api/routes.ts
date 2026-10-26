@@ -571,6 +571,50 @@ export function registerApiRoutes(
     }
   );
 
+  // ADOPT: a terminal paired through the cloud code, opened on this gateway's NEW address (DHCP
+  // gave it another one), has no credential on this origin. It proves who it is with its locator
+  // token and gets a fresh credential; the old one stops working. Unauthenticated for the same
+  // reason as redeem, so it shares redeem's limiter: the slot is taken first, kept on a refusal
+  // and given back on a success. The token is a 256-bit secret, so the limiter is defence in
+  // depth, not the control. The body schema is loose so every malformed body is answered like an
+  // unknown token.
+  gateway.post(
+    '/api/pairing/adopt',
+    { schema: { body: Type.Object({ locatorToken: Type.Optional(Type.Any()) }) } },
+    async (request, reply) => {
+      const body = (request.body ?? {}) as { locatorToken?: unknown };
+      const clientKey = request.ip ?? 'unknown';
+
+      const slot = pairingLimiter.reserve(clientKey);
+      if (slot === null) {
+        logger.warn({ clientKey }, 'Terminal adoption rate limit hit');
+        return reply
+          .status(429)
+          .header('retry-after', String(pairingLimiter.retryAfterSeconds()))
+          .send({
+            error: {
+              code: 'TOO_MANY_ATTEMPTS',
+              message: 'Previše pokušaja. Sačekajte nekoliko minuta i pokušajte ponovo.',
+            },
+          });
+      }
+
+      const result = devicePairing.adoptByLocator(body.locatorToken);
+      if (!result.ok) {
+        return reply
+          .status(result.status)
+          .send({ error: { code: result.code, message: result.message } });
+      }
+      pairingLimiter.release(clientKey, slot);
+      return reply.send({
+        device: result.device,
+        credential: result.credential,
+        deviceType: result.deviceType,
+        kitchenStationId: result.kitchenStationId,
+      });
+    }
+  );
+
   gateway.get('/api/pairing/devices', async (_request, reply) => {
     const devices = await devicePairing.getPairedDevices();
     return reply.send({ devices, siteId: devicePairing.getSiteId() });
