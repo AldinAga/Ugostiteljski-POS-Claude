@@ -52,6 +52,26 @@ describe('kitchen screen station (gateway mode)', () => {
     expect(screen.queryByText(/VITE_KDS_LOCATION_ID/)).not.toBeInTheDocument();
   });
 
+  it('a cloud out of reach shows the Serbian board message, not a generic failure', async () => {
+    stations.getAll.mockRejectedValue({
+      response: {
+        status: 503,
+        data: {
+          statusCode: 503,
+          code: 'FST_REPLY_FROM_SERVICE_UNAVAILABLE',
+          error: 'Service Unavailable',
+          message: 'Service Unavailable',
+        },
+      },
+    });
+    renderDashboard();
+    expect(
+      await screen.findByText(
+        'Nema veze sa oblakom. Porudžbine se prikazuju čim se internet vrati.'
+      )
+    ).toBeInTheDocument();
+  });
+
   it('keeps the choice on the screen and opens that board', async () => {
     renderDashboard();
     fireEvent.click(await screen.findByText('Hladna kuhinja'));

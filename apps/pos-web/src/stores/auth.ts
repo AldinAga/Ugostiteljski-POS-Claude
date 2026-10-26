@@ -2,6 +2,17 @@ import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { getActiveTenantId } from '@/utils/tenant';
 import { extractErrorMessage } from '@/utils/errors';
+import { isDevicePendingBody, isDeviceRejectionBody, REPAIR_NOTICE } from '@/utils/deviceRejected';
+
+/**
+ * A PIN login the cloud never answered: the gateway's proxy could not reach it (502/503/504 from
+ * @fastify/reply-from, English). PIN login needs the cloud, so the till says so in Serbian.
+ */
+export const PIN_CLOUD_UNREACHABLE_MESSAGE =
+  'Nema veze sa oblakom. Prijava PIN-om radi čim se internet vrati.';
+/** A 401 with no code: the cloud refused the GATEWAY's credential, not this till or this PIN. */
+export const PIN_GATEWAY_NOT_LINKED_MESSAGE =
+  'Gateway nije povezan sa oblakom. Obratite se menadžeru.';
 import {
   acceptSession,
   bootstrapSession,
@@ -201,8 +212,27 @@ export const useAuthStore = create<AuthState>((set) => ({
         }
       )?.response;
       const nested = response?.data?.error?.message;
+      const status = response?.status;
+      const data = response?.data;
+      // A rejected or pending till carries its own code and Serbian words (handled below and by
+      // the client's interceptor); everything else the proxy or the cloud says here is English.
+      const ownCode = isDeviceRejectionBody(data) || isDevicePendingBody(data);
+      const proxyCode = typeof data?.code === 'string' ? data.code : '';
       let message: string;
       if (
+        !ownCode &&
+        (status === 502 ||
+          status === 503 ||
+          status === 504 ||
+          (status === 500 && /^(FST_REPLY_FROM_|ECONNRESET|UND_ERR_)/.test(proxyCode)))
+      ) {
+        message = PIN_CLOUD_UNREACHABLE_MESSAGE;
+      } else if (status === 401 && !ownCode && data?.code === undefined) {
+        message = PIN_GATEWAY_NOT_LINKED_MESSAGE;
+      } else if (isDeviceRejectionBody(data) && typeof nested !== 'string') {
+        // The cloud's TERMINAL_REFUSED carries English text; the till is sent to the code screen.
+        message = REPAIR_NOTICE;
+      } else if (
         response?.status === 429 &&
         response.data?.code !== 'PIN_LOCKED' &&
         typeof nested !== 'string'

@@ -376,6 +376,68 @@ describe('POS auth store: PIN alone on a paired terminal', () => {
     );
   });
 
+  // What the gateway's proxy answers when the cloud cannot be reached: @fastify/reply-from's
+  // errors, serialised by Fastify as { statusCode, code, error, message } (English).
+  it.each([
+    [503, 'FST_REPLY_FROM_SERVICE_UNAVAILABLE', 'Service Unavailable'],
+    [504, 'FST_REPLY_FROM_GATEWAY_TIMEOUT', 'Gateway Timeout'],
+    [504, 'FST_REPLY_FROM_TIMEOUT', 'Timeout'],
+    [502, 'FST_REPLY_FROM_BAD_GATEWAY', 'Bad Gateway'],
+    [500, 'ECONNRESET', 'Connection Reset'],
+  ])(
+    'a %i from the proxy (%s) says the cloud is out of reach, in Serbian',
+    async (status, code, text) => {
+      postMock.mockRejectedValueOnce(
+        pinError(status, { statusCode: status, code, error: text, message: text })
+      );
+
+      await expect(useAuthStore.getState().loginWithPin('1234')).rejects.toThrow();
+
+      expect(useAuthStore.getState().error).toBe(
+        'Nema veze sa oblakom. Prijava PIN-om radi čim se internet vrati.'
+      );
+    }
+  );
+
+  it("a 401 without a code (the cloud refused the gateway's own credential) names who can fix it", async () => {
+    // GatewayTerminalGuard: UnauthorizedException('Invalid device credential'), as Nest sends it.
+    postMock.mockRejectedValueOnce(
+      pinError(401, {
+        statusCode: 401,
+        message: 'Invalid device credential',
+        error: 'Unauthorized',
+      })
+    );
+
+    await expect(useAuthStore.getState().loginWithPin('1234')).rejects.toThrow();
+
+    expect(useAuthStore.getState().error).toBe(
+      'Gateway nije povezan sa oblakom. Obratite se menadžeru.'
+    );
+  });
+
+  it("a refused till never shows the cloud's English TERMINAL_REFUSED text", async () => {
+    // gateway-terminal.guard.ts: { code: TERMINAL_REFUSED, message: 'Invalid device credential' }.
+    postMock.mockRejectedValueOnce(
+      pinError(401, { code: 'TERMINAL_REFUSED', message: 'Invalid device credential' })
+    );
+
+    await expect(useAuthStore.getState().loginWithPin('1234')).rejects.toThrow();
+
+    expect(useAuthStore.getState().error).toBe(
+      'Terminal treba ponovo povezati — zatražite novi kod od menadžera.'
+    );
+  });
+
+  it("a pending till's 503 keeps the gateway's own Serbian wording", async () => {
+    const message = 'Uređaj se još povezuje sa oblakom. Sačekajte malo.';
+    postMock.mockRejectedValueOnce(pinError(503, { error: { code: 'TERMINAL_PENDING', message } }));
+
+    await expect(useAuthStore.getState().loginWithPin('1234')).rejects.toThrow();
+
+    expect(useAuthStore.getState().error).toBe(message);
+  });
+
   it('a locked till shows the PIN_LOCKED message', async () => {
     const message = 'Previše pogrešnih PIN-ova. Pokušajte ponovo za 15 min.';
     postMock.mockRejectedValueOnce(pinError(429, { code: 'PIN_LOCKED', message }));

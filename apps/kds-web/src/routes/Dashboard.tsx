@@ -6,6 +6,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { useDeviceLivenessPoll } from '@/hooks/useDeviceLivenessPoll';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { logger } from '@/utils/logger';
+import { cloudFailureMessage } from '@/utils/deviceRejected';
 import styles from './Dashboard.module.css';
 
 export function Dashboard() {
@@ -46,7 +47,7 @@ export function Dashboard() {
         }
       } catch (err) {
         logger.warn('Učitavanje stanica nije uspjelo', err);
-        if (!cancelled) setError('Nije moguće učitati stanice.');
+        if (!cancelled) setError(cloudFailureMessage(err) ?? 'Nije moguće učitati stanice.');
       } finally {
         if (!cancelled) setLoading(false);
       }

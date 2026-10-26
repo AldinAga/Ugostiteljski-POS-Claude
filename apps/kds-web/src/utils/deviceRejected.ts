@@ -59,6 +59,34 @@ export function isDevicePendingBody(data: unknown): boolean {
   return [body.code, body.error?.code].some((c) => c === 'TERMINAL_PENDING');
 }
 
+/** The board when the gateway's proxy could not reach the cloud (502/503/504, English body). */
+export const BOARD_CLOUD_UNREACHABLE_MESSAGE =
+  'Nema veze sa oblakom. Porudžbine se prikazuju čim se internet vrati.';
+/** The manager PIN check, same failure: it needs the cloud. */
+export const PIN_CLOUD_UNREACHABLE_MESSAGE =
+  'Nema veze sa oblakom. Provera PIN-a radi čim se internet vrati.';
+/** A 401 with no code: the cloud refused the GATEWAY's credential, not this screen. */
+export const GATEWAY_NOT_LINKED_MESSAGE = 'Gateway nije povezan sa oblakom. Obratite se menadžeru.';
+
+/**
+ * What a failed cloud call says in Serbian, or null when it is none of the two cases: a proxy
+ * failure (the cloud out of reach) or a codeless 401 (the gateway itself refused). A rejected or
+ * pending screen carries its own code and words and is left to the client's interceptor.
+ */
+export function cloudFailureMessage(
+  error: unknown,
+  unreachable: string = BOARD_CLOUD_UNREACHABLE_MESSAGE
+): string | null {
+  const response = (error as { response?: { status?: number; data?: unknown } } | null)?.response;
+  const data = response?.data;
+  if (isDeviceRejectionBody(data) || isDevicePendingBody(data)) return null;
+  const status = response?.status;
+  if (status === 502 || status === 503 || status === 504) return unreachable;
+  const code = (data as { code?: unknown } | undefined)?.code;
+  if (status === 401 && code === undefined) return GATEWAY_NOT_LINKED_MESSAGE;
+  return null;
+}
+
 /** The gateway's own Serbian wording for a rejection, when it sent one that names no admin. */
 export function deviceRejectionMessage(data: unknown): string | undefined {
   const message = (data as RejectionBody | undefined)?.error?.message;

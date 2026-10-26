@@ -57,6 +57,44 @@ describe('ManagerPinDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Sačekajte 2 minuta.');
   });
 
+  // The gateway's proxy, when the cloud is out of reach: @fastify/reply-from's error, serialised
+  // by Fastify as { statusCode, code, error, message } (English).
+  it.each([
+    [503, 'FST_REPLY_FROM_SERVICE_UNAVAILABLE', 'Service Unavailable'],
+    [504, 'FST_REPLY_FROM_GATEWAY_TIMEOUT', 'Gateway Timeout'],
+    [502, 'FST_REPLY_FROM_BAD_GATEWAY', 'Bad Gateway'],
+  ])(
+    'a %i from the proxy says the cloud is out of reach, in Serbian',
+    async (status, code, text) => {
+      api.post.mockRejectedValue({
+        response: { status, data: { statusCode: status, code, error: text, message: text } },
+      });
+      open();
+
+      enter('1234');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Nema veze sa oblakom. Provera PIN-a radi čim se internet vrati.'
+      );
+    }
+  );
+
+  it('a 401 without a code says the gateway is not linked', async () => {
+    api.post.mockRejectedValue({
+      response: {
+        status: 401,
+        data: { statusCode: 401, message: 'Invalid device credential', error: 'Unauthorized' },
+      },
+    });
+    open();
+
+    enter('1234');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Gateway nije povezan sa oblakom. Obratite se menadžeru.'
+    );
+  });
+
   it('says the check could not be made when the request fails otherwise', async () => {
     api.post.mockRejectedValue(new Error('network'));
     open();
