@@ -36,6 +36,7 @@ import { DevicePairingService } from './components/device-pairing.js';
 import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
 import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
+import { WsTicketStore, registerWsTicketRoute } from './core/ws-ticket.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -188,7 +189,9 @@ async function bootstrap() {
   // docs/architecture/deployment-topology.md §5.1 ("LAN nije trusted") for the requirement.
   const deviceAuth = new DeviceAuthService(db, logger);
   const pairingLimiter = new PairingAttemptLimiter();
+  const wsTickets = new WsTicketStore();
   registerDeviceAuth(gateway, deviceAuth, logger, {
+    wsTickets,
     adminToken: config.GATEWAY_ADMIN_TOKEN,
     // An unlinked gateway takes its pairing code without a token (see UNLINKED_ONLY_ROUTES).
     isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
@@ -199,6 +202,9 @@ async function bootstrap() {
     await hardLockManager.hardLockMiddleware(request as any, reply as any);
     if (reply.sent) return;
   });
+
+  // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
+  registerWsTicketRoute(gateway, wsTickets);
 
   await gateway.register(helmet, { global: true });
   await gateway.register(cors, {

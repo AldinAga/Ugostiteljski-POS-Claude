@@ -315,52 +315,5 @@ describe('cloud proxy', () => {
     expect(cookies[1]).toContain('kds_access_token=def');
   });
 
-  describe('WebSocket /ws/kds', () => {
-    let port: number;
-
-    beforeEach(async () => {
-      await app.listen({ host: '127.0.0.1', port: 0 });
-      port = (app.server.address() as AddressInfo).port;
-    });
-
-    const connect = (headers: Record<string, string>) =>
-      new Promise<{ message?: string; error?: string }>((resolve) => {
-        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/kds?token=t`, { headers });
-        ws.on('message', (m) => {
-          ws.close();
-          resolve({ message: m.toString() });
-        });
-        ws.on('unexpected-response', (_req, res) => resolve({ error: String(res.statusCode) }));
-        ws.on('error', (e) => resolve({ error: e.message }));
-      });
-
-    it('reaches the cloud with the gateway headers and the authenticated terminal', async () => {
-      const result = await connect({
-        ...till,
-        host: LAN_HOST,
-        origin: OWN_ORIGIN,
-        'x-terminal-id': 'evil',
-        'x-proxy-identity': 'forged',
-      });
-      expect(result.message).toBe('hello-from-cloud');
-      const h = upstream.wsSeen[0]!.headers;
-      expect(upstream.wsSeen[0]!.url).toBe('/ws/kds?token=t');
-      expect(h['x-device-id']).toBe(GATEWAY_ID);
-      expect(h['x-device-credential']).toBe(GATEWAY_CREDENTIAL);
-      expect(h['x-terminal-id']).toBe('cloud-till-1');
-      expect(h['x-proxy-identity']).toBeUndefined();
-    });
-
-    it('refuses a handshake from a foreign Origin', async () => {
-      const result = await connect({ ...till, host: LAN_HOST, origin: 'http://evil.example' });
-      expect(result.error).toBe('403');
-      expect(upstream.wsSeen).toHaveLength(0);
-    });
-
-    it('refuses a handshake with no terminal credential', async () => {
-      const result = await connect({ host: LAN_HOST, origin: OWN_ORIGIN });
-      expect(result.error).toBe('401');
-      expect(upstream.wsSeen).toHaveLength(0);
-    });
-  });
+  // The /ws/kds socket (ticket-only) is covered in ws-ticket.test.ts.
 });

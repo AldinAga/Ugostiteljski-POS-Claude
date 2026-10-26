@@ -50,6 +50,7 @@ import * as crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type Database from 'better-sqlite3';
 import type { Logger } from './logger.js';
+import type { WsTicketStore } from './ws-ticket.js';
 
 export const DEVICE_ID_HEADER = 'x-device-id';
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
@@ -69,6 +70,8 @@ export interface AuthenticatedDevice {
   locationId: string | null;
   /** The id the cloud knows this terminal by; null when it was never claimed there. */
   cloudDeviceId: string | null;
+  /** 'pos' or 'kds' once the terminal has been redeemed with a typed code; null for older rows. */
+  deviceType?: string | null;
 }
 
 declare module 'fastify' {
@@ -114,6 +117,7 @@ interface DeviceRow {
   location_id: string | null;
   status: string | null;
   cloud_device_id: string | null;
+  device_type: string | null;
 }
 
 export type DeviceAuthFailure =
@@ -140,7 +144,8 @@ export class DeviceAuthService {
 
     const row = this.db
       .prepare(
-        `SELECT id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id
+        `SELECT id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id,
+                device_type
            FROM device WHERE id = ?`
       )
       .get(deviceId) as DeviceRow | undefined;
@@ -183,7 +188,33 @@ export class DeviceAuthService {
         tenantId: row.tenant_id,
         locationId: row.location_id,
         cloudDeviceId: row.cloud_device_id ?? null,
+        deviceType: row.device_type ?? null,
       },
+    };
+  }
+
+  /**
+   * Resolves the terminal a consumed WebSocket ticket was issued to. The ticket proved the
+   * credential a moment ago, but the terminal may have been revoked since (up to 30 s), so the
+   * row is read again instead of trusting a snapshot taken at issue time.
+   */
+  authenticateById(deviceId: string): AuthenticatedDevice | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id,
+                device_type
+           FROM device WHERE id = ?`
+      )
+      .get(deviceId) as DeviceRow | undefined;
+    if (!row || row.status === 'revoked' || !row.credential_hash || !row.tenant_id) return null;
+    return {
+      id: row.id,
+      siteId: row.site_id,
+      name: row.name,
+      tenantId: row.tenant_id,
+      locationId: row.location_id,
+      cloudDeviceId: row.cloud_device_id ?? null,
+      deviceType: row.device_type ?? null,
     };
   }
 
@@ -350,7 +381,25 @@ export interface DeviceAuthHookOptions {
    * UNLINKED_ONLY_ROUTES. When omitted the gateway counts as linked: failing closed.
    */
   isLinked?: () => boolean;
+  /**
+   * Tickets for the kitchen screen's WebSocket. The /ws/kds upgrade is authenticated by a ticket
+   * ALONE (a browser cannot send the credential headers on a handshake); without a store that
+   * path is refused outright.
+   */
+  wsTickets?: WsTicketStore;
 }
+
+/** The kitchen socket's route keys (the proxy mounts the bare path and a wildcard under it). */
+function isKdsSocketKey(key: string): boolean {
+  return key === 'GET /ws/kds' || key.startsWith('GET /ws/kds/');
+}
+
+const UNAUTHORIZED_BODY = {
+  error: {
+    code: 'DEVICE_UNAUTHORIZED',
+    message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+  },
+};
 
 /**
  * Installs the default-deny inbound auth hook. MUST be registered before the routes it
@@ -379,6 +428,25 @@ export function registerDeviceAuth(
     const key = routeKey(request);
     if (EXEMPT_ROUTES.has(key)) return;
     if (isAppStaticRequest(request, key)) return;
+
+    if (isKdsSocketKey(key)) {
+      // Ticket only: the credential headers are deliberately not accepted here, so there is one
+      // way onto this socket and it is single-use.
+      const url = new URL(request.raw.url ?? '', 'http://gateway.invalid');
+      const tickets = url.searchParams.getAll('ticket');
+      const store = options.wsTickets;
+      const deviceId = store && tickets.length === 1 ? store.consume(tickets[0]!) : null;
+      const device = deviceId ? auth.authenticateById(deviceId) : null;
+      if (!device) return reply.status(401).send(UNAUTHORIZED_BODY);
+      // The ticket is the gateway's business: the cloud never sees it. The proxy builds the
+      // upstream URL from the request URL, so it is removed here, before the proxy runs.
+      url.searchParams.delete('ticket');
+      request.raw.url = `${url.pathname}${url.search}`;
+      request.device = device;
+      request.tenantId = device.tenantId;
+      request.locationId = device.locationId ?? undefined;
+      return;
+    }
 
     // Only an unlinked gateway lets the owner in with the code alone; every other case is the
     // same as an admin-only route.
