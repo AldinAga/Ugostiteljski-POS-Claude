@@ -72,9 +72,9 @@ async function seedPairedTill(page: Page) {
       // Re-seeding after the app cleared the credential would hand it back to the till.
       if (sessionStorage.getItem('seeded')) return;
       sessionStorage.setItem('seeded', '1');
-      localStorage.setItem('gateway_device_id', id);
-      localStorage.setItem('gateway_device_credential', credential);
-      localStorage.setItem('gateway_device_tenant_id', tenant);
+      localStorage.setItem('pos_gateway_device_id', id);
+      localStorage.setItem('pos_gateway_device_credential', credential);
+      localStorage.setItem('pos_gateway_device_tenant_id', tenant);
     },
     [DEVICE_ID, CREDENTIAL, TENANT]
   );
@@ -104,8 +104,8 @@ test.describe('Unesite kod', () => {
     expect(seen.redeemBodies).toEqual([{ code: 'K7QM3XPA' }]);
     expect(await page.evaluate(() => window.location.hash)).toBe('');
     const stored = await page.evaluate(() => ({
-      id: localStorage.getItem('gateway_device_id'),
-      credential: localStorage.getItem('gateway_device_credential'),
+      id: localStorage.getItem('pos_gateway_device_id'),
+      credential: localStorage.getItem('pos_gateway_device_credential'),
     }));
     expect(stored).toEqual({ id: DEVICE_ID, credential: CREDENTIAL });
   });
@@ -141,7 +141,9 @@ test.describe('Unesite kod', () => {
     await page.getByRole('button', { name: 'Poveži terminal' }).click();
 
     await expect(page.getByRole('alert')).toContainText('Nema veze sa oblakom');
-    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
+    expect(
+      await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
+    ).toBeNull();
   });
 
   test('a revoked till clears its credential and ends on the code screen', async ({ page }) => {
@@ -152,9 +154,9 @@ test.describe('Unesite kod', () => {
         // re-seeding there would hand the till back the credential the app just cleared.
         if (sessionStorage.getItem('seeded')) return;
         sessionStorage.setItem('seeded', '1');
-        localStorage.setItem('gateway_device_id', id);
-        localStorage.setItem('gateway_device_credential', credential);
-        localStorage.setItem('gateway_device_tenant_id', tenant);
+        localStorage.setItem('pos_gateway_device_id', id);
+        localStorage.setItem('pos_gateway_device_credential', credential);
+        localStorage.setItem('pos_gateway_device_tenant_id', tenant);
       },
       [DEVICE_ID, CREDENTIAL, TENANT]
     );
@@ -162,7 +164,9 @@ test.describe('Unesite kod', () => {
 
     await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
     await expect(page).toHaveURL(/\/kasa\/pairing$/);
-    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
+    expect(
+      await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
+    ).toBeNull();
   });
 
   test('a till the gateway paired without the cloud ends on the code screen with the gateway message', async ({
@@ -178,7 +182,9 @@ test.describe('Unesite kod', () => {
 
     await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
     await expect(page.getByRole('alert')).toHaveText(message);
-    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
+    expect(
+      await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
+    ).toBeNull();
   });
 
   test('a cloud outage (503 without a terminal code) keeps the till paired', async ({ page }) => {
@@ -189,7 +195,7 @@ test.describe('Unesite kod', () => {
     await page.goto('/kasa/');
 
     await expect(page.getByText('Unesite PIN')).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBe(
+    expect(await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))).toBe(
       CREDENTIAL
     );
   });
@@ -208,6 +214,8 @@ test.describe('Unesite kod', () => {
       'Ovaj kod je za kuhinjski ekran. U Upravljanju lokalom napravite kod za kasu.'
     );
     await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
+    expect(
+      await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
+    ).toBeNull();
   });
 });

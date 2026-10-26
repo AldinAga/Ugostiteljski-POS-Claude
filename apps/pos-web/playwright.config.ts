@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { GATEWAY_BASE_URL } from './e2e/fixtures/endpoints';
+import { GATEWAY_BASE_URL, KDS_GATEWAY_BUILD_PORT } from './e2e/fixtures/endpoints';
 
 /**
  * Browser test configuration for pos-web.
@@ -17,7 +17,7 @@ const BASE_URL = process.env.E2E_BASE_URL ?? `http://${HOST}:${PORT}`;
 // gets its own dev server and its own project; see e2e/tests/pairing-code.spec.ts.
 const GATEWAY_PORT = Number(process.env.E2E_GATEWAY_PORT ?? PORT + 1);
 const GATEWAY_BUILD_BASE_URL = `http://${HOST}:${GATEWAY_PORT}`;
-const GATEWAY_BUILD_SPECS = /(pairing-code|pin-login|adopt-origin).spec.ts$/;
+const GATEWAY_BUILD_SPECS = /(pairing-code|pin-login|adopt-origin|shared-origin).spec.ts$/;
 
 export default defineConfig({
   testDir: './e2e/tests',
@@ -95,6 +95,21 @@ export default defineConfig({
         VITE_SERVED_BY_GATEWAY: '1',
         VITE_START_PAGE_URL: 'https://start.example.test/uredjaj',
         VITE_WS_URL: '',
+      },
+    },
+    {
+      // The kitchen screen, built the way the gateway serves it (/kuhinja/). The real gateway
+      // serves it on the till's own origin; e2e/tests/shared-origin.spec.ts does the same by
+      // routing /kuhinja/ on the gateway-build origin to this server.
+      command: `npx vite --host ${HOST} --port ${KDS_GATEWAY_BUILD_PORT} --strictPort`,
+      cwd: '../kds-web',
+      url: `http://${HOST}:${KDS_GATEWAY_BUILD_PORT}/kuhinja/`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: {
+        VITE_SERVED_BY_GATEWAY: '1',
       },
     },
   ],

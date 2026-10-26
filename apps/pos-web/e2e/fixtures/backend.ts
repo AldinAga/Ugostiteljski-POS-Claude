@@ -356,9 +356,9 @@ const PAIRING_VERIFY_PATH = '/api/pairing/verify';
  * is the browser equivalent of "this till was paired at install time" — the state every test
  * other than the pairing specs assumes.
  */
-const DEVICE_ID_KEY = 'gateway_device_id';
-const DEVICE_CREDENTIAL_KEY = 'gateway_device_credential';
-const DEVICE_TENANT_KEY = 'gateway_device_tenant_id';
+const DEVICE_ID_KEY = 'pos_gateway_device_id';
+const DEVICE_CREDENTIAL_KEY = 'pos_gateway_device_credential';
+const DEVICE_TENANT_KEY = 'pos_gateway_device_tenant_id';
 
 /**
  * Sentinel making the seed fire exactly ONCE per tab, not on every navigation.

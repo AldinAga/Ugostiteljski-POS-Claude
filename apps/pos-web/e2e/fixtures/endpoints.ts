@@ -43,3 +43,11 @@ export const CLOUD_API_PROXY_PREFIX = '/api/backend';
 
 /** The gateway origin the fixture is allowed to intercept (cross-origin). */
 export const GATEWAY_ORIGIN = new URL(GATEWAY_BASE_URL).origin;
+
+/**
+ * kds-web's own dev server, built the way the gateway serves it (under /kuhinja/). The
+ * shared-origin spec serves it on the till's gateway-build origin, as the real gateway does.
+ */
+export const KDS_GATEWAY_BUILD_PORT = Number(
+  process.env.E2E_KDS_PORT ?? Number(process.env.E2E_PORT ?? 3000) + 2
+);

@@ -17,9 +17,9 @@ async function pairedTill(page: Page, outcome: PinOutcome) {
   let loggedIn = false;
   await page.addInitScript(
     ([id, credential, tenant]) => {
-      localStorage.setItem('gateway_device_id', id);
-      localStorage.setItem('gateway_device_credential', credential);
-      localStorage.setItem('gateway_device_tenant_id', tenant);
+      localStorage.setItem('pos_gateway_device_id', id);
+      localStorage.setItem('pos_gateway_device_credential', credential);
+      localStorage.setItem('pos_gateway_device_tenant_id', tenant);
     },
     [DEVICE_ID, CREDENTIAL, TENANT]
   );

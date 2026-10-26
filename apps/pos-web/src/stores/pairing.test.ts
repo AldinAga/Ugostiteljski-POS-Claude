@@ -202,7 +202,7 @@ describe('pairing keeps the device tenant', () => {
     await usePairingStore.getState().pair('123456');
     usePairingStore.getState().unpair();
     expect(readDeviceCredential()).toBeNull();
-    expect(localStorage.getItem('gateway_device_tenant_id')).toBeNull();
+    expect(localStorage.getItem('pos_gateway_device_tenant_id')).toBeNull();
   });
 });
 
@@ -213,8 +213,8 @@ describe('a pairing stored without a tenant (older bundle)', () => {
   });
 
   it('is treated as unpaired: credential dropped, Serbian re-pair message', async () => {
-    localStorage.setItem('gateway_device_id', 'old-dev');
-    localStorage.setItem('gateway_device_credential', 'a'.repeat(64));
+    localStorage.setItem('pos_gateway_device_id', 'old-dev');
+    localStorage.setItem('pos_gateway_device_credential', 'a'.repeat(64));
 
     const { usePairingStore: fresh } = await import('./pairing');
 
@@ -223,14 +223,14 @@ describe('a pairing stored without a tenant (older bundle)', () => {
     expect(fresh.getState().error).toBe(
       'Terminal treba ponovo povezati — zatražite novi kod od menadžera.'
     );
-    expect(localStorage.getItem('gateway_device_id')).toBeNull();
-    expect(localStorage.getItem('gateway_device_credential')).toBeNull();
+    expect(localStorage.getItem('pos_gateway_device_id')).toBeNull();
+    expect(localStorage.getItem('pos_gateway_device_credential')).toBeNull();
   });
 
   it('a complete pairing stays paired with no message', async () => {
-    localStorage.setItem('gateway_device_id', 'dev');
-    localStorage.setItem('gateway_device_credential', 'a'.repeat(64));
-    localStorage.setItem('gateway_device_tenant_id', 'tenant-1');
+    localStorage.setItem('pos_gateway_device_id', 'dev');
+    localStorage.setItem('pos_gateway_device_credential', 'a'.repeat(64));
+    localStorage.setItem('pos_gateway_device_tenant_id', 'tenant-1');
 
     const { usePairingStore: fresh } = await import('./pairing');
 

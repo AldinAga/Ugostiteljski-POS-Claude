@@ -13,12 +13,30 @@
  * from the device row, never from anything this screen sends.
  */
 
-/** Same keys as pos-web, so the cloud start page treats both screens alike. */
-const DEVICE_ID_KEY = 'gateway_device_id';
-const DEVICE_CREDENTIAL_KEY = 'gateway_device_credential';
-const DEVICE_TENANT_KEY = 'gateway_device_tenant_id';
+/**
+ * Prefixed `kds_` because the kitchen screen is not alone on its origin. Behind the site gateway
+ * the kitchen screen (`/kuhinja/`) and the till (`/kasa/`) are served from the SAME origin, and
+ * localStorage is per origin, not per path. These keys used to be the till's own names: pairing a
+ * kitchen screen in a browser that already held a till overwrote the till's credential (the till
+ * then spoke to the cloud as this screen and was refused with 403), and either app could read the
+ * other's. pos-web uses the same names with `pos_`.
+ */
+const DEVICE_ID_KEY = 'kds_gateway_device_id';
+const DEVICE_CREDENTIAL_KEY = 'kds_gateway_device_credential';
+const DEVICE_TENANT_KEY = 'kds_gateway_device_tenant_id';
 /** What the cloud start page uses to find this gateway again (see utils/startPage.ts). */
-const DEVICE_LOCATOR_KEY = 'gateway_device_locator_token';
+const DEVICE_LOCATOR_KEY = 'kds_gateway_device_locator_token';
+
+/**
+ * The keys every bundle before the per-app split wrote, shared with the till. Read only by
+ * `adoptLegacyDeviceCredential` below; never written.
+ */
+export const LEGACY_DEVICE_KEYS = {
+  deviceId: 'gateway_device_id',
+  credential: 'gateway_device_credential',
+  tenantId: 'gateway_device_tenant_id',
+  locatorToken: 'gateway_device_locator_token',
+} as const;
 
 export interface DeviceCredential {
   deviceId: string;
@@ -75,4 +93,84 @@ export function clearDeviceCredential(): void {
 
 export function hasDeviceCredential(): boolean {
   return readDeviceCredential() !== null;
+}
+
+/**
+ * Whose credential the legacy shared keys hold, as the gateway answers it (GET /api/pairing/self):
+ *  - 'this-app': a kitchen screen's — this bundle may take it;
+ *  - 'other-app': a till's, or an untyped older row — never taken;
+ *  - 'revoked': the gateway refused the credential (its uniform 401) — dead for every app;
+ *  - 'unknown': no answer that settles it (no network, an older gateway without the route).
+ */
+export type LegacyCredentialOwner = 'this-app' | 'other-app' | 'revoked' | 'unknown';
+
+export type LegacyAdoption = 'adopted' | 'refused' | 'dropped' | 'kept' | 'nothing';
+
+/** The pair under the legacy shared keys, or null when there is no complete pair there. */
+export function readLegacyDeviceCredential(): DeviceCredential | null {
+  try {
+    const deviceId = localStorage.getItem(LEGACY_DEVICE_KEYS.deviceId);
+    const credential = localStorage.getItem(LEGACY_DEVICE_KEYS.credential);
+    if (!deviceId || !credential) return null;
+    const tenantId = localStorage.getItem(LEGACY_DEVICE_KEYS.tenantId) || undefined;
+    const locatorToken = localStorage.getItem(LEGACY_DEVICE_KEYS.locatorToken) || undefined;
+    return {
+      deviceId,
+      credential,
+      ...(tenantId ? { tenantId } : {}),
+      ...(locatorToken ? { locatorToken } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function removeLegacyKeys(): void {
+  for (const key of Object.values(LEGACY_DEVICE_KEYS)) localStorage.removeItem(key);
+}
+
+/**
+ * One-time move from the legacy shared keys to this app's own, run once on load before anything
+ * reads the credential (main.tsx). The same rule as pos-web's, mirrored:
+ *
+ * The legacy keys hold whichever screen paired LAST in this browser, and nothing stored with them
+ * says which kind that was. So the type is asked of the gateway, never guessed:
+ *  - this screen already has its own credential: nothing is touched, the legacy keys stay for the
+ *    till (they may be its credential, which it adopts on its own next load);
+ *  - the gateway says the credential is a kitchen screen's: it is copied to this app's keys and
+ *    the legacy keys are removed. Nobody else can need them: the till refuses a kitchen screen's
+ *    credential by the same rule;
+ *  - the gateway says it is a till's (or an untyped older row): it is NOT taken, and the legacy
+ *    keys stay for the till. This screen shows the code screen and needs a new code;
+ *  - the gateway refuses the credential: it is dead for both apps, so the legacy keys are removed;
+ *  - no settling answer: nothing is taken or removed, and the next load asks again.
+ * Never throws.
+ */
+export async function adoptLegacyDeviceCredential(
+  identify: (legacy: DeviceCredential) => Promise<LegacyCredentialOwner>
+): Promise<LegacyAdoption> {
+  if (readDeviceCredential()) return 'nothing';
+  const legacy = readLegacyDeviceCredential();
+  if (!legacy) return 'nothing';
+  let owner: LegacyCredentialOwner;
+  try {
+    owner = await identify(legacy);
+  } catch {
+    owner = 'unknown';
+  }
+  try {
+    if (owner === 'this-app') {
+      saveDeviceCredential(legacy);
+      removeLegacyKeys();
+      return 'adopted';
+    }
+    if (owner === 'revoked') {
+      removeLegacyKeys();
+      return 'dropped';
+    }
+  } catch {
+    // Storage refused the write: nothing adopted, and the next load tries again.
+    return 'kept';
+  }
+  return owner === 'other-app' ? 'refused' : 'kept';
 }

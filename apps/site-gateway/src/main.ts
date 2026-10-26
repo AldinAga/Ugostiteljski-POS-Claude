@@ -43,6 +43,7 @@ import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
 import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
 import { WsTicketStore, registerWsTicketRoute } from './core/ws-ticket.js';
+import { registerDeviceSelfRoute } from './core/device-self.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -78,8 +79,7 @@ async function bootstrap() {
     );
   }
   if (linkResult.applied.length > 0) {
-    logger.info({ keys: linkResult.applied }, 'Cloud link loaded from cloud-link.json');
-  } else if (linkResult.skipped) {
+    logger.info({ keys: linkResult.applied }, 'Cloud link loaded from cloud-link.json');  } else if (linkResult.skipped) {
     logger.warn(linkResult.skipped);
   }
 
@@ -211,6 +211,7 @@ async function bootstrap() {
 
   // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
   registerWsTicketRoute(gateway, wsTickets);
+  registerDeviceSelfRoute(gateway);
 
   await gateway.register(helmet, { global: true });
   await gateway.register(cors, {

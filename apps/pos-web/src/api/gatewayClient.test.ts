@@ -127,7 +127,7 @@ describe('withDeviceAuthHeaders', () => {
   });
 
   it('treats a half-written credential pair as unpaired', () => {
-    localStorage.setItem('gateway_device_id', 'dev-abc');
+    localStorage.setItem('pos_gateway_device_id', 'dev-abc');
 
     const result = withDeviceAuthHeaders(requestConfig('/orders'));
 

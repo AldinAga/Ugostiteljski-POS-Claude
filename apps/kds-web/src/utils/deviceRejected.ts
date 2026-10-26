@@ -30,7 +30,8 @@ const DEVICE_REJECTION_CODES = new Set([
 ]);
 
 export const REPAIR_NOTICE = 'Ekran treba ponovo povezati — zatražite novi kod od menadžera.';
-const NOTICE_KEY = 'pairing_notice';
+/** `kds_`: the till shares this origin behind the gateway, and has notices of its own. */
+const NOTICE_KEY = 'kds_pairing_notice';
 
 interface RejectionBody {
   code?: unknown;

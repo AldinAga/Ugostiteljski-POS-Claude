@@ -86,9 +86,9 @@ async function newGatewayOrigin(
 
 async function stored(page: Page) {
   return page.evaluate(() => ({
-    id: localStorage.getItem('gateway_device_id'),
-    credential: localStorage.getItem('gateway_device_credential'),
-    locator: localStorage.getItem('gateway_device_locator_token'),
+    id: localStorage.getItem('pos_gateway_device_id'),
+    credential: localStorage.getItem('pos_gateway_device_credential'),
+    locator: localStorage.getItem('pos_gateway_device_locator_token'),
   }));
 }
 
@@ -102,10 +102,10 @@ test.describe('the gateway moved to a new address', () => {
     await page.goto('/kasa/');
     await page.evaluate(
       ([credential, tenant, locator]) => {
-        localStorage.setItem('gateway_device_id', 'dev-cloud-1');
-        localStorage.setItem('gateway_device_credential', credential);
-        localStorage.setItem('gateway_device_tenant_id', tenant);
-        localStorage.setItem('gateway_device_locator_token', locator);
+        localStorage.setItem('pos_gateway_device_id', 'dev-cloud-1');
+        localStorage.setItem('pos_gateway_device_credential', credential);
+        localStorage.setItem('pos_gateway_device_tenant_id', tenant);
+        localStorage.setItem('pos_gateway_device_locator_token', locator);
       },
       [OLD_CREDENTIAL, TENANT, LOCATOR]
     );
@@ -151,9 +151,9 @@ test.describe('the gateway moved to a new address', () => {
     await page.goto(`${NEW_ORIGIN}/kasa/`);
     await page.evaluate(
       ([credential, tenant]) => {
-        localStorage.setItem('gateway_device_id', 'dev-here');
-        localStorage.setItem('gateway_device_credential', credential);
-        localStorage.setItem('gateway_device_tenant_id', tenant);
+        localStorage.setItem('pos_gateway_device_id', 'dev-here');
+        localStorage.setItem('pos_gateway_device_credential', credential);
+        localStorage.setItem('pos_gateway_device_tenant_id', tenant);
       },
       [OLD_CREDENTIAL, TENANT]
     );

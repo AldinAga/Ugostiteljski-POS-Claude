@@ -63,7 +63,8 @@ const DEVICE_REJECTION_CODES = new Set([
 ]);
 
 export const REPAIR_NOTICE = 'Terminal treba ponovo povezati — zatražite novi kod od menadžera.';
-const NOTICE_KEY = 'pairing_notice';
+/** `pos_`: the kitchen screen shares this origin behind the gateway, and has notices of its own. */
+const NOTICE_KEY = 'pos_pairing_notice';
 
 interface RejectionBody {
   code?: unknown;

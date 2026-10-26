@@ -491,8 +491,12 @@ export function computeRetryDelayMs(attempt: number, retryAfterMs?: number): num
  * queue we would systematically lose the reports that matter most and keep
  * only the boring online ones. The screen is also unattended — nobody is going
  * to describe the crash to support, so the device has to remember it itself.
+ *
+ * Prefixed `kds_`: behind the site gateway the kitchen screen and the till share one origin, and
+ * each writes its whole queue back, so a shared key let one app's write drop the other's queued
+ * reports (and drain them under the wrong app). A queue under the old shared key is left alone.
  */
-export const CRASH_QUEUE_KEY = 'crash_queue_v1';
+export const CRASH_QUEUE_KEY = 'kds_crash_queue_v1';
 export const CRASH_QUEUE_MAX_ENTRIES = 20;
 
 /** The slice of `Storage` used here — injectable for tests. */

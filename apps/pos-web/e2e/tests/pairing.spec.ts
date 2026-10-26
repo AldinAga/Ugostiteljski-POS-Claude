@@ -75,8 +75,8 @@ test.describe('Unpaired terminal', () => {
     expect(verify.headers['x-device-credential']).toBeUndefined();
 
     const stored = await page.evaluate(() => ({
-      id: localStorage.getItem('gateway_device_id'),
-      credential: localStorage.getItem('gateway_device_credential'),
+      id: localStorage.getItem('pos_gateway_device_id'),
+      credential: localStorage.getItem('pos_gateway_device_credential'),
     }));
     expect(stored).toEqual({ id: DEVICE_ID, credential: DEVICE_CREDENTIAL });
   });
@@ -142,7 +142,9 @@ test.describe('Unpaired terminal', () => {
 
     await expect(pos.errorAlert(page)).toContainText('još nije povezan sa oblakom');
     await expect(page).toHaveURL(/\/pairing$/);
-    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
+    expect(
+      await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
+    ).toBeNull();
   });
 
   test('an unreachable gateway is reported as a connection problem, not a bad code', async ({
@@ -223,7 +225,9 @@ test.describe('Paired terminal', () => {
     await expect(pos.pairingHeading(page)).toBeVisible();
     await expect(page).toHaveURL(/\/pairing$/);
     // The dead credential is gone, so nothing keeps replaying it.
-    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
+    expect(
+      await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
+    ).toBeNull();
     // ONE rejected order attempt, not a retry storm.
     expect(backend.countOf('POST', '/orders')).toBe(1);
   });
@@ -263,7 +267,7 @@ test.describe('Paired terminal', () => {
     // Back to the LOGIN screen, not the pairing screen: a shift change must not need a manager
     // and a freshly minted pairing code.
     await expect(pos.loginHeading(page)).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBe(
+    expect(await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))).toBe(
       DEVICE_CREDENTIAL
     );
   });
