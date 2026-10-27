@@ -23,7 +23,7 @@
 - Request secret: 32 random bytes, hex; the gateway stores only `sha256Hex(secret)` and compares with `timingSafeEqual`. Unknown request, wrong secret and expired all answer the same 404 `PAIRING_REQUEST_NOT_FOUND`.
 - Never log a request secret, a credential or a locator token.
 - Creating a request is allowed only from a private LAN address (10/8, 172.16/12, 192.168/16, 127/8, ::1, fc00::/7) and counts against the existing `PairingAttemptLimiter`.
-- Cloud migration `0045_terminal_pairing_requests.sql`, hand-written per repo CLAUDE.md (opening `--` comment, `IF NOT EXISTS`, `--> statement-breakpoint`, journal entry idx 45 with `when` greater than 0044's). Gateway SQLite schema **v20** with an ALTER-free new table and a migrate test.
+- Cloud migration `0046_terminal_pairing_requests.sql` (0045 is taken by the one-open-cash-shift index from the acceptance fixes), hand-written per repo CLAUDE.md (opening `--` comment, `IF NOT EXISTS`, `--> statement-breakpoint`, journal entry idx 46 with `when` greater than 0045's). Gateway SQLite schema **v20** with an ALTER-free new table and a migrate test.
 - Approve and reject need `settings.manage` (same as pairing codes today) and write an audit log entry with the employee id.
 
 ## Review Focus
@@ -65,7 +65,7 @@
 ### Task 2: Cloud terminal pairing requests (table, service, routes)
 
 **Files:**
-- Create: `apps/cloud-api/src/database/migrations/0045_terminal_pairing_requests.sql` + journal entry
+- Create: `apps/cloud-api/src/database/migrations/0046_terminal_pairing_requests.sql` + journal entry
 - Modify: `apps/cloud-api/src/database/schema/index.ts` (table `terminalPairingRequests`)
 - Modify: `apps/cloud-api/src/modules/devices/device.service.ts`, `device.controller.ts`, `device.dto.ts`
 - Test: `apps/cloud-api/src/modules/devices/terminal-requests.service.spec.ts`, `apps/cloud-api/test/postgres/terminal-requests.postgres.spec.ts`
@@ -199,7 +199,7 @@ Copy (exact): heading "Čeka odobrenje"; "Broj za proveru"; code grouped `48 21 
 - Modify: `scripts/smoke-onboarding.mjs` (request → approve via admin API with a test owner token → collect → `/api/pairing/self` answers the type)
 - Modify: `infrastructure/nas/README.md` — replace "Ručna provera vlasnika" with the new steps (Serbian, ekavian, numbered, one action per step, DA/NE per step)
 
-- [ ] **Step 1:** Deploy with `infrastructure/nas/deploy.sh`; confirm migration 0045 applied and gateway at schema v20 (`SELECT MAX(version) FROM schema_version`).
+- [ ] **Step 1:** Deploy with `infrastructure/nas/deploy.sh`; confirm migration 0046 applied and gateway at schema v20 (`SELECT MAX(version) FROM schema_version`).
 - [ ] **Step 2:** Run the smoke script — PASS end to end.
 - [ ] **Step 3:** In a real browser on a LAN address: open the gateway root, choose Kasa, approve in admin, PIN screen appears; repeat for Kuhinjski ekran with a station; reject one; let one expire; record evidence.
 - [ ] **Step 4:** Commit "Update the onboarding smoke and the owner checklist for device approval"; hand the checklist to the owner.
