@@ -36,6 +36,7 @@ import { writeDemoLicence } from '../modules/demo-tenant/demo-licence';
 import { roleSpecs as ROLE_SPECS } from './seed-role-specs';
 import { DEMO_MENU_IMAGES, DEMO_TENANT_SLUG } from './menu-images';
 import { DEMO_CATALOG_CATEGORIES, DEMO_CATALOG_PRODUCTS } from './demo-catalog';
+import { ensureDemoCashSession } from './seed-cash-session';
 
 // ---------------------------------------------------------------------------
 // Minimalan .env loader (bez dotenv zavisnosti). .env je gitignored.
@@ -1467,27 +1468,13 @@ async function seedPosDemo(
   ]);
 
   // ================= Cash session (open) =================
-  const cashSessionId = uuid();
-  await tx.insert(schema.cashSessions).values({
-    id: cashSessionId,
+  // Reuses the location's open shift on a re-run (one open shift per location, migration 0045).
+  const { id: cashSessionId } = await ensureDemoCashSession(tx, {
     tenantId,
     locationId,
     employeeId: employees.cashier.id,
-    status: 'open',
     openingFloatMinor: rsd(20000),
-    currency: 'RSD',
-    openedAt: ts,
-    note: 'Demo kas — jutarnja smena',
-    createdAt: ts,
-    updatedAt: ts,
-  });
-  await tx.insert(schema.cashMovements).values({
-    id: uuid(),
-    cashSessionId,
-    type: 'open_float',
-    amountMinor: rsd(20000),
-    employeeId: employees.cashier.id,
-    createdAt: ts,
+    at: ts,
   });
 
   // ================= Payments for Order 2 =================
