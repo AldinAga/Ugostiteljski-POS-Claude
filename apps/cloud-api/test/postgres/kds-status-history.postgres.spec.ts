@@ -1,5 +1,5 @@
 import * as crypto from 'node:crypto';
-import { asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { KdsService } from '../../src/modules/kds/kds.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
@@ -99,33 +99,54 @@ describe('KDS bump and recall write order-enum values into status history (Postg
   async function history(orderId: string) {
     return db
       .select({
+        id: schema.orderStatusHistory.id,
         fromStatus: schema.orderStatusHistory.fromStatus,
         toStatus: schema.orderStatusHistory.toStatus,
       })
       .from(schema.orderStatusHistory)
-      .where(eq(schema.orderStatusHistory.orderId, orderId))
-      .orderBy(asc(schema.orderStatusHistory.createdAt));
+      .where(eq(schema.orderStatusHistory.orderId, orderId));
+  }
+
+  /**
+   * The rows one action added, found by id against what existed before it. Ordering by
+   * createdAt would tie when two bumps land in the same millisecond (it is a `new Date()`), and
+   * Postgres may then return them either way round — a flake on a fast server.
+   */
+  async function rowsAddedBy(orderId: string, action: () => Promise<unknown>) {
+    const before = new Set((await history(orderId)).map((r) => r.id));
+    await action();
+    return (await history(orderId))
+      .filter((r) => !before.has(r.id))
+      .map(({ fromStatus, toStatus }) => ({ fromStatus, toStatus }));
   }
 
   it('Start, ready and recall all succeed and record order-enum transitions', async () => {
     const s = await seed();
 
-    await kds.bumpItem(s.itemId, { orderId: s.orderId, toStatus: 'preparing' }, s.tenantId);
-    await kds.bumpItem(s.itemId, { orderId: s.orderId, toStatus: 'ready' }, s.tenantId);
-    await kds.recallItem(s.itemId, { orderId: s.orderId }, s.tenantId);
-
-    expect(await history(s.orderId)).toEqual([
-      { fromStatus: 'sent', toStatus: 'in_progress' },
-      { fromStatus: 'in_progress', toStatus: 'ready' },
-      { fromStatus: 'ready', toStatus: 'in_progress' },
-    ]);
+    expect(
+      await rowsAddedBy(s.orderId, () =>
+        kds.bumpItem(s.itemId, { orderId: s.orderId, toStatus: 'preparing' }, s.tenantId)
+      )
+    ).toEqual([{ fromStatus: 'sent', toStatus: 'in_progress' }]);
+    expect(
+      await rowsAddedBy(s.orderId, () =>
+        kds.bumpItem(s.itemId, { orderId: s.orderId, toStatus: 'ready' }, s.tenantId)
+      )
+    ).toEqual([{ fromStatus: 'in_progress', toStatus: 'ready' }]);
+    expect(
+      await rowsAddedBy(s.orderId, () =>
+        kds.recallItem(s.itemId, { orderId: s.orderId }, s.tenantId)
+      )
+    ).toEqual([{ fromStatus: 'ready', toStatus: 'in_progress' }]);
   });
 
   it('a direct queued -> ready bump records sent -> ready', async () => {
     const s = await seed();
 
-    await kds.bumpItem(s.itemId, { orderId: s.orderId, toStatus: 'ready' }, s.tenantId);
-
-    expect(await history(s.orderId)).toEqual([{ fromStatus: 'sent', toStatus: 'ready' }]);
+    expect(
+      await rowsAddedBy(s.orderId, () =>
+        kds.bumpItem(s.itemId, { orderId: s.orderId, toStatus: 'ready' }, s.tenantId)
+      )
+    ).toEqual([{ fromStatus: 'sent', toStatus: 'ready' }]);
   });
 });
