@@ -80,6 +80,20 @@ describe('useBoardSync', () => {
     });
   });
 
+  it('sends one board:subscribe per connect, not a second one when the board turns live', () => {
+    renderHook(() => useBoardSync());
+    const opts = useWebSocketMock.mock.calls[0]![0] as { onOpen: () => void };
+    const { send } = useWebSocketMock.mock.results[0]!.value as { send: ReturnType<typeof vi.fn> };
+    send.mockClear(); // the mount-time attempt (socket not open yet in real life)
+
+    act(() => opts.onOpen());
+    act(() => {
+      useKDSStore.setState({ wsConnected: true });
+    });
+
+    expect(send.mock.calls.filter(([type]) => type === 'board:subscribe')).toHaveLength(1);
+  });
+
   it("polls fast while the WS is down, and slowly once it's connected (safety-net cadence)", () => {
     useKDSStore.setState({ wsConnected: false });
     renderHook(() => useBoardSync());

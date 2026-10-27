@@ -82,9 +82,11 @@ export function useBoardSync(): void {
   // reconnect. Not gated on wsConnected: that only turns true after the cloud's first frame, and
   // the first frame is the answer to this subscribe, so a station picked on an open but still
   // silent socket would otherwise never be subscribed. send() is a no-op on a closed socket.
+  // Nor does it re-fire on wsConnected: every connect is already subscribed by onOpen, and a
+  // second subscribe only cost the cloud a second snapshot.
   useEffect(() => {
     if (active) subscribeToStation(send);
-  }, [active, wsConnected, stationId, locationId, subscribeToStation, send]);
+  }, [active, stationId, locationId, subscribeToStation, send]);
 
   // Polling: slow safety net while WS is up, fast fallback while it's down.
   const pollInterval = !active
