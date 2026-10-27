@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
+import { inFlightWork } from '../core/in-flight.js';
 
 const POLL_INTERVAL_MS = 1000;
 const MAX_RETRY_COUNT = 8;
@@ -68,7 +69,7 @@ export class InboxProcessor {
     this.logger.info('Inbox processor started');
 
     this.intervalId = setInterval(() => {
-      void this.pollOnce().catch((error) => {
+      void inFlightWork.track('inbox-processor', this.pollOnce()).catch((error) => {
         this.logger.error({ err: error }, 'Inbox poll cycle threw unexpectedly');
       });
     }, POLL_INTERVAL_MS);

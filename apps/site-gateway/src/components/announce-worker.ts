@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
 import { deleteLocalConfig, getLocalConfig, setLocalConfig } from '../core/local-config.js';
+import { inFlightWork } from '../core/in-flight.js';
 
 /**
  * Lets the admin-web wizard find an unlinked gateway on the restaurant's LAN.
@@ -92,7 +93,8 @@ export class AnnounceWorker {
   private schedule(delayMs: number): void {
     if (!this.running) return;
     this.timer = setTimeout(() => {
-      void this.tickOnce()
+      void inFlightWork
+        .track('announce-worker', this.tickOnce())
         .catch((err) => this.logger.error({ err }, 'Announce tick threw unexpectedly'))
         .finally(() => this.schedule(this.cfg.intervalMs ?? ANNOUNCE_INTERVAL_MS));
     }, delayMs);

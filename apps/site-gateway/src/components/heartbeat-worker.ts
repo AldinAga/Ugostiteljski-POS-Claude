@@ -1,5 +1,6 @@
 import type { Logger } from '../core/logger.js';
 import type { TerminalReport } from './terminal-report.js';
+import { inFlightWork } from '../core/in-flight.js';
 
 /**
  * Device heartbeat sender (Phase 0 §8 "Device heartbeat (gateway, POS, KDS)" —
@@ -105,7 +106,8 @@ export class HeartbeatWorker {
   private schedule(delayMs: number = this.nextDelayMs): void {
     if (!this.running) return;
     this.timer = setTimeout(() => {
-      void this.tickOnce()
+      void inFlightWork
+        .track('heartbeat-worker', this.tickOnce())
         .catch((error) => {
           this.logger.error({ err: error }, 'Heartbeat tick threw unexpectedly');
         })

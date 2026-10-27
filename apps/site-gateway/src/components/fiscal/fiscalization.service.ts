@@ -25,6 +25,7 @@ import type {
 import { FiscalProviderError } from './types.js';
 import { MockFiscalizationProvider } from './mock-provider.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
+import { inFlightWork } from '../../core/in-flight.js';
 
 export type FiscalDocumentStatus = 'pending' | 'succeeded' | 'failed_retryable' | 'failed_terminal';
 
@@ -146,7 +147,7 @@ export class FiscalizationService {
     if (this.running) return;
     this.running = true;
     this.intervalId = setInterval(() => {
-      void this.tick();
+      void inFlightWork.track('fiscalization', this.tick());
     }, this.pollIntervalMs);
     if (typeof this.intervalId.unref === 'function') {
       this.intervalId.unref();

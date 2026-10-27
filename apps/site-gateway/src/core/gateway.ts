@@ -4,6 +4,7 @@ import type { Config } from '../config/index.js';
 import type { MetricsService } from '../components/metrics.service.js';
 import { registerHttpMetrics } from '../components/http-metrics.js';
 import { redactUrl } from './logger.js';
+import { trackRouteHandlers } from './in-flight.js';
 
 /**
  * Validator options shared by the real gateway and by route tests, so a schema behaves
@@ -37,6 +38,9 @@ export function createGateway(
     requestIdHeader: 'x-request-id',
     ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } },
   });
+
+  // Before any route: the shutdown keeps the database open until running handlers settled.
+  trackRouteHandlers(gateway);
 
   if (metrics) {
     registerHttpMetrics(gateway, metrics);

@@ -16,8 +16,12 @@
  *      the plugins' own close hooks, idle keep-alives are reaped by Node);
  *   2. then every connection still open is destroyed, and any that arrives later is destroyed on
  *      arrival (the proxy keeps the listener open until its own WebSocket clients are gone);
- *   3. a hard deadline over the whole sequence logs the step that was still pending and exits
- *      with the intended code anyway.
+ *   3. the database is closed only once the request handlers and worker ticks still running have
+ *      settled (core/in-flight.ts): a destroyed socket does not stop a handler that is waiting on
+ *      the PFR or the cloud and will then record the answer;
+ *   4. a hard deadline over the whole sequence logs the step and the work still pending and exits
+ *      with the intended code anyway, leaving the database unclosed rather than closing it under
+ *      a pending write.
  * Every step's failure is logged and the sequence continues: a worker that throws on stop must
  * not keep the database open or the process alive.
  */
@@ -26,6 +30,7 @@ import type { Server } from 'node:http';
 import type { Socket } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from './logger.js';
+import { inFlightWork, type InFlightWork } from './in-flight.js';
 
 export interface ShutdownStep {
   name: string;
@@ -67,6 +72,11 @@ export interface ShutdownOptions {
   logger: Logger;
   gateway: FastifyInstance;
   connections: ConnectionTracker;
+  /**
+   * Request handlers and worker ticks still running. The database closes only once they settled;
+   * defaults to the process-wide tracker that createGateway and the workers feed.
+   */
+  work?: InFlightWork;
   /** Worker stops, run before the server closes. */
   stops: ShutdownStep[];
   /** Run after the server closed (the database). */
@@ -84,6 +94,7 @@ const DEFAULT_GRACE_MS = 2_000;
 
 export function createShutdown(options: ShutdownOptions) {
   const { logger, gateway, connections, stops, after, exit } = options;
+  const work = options.work ?? inFlightWork;
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
   const graceMs = Math.min(options.graceMs ?? DEFAULT_GRACE_MS, deadlineMs / 2);
   let running: Promise<void> | null = null;
@@ -99,7 +110,8 @@ export function createShutdown(options: ShutdownOptions) {
     let pendingStep = 'start';
     const deadline = setTimeout(() => {
       logger.error(
-        { signal, pendingStep, deadlineMs },
+        // Route patterns and worker names only (see core/in-flight.ts), never a URL or a body.
+        { signal, pendingStep, pendingWork: work.pending(), deadlineMs },
         'Shutdown did not finish in time; exiting anyway'
       );
       exitOnce(code);
@@ -139,6 +151,14 @@ export function createShutdown(options: ShutdownOptions) {
         }
       },
     });
+
+    // A destroyed socket does not stop its handler, and stop() does not stop a tick already
+    // running: both may still be waiting on the network and then write. The database stays open
+    // until they settle. If the deadline comes first the process exits WITHOUT closing it, which
+    // is safe for SQLite (every statement is already committed); a write against a closed handle
+    // is the failure this avoids.
+    await runStep({ name: 'in-flight work', run: () => work.settled() });
+    if (exited) return;
 
     for (const step of after) await runStep(step);
     clearTimeout(deadline);

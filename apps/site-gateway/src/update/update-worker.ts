@@ -18,6 +18,7 @@ import { NodeWindowsServiceController, NoopServiceController } from './update-in
 import type { UpdateChannel, UpdateManifest } from './update-manifest.js';
 import { ReconciliationPreconditionGate } from './reconciliation-precondition-gate.js';
 import type Database from 'better-sqlite3';
+import { inFlightWork } from '../core/in-flight.js';
 
 /**
  * ADR-0021 field-device update mechanism — the periodic `setInterval` wiring
@@ -237,7 +238,7 @@ export class UpdateWorker {
     this.logger.info({ intervalMs: this.cfg.intervalMs }, 'Update worker started');
 
     this.intervalId = setInterval(() => {
-      void this.tickOnce().catch((error) => {
+      void inFlightWork.track('update-worker', this.tickOnce()).catch((error) => {
         this.logger.error({ err: error }, 'Update tick threw unexpectedly');
       });
     }, this.cfg.intervalMs);

@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import type { Logger } from '../core/logger.js';
+import { inFlightWork } from '../core/in-flight.js';
 
 /**
  * Periodic local snapshot worker for the Site Gateway's SQLite database.
@@ -117,7 +118,7 @@ export class SnapshotWorker {
     );
 
     this.intervalId = setInterval(() => {
-      void this.snapshotOnce();
+      void inFlightWork.track('snapshot-worker', this.snapshotOnce());
     }, this.cfg.intervalMs);
     if (typeof this.intervalId.unref === 'function') {
       this.intervalId.unref();

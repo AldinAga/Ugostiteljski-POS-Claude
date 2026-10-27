@@ -15,6 +15,7 @@ import {
 import { WsTicketStore, registerWsTicketRoute } from './ws-ticket.js';
 import { createGateway } from './gateway.js';
 import { createShutdown, trackConnections } from './shutdown.js';
+import { InFlightWork, inFlightWork } from './in-flight.js';
 import { registerCloudProxy } from '../api/cloud-proxy.js';
 import { registerLocalWebSocket } from '../api/websocket.js';
 
@@ -38,7 +39,9 @@ interface Harness {
   cleanup: () => Promise<void>;
 }
 
-async function assembleGateway(): Promise<Harness> {
+async function assembleGateway(
+  extraRoutes?: (app: FastifyInstance, db: Database.Database) => void
+): Promise<Harness> {
   // A cloud that accepts sockets and HTTP calls and never answers either.
   const cloud = http.createServer(() => {});
   const cloudWss = new WebSocketServer({ noServer: true });
@@ -57,6 +60,7 @@ async function assembleGateway(): Promise<Harness> {
     deviceId: 'gateway-1',
     deviceCredential: 'gateway-secret',
   });
+  extraRoutes?.(app, db);
   await app.listen({ host: '127.0.0.1', port: 0 });
   return {
     app,
@@ -171,21 +175,30 @@ describe('gateway shutdown', () => {
 
     const exit = vi.fn();
     const dbClosed = vi.fn();
+    const error = vi.fn();
     const shutdown = createShutdown({
-      logger,
+      logger: { ...logger, error },
+      work: inFlightWork, // fed by createGateway: the proxied call and the sockets must settle too
       gateway: app,
       connections,
       stops: [{ name: 'workers', run: () => {} }],
       after: [{ name: 'database', run: dbClosed }],
       exit,
+      // The forced close happens after the grace; the hard deadline is far away, so a pass here
+      // can only come from the forced close, never from the deadline exit.
+      graceMs: 300,
       deadlineMs: 10_000,
     });
     const started = Date.now();
     const done = shutdown('cloud-link');
-    await vi.waitFor(() => expect(exit).toHaveBeenCalled(), { timeout: 11_000, interval: 50 });
+    await vi.waitFor(() => expect(exit).toHaveBeenCalled(), { timeout: 5_000, interval: 50 });
     await done;
 
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(error).not.toHaveBeenCalledWith(
+      expect.objectContaining({ pendingStep: expect.anything() }),
+      expect.any(String)
+    );
     expect(exit).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledWith(0);
     expect(dbClosed).toHaveBeenCalledTimes(1);
@@ -200,6 +213,7 @@ describe('gateway shutdown', () => {
       logger: { ...logger, error },
       gateway: harness.app,
       connections: trackConnections(harness.app.server),
+      work: new InFlightWork(),
       stops: [{ name: 'stuck-worker', run: () => new Promise<void>(() => {}) }],
       after: [],
       exit,
@@ -216,6 +230,101 @@ describe('gateway shutdown', () => {
     expect(exit).toHaveBeenCalledTimes(1);
   });
 
+  it('a handler awaiting a slow upstream still writes after its socket is forced closed, and the database closes after it', async () => {
+    // A fiscal-like route: wait on the network, then record the answer locally. The upstream
+    // answers well after the forced close (grace 300 ms) and well before the deadline.
+    let releaseUpstream: () => void = () => {};
+    const upstreamAnswered = new Promise<void>((resolve) => {
+      releaseUpstream = resolve;
+    });
+    let handlerStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      handlerStarted = resolve;
+    });
+    harness = await assembleGateway((app, db) => {
+      db.exec('CREATE TABLE probe_answers (answer TEXT NOT NULL)');
+      app.post('/api/probe/slow-write', async () => {
+        handlerStarted();
+        await upstreamAnswered;
+        db.prepare('INSERT INTO probe_answers (answer) VALUES (?)').run('signed');
+        return { ok: true };
+      });
+    });
+    const { app, db, port } = harness;
+    const kitchen = pairKitchen(db);
+    const connections = trackConnections(app.server);
+    const client = await rawClient(
+      port,
+      `POST /api/probe/slow-write HTTP/1.1\r\nHost: ${LAN_HOST}\r\nx-device-id: kds-1\r\nx-device-credential: ${kitchen['x-device-credential']}\r\nContent-Length: 0\r\n\r\n`,
+      false
+    );
+    toClose.push(() => client.destroy());
+    await started;
+
+    const exit = vi.fn();
+    const rowsAtClose: number[] = [];
+    const shutdown = createShutdown({
+      logger,
+      gateway: app,
+      connections,
+      work: inFlightWork, // the tracker createGateway feeds
+      stops: [],
+      after: [
+        {
+          name: 'database',
+          run: () => {
+            rowsAtClose.push(
+              (db.prepare('SELECT COUNT(*) AS n FROM probe_answers').get() as { n: number }).n
+            );
+            db.close();
+          },
+        },
+      ],
+      exit,
+      graceMs: 300,
+      deadlineMs: 10_000,
+    });
+    const done = shutdown('cloud-link');
+    // Past the grace: the socket has been destroyed, the handler is still waiting.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(client.destroyed || client.readableEnded).toBe(true);
+    expect(rowsAtClose).toEqual([]);
+    expect(exit).not.toHaveBeenCalled();
+
+    releaseUpstream();
+    await done;
+    expect(rowsAtClose).toEqual([1]);
+    expect(exit).toHaveBeenCalledWith(0);
+  }, 15_000);
+
+  it('a worker tick still running at the deadline is named, and the database is left open', async () => {
+    harness = await assembleGateway();
+    const exit = vi.fn();
+    const error = vi.fn();
+    const dbClosed = vi.fn();
+    const work = new InFlightWork();
+    void work.track('outbox-worker', new Promise<void>(() => {}));
+    const shutdown = createShutdown({
+      logger: { ...logger, error },
+      gateway: harness.app,
+      connections: trackConnections(harness.app.server),
+      work,
+      stops: [],
+      after: [{ name: 'database', run: dbClosed }],
+      exit,
+      graceMs: 100,
+      deadlineMs: 500,
+    });
+    void shutdown('SIGTERM');
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0), { timeout: 2_000 });
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ pendingStep: 'in-flight work', pendingWork: ['outbox-worker'] }),
+      expect.any(String)
+    );
+    // Exiting without close() is safe for SQLite; a write against a closed handle is not.
+    expect(dbClosed).not.toHaveBeenCalled();
+  });
+
   it('runs once when SIGTERM arrives during the cloud-link restart', async () => {
     harness = await assembleGateway();
     const exit = vi.fn();
@@ -224,6 +333,7 @@ describe('gateway shutdown', () => {
       logger,
       gateway: harness.app,
       connections: trackConnections(harness.app.server),
+      work: new InFlightWork(),
       stops: [{ name: 'workers', run: stop }],
       after: [],
       exit,

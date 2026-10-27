@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from './outbox-bearer.js';
+import { inFlightWork } from '../core/in-flight.js';
 
 /**
  * Real transactional-outbox delivery worker.
@@ -228,7 +229,7 @@ export class OutboxWorker {
     this.logger.info({ endpoint: this.cfg.syncEndpointUrl }, 'Outbox worker started');
 
     this.intervalId = setInterval(() => {
-      void this.pollOnce().catch((error) => {
+      void inFlightWork.track('outbox-worker', this.pollOnce()).catch((error) => {
         this.logger.error({ err: error }, 'Outbox poll cycle threw unexpectedly');
       });
     }, this.cfg.pollIntervalMs);

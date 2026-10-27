@@ -21,6 +21,7 @@ import {
   type InstallationAuth,
   type LicenceClient,
 } from './licence-client.js';
+import { inFlightWork } from '../core/in-flight.js';
 
 /**
  * The site gateway as an on-prem installation of Centralni admin (phase 2, spec §6 and §12).
@@ -675,7 +676,8 @@ export class LicenceManager {
   start(): void {
     if (this.heartbeatTimer || !this.client) return;
     const tick = () => {
-      void (async () => {
+      // Tracked so a shutdown keeps the database open until a refresh already running settled.
+      const cycle = (async () => {
         await this.retryPendingActivation();
         // Key rotations are picked up hourly even when no licence needs them yet, so a gateway
         // that is offline across a rotation does not depend on one unknown_key to catch up.
@@ -685,6 +687,7 @@ export class LicenceManager {
         }
         await this.heartbeat();
       })().catch((err) => this.logger.error({ err }, 'Licence refresh cycle threw'));
+      void inFlightWork.track('licence', cycle);
     };
     tick();
     this.heartbeatTimer = setInterval(tick, this.heartbeatIntervalMs);
