@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { formatMinor } from '@/utils/money';
 
 const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-const cloud = vi.hoisted(() => ({ get: vi.fn() }));
+const cloud = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 const printReceipt = vi.hoisted(() => vi.fn());
 
 vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
@@ -384,6 +384,137 @@ describe('PaymentPage — several payments on one bill', () => {
     await click(button('Kartica'));
     await click(button('Plaćeno na terminalu'));
     expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(1);
+  });
+
+  describe('opening a shift from the blocked banner', () => {
+    const NEW_SESSION = 'cash-session-new';
+
+    function dialog(): HTMLElement {
+      const el = host.querySelector<HTMLElement>('[role="dialog"]');
+      if (!el) throw new Error(`No dialog in: ${host.textContent}`);
+      return el;
+    }
+
+    function dialogButton(name: string): HTMLButtonElement {
+      const match = [...dialog().querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === name
+      );
+      if (!match) throw new Error(`No dialog button "${name}" in: ${dialog().textContent}`);
+      return match as HTMLButtonElement;
+    }
+
+    async function openDialogAndEnter(dinars: string) {
+      await click(button('Otvori smenu'));
+      for (const d of dinars) await click(dialogButton(d));
+    }
+
+    beforeEach(() => {
+      cloud.get.mockResolvedValue({ items: [] });
+    });
+
+    it('opens the shift with the float in minor units and enables cash at once', async () => {
+      cloud.post.mockResolvedValue({ id: NEW_SESSION, status: 'open' });
+      await renderPage();
+
+      await openDialogAndEnter('5000');
+      expect(dialog().textContent).toContain(formatMinor(500000, 'RSD'));
+      await click(dialogButton('Otvori smenu'));
+
+      expect(cloud.post).toHaveBeenCalledTimes(1);
+      expect(cloud.post.mock.calls[0][0]).toBe('/payments/cash-sessions');
+      expect(cloud.post.mock.calls[0][1]).toMatchObject({
+        locationId: LOCATION_ID,
+        employeeId: 'emp-1',
+        openingFloatMinor: 500000,
+        currency: 'RSD',
+      });
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(host.textContent).not.toContain('Nema otvorene smene');
+      // No second lookup is needed (or trusted) to unblock cash: the opened id is used.
+      expect(cloud.get).toHaveBeenCalledTimes(1);
+
+      await click(button('Gotovina'));
+      await tapDigits('10000');
+      expect(button('Naplati gotovinom').disabled).toBe(false);
+      await click(button('Naplati gotovinom'));
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).toMatchObject({
+        methodType: 'cash',
+        cashSessionId: NEW_SESSION,
+      });
+    });
+
+    it('defaults the float to 0', async () => {
+      cloud.post.mockResolvedValue({ id: NEW_SESSION, status: 'open' });
+      await renderPage();
+
+      await click(button('Otvori smenu'));
+      await click(dialogButton('Otvori smenu'));
+
+      expect(cloud.post.mock.calls[0][1]).toMatchObject({ openingFloatMinor: 0 });
+    });
+
+    it('on 403 says who can open it and keeps cash blocked', async () => {
+      cloud.post.mockRejectedValue(
+        Object.assign(new Error('403'), {
+          isAxiosError: true,
+          response: { status: 403, data: { message: 'Forbidden resource' } },
+        })
+      );
+      await renderPage();
+
+      await openDialogAndEnter('100');
+      await click(dialogButton('Otvori smenu'));
+
+      expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+        'Nemate dozvolu da otvorite smenu. Pozovite menadžera.'
+      );
+      await click(dialogButton('Otkaži'));
+      expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
+      await click(button('Gotovina'));
+      await tapDigits('10000');
+      expect(button('Naplati gotovinom').disabled).toBe(true);
+    });
+
+    it('on any other failure shows the reason and does not pretend the shift is open', async () => {
+      cloud.post.mockRejectedValue(
+        Object.assign(new Error('Network Error'), { isAxiosError: true })
+      );
+      await renderPage();
+
+      await click(button('Otvori smenu'));
+      await click(dialogButton('Otvori smenu'));
+
+      expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+        'Smena nije otvorena: Nema veze sa serverom. Proverite internet konekciju.'
+      );
+      expect(dialogButton('Otvori smenu').disabled).toBe(false);
+      await click(dialogButton('Otkaži'));
+      expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
+    });
+
+    it('a success without the shift id is not treated as an open shift', async () => {
+      cloud.post.mockResolvedValue({});
+      await renderPage();
+
+      await click(button('Otvori smenu'));
+      await click(dialogButton('Otvori smenu'));
+
+      expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(
+        'Otvaranje smene nije potvrđeno'
+      );
+      await click(dialogButton('Otkaži'));
+      expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
+    });
+
+    it('Otkaži closes the dialog without calling the cloud', async () => {
+      await renderPage();
+
+      await click(button('Otvori smenu'));
+      await click(dialogButton('Otkaži'));
+
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(cloud.post).not.toHaveBeenCalled();
+    });
   });
 
   it('reuses the last known shift when the lookup later fails (e.g. waiter without payments.view)', async () => {

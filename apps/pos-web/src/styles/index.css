@@ -2313,6 +2313,27 @@ body {
   font-weight: 600;
 }
 
+.cash-blocked__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}
+
+/* Opening a cash shift from the payment screen: amount readout over the till's keypad. */
+.open-shift-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  max-width: 420px;
+  width: 100%;
+}
+
+.open-shift-dialog__amount {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .card-fields {
   display: grid;
   grid-template-columns: 1fr 1fr;

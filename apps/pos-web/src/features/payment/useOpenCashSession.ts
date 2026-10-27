@@ -54,6 +54,12 @@ export async function resolveOpenCashSession(locationId: string): Promise<CashSe
 export function useOpenCashSession(locationId: string | null): {
   session: CashSessionState;
   retry(): void;
+  /**
+   * Takes a shift this till just opened, by the id the cloud returned. Not a re-run of the
+   * lookup: a cashier may hold `cash_shifts.open` without `payments.view`, and for them the
+   * lookup would 403 and block cash again right after the shift was opened.
+   */
+  adopt(sessionId: string): void;
 } {
   const [session, setSession] = useState<CashSessionState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -71,5 +77,13 @@ export function useOpenCashSession(locationId: string | null): {
   }, [locationId, attempt]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return { session, retry };
+  const adopt = useCallback(
+    (sessionId: string) => {
+      if (!locationId) return;
+      lastKnownOpenSession.set(locationId, sessionId);
+      setSession({ status: 'open', id: sessionId, source: 'live' });
+    },
+    [locationId]
+  );
+  return { session, retry, adopt };
 }

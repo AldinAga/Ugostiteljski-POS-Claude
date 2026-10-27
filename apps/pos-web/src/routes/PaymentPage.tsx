@@ -19,6 +19,7 @@ import { printReceipt } from '@/services/print';
 import { AddPaymentPanel, type AddPaymentSubmission } from '@/features/payment/AddPaymentPanel';
 import { PaymentLedger } from '@/features/payment/PaymentLedger';
 import { toFiscalPayments } from '@/features/payment/paymentMath';
+import { OpenCashSessionDialog } from '@/features/payment/OpenCashSessionDialog';
 import { useOpenCashSession } from '@/features/payment/useOpenCashSession';
 import { usePaymentSummary, type PaymentSummary } from '@/features/payment/usePaymentSummary';
 
@@ -43,7 +44,12 @@ export function PaymentPage() {
   const { orderId, locationId, items, currency, reset } = useCartStore();
 
   const ledger = usePaymentSummary(orderId);
-  const { session: cashSession, retry: retryCashSession } = useOpenCashSession(locationId);
+  const {
+    session: cashSession,
+    retry: retryCashSession,
+    adopt: adoptCashSession,
+  } = useOpenCashSession(locationId);
+  const [openShiftDialog, setOpenShiftDialog] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastChangeMinor, setLastChangeMinor] = useState<number | null>(null);
@@ -488,9 +494,20 @@ export function PaymentPage() {
               cashNotice={
                 <div className="cash-blocked">
                   <span>Nema otvorene smene — otvorite kasu</span>
-                  <TouchButton variant="secondary" size="md" onClick={retryCashSession}>
-                    Proveri ponovo
-                  </TouchButton>
+                  <div className="cash-blocked__actions">
+                    <TouchButton variant="secondary" size="md" onClick={retryCashSession}>
+                      Proveri ponovo
+                    </TouchButton>
+                    {/* The till had no way to open a shift at all (only the owner app did),
+                        so this banner was a dead end for the cashier reading it. */}
+                    <TouchButton
+                      variant="primary"
+                      size="md"
+                      onClick={() => setOpenShiftDialog(true)}
+                    >
+                      Otvori smenu
+                    </TouchButton>
+                  </div>
                 </div>
               }
               onSubmit={handleSubmit}
@@ -498,6 +515,20 @@ export function PaymentPage() {
           ) : null}
         </div>
       </div>
+
+      {openShiftDialog && (
+        <OpenCashSessionDialog
+          tenantId={user?.tenantId || getActiveTenantId()}
+          locationId={locationId}
+          employeeId={user?.id}
+          currency={currency}
+          onOpened={(sessionId) => {
+            adoptCashSession(sessionId);
+            setOpenShiftDialog(false);
+          }}
+          onCancel={() => setOpenShiftDialog(false)}
+        />
+      )}
     </div>
   );
 }
