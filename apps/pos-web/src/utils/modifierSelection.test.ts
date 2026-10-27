@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  QUICK_NOTES,
   initialSelection,
+  noteHeadingFor,
+  prepAreaOf,
+  quickNotesFor,
   isSelectionComplete,
   normalizeNote,
   selectedModifiers,
@@ -90,16 +92,49 @@ describe('modifierSelection', () => {
     expect(unitPriceWithModifiers(25000, selected)).toBe(25000 + 5000 + 15000);
   });
 
+  describe('quick notes follow where the item is prepared', () => {
+    it('reads the preparation area from the product station code', () => {
+      // The codes the onboarding stations step and the demo catalog actually write.
+      expect(prepAreaOf('Kitchen')).toBe('kitchen');
+      expect(prepAreaOf('Beverages')).toBe('bar');
+      // Hand-entered codes in either language, in any case.
+      expect(prepAreaOf('kuhinja')).toBe('kitchen');
+      expect(prepAreaOf(' BAR ')).toBe('bar');
+      expect(prepAreaOf('Šank')).toBe('bar');
+      // Pastry is neither a hot kitchen nor a bar; no station at all is unknown too.
+      expect(prepAreaOf('Pastry')).toBe('unknown');
+      expect(prepAreaOf(null)).toBe('unknown');
+      expect(prepAreaOf(undefined)).toBe('unknown');
+      expect(prepAreaOf('')).toBe('unknown');
+    });
+
+    it('offers food notes for the kitchen, drink notes for the bar, only the universal two otherwise', () => {
+      expect(quickNotesFor('kitchen')).toEqual([
+        'Bez luka',
+        'Ljuto',
+        'Blago',
+        'Dobro pečeno',
+        'Alergija',
+        'Za poneti',
+      ]);
+      expect(quickNotesFor('bar')).toEqual([
+        'Bez šećera',
+        'Sa mlekom',
+        'Bez leda',
+        'Sa limunom',
+        'Za poneti',
+      ]);
+      expect(quickNotesFor('unknown')).toEqual(['Alergija', 'Za poneti']);
+    });
+
+    it('names the note after the place that reads it', () => {
+      expect(noteHeadingFor('kitchen')).toBe('Napomena za kuhinju');
+      expect(noteHeadingFor('bar')).toBe('Napomena za šank');
+      expect(noteHeadingFor('unknown')).toBe('Napomena');
+    });
+  });
+
   it('quick notes toggle in and out of the note text; the note is trimmed and capped at 200', () => {
-    expect(QUICK_NOTES).toEqual([
-      'Bez luka',
-      'Bez leda',
-      'Ljuto',
-      'Blago',
-      'Dobro pečeno',
-      'Alergija',
-      'Za poneti',
-    ]);
     let note = toggleQuickNote('', 'Bez luka');
     note = toggleQuickNote(note, 'Ljuto');
     expect(note).toBe('Bez luka, Ljuto');

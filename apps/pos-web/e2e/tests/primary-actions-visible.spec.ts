@@ -73,7 +73,9 @@ for (const viewport of VIEWPORTS) {
       await expectFullyInViewport(page, dialog.getByRole('button', { name: /^Dodaj \(/ }));
       await expectFullyInViewport(
         page,
-        dialog.getByRole('textbox', { name: 'Napomena za kuhinju' })
+        // The note's label follows the product's station ("Napomena za kuhinju" / "za šank" /
+        // plain "Napomena"); this test is about layout, not which one.
+        dialog.getByRole('textbox', { name: /^Napomena/ })
       );
       await testInfo.attach(`quantity-dialog-${size}`, {
         body: await page.screenshot(),

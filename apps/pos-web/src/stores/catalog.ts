@@ -38,6 +38,11 @@ export interface Product {
   isActive: boolean;
   displayOrder: number;
   imageUrl?: string | null;
+  /**
+   * The station code the cloud routes this product's items to (products.kitchen_station; the
+   * product row is returned as-is). Null for a product nobody prepares (e.g. bottled goods).
+   */
+  kitchenStation?: string | null;
   modifierGroups?: ProductModifierGroup[];
 }
 

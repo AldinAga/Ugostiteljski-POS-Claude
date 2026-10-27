@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react';
-import { normalizeNote } from '@/utils/modifierSelection';
+import { normalizeNote, type PrepArea } from '@/utils/modifierSelection';
 import { ItemNoteField } from './ItemNoteField';
 import { NumericKeypad } from './NumericKeypad';
 import { TouchButton } from './TouchButton';
 
 interface QuantityModalProps {
   productName: string;
+  /** Where the product is made, for the note's quick chips and heading. */
+  prepArea: PrepArea;
   onConfirm: (quantity: number, note?: string) => void | Promise<void>;
   onCancel: () => void;
   isSubmitting?: boolean;
@@ -17,6 +19,7 @@ const MAX_QUANTITY_DIGITS = 3; // caps entry at 999
 
 export function QuantityModal({
   productName,
+  prepArea,
   onConfirm,
   onCancel,
   isSubmitting,
@@ -106,7 +109,12 @@ export function QuantityModal({
             />
           </div>
 
-          <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
+          <ItemNoteField
+            value={note}
+            onChange={setNote}
+            disabled={isSubmitting}
+            prepArea={prepArea}
+          />
         </div>
 
         {error && (

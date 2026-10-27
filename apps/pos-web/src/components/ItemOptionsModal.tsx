@@ -5,6 +5,7 @@ import {
   initialSelection,
   isSelectionComplete,
   normalizeNote,
+  prepAreaOf,
   selectedModifiers,
   toggleModifier,
   unitPriceWithModifiers,
@@ -142,7 +143,12 @@ export function ItemOptionsModal({
             );
           })}
 
-          <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
+          <ItemNoteField
+            value={note}
+            onChange={setNote}
+            disabled={isSubmitting}
+            prepArea={prepAreaOf(product.kitchenStation)}
+          />
         </div>
 
         {error && (

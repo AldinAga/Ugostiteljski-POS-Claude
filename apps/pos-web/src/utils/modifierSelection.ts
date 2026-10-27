@@ -10,15 +10,59 @@ export interface SelectedModifier {
   quantity: 1;
 }
 
-export const QUICK_NOTES = [
-  'Bez luka',
-  'Bez leda',
-  'Ljuto',
-  'Blago',
-  'Dobro pečeno',
-  'Alergija',
-  'Za poneti',
-] as const;
+/**
+ * Where an item is made, which decides which quick notes make sense for it. One fixed list for
+ * every product put "Dobro pečeno" and "Bez luka" on a coffee.
+ */
+export type PrepArea = 'kitchen' | 'bar' | 'unknown';
+
+/*
+ * Read from the product's `kitchenStation`, the same code the cloud routes the item to a KDS
+ * station by, so the note matches the screen that will actually read it. The onboarding
+ * stations step and the demo catalog write 'Kitchen' / 'Beverages' / 'Pastry'; the other names
+ * cover codes typed by hand in the admin product form. Pastry is neither a hot kitchen nor a
+ * bar, so it gets the universal notes only.
+ */
+const KITCHEN_STATION_CODES = new Set(['kitchen', 'kuhinja', 'grill', 'roštilj', 'rostilj']);
+const BAR_STATION_CODES = new Set([
+  'beverages',
+  'bar',
+  'šank',
+  'sank',
+  'piće',
+  'pice',
+  'pića',
+  'pica',
+  'drinks',
+]);
+
+export function prepAreaOf(kitchenStation: string | null | undefined): PrepArea {
+  const code = kitchenStation?.trim().toLowerCase();
+  if (!code) return 'unknown';
+  if (KITCHEN_STATION_CODES.has(code)) return 'kitchen';
+  if (BAR_STATION_CODES.has(code)) return 'bar';
+  return 'unknown';
+}
+
+const QUICK_NOTES: Record<PrepArea, readonly string[]> = {
+  kitchen: ['Bez luka', 'Ljuto', 'Blago', 'Dobro pečeno', 'Alergija', 'Za poneti'],
+  bar: ['Bez šećera', 'Sa mlekom', 'Bez leda', 'Sa limunom', 'Za poneti'],
+  unknown: ['Alergija', 'Za poneti'],
+};
+
+const NOTE_HEADINGS: Record<PrepArea, string> = {
+  kitchen: 'Napomena za kuhinju',
+  bar: 'Napomena za šank',
+  unknown: 'Napomena',
+};
+
+export function quickNotesFor(area: PrepArea): readonly string[] {
+  return QUICK_NOTES[area];
+}
+
+export function noteHeadingFor(area: PrepArea): string {
+  return NOTE_HEADINGS[area];
+}
 
 const NOTE_MAX = 200;
 const needsChoice = (g: ProductModifierGroup) => g.isRequired || g.minSelect > 0;

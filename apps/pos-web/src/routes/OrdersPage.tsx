@@ -7,7 +7,7 @@ import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
 import { canVoidItem } from '@/utils/itemVoidPermission';
 import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
-import type { SelectedModifier } from '@/utils/modifierSelection';
+import { prepAreaOf, type SelectedModifier } from '@/utils/modifierSelection';
 import { readableTextColor } from '@/utils/color';
 import { appPath } from '@/utils/gatewayMode';
 
@@ -380,6 +380,7 @@ export function OrdersPage() {
         ) : (
           <QuantityModal
             productName={pendingProduct.name}
+            prepArea={prepAreaOf(pendingProduct.kitchenStation)}
             isSubmitting={isAddingItem}
             error={cartError}
             onConfirm={(quantity, note) => handleConfirmItem(quantity, { note })}
