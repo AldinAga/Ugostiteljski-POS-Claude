@@ -50,6 +50,26 @@ const INTERNAL_TO_BOARD_STATUS: Record<string, string> = {
   cancelled: 'cancelled',
 };
 
+/** A value of the `order_status` Postgres enum — what `order_status_history` columns accept. */
+type OrderStatus = (typeof schema.orderStatusEnum.enumValues)[number];
+
+/**
+ * Board/item labels (the values of INTERNAL_TO_BOARD_STATUS) translated to the ORDER enum,
+ * for the `order_status_history` row a bump or recall writes. That table's columns are
+ * `order_status`, which has no 'preparing' or 'completed': writing the item labels straight
+ * in made every kitchen "Start" and every recall fail on Postgres with 22P02 (the fake-DB
+ * unit tests check no enum, so it shipped). The service does not move `orders.status` on a
+ * bump, so there is no real order transition to copy — this is the closest order-level
+ * reading of what the kitchen did.
+ */
+const BOARD_TO_ORDER_STATUS: Record<string, OrderStatus> = {
+  sent: 'sent',
+  preparing: 'in_progress',
+  ready: 'ready',
+  completed: 'served',
+  cancelled: 'cancelled',
+};
+
 /** Statusi narudžbi koje su vidljive na KDS board-u. */
 const BOARD_ORDER_STATUSES = ['sent', 'in_progress'];
 
@@ -830,14 +850,13 @@ export class KdsService {
         }
       }
 
-      // Zabeleži KDS tranziciju u status history narudžbe (isti oblik kao
-      // pre — domensko ime statusa "sent"/"preparing"/"ready", ne interno).
-      const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
-      await this.recordStatus(
+      // Record the kitchen transition in the order's status history, translated to the
+      // order enum the column actually has (see BOARD_TO_ORDER_STATUS).
+      await this.recordItemTransition(
         tx,
         data.orderId,
-        fromLabel as any,
-        toStatus as any,
+        INTERNAL_TO_BOARD_STATUS[current] ?? current,
+        toStatus,
         data.employeeId,
         `KDS bump stavke ${itemId}`
       );
@@ -1010,12 +1029,11 @@ export class KdsService {
         .set(ticketSet)
         .where(eq(schema.productionTickets.id, ticket.id));
 
-      const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
-      await this.recordStatus(
+      await this.recordItemTransition(
         tx,
         data.orderId,
-        fromLabel as any,
-        'preparing' as any,
+        INTERNAL_TO_BOARD_STATUS[current] ?? current,
+        'preparing',
         data.employeeId,
         `KDS recall stavke ${itemId}${data.reason ? `: ${data.reason}` : ''}`
       );
@@ -1407,19 +1425,42 @@ export class KdsService {
     }
   }
 
+  /**
+   * Translates a kitchen item transition (board labels) into the order enum and records it.
+   * A label with no order-enum reading is refused loudly rather than cast through: casting is
+   * exactly how 'preparing' reached Postgres before. A transition that reads the same on both
+   * sides at order level is not an order transition, so it writes no row.
+   */
+  private async recordItemTransition(
+    client: any,
+    orderId: string,
+    fromLabel: string,
+    toLabel: string,
+    employeeId?: string,
+    note?: string
+  ): Promise<void> {
+    const fromStatus = BOARD_TO_ORDER_STATUS[fromLabel];
+    const toStatus = BOARD_TO_ORDER_STATUS[toLabel];
+    if (!fromStatus || !toStatus) {
+      throw new Error(`KDS status bez ekvivalenta u statusu narudžbe: ${fromLabel} → ${toLabel}`);
+    }
+    if (fromStatus === toStatus) return;
+    await this.recordStatus(client, orderId, fromStatus, toStatus, employeeId, note);
+  }
+
   private async recordStatus(
     client: any,
     orderId: string,
-    fromStatus: string | null,
-    toStatus: string,
+    fromStatus: OrderStatus | null,
+    toStatus: OrderStatus,
     employeeId?: string,
     note?: string
   ): Promise<void> {
     await client.insert(schema.orderStatusHistory).values({
       id: crypto.randomUUID(),
       orderId,
-      fromStatus: fromStatus as any,
-      toStatus: toStatus as any,
+      fromStatus,
+      toStatus,
       employeeId,
       note,
       createdAt: new Date(),

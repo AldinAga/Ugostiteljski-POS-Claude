@@ -555,7 +555,13 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     store.query.locations.findFirst.mockResolvedValue({ id: LOCATION, tenantId: TENANT });
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), MetricsModule, StorageModule, KdsModule],
+      imports: [
+        DatabaseModule,
+        ConfigModule.forRoot({ isGlobal: true }),
+        MetricsModule,
+        StorageModule,
+        KdsModule,
+      ],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
     })
       .overrideProvider(DRIZZLE_DB)
@@ -965,9 +971,11 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     const recall = history.find(
       (h: Row) => h.orderId === ORDER_SENT && h.note?.includes('KDS recall')
     );
+    // Order-enum values: the history column is `order_status`, which has no 'preparing'
+    // (test/postgres/kds-status-history.postgres.spec.ts pins this against real Postgres).
     expect(recall).toMatchObject({
       fromStatus: 'ready',
-      toStatus: 'preparing',
+      toStatus: 'in_progress',
       employeeId: EMPLOYEE,
     });
 
