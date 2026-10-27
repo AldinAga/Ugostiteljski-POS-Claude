@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { FastifyInstance } from 'fastify';
+import websocketPlugin from '@fastify/websocket';
 import type { WebSocket } from 'ws';
 import type { Logger } from '../core/logger.js';
 
@@ -9,6 +10,29 @@ interface WebSocketClient {
 }
 
 const clients = new Map<WebSocket, WebSocketClient>();
+
+/**
+ * The gateway's own `/ws` endpoint, with @fastify/websocket confined to its own encapsulated
+ * scope.
+ *
+ * WHY THE SCOPE: @fastify/websocket installs an `onRoute` hook that rewraps the handler of EVERY
+ * route registered after it in its context. On an upgrade request a wrapped route that was not
+ * declared `websocket: true` is answered by its `noHandle`, which accepts the upgrade and then
+ * calls `socket.close()` -- a clean close with no status code (1005 at the browser). Registered
+ * at the root (as main.ts used to), it wrapped the cloud proxy's `/ws/kds` routes too, so every
+ * kitchen screen got "open" and then 1005 a few ms later, and the proxy never dialled the cloud.
+ * Inside this scope it only sees `/ws`; @fastify/http-proxy runs its own upgrade path for
+ * `/ws/kds`.
+ */
+export async function registerLocalWebSocket(
+  gateway: FastifyInstance,
+  logger: Logger
+): Promise<void> {
+  await gateway.register(async (scope) => {
+    await scope.register(websocketPlugin, { options: { maxPayload: 1048576 } });
+    setupWebSocket(scope, logger);
+  });
+}
 
 export function setupWebSocket(gateway: FastifyInstance, logger: Logger): void {
   gateway.register(async function (fastify) {

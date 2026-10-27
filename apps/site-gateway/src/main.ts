@@ -17,7 +17,7 @@ import {
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { registerAppHosting } from './api/app-hosting.js';
 import { registerCloudProxy } from './api/cloud-proxy.js';
-import { setupWebSocket } from './api/websocket.js';
+import { registerLocalWebSocket } from './api/websocket.js';
 import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
@@ -58,7 +58,6 @@ import {
 } from './components/orders/cloud-order-client.js';
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
-import websocket from '@fastify/websocket';
 
 async function bootstrap() {
   // ADR-0022 secrets wiring (site-gateway side — cloud-api is the reference
@@ -219,9 +218,13 @@ async function bootstrap() {
     origin: config.corsOrigins,
     credentials: true,
   });
-  await gateway.register(websocket, {
-    options: { maxPayload: 1048576 },
-  });
+  // @fastify/websocket lives in its own scope with the gateway's `/ws` route: at the root its
+  // onRoute hook rewrapped the proxy's /ws/kds route and closed every kitchen socket (see
+  // registerLocalWebSocket).
+  // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc
+  // comment on handleWebSocketMessage for why the WS duplicate of those was removed rather than
+  // wired up with devicePairing here.
+  await registerLocalWebSocket(gateway, logger);
 
   registerHealthRoutes(gateway, config, hardLockManager, devicePairing);
   registerApiRoutes(gateway, db, logger, licence, hardLockManager, devicePairing, moduleAccess, {
@@ -283,11 +286,6 @@ async function bootstrap() {
       'Cloud proxy (/api/backend, /ws/kds) is not enabled: DEVICE_ID/DEVICE_CREDENTIAL are not set'
     );
   }
-
-  // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc
-  // comment on handleWebSocketMessage for why the WS duplicate of those was removed rather than
-  // wired up with devicePairing here.
-  setupWebSocket(gateway, logger);
 
   const outboxWorker = new OutboxWorker(db, logger, {
     syncEndpointUrl: config.syncEndpointUrl,
