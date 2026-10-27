@@ -5,7 +5,6 @@ interface ImportMetaEnv {
   readonly VITE_API_TIMEOUT: string;
   readonly VITE_WS_URL: string;
   readonly VITE_WS_RECONNECT_INTERVAL: string;
-  readonly VITE_WS_MAX_RECONNECT_ATTEMPTS: string;
   readonly VITE_AUTH_TOKEN_KEY: string;
   readonly VITE_KDS_STATION_ID: string;
   readonly VITE_KDS_LOCATION_ID: string;

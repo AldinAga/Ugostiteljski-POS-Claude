@@ -6,20 +6,27 @@ import { buildAuthMessage, openAuthenticatedWebSocket } from '@/utils/wsAuth';
 interface UseWebSocketOptions {
   url: string;
   reconnectInterval?: number;
-  maxReconnectAttempts?: number;
   onOpen?: () => void;
 }
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const JITTER_RATIO = 0.15;
 
-/** KDS WebSocket transport with single-flight ticket fetch + reconnect attempts. */
+/**
+ * KDS WebSocket transport with single-flight ticket fetch and reconnect.
+ *
+ * "Connected" means the CLOUD accepted the socket, not that the gateway completed the upgrade:
+ * KdsGateway has no auth ack, so the first frame it sends (the `board:sync` answer to the
+ * `board:subscribe` that onOpen sends) is the proof. Marking the board live on `open` showed
+ * "Uživo" for a socket that was about to be closed. For the same reason the backoff is only reset
+ * by that first frame, so a socket that dies right after opening keeps backing off.
+ *
+ * There is no attempt limit: a kitchen screen is left on for a whole shift, and one that gave up
+ * after a long outage stayed offline until somebody reloaded it. The delay is capped instead.
+ */
 export function useWebSocket(options: UseWebSocketOptions) {
-  const {
-    url,
-    reconnectInterval = Number(import.meta.env.VITE_WS_RECONNECT_INTERVAL) || 3000,
-    maxReconnectAttempts = Number(import.meta.env.VITE_WS_MAX_RECONNECT_ATTEMPTS) || 10,
-  } = options;
+  const { url, reconnectInterval = Number(import.meta.env.VITE_WS_RECONNECT_INTERVAL) || 3000 } =
+    options;
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptsRef = useRef(0);
@@ -42,14 +49,14 @@ export function useWebSocket(options: UseWebSocketOptions) {
 
     const scheduleReconnect = () => {
       if (stoppedRef.current || reconnectTimerRef.current) return;
-      if (reconnectAttemptsRef.current >= maxReconnectAttempts) return;
 
       const attempt = reconnectAttemptsRef.current;
       const backoff = Math.min(reconnectInterval * 2 ** attempt, MAX_RECONNECT_DELAY_MS);
       const jitter = backoff * (1 + (Math.random() * 2 - 1) * JITTER_RATIO);
       reconnectTimerRef.current = setTimeout(() => {
         reconnectTimerRef.current = null;
-        reconnectAttemptsRef.current += 1;
+        // Capped so 2 ** attempt cannot grow without bound over a long outage.
+        reconnectAttemptsRef.current = Math.min(reconnectAttemptsRef.current + 1, 30);
         void connect();
       }, jitter);
     };
@@ -63,15 +70,20 @@ export function useWebSocket(options: UseWebSocketOptions) {
       }
 
       wsRef.current = ws;
+      let answered = false;
       ws.onopen = () => {
         ws.send(buildAuthMessage(ticket));
-        logger.info('WS povezan');
-        setConnected(true);
-        setWsConnected(true);
-        reconnectAttemptsRef.current = 0;
+        logger.info('WS otvoren, čeka se odgovor servera');
         onOpenRef.current?.();
       };
       ws.onmessage = (event) => {
+        if (!answered) {
+          answered = true;
+          logger.info('WS povezan');
+          setConnected(true);
+          setWsConnected(true);
+          reconnectAttemptsRef.current = 0;
+        }
         try {
           const message = JSON.parse(event.data as string) as { type: string; payload: unknown };
           window.dispatchEvent(new CustomEvent('kds:ws-message', { detail: message }));
@@ -98,7 +110,7 @@ export function useWebSocket(options: UseWebSocketOptions) {
     } finally {
       connectingRef.current = false;
     }
-  }, [url, reconnectInterval, maxReconnectAttempts, setConnected, setWsConnected]);
+  }, [url, reconnectInterval, setConnected, setWsConnected]);
 
   const disconnect = useCallback(() => {
     stoppedRef.current = true;

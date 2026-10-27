@@ -78,7 +78,6 @@ describe('useWebSocket', () => {
         url: 'ws://app/ws/kds',
         onOpen,
         reconnectInterval: 1000,
-        maxReconnectAttempts: 5,
       })
     );
     await act(async () => Promise.resolve());
@@ -101,7 +100,7 @@ describe('useWebSocket', () => {
     vi.useFakeTimers();
     openSocket.mockRejectedValueOnce(new Error('ticket service unavailable'));
     renderHook(() =>
-      useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000, maxReconnectAttempts: 5 })
+      useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 })
     );
     await act(async () => Promise.resolve());
     expect(FakeWebSocket.instances).toHaveLength(0);
@@ -114,10 +113,83 @@ describe('useWebSocket', () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
+  it('shows connected only after the cloud answers, not on the gateway open', async () => {
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds' }));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0]!;
+
+    act(() => socket.open());
+    expect(useKDSStore.getState().wsConnected).toBe(false);
+    expect(useKDSStore.getState().isConnected).toBe(false);
+
+    act(() =>
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'board:sync', payload: { tickets: [] } }),
+      } as MessageEvent)
+    );
+    expect(useKDSStore.getState().wsConnected).toBe(true);
+    expect(useKDSStore.getState().isConnected).toBe(true);
+
+    act(() => socket.close());
+    expect(useKDSStore.getState().wsConnected).toBe(false);
+  });
+
+  it('keeps retrying with a capped backoff for as long as the screen is open', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5); // no jitter
+    openSocket.mockRejectedValue(new Error('gateway unreachable'));
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 }));
+    await act(async () => Promise.resolve());
+    expect(openSocket).toHaveBeenCalledTimes(1);
+
+    // Far past the old 10-attempt limit: 1, 2, 4, 8, 16 s, then 30 s every time.
+    for (let attempt = 1; attempt <= 20; attempt++) {
+      const delay = Math.min(1000 * 2 ** (attempt - 1), 30_000);
+      await act(async () => {
+        vi.advanceTimersByTime(delay - 1);
+        await Promise.resolve();
+      });
+      expect(openSocket).toHaveBeenCalledTimes(attempt);
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+        await Promise.resolve();
+      });
+      expect(openSocket).toHaveBeenCalledTimes(attempt + 1);
+    }
+    vi.mocked(Math.random).mockRestore();
+  });
+
+  it('does not reset the backoff when a socket opens and closes before the cloud answers', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 }));
+    await act(async () => Promise.resolve());
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const socket = FakeWebSocket.instances[attempt]!;
+      act(() => socket.open());
+      act(() => socket.close());
+      await act(async () => {
+        vi.advanceTimersByTime(1000 * 2 ** attempt);
+        await Promise.resolve();
+      });
+    }
+    // The fourth wait was 8 s: the dead-on-arrival sockets were not counted as successes.
+    expect(FakeWebSocket.instances).toHaveLength(5);
+    const fifth = FakeWebSocket.instances[4]!;
+    act(() => fifth.open());
+    act(() => fifth.close());
+    await act(async () => {
+      vi.advanceTimersByTime(15_999);
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(5);
+    vi.mocked(Math.random).mockRestore();
+  });
+
   it('guards duplicate close triggers from issuing concurrent ticket fetches', async () => {
     vi.useFakeTimers();
     renderHook(() =>
-      useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000, maxReconnectAttempts: 5 })
+      useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 })
     );
     await act(async () => Promise.resolve());
     const socket = FakeWebSocket.instances[0]!;

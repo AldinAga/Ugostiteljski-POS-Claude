@@ -64,6 +64,22 @@ describe('useBoardSync', () => {
     });
   });
 
+  it('subscribes a station picked before the cloud has answered (live only follows a frame)', () => {
+    useKDSStore.setState({ stationId: null, locationId: null, wsConnected: false });
+    renderHook(() => useBoardSync());
+    const { send } = useWebSocketMock.mock.results[0]!.value as { send: ReturnType<typeof vi.fn> };
+    expect(send).not.toHaveBeenCalled();
+
+    act(() => {
+      useKDSStore.setState({ stationId: 'station-2', locationId: 'loc-1' });
+    });
+
+    expect(send).toHaveBeenCalledWith('board:subscribe', {
+      locationId: 'loc-1',
+      stationId: 'station-2',
+    });
+  });
+
   it("polls fast while the WS is down, and slowly once it's connected (safety-net cadence)", () => {
     useKDSStore.setState({ wsConnected: false });
     renderHook(() => useBoardSync());
