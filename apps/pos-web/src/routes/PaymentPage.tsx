@@ -20,7 +20,7 @@ import { AddPaymentPanel, type AddPaymentSubmission } from '@/features/payment/A
 import { PaymentLedger } from '@/features/payment/PaymentLedger';
 import { toFiscalPayments } from '@/features/payment/paymentMath';
 import { OpenCashSessionDialog } from '@/features/payment/OpenCashSessionDialog';
-import { useOpenCashSession } from '@/features/payment/useOpenCashSession';
+import { isCashBlocked, useOpenCashSession } from '@/features/payment/useOpenCashSession';
 import { usePaymentSummary, type PaymentSummary } from '@/features/payment/usePaymentSummary';
 
 const FISCAL_RESULT_AUTO_CONTINUE_MS = 8000; // auto-advance so a busy cashier is never stuck here
@@ -313,7 +313,7 @@ export function PaymentPage() {
   }
 
   const summary = ledger.summary;
-  const cashBlocked = cashSession.status === 'blocked';
+  const cashBlocked = isCashBlocked(cashSession);
   const showResult = fiscalResult !== null || isFinalizing;
   const mismatch = billMismatch(summary);
   // Owner/admin sessions carry every permission key (RbacService.getEffectivePermissions).
@@ -493,20 +493,27 @@ export function PaymentPage() {
               cashLoading={cashSession.status === 'loading'}
               cashNotice={
                 <div className="cash-blocked">
-                  <span>Nema otvorene smene — otvorite kasu</span>
+                  <span>
+                    {cashSession.status === 'unknown'
+                      ? cashSession.reason
+                      : 'Nema otvorene smene — otvorite kasu'}
+                  </span>
                   <div className="cash-blocked__actions">
                     <TouchButton variant="secondary" size="md" onClick={retryCashSession}>
                       Proveri ponovo
                     </TouchButton>
-                    {/* The till had no way to open a shift at all (only the owner app did),
-                        so this banner was a dead end for the cashier reading it. */}
-                    <TouchButton
-                      variant="primary"
-                      size="md"
-                      onClick={() => setOpenShiftDialog(true)}
-                    >
-                      Otvori smenu
-                    </TouchButton>
+                    {/* Only when the cloud said no shift is open. After a FAILED lookup a
+                        shift may well be open already, and opening one there is how a second
+                        shift appeared next to the real one. */}
+                    {cashSession.status === 'none' && (
+                      <TouchButton
+                        variant="primary"
+                        size="md"
+                        onClick={() => setOpenShiftDialog(true)}
+                      >
+                        Otvori smenu
+                      </TouchButton>
+                    )}
                   </div>
                 </div>
               }
@@ -525,6 +532,10 @@ export function PaymentPage() {
           onOpened={(sessionId) => {
             adoptCashSession(sessionId);
             setOpenShiftDialog(false);
+          }}
+          onRecheck={() => {
+            setOpenShiftDialog(false);
+            retryCashSession();
           }}
           onCancel={() => setOpenShiftDialog(false)}
         />

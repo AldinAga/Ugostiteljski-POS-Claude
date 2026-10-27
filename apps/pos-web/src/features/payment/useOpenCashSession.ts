@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '@/api/client';
+import { extractErrorMessage } from '@/utils/errors';
 
 /** One row of GET /payments/cash-sessions (PaymentController.paginate envelope). */
 interface CashSessionRow {
@@ -12,8 +13,27 @@ export type CashSessionState =
   | { status: 'loading' }
   /** `cached`: the live lookup failed and this is the last id this terminal saw open. */
   | { status: 'open'; id: string; source: 'live' | 'cached' }
-  /** No open shift, or none known after a failed lookup: cash is blocked (ruling R1). */
-  | { status: 'blocked' };
+  /** The cloud answered and the location has no open shift: cash is blocked, a shift may be opened. */
+  | { status: 'none' }
+  /**
+   * The lookup failed and nothing is cached: cash is blocked (ruling R1), but whether a shift is
+   * open is NOT known — a manager may well have opened one. Offering "Otvori smenu" here is how a
+   * second shift got opened next to the real one, so this state only offers a re-check.
+   */
+  | { status: 'unknown'; reason: string };
+
+/** Cash is refused in both states without a known open shift. */
+export function isCashBlocked(state: CashSessionState): boolean {
+  return state.status === 'none' || state.status === 'unknown';
+}
+
+function lookupFailureReason(error: unknown): string {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  if (status === 403) {
+    return 'Nemate dozvolu da proverite smenu. Pozovite menadžera ili pritisnite „Proveri ponovo”.';
+  }
+  return `Provera smene nije uspela: ${extractErrorMessage(error, 'nepoznata greška')}`;
+}
 
 /**
  * Last open shift id this terminal read per location, for the life of the page.
@@ -40,13 +60,15 @@ export async function resolveOpenCashSession(locationId: string): Promise<CashSe
     if (!open) {
       // An authoritative "none open" also forgets the cached id: the shift was closed.
       lastKnownOpenSession.delete(locationId);
-      return { status: 'blocked' };
+      return { status: 'none' };
     }
     lastKnownOpenSession.set(locationId, open.id);
     return { status: 'open', id: open.id, source: 'live' };
-  } catch {
+  } catch (err) {
     const cached = lastKnownOpenSession.get(locationId);
-    return cached ? { status: 'open', id: cached, source: 'cached' } : { status: 'blocked' };
+    return cached
+      ? { status: 'open', id: cached, source: 'cached' }
+      : { status: 'unknown', reason: lookupFailureReason(err) };
   }
 }
 

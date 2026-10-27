@@ -475,9 +475,12 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(button('Naplati gotovinom').disabled).toBe(true);
     });
 
-    it('on any other failure shows the reason and does not pretend the shift is open', async () => {
+    it('a definite refusal (400) says the shift was not opened and allows another try', async () => {
       cloud.post.mockRejectedValue(
-        Object.assign(new Error('Network Error'), { isAxiosError: true })
+        Object.assign(new Error('400'), {
+          isAxiosError: true,
+          response: { status: 400, data: { message: 'openingFloatMinor must not be less than 0' } },
+        })
       );
       await renderPage();
 
@@ -485,14 +488,75 @@ describe('PaymentPage — several payments on one bill', () => {
       await click(dialogButton('Otvori smenu'));
 
       expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
-        'Smena nije otvorena: Nema veze sa serverom. Proverite internet konekciju.'
+        'Smena nije otvorena: openingFloatMinor must not be less than 0'
       );
       expect(dialogButton('Otvori smenu').disabled).toBe(false);
       await click(dialogButton('Otkaži'));
       expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
     });
 
-    it('a success without the shift id is not treated as an open shift', async () => {
+    it('a 403 from the cash module gate is not reported as a missing permission', async () => {
+      cloud.post.mockRejectedValue(
+        Object.assign(new Error('403'), {
+          isAxiosError: true,
+          response: {
+            status: 403,
+            data: { message: "Module 'cash' is disabled for this location" },
+          },
+        })
+      );
+      await renderPage();
+
+      await click(button('Otvori smenu'));
+      await click(dialogButton('Otvori smenu'));
+
+      expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+        'Gotovinska kasa nije uključena za ovaj lokal. Obratite se vlasniku.'
+      );
+    });
+
+    // M2: no response, or a 5xx, may have come after the cloud committed the shift. "Not opened"
+    // there invites a second press, so the dialog says it does not know and offers a re-check.
+    for (const [label, failure] of [
+      ['a dropped connection', Object.assign(new Error('Network Error'), { isAxiosError: true })],
+      [
+        'a 502',
+        Object.assign(new Error('502'), {
+          isAxiosError: true,
+          response: { status: 502, data: {} },
+        }),
+      ],
+    ] as const) {
+      it(`after ${label} says the outcome is unknown and only offers a re-check`, async () => {
+        cloud.post.mockRejectedValue(failure);
+        await renderPage();
+
+        await click(button('Otvori smenu'));
+        await click(dialogButton('Otvori smenu'));
+
+        expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(
+          'Nije poznato da li je smena otvorena'
+        );
+        expect(
+          [...dialog().querySelectorAll('button')].some(
+            (b) => b.textContent?.trim() === 'Otvori smenu'
+          )
+        ).toBe(false);
+
+        cloud.get.mockResolvedValue({ items: [{ id: SESSION_ID, status: 'open' }] });
+        await click(dialogButton('Proveri ponovo'));
+        await act(async () => {
+          await Promise.resolve();
+        });
+
+        expect(cloud.post).toHaveBeenCalledTimes(1);
+        expect(host.querySelector('[role="dialog"]')).toBeNull();
+        expect(cloud.get).toHaveBeenCalledTimes(2);
+        expect(host.textContent).not.toContain('Nema otvorene smene');
+      });
+    }
+
+    it('a success without the shift id is treated as unknown, not as an open shift', async () => {
       cloud.post.mockResolvedValue({});
       await renderPage();
 
@@ -500,10 +564,99 @@ describe('PaymentPage — several payments on one bill', () => {
       await click(dialogButton('Otvori smenu'));
 
       expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(
-        'Otvaranje smene nije potvrđeno'
+        'Nije poznato da li je smena otvorena'
       );
       await click(dialogButton('Otkaži'));
       expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
+    });
+
+    it('409 CASH_SESSION_ALREADY_OPEN re-reads the shift and enables cash', async () => {
+      cloud.post.mockRejectedValue(
+        Object.assign(new Error('409'), {
+          isAxiosError: true,
+          response: {
+            status: 409,
+            data: {
+              code: 'CASH_SESSION_ALREADY_OPEN',
+              message: 'Smena je već otvorena na ovom lokalu. Kliknite Proveri ponovo.',
+            },
+          },
+        })
+      );
+      await renderPage();
+      await click(button('Otvori smenu'));
+      cloud.get.mockResolvedValue({ items: [{ id: SESSION_ID, status: 'open' }] });
+      await click(dialogButton('Otvori smenu'));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(cloud.get).toHaveBeenCalledTimes(2);
+      await click(button('Gotovina'));
+      await tapDigits('10000');
+      await click(button('Naplati gotovinom'));
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).toMatchObject({
+        cashSessionId: SESSION_ID,
+      });
+    });
+
+    // M3: a double tap must not send two opens. Both taps land before the first POST settles
+    // (and before React re-renders the button as disabled), so only the ref latch stops it.
+    it('a double tap sends one open request', async () => {
+      let settle: (v: unknown) => void = () => {};
+      cloud.post.mockImplementation(() => new Promise((resolve) => (settle = resolve)));
+      await renderPage();
+      await click(button('Otvori smenu'));
+
+      const open = dialogButton('Otvori smenu');
+      await act(async () => {
+        open.click();
+        open.click();
+      });
+      expect(cloud.post).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        settle({ id: 'cash-session-new' });
+      });
+      expect(cloud.post).toHaveBeenCalledTimes(1);
+    });
+
+    // I1: a FAILED lookup does not mean "no shift" — a manager may have opened one. The banner
+    // says the check failed and offers only the re-check, never "Otvori smenu".
+    it('a 403 on the lookup says the check failed and offers no way to open a shift', async () => {
+      cloud.get.mockRejectedValue(
+        Object.assign(new Error('403'), { isAxiosError: true, response: { status: 403, data: {} } })
+      );
+      await renderPage();
+
+      expect(host.textContent).toContain('Nemate dozvolu da proverite smenu');
+      expect(host.textContent).not.toContain('Nema otvorene smene');
+      expect(() => button('Otvori smenu')).toThrow();
+      expect(button('Proveri ponovo')).toBeTruthy();
+      await click(button('Gotovina'));
+      await tapDigits('10000');
+      expect(button('Naplati gotovinom').disabled).toBe(true);
+    });
+
+    it('an unreachable cloud on the lookup says so and offers no way to open a shift', async () => {
+      cloud.get.mockRejectedValue(
+        Object.assign(new Error('Network Error'), { isAxiosError: true })
+      );
+      await renderPage();
+
+      expect(host.textContent).toContain(
+        'Provera smene nije uspela: Nema veze sa serverom. Proverite internet konekciju.'
+      );
+      expect(() => button('Otvori smenu')).toThrow();
+
+      // Once the cloud answers "none open", the button appears.
+      cloud.get.mockResolvedValue({ items: [] });
+      await click(button('Proveri ponovo'));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(button('Otvori smenu')).toBeTruthy();
     });
 
     it('Otkaži closes the dialog without calling the cloud', async () => {

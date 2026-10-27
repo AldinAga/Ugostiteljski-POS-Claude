@@ -11,6 +11,12 @@ interface OpenCashSessionDialogProps {
   currency: string;
   /** Called with the id of the shift the cloud just opened. */
   onOpened(sessionId: string): void;
+  /**
+   * The location's shift is (or may already be) open, but not by this call: re-read it instead
+   * of opening another. Used for the cloud's 409 CASH_SESSION_ALREADY_OPEN and from the
+   * "Proveri ponovo" offered after an outcome this dialog cannot know.
+   */
+  onRecheck(): void;
   onCancel(): void;
 }
 
@@ -18,10 +24,50 @@ interface OpenCashSessionDialogProps {
 const MAX_DINAR_DIGITS = 7;
 
 const NO_PERMISSION = 'Nemate dozvolu da otvorite smenu. Pozovite menadžera.';
+// ModuleGuard's 403s ("Module 'cash' is disabled…", "No licence…") are not a role problem: a
+// manager could not fix them either.
+const MODULE_OFF = 'Gotovinska kasa nije uključena za ovaj lokal. Obratite se vlasniku.';
+const OUTCOME_UNKNOWN =
+  'Nije poznato da li je smena otvorena (veza je prekinuta pre odgovora). ' +
+  'Pritisnite „Proveri ponovo” pre novog pokušaja.';
 
-function statusOf(error: unknown): number | undefined {
+interface HttpFailure {
+  status?: number;
+  data?: { code?: string; message?: string | string[] };
+}
+
+function responseOf(error: unknown): HttpFailure | undefined {
   if (!error || typeof error !== 'object') return undefined;
-  return (error as { response?: { status?: number } }).response?.status;
+  return (error as { response?: HttpFailure }).response;
+}
+
+type Failure =
+  { kind: 'already_open' } | { kind: 'unknown' } | { kind: 'refused'; message: string };
+
+/**
+ * Sorts a failed open into what the cashier can do next. "Unknown" is anything where the request
+ * may have reached the cloud and committed — no response at all, or a 5xx — because telling the
+ * cashier "not opened" there invites the second press this dialog exists to prevent.
+ */
+function classify(error: unknown): Failure {
+  const response = responseOf(error);
+  if (!response || response.status === undefined || response.status >= 500) {
+    return { kind: 'unknown' };
+  }
+  if (response.status === 409 && response.data?.code === 'CASH_SESSION_ALREADY_OPEN') {
+    return { kind: 'already_open' };
+  }
+  if (response.status === 403) {
+    const message = String(response.data?.message ?? '');
+    return {
+      kind: 'refused',
+      message: /^(Module '|No licence)/.test(message) ? MODULE_OFF : NO_PERMISSION,
+    };
+  }
+  return {
+    kind: 'refused',
+    message: `Smena nije otvorena: ${extractErrorMessage(error, 'nepoznata greška')}`,
+  };
 }
 
 /**
@@ -40,12 +86,15 @@ export function OpenCashSessionDialog({
   employeeId,
   currency,
   onOpened,
+  onRecheck,
   onCancel,
 }: OpenCashSessionDialogProps) {
   // Entered in whole dinars, like a cashier counts the drawer; sent in minor units.
   const [digits, setDigits] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // After an outcome nobody knows, the primary action becomes a re-check, not another open.
+  const [mustRecheck, setMustRecheck] = useState(false);
   // Synchronous latch: a double tap must not open two shifts (see QuantityModal for the race).
   const inFlight = useRef(false);
   const openingFloatMinor = (digits === '' ? 0 : Number(digits)) * 100;
@@ -64,17 +113,25 @@ export function OpenCashSessionDialog({
         currency,
       });
       if (!session?.id) {
-        // A 2xx without the shift's id cannot be told apart from a shift that was not opened.
-        setError('Otvaranje smene nije potvrđeno. Pritisnite „Proveri ponovo” ili pokušajte opet.');
+        // A 2xx without the shift's id: the cloud took the request, so the shift may be open.
+        setError(OUTCOME_UNKNOWN);
+        setMustRecheck(true);
         return;
       }
       onOpened(session.id);
     } catch (err) {
-      setError(
-        statusOf(err) === 403
-          ? NO_PERMISSION
-          : `Smena nije otvorena: ${extractErrorMessage(err, 'nepoznata greška')}`
-      );
+      const failure = classify(err);
+      if (failure.kind === 'already_open') {
+        // Another till or the owner app opened it first: that is the shift the cashier wanted.
+        onRecheck();
+        return;
+      }
+      if (failure.kind === 'unknown') {
+        setError(OUTCOME_UNKNOWN);
+        setMustRecheck(true);
+        return;
+      }
+      setError(failure.message);
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -109,14 +166,20 @@ export function OpenCashSessionDialog({
           <TouchButton variant="secondary" size="lg" onClick={onCancel} disabled={submitting}>
             Otkaži
           </TouchButton>
-          <TouchButton
-            variant="primary"
-            size="lg"
-            onClick={() => void handleOpen()}
-            disabled={submitting}
-          >
-            {submitting ? 'Otvaranje…' : 'Otvori smenu'}
-          </TouchButton>
+          {mustRecheck ? (
+            <TouchButton variant="primary" size="lg" onClick={onRecheck}>
+              Proveri ponovo
+            </TouchButton>
+          ) : (
+            <TouchButton
+              variant="primary"
+              size="lg"
+              onClick={() => void handleOpen()}
+              disabled={submitting}
+            >
+              {submitting ? 'Otvaranje…' : 'Otvori smenu'}
+            </TouchButton>
+          )}
         </div>
       </div>
     </div>
