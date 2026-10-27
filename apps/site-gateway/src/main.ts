@@ -44,6 +44,7 @@ import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
 import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
 import { WsTicketStore, registerWsTicketRoute } from './core/ws-ticket.js';
 import { registerDeviceSelfRoute } from './core/device-self.js';
+import { createShutdown, trackConnections } from './core/shutdown.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -188,6 +189,8 @@ async function bootstrap() {
   // `metricsService` is passed in so the HTTP request-duration hook is the first onRequest hook
   // on the instance (ahead of device-auth and hard-lock) -- see components/http-metrics.ts.
   const gateway = createGateway(config, logger, metricsService);
+  // Every connection, so a shutdown can end the ones that would never end by themselves.
+  const connections = trackConnections(gateway.server);
 
   // INBOUND device authentication -- default-deny, registered FIRST so an unauthenticated
   // request never reaches the hard-lock evaluation, a route handler, or the database.
@@ -421,26 +424,36 @@ async function bootstrap() {
   // also retries an activation the parent did not answer at pairing time.
   licence.start();
 
-  const shutdown = async (signal: string) => {
-    logger.info({ signal }, 'Shutting down');
-    licence.stop();
-    outboxWorker.stop();
-    inboxProcessor.stop();
-    printQueue.stop();
-    fiscalService.stop();
-    snapshotWorker.stop();
-    heartbeatWorker?.stop();
-    announceWorker?.stop();
-    updateWorker?.stop();
-    devicePairing.stop();
-    await gateway.close();
-    db.close();
-    logger.info('Shutdown complete');
-    process.exit(0);
-  };
+  // Bounded: see core/shutdown.ts for why gateway.close() alone could hang the post-link restart.
+  const shutdown = createShutdown({
+    logger,
+    gateway,
+    connections,
+    stops: [
+      { name: 'licence', run: () => licence.stop() },
+      { name: 'outbox-worker', run: () => outboxWorker.stop() },
+      { name: 'inbox-processor', run: () => inboxProcessor.stop() },
+      { name: 'print-queue', run: () => printQueue.stop() },
+      { name: 'fiscalization', run: () => fiscalService.stop() },
+      { name: 'snapshot-worker', run: () => snapshotWorker.stop() },
+      { name: 'heartbeat-worker', run: () => heartbeatWorker?.stop() },
+      { name: 'announce-worker', run: () => announceWorker?.stop() },
+      { name: 'update-worker', run: () => updateWorker?.stop() },
+      { name: 'device-pairing', run: () => devicePairing.stop() },
+    ],
+    after: [
+      {
+        name: 'database',
+        run: () => {
+          db.close();
+        },
+      },
+    ],
+    exit: (code) => process.exit(code),
+  });
 
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 
   await gateway.listen({ port: config.PORT, host: config.HOST });
   logger.info(`Site gateway running on http://${config.HOST}:${config.PORT}`);
