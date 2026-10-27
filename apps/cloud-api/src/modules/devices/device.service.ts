@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -22,6 +23,7 @@ import {
   RedeemPairingCodeDto,
   DeviceHeartbeatDto,
   HeartbeatTerminalDto,
+  SubmitTerminalRequestDto,
 } from './device.dto';
 import {
   authenticateGateway as authenticateGatewayCredential,
@@ -113,6 +115,30 @@ export interface HeartbeatResult {
 
 /** How far back a gateway heartbeat lists revoked terminals (revokedTerminalIds). */
 const REVOCATION_LOOKBACK_MS = 7 * 24 * 3600_000;
+
+/** A pairing request lives at most this long from the moment the cloud receives it. */
+const TERMINAL_REQUEST_TTL_MIN = 10;
+
+const REQUEST_NOT_FOUND = { code: 'REQUEST_NOT_FOUND', message: 'Zahtev nije pronađen.' };
+
+/** One waiting pairing request as the owner sees it. */
+export interface TerminalRequestView {
+  id: string;
+  deviceType: 'pos' | 'kds';
+  suggestedName: string;
+  verificationCode: string;
+  createdAt: string;
+  expiresAt: string;
+  /** Another waiting request of the same location shows the same number. */
+  duplicateCode: boolean;
+}
+
+/** A decision the gateway has not acknowledged yet; `claim` only on an approval it can apply. */
+export interface TerminalDecision {
+  localRequestId: string;
+  status: 'approved' | 'rejected';
+  claim?: TerminalClaimResult;
+}
 
 const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
 const STATION_NOT_FOUND = 'Stanica ne pripada ovom lokalu.';
@@ -506,30 +532,15 @@ export class DeviceService {
         name = `${deviceType === 'pos' ? 'Kasa' : 'Kuhinjski ekran'} ${n + 1}`;
       }
 
-      // A terminal has no credential of its own; this token only lets the terminal find its
-      // gateway again. Returned once, stored as a hash.
-      const locatorToken = crypto.randomBytes(CREDENTIAL_BYTES).toString('hex');
-
-      const [device] = await tx
-        .insert(schema.devices)
-        .values({
-          id: crypto.randomUUID(),
-          tenantId: grant.tenantId,
-          locationId: grant.locationId,
-          deviceType,
-          name,
-          platform: input.platform ?? null,
-          appVersion: input.appVersion ?? null,
-          credentialHash: null,
-          parentDeviceId: gateway.id,
-          kitchenStationId: grant.kitchenStationId,
-          locatorHash: sha256Hex(locatorToken),
-          status: 'active',
-          registeredAt: now,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning();
+      const { device, locatorToken } = await this.registerTerminalUnderGateway(tx, gateway, {
+        deviceType,
+        name,
+        kitchenStationId: grant.kitchenStationId,
+        locationId: grant.locationId,
+        platform: input.platform,
+        appVersion: input.appVersion,
+        now,
+      });
 
       const linked = await tx
         .update(schema.devicePairingCodes)
@@ -558,6 +569,459 @@ export class DeviceService {
         locatorToken,
       };
     });
+  }
+
+  /**
+   * Inserts a till or kitchen screen as a child of `gateway`, inside the caller's transaction. The
+   * one place a gateway-vouched terminal row is written, shared by the code claim and by an
+   * approved pairing request, so the two can never disagree about what such a row looks like.
+   * The tenant comes from the gateway (its authenticated or tenant-scoped row), never from input.
+   *
+   * A terminal has no credential of its own; the locator token only lets the terminal find its
+   * gateway again. It is returned to the caller once and stored as a hash.
+   */
+  private async registerTerminalUnderGateway(
+    tx: any,
+    gateway: AuthenticatedGateway,
+    input: {
+      deviceType: 'pos' | 'kds';
+      name: string;
+      kitchenStationId: string | null;
+      locationId: string | null;
+      platform?: string | null;
+      appVersion?: string | null;
+      now?: Date;
+    }
+  ): Promise<{ deviceId: string; locatorToken: string; device: schema.Device }> {
+    const now = input.now ?? new Date();
+    const locatorToken = crypto.randomBytes(CREDENTIAL_BYTES).toString('hex');
+    const [device] = await tx
+      .insert(schema.devices)
+      .values({
+        id: crypto.randomUUID(),
+        tenantId: gateway.tenantId,
+        locationId: input.locationId,
+        deviceType: input.deviceType,
+        name: input.name,
+        platform: input.platform ?? null,
+        appVersion: input.appVersion ?? null,
+        credentialHash: null,
+        parentDeviceId: gateway.id,
+        kitchenStationId: input.kitchenStationId,
+        locatorHash: sha256Hex(locatorToken),
+        status: 'active',
+        registeredAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+    return { deviceId: device.id, locatorToken, device };
+  }
+
+  /**
+   * A site gateway relays the pairing requests waiting on its page. Each lands on the row keyed
+   * by (gateway, local request id); a re-send changes nothing, not even on a pending row, so the
+   * number the owner is comparing cannot be swapped under them and a decided request stays
+   * decided. Tenant and location are the gateway's own (from its authenticated row), and the
+   * expiry is capped at 10 minutes from receipt by the database clock.
+   *
+   * `accepted` lists every submitted local id the cloud now holds for this gateway, so the gateway
+   * can stop re-sending them.
+   */
+  async submitTerminalRequests(
+    gateway: AuthenticatedGateway,
+    items: SubmitTerminalRequestDto[]
+  ): Promise<{ accepted: string[] }> {
+    if (!items.length) return { accepted: [] };
+    if (!gateway.locationId) {
+      throw new ConflictException({
+        code: 'GATEWAY_NO_LOCATION',
+        message: 'Gateway nije vezan ni za jedan lokal, pa ne može da traži odobrenje uređaja.',
+      });
+    }
+    const locationId = gateway.locationId;
+    const unique = [...new Map(items.map((i) => [i.localRequestId, i])).values()];
+
+    await this.db
+      .insert(schema.terminalPairingRequests)
+      .values(
+        unique.map((i) => ({
+          id: crypto.randomUUID(),
+          tenantId: gateway.tenantId,
+          locationId,
+          gatewayDeviceId: gateway.id,
+          localRequestId: i.localRequestId,
+          deviceType: i.deviceType,
+          suggestedName:
+            i.suggestedName.trim() || (i.deviceType === 'pos' ? 'Kasa' : 'Kuhinjski ekran'),
+          verificationCode: i.verificationCode,
+          status: 'pending' as const,
+          expiresAt: sql`least(${new Date(i.expiresAt).toISOString()}::timestamptz, now() + ${sql.raw(
+            `interval '${TERMINAL_REQUEST_TTL_MIN} minutes'`
+          )})`,
+        }))
+      )
+      .onConflictDoNothing({
+        target: [
+          schema.terminalPairingRequests.gatewayDeviceId,
+          schema.terminalPairingRequests.localRequestId,
+        ],
+      });
+
+    const held: Array<{ localRequestId: string }> = await this.db
+      .select({ localRequestId: schema.terminalPairingRequests.localRequestId })
+      .from(schema.terminalPairingRequests)
+      .where(
+        and(
+          eq(schema.terminalPairingRequests.tenantId, gateway.tenantId),
+          eq(schema.terminalPairingRequests.gatewayDeviceId, gateway.id),
+          inArray(
+            schema.terminalPairingRequests.localRequestId,
+            unique.map((i) => i.localRequestId)
+          )
+        )
+      );
+    return { accepted: held.map((r) => r.localRequestId) };
+  }
+
+  /**
+   * What the owner sees in "Povezivanje restorana": requests of one location that are still
+   * waiting, newest first. A location of another tenant reads as empty. `duplicateCode` marks a
+   * number that another waiting request of the same location also shows; such a request cannot
+   * be approved (approveTerminalRequest refuses it with DUPLICATE_CODE) until one is rejected.
+   */
+  async listTerminalRequests(tenantId: string, locationId: string): Promise<TerminalRequestView[]> {
+    if (!locationId || !UUID_RE.test(locationId)) return [];
+    const t = schema.terminalPairingRequests;
+    const rows: schema.TerminalPairingRequest[] = await this.db
+      .select()
+      .from(t)
+      .where(
+        and(
+          eq(t.tenantId, tenantId),
+          eq(t.locationId, locationId),
+          eq(t.status, 'pending'),
+          gt(t.expiresAt, sql`now()`)
+        )
+      )
+      .orderBy(desc(t.createdAt));
+    const perCode = new Map<string, number>();
+    for (const r of rows)
+      perCode.set(r.verificationCode, (perCode.get(r.verificationCode) ?? 0) + 1);
+    return rows.map((r) => ({
+      id: r.id,
+      deviceType: r.deviceType,
+      suggestedName: r.suggestedName,
+      verificationCode: r.verificationCode,
+      createdAt: new Date(r.createdAt).toISOString(),
+      expiresAt: new Date(r.expiresAt).toISOString(),
+      duplicateCode: (perCode.get(r.verificationCode) ?? 0) > 1,
+    }));
+  }
+
+  /**
+   * The owner approves a waiting request: one transaction whose claim is the conditional UPDATE
+   * (this tenant, still pending, not expired). A second approve, an approve after a reject and an
+   * approve after expiry all find no row and get REQUEST_NOT_PENDING; only the winner goes on to
+   * create the terminal. Every later refusal (station, duplicate number, gateway gone) throws
+   * inside the transaction, so the claim rolls back and the request stays pending.
+   */
+  async approveTerminalRequest(
+    tenantId: string,
+    id: string,
+    input: { name: string; kitchenStationId?: string },
+    employeeId: string
+  ): Promise<{ terminalDeviceId: string }> {
+    if (!UUID_RE.test(id)) throw new NotFoundException(REQUEST_NOT_FOUND);
+    const t = schema.terminalPairingRequests;
+
+    return this.db.transaction(async (tx: any) => {
+      const now = new Date();
+      const request = await this.claimPendingRequest(tx, tenantId, id, {
+        status: 'approved',
+        decidedAt: now,
+        decidedByEmployeeId: employeeId,
+      });
+
+      let kitchenStationId: string | null = null;
+      if (request.deviceType === 'kds') {
+        if (!input.kitchenStationId) {
+          throw new BadRequestException({
+            code: 'STATION_REQUIRED',
+            message: 'Izaberite stanicu za kuhinjski ekran.',
+          });
+        }
+        // The station id comes from the client: it is only a lookup key, resolved with the
+        // tenant AND the request's location in the predicate. Another location's station and
+        // another tenant's station get the same answer.
+        const [station] = await tx
+          .select({ id: schema.kitchenStations.id })
+          .from(schema.kitchenStations)
+          .where(
+            and(
+              eq(schema.kitchenStations.id, input.kitchenStationId),
+              eq(schema.kitchenStations.tenantId, tenantId),
+              eq(schema.kitchenStations.locationId, request.locationId)
+            )
+          )
+          .limit(1);
+        if (!station) {
+          throw new BadRequestException({
+            code: 'STATION_OTHER_LOCATION',
+            message: 'Izabrana stanica ne pripada lokalu ovog uređaja.',
+          });
+        }
+        kitchenStationId = station.id;
+      }
+      // A till has no station; a station sent for one is ignored rather than stored.
+
+      // Two waiting devices showing the same number: the owner cannot tell which one is in front
+      // of them, so neither is approved until the unknown one is rejected.
+      const [duplicate] = await tx
+        .select({ id: t.id })
+        .from(t)
+        .where(
+          and(
+            eq(t.tenantId, tenantId),
+            eq(t.locationId, request.locationId),
+            eq(t.status, 'pending'),
+            gt(t.expiresAt, sql`now()`),
+            eq(t.verificationCode, request.verificationCode),
+            ne(t.id, request.id)
+          )
+        )
+        .limit(1);
+      if (duplicate) {
+        throw new ConflictException({
+          code: 'DUPLICATE_CODE',
+          message: 'Dva uređaja imaju isti broj. Odbijte onaj koji ne prepoznajete.',
+        });
+      }
+
+      // FOR SHARE on the gateway row: a revoke of this gateway (an UPDATE of the same row) either
+      // commits first, and the row no longer matches 'active' here, or waits for this transaction,
+      // and its cascade then sees the new terminal and revokes it too. Without the lock a terminal
+      // could be born active under a gateway revoked a moment earlier.
+      const [gateway] = await tx
+        .select({
+          id: schema.devices.id,
+          tenantId: schema.devices.tenantId,
+          locationId: schema.devices.locationId,
+        })
+        .from(schema.devices)
+        .where(
+          and(
+            eq(schema.devices.id, request.gatewayDeviceId),
+            eq(schema.devices.tenantId, tenantId),
+            eq(schema.devices.deviceType, 'site_gateway'),
+            eq(schema.devices.status, 'active')
+          )
+        )
+        .limit(1)
+        .for('share');
+      if (!gateway) {
+        throw new ConflictException({
+          code: 'GATEWAY_NOT_ACTIVE',
+          message: 'Gateway koji je poslao ovaj zahtev više nije aktivan. Odbijte zahtev.',
+        });
+      }
+
+      const name = input.name?.trim() || request.suggestedName;
+      const { deviceId, locatorToken } = await this.registerTerminalUnderGateway(tx, gateway, {
+        deviceType: request.deviceType,
+        name,
+        kitchenStationId,
+        locationId: request.locationId,
+        now,
+      });
+
+      // The plaintext locator waits here until the gateway acknowledges the decision (it is the
+      // only way to hand it over without the gateway holding an open connection).
+      await tx
+        .update(t)
+        .set({ terminalDeviceId: deviceId, kitchenStationId, pendingLocatorToken: locatorToken })
+        .where(and(eq(t.id, request.id), eq(t.tenantId, tenantId)))
+        .returning({ id: t.id });
+
+      await tx.insert(schema.auditLogs).values({
+        tenantId,
+        actorType: 'employee',
+        actorId: employeeId,
+        action: 'device.request.approve',
+        resourceType: 'terminal_pairing_request',
+        resourceId: request.id,
+        locationId: request.locationId,
+        after: {
+          terminalDeviceId: deviceId,
+          deviceType: request.deviceType,
+          name,
+          kitchenStationId,
+        },
+        metadata: { gatewayDeviceId: request.gatewayDeviceId },
+      });
+
+      return { terminalDeviceId: deviceId };
+    });
+  }
+
+  /** The owner rejects a waiting request; the same claim as approve, so the two cannot both win. */
+  async rejectTerminalRequest(
+    tenantId: string,
+    id: string,
+    employeeId: string
+  ): Promise<{ status: 'rejected' }> {
+    if (!UUID_RE.test(id)) throw new NotFoundException(REQUEST_NOT_FOUND);
+    return this.db.transaction(async (tx: any) => {
+      const request = await this.claimPendingRequest(tx, tenantId, id, {
+        status: 'rejected',
+        decidedAt: new Date(),
+        decidedByEmployeeId: employeeId,
+      });
+      await tx.insert(schema.auditLogs).values({
+        tenantId,
+        actorType: 'employee',
+        actorId: employeeId,
+        action: 'device.request.reject',
+        resourceType: 'terminal_pairing_request',
+        resourceId: request.id,
+        locationId: request.locationId,
+        metadata: { gatewayDeviceId: request.gatewayDeviceId },
+      });
+      return { status: 'rejected' as const };
+    });
+  }
+
+  /**
+   * The conditional UPDATE that decides a request. When it matches nothing, a read-only lookup
+   * scoped to the same tenant only picks the answer: 404 for a request this tenant does not have
+   * (another tenant's looks exactly like an unknown id), 409 for one that is no longer waiting.
+   */
+  private async claimPendingRequest(
+    tx: any,
+    tenantId: string,
+    id: string,
+    set: { status: 'approved' | 'rejected'; decidedAt: Date; decidedByEmployeeId: string }
+  ): Promise<schema.TerminalPairingRequest> {
+    const t = schema.terminalPairingRequests;
+    const [claimed] = await tx
+      .update(t)
+      .set(set)
+      .where(
+        and(
+          eq(t.id, id),
+          eq(t.tenantId, tenantId),
+          eq(t.status, 'pending'),
+          gt(t.expiresAt, sql`now()`)
+        )
+      )
+      .returning();
+    if (claimed) return claimed;
+
+    const [seen] = await tx
+      .select({ id: t.id })
+      .from(t)
+      .where(and(eq(t.id, id), eq(t.tenantId, tenantId)))
+      .limit(1);
+    if (!seen) throw new NotFoundException(REQUEST_NOT_FOUND);
+    throw new ConflictException({
+      code: 'REQUEST_NOT_PENDING',
+      message: 'Zahtev više ne čeka odobrenje. Osvežite stranu.',
+    });
+  }
+
+  /**
+   * The decisions this gateway has not acknowledged yet, oldest first. Scoped to the gateway's
+   * own id AND tenant (both from its authenticated row). An approved one carries the claim the
+   * gateway stores locally, with the plaintext locator; that stays readable until acknowledged,
+   * so a gateway that lost the answer gets it again on the next poll.
+   */
+  async gatewayDecisions(gateway: AuthenticatedGateway): Promise<TerminalDecision[]> {
+    const t = schema.terminalPairingRequests;
+    const rows: Array<{
+      localRequestId: string;
+      status: 'approved' | 'rejected';
+      locatorToken: string | null;
+      deviceId: string | null;
+      tenantId: string | null;
+      locationId: string | null;
+      deviceType: string | null;
+      name: string | null;
+      kitchenStationId: string | null;
+    }> = await this.db
+      .select({
+        localRequestId: t.localRequestId,
+        status: t.status,
+        locatorToken: t.pendingLocatorToken,
+        deviceId: schema.devices.id,
+        tenantId: schema.devices.tenantId,
+        locationId: schema.devices.locationId,
+        deviceType: schema.devices.deviceType,
+        name: schema.devices.name,
+        kitchenStationId: schema.devices.kitchenStationId,
+      })
+      .from(t)
+      .leftJoin(
+        schema.devices,
+        and(
+          eq(schema.devices.id, t.terminalDeviceId),
+          eq(schema.devices.tenantId, gateway.tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(t.gatewayDeviceId, gateway.id),
+          eq(t.tenantId, gateway.tenantId),
+          inArray(t.status, ['approved', 'rejected']),
+          isNull(t.acknowledgedAt)
+        )
+      )
+      .orderBy(asc(t.decidedAt));
+
+    return rows.map((r) => {
+      if (r.status === 'rejected') return { localRequestId: r.localRequestId, status: 'rejected' };
+      // An approval whose terminal row or locator is missing cannot be applied by the gateway; it
+      // is still reported (never dropped), without a claim, and the gateway leaves it unacknowledged.
+      if (!r.deviceId || !r.locatorToken) {
+        return { localRequestId: r.localRequestId, status: 'approved' };
+      }
+      return {
+        localRequestId: r.localRequestId,
+        status: 'approved',
+        claim: {
+          deviceId: r.deviceId,
+          tenantId: r.tenantId!,
+          locationId: r.locationId ?? null,
+          deviceType: r.deviceType as 'pos' | 'kds',
+          name: r.name!,
+          kitchenStationId: r.kitchenStationId ?? null,
+          locatorToken: r.locatorToken,
+        },
+      };
+    });
+  }
+
+  /**
+   * The gateway has stored these decisions locally. They stop being reported, and the plaintext
+   * locator is cleared: from here on only its hash (devices.locator_hash) exists.
+   */
+  async acknowledgeDecisions(
+    gateway: AuthenticatedGateway,
+    localRequestIds: string[]
+  ): Promise<void> {
+    if (!localRequestIds.length) return;
+    const t = schema.terminalPairingRequests;
+    await this.db
+      .update(t)
+      .set({ acknowledgedAt: new Date(), pendingLocatorToken: null })
+      .where(
+        and(
+          eq(t.gatewayDeviceId, gateway.id),
+          eq(t.tenantId, gateway.tenantId),
+          inArray(t.localRequestId, localRequestIds),
+          inArray(t.status, ['approved', 'rejected']),
+          isNull(t.acknowledgedAt)
+        )
+      );
   }
 
   /**

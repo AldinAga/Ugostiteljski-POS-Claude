@@ -2379,6 +2379,69 @@ export const devicePairingCodeRelations = relations(devicePairingCodes, ({ one }
   }),
 }));
 
+// A till or kitchen screen asked its gateway to be approved; the gateway relayed it here (migration
+// 0046, which carries the full rationale). Decided only by a conditional UPDATE on status.
+export const terminalPairingRequests = pgTable(
+  'terminal_pairing_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id, { onDelete: 'cascade' }),
+    gatewayDeviceId: uuid('gateway_device_id')
+      .notNull()
+      .references(() => devices.id, { onDelete: 'cascade' }),
+    localRequestId: text('local_request_id').notNull(),
+    deviceType: text('device_type').$type<'pos' | 'kds'>().notNull(),
+    suggestedName: text('suggested_name').notNull(),
+    verificationCode: text('verification_code').notNull(),
+    status: text('status')
+      .$type<'pending' | 'approved' | 'rejected' | 'expired'>()
+      .notNull()
+      .default('pending'),
+    kitchenStationId: uuid('kitchen_station_id').references(() => kitchenStations.id, {
+      onDelete: 'set null',
+    }),
+    terminalDeviceId: uuid('terminal_device_id').references(() => devices.id, {
+      onDelete: 'set null',
+    }),
+    decidedByEmployeeId: uuid('decided_by_employee_id').references(() => employees.id, {
+      onDelete: 'set null',
+    }),
+    // Plaintext locator of the approved terminal, kept only until the gateway acknowledges.
+    pendingLocatorToken: text('pending_locator_token'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('terminal_pairing_requests_gateway_local_idx').on(
+      table.gatewayDeviceId,
+      table.localRequestId
+    ),
+    index('terminal_pairing_requests_tenant_location_status_idx').on(
+      table.tenantId,
+      table.locationId,
+      table.status
+    ),
+    check(
+      'terminal_pairing_requests_status_check',
+      sql`${table.status} IN ('pending', 'approved', 'rejected', 'expired')`
+    ),
+    check(
+      'terminal_pairing_requests_device_type_check',
+      sql`${table.deviceType} IN ('pos', 'kds')`
+    ),
+    check('terminal_pairing_requests_code_check', sql`${table.verificationCode} ~ '^[0-9]{6}$'`),
+  ]
+);
+
+export type TerminalPairingRequest = typeof terminalPairingRequests.$inferSelect;
+
 export type Device = typeof devices.$inferSelect;
 export type NewDevice = typeof devices.$inferInsert;
 export type DevicePairingCode = typeof devicePairingCodes.$inferSelect;

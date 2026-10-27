@@ -18,8 +18,11 @@ import { Throttle } from '@nestjs/throttler';
 import { DeviceService } from './device.service';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import {
+  AcknowledgeTerminalDecisionsDto,
+  ApproveTerminalRequestDto,
   ClaimTerminalGrantDto,
   GeneratePairingCodeDto,
+  SubmitTerminalRequestsDto,
   RedeemPairingCodeDto,
   DeviceHeartbeatDto,
 } from './device.dto';
@@ -152,6 +155,104 @@ export class DeviceController {
     // The gateway comes from the guard (request.gateway), derived from its stored row; the body
     // carries no tenant, location or gateway id to trust.
     return this.deviceService.claimTerminalGrant(request.gateway, data);
+  }
+
+  // --- Pairing requests: the gateway side. Authenticated by the gateway's own credential; the
+  // tenant, location and gateway id all come from request.gateway (its stored row), never from the
+  // body. The global per-IP limit runs first; the per-gateway bucket only after authentication, so
+  // an unauthenticated caller cannot spend a real gateway's allowance. 120/min leaves room for the
+  // 2 s poll plus retries.
+
+  @Post('terminal-requests')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'gateway', limit: 120, ttl: 60_000 })
+  @ApiOperation({ summary: 'A site gateway relays the pairing requests waiting on its page' })
+  @ApiResponse({ status: 200, description: 'Local request ids the cloud now holds' })
+  @ApiResponse({ status: 401, description: 'Unknown/revoked gateway or invalid credential' })
+  @HttpCode(HttpStatus.OK)
+  async submitTerminalRequests(@Body() data: SubmitTerminalRequestsDto, @Req() request: any) {
+    return this.deviceService.submitTerminalRequests(request.gateway, data.requests);
+  }
+
+  @Get('terminal-requests/decisions')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'gateway', limit: 120, ttl: 60_000 })
+  @ApiOperation({ summary: 'Decisions on this gateway’s requests it has not acknowledged yet' })
+  @ApiResponse({ status: 200, description: 'Approved (with the terminal claim) and rejected' })
+  async terminalDecisions(@Req() request: any) {
+    return this.deviceService.gatewayDecisions(request.gateway);
+  }
+
+  @Post('terminal-requests/acknowledge')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'gateway', limit: 120, ttl: 60_000 })
+  @ApiOperation({ summary: 'The gateway stored these decisions; stop reporting them' })
+  @ApiResponse({ status: 200, description: 'Acknowledged' })
+  @HttpCode(HttpStatus.OK)
+  async acknowledgeTerminalDecisions(
+    @Body() data: AcknowledgeTerminalDecisionsDto,
+    @Req() request: any
+  ) {
+    await this.deviceService.acknowledgeDecisions(request.gateway, data.localRequestIds);
+    return { acknowledged: true };
+  }
+
+  // --- Pairing requests: the owner side. settings.manage, like pairing codes; the tenant is the
+  // authenticated one (request.tenantId) and every id is only a lookup key inside it.
+
+  @Get('terminal-requests')
+  @RequirePermission('settings.manage')
+  @ApiOperation({ summary: 'Tills and kitchen screens of one location waiting for approval' })
+  @ApiResponse({ status: 200, description: 'Waiting requests, newest first' })
+  async listTerminalRequests(
+    @Query('locationId') locationId: string | undefined,
+    @Req() request: any
+  ) {
+    if (!request.tenantId) {
+      throw new BadRequestException('Tenant context is required');
+    }
+    return this.deviceService.listTerminalRequests(request.tenantId, locationId ?? '');
+  }
+
+  @Post('terminal-requests/:id/approve')
+  @RequirePermission('settings.manage')
+  @ApiOperation({ summary: 'Approve a waiting till or kitchen screen' })
+  @ApiResponse({ status: 200, description: 'Terminal registered under the requesting gateway' })
+  @ApiResponse({ status: 400, description: 'STATION_REQUIRED or STATION_OTHER_LOCATION' })
+  @ApiResponse({ status: 404, description: "Request not found (or not the caller's tenant)" })
+  @ApiResponse({
+    status: 409,
+    description: 'REQUEST_NOT_PENDING, DUPLICATE_CODE or GATEWAY_NOT_ACTIVE',
+  })
+  @HttpCode(HttpStatus.OK)
+  async approveTerminalRequest(
+    @Param('id') id: string,
+    @Body() data: ApproveTerminalRequestDto,
+    @Req() request: any
+  ) {
+    return this.deviceService.approveTerminalRequest(
+      request.tenantId,
+      id,
+      data,
+      request.employeeId
+    );
+  }
+
+  @Post('terminal-requests/:id/reject')
+  @RequirePermission('settings.manage')
+  @ApiOperation({ summary: 'Reject a waiting till or kitchen screen' })
+  @ApiResponse({ status: 200, description: 'Rejected' })
+  @ApiResponse({ status: 404, description: "Request not found (or not the caller's tenant)" })
+  @ApiResponse({ status: 409, description: 'REQUEST_NOT_PENDING' })
+  @HttpCode(HttpStatus.OK)
+  async rejectTerminalRequest(@Param('id') id: string, @Req() request: any) {
+    return this.deviceService.rejectTerminalRequest(request.tenantId, id, request.employeeId);
   }
 
   @Post(':id/heartbeat')

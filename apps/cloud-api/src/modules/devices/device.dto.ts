@@ -200,6 +200,71 @@ export class RedeemPairingCodeDto {
   expectedTenantId?: string;
 }
 
+/**
+ * One pairing request a site gateway relays for a till or kitchen screen waiting on its page. The
+ * gateway is the one that drew the verification number and the expiry; the cloud stores the
+ * request under the gateway's own tenant and location (never a body value) and caps the expiry
+ * at 10 minutes from receipt, so a gateway cannot keep a request alive longer.
+ */
+export class SubmitTerminalRequestDto {
+  @ApiProperty({ description: "The gateway's own id for the request" })
+  @IsUUID()
+  localRequestId!: string;
+
+  @ApiProperty({ enum: ['pos', 'kds'] })
+  @IsIn(['pos', 'kds'])
+  deviceType!: 'pos' | 'kds';
+
+  @ApiProperty()
+  @IsString()
+  @MaxLength(60)
+  suggestedName!: string;
+
+  @ApiProperty({ description: 'Six digits, shown on the device and to the owner' })
+  @IsString()
+  @Matches(/^\d{6}$/)
+  verificationCode!: string;
+
+  @ApiProperty()
+  @IsISO8601()
+  expiresAt!: string;
+}
+
+export class SubmitTerminalRequestsDto {
+  // A gateway holds at most 5 pending requests; the ceiling leaves room without letting one call
+  // write an unbounded batch.
+  @ApiProperty({ type: [SubmitTerminalRequestDto] })
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => SubmitTerminalRequestDto)
+  requests!: SubmitTerminalRequestDto[];
+}
+
+export class AcknowledgeTerminalDecisionsDto {
+  @ApiProperty({
+    type: [String],
+    description: 'Local request ids whose decision the gateway stored',
+  })
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  localRequestIds!: string[];
+}
+
+export class ApproveTerminalRequestDto {
+  @ApiProperty({ description: 'Name the terminal gets, e.g. "Kasa šank"' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(60)
+  name!: string;
+
+  @ApiPropertyOptional({ description: 'Required for a kitchen screen: the station it shows' })
+  @IsOptional()
+  @IsUUID()
+  kitchenStationId?: string;
+}
+
 /** A site gateway claiming the grant that a till or kitchen screen typed on its own page. */
 export class ClaimTerminalGrantDto {
   @ApiProperty({ description: 'Plaintext one-time code shown to the operator by the wizard' })
