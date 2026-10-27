@@ -400,3 +400,28 @@ CREATE TABLE IF NOT EXISTS local_payments (
 
 CREATE INDEX IF NOT EXISTS idx_local_payments_order ON local_payments(local_order_id);
 CREATE INDEX IF NOT EXISTS idx_local_payments_created ON local_payments(created_at);
+-- v20: a new till or kitchen screen asks this gateway to be approved (instead of typing a code).
+-- The owner approves it in the cloud admin; the gateway relays the request up and the outcome
+-- back. Only the SHA-256 of the secret the device polls with is stored -- the secret itself and
+-- the one-time credential handed out on approval never touch disk (the credential is held in
+-- memory only, see components/pairing-requests.ts). New table, so no ALTER step is needed.
+CREATE TABLE IF NOT EXISTS pairing_request (
+  id TEXT PRIMARY KEY,
+  device_type TEXT NOT NULL CHECK (device_type IN ('pos', 'kds')),
+  suggested_name TEXT NOT NULL,
+  -- 6 digits shown on the device and in the cloud admin, unique among this gateway's pending rows.
+  verification_code TEXT NOT NULL,
+  secret_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'approved', 'rejected', 'expired', 'collected')),
+  -- The terminal id the cloud created on approval; set together with status 'approved'.
+  terminal_device_id TEXT,
+  client_ip TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  decided_at TEXT,
+  -- When the relay worker delivered the request to the cloud; NULL = not yet relayed.
+  relayed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_pairing_request_status ON pairing_request(status, expires_at);

@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -207,6 +207,9 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     addColumnIfMissing(db, 'device', 'locator_hash', 'locator_hash TEXT');
     addColumnIfMissing(db, 'device', 'kitchen_station_id', 'kitchen_station_id TEXT');
   }
+
+  // v19 -> v20: pairing_request (a new terminal asks to be approved) is a new table, created by
+  // schema.sql's CREATE TABLE IF NOT EXISTS. No existing table changes, so there is no ALTER step.
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {

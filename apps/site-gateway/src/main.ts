@@ -53,6 +53,7 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
+import { PairingRequestStore } from './components/pairing-requests.js';
 import {
   HttpCloudOrderClient,
   UnconfiguredCloudOrderClient,
@@ -230,8 +231,14 @@ async function bootstrap() {
   await registerLocalWebSocket(gateway, logger);
 
   registerHealthRoutes(gateway, config, hardLockManager, devicePairing);
+  // One instance: the approved credential it holds lives in its memory, so the routes and the
+  // relay that fills it must share it.
+  const pairingRequests = new PairingRequestStore(db);
   registerApiRoutes(gateway, db, logger, licence, hardLockManager, devicePairing, moduleAccess, {
     pairingLimiter,
+    pairingRequests,
+    // Revoked counts as not linked: the cloud would refuse to relay the request to the owner.
+    isCloudLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
   });
   registerAdminPage(gateway);
   registerCloudLinkRoutes(gateway, {

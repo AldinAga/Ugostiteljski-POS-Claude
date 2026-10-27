@@ -19,12 +19,15 @@ import {
   skipOutboxEvent,
 } from '../components/outbox-status.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
+import { PairingRequestStore } from '../components/pairing-requests.js';
 
 /**
  * Every route below is protected by the default-deny device-auth hook (core/device-auth.ts),
  * except `POST /api/pairing/verify` (a not-yet-paired device holds no credential; its control
  * is the one-time code plus the rate limiter here) and `POST /api/pairing/generate` (device
- * credential OR operator admin token).
+ * credential OR operator admin token). The other pairing routes a credential-less device uses
+ * (redeem, adopt, and asking to be approved: `/api/pairing/requests`) carry their own controls,
+ * described at each route.
  *
  * Every route that takes a body / params / query declares a typebox `schema`, so a malformed
  * request is rejected by Fastify's validator BEFORE any handler -- and before any database
@@ -53,7 +56,42 @@ export function normaliseTypedCode(input: string): string | null {
 export interface ApiRouteDeps {
   pairingLimiter?: PairingAttemptLimiter;
   refreshThrottle?: RefreshThrottle;
+  pairingRequests?: PairingRequestStore;
+  /**
+   * Whether the gateway can reach the owner through the cloud. Without it nobody can approve a
+   * request, so asking is refused honestly. Defaults to "not linked": an unwired gateway must not
+   * hand out requests that can never be decided.
+   */
+  isCloudLinked?: () => boolean;
 }
+
+/**
+ * True for an address on the restaurant's own network: 10/8, 172.16/12, 192.168/16, 127/8, ::1
+ * and fc00::/7 (an IPv4 address may arrive IPv4-mapped, `::ffff:192.168.1.20`). Asking to be
+ * approved is a LAN act -- the owner compares a number shown on a screen in the room -- so a
+ * request from anywhere else is refused before anything is stored.
+ */
+export function isPrivateLanAddress(ip: string): boolean {
+  const lower = ip.trim().toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+  const v4 = mapped ? mapped[1]! : lower;
+  const octets = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v4);
+  if (octets) {
+    const [a, b] = [Number(octets[1]), Number(octets[2])];
+    if (octets.slice(1).some((o) => Number(o) > 255)) return false;
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  if (lower === '::1') return true;
+  // fc00::/7: the first byte is fc or fd. Require a colon so 'fdx' or a hostname cannot match.
+  return /^f[cd][0-9a-f]{0,2}:/.test(lower);
+}
+
+const PAIRING_REQUEST_NOT_FOUND_BODY = {
+  error: {
+    code: 'PAIRING_REQUEST_NOT_FOUND',
+    message: 'Zahtev nije pronađen ili je istekao. Zatražite ponovo.',
+  },
+};
 
 /**
  * Sliding one-minute window per caller. In memory, like PairingAttemptLimiter: the window is
@@ -99,6 +137,8 @@ export function registerApiRoutes(
 ): void {
   const pairingLimiter = deps.pairingLimiter ?? new PairingAttemptLimiter();
   const refreshThrottle = deps.refreshThrottle ?? new RefreshThrottle();
+  const pairingRequests = deps.pairingRequests ?? new PairingRequestStore(db);
+  const isCloudLinked = deps.isCloudLinked ?? (() => false);
 
   // Device identity (legacy single-row helpers)
   gateway.get('/api/device', async (_request, reply) => {
@@ -621,6 +661,132 @@ export function registerApiRoutes(
       });
     }
   );
+
+  // ASK TO BE APPROVED: a new till or kitchen screen, holding no credential, asks the owner to
+  // approve it (see core/device-auth.ts EXEMPT_ROUTES). In order:
+  //   1. LAN only: the owner compares a number on a screen in the room, so a request from outside
+  //      the restaurant's network is refused before anything is stored or counted;
+  //   2. a gateway without a cloud link cannot reach the owner, so it says so instead of handing
+  //      out a request nobody can ever decide;
+  //   3. the shared pairing limiter: every created request keeps its slot (a flood of requests is
+  //      what it guards against); a refusal for a full list gives it back, since that is not
+  //      something the device did wrong.
+  gateway.post(
+    '/api/pairing/requests',
+    {
+      schema: {
+        body: Type.Object(
+          { deviceType: Type.Union([Type.Literal('pos'), Type.Literal('kds')]) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { deviceType } = request.body as { deviceType: 'pos' | 'kds' };
+      const clientIp = request.ip ?? '';
+
+      if (!isPrivateLanAddress(clientIp)) {
+        logger.warn({ clientIp }, 'Pairing request from outside the LAN refused');
+        return reply.status(403).send({
+          error: {
+            code: 'PAIRING_LAN_ONLY',
+            message: 'Novi uređaj može da zatraži odobrenje samo iz lokalne mreže lokala.',
+          },
+        });
+      }
+
+      if (!isCloudLinked()) {
+        return reply.status(503).send({
+          error: {
+            code: 'GATEWAY_NOT_LINKED',
+            message:
+              'Gateway još nije povezan sa oblakom, pa vlasnik ne može da odobri ovaj uređaj. Prvo povežite gateway.',
+          },
+        });
+      }
+
+      const slot = pairingLimiter.reserve(clientIp);
+      if (slot === null) {
+        logger.warn({ clientIp }, 'Pairing request rate limit hit');
+        return reply
+          .status(429)
+          .header('retry-after', String(pairingLimiter.retryAfterSeconds()))
+          .send({
+            error: {
+              code: 'TOO_MANY_ATTEMPTS',
+              message: 'Previše pokušaja. Sačekajte nekoliko minuta i pokušajte ponovo.',
+            },
+          });
+      }
+
+      const created = pairingRequests.create({ deviceType, clientIp });
+      if ('error' in created) {
+        pairingLimiter.release(clientIp, slot);
+        return reply.status(429).send({
+          error: {
+            code: 'TOO_MANY_PENDING',
+            message:
+              'Već 5 uređaja čeka odobrenje. Odobrite ili odbijte neki u Upravljanju lokalom, pa pokušajte ponovo.',
+          },
+        });
+      }
+
+      // The secret is in the answer and nowhere else: never logged, stored only as its digest.
+      logger.info({ requestId: created.id, deviceType, clientIp }, 'Pairing request created');
+      return reply.status(201).send({
+        requestId: created.id,
+        secret: created.secret,
+        verificationCode: created.verificationCode,
+        suggestedName: created.suggestedName,
+        expiresAt: created.expiresAt,
+      });
+    }
+  );
+
+  // POLL: the device asks every 2 s whether the owner has decided. Its control is the request
+  // secret in `x-pairing-secret` (a header, so it never lands in an access log's URL). Missing
+  // secret, wrong secret and unknown request are one identical 404, so the route never confirms
+  // that a request exists to somebody who does not hold its secret. Not rate limited: the secret
+  // is 256 bits, and the legitimate poll rate would exhaust any limiter meant for guessing.
+  gateway.get('/api/pairing/requests/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const secret = request.headers['x-pairing-secret'];
+    // A request past its lifetime must answer 'expired', not 'pending', even between sweeps.
+    pairingRequests.expireOld();
+    const row = typeof secret === 'string' ? pairingRequests.findForDevice(id, secret) : null;
+    if (!row) return reply.status(404).send(PAIRING_REQUEST_NOT_FOUND_BODY);
+
+    if (row.status === 'approved') {
+      // Take and mark in one synchronous step (no await between): two parallel polls cannot
+      // both receive the credential.
+      const outcome = pairingRequests.takeOutcome(row.id);
+      if (!outcome) {
+        // The gateway restarted between the approval and this poll, and the credential lived
+        // only in memory. The cloud terminal exists but nobody holds its credential; say so to
+        // the device and leave the id in the log for the owner to remove.
+        logger.warn(
+          { requestId: row.id, terminalDeviceId: row.terminal_device_id },
+          'Approved pairing request lost its credential (gateway restarted); remove this terminal'
+        );
+        return reply.send({ status: 'approved_lost' });
+      }
+      pairingRequests.markCollected(row.id);
+      return reply.send({
+        status: 'approved',
+        device: outcome.device,
+        credential: outcome.credential,
+        deviceType: outcome.deviceType,
+        kitchenStationId: outcome.kitchenStationId,
+        locatorToken: outcome.locatorToken,
+      });
+    }
+
+    return reply.send({
+      status: row.status,
+      verificationCode: row.verification_code,
+      expiresAt: row.expires_at,
+    });
+  });
 
   gateway.get('/api/pairing/devices', async (_request, reply) => {
     const devices = await devicePairing.getPairedDevices();

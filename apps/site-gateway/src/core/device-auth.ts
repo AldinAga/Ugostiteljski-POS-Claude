@@ -276,6 +276,13 @@ const EXEMPT_ROUTES = new Set<string>([
   // on that origin. Its control is the 256-bit locator token (stored here only as SHA-256) plus
   // the same limiter; success rotates the credential. See the route in api/routes.ts.
   'POST /api/pairing/adopt',
+  // A new till or kitchen screen asking to be approved by the owner, and polling for the answer.
+  // It holds no credential yet. Asking is allowed only from a private LAN address and counts
+  // against the same limiter; polling is controlled by the 256-bit request secret (stored here
+  // only as SHA-256), and the credential an approval produces is handed out once. See the routes
+  // in api/routes.ts and components/pairing-requests.ts.
+  'POST /api/pairing/requests',
+  'GET /api/pairing/requests/:id',
   // The local service page (api/admin-page.ts): static markup and its script, no data and no
   // secret. Everything the page DOES goes through the protected API with the service token.
   'GET /admin',
