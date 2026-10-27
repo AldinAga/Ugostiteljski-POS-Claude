@@ -36,6 +36,37 @@ export class PaymentNotFoundError extends NotFoundException {
   }
 }
 
+/** Partial unique index from migration 0045: at most one `open` cash session per location. */
+const ONE_OPEN_SESSION_INDEX = 'cash_sessions_one_open_per_location_idx';
+
+/**
+ * A second open shift for a location that already has one. 409 with a code the till switches on:
+ * it is not a failure there, the shift the cashier wanted is open — it just was not this call that
+ * opened it.
+ */
+export class CashSessionAlreadyOpenError extends ConflictException {
+  constructor() {
+    super({
+      code: 'CASH_SESSION_ALREADY_OPEN',
+      message: 'Smena je već otvorena na ovom lokalu. Kliknite Proveri ponovo.',
+    });
+  }
+}
+
+/** True for the unique violation of ONE_OPEN_SESSION_INDEX; drizzle may wrap it in `cause`. */
+function isOneOpenSessionViolation(err: unknown): boolean {
+  for (const e of [err, (err as any)?.cause]) {
+    if (e && (e as any).code === '23505') {
+      const constraint = (e as any).constraint ?? '';
+      const message = String((e as any).message ?? '');
+      if (constraint === ONE_OPEN_SESSION_INDEX || message.includes(ONE_OPEN_SESSION_INDEX)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 
@@ -340,6 +371,25 @@ export class PaymentService {
   }
 
   async openCashSession(data: {
+    tenantId: string;
+    locationId: string;
+    employeeId?: string;
+    openingFloatMinor?: number;
+    currency?: string;
+    note?: string;
+  }) {
+    try {
+      return await this.runOpenCashSession(data);
+    } catch (err) {
+      // The INSERT is the claim (migration 0045's partial unique index): a location that already
+      // has an open shift — including one a parallel request opened a moment ago — refuses the
+      // second. Mapped here, outside the transaction, because the violation aborted it.
+      if (isOneOpenSessionViolation(err)) throw new CashSessionAlreadyOpenError();
+      throw err;
+    }
+  }
+
+  private runOpenCashSession(data: {
     tenantId: string;
     locationId: string;
     employeeId?: string;
