@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { SETUP_HTML, SETUP_JS } from './setup-page.js';
+import { SETUP_HTML, SETUP_JS, renderChooserHtml } from './setup-page.js';
 
 /**
  * Local service page for linking this gateway to the cloud (the code from admin-web's
@@ -743,14 +743,32 @@ ${COPY_TEXT_JS}
   loadSync();
 })();`;
 
-export function registerAdminPage(gateway: FastifyInstance): void {
-  // The owner's setup page (api/setup-page.ts). The diagnostic page below stays at /admin for
-  // whoever holds the service token.
+export interface AdminPageOptions {
+  /** Same notion of "linked" as the pairing routes (a revoked gateway is not linked). */
+  isLinked?: () => boolean;
+  /** Names for the chooser's footer; null when unknown. */
+  linkedNames?: () => { restaurantName?: string | null; locationName?: string | null } | null;
+}
+
+export function registerAdminPage(gateway: FastifyInstance, options: AdminPageOptions = {}): void {
+  const isLinked = options.isLinked ?? (() => false);
+  // The owner's setup page (api/setup-page.ts), or, once linked, the till / kitchen chooser a new
+  // device meets. The diagnostic page below stays at /admin for whoever holds the service token.
   gateway.get('/', async (_request, reply) => {
+    const linked = isLinked();
+    let names = null;
+    if (linked) {
+      // The footer is a courtesy: an unreadable link file must not take the chooser away.
+      try {
+        names = options.linkedNames?.() ?? null;
+      } catch {
+        names = null;
+      }
+    }
     return reply
       .type('text/html; charset=utf-8')
       .header('cache-control', 'no-store')
-      .send(SETUP_HTML);
+      .send(linked ? renderChooserHtml(names) : SETUP_HTML);
   });
 
   gateway.get('/setup.js', async (_request, reply) => {

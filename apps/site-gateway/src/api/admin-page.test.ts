@@ -584,3 +584,62 @@ describe('setup page decisions', () => {
     expect(i).toBe(4);
   });
 });
+
+describe('GET / when the gateway is linked: the start page chooser', () => {
+  async function getLinked(
+    names: { restaurantName: string | null; locationName: string | null } | null
+  ) {
+    const app = Fastify();
+    registerAdminPage(app, { isLinked: () => true, linkedNames: () => names });
+    const res = await app.inject({ method: 'GET', url: '/' });
+    await app.close();
+    return res;
+  }
+
+  it('offers the till and the kitchen screen, and no code field', async () => {
+    const res = await getLinked({ restaurantName: 'Kafana Test', locationName: 'Centar' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.body).toContain('Šta je ovaj uređaj?');
+    expect(res.body).toMatch(/<a [^>]*href="\/kasa\/pairing"[^>]*>\s*Kasa\s*<\/a>/);
+    expect(res.body).toMatch(/<a [^>]*href="\/kuhinja\/pairing"[^>]*>\s*Kuhinjski ekran\s*<\/a>/);
+    expect(res.body).not.toContain('id="kod"');
+    expect(res.body).not.toContain('<input');
+    // No script at all: the page keeps helmet's script-src 'self' and adds nothing inline.
+    expect(res.body).not.toContain('<script');
+    expect(res.body).toContain('Povezan sa: Kafana Test — Centar');
+  });
+
+  it('says just "Povezan" when the names are not known', async () => {
+    for (const names of [null, { restaurantName: null, locationName: null }]) {
+      const res = await getLinked(names);
+      expect(res.body).toMatch(/<footer[^>]*>\s*Povezan\s*<\/footer>/);
+      expect(res.body).not.toContain('Povezan sa');
+    }
+  });
+
+  it('shows the restaurant alone when there is no location name', async () => {
+    const res = await getLinked({ restaurantName: 'Kafana Test', locationName: null });
+    expect(res.body).toContain('Povezan sa: Kafana Test<');
+  });
+
+  it('escapes a restaurant name that contains markup', async () => {
+    const res = await getLinked({
+      restaurantName: '<script>alert(1)</script>',
+      locationName: 'a"b&c',
+    });
+    expect(res.body).not.toContain('<script>alert(1)');
+    expect(res.body).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(res.body).toContain('a&quot;b&amp;c');
+  });
+
+  it('an unlinked gateway still gets the code-entry setup page', async () => {
+    const app = Fastify();
+    registerAdminPage(app, { isLinked: () => false, linkedNames: () => null });
+    const res = await app.inject({ method: 'GET', url: '/' });
+    await app.close();
+    expect(res.body).toContain('id="kod"');
+    expect(res.body).toContain('/setup.js');
+    expect(res.body).not.toContain('/kasa/pairing');
+  });
+});

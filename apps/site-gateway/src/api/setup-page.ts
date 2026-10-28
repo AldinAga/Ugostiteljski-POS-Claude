@@ -15,13 +15,8 @@
  * backslashes in it.
  */
 
-export const SETUP_HTML = `<!doctype html>
-<html lang="sr">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Gateway</title>
-<style>
+/** Shared by the setup page and the linked start-page chooser so both wear the same tokens. */
+const SETUP_CSS = `
   :root {
     color-scheme: light dark;
     --bg: #f5f5f7; --card: rgba(255,255,255,0.78); --text: #1a1a1a; --muted: #5c5c68;
@@ -59,7 +54,16 @@ export const SETUP_HTML = `<!doctype html>
   .msg.ok { color: var(--ok); }
   .msg:empty, [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } button:active:not(:disabled) { transform: none; } }
-</style>
+`;
+
+export const SETUP_HTML = `<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gateway</title>
+<style>
+${SETUP_CSS}</style>
 </head>
 <body>
 <main>
@@ -78,6 +82,65 @@ export const SETUP_HTML = `<!doctype html>
 </body>
 </html>
 `;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * What a linked gateway shows at "/": a brand-new tablet or phone opened this address and has to
+ * say whether it is a till or a kitchen screen before it can ask the owner for approval. Plain
+ * links, no script: the page keeps helmet's script-src 'self' and needs no status fetch because
+ * the names are rendered here, escaped, from the stored link.
+ */
+export function renderChooserHtml(
+  names: { restaurantName?: string | null; locationName?: string | null } | null
+): string {
+  const restaurant = names?.restaurantName?.trim();
+  const location = names?.locationName?.trim();
+  const footer = restaurant
+    ? `Povezan sa: ${escapeHtml(restaurant)}${location ? ` — ${escapeHtml(location)}` : ''}`
+    : 'Povezan';
+  return `<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gateway</title>
+<style>${SETUP_CSS}
+  main { max-width: 560px; }
+  .choices { display: grid; gap: 1rem; margin: 0; }
+  /* Large touch targets: a tablet on a counter is tapped with a thumb, not a pointer. */
+  .choice { display: flex; align-items: center; justify-content: center; min-height: 7.5rem; padding: 1rem;
+    border-radius: 18px; font-size: 1.6rem; font-weight: 800; text-decoration: none; color: #fff;
+    background: linear-gradient(180deg, #3b82f6, #1d4ed8); transition: transform 120ms var(--ease-out); }
+  .choice:active { transform: scale(.97); }
+  .choice:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 3px; }
+  footer { margin-top: 1.5rem; font-size: .95rem; color: var(--muted); overflow-wrap: anywhere; }
+  @media (min-width: 560px) { .choices { grid-template-columns: 1fr 1fr; } .choice { min-height: 11rem; } }
+  @media (prefers-reduced-motion: reduce) { .choice:active { transform: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="card state-linked">
+    <h1>Šta je ovaj uređaj?</h1>
+    <nav class="choices" aria-label="Vrsta uređaja">
+      <a class="choice" href="/kasa/pairing">Kasa</a>
+      <a class="choice" href="/kuhinja/pairing">Kuhinjski ekran</a>
+    </nav>
+    <footer>${footer}</footer>
+  </div>
+</main>
+</body>
+</html>
+`;
+}
 
 /**
  * The two decisions of the page that are not DOM plumbing, as plain browser JavaScript so the

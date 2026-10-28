@@ -12,6 +12,7 @@ import {
   applyCloudLink,
   getLinkState,
   isLinkedOrHandConfigured,
+  readCloudLink,
   setLinkState,
 } from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
@@ -240,7 +241,11 @@ async function bootstrap() {
     // Revoked counts as not linked: the cloud would refuse to relay the request to the owner.
     isCloudLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
   });
-  registerAdminPage(gateway);
+  registerAdminPage(gateway, {
+    isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
+    // A hand-configured gateway has no link file, so no names: the chooser says just "Povezan".
+    linkedNames: () => readCloudLink(config.dataDir),
+  });
   registerCloudLinkRoutes(gateway, {
     config,
     logger,
