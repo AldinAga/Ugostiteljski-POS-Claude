@@ -16,7 +16,7 @@ import {
   setLinkState,
 } from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
-import { registerAppHosting } from './api/app-hosting.js';
+import { gatewayHelmetOptions, registerAppHosting } from './api/app-hosting.js';
 import { registerCloudProxy } from './api/cloud-proxy.js';
 import { registerLocalWebSocket } from './api/websocket.js';
 import { MetricsService } from './components/metrics.service.js';
@@ -217,7 +217,7 @@ async function bootstrap() {
   registerWsTicketRoute(gateway, wsTickets);
   registerDeviceSelfRoute(gateway);
 
-  await gateway.register(helmet, { global: true });
+  await gateway.register(helmet, gatewayHelmetOptions());
   await gateway.register(cors, {
     origin: config.corsOrigins,
     credentials: true,

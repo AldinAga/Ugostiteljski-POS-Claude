@@ -51,6 +51,16 @@ export function appContentSecurityPolicy(): Record<string, Iterable<string> | nu
   return directives;
 }
 
+/**
+ * Options for the gateway-wide helmet registration in main.ts. The pages outside the app
+ * prefixes (the root chooser, /admin, /setup) are the same plain-http LAN origin, so they need
+ * the same CSP: with upgrade-insecure-requests the chooser's /kasa/pairing link was rewritten to
+ * https and a new device never reached its waiting screen.
+ */
+export function gatewayHelmetOptions() {
+  return { global: true, contentSecurityPolicy: { directives: appContentSecurityPolicy() } };
+}
+
 function hasFileExtension(urlPath: string): boolean {
   const last = urlPath.split('?')[0]!.split('/').pop() ?? '';
   return /\.[a-z0-9]+$/i.test(last);

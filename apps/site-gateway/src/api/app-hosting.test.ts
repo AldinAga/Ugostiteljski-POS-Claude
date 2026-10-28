@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { DeviceAuthService, registerDeviceAuth } from '../core/device-auth.js';
-import { registerAppHosting } from './app-hosting.js';
+import { gatewayHelmetOptions, registerAppHosting } from './app-hosting.js';
 
 /**
  * The gateway serves the till at /kasa/ and the kitchen screen at /kuhinja/. The real default-deny
@@ -35,7 +35,7 @@ describe('app hosting', () => {
     runMigrations(db);
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
-    await app.register(helmet, { global: true });
+    await app.register(helmet, gatewayHelmetOptions());
     await registerAppHosting(app, {
       posDist: path.join(dir, 'pos'),
       kdsDist: path.join(dir, 'kds'),
@@ -119,9 +119,18 @@ describe('app hosting', () => {
     }
   });
 
-  it('keeps the stock helmet CSP (with upgrade-insecure-requests) outside the app prefixes', async () => {
-    const res = await app.inject({ method: 'GET', url: '/' });
-    expect(String(res.headers['content-security-policy'])).toContain('upgrade-insecure-requests');
+  it('drops upgrade-insecure-requests outside the app prefixes too', async () => {
+    // The root chooser links to /kasa/pairing and /kuhinja/pairing. With the directive the
+    // browser rewrote that navigation to https on a gateway that has no certificate, so a new
+    // device never reached its waiting screen (seen on NAS staging).
+    for (const url of ['/', '/admin']) {
+      const csp = String(
+        (await app.inject({ method: 'GET', url })).headers['content-security-policy']
+      );
+      expect(csp, url).toContain("default-src 'self'");
+      expect(csp, url).toContain("script-src 'self'");
+      expect(csp, url).not.toContain('upgrade-insecure-requests');
+    }
   });
 });
 
