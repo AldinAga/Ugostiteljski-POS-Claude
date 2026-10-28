@@ -176,9 +176,14 @@ describe('TablesPage — reopening an occupied table', () => {
       });
       await renderPage();
 
-      await act(async () => entry()?.click());
+      gateway.get.mockResolvedValueOnce([]);
+      await act(async () => {
+        entry()?.click();
+        // The dialog loads the waiting devices on open; let that answer land inside act.
+        await new Promise((r) => setTimeout(r, 0));
+      });
 
-      expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Dodaj uređaj');
+      expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Uređaji koji čekaju');
     });
 
     it('is not offered without it', async () => {

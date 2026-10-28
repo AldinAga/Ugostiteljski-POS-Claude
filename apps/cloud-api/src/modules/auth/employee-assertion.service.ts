@@ -23,11 +23,14 @@ export const EMPLOYEE_ASSERTION_SIGNING_PREFIX = 'pos.employee_assertion.v1\n';
 /**
  * Only what the gateway enforces travels -- least privilege, and a small header. Item voids:
  * orders.add_item for a line not yet sent, orders.cancel_sent_item for one in the kitchen.
+ * settings.manage: approving a waiting till or kitchen screen on a till while the internet is
+ * down (the gateway's POST /api/pairing/requests/:id/approve-local), a manager's act.
  */
 export const GATEWAY_ENFORCED_PERMISSIONS = [
   'orders.add_item',
   'orders.cancel_sent_item',
   'payments.void',
+  'settings.manage',
 ] as const;
 
 /** One shift: long enough to keep voiding through a WAN outage, short enough to bound a leak. */

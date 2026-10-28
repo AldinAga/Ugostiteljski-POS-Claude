@@ -231,10 +231,7 @@ export class DevicePairingService {
       };
     }
 
-    // A UUID, because the cloud only accepts UUIDs for an offline-paired terminal (the heartbeat
-    // report counts anything else as legacy and never links it). The cloud keeps this very id.
     const deviceId = randomUUID();
-    const now = new Date().toISOString();
     const name =
       deviceName?.trim() ||
       pairingCode.name?.trim() ||
@@ -243,6 +240,35 @@ export class DevicePairingService {
         : pairingCode.deviceType === 'pos'
           ? 'Kasa'
           : `${pairingCode.deviceType}-${deviceId.slice(0, 6)}`);
+
+    const { device: pairedDevice, credential } = this.mintLocalTerminal({
+      deviceId,
+      deviceType: pairingCode.deviceType,
+      name,
+    });
+
+    this.pendingCodes.delete(code);
+    this.deletePersistedCode(code);
+    return { success: true, device: pairedDevice, credential, deviceType: pairingCode.deviceType };
+  }
+
+  /**
+   * Stores a terminal this gateway pairs on its own, with no cloud call: a 6-digit code, or a
+   * waiting device a manager approved on a till while the internet was down. Origin 'local' is
+   * what makes it offline-paired: the heartbeat reports it as such and the cloud registers it
+   * under this very id (components/terminal-report.ts). Synchronous, so a caller can run it
+   * inside the transaction that claims what it is minted for.
+   *
+   * `deviceId` must be a UUID: the cloud only accepts UUIDs for an offline-paired terminal (the
+   * heartbeat report counts anything else as legacy and never links it).
+   */
+  mintLocalTerminal(input: {
+    deviceId: string;
+    deviceType: 'pos' | 'kds' | 'mobile';
+    name: string;
+  }): { device: PairedDevice; credential: string } {
+    const { deviceId } = input;
+    const now = new Date().toISOString();
 
     // Mint the inbound credential HERE and nowhere else -- this is the only moment the
     // plaintext exists. Only its digest is stored (see core/device-auth.ts). Before this
@@ -262,41 +288,36 @@ export class DevicePairingService {
       .run(
         deviceId,
         this.siteId,
-        name,
+        input.name,
         sha256Hex(credential),
         tenantId,
         locationId,
-        pairingCode.deviceType,
+        input.deviceType,
         now,
         now
       );
 
-    this.pendingCodes.delete(code);
-    this.deletePersistedCode(code);
-
-    const pairedDevice: PairedDevice = {
-      id: deviceId,
-      siteId: this.siteId,
-      name,
-      tenantId,
-      locationId,
-      status: 'active',
-      createdAt: now,
-      updatedAt: now,
-    };
-
     // deviceId and deviceType only -- never the credential or its digest.
-    this.logger.info(
-      { deviceId, deviceType: pairingCode.deviceType },
-      'Device paired successfully'
-    );
+    this.logger.info({ deviceId, deviceType: input.deviceType }, 'Device paired successfully');
     if (!tenantId) {
       this.logger.error(
         { deviceId },
         'Device paired while TENANT_ID is unset: it will NOT be able to authenticate. Set TENANT_ID on the gateway host and re-pair.'
       );
     }
-    return { success: true, device: pairedDevice, credential, deviceType: pairingCode.deviceType };
+    return {
+      device: {
+        id: deviceId,
+        siteId: this.siteId,
+        name: input.name,
+        tenantId,
+        locationId,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      },
+      credential,
+    };
   }
 
   /**

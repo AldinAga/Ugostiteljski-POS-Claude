@@ -35,7 +35,14 @@ async function cloudIssuer(locationId: string | null) {
           : undefined,
   };
   const service = new EmployeeAssertionService(
-    { getEffectivePermissions: async () => ['payments.void', 'orders.add_item', 'other.key'] },
+    {
+      getEffectivePermissions: async () => [
+        'payments.void',
+        'orders.add_item',
+        'settings.manage',
+        'other.key',
+      ],
+    },
     { findActiveInActiveTenant: async () => ({ locationId }) },
     config,
     new Ed25519Service()
@@ -62,9 +69,11 @@ describe('cloud-issued assertion verified by the gateway', () => {
     const result = verifier.verify(assertion, { tenantId: 'tenant-rt' });
 
     expect(result).toMatchObject({ ok: true, employeeId: 'emp-rt' });
+    // settings.manage travels too: the gateway's local device approval reads it (api/routes.ts).
     expect(result.ok && [...result.permissions].sort()).toEqual([
       'orders.add_item',
       'payments.void',
+      'settings.manage',
     ]);
   });
 

@@ -65,6 +65,26 @@ describe('withDeviceAuthHeaders — employee assertion', () => {
     expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe('signed-assertion-1');
   });
 
+  // Approving a waiting device on the till needs a manager, which only the assertion can say.
+  it.each(['/api/pairing/requests', '/api/pairing/requests/req-1/approve-local'])(
+    'sends it on %s (approving a waiting device)',
+    (url) => {
+      setEmployeeAssertion('signed-assertion-1');
+      const result = withDeviceAuthHeaders(requestConfig(url));
+      expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe('signed-assertion-1');
+    }
+  );
+
+  // A new device's own request and poll carry no employee: nobody is logged in on it.
+  it.each(['/api/pairing/requests/req-1', '/api/pairing/requests/req-1/other'])(
+    'does not send it on %s',
+    (url) => {
+      setEmployeeAssertion('signed-assertion-1');
+      const result = withDeviceAuthHeaders(requestConfig(url));
+      expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBeFalsy();
+    }
+  );
+
   it('sends no assertion after it is cleared (logout)', () => {
     saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
     setEmployeeAssertion('signed-assertion-1');

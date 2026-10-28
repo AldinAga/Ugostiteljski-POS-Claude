@@ -2864,28 +2864,68 @@ body {
   }
 }
 
-/* Add-device dialog: the 6-digit code is read aloud across a counter, so it is large and spaced. */
-.add-device-kinds {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--spacing-sm);
-  margin: var(--spacing-md) 0;
+/* Waiting-devices dialog: each row's number is compared against the new device's own screen,
+   so it is large, spaced and tabular; the list scrolls inside the card rather than the page. */
+.waiting-devices-dialog {
+  max-width: 480px;
+  max-height: min(88vh, 720px);
+  display: flex;
+  flex-direction: column;
 }
 
-.add-device-result {
+.waiting-devices-empty {
   text-align: center;
-  margin: var(--spacing-md) 0;
+  color: var(--color-text-secondary);
+  margin: var(--spacing-lg) 0;
 }
 
-.add-device-code {
-  font-size: 3rem;
+.waiting-devices-list {
+  list-style: none;
+  margin: 0 0 var(--spacing-md);
+  padding: 0;
+  display: grid;
+  gap: var(--spacing-sm);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.waiting-device {
+  display: grid;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-bg-tertiary);
+}
+
+.waiting-device-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.waiting-device-code {
+  font-size: 2rem;
   font-weight: 700;
-  letter-spacing: 0.3em;
+  letter-spacing: 0.12em;
   font-variant-numeric: tabular-nums;
 }
 
-.add-device-hint {
+.waiting-device-kind {
   color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
+.waiting-device-field {
+  display: grid;
+  gap: var(--spacing-xs);
+  font-size: 0.95rem;
+  color: var(--color-text-secondary);
+}
+
+.waiting-device-approved {
+  color: var(--color-success);
+  font-weight: 600;
 }
 
 /* Table QR code modal */

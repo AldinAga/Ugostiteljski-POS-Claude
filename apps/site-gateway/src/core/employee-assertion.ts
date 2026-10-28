@@ -41,9 +41,15 @@ export const EMPLOYEE_ASSERTION_TYPE = 'pos.employee_assertion';
 export const EMPLOYEE_ASSERTION_SIGNING_PREFIX = 'pos.employee_assertion.v1\n';
 
 /** The permissions the gateway itself enforces; cloud-api puts only these into an assertion. */
-export type GatewayPermission = 'payments.void' | 'orders.cancel_sent_item' | 'orders.add_item';
+export type GatewayPermission =
+  | 'payments.void'
+  | 'orders.cancel_sent_item'
+  | 'orders.add_item'
+  // Approving a waiting device on a till while the internet is down (api/routes.ts).
+  | 'settings.manage';
 
 const PERMISSION_DENIED_MESSAGES: Record<GatewayPermission, string> = {
+  'settings.manage': 'Odobriti može samo vlasnik ili menadžer.',
   'payments.void': 'Nemate dozvolu za storniranje uplate.',
   // Item void of a NOT-yet-sent line: whoever may add it may take it back.
   'orders.add_item': 'Nemate dozvolu za uklanjanje stavke.',

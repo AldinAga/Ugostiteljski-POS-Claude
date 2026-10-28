@@ -100,7 +100,10 @@ describe('EmployeeAssertionService', () => {
     it('accepts its own assertion and returns the asserted permissions', async () => {
       const { assertion } = await service.issue(TENANT, EMPLOYEE);
       const result = service.verify(assertion, expected());
-      expect(result).toEqual({ ok: true, permissions: new Set(['payments.void']) });
+      expect(result).toEqual({
+        ok: true,
+        permissions: new Set(['payments.void', 'settings.manage']),
+      });
     });
 
     it.each([
@@ -194,7 +197,17 @@ describe('EmployeeAssertionService', () => {
 
   it('carries only the permissions the gateway enforces, not the whole RBAC set', async () => {
     const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
-    expect(payload.permissions).toEqual(['payments.void']);
+    expect(payload.permissions).toEqual(['payments.void', 'settings.manage']);
+    expect(payload.permissions).not.toContain('orders.create');
+  });
+
+  // The gateway lets only a manager approve a waiting device on a till while the internet is
+  // down (site-gateway POST /api/pairing/requests/:id/approve-local), and settings.manage is how
+  // it knows one is logged in.
+  it('carries settings.manage: approving a waiting device on a till offline needs it', async () => {
+    rbac.getEffectivePermissions.mockResolvedValue(['orders.create', 'settings.manage']);
+    const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
+    expect(payload.permissions).toEqual(['settings.manage']);
   });
 
   it('carries orders.add_item too: it is what removing a not-yet-sent item needs', async () => {

@@ -1,4 +1,5 @@
-import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type Database from 'better-sqlite3';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../core/logger.js';
@@ -20,6 +21,7 @@ import {
 } from '../components/outbox-status.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 import { PairingRequestStore } from '../components/pairing-requests.js';
+import { requireEmployee, type EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 
 /**
  * Every route below is protected by the default-deny device-auth hook (core/device-auth.ts),
@@ -63,7 +65,19 @@ export interface ApiRouteDeps {
    * hand out requests that can never be decided.
    */
   isCloudLinked?: () => boolean;
+  /**
+   * Whether the relay's last cloud call succeeded (PairingRequestRelay.cloudReachable). A till
+   * may approve a waiting device only while it is false: with the cloud answering, the owner
+   * approves in Upravljanje lokalom, where the terminal is registered at once. Defaults to
+   * "reachable", so an unwired gateway never mints terminals on a till's word.
+   */
+  isCloudReachable?: () => boolean;
+  /** Verifies the till's employee for a local approval. Without one, every approval is refused. */
+  employeeVerifier?: EmployeeAssertionVerifier;
 }
+
+/** The permission a local approval needs; cloud-api puts it into the employee assertion. */
+const APPROVE_PERMISSION = 'settings.manage';
 
 /**
  * True for an address on the restaurant's own network: 10/8, 172.16/12, 192.168/16, 127/8, ::1
@@ -139,6 +153,38 @@ export function registerApiRoutes(
   const refreshThrottle = deps.refreshThrottle ?? new RefreshThrottle();
   const pairingRequests = deps.pairingRequests ?? new PairingRequestStore(db);
   const isCloudLinked = deps.isCloudLinked ?? (() => false);
+  const isCloudReachable = deps.isCloudReachable ?? (() => true);
+
+  /**
+   * The two approve-on-a-till routes: a till (never a kitchen screen, which has no staff session)
+   * with a manager logged in. True when the caller may go on; otherwise the 403 is already sent.
+   */
+  function requireManagerAtTill(request: FastifyRequest, reply: FastifyReply): boolean {
+    if (request.device?.deviceType !== 'pos') {
+      reply.status(403).send({
+        error: {
+          code: 'PAIRING_NOT_ALLOWED',
+          message: 'Uređaje koji čekaju može da odobri samo kasa.',
+        },
+      });
+      return false;
+    }
+    const managerRequired = () =>
+      reply.status(403).send({
+        error: { code: 'MANAGER_REQUIRED', message: 'Odobriti može samo vlasnik ili menadžer.' },
+      });
+    if (!deps.employeeVerifier) {
+      managerRequired();
+      return false;
+    }
+    const employee = requireEmployee(request, reply, deps.employeeVerifier);
+    if (!employee) return false;
+    if (!employee.permissions.has(APPROVE_PERMISSION)) {
+      managerRequired();
+      return false;
+    }
+    return true;
+  }
 
   // Device identity (legacy single-row helpers)
   gateway.get('/api/device', async (_request, reply) => {
@@ -787,6 +833,99 @@ export function registerApiRoutes(
       expiresAt: row.expires_at,
     });
   });
+
+  // WAITING DEVICES, ON A TILL: the list a manager compares against the number on the new
+  // device's screen. Device-authenticated (not exempt like the device's own poll above), a till
+  // only, with a manager's employee assertion; never the request secret or the asker's address.
+  gateway.get('/api/pairing/requests', async (request, reply) => {
+    if (!requireManagerAtTill(request, reply)) return reply;
+    return reply.send(
+      pairingRequests.listPending().map((row) => ({
+        id: row.id,
+        deviceType: row.device_type,
+        suggestedName: row.suggested_name,
+        verificationCode: row.verification_code,
+        expiresAt: row.expires_at,
+      }))
+    );
+  });
+
+  // APPROVE ON A TILL, INTERNET DOWN: the owner normally approves in Upravljanje lokalom, which
+  // registers the terminal in the cloud at once. While the cloud cannot be reached a manager may
+  // approve here instead, and the terminal is minted the offline way (origin 'local', like a
+  // 6-digit pairing); the heartbeat registers it with the cloud once the internet is back.
+  //
+  // The claim and the insert are one transaction (PairingRequestStore.approveWith): a request that
+  // expired, or that the relay or another till approved meanwhile, changes nothing and stores no
+  // terminal. The new device collects its credential with its own poll, exactly as after a cloud
+  // approval; the till's answer never contains it.
+  gateway.post(
+    '/api/pairing/requests/:id/approve-local',
+    {
+      schema: {
+        params: Type.Object(
+          { id: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+        body: Type.Object(
+          { name: Type.String({ maxLength: 150 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      if (!requireManagerAtTill(request, reply)) return reply;
+      if (isCloudReachable()) {
+        return reply.status(409).send({
+          error: {
+            code: 'USE_ADMIN',
+            message: 'Internet radi. Odobrite uređaj u Upravljanju lokalom.',
+          },
+        });
+      }
+
+      const { id } = request.params as { id: string };
+      const notWaiting = () =>
+        reply.status(404).send({
+          error: {
+            code: 'PAIRING_REQUEST_NOT_FOUND',
+            message: 'Ovaj uređaj više ne čeka odobrenje. Osvežite spisak.',
+          },
+        });
+      // Read only for the type and the suggested name; whether it is still waiting is decided
+      // by the claim below, not by this read.
+      const row = pairingRequests.findForRelay(id);
+      if (!row) return notWaiting();
+
+      const name = (request.body as { name: string }).name.trim() || row.suggested_name;
+      const deviceId = randomUUID();
+      const approval = pairingRequests.approveWith(id, deviceId, () => ({
+        ok: true as const,
+        ...devicePairing.mintLocalTerminal({ deviceId, deviceType: row.device_type, name }),
+      }));
+      if (approval.kind !== 'stored') return notWaiting();
+
+      const { device, credential } = approval.result;
+      pairingRequests.attachOutcome(id, {
+        device,
+        credential,
+        deviceType: row.device_type,
+        // No station: stations are cloud data the gateway holds no copy of, and a kitchen screen
+        // without one picks it on its own start page, from the cloud its board needs anyway.
+        kitchenStationId: null,
+      });
+      logger.info(
+        { requestId: id, deviceId, deviceType: row.device_type, tillId: request.device?.id },
+        'Pairing request approved on a till while the cloud was unreachable; terminal stored'
+      );
+      return reply.status(201).send({
+        requestId: id,
+        deviceId,
+        name: device.name,
+        deviceType: row.device_type,
+      });
+    }
+  );
 
   gateway.get('/api/pairing/devices', async (_request, reply) => {
     const devices = await devicePairing.getPairedDevices();

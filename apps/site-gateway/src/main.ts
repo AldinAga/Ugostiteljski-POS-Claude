@@ -235,11 +235,24 @@ async function bootstrap() {
   // One instance: the approved credential it holds lives in its memory, so the routes and the
   // relay that fills it must share it.
   const pairingRequests = new PairingRequestStore(db);
+  // Void routes and a till's local device approval verify the acting employee offline with the
+  // employee assertion public key (not the licence key), against the same rollback-resistant
+  // clock the hard lock uses.
+  const employeeVerifier = new EmployeeAssertionVerifier({
+    publicKey: config.EMPLOYEE_ASSERTION_PUBLIC_KEY,
+    now: () => trustedClock.getTrustedNow(),
+    logger,
+    observeIssuedAt: (issuedAt) => trustedClock.observeTrustedTime(issuedAt),
+  });
   registerApiRoutes(gateway, db, logger, licence, hardLockManager, devicePairing, moduleAccess, {
     pairingLimiter,
     pairingRequests,
     // Revoked counts as not linked: the cloud would refuse to relay the request to the owner.
     isCloudLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
+    // Read per request (the relay is declared below). No relay means no cloud path to the owner
+    // at all (unlinked or revoked), and then the till is not offered to mint terminals either.
+    isCloudReachable: () => pairingRequestRelay?.cloudReachable ?? true,
+    employeeVerifier,
   });
   registerAdminPage(gateway, {
     isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
@@ -257,20 +270,7 @@ async function bootstrap() {
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);
-  // Void routes verify the acting employee offline with the employee assertion public key (not
-  // the licence key), against the same rollback-resistant clock the hard lock uses.
-  registerOrderRoutes(
-    gateway,
-    localOrderService,
-    logger,
-    new EmployeeAssertionVerifier({
-      publicKey: config.EMPLOYEE_ASSERTION_PUBLIC_KEY,
-      now: () => trustedClock.getTrustedNow(),
-      logger,
-      observeIssuedAt: (issuedAt) => trustedClock.observeTrustedTime(issuedAt),
-    }),
-    cloudOrders
-  );
+  registerOrderRoutes(gateway, localOrderService, logger, employeeVerifier, cloudOrders);
   registerMetricsRoutes(gateway, metricsService);
 
   // The till and kitchen apps, and their cloud calls, from this gateway's own LAN origin.

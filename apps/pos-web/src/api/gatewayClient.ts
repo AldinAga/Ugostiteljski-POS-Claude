@@ -52,11 +52,17 @@ export const PAIRING_REDEEM_PATH = '/api/pairing/redeem';
 /** A till on the gateway's NEW address proves itself with its locator token (utils/adopt.ts). */
 export const PAIRING_ADOPT_PATH = '/api/pairing/adopt';
 
-/** POST /orders/:id/payments/:pid/void and /orders/:id/items/:iid/void on the gateway. */
-function isVoidRequest(url: string | undefined): boolean {
-  const path = (url ?? '').split('?')[0] ?? '';
-  return /^\/?orders\/[^/]+\/(payments|items)\/[^/]+\/void$/.test(
-    path.replace(/^https?:\/\/[^/]+/, '')
+/**
+ * The gateway routes that act for the EMPLOYEE, not only the till: payment and item voids, and a
+ * manager approving a waiting device (GET /api/pairing/requests and
+ * POST /api/pairing/requests/:id/approve-local). A new device's own request and poll are not
+ * among them: nobody is logged in on it.
+ */
+function needsEmployeeAssertion(url: string | undefined): boolean {
+  const path = ((url ?? '').split('?')[0] ?? '').replace(/^https?:\/\/[^/]+/, '');
+  return (
+    /^\/?orders\/[^/]+\/(payments|items)\/[^/]+\/void$/.test(path) ||
+    /^\/?api\/pairing\/requests(\/[^/]+\/approve-local)?$/.test(path)
   );
 }
 
@@ -86,9 +92,9 @@ export function withDeviceAuthHeaders<T extends InternalAxiosRequestConfig>(requ
     requestConfig.headers.set(DEVICE_ID_HEADER, stored.deviceId);
     requestConfig.headers.set(DEVICE_CREDENTIAL_HEADER, stored.credential);
   }
-  // The device says which till; this says which employee. Only the void routes need it, and it
-  // is a bearer statement, so it is not sprayed across every gateway request.
-  const assertion = isVoidRequest(requestConfig.url) ? readEmployeeAssertion() : null;
+  // The device says which till; this says which employee. Only a few routes need it, and it is a
+  // bearer statement, so it is not sprayed across every gateway request.
+  const assertion = needsEmployeeAssertion(requestConfig.url) ? readEmployeeAssertion() : null;
   if (assertion) {
     requestConfig.headers.set(EMPLOYEE_ASSERTION_HEADER, assertion);
   }

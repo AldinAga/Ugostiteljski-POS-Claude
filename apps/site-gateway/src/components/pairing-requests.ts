@@ -43,8 +43,23 @@ export interface PairingRequestRow {
   relayed_at: string | null;
 }
 
-/** The one-time body an approved device collects: exactly what `/api/pairing/redeem` returns. */
-export type ApprovedOutcome = Omit<Extract<CloudRedeemOutcome, { ok: true }>, 'ok'>;
+/**
+ * The one-time body an approved device collects: exactly what `/api/pairing/redeem` returns. The
+ * locator token is the cloud's, so a device approved on a till while the internet was down has
+ * none, like one paired with a 6-digit code: after an address change it asks again.
+ */
+export type ApprovedOutcome = Omit<
+  Extract<CloudRedeemOutcome, { ok: true }>,
+  'ok' | 'locatorToken'
+> & {
+  locatorToken?: string;
+};
+
+/** What a decider (the relay, or a manager on a till) reads of a request: never its secret. */
+export type DecidableRequest = Pick<
+  PairingRequestRow,
+  'id' | 'status' | 'terminal_device_id' | 'suggested_name' | 'device_type'
+>;
 
 export type CreatedPairingRequest = {
   id: string;
@@ -147,19 +162,17 @@ export class PairingRequestStore {
 
   /**
    * The relay's read of a request it holds a cloud decision for: the state only, never the secret
-   * digest. Lets the relay tell "already applied" from "never applied" when a decision comes again.
+   * digest. Lets the relay tell "already applied" from "never applied" when a decision comes again;
+   * a till's local approval reads the type and suggested name from it.
    */
-  findForRelay(
-    id: string
-  ): Pick<PairingRequestRow, 'id' | 'status' | 'terminal_device_id' | 'suggested_name'> | null {
+  findForRelay(id: string): DecidableRequest | null {
     return (
       (this.db
         .prepare(
-          'SELECT id, status, terminal_device_id, suggested_name FROM pairing_request WHERE id = ?'
+          `SELECT id, status, terminal_device_id, suggested_name, device_type
+           FROM pairing_request WHERE id = ?`
         )
-        .get(id) as
-        | Pick<PairingRequestRow, 'id' | 'status' | 'terminal_device_id' | 'suggested_name'>
-        | undefined) ?? null
+        .get(id) as DecidableRequest | undefined) ?? null
     );
   }
 

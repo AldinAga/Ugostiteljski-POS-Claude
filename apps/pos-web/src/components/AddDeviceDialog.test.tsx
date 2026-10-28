@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-const gateway = vi.hoisted(() => ({ post: vi.fn() }));
+const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 
 import { AddDeviceDialog } from './AddDeviceDialog';
@@ -14,9 +14,18 @@ let host: HTMLDivElement;
 let root: Root;
 
 function signIn(permissions: string[] | undefined) {
-  useAuthStore.setState({
-    user: { id: 'emp-1', tenantId: 'tenant-1', permissions },
-    isAuthenticated: true,
+  // Inside act: a dialog already mounted re-renders on the store change.
+  act(() => {
+    useAuthStore.setState({
+      user: { id: 'emp-1', tenantId: 'tenant-1', permissions },
+      isAuthenticated: true,
+    });
+  });
+}
+
+async function settle() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
   });
 }
 
@@ -24,11 +33,11 @@ async function render() {
   await act(async () => {
     root.render(<AddDeviceDialog onClose={() => {}} />);
   });
+  await settle();
 }
 
-const button = (label: string) =>
-  [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as
-    HTMLButtonElement | undefined;
+const buttons = (label: string) =>
+  [...host.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
 
 async function click(el: HTMLElement | undefined) {
   if (!el) throw new Error('no such button');
@@ -38,8 +47,42 @@ async function click(el: HTMLElement | undefined) {
   });
 }
 
+/** Sets a controlled input the way a person typing does, so React's onChange runs. */
+async function type(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+// What GET /api/pairing/requests answers (site-gateway api/routes.ts).
+const PENDING = [
+  {
+    id: 'req-pos',
+    deviceType: 'pos',
+    suggestedName: 'Kasa 3',
+    verificationCode: '482913',
+    expiresAt: '2026-10-28T10:10:00.000Z',
+  },
+  {
+    id: 'req-kds',
+    deviceType: 'kds',
+    suggestedName: 'Kuhinjski ekran 1',
+    verificationCode: '110022',
+    expiresAt: '2026-10-28T10:11:00.000Z',
+  },
+];
+
+// The refusals are built the way the gateway sends them (routes.ts): { error: { code, message } }
+// in Serbian, wrapped by axios in response.data.
+function gatewayRefusal(status: number, code: string, message: string) {
+  return { isAxiosError: true, response: { status, data: { error: { code, message } } } };
+}
+
 describe('AddDeviceDialog', () => {
   beforeEach(() => {
+    gateway.get.mockReset();
     gateway.post.mockReset();
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -52,7 +95,7 @@ describe('AddDeviceDialog', () => {
     useAuthStore.setState({ user: null, isAuthenticated: false });
   });
 
-  it('hidden without settings.manage', async () => {
+  it('hidden without settings.manage, and asks the gateway nothing', async () => {
     signIn(['orders.add_item']);
     await render();
     expect(host.innerHTML).toBe('');
@@ -60,97 +103,93 @@ describe('AddDeviceDialog', () => {
     signIn(undefined);
     await render();
     expect(host.innerHTML).toBe('');
+    expect(gateway.get).not.toHaveBeenCalled();
   });
 
-  it('offers both device types when the session has settings.manage', async () => {
+  it('lists every waiting device with its number, a name field and Odobri', async () => {
     signIn(['settings.manage']);
+    gateway.get.mockResolvedValueOnce(PENDING);
     await render();
-    expect(host.textContent).toContain('Dodaj uređaj');
-    expect(button('Kasa')).toBeTruthy();
-    expect(button('Kuhinjski ekran')).toBeTruthy();
-    expect(gateway.post).not.toHaveBeenCalled();
+
+    expect(gateway.get).toHaveBeenCalledWith('/api/pairing/requests');
+    expect(host.querySelector('h2')?.textContent).toBe('Uređaji koji čekaju');
+    const rows = host.querySelectorAll('li');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toContain('482 913');
+    expect(rows[0]!.textContent).toContain('Kasa');
+    expect(rows[1]!.textContent).toContain('110 022');
+    expect(rows[1]!.textContent).toContain('Kuhinjski ekran');
+    const names = [...host.querySelectorAll('input')].map((i) => i.value);
+    expect(names).toEqual(['Kasa 3', 'Kuhinjski ekran 1']);
+    expect(buttons('Odobri')).toHaveLength(2);
+    // The 6-digit code UI is gone: nothing here makes a code any more.
+    expect(host.textContent).not.toContain('Napravi kod');
   });
 
-  it("shows the gateway's 6-digit code and how long it is good", async () => {
+  it('says so when no device is waiting', async () => {
     signIn(['settings.manage']);
+    gateway.get.mockResolvedValueOnce([]);
+    await render();
+
+    expect(host.textContent).toContain('Nijedan uređaj ne čeka.');
+    expect(buttons('Odobri')).toHaveLength(0);
+  });
+
+  it('approves one row with the name typed and marks it approved', async () => {
+    signIn(['settings.manage']);
+    gateway.get.mockResolvedValueOnce(PENDING);
     gateway.post.mockResolvedValueOnce({
-      code: '482913',
-      expiresAt: '2026-10-26T10:05:00.000Z',
-      deviceType: 'pos',
-      siteId: 'site-1',
+      requestId: 'req-kds',
+      deviceId: 'dev-new',
+      name: 'Roštilj',
+      deviceType: 'kds',
     });
     await render();
 
-    await click(button('Napravi kod'));
+    await type(host.querySelectorAll('input')[1] as HTMLInputElement, 'Roštilj');
+    await click(buttons('Odobri')[1]);
 
-    expect(gateway.post).toHaveBeenCalledWith('/api/pairing/generate', { deviceType: 'pos' });
-    expect(host.textContent).toContain('482913');
-    expect(host.textContent).toContain('Kod važi 5 minuta.');
+    expect(gateway.post).toHaveBeenCalledTimes(1);
+    expect(gateway.post).toHaveBeenCalledWith('/api/pairing/requests/req-kds/approve-local', {
+      name: 'Roštilj',
+    });
+    const rows = host.querySelectorAll('li');
+    expect(rows[1]!.querySelector('[role="status"]')?.textContent).toContain('Odobreno');
+    expect(rows[1]!.querySelector('input')).toBeNull();
+    // The other row is untouched and still approvable.
+    expect(buttons('Odobri')).toHaveLength(1);
   });
 
-  it('asks the gateway for a kitchen-screen code when that type is chosen', async () => {
+  it("shows the gateway's reason on the row when it refuses (internet is up)", async () => {
     signIn(['settings.manage']);
-    gateway.post.mockResolvedValueOnce({ code: '110022', deviceType: 'kds' });
+    gateway.get.mockResolvedValueOnce(PENDING.slice(0, 1));
+    const message = 'Internet radi. Odobrite uređaj u Upravljanju lokalom.';
+    gateway.post.mockRejectedValueOnce(gatewayRefusal(409, 'USE_ADMIN', message));
     await render();
 
-    await click(button('Kuhinjski ekran'));
-    await click(button('Napravi kod'));
+    await click(buttons('Odobri')[0]);
 
-    expect(gateway.post).toHaveBeenCalledWith('/api/pairing/generate', { deviceType: 'kds' });
-    expect(host.textContent).toContain('110022');
+    expect(host.querySelector('li [role="alert"]')?.textContent).toBe(message);
+    expect(buttons('Odobri')).toHaveLength(1);
   });
 
-  // The refusals are built the way the gateway sends them (routes.ts): 403 with
-  // { error: { code, message } } in Serbian, wrapped by axios in response.data.
-  function gatewayRefusal(code: string, message: string) {
-    return { isAxiosError: true, response: { status: 403, data: { error: { code, message } } } };
-  }
-
-  it('shows the gateway’s refusal when this till may not make a code', async () => {
+  it('says the list could not be loaded instead of claiming nothing waits', async () => {
     signIn(['settings.manage']);
-    gateway.post.mockRejectedValueOnce(
-      gatewayRefusal('PAIRING_NOT_ALLOWED', 'Kod za novi uređaj može da napravi samo kasa.')
-    );
+    gateway.get.mockRejectedValueOnce(new Error('Network Error'));
     await render();
 
-    await click(button('Napravi kod'));
-
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-      'Kod za novi uređaj može da napravi samo kasa.'
-    );
-    expect(host.textContent).not.toMatch(/\d{6}/);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('nisu učitani');
+    expect(host.textContent).not.toContain('Nijedan uređaj ne čeka.');
   });
 
-  it('says there are too many live codes when the gateway refuses a 6th', async () => {
+  it('loads the list again on Osveži', async () => {
     signIn(['settings.manage']);
-    const message =
-      'Već postoji 5 važećih kodova. Iskoristite ih ili sačekajte da isteknu, pa pokušajte ponovo.';
-    gateway.post.mockRejectedValueOnce(gatewayRefusal('TOO_MANY_LIVE_CODES', message));
+    gateway.get.mockResolvedValueOnce([]).mockResolvedValueOnce(PENDING.slice(0, 1));
     await render();
 
-    await click(button('Napravi kod'));
+    await click(buttons('Osveži')[0]);
 
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe(message);
-  });
-
-  it('never shows a refusal that names an admin, and falls back to the fixed copy', async () => {
-    signIn(['settings.manage']);
-    gateway.post.mockRejectedValueOnce(gatewayRefusal('PAIRING_NOT_ALLOWED', 'Pitajte admin.'));
-    await render();
-
-    await click(button('Napravi kod'));
-
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Kod nije napravljen');
-  });
-
-  it('shows no code, and says so, when the gateway cannot make one', async () => {
-    signIn(['settings.manage']);
-    gateway.post.mockRejectedValueOnce(new Error('Network Error'));
-    await render();
-
-    await click(button('Napravi kod'));
-
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Kod nije napravljen');
-    expect(host.textContent).not.toMatch(/\d{6}/);
+    expect(gateway.get).toHaveBeenCalledTimes(2);
+    expect(host.querySelectorAll('li')).toHaveLength(1);
   });
 });
