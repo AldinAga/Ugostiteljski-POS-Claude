@@ -44,6 +44,36 @@ export interface TerminalClaimClient {
   claim(input: { code: string; name?: string; appVersion?: string }): Promise<TerminalClaimOutcome>;
 }
 
+/** One pairing request as the cloud receives it. Never the device's poll secret. */
+export interface RelayedTerminalRequest {
+  localRequestId: string;
+  deviceType: 'pos' | 'kds';
+  suggestedName: string;
+  verificationCode: string;
+  expiresAt: string;
+}
+
+/**
+ * The owner's decision on one relayed request. An approval normally carries the claim to store;
+ * one without it (the cloud could not assemble it, or its body was unreadable) cannot be applied.
+ */
+export interface TerminalDecision {
+  localRequestId: string;
+  status: 'approved' | 'rejected';
+  claim?: TerminalClaim;
+}
+
+/**
+ * The gateway's side of the cloud's `/devices/terminal-requests` routes. Every method throws when
+ * the call does not end in a readable 2xx: the relay cannot tell a lost answer from a refusal,
+ * so it treats both as "the cloud did not take this" and tries again next tick.
+ */
+export interface TerminalRequestClient {
+  submit(requests: RelayedTerminalRequest[]): Promise<{ accepted: string[] }>;
+  decisions(): Promise<TerminalDecision[]>;
+  acknowledge(localRequestIds: string[]): Promise<void>;
+}
+
 export interface HttpTerminalClaimClientOptions {
   /** Cloud API base including the `/api/v1` prefix (`config.cloudApiBaseUrl`). */
   baseUrl: string;
@@ -66,8 +96,68 @@ function isClaim(value: unknown): value is TerminalClaim {
   );
 }
 
-export class HttpTerminalClaimClient implements TerminalClaimClient {
+function readDecision(value: unknown): TerminalDecision | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.localRequestId !== 'string' || !v.localRequestId) return null;
+  if (v.status === 'rejected') return { localRequestId: v.localRequestId, status: 'rejected' };
+  if (v.status !== 'approved') return null;
+  // An unreadable claim is kept as a claim-less approval rather than dropped: the relay then
+  // logs it and leaves it unacknowledged, so the cloud keeps it instead of losing a terminal.
+  return isClaim(v.claim)
+    ? { localRequestId: v.localRequestId, status: 'approved', claim: v.claim }
+    : { localRequestId: v.localRequestId, status: 'approved' };
+}
+
+export class HttpTerminalClaimClient implements TerminalClaimClient, TerminalRequestClient {
   constructor(private readonly options: HttpTerminalClaimClientOptions) {}
+
+  /**
+   * One authenticated call, same identity headers and timeout as `claim`. Throws on a network
+   * failure and on any non-2xx; the message carries the path and status only, never a header.
+   */
+  private async send(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+    const { baseUrl, deviceId, deviceCredential } = this.options;
+    const fetchImpl = this.options.fetchImpl ?? fetch;
+    const res = await fetchImpl(`${baseUrl.replace(/\/$/, '')}${path}`, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        'x-device-id': deviceId,
+        'x-device-credential': deviceCredential,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(this.options.timeoutMs ?? 10_000),
+    });
+    if (!res.ok) throw new Error(`Cloud ${method} ${path} answered ${res.status}`);
+    try {
+      return await res.json();
+    } catch {
+      throw new Error(`Cloud ${method} ${path} answered an unreadable body`);
+    }
+  }
+
+  async submit(requests: RelayedTerminalRequest[]): Promise<{ accepted: string[] }> {
+    const body = (await this.send('POST', '/devices/terminal-requests', { requests })) as {
+      accepted?: unknown;
+    } | null;
+    if (!Array.isArray(body?.accepted)) {
+      throw new Error('Cloud POST /devices/terminal-requests answered without accepted ids');
+    }
+    return { accepted: body.accepted.filter((id): id is string => typeof id === 'string') };
+  }
+
+  async decisions(): Promise<TerminalDecision[]> {
+    const body = await this.send('GET', '/devices/terminal-requests/decisions');
+    if (!Array.isArray(body)) {
+      throw new Error('Cloud GET /devices/terminal-requests/decisions answered a non-list');
+    }
+    return body.map(readDecision).filter((d): d is TerminalDecision => d !== null);
+  }
+
+  async acknowledge(localRequestIds: string[]): Promise<void> {
+    await this.send('POST', '/devices/terminal-requests/acknowledge', { localRequestIds });
+  }
 
   async claim(input: {
     code: string;

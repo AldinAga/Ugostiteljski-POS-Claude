@@ -145,6 +145,24 @@ export class PairingRequestStore {
     return row;
   }
 
+  /**
+   * The relay's read of a request it holds a cloud decision for: the state only, never the secret
+   * digest. Lets the relay tell "already applied" from "never applied" when a decision comes again.
+   */
+  findForRelay(
+    id: string
+  ): Pick<PairingRequestRow, 'id' | 'status' | 'terminal_device_id' | 'suggested_name'> | null {
+    return (
+      (this.db
+        .prepare(
+          'SELECT id, status, terminal_device_id, suggested_name FROM pairing_request WHERE id = ?'
+        )
+        .get(id) as
+        | Pick<PairingRequestRow, 'id' | 'status' | 'terminal_device_id' | 'suggested_name'>
+        | undefined) ?? null
+    );
+  }
+
   /** Requests still waiting for the owner, oldest first. A request past its expiry is not one. */
   listPending(): PairingRequestRow[] {
     return this.db

@@ -54,6 +54,7 @@ import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
 import { PairingRequestStore } from './components/pairing-requests.js';
+import { PairingRequestRelay } from './components/pairing-request-relay.js';
 import {
   HttpCloudOrderClient,
   UnconfiguredCloudOrderClient,
@@ -81,7 +82,8 @@ async function bootstrap() {
   }
   if (linkResult.applied.length > 0) {
     logger.info({ keys: linkResult.applied }, 'Cloud link loaded from cloud-link.json');
-    if (linkResult.namesNote) logger.info(linkResult.namesNote);  } else if (linkResult.skipped) {
+    if (linkResult.namesNote) logger.info(linkResult.namesNote);
+  } else if (linkResult.skipped) {
     logger.warn(linkResult.skipped);
   }
 
@@ -142,18 +144,16 @@ async function bootstrap() {
   const hardLockManager = new HardLockManager(config, { licence, clock: trustedClock }, logger);
   // Terminals redeem their codes through this gateway's own cloud identity. Unlinked: no client, so
   // the redeem route answers GATEWAY_NOT_LINKED instead of pretending.
-  const devicePairing = new DevicePairingService(
-    config,
-    db,
-    logger,
+  // The same client also carries pairing requests and their decisions (the relay below).
+  const cloudTerminalClient =
     config.DEVICE_ID && config.DEVICE_CREDENTIAL
       ? new HttpTerminalClaimClient({
           baseUrl: config.cloudApiBaseUrl,
           deviceId: config.DEVICE_ID,
           deviceCredential: config.DEVICE_CREDENTIAL,
         })
-      : null
-  );
+      : null;
+  const devicePairing = new DevicePairingService(config, db, logger, cloudTerminalClient);
   const moduleAccess = new ModuleAccessResolver(config, licence);
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger);
@@ -364,6 +364,18 @@ async function bootstrap() {
         })
       : null;
 
+  // Pairing by approval: carries waiting requests to the owner and the decisions back. Only with a
+  // cloud identity that still works; it shares the routes' store, where approved outcomes wait.
+  const pairingRequestRelay =
+    cloudTerminalClient && getLinkState(config.dataDir, db) !== 'revoked'
+      ? new PairingRequestRelay({
+          store: pairingRequests,
+          pairing: devicePairing,
+          client: cloudTerminalClient,
+          logger,
+        })
+      : null;
+
   // ADR-0021 field-device updates. Same fail-safe gating as heartbeatWorker
   // above (unpaired device or missing/malformed trusted key => stays off,
   // loudly) plus its own requirement: a syntactically valid Ed25519 public
@@ -419,6 +431,11 @@ async function bootstrap() {
       'Heartbeat worker not started: DEVICE_ID/DEVICE_CREDENTIAL not configured (device not yet paired)'
     );
   }
+  if (pairingRequestRelay) {
+    pairingRequestRelay.start();
+  } else {
+    logger.warn('Pairing request relay not started: the gateway is not linked to the cloud');
+  }
   if (updateWorker) {
     updateWorker.start();
   } else {
@@ -444,6 +461,7 @@ async function bootstrap() {
       { name: 'fiscalization', run: () => fiscalService.stop() },
       { name: 'snapshot-worker', run: () => snapshotWorker.stop() },
       { name: 'heartbeat-worker', run: () => heartbeatWorker?.stop() },
+      { name: 'pairing-request-relay', run: () => pairingRequestRelay?.stop() },
       { name: 'announce-worker', run: () => announceWorker?.stop() },
       { name: 'update-worker', run: () => updateWorker?.stop() },
       { name: 'device-pairing', run: () => devicePairing.stop() },

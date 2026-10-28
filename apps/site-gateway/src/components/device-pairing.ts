@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import { generateDeviceCredential, sha256Hex, timingSafeEqualHex } from '../core/device-auth.js';
-import type { TerminalClaimClient } from './cloud-terminal-claim.js';
+import type { TerminalClaim, TerminalClaimClient } from './cloud-terminal-claim.js';
 
 export interface DevicePairingCode {
   code: string;
@@ -379,8 +379,15 @@ export class DevicePairingService {
         break;
     }
 
-    const { claim } = outcome;
+    return this.storeCloudTerminal(outcome.claim, input.name);
+  }
 
+  /**
+   * Stores a terminal the cloud registered under this gateway (a claimed code or an owner's
+   * approval) and mints its credential. Synchronous: the row exists before this returns, so a
+   * caller that acknowledges anything to the cloud afterwards only acknowledges what is stored.
+   */
+  storeCloudTerminal(claim: TerminalClaim, typedName?: string): CloudRedeemOutcome {
     // The gateway is bound to one tenant and location. The cloud derives both from the gateway's
     // own row, so a different one is a cloud fault; storing it would put a foreign terminal on
     // this gateway. The code is already spent, so the cloud id is logged for revocation.
@@ -402,7 +409,7 @@ export class DevicePairingService {
     }
     const now = new Date().toISOString();
     const credential = generateDeviceCredential();
-    const name = claim.name?.trim() || input.name?.trim() || claim.deviceType.toUpperCase();
+    const name = claim.name?.trim() || typedName?.trim() || claim.deviceType.toUpperCase();
 
     try {
       // A plain INSERT on purpose: the id is the cloud's, and a row that already holds it is a
