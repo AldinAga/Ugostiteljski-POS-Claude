@@ -9,6 +9,7 @@ import {
   ApproveTerminalRequestDto,
   SubmitTerminalRequestDto,
   SubmitTerminalRequestsDto,
+  WithdrawTerminalRequestDto,
 } from './device.dto';
 import { GatewayDeviceAuthGuard } from './gateway-device-auth.guard';
 import {
@@ -336,6 +337,15 @@ describe('terminal request DTOs', () => {
       'localRequestIds',
     ]);
   });
+
+  it('withdraw takes one uuid', async () => {
+    expect(
+      await errorsOf(WithdrawTerminalRequestDto, { localRequestId: valid.localRequestId })
+    ).toEqual([]);
+    expect(await errorsOf(WithdrawTerminalRequestDto, { localRequestId: 'x' })).toEqual([
+      'localRequestId',
+    ]);
+  });
 });
 
 describe('DeviceController — terminal request routes', () => {
@@ -347,6 +357,7 @@ describe('DeviceController — terminal request routes', () => {
       listTerminalRequests: jest.fn().mockResolvedValue([]),
       approveTerminalRequest: jest.fn().mockResolvedValue({ terminalDeviceId: 'd' }),
       rejectTerminalRequest: jest.fn().mockResolvedValue({ status: 'rejected' }),
+      withdrawTerminalRequest: jest.fn().mockResolvedValue({ status: 'withdrawn' }),
     };
     return { service, controller: new DeviceController(service as any, {} as any, {} as any) };
   }
@@ -357,6 +368,8 @@ describe('DeviceController — terminal request routes', () => {
     await controller.submitTerminalRequests({ requests: [] } as any, request);
     await controller.terminalDecisions(request);
     await controller.acknowledgeTerminalDecisions({ localRequestIds: ['l'] } as any, request);
+    await controller.withdrawTerminalRequest({ localRequestId: 'w' } as any, request);
+    expect(service.withdrawTerminalRequest).toHaveBeenCalledWith(GW, 'w');
     expect(service.submitTerminalRequests).toHaveBeenCalledWith(GW, []);
     expect(service.gatewayDecisions).toHaveBeenCalledWith(GW);
     expect(service.acknowledgeDecisions).toHaveBeenCalledWith(GW, ['l']);
@@ -380,7 +393,12 @@ describe('DeviceController — terminal request routes', () => {
 
   const proto = DeviceController.prototype as any;
 
-  it.each(['submitTerminalRequests', 'terminalDecisions', 'acknowledgeTerminalDecisions'])(
+  it.each([
+    'submitTerminalRequests',
+    'terminalDecisions',
+    'acknowledgeTerminalDecisions',
+    'withdrawTerminalRequest',
+  ])(
     '%s is gateway-authenticated and throttled 120/min per gateway, guard order fixed',
     (handler) => {
       expect(Reflect.getMetadata('__guards__', proto[handler])).toEqual([

@@ -421,7 +421,10 @@ CREATE TABLE IF NOT EXISTS pairing_request (
   expires_at TEXT NOT NULL,
   decided_at TEXT,
   -- When the relay worker delivered the request to the cloud; NULL = not yet relayed.
-  relayed_at TEXT
+  relayed_at TEXT,
+  -- v21: 1 while the cloud still holds as pending a request a till approved locally; the relay
+  -- withdraws it there and clears this. On disk so a restart cannot forget it.
+  withdraw_owed INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_pairing_request_status ON pairing_request(status, expires_at);

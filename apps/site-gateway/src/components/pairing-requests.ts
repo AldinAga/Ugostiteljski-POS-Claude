@@ -197,9 +197,19 @@ export class PairingRequestStore {
       .all(this.nowIso()) as PairingRequestRow[];
   }
 
+  /**
+   * The cloud now holds the request. If a till approved it while the submit carrying it was in
+   * flight, the cloud's copy is pending for a device that is already paired, so a withdraw is owed
+   * from this moment. An approval before this point can only be a till's: the cloud cannot approve
+   * a request it does not hold yet.
+   */
   markRelayed(id: string): void {
     this.db
-      .prepare('UPDATE pairing_request SET relayed_at = ? WHERE id = ? AND relayed_at IS NULL')
+      .prepare(
+        `UPDATE pairing_request SET relayed_at = ?,
+           withdraw_owed = CASE WHEN status IN ('approved', 'collected') THEN 1 ELSE withdraw_owed END
+         WHERE id = ? AND relayed_at IS NULL`
+      )
       .run(this.nowIso(), id);
   }
 
@@ -243,6 +253,46 @@ export class PairingRequestStore {
       if (err === refused && result !== null) return { kind: 'refused', result };
       throw err;
     }
+  }
+
+  /**
+   * A till's approval while the cloud is unreachable: approveWith, plus, in the same transaction,
+   * the withdraw it owes the cloud when the cloud already holds the request (relayed). Owed on disk,
+   * so a restart before the internet returns still withdraws it; until then the owner would be
+   * offered a device that is already paired.
+   */
+  approveLocally<T extends { ok: boolean }>(
+    id: string,
+    terminalDeviceId: string,
+    storeTerminal: () => T
+  ): { kind: 'not_pending' } | { kind: 'refused'; result: T } | { kind: 'stored'; result: T } {
+    return this.db.transaction(() => {
+      const approval = this.approveWith(id, terminalDeviceId, storeTerminal);
+      if (approval.kind === 'stored') {
+        this.db
+          .prepare(
+            'UPDATE pairing_request SET withdraw_owed = 1 WHERE id = ? AND relayed_at IS NOT NULL'
+          )
+          .run(id);
+      }
+      return approval;
+    })();
+  }
+
+  /** Requests whose cloud copy the relay still has to withdraw, oldest first. */
+  listWithdrawOwed(): string[] {
+    return (
+      this.db
+        .prepare(
+          'SELECT id FROM pairing_request WHERE withdraw_owed = 1 ORDER BY created_at, rowid'
+        )
+        .all() as Array<{ id: string }>
+    ).map((r) => r.id);
+  }
+
+  /** The cloud no longer offers it (withdrawn there, or it was decided there): nothing owed. */
+  settleWithdraw(id: string): void {
+    this.db.prepare('UPDATE pairing_request SET withdraw_owed = 0 WHERE id = ?').run(id);
   }
 
   markRejected(id: string): boolean {

@@ -20,8 +20,14 @@ export type { TerminalDecision, TerminalRequestClient } from './cloud-terminal-c
  *   - Never two local rows. A decision that comes again (the acknowledge was lost) is recognised
  *     by the request already being approved with that very terminal id, and is acknowledged
  *     without storing anything. The device row's primary key is the cloud id as a second stop.
- *   - Quiet when idle. With no pending request and no acknowledgement owed, a tick makes no cloud
- *     call at all; a claim-less approval therefore stops being polled once its request expires.
+ *   - Quiet when idle. With no pending request, no acknowledgement owed and no withdraw owed, a
+ *     tick makes no cloud call at all; a claim-less approval therefore stops being polled once its
+ *     request expires.
+ *   - A till's approval is taken back in the cloud. A request a manager approved on a till while
+ *     the cloud was unreachable is still pending there, offered to the owner; the relay withdraws
+ *     it (owed on disk, so a restart keeps owing it). If the owner approved it first, the cloud
+ *     terminal is held by nobody: that case is logged by one phrase with the cloud device id, for
+ *     the owner to revoke, and acknowledged so it does not loop.
  *   - Nothing secret in the log: request ids and cloud device ids only, never the locator, the
  *     minted credential or the device's poll secret.
  */
@@ -37,6 +43,10 @@ export interface PairingRequestRelayDeps {
 
 /** A pending request's device polls every 2 s; the relay keeps the same cadence. */
 const DEFAULT_INTERVAL_MS = 2000;
+
+/** One phrase for both ways a request ends up approved twice, so the case is found by one search. */
+const ALSO_APPROVED_MESSAGE =
+  'A pairing request approved on a till while the cloud was unreachable was also approved in the cloud';
 
 export class PairingRequestRelay {
   private readonly store: PairingRequestStore;
@@ -113,7 +123,16 @@ export class PairingRequestRelay {
 
   private async relayOnce(): Promise<void> {
     this.store.expireOld();
-    if (this.store.listPending().length === 0 && this.owedAcks.size === 0) return;
+    // An owed withdraw is work too: a till's approval leaves nothing pending here, yet the cloud
+    // still offers that request to the owner until the withdraw lands.
+    const owedWithdraws = this.store.listWithdrawOwed();
+    if (
+      this.store.listPending().length === 0 &&
+      this.owedAcks.size === 0 &&
+      owedWithdraws.length === 0
+    ) {
+      return;
+    }
 
     // Only the cloud calls decide cloudReachable. A local failure is logged as one and never
     // reported as "unreachable": a till reading the flag would offer offline approval wrongly.
@@ -135,6 +154,22 @@ export class PairingRequestRelay {
       // sent again next tick, once a slot is free.
       const sent = new Set(unrelayed.map((r) => r.id));
       for (const id of submitted.value.accepted) if (sent.has(id)) this.store.markRelayed(id);
+    }
+
+    // Before the decisions: a withdraw refused as "already approved" proves the cloud approval
+    // committed, so the decisions fetched next carry it, with the cloud device to name.
+    for (const id of owedWithdraws) {
+      const outcome = await this.cloud(() => this.client.withdraw(id));
+      if (!outcome) return; // still owed (on disk): sent again next tick
+      if (outcome.value.kind === 'already_approved') {
+        this.logger.error(
+          { localRequestId: id },
+          `${ALSO_APPROVED_MESSAGE}; the cloud device is named when its approval arrives. Revoke it in Upravljanje lokalom`
+        );
+      }
+      // Withdrawn, or decided in the cloud first: either way nothing is left to take back, and
+      // retrying an "already approved" would only loop.
+      this.store.settleWithdraw(id);
     }
 
     const fetched = await this.cloud(() => this.client.decisions());
@@ -204,12 +239,19 @@ export class PairingRequestRelay {
       return false;
     }
 
-    if (
-      row &&
-      (row.status === 'approved' || row.status === 'collected') &&
-      row.terminal_device_id === claim.deviceId
-    ) {
-      return true; // applied on an earlier tick whose acknowledgement was lost
+    if (row && (row.status === 'approved' || row.status === 'collected')) {
+      if (row.terminal_device_id === claim.deviceId) {
+        return true; // applied on an earlier tick whose acknowledgement was lost
+      }
+      // A till approved it while the cloud was unreachable, and the owner approved the cloud copy
+      // too. The till's terminal is the one paired; the cloud's is held by nobody. Acknowledged,
+      // so the cloud stops reporting it (and clears its locator), and nothing is left to withdraw.
+      this.logger.error(
+        { localRequestId: id, cloudDeviceId: claim.deviceId },
+        `${ALSO_APPROVED_MESSAGE}; nothing was stored. Revoke this cloud device in Upravljanje lokalom`
+      );
+      this.store.settleWithdraw(id);
+      return true;
     }
 
     if (row?.status !== 'pending') {

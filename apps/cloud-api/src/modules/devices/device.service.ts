@@ -997,6 +997,52 @@ export class DeviceService {
   }
 
   /**
+   * The gateway withdraws a request a till approved while the cloud was unreachable (the gateway
+   * minted that terminal itself), so the owner is no longer offered it. The claim is the
+   * conditional UPDATE pending -> withdrawn, scoped to this gateway's own id AND tenant; it races
+   * approve and reject on the same row, so exactly one of them wins. A withdraw that changes
+   * nothing only picks its answer from a read:
+   *   - already withdrawn: success again, so a gateway that lost the answer can safely resend;
+   *   - rejected or expired: nothing can be minted for it any more; its status is the answer;
+   *   - approved: 409 REQUEST_ALREADY_APPROVED, so the gateway knows a cloud terminal exists that
+   *     nobody holds (the till's terminal is the one in use) and the owner must revoke it;
+   *   - not this gateway's: 404, the same as an unknown id.
+   */
+  async withdrawTerminalRequest(
+    gateway: AuthenticatedGateway,
+    localRequestId: string
+  ): Promise<{ status: 'withdrawn' | 'rejected' | 'expired' }> {
+    const t = schema.terminalPairingRequests;
+    const own = and(
+      eq(t.gatewayDeviceId, gateway.id),
+      eq(t.tenantId, gateway.tenantId),
+      eq(t.localRequestId, localRequestId)
+    );
+    const [claimed] = await this.db
+      .update(t)
+      .set({ status: 'withdrawn', decidedAt: new Date() })
+      .where(and(own, eq(t.status, 'pending')))
+      .returning({ id: t.id });
+    if (claimed) return { status: 'withdrawn' };
+
+    const [seen]: Array<{ status: string }> = await this.db
+      .select({ status: t.status })
+      .from(t)
+      .where(own)
+      .limit(1);
+    if (!seen) throw new NotFoundException(REQUEST_NOT_FOUND);
+    if (seen.status === 'approved') {
+      // The terminal's id reaches the gateway with the approval itself (gatewayDecisions), which
+      // stays reported until acknowledged; the error envelope forwards only the code.
+      throw new ConflictException({
+        code: 'REQUEST_ALREADY_APPROVED',
+        message: 'Zahtev je već odobren u Upravljanju lokalom.',
+      });
+    }
+    return { status: seen.status as 'withdrawn' | 'rejected' | 'expired' };
+  }
+
+  /**
    * The decisions this gateway has not acknowledged yet, oldest first. Scoped to the gateway's
    * own id AND tenant (both from its authenticated row). An approved one carries the claim the
    * gateway stores locally, with the plaintext locator; that stays readable until acknowledged,

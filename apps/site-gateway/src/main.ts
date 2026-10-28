@@ -251,6 +251,8 @@ async function bootstrap() {
     isCloudLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
     // Read per request (the relay is declared below). No relay means no cloud path to the owner
     // at all (unlinked or revoked), and then the till is not offered to mint terminals either.
+    // The flag goes stale while the relay is idle, but a till can only approve a pending request,
+    // and while one is pending the relay calls the cloud every 2 s, so it is fresh when it matters.
     isCloudReachable: () => pairingRequestRelay?.cloudReachable ?? true,
     employeeVerifier,
   });

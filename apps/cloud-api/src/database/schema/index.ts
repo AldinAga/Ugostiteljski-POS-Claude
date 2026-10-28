@@ -2381,6 +2381,7 @@ export const devicePairingCodeRelations = relations(devicePairingCodes, ({ one }
 
 // A till or kitchen screen asked its gateway to be approved; the gateway relayed it here (migration
 // 0046, which carries the full rationale). Decided only by a conditional UPDATE on status.
+// 'withdrawn' (0047): the gateway took it back after a till approved it while offline.
 export const terminalPairingRequests = pgTable(
   'terminal_pairing_requests',
   {
@@ -2399,7 +2400,7 @@ export const terminalPairingRequests = pgTable(
     suggestedName: text('suggested_name').notNull(),
     verificationCode: text('verification_code').notNull(),
     status: text('status')
-      .$type<'pending' | 'approved' | 'rejected' | 'expired'>()
+      .$type<'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn'>()
       .notNull()
       .default('pending'),
     kitchenStationId: uuid('kitchen_station_id').references(() => kitchenStations.id, {
@@ -2430,7 +2431,7 @@ export const terminalPairingRequests = pgTable(
     ),
     check(
       'terminal_pairing_requests_status_check',
-      sql`${table.status} IN ('pending', 'approved', 'rejected', 'expired')`
+      sql`${table.status} IN ('pending', 'approved', 'rejected', 'expired', 'withdrawn')`
     ),
     check(
       'terminal_pairing_requests_device_type_check',

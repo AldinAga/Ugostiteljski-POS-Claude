@@ -855,10 +855,12 @@ export function registerApiRoutes(
   // approve here instead, and the terminal is minted the offline way (origin 'local', like a
   // 6-digit pairing); the heartbeat registers it with the cloud once the internet is back.
   //
-  // The claim and the insert are one transaction (PairingRequestStore.approveWith): a request that
-  // expired, or that the relay or another till approved meanwhile, changes nothing and stores no
-  // terminal. The new device collects its credential with its own poll, exactly as after a cloud
-  // approval; the till's answer never contains it.
+  // The claim and the insert are one transaction (PairingRequestStore.approveLocally): a request
+  // that expired, or that the relay or another till approved meanwhile, changes nothing and stores
+  // no terminal. The same transaction records the withdraw owed to the cloud when it already holds
+  // the request, so the owner stops being offered it once the internet is back. The new device
+  // collects its credential with its own poll, exactly as after a cloud approval; the till's
+  // answer never contains it.
   gateway.post(
     '/api/pairing/requests/:id/approve-local',
     {
@@ -899,7 +901,7 @@ export function registerApiRoutes(
 
       const name = (request.body as { name: string }).name.trim() || row.suggested_name;
       const deviceId = randomUUID();
-      const approval = pairingRequests.approveWith(id, deviceId, () => ({
+      const approval = pairingRequests.approveLocally(id, deviceId, () => ({
         ok: true as const,
         ...devicePairing.mintLocalTerminal({ deviceId, deviceType: row.device_type, name }),
       }));

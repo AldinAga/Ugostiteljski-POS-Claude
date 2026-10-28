@@ -72,7 +72,16 @@ export interface TerminalRequestClient {
   submit(requests: RelayedTerminalRequest[]): Promise<{ accepted: string[] }>;
   decisions(): Promise<TerminalDecision[]>;
   acknowledge(localRequestIds: string[]): Promise<void>;
+  /**
+   * Takes back a request a till approved locally. `withdrawn`: the cloud no longer offers it (also
+   * when it was already withdrawn, decided otherwise, or is unknown there). `already_approved`:
+   * the owner approved it in the cloud first, so a cloud terminal exists that nobody holds; its id
+   * arrives with that approval among the decisions.
+   */
+  withdraw(localRequestId: string): Promise<WithdrawOutcome>;
 }
+
+export type WithdrawOutcome = { kind: 'withdrawn' } | { kind: 'already_approved' };
 
 export interface HttpTerminalClaimClientOptions {
   /** Cloud API base including the `/api/v1` prefix (`config.cloudApiBaseUrl`). */
@@ -117,18 +126,7 @@ export class HttpTerminalClaimClient implements TerminalClaimClient, TerminalReq
    * failure and on any non-2xx; the message carries the path and status only, never a header.
    */
   private async send(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
-    const { baseUrl, deviceId, deviceCredential } = this.options;
-    const fetchImpl = this.options.fetchImpl ?? fetch;
-    const res = await fetchImpl(`${baseUrl.replace(/\/$/, '')}${path}`, {
-      method,
-      headers: {
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-        'x-device-id': deviceId,
-        'x-device-credential': deviceCredential,
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(this.options.timeoutMs ?? 10_000),
-    });
+    const res = await this.request(method, path, body);
     if (!res.ok) throw new Error(`Cloud ${method} ${path} answered ${res.status}`);
     try {
       return await res.json();
@@ -157,6 +155,34 @@ export class HttpTerminalClaimClient implements TerminalClaimClient, TerminalReq
 
   async acknowledge(localRequestIds: string[]): Promise<void> {
     await this.send('POST', '/devices/terminal-requests/acknowledge', { localRequestIds });
+  }
+
+  /** The raw authenticated call; `send` and `withdraw` decide what its status means. */
+  private request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
+    const { baseUrl, deviceId, deviceCredential } = this.options;
+    const fetchImpl = this.options.fetchImpl ?? fetch;
+    return fetchImpl(`${baseUrl.replace(/\/$/, '')}${path}`, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        'x-device-id': deviceId,
+        'x-device-credential': deviceCredential,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(this.options.timeoutMs ?? 10_000),
+    });
+  }
+
+  async withdraw(localRequestId: string): Promise<WithdrawOutcome> {
+    const path = '/devices/terminal-requests/withdraw';
+    const res = await this.request('POST', path, { localRequestId });
+    // 404: the cloud holds no such request of this gateway, so nothing there can be approved.
+    if (res.ok || res.status === 404) return { kind: 'withdrawn' };
+    if (res.status === 409) {
+      const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+      if (body?.code === 'REQUEST_ALREADY_APPROVED') return { kind: 'already_approved' };
+    }
+    throw new Error(`Cloud POST ${path} answered ${res.status}`);
   }
 
   async claim(input: {

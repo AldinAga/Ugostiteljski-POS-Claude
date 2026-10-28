@@ -617,6 +617,89 @@ describe('terminal pairing requests (Postgres)', () => {
     });
   });
 
+  // A till approved the request locally while the internet was down; the gateway withdraws the
+  // cloud copy so the owner is no longer invited to approve a device that is already paired.
+  describe('withdrawTerminalRequest', () => {
+    it('withdraws a pending request: gone from the owner list, never a decision, no longer approvable', async () => {
+      const f = await makeTenant('wd');
+      const { id, localRequestId } = await submit(f.gw1);
+
+      expect(await service.withdrawTerminalRequest(f.gw1, localRequestId)).toEqual({
+        status: 'withdrawn',
+      });
+
+      const row = await requestRow(id);
+      expect(row.status).toBe('withdrawn');
+      expect(row.decided_at).not.toBeNull();
+      expect(await service.listTerminalRequests(f.tenantId, f.loc1)).toEqual([]);
+      expect(await service.gatewayDecisions(f.gw1)).toEqual([]);
+      expect(
+        await refusal(service.approveTerminalRequest(f.tenantId, id, { name: 'K' }, f.employeeId))
+      ).toEqual({ status: 409, code: 'REQUEST_NOT_PENDING' });
+      expect(await terminalCount(f.gw1.id)).toBe(0);
+    });
+
+    it('is idempotent: withdrawing again answers withdrawn and changes nothing', async () => {
+      const f = await makeTenant('wd2');
+      const { id, localRequestId } = await submit(f.gw1);
+      await service.withdrawTerminalRequest(f.gw1, localRequestId);
+      const decidedAt = (await requestRow(id)).decided_at;
+
+      expect(await service.withdrawTerminalRequest(f.gw1, localRequestId)).toEqual({
+        status: 'withdrawn',
+      });
+      expect((await requestRow(id)).decided_at).toEqual(decidedAt);
+    });
+
+    it('an approved request is 409 REQUEST_ALREADY_APPROVED, stays approved and is still reported', async () => {
+      const f = await makeTenant('wd3');
+      const { id, localRequestId } = await submit(f.gw1);
+      const { terminalDeviceId } = await service.approveTerminalRequest(
+        f.tenantId,
+        id,
+        { name: 'K' },
+        f.employeeId
+      );
+
+      expect(await refusal(service.withdrawTerminalRequest(f.gw1, localRequestId))).toEqual({
+        status: 409,
+        code: 'REQUEST_ALREADY_APPROVED',
+      });
+      expect((await requestRow(id)).status).toBe('approved');
+      // The gateway learns which cloud terminal to name from the decision, still unacknowledged.
+      const [decision] = await service.gatewayDecisions(f.gw1);
+      expect(decision.claim?.deviceId).toBe(terminalDeviceId);
+    });
+
+    it('a rejected request answers its status and stays rejected', async () => {
+      const f = await makeTenant('wd4');
+      const { id, localRequestId } = await submit(f.gw1);
+      await service.rejectTerminalRequest(f.tenantId, id, f.employeeId);
+
+      expect(await service.withdrawTerminalRequest(f.gw1, localRequestId)).toEqual({
+        status: 'rejected',
+      });
+      expect((await requestRow(id)).status).toBe('rejected');
+    });
+
+    it("only the gateway's own request: another gateway, or a foreign tenant, gets 404 and it stays pending", async () => {
+      const f = await makeTenant('wd5');
+      const { id, localRequestId } = await submit(f.gw1);
+      const stranger = await makeTenant('wd5s');
+
+      expect(await refusal(service.withdrawTerminalRequest(f.gw2, localRequestId))).toEqual({
+        status: 404,
+        code: 'REQUEST_NOT_FOUND',
+      });
+      expect(
+        await refusal(
+          service.withdrawTerminalRequest({ ...f.gw1, tenantId: stranger.tenantId }, localRequestId)
+        )
+      ).toEqual({ status: 404, code: 'REQUEST_NOT_FOUND' });
+      expect((await requestRow(id)).status).toBe('pending');
+    });
+  });
+
   describe('under real concurrency', () => {
     beforeAll(() => {
       requireRealConcurrency();
@@ -663,6 +746,32 @@ describe('terminal pairing requests (Postgres)', () => {
       const row = await requestRow(id);
       expect(row.status).toBe(approveWon ? 'approved' : 'rejected');
       expect(await terminalCount(f.gw1.id)).toBe(approveWon ? 1 : 0);
+    });
+
+    it('approve racing a withdraw: exactly one wins, and a terminal exists only if approve did', async () => {
+      const f = await makeTenant('race3');
+      const { id, localRequestId } = await submit(f.gw1);
+
+      const results = await Promise.allSettled([
+        service.approveTerminalRequest(f.tenantId, id, { name: 'A' }, f.employeeId),
+        service.withdrawTerminalRequest(f.gw1, localRequestId),
+      ]);
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const [approve, withdraw] = results;
+      const row = await requestRow(id);
+      if (approve.status === 'fulfilled') {
+        // The withdraw lost to the claim and was told a cloud terminal exists.
+        const reason = (withdraw as PromiseRejectedResult).reason;
+        expect(reason.getStatus()).toBe(409);
+        expect(reason.getResponse().code).toBe('REQUEST_ALREADY_APPROVED');
+        expect(row.status).toBe('approved');
+        expect(await terminalCount(f.gw1.id)).toBe(1);
+      } else {
+        expect(approve.reason.getResponse().code).toBe('REQUEST_NOT_PENDING');
+        expect(row.status).toBe('withdrawn');
+        expect(await terminalCount(f.gw1.id)).toBe(0);
+      }
     });
   });
 });

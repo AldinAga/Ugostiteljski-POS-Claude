@@ -274,6 +274,17 @@ describe('approving a waiting device on a till', () => {
     expect((await poll()).json().status).toBe('collected');
   });
 
+  it('a relayed request approved here owes the cloud a withdraw; one never relayed does not', async () => {
+    const relayed = waiting();
+    const local = waiting();
+    store.markRelayed(relayed.id);
+
+    expect((await approve(relayed.id, till, MANAGER)).statusCode).toBe(201);
+    expect((await approve(local.id, till, MANAGER)).statusCode).toBe(201);
+
+    expect(store.listWithdrawOwed()).toEqual([relayed.id]);
+  });
+
   it('names the device by its suggestion when the manager leaves the name blank', async () => {
     const request = waiting('kds');
 

@@ -23,6 +23,7 @@ import {
   ClaimTerminalGrantDto,
   GeneratePairingCodeDto,
   SubmitTerminalRequestsDto,
+  WithdrawTerminalRequestDto,
   RedeemPairingCodeDto,
   DeviceHeartbeatDto,
 } from './device.dto';
@@ -201,6 +202,20 @@ export class DeviceController {
   ) {
     await this.deviceService.acknowledgeDecisions(request.gateway, data.localRequestIds);
     return { acknowledged: true };
+  }
+
+  @Post('terminal-requests/withdraw')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'gateway', limit: 120, ttl: 60_000 })
+  @ApiOperation({ summary: 'A till approved this request while offline; stop offering it' })
+  @ApiResponse({ status: 200, description: 'Withdrawn (also when it already was), or its status' })
+  @ApiResponse({ status: 404, description: "Not this gateway's request" })
+  @ApiResponse({ status: 409, description: 'REQUEST_ALREADY_APPROVED: a cloud terminal exists' })
+  @HttpCode(HttpStatus.OK)
+  async withdrawTerminalRequest(@Body() data: WithdrawTerminalRequestDto, @Req() request: any) {
+    return this.deviceService.withdrawTerminalRequest(request.gateway, data.localRequestId);
   }
 
   // --- Pairing requests: the owner side. settings.manage, like pairing codes; the tenant is the

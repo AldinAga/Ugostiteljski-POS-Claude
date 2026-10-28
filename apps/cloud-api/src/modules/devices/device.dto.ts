@@ -252,6 +252,12 @@ export class AcknowledgeTerminalDecisionsDto {
   localRequestIds!: string[];
 }
 
+export class WithdrawTerminalRequestDto {
+  @ApiProperty({ description: 'Local request id a till approved while the cloud was unreachable' })
+  @IsUUID()
+  localRequestId!: string;
+}
+
 export class ApproveTerminalRequestDto {
   @ApiProperty({ description: 'Name the terminal gets, e.g. "Kasa šank"' })
   @IsString()

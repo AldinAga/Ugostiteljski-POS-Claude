@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 20;
+const SCHEMA_VERSION = 21;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -210,6 +210,18 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
 
   // v19 -> v20: pairing_request (a new terminal asks to be approved) is a new table, created by
   // schema.sql's CREATE TABLE IF NOT EXISTS. No existing table changes, so there is no ALTER step.
+
+  // v20 -> v21: a request a till approved locally may still be pending in the cloud, and the relay
+  // owes the cloud a withdraw for it. Existing rows owe nothing (0): no till could approve before
+  // v21. A database older than v20 has no table yet; schema.sql creates it with the column.
+  if (fromVersion > 0 && fromVersion < 21 && tableExistsSync(db, 'pairing_request')) {
+    addColumnIfMissing(
+      db,
+      'pairing_request',
+      'withdraw_owed',
+      'withdraw_owed INTEGER NOT NULL DEFAULT 0'
+    );
+  }
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {

@@ -49,6 +49,11 @@ function makeClient() {
     acknowledge: vi.fn(async (ids: string[]) => {
       acknowledged.push(ids);
     }),
+    withdraw: vi.fn(
+      async (
+        _localRequestId: string
+      ): Promise<{ kind: 'withdrawn' } | { kind: 'already_approved' }> => ({ kind: 'withdrawn' })
+    ),
   };
   return {
     client: client as typeof client & TerminalRequestClient,
@@ -353,6 +358,142 @@ describe('PairingRequestRelay', () => {
     expect(requestRow(r.id).relayed_at).not.toBeNull();
   });
 
+  describe('a request a till approved while the cloud was unreachable', () => {
+    const LOCAL_ID = '33333333-3333-4333-8333-333333333333';
+    /** What the till's approve-local route does (api/routes.ts). */
+    const approveOnTill = (id: string, deviceId = LOCAL_ID) =>
+      store.approveLocally(id, deviceId, () => ({
+        ok: true as const,
+        ...pairing.mintLocalTerminal({ deviceId, deviceType: 'pos', name: 'Kasa 9' }),
+      }));
+    const cloudCalls = (cloud: ReturnType<typeof makeClient>) =>
+      cloud.client.submit.mock.calls.length +
+      cloud.client.decisions.mock.calls.length +
+      cloud.client.acknowledge.mock.calls.length +
+      cloud.client.withdraw.mock.calls.length;
+    const ALSO_APPROVED = 'also approved in the cloud';
+
+    it('is withdrawn from the cloud once, even with nothing else pending, then the relay is idle', async () => {
+      const cloud = makeClient();
+      const r = request();
+      const relay = relayWith(cloud.client);
+      await relay.tick(); // relayed: the cloud now holds it
+      expect(approveOnTill(r.id).kind).toBe('stored');
+      expect(store.listWithdrawOwed()).toEqual([r.id]);
+
+      await relay.tick();
+      expect(cloud.client.withdraw).toHaveBeenCalledTimes(1);
+      expect(cloud.client.withdraw).toHaveBeenCalledWith(r.id);
+      expect(store.listWithdrawOwed()).toEqual([]);
+
+      const before = cloudCalls(cloud);
+      await relay.tick();
+      expect(cloudCalls(cloud)).toBe(before);
+    });
+
+    it('keeps owing the withdraw while the cloud is unreachable, across a restart, until it lands', async () => {
+      const cloud = makeClient();
+      const r = request();
+      await relayWith(cloud.client).tick();
+      approveOnTill(r.id);
+
+      const relay = relayWith(cloud.client);
+      cloud.client.withdraw
+        .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+        .mockRejectedValueOnce(new Error('ECONNREFUSED'));
+      await relay.tick();
+      expect(relay.cloudReachable).toBe(false);
+      await relay.tick();
+      expect(relay.cloudReachable).toBe(false);
+      expect(cloud.client.withdraw).toHaveBeenCalledTimes(2);
+      expect(store.listWithdrawOwed()).toEqual([r.id]);
+
+      // A restart: a fresh relay over the same database still owes it.
+      const restarted = relayWith(cloud.client);
+      await restarted.tick();
+      expect(cloud.client.withdraw).toHaveBeenLastCalledWith(r.id);
+      expect(store.listWithdrawOwed()).toEqual([]);
+      expect(restarted.cloudReachable).toBe(true);
+    });
+
+    it('owes no withdraw when the cloud never held it', async () => {
+      const cloud = makeClient();
+      const r = request();
+      approveOnTill(r.id); // before any tick: never relayed
+      expect(store.listWithdrawOwed()).toEqual([]);
+
+      await relayWith(cloud.client).tick();
+      expect(cloudCalls(cloud)).toBe(0);
+    });
+
+    it('owes it when the submit carrying the request lands after the till approved it', async () => {
+      const cloud = makeClient();
+      const r = request();
+      cloud.client.submit.mockImplementationOnce(async (requests) => {
+        approveOnTill(r.id); // the till approves while the submit is in flight
+        return { accepted: requests.map((q) => q.localRequestId) };
+      });
+      const relay = relayWith(cloud.client);
+      await relay.tick();
+      expect(store.listWithdrawOwed()).toEqual([r.id]);
+
+      await relay.tick();
+      expect(cloud.client.withdraw).toHaveBeenCalledWith(r.id);
+      expect(store.listWithdrawOwed()).toEqual([]);
+    });
+
+    it('the owner approved it in the cloud too: logged with the cloud device, acknowledged, nothing stored, not retried', async () => {
+      const cloud = makeClient();
+      const r = request();
+      const relay = relayWith(cloud.client);
+      await relay.tick();
+      approveOnTill(r.id);
+      // The owner approved the cloud copy before the withdraw reached it.
+      const cloudId = '44444444-4444-4444-8444-444444444444';
+      cloud.client.withdraw.mockResolvedValue({ kind: 'already_approved' });
+      cloud.setDecisions([{ localRequestId: r.id, status: 'approved', claim: claimFor(cloudId) }]);
+
+      await relay.tick();
+
+      // The withdraw's conflict is logged as the case, naming the request.
+      const lines = log.lines.filter((l) => l.includes(ALSO_APPROVED));
+      expect(lines.some((l) => l.includes(r.id) && l.includes('Revoke'))).toBe(true);
+      // The approval, fetched in the same tick, names the cloud device to revoke and is
+      // acknowledged, so the cloud stops reporting it.
+      expect(lines.some((l) => l.includes(cloudId) && l.includes(r.id))).toBe(true);
+      expect(cloud.acknowledged).toEqual([[r.id]]);
+      expect(deviceRows()).toHaveLength(0);
+      expect(requestRow(r.id).terminal_device_id).toBe(LOCAL_ID);
+      expect(log.lines.join('\n')).not.toContain('locator-token-secret-value');
+      expect(store.listWithdrawOwed()).toEqual([]);
+
+      cloud.setDecisions([]);
+      const before = cloudCalls(cloud);
+      await relay.tick();
+      expect(cloudCalls(cloud)).toBe(before);
+      expect(cloud.client.withdraw).toHaveBeenCalledTimes(1);
+    });
+
+    it('a cloud approval of a request the till approved is acknowledged even when no withdraw is owed', async () => {
+      const cloud = makeClient();
+      const r = request();
+      const relay = relayWith(cloud.client);
+      await relay.tick();
+      approveOnTill(r.id);
+      store.settleWithdraw(r.id); // e.g. a withdraw that answered 404 earlier
+      const other = request(); // something pending keeps the relay polling
+      const cloudId = '55555555-5555-4555-8555-555555555555';
+      cloud.setDecisions([{ localRequestId: r.id, status: 'approved', claim: claimFor(cloudId) }]);
+
+      await relay.tick();
+
+      expect(cloud.acknowledged).toEqual([[r.id]]);
+      expect(deviceRows()).toHaveLength(0);
+      expect(log.lines.some((l) => l.includes(ALSO_APPROVED) && l.includes(cloudId))).toBe(true);
+      expect(requestRow(other.id).status).toBe('pending');
+    });
+  });
+
   it('a failed decisions poll also counts as unreachable and changes nothing', async () => {
     const cloud = makeClient();
     const r = request();
@@ -434,6 +575,36 @@ describe('HttpTerminalClaimClient terminal-request methods', () => {
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://cloud.test/api/v1/devices/terminal-requests/acknowledge');
     expect(JSON.parse(String(init.body))).toEqual({ localRequestIds: ['a', 'b'] });
+  });
+
+  it('withdraws one request; 200 and 404 both mean the cloud holds nothing to approve', async () => {
+    const fetchImpl = vi.fn(async () => okJson({ status: 'withdrawn' }));
+    expect(await make(fetchImpl as never).withdraw('a')).toEqual({ kind: 'withdrawn' });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://cloud.test/api/v1/devices/terminal-requests/withdraw');
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>)['x-device-credential']).toBe('gw-secret');
+    expect(JSON.parse(String(init.body))).toEqual({ localRequestId: 'a' });
+
+    const gone = make((async () => new Response('{}', { status: 404 })) as never);
+    expect(await gone.withdraw('a')).toEqual({ kind: 'withdrawn' });
+  });
+
+  it('reads the already-approved conflict; any other refusal throws', async () => {
+    const conflict = (body: unknown) =>
+      make(
+        (async () =>
+          new Response(JSON.stringify(body), {
+            status: 409,
+            headers: { 'content-type': 'application/json' },
+          })) as never
+      );
+    expect(await conflict({ code: 'REQUEST_ALREADY_APPROVED' }).withdraw('a')).toEqual({
+      kind: 'already_approved',
+    });
+    await expect(conflict({ code: 'SOMETHING_ELSE' }).withdraw('a')).rejects.toThrow('409');
+    const down = make((async () => new Response('{}', { status: 503 })) as never);
+    await expect(down.withdraw('a')).rejects.toThrow('503');
   });
 
   it('throws on a network failure or a non-2xx, without the credential in the message', async () => {
