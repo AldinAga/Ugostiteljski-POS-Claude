@@ -9,10 +9,13 @@
  *                       product allows it), so the tenant has a location;
  *   3. gateway          the location's gateway is online; with --link-gateway an unlinked
  *                       gateway is linked first with a fresh gateway code (POST /api/cloud-link);
- *   4. terminal code    a till code is issued through that gateway;
- *   5. locate           POST /onboarding/locate answers kind 'terminal' with the gateway's URL;
- *   6. redeem           the code is redeemed THROUGH the gateway (POST /api/pairing/redeem),
- *                       then the new till makes one authenticated call via the gateway proxy;
+ *   4. request          a new till asks the gateway to be approved (POST /api/pairing/requests),
+ *                       as the till page does; it must run on the restaurant's LAN;
+ *   5. approve          the owner finds the waiting card with the same verification number and
+ *                       approves it (GET + POST /devices/terminal-requests), as Povezivanje
+ *                       restorana does;
+ *   6. collect          the till polls the gateway until it collects its credential, then makes
+ *                       one authenticated call via the gateway proxy;
  *   7. online           GET /devices/location-status shows the till 'online' (timeout 120 s).
  *
  * Exit code 0 means every step passed; otherwise non-zero with the failing step named.
@@ -31,7 +34,7 @@
  *   --location-name <s>    name for a new location (default "Smoke lokal")
  *   --owner-pin <digits>   set the owner's till PIN if that step is pending (else it is skipped)
  *   --link-gateway         link an unlinked gateway when the location has none
- *   --timeout <s>          how long to wait for 'online' (default 120)
+ *   --timeout <s>          how long to wait at each waiting step (default 120)
  *
  * It creates real rows (a location if none, stations, tables, a till device). Run it against a
  * test tenant; revoke the till afterwards in "Upravljanje lokalom" if it should not stay.
@@ -120,7 +123,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function locationStatus(locationId) {
   return expectOk(
-    await call('GET', `${API}/devices/location-status?locationId=${encodeURIComponent(locationId)}`),
+    await call(
+      'GET',
+      `${API}/devices/location-status?locationId=${encodeURIComponent(locationId)}`
+    ),
     'GET /devices/location-status'
   );
 }
@@ -133,14 +139,18 @@ async function waitFor(what, seconds, probe) {
     if (last.done) return last.value;
     await sleep(3000);
   }
-  fail(`${what} not reached within ${seconds} s (last seen: ${JSON.stringify(last?.seen ?? null)})`);
+  fail(
+    `${what} not reached within ${seconds} s (last seen: ${JSON.stringify(last?.seen ?? null)})`
+  );
 }
 
 async function main() {
   step('arguments');
   if (!CLOUD || !GATEWAY) fail('--cloud and --gateway are required');
   if (!EMAIL || !PASSWORD) {
-    fail('owner credentials are required (--owner-email/--owner-password or SMOKE_OWNER_EMAIL/SMOKE_OWNER_PASSWORD)');
+    fail(
+      'owner credentials are required (--owner-email/--owner-password or SMOKE_OWNER_EMAIL/SMOKE_OWNER_PASSWORD)'
+    );
   }
   log(`cloud ${CLOUD}, gateway ${GATEWAY}`);
 
@@ -158,7 +168,10 @@ async function main() {
 
   // 2 ──────────────────────────────────────────────────────────────────────
   step('2 first-run');
-  let progress = expectOk(await call('GET', `${API}/onboarding/progress`), 'GET /onboarding/progress');
+  let progress = expectOk(
+    await call('GET', `${API}/onboarding/progress`),
+    'GET /onboarding/progress'
+  );
   for (const s of progress.steps) {
     if (s.status !== 'pending') {
       log(`${s.key}: already ${s.status}`);
@@ -185,7 +198,9 @@ async function main() {
         break;
       case 'owner_pin':
         r = args['owner-pin']
-          ? await call('POST', `${API}/onboarding/steps/owner_pin`, { body: { pin: String(args['owner-pin']) } })
+          ? await call('POST', `${API}/onboarding/steps/owner_pin`, {
+              body: { pin: String(args['owner-pin']) },
+            })
           : await call('POST', `${API}/onboarding/steps/owner_pin/skip`);
         break;
       case 'menu':
@@ -249,47 +264,91 @@ async function main() {
   }
 
   // 4 ──────────────────────────────────────────────────────────────────────
-  step('4 terminal code');
-  const tillCode = expectOk(
-    await call('POST', `${API}/devices/pairing-codes`, {
-      body: { deviceType: 'pos', locationId, gatewayDeviceId: gateway.id, displayName: 'Smoke kasa' },
-    }),
-    'POST /devices/pairing-codes (pos)'
-  );
-  log(`till code issued (${tillCode.displayCode}, expires ${tillCode.expiresAt})`);
-
-  // 5 ──────────────────────────────────────────────────────────────────────
-  step('5 locate');
-  const located = expectOk(
-    await call('POST', `${API}/onboarding/locate`, { body: { code: tillCode.code }, auth: false }),
-    'POST /onboarding/locate'
-  );
-  if (located.kind !== 'terminal') fail(`locate answered ${JSON.stringify(located)}`);
-  if (!located.url.startsWith(`${GATEWAY}/kasa/`)) {
-    fail(`locate sends the till to ${located.url}, not to ${GATEWAY}/kasa/`);
-  }
-  log(`locate -> ${located.url.replace(/#kod=.*/, '#kod=…')} (stale: ${located.stale})`);
-
-  // 6 ──────────────────────────────────────────────────────────────────────
-  step('6 redeem');
-  const redeemed = expectOk(
-    await call('POST', `${GATEWAY}/api/pairing/redeem`, {
-      body: { code: tillCode.code, name: 'Smoke kasa' },
+  // What a new till does when it opens the gateway and taps "Ovo je kasa". The gateway accepts
+  // this only from its LAN, so the script has to run on the restaurant's network (a 403
+  // PAIRING_LAN_ONLY here means it does not, or the gateway sees a proxy's address instead).
+  step('4 request');
+  const asked = expectOk(
+    await call('POST', `${GATEWAY}/api/pairing/requests`, {
+      body: { deviceType: 'pos' },
       auth: false,
     }),
-    'POST gateway /api/pairing/redeem'
+    'POST gateway /api/pairing/requests'
   );
-  const tillId = redeemed?.device?.id ?? redeemed?.device?.deviceId;
-  if (!tillId || !redeemed.credential) fail(`redeem answered without a device or credential`);
-  log(`till ${tillId} paired (${redeemed.deviceType})`);
+  // The poll secret is the device's alone: kept in memory, sent only as a header, never printed.
+  const requestSecret = asked?.secret;
+  if (!asked?.requestId || !requestSecret || !/^\d{6}$/.test(asked?.verificationCode ?? '')) {
+    fail('the gateway answered without a request id, secret or verification number');
+  }
+  log(
+    `request ${asked.requestId} waiting, number ${asked.verificationCode} (expires ${asked.expiresAt})`
+  );
+
+  // 5 ──────────────────────────────────────────────────────────────────────
+  // What the owner does in Povezivanje restorana (admin-web PendingDevices): find the card with
+  // the same number as the device shows, then Odobri. The relay carries the request up on its 2 s
+  // poll, so the card may take a moment to appear.
+  step('5 approve');
+  const card = await waitFor('request listed to the owner', TIMEOUT_S, async () => {
+    const list = expectOk(
+      await call(
+        'GET',
+        `${API}/devices/terminal-requests?locationId=${encodeURIComponent(locationId)}`
+      ),
+      'GET /devices/terminal-requests'
+    );
+    const same = (list ?? []).filter((r) => r.verificationCode === asked.verificationCode);
+    // Two cards with one number: the owner could not tell them apart, and neither may the script.
+    if (same.length > 1)
+      fail(`${same.length} waiting devices show number ${asked.verificationCode}`);
+    return { done: same.length === 1, value: same[0], seen: (list ?? []).length };
+  });
+  const approval = expectOk(
+    await call('POST', `${API}/devices/terminal-requests/${encodeURIComponent(card.id)}/approve`, {
+      body: { name: 'Smoke kasa' },
+    }),
+    'POST /devices/terminal-requests/:id/approve'
+  );
+  log(`approved as terminal ${approval?.terminalDeviceId}`);
+
+  // 6 ──────────────────────────────────────────────────────────────────────
+  // The device's own 2 s poll: the relay brings the decision down and stores the terminal, and
+  // the device collects its credential exactly once.
+  step('6 collect');
+  const collected = await waitFor('credential collected', TIMEOUT_S, async () => {
+    const r = await call(
+      'GET',
+      `${GATEWAY}/api/pairing/requests/${encodeURIComponent(asked.requestId)}`,
+      {
+        auth: false,
+        headers: { 'x-pairing-secret': requestSecret },
+      }
+    );
+    const status = r.json?.status;
+    if (r.status !== 200) fail(`the device poll answered ${r.status}`);
+    if (['rejected', 'expired', 'collected', 'approved_lost'].includes(status)) {
+      fail(`the device poll answered '${status}' instead of the approval`);
+    }
+    // Only the status is ever shown: the approved body holds the credential and locator token.
+    return { done: status === 'approved', value: r.json, seen: status };
+  });
+  const tillId = collected?.device?.id;
+  if (!tillId || !collected.credential)
+    fail('the approval was collected without a device or credential');
+  if (approval?.terminalDeviceId && tillId !== approval.terminalDeviceId) {
+    fail(`the device collected terminal ${tillId}, not the approved ${approval.terminalDeviceId}`);
+  }
+  log(`till ${tillId} paired (${collected.deviceType})`);
   // One authenticated call as the till, through the gateway's cloud proxy: it proves the proxy is
   // on, and the gateway notes the till as seen, which its next heartbeat reports to the cloud.
   const viaProxy = await call('GET', `${GATEWAY}/api/backend/health/live`, {
     auth: false,
-    headers: { 'x-device-id': tillId, 'x-device-credential': redeemed.credential },
+    headers: { 'x-device-id': tillId, 'x-device-credential': collected.credential },
   });
   if (viaProxy.status !== 200) {
-    fail(`GET gateway /api/backend/health/live as the till answered ${viaProxy.status}: ${viaProxy.text.slice(0, 200)}`);
+    fail(
+      `GET gateway /api/backend/health/live as the till answered ${viaProxy.status}: ${viaProxy.text.slice(0, 200)}`
+    );
   }
   log('till reached the cloud through the gateway proxy');
 
@@ -311,7 +370,9 @@ main().catch((err) => {
   if (err instanceof StepError) {
     console.error(`[${new Date().toISOString()}] FAIL at step "${currentStep}": ${err.message}`);
   } else {
-    console.error(`[${new Date().toISOString()}] FAIL at step "${currentStep}": unexpected ${err?.stack ?? err}`);
+    console.error(
+      `[${new Date().toISOString()}] FAIL at step "${currentStep}": unexpected ${err?.stack ?? err}`
+    );
   }
   process.exit(1);
 });

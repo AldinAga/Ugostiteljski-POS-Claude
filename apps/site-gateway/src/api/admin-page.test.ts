@@ -534,6 +534,22 @@ describe('GET / when the gateway is linked: the start page chooser', () => {
     expect(res.body).toContain('Povezan sa: Kafana Test — Centar');
   });
 
+  it('white button text keeps at least 4.5:1 contrast, and the question is not coloured as a state', async () => {
+    const res = await getLinked({ restaurantName: 'Kafana Test', locationName: 'Centar' });
+    // #3b82f6 under white text is 3.7:1 (WCAG AA needs 4.5:1); the gradient starts at #2563eb.
+    expect(res.body).not.toMatch(/#3b82f6/i);
+    expect(res.body).toContain('linear-gradient(180deg, #2563eb, #1d4ed8)');
+    // The h1 asks a question; the green "linked" colour belongs to the state line, not to it.
+    expect(res.body).not.toMatch(/class="[^"]*state-linked/);
+    const setup = Fastify();
+    registerAdminPage(setup, { isLinked: () => false, linkedNames: () => null });
+    const page = await setup.inject({ method: 'GET', url: '/' });
+    const admin = await setup.inject({ method: 'GET', url: '/admin' });
+    await setup.close();
+    expect(page.body).not.toMatch(/#3b82f6/i);
+    expect(admin.statusCode === 200 ? admin.body : '').not.toMatch(/#3b82f6/i);
+  });
+
   it('says just "Povezan" when the names are not known', async () => {
     for (const names of [null, { restaurantName: null, locationName: null }]) {
       const res = await getLinked(names);

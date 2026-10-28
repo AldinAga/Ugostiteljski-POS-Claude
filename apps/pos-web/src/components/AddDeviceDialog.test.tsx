@@ -121,6 +121,8 @@ describe('AddDeviceDialog', () => {
     expect(rows[1]!.textContent).toContain('Kuhinjski ekran');
     const names = [...host.querySelectorAll('input')].map((i) => i.value);
     expect(names).toEqual(['Kasa 3', 'Kuhinjski ekran 1']);
+    // 60: the gateway refuses a longer name, the same cap as an approval in the cloud.
+    expect([...host.querySelectorAll('input')].map((i) => i.maxLength)).toEqual([60, 60]);
     expect(buttons('Odobri')).toHaveLength(2);
     // The 6-digit code UI is gone: nothing here makes a code any more.
     expect(host.textContent).not.toContain('Napravi kod');

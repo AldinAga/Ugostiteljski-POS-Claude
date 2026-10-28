@@ -15,7 +15,11 @@
  * backslashes in it.
  */
 
-/** Shared by the setup page and the linked start-page chooser so both wear the same tokens. */
+/**
+ * Shared by the setup page and the linked start-page chooser so both wear the same tokens.
+ * Filled buttons start at #2563eb, not #3b82f6: white text on #3b82f6 is 3.7:1, under WCAG AA's
+ * 4.5:1 for text; #2563eb is 5.2:1 and #1d4ed8 6.7:1, so every point of the gradient passes.
+ */
 const SETUP_CSS = `
   :root {
     color-scheme: light dark;
@@ -43,7 +47,7 @@ const SETUP_CSS = `
     border: 1px solid var(--border); background: rgba(127,127,127,.08); color: var(--text); }
   input:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
   button { width: 100%; margin-top: 1rem; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700;
-    font-size: 1.05rem; color: #fff; background: linear-gradient(180deg, #3b82f6, #1d4ed8); cursor: pointer;
+    font-size: 1.05rem; color: #fff; background: linear-gradient(180deg, #2563eb, #1d4ed8); cursor: pointer;
     transition: transform 120ms var(--ease-out); }
   button:active:not(:disabled) { transform: scale(.97); }
   button:disabled { opacity: .55; cursor: default; }
@@ -118,7 +122,7 @@ export function renderChooserHtml(
   /* Large touch targets: a tablet on a counter is tapped with a thumb, not a pointer. */
   .choice { display: flex; align-items: center; justify-content: center; min-height: 7.5rem; padding: 1rem;
     border-radius: 18px; font-size: 1.6rem; font-weight: 800; text-decoration: none; color: #fff;
-    background: linear-gradient(180deg, #3b82f6, #1d4ed8); transition: transform 120ms var(--ease-out); }
+    background: linear-gradient(180deg, #2563eb, #1d4ed8); transition: transform 120ms var(--ease-out); }
   .choice:active { transform: scale(.97); }
   .choice:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 3px; }
   footer { margin-top: 1.5rem; font-size: .95rem; color: var(--muted); overflow-wrap: anywhere; }
@@ -128,7 +132,7 @@ export function renderChooserHtml(
 </head>
 <body>
 <main>
-  <div class="card state-linked">
+  <div class="card">
     <h1>Šta je ovaj uređaj?</h1>
     <nav class="choices" aria-label="Vrsta uređaja">
       <a class="choice" href="/kasa/pairing">Kasa</a>

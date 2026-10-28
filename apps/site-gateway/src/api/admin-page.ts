@@ -120,7 +120,7 @@ const PAGE_HTML = `<!doctype html>
   .field { margin-bottom: 1rem; }
   .btn:active { transform: scale(.97); }
   .btn { width: 100%; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700; font-size: 1.05rem; color: #fff;
-    background: linear-gradient(180deg, #3b82f6, #1d4ed8); cursor: pointer; display: inline-flex; gap: .5rem;
+    background: linear-gradient(180deg, #2563eb, #1d4ed8); cursor: pointer; display: inline-flex; gap: .5rem;
     align-items: center; justify-content: center; transition: transform 120ms var(--ease-out), box-shadow 160ms var(--ease-out); }
   .btn:disabled { opacity: .6; cursor: default; }
   @media (hover: hover) and (pointer: fine) { .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 24px -8px #2563eb; } }

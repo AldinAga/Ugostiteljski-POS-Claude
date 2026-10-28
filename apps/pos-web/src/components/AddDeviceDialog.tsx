@@ -205,7 +205,8 @@ export function AddDeviceDialog({ onClose }: AddDeviceDialogProps) {
                         <input
                           className="item-note-input"
                           type="text"
-                          maxLength={150}
+                          // The gateway takes 60, the cap of an approval in the cloud.
+                          maxLength={60}
                           value={row.name}
                           disabled={row.working}
                           onChange={(e) => updateRow(device.id, { name: e.target.value })}
