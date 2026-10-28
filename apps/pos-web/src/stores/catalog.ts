@@ -72,7 +72,7 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
     const tenantId = getActiveTenantId();
     if (!tenantId) {
       set({
-        error: 'Terminal nije povezan sa restoranom. Povežite ga kodom iz Upravljanja lokalom.',
+        error: 'Terminal nije povezan sa restoranom. Zatražite odobrenje u Upravljanju lokalom.',
         isLoading: false,
       });
       return;

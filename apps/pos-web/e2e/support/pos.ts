@@ -68,18 +68,12 @@ export async function addProduct(
   await modal.getByRole('button', { name: /^Dodaj \(/ }).click();
 }
 
-/** Taps a 6-digit pairing code into the PairingPage keypad and submits it. */
-export async function pairTerminal(page: Page, code: string): Promise<void> {
-  await tapDigits(page, code);
-  await page.getByRole('button', { name: 'Poveži terminal', exact: true }).click();
-}
-
 export const pos = {
   loginHeading: (page: Page) =>
     page.getByRole('heading', { name: 'Ugostiteljski POS', exact: true }),
+  /** The legacy cloud-served build's pairing screen: it points the till at its gateway. */
   pairingHeading: (page: Page) =>
-    page.getByRole('heading', { name: 'Povezivanje terminala', exact: true }),
-  submitPairing: (page: Page) => page.getByRole('button', { name: 'Poveži terminal', exact: true }),
+    page.getByRole('heading', { name: 'Kasa se povezuje preko gateway-a', exact: true }),
   /**
    * The order's running bill. `<aside>` maps to the ARIA landmark role `complementary`,
    * so the cart panel is reachable semantically and needs no test id. Rows inside it

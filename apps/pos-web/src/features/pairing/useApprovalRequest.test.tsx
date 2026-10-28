@@ -166,10 +166,8 @@ describe('useApprovalRequest (till)', () => {
     usePairingStore.setState({
       deviceId: null,
       isPaired: false,
-      isSubmitting: false,
       errorKind: null,
       error: null,
-      retryAfterSeconds: null,
     });
     host = document.createElement('div');
     document.body.appendChild(host);

@@ -111,6 +111,3 @@ export const PRINTER_ID = '66666666-6666-4666-8666-666666666666';
 export const DEVICE_ID = 'dev-99999999abcdef01';
 export const DEVICE_CREDENTIAL = 'b'.repeat(64);
 export const SITE_ID = 'site-e2e';
-
-/** The 6-digit pairing code the pairing screen taps in (gateway schema: `^[0-9]{6}$`). */
-export const PAIRING_CODE = '480215';

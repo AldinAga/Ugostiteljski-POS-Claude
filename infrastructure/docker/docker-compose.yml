@@ -418,9 +418,9 @@ services:
       # Fallback for the employee assertion public key. A gateway paired through its /admin page
       # fetches it from cloud-api (GET /devices/trust-keys) and does not need this.
       EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:-}
-      # Operator token for minting pairing codes (the /admin page and
-      # POST /api/pairing/generate). Without it a fresh gateway can never
-      # pair its first terminal.
+      # Operator token for the gateway's /admin page (device list, sync dead
+      # letters). Tills and kitchen screens no longer need it: they ask to be
+      # approved and the owner approves them in Upravljanje lokalom.
       GATEWAY_ADMIN_TOKEN: ${SITE_GATEWAY_ADMIN_TOKEN:?SITE_GATEWAY_ADMIN_TOKEN must be set in .env}
     volumes:
       - site_gateway_data:/data

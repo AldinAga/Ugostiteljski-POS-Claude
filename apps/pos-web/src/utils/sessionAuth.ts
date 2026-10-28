@@ -89,7 +89,7 @@ export function bootstrapSession(): Promise<SessionUser | null> {
   if (bootstrapResult !== undefined) return Promise.resolve(bootstrapResult);
   if (bootstrapPromise) return bootstrapPromise;
   // An unpaired till has nothing the gateway's proxy would accept: skip the doomed call, so the
-  // pairing screen (and a #kod= fragment on its address) is not raced by a redirect.
+  // pairing screen is not raced by a redirect.
   if (servedByGateway() && !readDeviceCredential()) return Promise.resolve(null);
 
   bootstrapPromise = fetch(`${PROXIED_API_BASE}/auth/me`, {

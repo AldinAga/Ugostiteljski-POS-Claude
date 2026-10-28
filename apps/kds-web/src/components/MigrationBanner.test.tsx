@@ -27,7 +27,10 @@ describe('MigrationBanner view', () => {
     );
     expect(html).toContain('Ovaj ekran se seli na gateway. Otvorite');
     expect(html).toContain('href="http://192.168.1.50:3100/kuhinja/"');
-    expect(html).toContain('i unesite novi kod iz Upravljanja lokalom.');
+    expect(html).toContain(
+      'ekran će tamo zatražiti odobrenje, a vi ga odobrite u Upravljanju lokalom.'
+    );
+    expect(html).not.toMatch(/novi kod/);
     // The PIN sentence is for the till; the kitchen screen has no staff sign-in.
     expect(html).not.toContain('PIN');
     expect(html).not.toMatch(/admin/i);

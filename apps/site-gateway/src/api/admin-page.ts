@@ -3,13 +3,13 @@ import { SETUP_HTML, SETUP_JS, renderChooserHtml } from './setup-page.js';
 
 /**
  * Local service page for linking this gateway to the cloud (the code from admin-web's
- * "Povezivanje restorana" wizard), minting terminal pairing codes, and the cloud-sync dead
- * letters (events the cloud refused, with a requeue button): GET /admin on the gateway.
+ * "Povezivanje restorana" wizard), the list of paired devices, and the cloud-sync dead letters
+ * (events the cloud refused, with a requeue button): GET /admin on the gateway.
  *
- * Why here and not in admin-web: pairing codes are issued by THIS gateway, which in
- * production sits behind the restaurant's router — the cloud admin panel cannot reach it.
- * Whoever sets up a terminal is on the restaurant LAN anyway, so the page lives next to the
- * thing it controls.
+ * Why here and not in admin-web: this gateway sits behind the restaurant's router in
+ * production, so the cloud admin panel cannot reach what the page shows. Tills and kitchen
+ * screens are no longer given codes here: they ask to be approved, and the owner approves them
+ * in Povezivanje restorana (or a manager on a till while the internet is down).
  *
  * The page itself carries no data and no secret, so it is exempt from device auth (see
  * core/device-auth.ts EXEMPT_ROUTES). Every action it performs goes through the existing,
@@ -80,49 +80,6 @@ function describeCloudStatus(s) {
 }
 `;
 
-/**
- * Copying a code to the clipboard from this page. navigator.clipboard exists only in secure
- * contexts, and the gateway page is normally plain http on the restaurant LAN, so the Clipboard
- * API alone fails exactly where it is used. Falls back to a hidden textarea and
- * document.execCommand('copy'), and resolves true only when one path really copied. Plain
- * browser JavaScript text (no backticks or template placeholders), run verbatim by the tests.
- */
-export const COPY_TEXT_JS = `
-async function copyText(text) {
-  if (navigator.clipboard && window.isSecureContext) {
-    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* try the fallback */ }
-  }
-  var area = document.createElement('textarea');
-  area.value = text;
-  area.setAttribute('readonly', '');
-  area.setAttribute('aria-hidden', 'true');
-  area.style.position = 'fixed';
-  area.style.top = '-1000px';
-  area.style.opacity = '0';
-  var previous = document.activeElement;
-  document.body.appendChild(area);
-  try {
-    area.focus();
-    area.select();
-    area.setSelectionRange(0, text.length);
-    return document.execCommand('copy') === true;
-  } catch (e) {
-    return false;
-  } finally {
-    document.body.removeChild(area);
-    if (previous && previous.focus) previous.focus();
-  }
-}
-function selectNodeText(node) {
-  var selection = window.getSelection();
-  if (!node || !selection) return;
-  var range = document.createRange();
-  range.selectNodeContents(node);
-  selection.removeAllRanges();
-  selection.addRange(range);
-}
-`;
-
 const PAGE_HTML = `<!doctype html>
 <html lang="sr">
 <head>
@@ -161,11 +118,7 @@ const PAGE_HTML = `<!doctype html>
   input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
   .field { margin-bottom: 1rem; }
-  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
-  .seg button { padding: .65rem; border-radius: 10px; border: 1px solid var(--border); background: transparent;
-    color: var(--text); font: inherit; font-weight: 600; cursor: pointer; transition: background-color 160ms ease, transform 120ms var(--ease-out); }
-  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: transparent; }
-  .seg button:active, .btn:active { transform: scale(.97); }
+  .btn:active { transform: scale(.97); }
   .btn { width: 100%; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700; font-size: 1.05rem; color: #fff;
     background: linear-gradient(180deg, #3b82f6, #1d4ed8); cursor: pointer; display: inline-flex; gap: .5rem;
     align-items: center; justify-content: center; transition: transform 120ms var(--ease-out), box-shadow 160ms var(--ease-out); }
@@ -174,15 +127,6 @@ const PAGE_HTML = `<!doctype html>
   .btn-ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); font-size: .95rem; padding: .6rem; }
   .spinner { width: 1em; height: 1em; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: spin 700ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .code-box { text-align: center; }
-  .code { font: 700 clamp(2.6rem, 11vw, 4rem) ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .18em;
-    margin: .25rem 0; font-variant-numeric: tabular-nums; animation: code-in 260ms var(--ease-out); }
-  @keyframes code-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
-  .timer { color: var(--muted); font-variant-numeric: tabular-nums; }
-  .timer.expired { color: var(--err); font-weight: 600; }
-  .bar { height: 4px; border-radius: 999px; background: rgba(127,127,127,.2); overflow: hidden; margin: .75rem 0 1rem; }
-  .bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left; }
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
   .msg { margin: .75rem 0 0; font-size: .9rem; }
   .msg.err { color: var(--err); }
   .msg.ok { color: var(--ok); }
@@ -207,13 +151,14 @@ const PAGE_HTML = `<!doctype html>
   .badge.warn { background: color-mix(in srgb, #d97706 20%, transparent); color: #d97706; }
   .banner { display: grid; gap: .2rem; padding: .8rem .95rem; margin-bottom: 1rem; border-radius: 12px;
     background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-    font-size: .92rem; animation: code-in 260ms var(--ease-out); }
+    font-size: .92rem; animation: banner-in 260ms var(--ease-out); }
+  @keyframes banner-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
   .code-input { font: 700 1.35rem ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .14em; text-transform: uppercase; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
-    .code { animation: none; }
     .spinner { animation: none; opacity: .7; }
-    .btn:hover:not(:disabled), .btn:active, .seg button:active { transform: none; }
+    .banner { animation: none; }
+    .btn:hover:not(:disabled), .btn:active { transform: none; }
   }
 </style>
 </head>
@@ -221,7 +166,7 @@ const PAGE_HTML = `<!doctype html>
 <main>
   <header>
     <h1>Povezivanje uređaja</h1>
-    <p class="sub">Prvo povežite gateway sa oblakom, zatim generišite kod za svaku POS kasu ili kuhinjski ekran (KDS).</p>
+    <p class="sub">Povežite gateway sa oblakom. Kase i kuhinjski ekrani se zatim dodaju sami: zatraže odobrenje, a vlasnik ih odobri u Upravljanju lokalom.</p>
   </header>
 
   <section class="card">
@@ -273,33 +218,9 @@ const PAGE_HTML = `<!doctype html>
     <a id="cloud-return" class="btn" hidden style="margin-top:.9rem;text-decoration:none">Nazad u Upravljanje lokalom</a>
   </section>
 
-  <section class="card" aria-labelledby="gen-title">
-    <h2 id="gen-title" style="margin:0 0 .9rem;font-size:1.05rem">Kod za kasu ili kuhinju</h2>
-    <div class="field">
-      <span id="type-label" style="display:block;font-size:.85rem;color:var(--muted);margin-bottom:.35rem">Tip uređaja</span>
-      <div class="seg" role="group" aria-labelledby="type-label">
-        <button type="button" data-type="pos" aria-pressed="true">POS kasa</button>
-        <button type="button" data-type="kds" aria-pressed="false">Kuhinja (KDS)</button>
-        <button type="button" data-type="mobile" aria-pressed="false">Mobilni</button>
-      </div>
-    </div>
-    <div class="field">
-      <label for="name">Naziv uređaja (opciono)</label>
-      <input id="name" type="text" maxlength="60" placeholder="npr. Kasa šank" />
-    </div>
-    <button id="generate" class="btn" type="button">Generiši kod</button>
-    <p id="gen-msg" class="msg" role="status"></p>
-  </section>
-
-  <section id="result" class="card code-box" hidden aria-live="polite">
-    <label>Kod za povezivanje</label>
-    <div id="code" class="code"></div>
-    <div id="timer" class="timer"></div>
-    <div class="bar" aria-hidden="true"><span id="bar"></span></div>
-    <div class="actions">
-      <button id="copy" class="btn btn-ghost" type="button">Kopiraj</button>
-      <button id="again" class="btn btn-ghost" type="button">Novi kod</button>
-    </div>
+  <section class="card" aria-labelledby="add-title">
+    <h2 id="add-title" style="margin:0 0 .5rem;font-size:1.05rem">Dodavanje kase ili kuhinjskog ekrana</h2>
+    <p class="hint" style="margin:0">Na novom uređaju otvorite adresu ovog gateway-a (sa nalepnice). Uređaj prikaže broj i zatraži odobrenje; vlasnik ga odobri u Upravljanju lokalom → Povezivanje restorana. Kada interneta nema, odobrava menadžer na kasi.</p>
   </section>
 
   <section class="card" aria-labelledby="dev-title">
@@ -341,19 +262,9 @@ const PAGE_HTML = `<!doctype html>
 
 const PAGE_JS = `(() => {
 ${CLOUD_STATUS_JS}
-${COPY_TEXT_JS}
   const $ = (id) => document.getElementById(id);
   const tokenInput = $('token');
-  const nameInput = $('name');
-  const genBtn = $('generate');
-  const genMsg = $('gen-msg');
-  const result = $('result');
-  const codeEl = $('code');
-  const timerEl = $('timer');
-  const barEl = $('bar');
   const devicesEl = $('devices');
-  let deviceType = 'pos';
-  let countdown = null;
 
   try { tokenInput.value = localStorage.getItem('gatewayAdminToken') || ''; } catch (e) {}
   tokenInput.addEventListener('change', () => {
@@ -361,73 +272,8 @@ ${COPY_TEXT_JS}
     loadDevices();
   });
 
-  document.querySelectorAll('.seg button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      deviceType = btn.dataset.type;
-      document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-    });
-  });
-
   function headers() {
     return { 'content-type': 'application/json', 'x-gateway-admin-token': tokenInput.value.trim() };
-  }
-
-  function setMsg(text, kind) {
-    genMsg.textContent = text || '';
-    genMsg.className = 'msg' + (kind ? ' ' + kind : '');
-  }
-
-  function startCountdown(expiresAt) {
-    clearInterval(countdown);
-    const end = new Date(expiresAt).getTime();
-    const total = Math.max(1, end - Date.now());
-    const tick = () => {
-      const left = Math.max(0, end - Date.now());
-      const m = Math.floor(left / 60000);
-      const s = Math.floor((left % 60000) / 1000);
-      barEl.style.transform = 'scaleX(' + (left / total) + ')';
-      if (left <= 0) {
-        timerEl.textContent = 'Kod je istekao — generišite novi.';
-        timerEl.classList.add('expired');
-        codeEl.style.opacity = '0.35';
-        clearInterval(countdown);
-        return;
-      }
-      timerEl.textContent = 'Važi još ' + m + ':' + String(s).padStart(2, '0');
-      timerEl.classList.remove('expired');
-    };
-    tick();
-    countdown = setInterval(tick, 1000);
-  }
-
-  async function generate() {
-    const token = tokenInput.value.trim();
-    if (!token) { setMsg('Unesite servisni token.', 'err'); tokenInput.focus(); return; }
-    try { localStorage.setItem('gatewayAdminToken', token); } catch (e) {}
-    genBtn.disabled = true;
-    genBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span> Generišem…';
-    setMsg('');
-    try {
-      const body = { deviceType };
-      const name = nameInput.value.trim();
-      if (name) body.name = name;
-      const res = await fetch('/api/pairing/generate', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
-      if (res.status === 401) throw new Error('Pogrešan servisni token.');
-      if (!res.ok) throw new Error('Gateway je odbio zahtev (' + res.status + ').');
-      const data = await res.json();
-      codeEl.textContent = data.code;
-      codeEl.style.opacity = '1';
-      // Re-trigger the entrance animation for each new code.
-      codeEl.style.animation = 'none'; void codeEl.offsetWidth; codeEl.style.animation = '';
-      result.hidden = false;
-      startCountdown(data.expiresAt);
-      setMsg('Kod je spreman. Unesite ga na uređaju u roku od 5 minuta.', 'ok');
-    } catch (err) {
-      setMsg(err.message || 'Greška pri generisanju koda.', 'err');
-    } finally {
-      genBtn.disabled = false;
-      genBtn.textContent = 'Generiši kod';
-    }
   }
 
   async function loadDevices() {
@@ -568,15 +414,7 @@ ${COPY_TEXT_JS}
   requeueBtn.addEventListener('click', requeue);
   $('sync-refresh').addEventListener('click', loadSync);
 
-  genBtn.addEventListener('click', generate);
-  $('again').addEventListener('click', generate);
   $('refresh').addEventListener('click', loadDevices);
-  $('copy').addEventListener('click', async () => {
-    if (await copyText(codeEl.textContent)) { setMsg('Kod je kopiran.', 'ok'); return; }
-    // Nothing worked: select the code so the operator can finish with Ctrl+C.
-    selectNodeText(codeEl);
-    setMsg('Kopiranje nije uspelo — kod je izabran, pritisnite Ctrl+C.', 'err');
-  });
   // The admin-web wizard opens this page as /admin#code=…&location=…&return=…, so the operator
   // never retypes the code. The fragment never reaches the server or its logs; it is read once
   // and removed from the address bar.

@@ -68,7 +68,6 @@ import {
   EMPLOYEE_ID,
   EMPLOYEE_LAST_NAME,
   LOCATION_ID,
-  PAIRING_CODE,
   PRINTER_ID,
   PRODUCTS,
   SITE_ID,
@@ -86,14 +85,9 @@ export type FiscalComplianceMode = 'required' | 'optional' | 'disabled';
 export type FiscalIssuance =
   'succeeded' | 'failed_retryable' | 'failed_terminal' | 'gateway-unreachable';
 
-/** POST /api/pairing/verify outcome — mirrors the three the gateway can produce. */
-export type PairingOutcome = 'accepted' | 'invalid-code' | 'rate-limited' | 'no-tenant';
-
 export interface BackendScenario {
   /** POST /employees/verify-pin outcome. */
   pin: 'accepted' | 'rejected';
-  /** POST /api/pairing/verify outcome. */
-  pairing: PairingOutcome;
   /**
    * When true, every authenticated gateway route answers the uniform 401 the default-deny hook
    * produces — the revoked-credential / re-provisioned-gateway case.
@@ -121,7 +115,6 @@ export interface BackendScenario {
 
 const DEFAULT_SCENARIO: BackendScenario = {
   pin: 'accepted',
-  pairing: 'accepted',
   gatewayRejectsDevice: false,
   fiscalComplianceMode: 'optional',
   fiscalIssuance: 'succeeded',
@@ -348,9 +341,6 @@ function fiscalDocument(orderId: string, scenario: BackendScenario) {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Must match PAIRING_VERIFY_PATH in src/api/gatewayClient.ts. */
-const PAIRING_VERIFY_PATH = '/api/pairing/verify';
-
 /**
  * localStorage keys from src/utils/deviceCredential.ts. Seeding them before any page script runs
  * is the browser equivalent of "this till was paired at install time" — the state every test
@@ -539,9 +529,10 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       // per route — mirroring how the real thing is structured, and catching any future gateway
       // call in pos-web that forgets its headers.
       //
-      // `POST /api/pairing/verify` is the one exempt write route (EXEMPT_ROUTES); the health and
-      // metrics probes are also exempt but pos-web never calls them.
-      if (!isCloudApi && path !== PAIRING_VERIFY_PATH) {
+      // The exempt pairing routes (asking to be approved, adopt) are same-origin calls of the
+      // gateway build, which this cross-origin fixture does not serve; the health and metrics
+      // probes are also exempt but pos-web never calls them.
+      if (!isCloudApi) {
         const presentedId = headers['x-device-id'];
         const presentedCredential = headers['x-device-credential'];
         const authenticated =
@@ -559,41 +550,6 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           });
           return;
         }
-      }
-
-      // Contract: apps/site-gateway/src/api/routes.ts POST /api/pairing/verify.
-      if (method === 'POST' && path === PAIRING_VERIFY_PATH) {
-        if (scenario.pairing === 'rate-limited') {
-          // PairingAttemptLimiter: 10 failed redemptions per client IP per 5-minute window.
-          await route.fulfill({
-            status: 429,
-            contentType: 'application/json',
-            headers: { ...CORS_HEADERS, 'retry-after': '300' },
-            body: JSON.stringify({ error: 'Too many pairing attempts. Try again later.' }),
-          });
-          return;
-        }
-        const body = parseBody(route) as { code?: string } | null;
-        if (scenario.pairing === 'invalid-code' || body?.code !== PAIRING_CODE) {
-          await json(route, 400, { error: 'Invalid or expired pairing code' });
-          return;
-        }
-        await json(route, 200, {
-          device: {
-            id: DEVICE_ID,
-            siteId: SITE_ID,
-            name: 'pos-e2e',
-            // A gateway running without TENANT_ID pairs the device anyway and returns a
-            // credential that can never authenticate — see DevicePairingService.verifyPairingCode.
-            tenantId: scenario.pairing === 'no-tenant' ? null : TENANT_ID,
-            locationId: LOCATION_ID,
-            status: 'active',
-            createdAt: '2026-08-22T10:00:00.000Z',
-            updatedAt: '2026-08-22T10:00:00.000Z',
-          },
-          credential: DEVICE_CREDENTIAL,
-        });
-        return;
       }
 
       // ---- cloud-api ------------------------------------------------------

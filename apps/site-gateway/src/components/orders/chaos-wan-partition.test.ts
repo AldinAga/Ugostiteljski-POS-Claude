@@ -86,7 +86,7 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     const logger = makeLogger();
     localOrderService = new LocalOrderService(db, logger);
 
-    // A really-paired device, exactly as DevicePairingService.verifyPairingCode writes it.
+    // A really-paired device, as DevicePairingService writes one (only the credential digest).
     credential = generateDeviceCredential();
     db.prepare(
       `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)

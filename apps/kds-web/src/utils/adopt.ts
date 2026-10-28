@@ -16,11 +16,11 @@ import { useSettingsStore } from '@/stores/settingsStore';
  */
 
 export const ADOPT_REFUSED_NOTICE =
-  'Ekran nije prepoznat na novoj adresi gateway-a. Unesite novi kod.';
+  'Ekran nije prepoznat na novoj adresi gateway-a. Zatražite odobrenje ponovo.';
 export const ADOPT_RATE_LIMITED_NOTICE =
-  'Previše pokušaja na novoj adresi gateway-a. Sačekajte nekoliko minuta, pa unesite novi kod.';
+  'Previše pokušaja na novoj adresi gateway-a. Sačekajte nekoliko minuta, pa zatražite odobrenje ponovo.';
 export const ADOPT_NETWORK_NOTICE =
-  'Nema veze sa gateway-om na novoj adresi. Proverite da li je uključen, pa unesite novi kod.';
+  'Nema veze sa gateway-om na novoj adresi. Proverite da li je uključen, pa zatražite odobrenje ponovo.';
 
 interface AdoptResponse {
   device: { id: string; tenantId: string | null; locationId: string | null };

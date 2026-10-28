@@ -20,7 +20,6 @@ export const LOCATE_CLOCK = 'LOCATE_CLOCK';
 const ANNOUNCEMENT_WINDOW_MS = 10 * 60 * 1000;
 /** Rows older than this are noise; pruned per public IP on each announce so the table stays small. */
 const ANNOUNCEMENT_RETENTION_MS = 60 * 60 * 1000;
-const STALE_AFTER_MS = 2 * 60 * 1000;
 /** Also the cap on live announcements per public IP, so a flood cannot crowd out the real one. */
 const MAX_CANDIDATES = 5;
 
@@ -34,7 +33,8 @@ export interface LocatedCandidates {
 }
 
 export type LocateResult =
-  | { kind: 'terminal'; url: string; stale: boolean }
+  /** A till or kitchen-screen code: those devices are added by approval now, not by code. */
+  | { kind: 'terminal' }
   | {
       kind: 'gateway';
       candidates: { url: string; hostname: string; announceId: string; fingerprint: string }[];
@@ -46,6 +46,7 @@ export type LocateResult =
 // these apart, or locate becomes an oracle for which codes exist.
 const NOT_FOUND: LocateResult = { kind: 'none', reason: 'not_found' };
 const NO_GATEWAY: LocateResult = { kind: 'none', reason: 'no_gateway_seen' };
+const TERMINAL_CODE: LocateResult = { kind: 'terminal' };
 
 const SELECT_NOT_FOUND = 'Kod ili objava nisu pronađeni.';
 const WHERE_NOT_FOUND = 'Uređaj nije pronađen.';
@@ -163,34 +164,12 @@ export class LocateService {
       .limit(1);
     if (!grant) return NOT_FOUND;
 
-    if ((grant.deviceType === 'pos' || grant.deviceType === 'kds') && grant.authorityDeviceId) {
-      // Tenant predicate: devices.id is a plain FK, so only this filter keeps a grant of one
-      // tenant from resolving to another tenant's gateway address.
-      const [gateway] = await this.db
-        .select({
-          status: schema.devices.status,
-          lanUrls: schema.devices.lanUrls,
-          lastSeenAt: schema.devices.lastSeenAt,
-        })
-        .from(schema.devices)
-        .where(
-          and(
-            eq(schema.devices.id, grant.authorityDeviceId),
-            eq(schema.devices.tenantId, grant.tenantId),
-            eq(schema.devices.deviceType, 'site_gateway')
-          )
-        )
-        .limit(1);
-      if (!gateway) return NOT_FOUND;
-      const first = gateway.status === 'active' ? gateway.lanUrls?.[0] : undefined;
-      if (!first) return NO_GATEWAY;
-      const page = grant.deviceType === 'pos' ? 'kasa' : 'kuhinja';
-      const seen = gateway.lastSeenAt ? new Date(gateway.lastSeenAt).getTime() : null;
-      return {
-        kind: 'terminal',
-        url: `${origin(first)}/${page}/#kod=${code}`,
-        stale: seen === null || now.getTime() - seen > STALE_AFTER_MS,
-      };
+    if (grant.deviceType === 'pos' || grant.deviceType === 'kds') {
+      // A till or kitchen-screen code issued before those were added by approval. The gateway no
+      // longer redeems one, so there is nowhere to send the device: the start page says how a
+      // device is added now. No gateway address is looked up or returned; the answer only says
+      // what kind of code this is, which a holder of the live code already knew.
+      return TERMINAL_CODE;
     }
 
     if (grant.deviceType === 'site_gateway' && !grant.authorityDeviceId) {

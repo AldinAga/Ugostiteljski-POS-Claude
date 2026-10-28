@@ -1,10 +1,9 @@
 /**
- * Brute-force protection for the ONE unauthenticated write route the Gateway must keep open:
- * `POST /api/pairing/verify` (pairing-code redemption). A not-yet-paired terminal holds no
- * device credential by definition, so the code itself is the only control -- and the code is 6
- * digits (~1e6) with a 5-minute TTL. Unthrottled, a laptop on the same LAN exhausts that space
- * in well under the TTL. So the code is NOT sufficient protection on its own; this limiter is
- * the other half of the control.
+ * Brute-force protection for the unauthenticated pairing routes the Gateway must keep open: a
+ * new device asking to be approved, and a known one adopting a new gateway address. Neither
+ * caller holds a device credential yet. It was written for the 6-digit code redemption (since
+ * retired), where it was half of the control; on the routes left it bounds how fast anyone on
+ * the LAN can fill the approval list or probe locator tokens.
  *
  * Only FAILED redemptions are counted -- a successful pairing consumes its code and is not
  * penalised, so a busy install day never trips the limit.

@@ -185,7 +185,8 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     await claimed('Pre koda', minutesAgo(40));
     await claimed('Sveza', minutesAgo(0.2));
     await claimed('Stara', minutesAgo(9));
-    // An open code nobody typed yet, and one that has expired.
+    // A till code issued before codes were retired, still live, and an expired one: neither is a
+    // device, and no gateway can redeem one now, so neither is listed as waiting for anything.
     await grant(t, 'kds', { authority: t.gateway, station: t.station });
     await grant(t, 'pos', { authority: t.gateway, ttlMs: -1000 });
 
@@ -196,9 +197,12 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     expect(byName['Sveza'].status).toBe('online');
     expect(byName['Stara'].status).toBe('offline');
     expect(byName['Stara'].lastSeenAt).not.toBeNull();
-    const waiting = res.terminals.filter((x) => x.status === 'waiting');
-    expect(waiting).toHaveLength(1);
-    expect(waiting[0]).toMatchObject({ deviceType: 'kds', stationName: 'Pecenje' });
+    expect(res.terminals.map((x) => x.name).sort()).toEqual([
+      'Cekanje',
+      'Pre koda',
+      'Stara',
+      'Sveza',
+    ]);
     // The gateway was redeemed but has not reported since: linked, not online.
     expect(res.gateway?.status).toBe('linked');
   });

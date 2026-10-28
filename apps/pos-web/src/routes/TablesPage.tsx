@@ -219,7 +219,7 @@ export function TablesPage() {
           </TouchButton>
           {canAddDevice(user?.permissions) && (
             <TouchButton variant="secondary" size="sm" onClick={() => setAddDeviceOpen(true)}>
-              Dodaj uređaj
+              Uređaji koji čekaju
             </TouchButton>
           )}
           <TouchButton variant="secondary" size="sm" onClick={() => void logout()}>

@@ -12,7 +12,7 @@ import {
   DEVICE_ID_HEADER,
   EMPLOYEE_ASSERTION_HEADER,
   PAIRING_ROUTE,
-  PAIRING_VERIFY_PATH,
+  PAIRING_ADOPT_PATH,
   handleGatewayUnauthorized,
   isDeviceUnauthorized,
   withDeviceAuthHeaders,
@@ -95,10 +95,10 @@ describe('withDeviceAuthHeaders — employee assertion', () => {
     expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBeFalsy();
   });
 
-  it('never sends it on the pairing-redeem route', () => {
+  it('never sends it on the adopt route', () => {
     setEmployeeAssertion('signed-assertion-1');
 
-    const result = withDeviceAuthHeaders(requestConfig(PAIRING_VERIFY_PATH));
+    const result = withDeviceAuthHeaders(requestConfig(PAIRING_ADOPT_PATH));
 
     expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBeFalsy();
   });
@@ -137,10 +137,10 @@ describe('withDeviceAuthHeaders', () => {
     expect(result.headers.get(DEVICE_CREDENTIAL_HEADER)).toBeFalsy();
   });
 
-  it('never sends a credential on the pairing-redeem route, which is the unauthenticated one', () => {
+  it('never sends a credential on the adopt route, which is the unauthenticated one', () => {
     saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
 
-    const result = withDeviceAuthHeaders(requestConfig(PAIRING_VERIFY_PATH));
+    const result = withDeviceAuthHeaders(requestConfig(PAIRING_ADOPT_PATH));
 
     expect(result.headers.get(DEVICE_ID_HEADER)).toBeFalsy();
     expect(result.headers.get(DEVICE_CREDENTIAL_HEADER)).toBeFalsy();
@@ -164,8 +164,8 @@ describe('isDeviceUnauthorized', () => {
     expect(isDeviceUnauthorized(axiosErrorWith(status, '/orders'))).toBe(false);
   });
 
-  it('ignores a 401 on the pairing route so a redeem failure cannot bounce the screen', () => {
-    expect(isDeviceUnauthorized(axiosErrorWith(401, PAIRING_VERIFY_PATH))).toBe(false);
+  it('ignores a 401 on the adopt route so a refused adoption cannot bounce the screen', () => {
+    expect(isDeviceUnauthorized(axiosErrorWith(401, PAIRING_ADOPT_PATH))).toBe(false);
   });
 
   it('ignores a transport failure with no response at all', () => {

@@ -1,7 +1,7 @@
 /**
  * Storage for the kitchen screen's Site Gateway device credential.
  *
- * `POST /api/pairing/redeem` returns the plaintext credential exactly once; the gateway keeps
+ * An approved pairing request hands over the plaintext credential exactly once; the gateway keeps
  * only its SHA-256 digest. Every later request to the gateway (and, through its proxy, to the
  * cloud) must carry `X-Device-ID` + `X-Device-Credential`.
  *
@@ -42,7 +42,7 @@ export interface DeviceCredential {
   deviceId: string;
   credential: string;
   tenantId?: string;
-  /** Only set by a pairing through the cloud code (/api/pairing/redeem). */
+  /** Only set when the owner approved in the cloud (a screen approved offline gets none). */
   locatorToken?: string;
 }
 

@@ -121,36 +121,17 @@ describe('locate / announce / where (Postgres)', () => {
     const res = await service.locate(code, '1.1.1.1');
     expect(res.kind).toBe('terminal');
     expect(await redeemedAt(code)).toBeNull();
-    const claimer = new DeviceService(db as any);
-    const claimed = await claimer.claimTerminalGrant(
-      { id: a.gatewayId, tenantId: a.tenantId, locationId: a.locationId },
-      { code }
-    );
-    expect(claimed.deviceType).toBe('pos');
   });
 
-  it('a terminal code resolves to the gateway first LAN URL with the page and the code', async () => {
+  // Tills and kitchen screens are added by approval now; the gateway redeems no code of theirs.
+  // A leftover live till or kitchen-screen code is only recognised as one, so the start page can
+  // say how a device is added now. Nothing about the gateway (address, staleness) is returned.
+  it('a till or kitchen-screen code is recognised, with no gateway address and no code in it', async () => {
     const code = await insertCode(a, { deviceType: 'pos' });
     const kds = await insertCode(a, { deviceType: 'kds' });
     const spaced = code.slice(0, 4).toLowerCase() + ' ' + code.slice(4);
-    expect(await service.locate(spaced, '1.1.1.1')).toEqual({
-      kind: 'terminal',
-      url: `http://192.168.1.50:3100/kasa/#kod=${code}`,
-      stale: false,
-    });
-    expect(await service.locate(kds, '1.1.1.1')).toEqual({
-      kind: 'terminal',
-      url: `http://192.168.1.50:3100/kuhinja/#kod=${kds}`,
-      stale: false,
-    });
-  });
-
-  it('stale is true once the gateway was last seen more than 2 minutes ago', async () => {
-    const code = await insertCode(a);
-    clock = new Date(clock.getTime() + minutes(3));
-    const res: any = await service.locate(code, '1.1.1.1');
-    expect(res.kind).toBe('terminal');
-    expect(res.stale).toBe(true);
+    expect(await service.locate(spaced, '1.1.1.1')).toEqual({ kind: 'terminal' });
+    expect(await service.locate(kds, '1.1.1.1')).toEqual({ kind: 'terminal' });
   });
 
   it('locate of an expired code is not_found', async () => {
@@ -171,32 +152,16 @@ describe('locate / announce / where (Postgres)', () => {
     }
   });
 
-  it('a grant whose gateway belongs to another tenant never yields that gateway URL', async () => {
-    // Corrupt on purpose: devices.id is a plain FK, so nothing but the tenant predicate stops a
-    // tenant A grant from pointing at tenant B's gateway and showing its LAN address.
-    const code = await insertCode(a, { authority: b.gatewayId });
-    const res = await service.locate(code, '1.1.1.1');
-    expect(res).toEqual({ kind: 'none', reason: 'not_found' });
-    expect(JSON.stringify(res)).not.toContain('192.168.7.7');
-  });
-
-  it('a revoked gateway is reported as not seen, with no address', async () => {
-    const t = await makeTenant('Opozvan', ['http://192.168.9.9:3100'], clock);
-    await db.execute(sql`update devices set status = 'revoked' where id = ${t.gatewayId}`);
-    const code = await insertCode(t);
-    expect(await service.locate(code, '1.1.1.1')).toEqual({
-      kind: 'none',
-      reason: 'no_gateway_seen',
-    });
-  });
-
-  it('a gateway that has never reported an address is no_gateway_seen', async () => {
-    const t = await makeTenant('Nov', null, null);
-    const code = await insertCode(t);
-    expect(await service.locate(code, '1.1.1.1')).toEqual({
-      kind: 'none',
-      reason: 'no_gateway_seen',
-    });
+  it("a till code never yields any gateway URL, its own or another tenant's", async () => {
+    // devices.id is a plain FK, so a tenant A grant can point at tenant B's gateway. Locate no
+    // longer looks the gateway up for a till code at all, so no address can leak through it.
+    const foreign = await insertCode(a, { authority: b.gatewayId });
+    const own = await insertCode(a);
+    for (const code of [foreign, own]) {
+      const res = await service.locate(code, '1.1.1.1');
+      expect(res).toEqual({ kind: 'terminal' });
+      expect(JSON.stringify(res)).not.toMatch(/192\.168\./);
+    }
   });
 
   async function announceOne(callerIp: string, hostname: string, url = 'http://192.168.1.60:3100') {

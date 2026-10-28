@@ -11,7 +11,7 @@ import { appPath } from '@/utils/gatewayMode';
 export const DEVICE_ID_HEADER = 'X-Device-ID';
 export const DEVICE_CREDENTIAL_HEADER = 'X-Device-Credential';
 
-/** Router path of the pairing screen ("Unesite kod"). Must match the route registered in App.tsx. */
+/** Router path of the pairing screen ("Čeka odobrenje"). Must match the route registered in App.tsx. */
 export const PAIRING_ROUTE = '/pairing';
 
 /**
@@ -62,7 +62,7 @@ const DEVICE_REJECTION_CODES = new Set([
   'TERMINAL_REFUSED',
 ]);
 
-export const REPAIR_NOTICE = 'Terminal treba ponovo povezati — zatražite novi kod od menadžera.';
+export const REPAIR_NOTICE = 'Terminal treba ponovo povezati — zatražite odobrenje.';
 /** `pos_`: the kitchen screen shares this origin behind the gateway, and has notices of its own. */
 const NOTICE_KEY = 'pos_pairing_notice';
 

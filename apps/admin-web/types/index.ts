@@ -1157,7 +1157,8 @@ export interface PairingCodeStatus {
 
 // GET /devices/location-status — `settings.manage`, tenant-scoped. The status is decided by the
 // cloud from its own clock and the claim; the page only renders it.
-export type DeviceLinkStatus = 'waiting' | 'linked' | 'online' | 'offline';
+// A device waiting for approval is a pairing request (useTerminalRequests), not a device row.
+export type DeviceLinkStatus = 'linked' | 'online' | 'offline';
 
 export interface DeviceSummary {
   /** A waiting row carries the pairing code id. Never shown. */

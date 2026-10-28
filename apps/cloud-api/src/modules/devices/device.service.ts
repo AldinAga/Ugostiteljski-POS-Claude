@@ -18,7 +18,6 @@ import {
 import * as schema from '../../database/schema';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import {
-  ClaimTerminalGrantDto,
   GeneratePairingCodeDto,
   RedeemPairingCodeDto,
   DeviceHeartbeatDto,
@@ -41,8 +40,11 @@ const GATEWAY_BOUND_TYPES: ReadonlyArray<string> = ['pos', 'kds'];
 
 const TERMINAL_TYPES = ['pos', 'kds'] as const;
 
-/** How soon a gateway calls again: fast while an operator is typing a code, slow otherwise. */
-const ACTIVE_HEARTBEAT_SEC = 5;
+/**
+ * How soon a gateway calls again. It used to drop to 5 s while a till code bound to it was open,
+ * so the claim felt instant; tills and kitchen screens no longer have codes, and pairing requests
+ * travel on the relay's own poll, so one steady cadence is left.
+ */
 const IDLE_HEARTBEAT_SEC = 45;
 
 /** A device heard from within this long (cloud clock) counts as on the network. */
@@ -50,11 +52,11 @@ const ONLINE_WINDOW_MS = 2 * 60 * 1000;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** What the wizard shows per device. `waiting` is an issued code nobody has typed yet. */
-export type DeviceLinkStatus = 'waiting' | 'linked' | 'online' | 'offline';
+/** What the wizard shows per device (a device waiting for approval is a pairing request instead). */
+export type DeviceLinkStatus = 'linked' | 'online' | 'offline';
 
 export interface DeviceSummary {
-  /** A waiting row carries the pairing code id, every other row the device id. */
+  /** The device id. */
   id: string;
   name: string;
   deviceType: string;
@@ -87,7 +89,7 @@ function linkStatusOf(
   lastSeenAt: Date | null,
   redeemedAt: Date | null,
   now: Date
-): Exclude<DeviceLinkStatus, 'waiting'> {
+): DeviceLinkStatus {
   if (!lastSeenAt) return 'linked';
   if (redeemedAt && lastSeenAt.getTime() <= redeemedAt.getTime()) return 'linked';
   return now.getTime() - lastSeenAt.getTime() < ONLINE_WINDOW_MS ? 'online' : 'offline';
@@ -101,7 +103,7 @@ function toMillis(value: string | null | undefined): number {
 export interface HeartbeatResult {
   deviceId: string;
   lastSeenAt: Date;
-  /** 5 while an unclaimed, unexpired grant is bound to this gateway, 45 otherwise. */
+  /** Always 45 now; kept in the answer because every gateway build reads it. */
   nextHeartbeatSec: number;
   /** Revoked terminals that are children of THIS gateway; always empty for other device types. */
   revokedTerminalIds: string[];
@@ -145,6 +147,11 @@ export interface TerminalDecision {
 
 const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
 const STATION_NOT_FOUND = 'Stanica ne pripada ovom lokalu.';
+const USE_DEVICE_APPROVAL = {
+  code: 'USE_DEVICE_APPROVAL',
+  message:
+    'Kase i kuhinjski ekrani se sada dodaju bez koda: uređaj zatraži odobrenje, a vi ga odobrite u Povezivanju restorana.',
+};
 
 /** The tenant always comes from the authenticated request, never from the body. */
 export type GeneratePairingCodeInput = GeneratePairingCodeDto & { tenantId: string };
@@ -215,6 +222,22 @@ export class DeviceService {
   ) {}
 
   async generatePairingCode(data: GeneratePairingCodeInput, createdByEmployeeId?: string) {
+    // A till or kitchen screen is added by approving the request it sends through its gateway
+    // (approveTerminalRequest). A typed code for one is refused first, before anything is read:
+    // an older admin page or script asking for one learns why instead of getting a code no
+    // gateway redeems any more.
+    if (GATEWAY_BOUND_TYPES.includes(data.deviceType)) {
+      throw new BadRequestException(USE_DEVICE_APPROVAL);
+    }
+    // Only a till or kitchen screen ever had a gateway or a station on its code, and neither
+    // gets a code now, so both are refused for every type rather than silently stored.
+    if (data.gatewayDeviceId) {
+      throw new BadRequestException(GATEWAY_NOT_FOUND);
+    }
+    if (data.kitchenStationId) {
+      throw new BadRequestException(STATION_NOT_FOUND);
+    }
+
     if (data.locationId) {
       const [location] = await this.db
         .select()
@@ -231,64 +254,6 @@ export class DeviceService {
       }
     }
 
-    const gatewayBound = GATEWAY_BOUND_TYPES.includes(data.deviceType);
-    if (!gatewayBound && data.gatewayDeviceId) {
-      throw new BadRequestException(GATEWAY_NOT_FOUND);
-    }
-    if (data.kitchenStationId && data.deviceType !== 'kds') {
-      throw new BadRequestException(STATION_NOT_FOUND);
-    }
-
-    // The foreign keys on device_pairing_codes (authority, station) do not look at tenants, and
-    // both ids come from the client, so they are only lookup keys here: each is resolved with the
-    // authenticated tenant (and location) in the predicate, or the request is refused. This is
-    // read-only validation; the redeem claim is the write guard.
-    let authorityDeviceId: string | null = null;
-    if (gatewayBound) {
-      if (!data.gatewayDeviceId || !data.locationId) {
-        throw new BadRequestException(GATEWAY_NOT_FOUND);
-      }
-      const [gateway] = await this.db
-        .select({ id: schema.devices.id })
-        .from(schema.devices)
-        .where(
-          and(
-            eq(schema.devices.id, data.gatewayDeviceId),
-            eq(schema.devices.tenantId, data.tenantId),
-            eq(schema.devices.locationId, data.locationId),
-            eq(schema.devices.deviceType, 'site_gateway'),
-            eq(schema.devices.status, 'active')
-          )
-        )
-        .limit(1);
-      if (!gateway) {
-        throw new BadRequestException(GATEWAY_NOT_FOUND);
-      }
-      authorityDeviceId = gateway.id;
-    }
-
-    let kitchenStationId: string | null = null;
-    if (data.kitchenStationId) {
-      if (!data.locationId) {
-        throw new BadRequestException(STATION_NOT_FOUND);
-      }
-      const [station] = await this.db
-        .select({ id: schema.kitchenStations.id })
-        .from(schema.kitchenStations)
-        .where(
-          and(
-            eq(schema.kitchenStations.id, data.kitchenStationId),
-            eq(schema.kitchenStations.tenantId, data.tenantId),
-            eq(schema.kitchenStations.locationId, data.locationId)
-          )
-        )
-        .limit(1);
-      if (!station) {
-        throw new BadRequestException(STATION_NOT_FOUND);
-      }
-      kitchenStationId = station.id;
-    }
-
     const plaintextCode = generatePairingCode();
     const expiresAt = new Date(Date.now() + PAIRING_CODE_TTL_MS);
 
@@ -301,8 +266,8 @@ export class DeviceService {
         deviceType: data.deviceType,
         codeHash: sha256Hex(plaintextCode),
         createdByEmployeeId: createdByEmployeeId ?? null,
-        authorityDeviceId,
-        kitchenStationId,
+        authorityDeviceId: null,
+        kitchenStationId: null,
         displayName: data.displayName?.trim() || null,
         expiresAt,
         createdAt: new Date(),
@@ -453,131 +418,9 @@ export class DeviceService {
   }
 
   /**
-   * A site gateway claims the grant an operator typed on one of its terminals, and the terminal
-   * becomes a child device of that gateway. This is the only place a pos/kds grant is spent.
-   *
-   * The claim is the conditional UPDATE: the grant is taken only if it is unused, unexpired, was
-   * issued FOR THIS gateway and belongs to this gateway's tenant. Nothing is read first and then
-   * written; when the UPDATE returns no row the grant is untouched, and a read-only lookup (same
-   * transaction) only chooses the reason to give. A live grant that exists for some other
-   * gateway, of this tenant or any other, answers CODE_OTHER_LOCATION so the operator knows the
-   * code was typed on a till of a different restaurant; every other miss is INVALID_CODE and
-   * does not reveal whether the code ever existed.
-   */
-  async claimTerminalGrant(
-    gateway: AuthenticatedGateway,
-    input: Pick<ClaimTerminalGrantDto, 'code' | 'name' | 'platform' | 'appVersion'>
-  ): Promise<TerminalClaimResult> {
-    const codeHash = sha256Hex(normalizeCode(input.code));
-
-    return this.db.transaction(async (tx: any) => {
-      const now = new Date();
-      const [grant] = await tx
-        .update(schema.devicePairingCodes)
-        .set({ redeemedAt: now })
-        .where(
-          and(
-            eq(schema.devicePairingCodes.codeHash, codeHash),
-            isNull(schema.devicePairingCodes.redeemedAt),
-            gt(schema.devicePairingCodes.expiresAt, now),
-            eq(schema.devicePairingCodes.authorityDeviceId, gateway.id),
-            eq(schema.devicePairingCodes.tenantId, gateway.tenantId),
-            inArray(schema.devicePairingCodes.deviceType, [...TERMINAL_TYPES])
-          )
-        )
-        .returning();
-
-      if (!grant) {
-        // Read-only and scoped to the gateway's own tenant: CODE_OTHER_LOCATION means "a live code
-        // of YOUR restaurant for another location". A code of another tenant must look exactly like
-        // a typo, or any authenticated gateway could probe which codes exist elsewhere. Nothing
-        // about the row is returned, only which refusal.
-        const [seen] = await tx
-          .select({
-            authorityDeviceId: schema.devicePairingCodes.authorityDeviceId,
-            redeemedAt: schema.devicePairingCodes.redeemedAt,
-            expiresAt: schema.devicePairingCodes.expiresAt,
-          })
-          .from(schema.devicePairingCodes)
-          .where(
-            and(
-              eq(schema.devicePairingCodes.codeHash, codeHash),
-              eq(schema.devicePairingCodes.tenantId, gateway.tenantId)
-            )
-          )
-          .limit(1);
-        const live = seen && !seen.redeemedAt && new Date(seen.expiresAt).getTime() > now.getTime();
-        if (live && seen.authorityDeviceId) {
-          throw new BadRequestException({
-            code: 'CODE_OTHER_LOCATION',
-            message: 'Ovaj kod je napravljen za drugi lokal.',
-          });
-        }
-        throw new BadRequestException({
-          code: 'INVALID_CODE',
-          message: 'Kod nije ispravan ili je istekao.',
-        });
-      }
-
-      const deviceType = grant.deviceType as 'pos' | 'kds';
-      let name: string | null = grant.displayName?.trim() || input.name?.trim() || null;
-      if (!name) {
-        const [{ n }] = await tx
-          .select({ n: sql<number>`count(*)::int` })
-          .from(schema.devices)
-          .where(
-            and(
-              eq(schema.devices.tenantId, gateway.tenantId),
-              eq(schema.devices.parentDeviceId, gateway.id),
-              eq(schema.devices.deviceType, deviceType)
-            )
-          );
-        name = `${deviceType === 'pos' ? 'Kasa' : 'Kuhinjski ekran'} ${n + 1}`;
-      }
-
-      const { device, locatorToken } = await this.registerTerminalUnderGateway(tx, gateway, {
-        deviceType,
-        name,
-        kitchenStationId: grant.kitchenStationId,
-        locationId: grant.locationId,
-        platform: input.platform,
-        appVersion: input.appVersion,
-        now,
-      });
-
-      const linked = await tx
-        .update(schema.devicePairingCodes)
-        .set({ redeemedDeviceId: device.id })
-        .where(
-          and(
-            eq(schema.devicePairingCodes.id, grant.id),
-            eq(schema.devicePairingCodes.tenantId, gateway.tenantId)
-          )
-        )
-        .returning({ id: schema.devicePairingCodes.id });
-      if (!linked.length) {
-        throw new BadRequestException({
-          code: 'INVALID_CODE',
-          message: 'Kod nije ispravan ili je istekao.',
-        });
-      }
-
-      return {
-        deviceId: device.id,
-        deviceType,
-        name: device.name,
-        kitchenStationId: device.kitchenStationId ?? null,
-        tenantId: device.tenantId,
-        locationId: device.locationId ?? null,
-        locatorToken,
-      };
-    });
-  }
-
-  /**
    * Inserts a till or kitchen screen as a child of `gateway`, inside the caller's transaction. The
-   * one place a gateway-vouched terminal row is written, shared by the code claim and by an
-   * approved pairing request, so the two can never disagree about what such a row looks like.
+   * one place a gateway-vouched terminal row is written (an owner's approval of a pairing
+   * request). A till or kitchen screen no longer arrives any other way.
    * The tenant comes from the gateway (its authenticated or tenant-scoped row), never from input.
    *
    * A terminal has no credential of its own; the locator token only lets the terminal find its
@@ -1242,10 +1085,11 @@ export class DeviceService {
           and(
             eq(schema.devicePairingCodes.id, pairingCode.id),
             isNull(schema.devicePairingCodes.redeemedAt),
-            // A grant a gateway issued (pos/kds) is the gateway's to claim, through
-            // claimTerminalGrant. This public route mints a CREDENTIALED device, so letting it
-            // redeem such a grant would bypass the gateway claim. The predicate is here, in the
-            // UPDATE that decides, and not in the read above, so no interleaving can skip it.
+            // A grant once issued for a gateway's till or kitchen screen (before those were
+            // added by approval only) must never be spent here: this public route mints a
+            // CREDENTIALED device, which such a grant never authorised. Grants like that are no
+            // longer issued, but rows issued before that may still be live for their TTL. The
+            // predicate is in the UPDATE that decides, so no interleaving can skip it.
             isNull(schema.devicePairingCodes.authorityDeviceId),
             // Re-link guard: an installation that already belongs to a restaurant must not take
             // a code issued for another one. Same place, same reason: a refusal leaves the code
@@ -1526,25 +1370,10 @@ export class DeviceService {
           )
         );
 
-      // Fast cadence only while someone is waiting at a terminal with a code that is still good.
-      const [openGrant] = await tx
-        .select({ id: schema.devicePairingCodes.id })
-        .from(schema.devicePairingCodes)
-        .where(
-          and(
-            eq(schema.devicePairingCodes.tenantId, tenantId),
-            eq(schema.devicePairingCodes.authorityDeviceId, gateway.id),
-            isNull(schema.devicePairingCodes.redeemedAt),
-            gt(schema.devicePairingCodes.expiresAt, now),
-            inArray(schema.devicePairingCodes.deviceType, [...TERMINAL_TYPES])
-          )
-        )
-        .limit(1);
-
       return {
         deviceId: gateway.id,
         lastSeenAt: updated?.lastSeenAt ?? now,
-        nextHeartbeatSec: openGrant ? ACTIVE_HEARTBEAT_SEC : IDLE_HEARTBEAT_SEC,
+        nextHeartbeatSec: IDLE_HEARTBEAT_SEC,
         revokedTerminalIds: revoked.map((r: { id: string }) => r.id),
         linkedOfflineTerminalIds,
       };
@@ -1806,59 +1635,6 @@ export class DeviceService {
     // active is not shown as a second one.
     const gatewayRow = rows.filter((r) => r.device.deviceType === 'site_gateway').pop();
     const terminals = rows.filter((r) => r.device.deviceType !== 'site_gateway').map(summarize);
-
-    if (gatewayRow) {
-      // Codes issued through this gateway that nobody has typed yet. Only the newest per kind of
-      // device and station is listed, so pressing "Novi kod" does not stack identical rows.
-      const open: {
-        id: string;
-        deviceType: string;
-        displayName: string | null;
-        kitchenStationId: string | null;
-        stationName: string | null;
-      }[] = await this.db
-        .select({
-          id: schema.devicePairingCodes.id,
-          deviceType: schema.devicePairingCodes.deviceType,
-          displayName: schema.devicePairingCodes.displayName,
-          kitchenStationId: schema.devicePairingCodes.kitchenStationId,
-          stationName: schema.kitchenStations.name,
-        })
-        .from(schema.devicePairingCodes)
-        .leftJoin(
-          schema.kitchenStations,
-          and(
-            eq(schema.kitchenStations.id, schema.devicePairingCodes.kitchenStationId),
-            eq(schema.kitchenStations.tenantId, tenantId)
-          )
-        )
-        .where(
-          and(
-            eq(schema.devicePairingCodes.tenantId, tenantId),
-            eq(schema.devicePairingCodes.locationId, locationId),
-            eq(schema.devicePairingCodes.authorityDeviceId, gatewayRow.device.id),
-            isNull(schema.devicePairingCodes.redeemedAt),
-            gt(schema.devicePairingCodes.expiresAt, now),
-            inArray(schema.devicePairingCodes.deviceType, [...TERMINAL_TYPES])
-          )
-        )
-        .orderBy(desc(schema.devicePairingCodes.createdAt));
-      const seen = new Set<string>();
-      for (const c of open) {
-        const key = `${c.deviceType}:${c.kitchenStationId ?? ''}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        terminals.push({
-          id: c.id,
-          name: c.displayName ?? (c.deviceType === 'pos' ? 'Kasa' : 'Kuhinjski ekran'),
-          deviceType: c.deviceType,
-          status: 'waiting',
-          lastSeenAt: null,
-          stationName: c.stationName ?? null,
-          pairedOffline: false,
-        });
-      }
-    }
 
     return {
       gateway: gatewayRow

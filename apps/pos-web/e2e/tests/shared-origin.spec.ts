@@ -20,12 +20,12 @@ const HOST = process.env.E2E_HOST ?? '127.0.0.1';
 const KDS_ORIGIN = `http://${HOST}:${KDS_GATEWAY_BUILD_PORT}`;
 const TENANT = '11111111-1111-4111-8111-111111111111';
 
-const TILL = { id: 'dev-till-1', credential: 't'.repeat(64), code: 'K7QM3XPA', type: 'pos' };
-const KITCHEN = { id: 'dev-kds-1', credential: 'k'.repeat(64), code: 'K7QM3XPK', type: 'kds' };
+const TILL = { id: 'dev-till-1', credential: 't'.repeat(64), type: 'pos' };
+const KITCHEN = { id: 'dev-kds-1', credential: 'k'.repeat(64), type: 'kds' };
 const DEVICES = [TILL, KITCHEN];
 
-/** POST /api/pairing/redeem's 200, as site-gateway's routes.ts sends it. */
-function redeemed(device: typeof TILL) {
+/** The body an approved request hands over once, as site-gateway's routes.ts sends it. */
+function approved(device: typeof TILL) {
   return {
     device: {
       id: device.id,
@@ -52,6 +52,8 @@ const DEVICE_UNAUTHORIZED = {
 };
 
 interface Seen {
+  /** When true, every request is approved on its first poll, as the device that asked. */
+  approve: boolean;
   /** Every cloud call through the gateway: which app made it, and as which device. */
   backend: Array<{ app: 'kasa' | 'kuhinja' | 'other'; deviceId: string | undefined }>;
 }
@@ -64,7 +66,7 @@ function appOf(frameUrl: string): 'kasa' | 'kuhinja' | 'other' {
 }
 
 async function oneGatewayOrigin(context: BrowserContext, origin: string): Promise<Seen> {
-  const seen: Seen = { backend: [] };
+  const seen: Seen = { approve: false, backend: [] };
   // /kuhinja/ on this origin is the kitchen bundle, exactly as the gateway serves it.
   await context.route(`${origin}/kuhinja/**`, async (route) => {
     const url = new URL(route.request().url());
@@ -77,11 +79,13 @@ async function oneGatewayOrigin(context: BrowserContext, origin: string): Promis
     const path = new URL(request.url()).pathname;
     const headers = request.headers();
     if (path === '/api/pairing/requests') {
-      // A new device asking to be approved: the request stays pending.
+      // A new device asking to be approved. The request id says which kind asked, so the
+      // approval below hands each its own identity.
+      const type = (request.postDataJSON() as { deviceType?: string }).deviceType;
       await route.fulfill({
         status: 201,
         json: {
-          requestId: 'req-1',
+          requestId: `req-${type}`,
           secret: 'e'.repeat(64),
           verificationCode: '482173',
           suggestedName: 'Kasa 2',
@@ -91,19 +95,11 @@ async function oneGatewayOrigin(context: BrowserContext, origin: string): Promis
       return;
     }
     if (path.startsWith('/api/pairing/requests/')) {
-      await route.fulfill({ status: 200, json: { status: 'pending', verificationCode: '482173' } });
-      return;
-    }
-    if (path === '/api/pairing/redeem') {
-      const code = (request.postDataJSON() as { code?: string }).code;
-      const device = DEVICES.find((d) => d.code === code);
+      const device = DEVICES.find((d) => path.endsWith(`/req-${d.type}`));
       await route.fulfill(
-        device
-          ? { status: 200, json: redeemed(device) }
-          : {
-              status: 400,
-              json: { error: { code: 'INVALID_CODE', message: 'Kod nije ispravan.' } },
-            }
+        seen.approve && device
+          ? { status: 200, json: { status: 'approved', ...approved(device) } }
+          : { status: 200, json: { status: 'pending', verificationCode: '482173' } }
       );
       return;
     }
@@ -150,24 +146,27 @@ test.describe('till and kitchen screen in one browser', () => {
     baseURL,
   }) => {
     const seen = await oneGatewayOrigin(context, baseURL!);
+    seen.approve = true;
     const till = await context.newPage();
     const kitchen = await context.newPage();
 
-    await till.goto('/kasa/#kod=' + TILL.code);
+    // Each asks to be approved and the owner approves it.
+    await till.goto('/kasa/');
     await expect(till.getByText('Unesite PIN')).toBeVisible();
 
-    await kitchen.goto('/kuhinja/#kod=' + KITCHEN.code);
+    await kitchen.goto('/kuhinja/');
     // Its own pairing (not the till's) gave it a station, and the board opens on it.
     await expect(kitchen).toHaveURL(/\/kuhinja\/station\/station-1$/);
 
-    // Both reload, as a till does every morning: neither is sent back to the code screen.
+    // Both reload, as a till does every morning: neither is sent back to the approval screen.
+    seen.approve = false;
     seen.backend.length = 0;
     await till.reload();
     await expect(till.getByText('Unesite PIN')).toBeVisible();
-    await expect(till.getByRole('heading', { name: 'Unesite kod' })).toHaveCount(0);
+    await expect(till.getByRole('heading', { name: 'Čeka odobrenje' })).toHaveCount(0);
     await kitchen.reload();
     await expect(kitchen).toHaveURL(/\/kuhinja\/station\/station-1$/);
-    await expect(kitchen.getByRole('heading', { name: 'Unesite kod' })).toHaveCount(0);
+    await expect(kitchen.getByRole('heading', { name: 'Čeka odobrenje' })).toHaveCount(0);
 
     expect(await stored(till)).toEqual({ till: TILL.id, kitchen: KITCHEN.id, legacy: null });
     // What staging got wrong: after the kitchen screen paired, the till spoke as it.

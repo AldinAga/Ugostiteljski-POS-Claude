@@ -154,7 +154,7 @@ test.describe('the gateway moved to a new address', () => {
 
     await expect(page.getByRole('heading', { name: 'Čeka odobrenje' })).toBeVisible();
     await expect(page.getByRole('alert')).toHaveText(
-      'Uređaj nije prepoznat na novoj adresi gateway-a. Unesite novi kod.'
+      'Uređaj nije prepoznat na novoj adresi gateway-a. Zatražite odobrenje ponovo.'
     );
     expect(adoptBodies).toHaveLength(1);
     expect((await stored(page)).credential).toBeNull();

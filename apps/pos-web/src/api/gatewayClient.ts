@@ -30,8 +30,8 @@ export {
  * EVERY gateway route now requires device authentication. apps/site-gateway/src/core/device-auth.ts
  * installs a default-deny root `onRequest` hook: a request without a valid
  * `X-Device-ID` + `X-Device-Credential` pair is refused with 401 `DEVICE_UNAUTHORIZED` before it
- * reaches any handler. The only exemptions are the health/metrics probes and
- * `POST /api/pairing/verify` (a not-yet-paired terminal holds no credential by definition).
+ * reaches any handler. The only exemptions are the health/metrics probes and the pairing routes
+ * a not-yet-paired terminal uses (asking to be approved, adopting a new gateway address).
  *
  * (An earlier version of this comment claimed the gateway's /fiscal/invoices route "requires no
  * auth header". That was true of the gateway as it stood then and is now false; leaving it would
@@ -42,14 +42,10 @@ export {
 export const EMPLOYEE_ASSERTION_HEADER = 'X-Employee-Assertion';
 
 /**
- * The one gateway path a terminal calls WITHOUT a credential — redeeming its pairing code.
- * Sending a stale credential here would be harmless (the route is exempt, the hook never looks)
- * but pointless, and it would muddy the invariant that this path is the unauthenticated one.
+ * A till on the gateway's NEW address proves itself with its locator token (utils/adopt.ts). It
+ * holds no credential on that origin, so none is attached: sending a stale one would be harmless
+ * (the route is exempt) but would muddy the invariant that this path is the unauthenticated one.
  */
-export const PAIRING_VERIFY_PATH = '/api/pairing/verify';
-/** Redeems the 8-character code the cloud issues (gateway origin only); equally credential-free. */
-export const PAIRING_REDEEM_PATH = '/api/pairing/redeem';
-/** A till on the gateway's NEW address proves itself with its locator token (utils/adopt.ts). */
 export const PAIRING_ADOPT_PATH = '/api/pairing/adopt';
 
 /**
@@ -68,11 +64,7 @@ function needsEmployeeAssertion(url: string | undefined): boolean {
 
 function isPairingRequest(url: string | undefined): boolean {
   const path = url ?? '';
-  return (
-    path.includes(PAIRING_VERIFY_PATH) ||
-    path.includes(PAIRING_REDEEM_PATH) ||
-    path.includes(PAIRING_ADOPT_PATH)
-  );
+  return path.includes(PAIRING_ADOPT_PATH);
 }
 
 /**

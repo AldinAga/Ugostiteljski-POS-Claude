@@ -1,11 +1,9 @@
 /**
- * "Čeka odobrenje" and "Unesite kod": the till pairs on the site gateway's own origin, by the
- * owner's approval or (until codes are retired) by a code.
+ * "Čeka odobrenje": the till pairs on the site gateway's own origin by the owner's approval.
+ * Typed codes are retired: there is no code screen, and a #kod= address is not redeemed.
  *
  * Runs against the gateway build (VITE_SERVED_BY_GATEWAY=1, served under /kasa/ -- see the
- * 'gateway-build' project in playwright.config.ts). This is the first place pos-web imports
- * @pos/contracts at runtime (normalizeCode / isWellFormedCode), so this tier is what proves the
- * package resolves and bundles in a browser. Only the HTTP answers are faked; they are
+ * 'gateway-build' project in playwright.config.ts). Only the HTTP answers are faked; they are
  * self-contained here because the shared backend fixture models the old cross-origin gateway.
  */
 import { test, expect } from '@playwright/test';
@@ -15,7 +13,7 @@ const DEVICE_ID = 'dev-gw-1';
 const CREDENTIAL = 'c'.repeat(64);
 const TENANT = '11111111-1111-4111-8111-111111111111';
 
-const REDEEM_OK = {
+const APPROVED = {
   device: {
     id: DEVICE_ID,
     siteId: 'site-1',
@@ -35,6 +33,7 @@ const REDEEM_OK = {
 const SECRET = 'e'.repeat(64);
 
 interface Seen {
+  /** Anything sent to the retired code route; must stay empty. */
   redeemBodies: unknown[];
   backendDeviceHeaders: Array<string | undefined>;
   /** POST /api/pairing/requests bodies: one per request the till created. */
@@ -72,7 +71,7 @@ async function fakeGateway(
     const request = route.request();
     seen.polls.push({ url: request.url(), secret: request.headers()['x-pairing-secret'] });
     if (options.approveOnPoll !== undefined && seen.polls.length >= options.approveOnPoll) {
-      await route.fulfill({ status: 200, json: { status: 'approved', ...REDEEM_OK } });
+      await route.fulfill({ status: 200, json: { status: 'approved', ...APPROVED } });
       return;
     }
     await route.fulfill({
@@ -84,9 +83,11 @@ async function fakeGateway(
       },
     });
   });
+  // The retired code route: the real gateway answers 404. Recorded so a test can prove the till
+  // never calls it.
   await page.route('**/api/pairing/redeem', async (route) => {
     seen.redeemBodies.push(route.request().postDataJSON());
-    await route.fulfill({ status: 200, json: REDEEM_OK });
+    await route.fulfill({ status: 404, json: { message: 'Not Found' } });
   });
   await page.route('**/api/backend/**', async (route) => {
     const headers = route.request().headers();
@@ -174,69 +175,28 @@ test.describe('Čeka odobrenje', () => {
   });
 });
 
-test.describe('Unesite kod', () => {
-  test('"Imam kod" opens the code screen, and the build has no service worker', async ({
-    page,
-  }) => {
+test.describe('No typed codes, and sending a till back to approval', () => {
+  test('there is no way to a typed code, and the build has no service worker', async ({ page }) => {
     await fakeGateway(page);
     await page.goto('/kasa/');
 
-    await page.getByRole('button', { name: 'Imam kod' }).click();
-    await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Čeka odobrenje' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Imam kod' })).toHaveCount(0);
+    await expect(page.getByRole('textbox')).toHaveCount(0);
     expect(
       await page.evaluate(() => navigator.serviceWorker?.getRegistrations().then((r) => r.length))
     ).toBe(0);
   });
 
-  test('a code in the address is submitted, removed from the address, and ends on the PIN screen', async ({
+  test('an old #kod= address is not redeemed: the till asks to be approved instead', async ({
     page,
   }) => {
     const seen = await fakeGateway(page);
     await page.goto('/kasa/#kod=K7QM3XPA');
 
-    await expect(page.getByText('Unesite PIN')).toBeVisible();
-    expect(seen.redeemBodies).toEqual([{ code: 'K7QM3XPA' }]);
-    expect(await page.evaluate(() => window.location.hash)).toBe('');
-    const stored = await page.evaluate(() => ({
-      id: localStorage.getItem('pos_gateway_device_id'),
-      credential: localStorage.getItem('pos_gateway_device_credential'),
-    }));
-    expect(stored).toEqual({ id: DEVICE_ID, credential: CREDENTIAL });
-  });
-
-  test('a typed code is normalized before it is sent', async ({ page }) => {
-    const seen = await fakeGateway(page);
-    await page.goto('/kasa/pairing');
-
-    await page.getByRole('button', { name: 'Imam kod' }).click();
-    await page.getByLabel('Kod').fill('k7qm 3xpa');
-    await page.getByRole('button', { name: 'Poveži terminal' }).click();
-
-    await expect(page.getByText('Unesite PIN')).toBeVisible();
-    expect(seen.redeemBodies).toEqual([{ code: 'K7QM3XPA' }]);
-  });
-
-  test('a refused code shows the Serbian reason and keeps the till unpaired', async ({ page }) => {
-    await fakeGateway(page);
-    await page.route('**/api/pairing/redeem', (route) =>
-      route.fulfill({
-        status: 503,
-        json: {
-          error: {
-            code: 'CLOUD_UNREACHABLE',
-            message:
-              'Nema veze sa oblakom. Proverite internet gateway-a ili zamolite menadžera da doda uređaj sa već povezane kase.',
-          },
-        },
-      })
-    );
-    await page.goto('/kasa/pairing');
-
-    await page.getByRole('button', { name: 'Imam kod' }).click();
-    await page.getByLabel('Kod').fill('K7QM3XPA');
-    await page.getByRole('button', { name: 'Poveži terminal' }).click();
-
-    await expect(page.getByRole('alert')).toContainText('Nema veze sa oblakom');
+    await expect(page.getByRole('heading', { name: 'Čeka odobrenje' })).toBeVisible();
+    await expect(page.getByText('48 21 73')).toBeVisible();
+    expect(seen.redeemBodies).toEqual([]);
     expect(
       await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
     ).toBeNull();
@@ -269,7 +229,7 @@ test.describe('Unesite kod', () => {
     page,
   }) => {
     const message =
-      'Ovaj uređaj nije povezan sa oblakom. Zamolite menadžera da napravi novi kod u Upravljanju lokalom i unesite ga ponovo.';
+      'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo; vlasnik ili menadžer ga odobri u Upravljanju lokalom.';
     await fakeGateway(page, {
       backendAnswer: { status: 503, json: { error: { code: 'TERMINAL_NOT_LINKED', message } } },
     });
@@ -294,25 +254,5 @@ test.describe('Unesite kod', () => {
     expect(await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))).toBe(
       CREDENTIAL
     );
-  });
-
-  test('a kitchen-screen code is refused on the till and nothing is stored', async ({ page }) => {
-    await fakeGateway(page);
-    await page.route('**/api/pairing/redeem', (route) =>
-      route.fulfill({ status: 200, json: { ...REDEEM_OK, deviceType: 'kds' } })
-    );
-    await page.goto('/kasa/pairing');
-
-    await page.getByRole('button', { name: 'Imam kod' }).click();
-    await page.getByLabel('Kod').fill('K7QM3XPA');
-    await page.getByRole('button', { name: 'Poveži terminal' }).click();
-
-    await expect(page.getByRole('alert')).toHaveText(
-      'Ovaj kod je za kuhinjski ekran. U Upravljanju lokalom napravite kod za kasu.'
-    );
-    await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
-    expect(
-      await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
-    ).toBeNull();
   });
 });

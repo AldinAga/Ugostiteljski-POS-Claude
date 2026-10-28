@@ -59,14 +59,26 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
     return code;
   }
 
-  /** A terminal the real way: a grant, then claimTerminalGrant, so redeemed_at is cloud time. */
+  /**
+   * A terminal of this gateway together with the till code it was claimed with, as such a pair was
+   * stored while codes existed: redeemed_at on the cloud's clock (now()), the device row a child of
+   * the gateway with no credential. The claim route is gone, so the pair is written directly; the
+   * heartbeat still reads rows like these, and the predicates below are what is under test.
+   */
   async function claimTerminal(gw: Gateway): Promise<string> {
-    const code = await makeGrant(gw);
-    const claimed = await service.claimTerminalGrant(
-      { id: gw.id, tenantId: gw.tenantId, locationId: null },
-      { code }
+    const id = randomUUID();
+    await db.execute(
+      sql`insert into devices (id, tenant_id, device_type, name, parent_device_id, status)
+          values (${id}, ${gw.tenantId}, 'pos', 'Kasa', ${gw.id}, 'active')`
     );
-    return claimed.deviceId;
+    await db.execute(
+      sql`insert into device_pairing_codes
+            (tenant_id, device_type, code_hash, expires_at, redeemed_at, redeemed_device_id,
+             authority_device_id)
+          values (${gw.tenantId}, 'pos', ${sha(normalizeCode(generatePairingCode()))},
+                  now() + interval '30 minutes', now(), ${id}, ${gw.id})`
+    );
+    return id;
   }
 
   async function device(id: string): Promise<any> {
@@ -94,27 +106,14 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
   });
 
   describe('cadence', () => {
-    it('reports 5 seconds while a grant bound to this gateway is open, 45 otherwise', async () => {
+    // The 5-second cadence existed so a till code typed at a terminal was claimed at once. Till
+    // codes are retired (pairing requests ride the relay's own poll), so a leftover open grant
+    // must not speed a gateway up any more.
+    it('reports 45 seconds, even while a leftover till grant bound to this gateway is open', async () => {
       const gw = await makeGateway();
       expect((await beat(gw)).nextHeartbeatSec).toBe(45);
 
       await makeGrant(gw);
-      expect((await beat(gw)).nextHeartbeatSec).toBe(5);
-    });
-
-    it('45 when the only open grant belongs to another gateway, even of the same tenant', async () => {
-      const gw = await makeGateway();
-      const other = await makeGateway(gw.tenantId);
-      await makeGrant(other);
-      expect((await beat(gw)).nextHeartbeatSec).toBe(45);
-      expect((await beat(other)).nextHeartbeatSec).toBe(5);
-    });
-
-    it('45 when the grant is expired, already claimed or has no gateway bound', async () => {
-      const gw = await makeGateway();
-      await makeGrant(gw, { expiresAt: new Date(Date.now() - minutes(1)) });
-      await makeGrant(gw, { redeemedAt: new Date() });
-      await makeGrant(gw, { authority: null });
       expect((await beat(gw)).nextHeartbeatSec).toBe(45);
     });
   });

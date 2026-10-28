@@ -143,9 +143,8 @@ async function bootstrap() {
     },
   });
   const hardLockManager = new HardLockManager(config, { licence, clock: trustedClock }, logger);
-  // Terminals redeem their codes through this gateway's own cloud identity. Unlinked: no client, so
-  // the redeem route answers GATEWAY_NOT_LINKED instead of pretending.
-  // The same client also carries pairing requests and their decisions (the relay below).
+  // Pairing requests and their decisions travel on this gateway's own cloud identity (the relay
+  // below). Unlinked: no client, so nothing is relayed and nobody can approve in the cloud.
   const cloudTerminalClient =
     config.DEVICE_ID && config.DEVICE_CREDENTIAL
       ? new HttpTerminalClaimClient({
@@ -154,7 +153,7 @@ async function bootstrap() {
           deviceCredential: config.DEVICE_CREDENTIAL,
         })
       : null;
-  const devicePairing = new DevicePairingService(config, db, logger, cloudTerminalClient);
+  const devicePairing = new DevicePairingService(config, db, logger);
   const moduleAccess = new ModuleAccessResolver(config, licence);
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger);

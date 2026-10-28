@@ -100,7 +100,7 @@ describe('adoptFromFragment', () => {
     expect(window.location.hash).toBe('');
   });
 
-  it('a refused adopt stores nothing and leaves the Serbian line for "Unesite kod"', async () => {
+  it('a refused adopt stores nothing and leaves the Serbian line for the pairing screen', async () => {
     at(fragment({ locatorToken: TOKEN }));
     postMock.mockRejectedValue(
       axiosRejection(400, {
@@ -116,7 +116,7 @@ describe('adoptFromFragment', () => {
     expect(readDeviceCredential()).toBeNull();
     expect(takePairingNotice()).toBe(ADOPT_REFUSED_NOTICE);
     expect(ADOPT_REFUSED_NOTICE).toBe(
-      'Uređaj nije prepoznat na novoj adresi gateway-a. Unesite novi kod.'
+      'Uređaj nije prepoznat na novoj adresi gateway-a. Zatražite odobrenje ponovo.'
     );
     expect(window.location.hash).toBe('');
   });

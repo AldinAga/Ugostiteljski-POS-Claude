@@ -23,8 +23,6 @@ export const PRIVATE_WINDOW_MESSAGE =
 interface Props {
   /** A line the pairing store already holds (e.g. why this till was sent back here). */
   notice?: string | null;
-  /** Until codes are retired: the way to the code entry for a manager who has one. */
-  onUseCode?: () => void;
 }
 
 /**
@@ -32,7 +30,7 @@ interface Props {
  * the one in Upravljanje lokalom, often from across the counter, so it is set large and grouped.
  * Every change of state is announced through one polite live region.
  */
-export function WaitingForApproval({ notice, onUseCode }: Props) {
+export function WaitingForApproval({ notice }: Props) {
   const approval = useApprovalRequest('pos');
   const [privateWindow, setPrivateWindow] = useState(false);
 
@@ -111,14 +109,6 @@ export function WaitingForApproval({ notice, onUseCode }: Props) {
           >
             Zatraži ponovo
           </TouchButton>
-        )}
-
-        {onUseCode && state !== 'approved' && (
-          <p className="pairing-hint">
-            <button type="button" className="approval-link" onClick={onUseCode}>
-              Imam kod
-            </button>
-          </p>
         )}
       </div>
     </div>

@@ -9,9 +9,7 @@ import { build } from 'vite';
  * The gateway build is served from http://<LAN address>/kuhinja/. A service worker cannot
  * register on plain http, and the PWA manifest's scope and start_url ('/') would be wrong under
  * /kuhinja/, so that build must ship neither. The default build is built too, so this cannot pass
- * merely because the plugin stopped producing files altogether. It is also kds-web's first
- * runtime import across the package boundary (@pos/contracts), so the real bundler proves that
- * the import resolves.
+ * merely because the plugin stopped producing files altogether.
  */
 const outDirs: string[] = [];
 
@@ -54,11 +52,12 @@ describe('the gateway build', () => {
     expect(html).not.toContain('manifest');
     // Assets resolve under the path the gateway serves the app from.
     expect(html).toContain('/kuhinja/assets/');
-    // The code check from @pos/contracts (its alphabet as a pattern) made it into the bundle.
+    // Typed pairing codes are retired: the code check from @pos/contracts (its alphabet as a
+    // pattern) no longer ships to the kitchen screen.
     const bundle = readdirSync(join(out, 'assets'))
       .filter((f) => f.endsWith('.js'))
       .map((f) => readFileSync(join(out, 'assets', f), 'utf8'))
       .join('\n');
-    expect(bundle).toContain('[A-HJ-NP-Z2-9]{8}');
+    expect(bundle).not.toContain('[A-HJ-NP-Z2-9]{8}');
   }, 240_000);
 });

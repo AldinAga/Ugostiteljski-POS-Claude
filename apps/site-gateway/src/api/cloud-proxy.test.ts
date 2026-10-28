@@ -188,7 +188,8 @@ describe('cloud proxy', () => {
       expect(res.json()).toEqual({
         error: {
           code: 'TERMINAL_NOT_LINKED',
-          message: 'Ovaj gateway je odvezan od lokala. Uređaj povežite novim kodom.',
+          message:
+            'Ovaj gateway je odvezan od lokala. Povežite gateway, pa na uređaju zatražite odobrenje ponovo.',
         },
       });
     }
@@ -198,7 +199,7 @@ describe('cloud proxy', () => {
     expect((await call('GET')).statusCode).toBe(200);
   });
 
-  /** An offline-added row as verifyPairingCode stores it: UUID id, typed, local, no cloud id. */
+  /** An offline-added row as mintLocalTerminal stores it: UUID id, typed, local, no cloud id. */
   function addOffline(type: string | null, id = '44444444-4444-4444-8444-444444444444') {
     const credential = generateDeviceCredential();
     db.prepare(
@@ -258,7 +259,7 @@ describe('cloud proxy', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
     expect(res.json().error.message).toBe(
-      'Oblak nije prihvatio ovaj uređaj. Povežite ga novim kodom iz Upravljanja lokalom.'
+      'Oblak nije prihvatio ovaj uređaj. Zatražite odobrenje ponovo i odobrite ga u Upravljanju lokalom.'
     );
     expect(upstream.seen).toHaveLength(0);
   });

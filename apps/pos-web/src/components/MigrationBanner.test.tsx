@@ -25,7 +25,10 @@ describe('MigrationBanner view', () => {
     const html = renderToStaticMarkup(<MigrationBannerView url="http://192.168.1.50:3100/kasa/" />);
     expect(html).toContain('Ovaj ekran se seli na gateway. Otvorite');
     expect(html).toContain('href="http://192.168.1.50:3100/kasa/"');
-    expect(html).toContain('i unesite novi kod iz Upravljanja lokalom.');
+    expect(html).toContain(
+      'kasa će tamo zatražiti odobrenje, a vi je odobrite u Upravljanju lokalom.'
+    );
+    expect(html).not.toMatch(/novi kod/);
     expect(html).toContain(
       'Zaposleni se ubuduće prijavljuju samo PIN-om; PIN postavite u Upravljanju lokalom.'
     );

@@ -67,7 +67,7 @@ export function Dashboard() {
       {!locationId ? (
         <div className={styles.empty}>
           {gateway ? (
-            <p>Ovaj ekran nema lokal. Odvežite ga i povežite novim kodom.</p>
+            <p>Ovaj ekran nema lokal. Odvežite ga i zatražite odobrenje ponovo.</p>
           ) : (
             <p>
               Nije podešena lokacija. Postavite <strong>VITE_KDS_LOCATION_ID</strong> ili upišite ID

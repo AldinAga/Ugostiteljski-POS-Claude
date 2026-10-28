@@ -21,6 +21,10 @@ const NOT_FOUND_COPY = 'Kod nije ispravan ili je istekao.';
 const NO_GATEWAY_COPY =
   'Gateway nije pronađen. Na kasi otvorite adresu prikazanu u Upravljanju lokalom ili na nalepnici gateway-a.';
 const NETWORK_COPY = 'Nema veze sa internetom. Pokušajte ponovo.';
+// A till or kitchen-screen code: those devices ask to be approved now, and no gateway redeems a
+// typed code any more, so there is nowhere to send this device with it.
+const TERMINAL_CODE_COPY =
+  'Uređaji se sada dodaju bez koda: na uređaju otvorite adresu sa nalepnice gateway-a.';
 
 interface StoredDevice {
   gatewayUrl: string;
@@ -35,7 +39,8 @@ interface Candidate {
 }
 
 type LocateResult =
-  | { kind: 'terminal'; url: string; stale: boolean }
+  // A till or kitchen-screen code (older clouds also sent an address; it is never followed).
+  | { kind: 'terminal' }
   | { kind: 'gateway'; candidates: Candidate[] }
   | { kind: 'none'; reason: 'not_found' | 'no_gateway_seen' };
 
@@ -249,11 +254,10 @@ export default function DeviceStartPage() {
         code: normalizeCode(code),
       });
       if (result.kind === 'terminal') {
+        setError(TERMINAL_CODE_COPY);
+      } else if (result.kind === 'gateway') {
         // Every address the browser is sent to passes the same guard, including the cloud's own
         // answers: the cloud checks on announce, but this page is the last line before navigating.
-        if (isLanGatewayUrl(result.url)) window.location.assign(result.url);
-        else setError(NO_GATEWAY_COPY);
-      } else if (result.kind === 'gateway') {
         const usable = result.candidates.filter((c) => isLanGatewayUrl(c.url));
         if (usable.length === 0) {
           setError(NO_GATEWAY_COPY);

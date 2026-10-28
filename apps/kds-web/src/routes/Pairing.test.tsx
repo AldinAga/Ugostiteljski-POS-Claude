@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const gateway = vi.hoisted(() => ({ post: vi.fn() }));
@@ -8,11 +8,7 @@ const startPage = vi.hoisted(() => ({
   buildHandbackUrl: vi.fn(() => null as string | null),
 }));
 
-vi.mock('@/api/gatewayClient', () => ({
-  gatewayClient: gateway,
-  PAIRING_VERIFY_PATH: '/api/pairing/verify',
-  PAIRING_REDEEM_PATH: '/api/pairing/redeem',
-}));
+vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 vi.mock('@/utils/startPage', () => startPage);
 
 import { Login } from './Login';
@@ -23,9 +19,8 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { useAuthStore } from '@/stores/authStore';
 import { readDeviceCredential } from '@/utils/deviceCredential';
 
-const CLOUD_CODE = 'ABCD2345';
-
-function redeemResponse(over: Record<string, unknown> = {}) {
+/** What the gateway hands an approved kitchen screen once. */
+function approvedBody(over: Record<string, unknown> = {}) {
   return {
     device: {
       id: 'dev-1',
@@ -56,13 +51,6 @@ function renderLogin(initial = '/login') {
       </AuthProvider>
     </MemoryRouter>
   );
-}
-
-/** The approval screen comes first; a code is typed after "Imam kod". */
-async function typeCode(value: string) {
-  const useCode = screen.queryByRole('button', { name: 'Imam kod' });
-  if (useCode) fireEvent.click(useCode);
-  fireEvent.change(await screen.findByLabelText('Kod'), { target: { value } });
 }
 
 /** The gateway's approval routes: a created request that stays pending. */
@@ -129,12 +117,11 @@ describe('kitchen screen pairing (gateway mode)', () => {
     expect(screen.queryByPlaceholderText('Lozinka')).not.toBeInTheDocument();
   });
 
-  it('"Imam kod" still opens Unesite kod until codes are retired', async () => {
+  it('offers no way to a typed code', async () => {
     renderLogin();
-    fireEvent.click(await screen.findByRole('button', { name: 'Imam kod' }));
-    expect(screen.getByRole('heading', { name: 'Unesite kod' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Zatražite odobrenje' }));
-    expect(await screen.findByRole('heading', { name: 'Čeka odobrenje' })).toBeInTheDocument();
+    expect(await screen.findByText('48 21 73')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Imam kod' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('the public /pairing route is the same screen (the start page links to it)', async () => {
@@ -146,142 +133,51 @@ describe('kitchen screen pairing (gateway mode)', () => {
     expect(await screen.findByRole('heading', { name: 'Čeka odobrenje' })).toBeInTheDocument();
   });
 
-  it('pairing screen routes 6 digits to verify and 8 characters to redeem', async () => {
-    gateway.post.mockResolvedValue(redeemResponse());
+  it('a #kod= address is not redeemed: the screen asks to be approved like any other visit', async () => {
+    window.history.replaceState(null, '', '/login#kod=ABCD2345');
     renderLogin();
 
-    await typeCode('123456');
-    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
-    await waitFor(() => expect(gateway.post).toHaveBeenCalledTimes(1));
-    expect(gateway.post).toHaveBeenLastCalledWith('/api/pairing/verify', {
-      code: '123456',
-      deviceType: 'kds',
-    });
-  });
-
-  it('sends an 8 character code, typed with a dash and in lower case, to redeem', async () => {
-    gateway.post.mockResolvedValue(redeemResponse());
-    renderLogin();
-
-    await typeCode('abcd-2345');
-    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
-    await waitFor(() => expect(gateway.post).toHaveBeenCalledTimes(1));
-    expect(gateway.post).toHaveBeenLastCalledWith('/api/pairing/redeem', { code: CLOUD_CODE });
-  });
-
-  it('sends nothing for something that is no code at all', async () => {
-    renderLogin();
-    await typeCode('12345');
-    expect(screen.getByRole('button', { name: 'Poveži ekran' })).toBeDisabled();
+    expect(await screen.findByText('48 21 73')).toBeInTheDocument();
     expect(gateway.post).not.toHaveBeenCalled();
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain('ABCD2345');
   });
+});
 
-  it('stores the credential, the location and the station from the claim', async () => {
-    gateway.post.mockResolvedValue(redeemResponse({ kitchenStationId: 'station-9' }));
-    renderLogin();
+describe('kitchen screen pairing store: storing an approval', () => {
+  it('stores the credential, the location and the station the approval named', () => {
+    const ok = usePairingStore
+      .getState()
+      .acceptPairing(approvedBody({ kitchenStationId: 'st-9' }) as never);
 
-    await typeCode(CLOUD_CODE);
-    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
-
-    await screen.findByText('DASHBOARD');
+    expect(ok).toBe(true);
     expect(readDeviceCredential()).toMatchObject({
       deviceId: 'dev-1',
+      credential: 'a'.repeat(64),
       tenantId: 'tenant-1',
       locatorToken: 'loc-token',
     });
-    expect(useSettingsStore.getState().kitchenStationId).toBe('station-9');
-    expect(useSettingsStore.getState().locationId).toBe('loc-1');
-  });
-
-  it('a code for a till stores nothing and says so, staying on Unesite kod', async () => {
-    gateway.post.mockResolvedValue(redeemResponse({ deviceType: 'pos' }));
-    renderLogin();
-
-    await typeCode(CLOUD_CODE);
-    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Ovaj kod je za kasu. U Upravljanju lokalom napravite kod za kuhinjski ekran.'
-    );
-    expect(readDeviceCredential()).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Unesite kod' })).toBeInTheDocument();
-  });
-
-  it('a 6-digit till code is refused by the gateway: nothing stored, no advice to go online', async () => {
-    gateway.post.mockRejectedValue({
-      isAxiosError: true,
-      response: {
-        status: 400,
-        headers: {},
-        data: {
-          error: {
-            code: 'DEVICE_TYPE_MISMATCH',
-            message: 'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.',
-          },
-        },
-      },
+    expect(useSettingsStore.getState()).toMatchObject({
+      locationId: 'loc-1',
+      kitchenStationId: 'st-9',
     });
-    renderLogin();
+  });
 
-    await typeCode('123456');
-    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
+  it('refuses a till, and an answer that names no type, and stores nothing', () => {
+    for (const deviceType of ['pos', undefined]) {
+      const ok = usePairingStore.getState().acceptPairing(approvedBody({ deviceType }) as never);
+      expect(ok).toBe(false);
+      expect(usePairingStore.getState().errorKind).toBe('till-device');
+      expect(readDeviceCredential()).toBeNull();
+    }
+  });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.'
-    );
+  it('refuses a device with no tenant and stores nothing', () => {
+    const body = approvedBody();
+    const ok = usePairingStore
+      .getState()
+      .acceptPairing({ ...body, device: { ...body.device, tenantId: null } } as never);
+    expect(ok).toBe(false);
+    expect(usePairingStore.getState().errorKind).toBe('unconfigured-gateway');
     expect(readDeviceCredential()).toBeNull();
-  });
-
-  it('a 6-digit answer that says till stores nothing either (an older gateway)', async () => {
-    gateway.post.mockResolvedValue(redeemResponse({ deviceType: 'pos' }));
-    renderLogin();
-
-    await typeCode('123456');
-    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.'
-    );
-    expect(readDeviceCredential()).toBeNull();
-  });
-
-  it('submits a code from the address (#kod=) at once and removes it from the address', async () => {
-    gateway.post.mockResolvedValue(redeemResponse());
-    window.history.replaceState(null, '', `/login#kod=${CLOUD_CODE}`);
-    renderLogin();
-
-    await waitFor(() => expect(gateway.post).toHaveBeenCalledTimes(1));
-    expect(gateway.post).toHaveBeenCalledWith('/api/pairing/redeem', { code: CLOUD_CODE });
-    expect(window.location.hash).toBe('');
-  });
-
-  it('hands the address to the cloud start page once, when there is one', async () => {
-    gateway.post.mockResolvedValue(redeemResponse());
-    startPage.buildHandbackUrl.mockReturnValue('https://cloud.example/uredjaj#sacuvaj=abc');
-    renderLogin();
-
-    await typeCode(CLOUD_CODE);
-    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
-
-    await waitFor(() => expect(startPage.goToStartPage).toHaveBeenCalledTimes(1));
-    expect(startPage.goToStartPage).toHaveBeenCalledWith(
-      'https://cloud.example/uredjaj#sacuvaj=abc'
-    );
-  });
-
-  it('masks a gateway message that names an admin', async () => {
-    gateway.post.mockRejectedValue({
-      response: {
-        status: 503,
-        data: { error: { code: 'GATEWAY_NOT_LINKED', message: 'Povežite ga na admin stranici.' } },
-      },
-    });
-    renderLogin();
-    await typeCode(CLOUD_CODE);
-    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert.textContent).not.toMatch(/admin/i);
-    expect(alert.textContent).toContain('Upravljanju lokalom');
   });
 });

@@ -163,9 +163,11 @@ describe('TablesPage — reopening an occupied table', () => {
     expect(tableButton('Sto 2').disabled).toBe(false);
   });
 
-  describe('the Dodaj uređaj entry', () => {
+  describe('the Uređaji koji čekaju entry', () => {
     const entry = () =>
-      [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Dodaj uređaj');
+      [...host.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === 'Uređaji koji čekaju'
+      );
 
     afterEach(() => useAuthStore.setState({ user: null, isAuthenticated: false }));
 

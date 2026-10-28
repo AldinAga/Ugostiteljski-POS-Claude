@@ -44,15 +44,16 @@ export class GeneratePairingCodeDto {
   @IsIn(DEVICE_TYPES)
   deviceType!: DeviceType;
 
+  // Still accepted, and refused by the service: an older admin page sends it with a till or
+  // kitchen-screen code, and should get USE_DEVICE_APPROVAL rather than a validation error.
   @ApiPropertyOptional({
-    description:
-      'Required for pos and kds: the site_gateway of this location that will vouch for the terminal',
+    description: 'Retired: tills and kitchen screens are added by approval; any value is refused',
   })
   @IsOptional()
   @IsUUID()
   gatewayDeviceId?: string;
 
-  @ApiPropertyOptional({ description: 'kds only: the kitchen station the screen will show' })
+  @ApiPropertyOptional({ description: 'Retired with kitchen-screen codes; any value is refused' })
   @IsOptional()
   @IsUUID()
   kitchenStationId?: string;
@@ -269,31 +270,4 @@ export class ApproveTerminalRequestDto {
   @IsOptional()
   @IsUUID()
   kitchenStationId?: string;
-}
-
-/** A site gateway claiming the grant that a till or kitchen screen typed on its own page. */
-export class ClaimTerminalGrantDto {
-  @ApiProperty({ description: 'Plaintext one-time code shown to the operator by the wizard' })
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(32)
-  code!: string;
-
-  @ApiPropertyOptional({ description: 'Name typed on the terminal; a name set on the grant wins' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(150)
-  name?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  platform?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(50)
-  appVersion?: string;
 }

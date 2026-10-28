@@ -1409,24 +1409,6 @@ export function usePairingCodeStatus(pairingCodeId: string | null, intervalMs = 
 
 const LOCATION_DEVICES_KEY = ['devices', 'location-status'];
 
-/**
- * POST /devices/pairing-codes for a till or kitchen screen of an existing gateway. The tenant is
- * never sent: the server takes it from the session, and checks the gateway and station against it.
- */
-export function useIssueTerminalCode() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (data: {
-      deviceType: 'pos' | 'kds';
-      locationId: string;
-      gatewayDeviceId: string;
-      kitchenStationId?: string;
-    }) => apiClient.post<DevicePairingCode>('/devices/pairing-codes', data),
-    // A new open code is a new "Čeka kod" row.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: LOCATION_DEVICES_KEY }),
-  });
-}
-
 /** GET /devices/location-status, polled every 3 s while the connect page is open. */
 export function useLocationDevices(locationId: string | null, intervalMs = 3000) {
   return useQuery({

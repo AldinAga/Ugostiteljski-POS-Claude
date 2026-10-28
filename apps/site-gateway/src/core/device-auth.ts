@@ -17,7 +17,7 @@
  * MECHANISM (deliberately identical to cloud-api's SyncDeviceAuthGuard)
  * --------------------------------------------------------------------
  * `X-Device-ID` + `X-Device-Credential`. The credential is a high-entropy random secret minted
- * exactly once at pairing-code redemption (DevicePairingService.verifyPairingCode) and stored
+ * exactly once when a terminal is stored (DevicePairingService.storeCloudTerminal / mintLocalTerminal) and stored
  * only as a SHA-256 hex digest in `device.credential_hash`. Comparison is
  * `crypto.timingSafeEqual` over the digests. Unknown device / revoked device / wrong credential
  * all produce ONE uniform 401 so the endpoint is not a device-id enumeration oracle. The
@@ -262,19 +262,13 @@ const EXEMPT_ROUTES = new Set<string>([
   // recorded here: a guest on the LAN can read those counters. The mitigation is network-level
   // (deployment-topology.md §5.2's separate operational LAN), not another secret in this app.
   'GET /metrics',
-  // Pairing REDEEM is the one route that a not-yet-paired device must be able to call -- by
-  // definition it holds no credential yet. Its control is the one-time pairing code itself:
-  // 6 digits, 5-minute TTL, single-use, deleted on redemption. Because 6 digits is only ~1e6
-  // and would fall to a brute force in minutes on a LAN, this route is additionally rate
-  // limited (see PairingAttemptLimiter) -- the code alone is NOT sufficient protection.
-  'POST /api/pairing/verify',
-  // The same for a till or kitchen screen redeeming a cloud-made code through this gateway. Its
-  // control is the code (single-use at the cloud, 8 characters) plus the SAME limiter as /verify,
-  // applied before any cloud call; see the route in api/routes.ts.
-  'POST /api/pairing/redeem',
-  // A terminal paired through the cloud code, on the gateway's NEW address, holds no credential
-  // on that origin. Its control is the 256-bit locator token (stored here only as SHA-256) plus
-  // the same limiter; success rotates the credential. See the route in api/routes.ts.
+  // (The typed-code routes -- 6-digit verify, cloud-code redeem -- were exempt here until tills
+  // and kitchen screens moved to approval. They are deleted, so they are no longer listed: an
+  // exemption for a route that does not exist would quietly exempt whatever reuses the path.)
+  //
+  // A terminal the cloud registered, on the gateway's NEW address, holds no credential on that
+  // origin. Its control is the 256-bit locator token (stored here only as SHA-256) plus the
+  // pairing limiter; success rotates the credential. See the route in api/routes.ts.
   'POST /api/pairing/adopt',
   // A new till or kitchen screen asking to be approved by the owner, and polling for the answer.
   // It holds no credential yet. Asking is allowed only from a private LAN address and counts
@@ -298,16 +292,11 @@ const EXEMPT_ROUTES = new Set<string>([
 ]);
 
 /**
- * The pairing-code MINT route (`POST /api/pairing/generate`) is deliberately NOT exempt but
- * also cannot require a device credential in the bootstrap case (the first terminal at a fresh
- * site). It accepts EITHER an authenticated device OR the operator's `GATEWAY_ADMIN_TOKEN`
- * (compared timing-safe). If neither is present the route is unusable -- which is the correct
- * failure for a gateway whose operator never configured the token, and is loudly logged at
- * startup rather than silently degrading to "anyone on the LAN may mint pairing codes".
+ * Routes that accept EITHER an authenticated device OR the operator's `GATEWAY_ADMIN_TOKEN`
+ * (compared timing-safe): what the operator page reads before or besides any paired till.
  */
 const ADMIN_TOKEN_ROUTES = new Set<string>([
-  'POST /api/pairing/generate',
-  // Read-only list of paired devices for the operator page — same trust level as minting.
+  // Read-only list of paired devices for the operator page.
   'GET /api/pairing/devices',
 ]);
 
@@ -526,9 +515,8 @@ export function registerDeviceAuth(
 
   if (!adminTokenDigest) {
     logger.warn(
-      'GATEWAY_ADMIN_TOKEN is not set: POST /api/pairing/generate can only be called by an ' +
-        'ALREADY-PAIRED device. A gateway with no paired devices cannot pair its first one until ' +
-        'the operator sets GATEWAY_ADMIN_TOKEN.'
+      'GATEWAY_ADMIN_TOKEN is not set: the operator page (/admin) cannot read the device list ' +
+        'or the sync dead letters until the operator sets GATEWAY_ADMIN_TOKEN.'
     );
   }
 }

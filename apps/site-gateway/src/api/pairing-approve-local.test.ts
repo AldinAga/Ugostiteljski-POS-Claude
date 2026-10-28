@@ -73,7 +73,7 @@ describe('approving a waiting device on a till', () => {
     db = new Database(':memory:');
     runMigrations(db);
     store = new PairingRequestStore(db, () => clock);
-    pairing = new DevicePairingService(config, db, logger, null);
+    pairing = new DevicePairingService(config, db, logger);
     app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
     registerApiRoutes(app, db, logger, {} as never, {} as never, pairing, {} as never, {

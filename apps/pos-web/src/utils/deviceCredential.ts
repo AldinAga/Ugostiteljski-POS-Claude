@@ -3,8 +3,8 @@
  *
  * WHAT THIS IS
  * ------------
- * `POST /api/pairing/verify` (apps/site-gateway/src/components/device-pairing.ts) redeems a
- * one-time 6-digit code and mints a 32-byte credential, returning the plaintext EXACTLY ONCE.
+ * When the till's pairing request is approved, the gateway (apps/site-gateway/src/components/
+ * device-pairing.ts) mints a 32-byte credential and hands the plaintext over EXACTLY ONCE.
  * The gateway keeps only its SHA-256 digest. Every later gateway request must carry
  * `X-Device-ID` + `X-Device-Credential` or it is refused with a uniform 401 by the default-deny
  * hook in apps/site-gateway/src/core/device-auth.ts.
@@ -81,7 +81,7 @@ export interface DeviceCredential {
   credential: string;
   /** Absent for a pairing stored by an older bundle. */
   tenantId?: string;
-  /** Only set by a pairing through the cloud code (/api/pairing/redeem). */
+  /** Only set when the owner approved in the cloud (a till approved offline gets none). */
   locatorToken?: string;
 }
 

@@ -166,10 +166,8 @@ describe('useApprovalRequest (kitchen screen)', () => {
     startPage.goToStartPage.mockReset();
     startPage.buildHandbackUrl.mockReset().mockReturnValue(null);
     usePairingStore.setState({
-      isSubmitting: false,
       errorKind: null,
       error: null,
-      retryAfterSeconds: null,
     });
     useAuthStore.setState({ isAuthenticated: false, isLoading: false });
     useSettingsStore.setState({ kitchenStationId: null, locationId: '' });

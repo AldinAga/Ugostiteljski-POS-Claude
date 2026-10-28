@@ -207,11 +207,9 @@ export function useApprovalRequest(deviceType: 'pos' | 'kds'): ApprovalRequest {
 
     function finish(body: Record<string, unknown>): void {
       // The gateway hands the credential out once, so it is stored even when this screen has
-      // just gone away (StrictMode's remount, "Imam kod"); only the screen's own reaction waits
+      // just gone away (StrictMode's remount); only the screen's own reaction waits
       // on still being mounted. The next load of the app finds the stored pairing.
-      const accepted = usePairingStore
-        .getState()
-        .acceptPairing(body as unknown as PairingResponse, 'redeem');
+      const accepted = usePairingStore.getState().acceptPairing(body as unknown as PairingResponse);
       if (cancelled) return;
       if (!accepted) {
         show({ state: 'error', message: usePairingStore.getState().error ?? undefined });

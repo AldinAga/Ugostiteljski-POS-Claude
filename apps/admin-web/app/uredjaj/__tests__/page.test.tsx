@@ -252,7 +252,23 @@ describe('Uredjaj start page', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('goes straight to the terminal address locate returns', async () => {
+  // Tills and kitchen screens no longer pair with a typed code: the gateway no longer redeems one,
+  // so this page must not send the device anywhere with it. It says how a device is added now.
+  it('a till or kitchen-screen code says devices are added without a code, and goes nowhere', async () => {
+    fetchMock.mockImplementation(() => json({ kind: 'terminal' }));
+    render(<DevicePage />);
+
+    submitCode('K7QM3XPA');
+
+    expect(
+      await screen.findByText(
+        'Uređaji se sada dodaju bez koda: na uređaju otvorite adresu sa nalepnice gateway-a.'
+      )
+    ).toBeTruthy();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('an older cloud answer that still carries a terminal address is not followed', async () => {
     fetchMock.mockImplementation(() =>
       json({ kind: 'terminal', url: 'http://192.168.1.50:13200/kasa/#kod=K7QM3XPA', stale: false })
     );
@@ -260,9 +276,8 @@ describe('Uredjaj start page', () => {
 
     submitCode('K7QM3XPA');
 
-    await waitFor(() =>
-      expect(assign).toHaveBeenCalledWith('http://192.168.1.50:13200/kasa/#kod=K7QM3XPA')
-    );
+    expect(await screen.findByText(/Uređaji se sada dodaju bez koda/)).toBeTruthy();
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it('goes straight to a single gateway candidate', async () => {
@@ -378,18 +393,6 @@ describe('Uredjaj start page', () => {
       expect(await screen.findByText('Unesite kod')).toBeTruthy();
       unmount();
     }
-    expect(assign).not.toHaveBeenCalled();
-  });
-
-  it('does not navigate to a locate answer outside the local network', async () => {
-    fetchMock.mockImplementation(() =>
-      json({ kind: 'terminal', url: 'https://evil.example.com/kasa/#kod=K7QM3XPA', stale: false })
-    );
-    render(<DevicePage />);
-
-    submitCode('K7QM3XPA');
-
-    expect(await screen.findByText(/Gateway nije pronađen/)).toBeTruthy();
     expect(assign).not.toHaveBeenCalled();
   });
 

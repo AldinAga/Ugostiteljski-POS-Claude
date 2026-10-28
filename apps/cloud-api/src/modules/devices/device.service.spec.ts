@@ -44,7 +44,11 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.generatePairingCode({ tenantId: 't1', locationId: 'loc-other', deviceType: 'pos' })
+        service.generatePairingCode({
+          tenantId: 't1',
+          locationId: 'loc-other',
+          deviceType: 'backoffice_terminal',
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -72,12 +76,39 @@ describe('DeviceService', () => {
       expect(result.expiresAt).toBeInstanceOf(Date);
     });
 
-    // The tenant/location predicates of the gateway and station lookups are proven against real
-    // SQL in test/postgres/terminal-grants.postgres.spec.ts; these only pin the flow.
-    it('refuses a pos code without a gateway before touching the database', async () => {
+    // Tills and kitchen screens are added by approving the request they send through their
+    // gateway; a typed code for one is refused outright, whatever else the body names, and before
+    // anything is read or written (real SQL: test/postgres/terminal-grants.postgres.spec.ts).
+    it.each(['pos', 'kds'] as const)(
+      'refuses a %s code with 400 USE_DEVICE_APPROVAL before touching the database',
+      async (deviceType) => {
+        const err: any = await service
+          .generatePairingCode({
+            tenantId: 't1',
+            locationId: 'loc-1',
+            deviceType,
+            gatewayDeviceId: 'gw-1',
+          })
+          .then(
+            () => null,
+            (e) => e
+          );
+        expect(err).toBeInstanceOf(BadRequestException);
+        expect(err.getStatus()).toBe(400);
+        expect(err.getResponse()).toMatchObject({ code: 'USE_DEVICE_APPROVAL' });
+        expect(db.select).not.toHaveBeenCalled();
+        expect(db.insert).not.toHaveBeenCalled();
+      }
+    );
+
+    it('refuses a kitchen station on any code: only an approval binds a screen to a station', async () => {
       await expect(
-        service.generatePairingCode({ tenantId: 't1', locationId: undefined, deviceType: 'pos' })
-      ).rejects.toThrow('Gateway nije pronađen za ovaj lokal.');
+        service.generatePairingCode({
+          tenantId: 't1',
+          deviceType: 'backoffice_terminal',
+          kitchenStationId: 'st-1',
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
       expect(db.insert).not.toHaveBeenCalled();
     });
 
@@ -499,9 +530,9 @@ describe('DeviceService', () => {
     });
   });
 
-  // A grant a gateway issued is the gateway's to claim. The predicate that enforces it sits in the
+  // A grant once issued for a gateway's till must never mint a credentialed device here. The predicate sits in the
   // claiming UPDATE and is proven against real SQL in
-  // test/postgres/terminal-claim-concurrency.postgres.spec.ts; this pins the honest refusal.
+  // test/postgres/gateway-grant-redeem.postgres.spec.ts; this pins the honest refusal.
   describe('redeemPairingCode — gateway-issued grants', () => {
     it('answers a gateway-bound grant exactly like an unknown code and returns no device', async () => {
       db.select.mockReturnValue({
@@ -806,7 +837,9 @@ describe('DeviceService', () => {
     // flow around it (what is answered when the claim returns a row, and when it returns none).
     const claimWith = (rows: any[]) =>
       db.update.mockReturnValue({
-        set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue(rows) })) })),
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue(rows) })),
+        })),
       });
     const readWith = (rows: any[]) =>
       db.select.mockReturnValue({
@@ -846,7 +879,9 @@ describe('DeviceService', () => {
     });
 
     it('a claimed gateway also revokes its terminals', async () => {
-      claimWith([{ id: 'gw-1', status: 'revoked', deviceType: 'site_gateway', credentialHash: 'x' }]);
+      claimWith([
+        { id: 'gw-1', status: 'revoked', deviceType: 'site_gateway', credentialHash: 'x' },
+      ]);
       await service.revoke('gw-1', 't1');
       expect(db.update).toHaveBeenCalledTimes(2);
     });

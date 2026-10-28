@@ -631,7 +631,7 @@ export default function ConnectRestaurantPage() {
 
             {devices && devices.legacyTerminalCount > 0 && (
               <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-                {`Ranije upisani uređaji: ${devices.legacyTerminalCount}. Povežite ih ponovo novim kodom.`}
+                {`Ranije upisani uređaji: ${devices.legacyTerminalCount}. Na svakom otvorite adresu gateway-a i odobrite ga ponovo.`}
               </p>
             )}
 
@@ -661,20 +661,18 @@ export default function ConnectRestaurantPage() {
                       </div>
                       <div className="flex items-center gap-3">
                         <StatusLabel device={t} now={now} stale={stale} />
-                        {t.status !== 'waiting' && (
-                          <button
-                            type="button"
-                            onClick={() => setConfirm({ kind: 'device', id: t.id })}
-                            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:hover:bg-red-950/30"
-                          >
-                            <Trash2 className="h-4 w-4" aria-hidden /> Ukloni uređaj
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setConfirm({ kind: 'device', id: t.id })}
+                          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:hover:bg-red-950/30"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden /> Ukloni uređaj
+                        </button>
                       </div>
                     </div>
                     {confirm?.kind === 'device' && confirm.id === t.id && (
                       <ConfirmBar
-                        text="Uređaj će morati ponovo da se poveže novim kodom."
+                        text="Uređaj će morati ponovo da zatraži odobrenje."
                         busy={revoke.isPending}
                         onConfirm={confirmRemoval}
                         onCancel={() => setConfirm(null)}
@@ -716,12 +714,12 @@ export default function ConnectRestaurantPage() {
                   </p>
                 )}
               </div>
-              {/* Devices paired with a cloud code adopt themselves on a new address (#preuzmi);
-                  offline 6-digit ones were never given the cloud locator, so they cannot. */}
+              {/* Devices approved here adopt themselves on a new address (#preuzmi); ones a
+                  manager approved on a till while offline were never given the cloud locator. */}
               <p className="mt-3 text-gray-600 dark:text-gray-300">
-                Uređaji dodati šestocifrenim kodom sa kase ne prate sami promenu adrese gateway-a:
-                posle promene im unesite novi kod. Zato gateway-u u ruteru dodelite stalnu adresu
-                (DHCP rezervacija).
+                Uređaji odobreni na kasi dok interneta nije bilo ne prate sami promenu adrese
+                gateway-a: posle promene ih ponovo odobrite. Zato gateway-u u ruteru dodelite stalnu
+                adresu (DHCP rezervacija).
               </p>
             </details>
 
@@ -754,9 +752,6 @@ function StatusLabel({
   now: number;
   stale: boolean;
 }) {
-  if (device.status === 'waiting') {
-    return <Badge tone="amber">Čeka kod</Badge>;
-  }
   if (device.status === 'linked') {
     return <Badge tone="sky">Povezan</Badge>;
   }

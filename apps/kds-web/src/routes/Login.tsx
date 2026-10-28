@@ -173,8 +173,8 @@ function EmailLogin() {
 }
 
 /**
- * Behind the gateway the kitchen screen has no staff login: this route is the code screen
- * ("Unesite kod"). The email form stays for the cloud-served build.
+ * Behind the gateway the kitchen screen has no staff login: this route is the pairing screen
+ * ("Čeka odobrenje"). The email form stays for the cloud-served build.
  */
 export function Login() {
   return servedByGateway() ? <Pairing /> : <EmailLogin />;

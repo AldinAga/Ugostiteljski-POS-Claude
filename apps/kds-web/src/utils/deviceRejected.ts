@@ -10,15 +10,15 @@ import { appPath } from '@/utils/gatewayMode';
 export const DEVICE_ID_HEADER = 'X-Device-ID';
 export const DEVICE_CREDENTIAL_HEADER = 'X-Device-Credential';
 
-/** Router path of the code screen ("Unesite kod"): the login route renders it in gateway mode. */
+/** Router path of the pairing screen ("Čeka odobrenje"): the login route renders it in gateway mode. */
 export const PAIRING_ROUTE = '/login';
 
 /**
  * Codes that say the TERMINAL itself is dead or unusable, matched on the code only (never on
  * message text, which the cloud also uses for failures that are not about this screen):
  *  - DEVICE_UNAUTHORIZED: the gateway's own default-deny answer ({error:{code}});
- *  - TERMINAL_NOT_LINKED: the gateway's 503 for a screen it paired without the cloud (the old
- *    6-digit code), which can never call the cloud and needs a new code;
+ *  - TERMINAL_NOT_LINKED: the gateway's 503 for a screen it paired without the cloud, which can
+ *    never call the cloud and has to be approved again;
  *  - TERMINAL_REFUSED: the cloud's 401 once the gateway authenticated and the terminal is
  *    unknown, revoked or not this gateway's ({code} at the top level).
  * A plain 401 or a 503 without one of these codes (a cloud outage) is NOT a dead screen.
@@ -29,7 +29,7 @@ const DEVICE_REJECTION_CODES = new Set([
   'TERMINAL_REFUSED',
 ]);
 
-export const REPAIR_NOTICE = 'Ekran treba ponovo povezati — zatražite novi kod od menadžera.';
+export const REPAIR_NOTICE = 'Ekran treba ponovo povezati — zatražite odobrenje.';
 /** `kds_`: the till shares this origin behind the gateway, and has notices of its own. */
 const NOTICE_KEY = 'kds_pairing_notice';
 
@@ -48,7 +48,7 @@ export function isDeviceRejectionBody(data: unknown): boolean {
 }
 
 /**
- * TERMINAL_PENDING: the gateway's 503 for a till or screen that was added with a 6-digit code
+ * TERMINAL_PENDING: the gateway's 503 for a till or screen that was approved on a till
  * while the internet was down and is not yet linked to the cloud. It is NOT a dead device: the
  * credential stays, the call just cannot succeed yet, and the person is told to wait.
  */

@@ -33,8 +33,8 @@ export function MigrationBannerView({ url }: { url: string | null }) {
         Ovaj ekran se seli na gateway. Otvorite{' '}
         <a className={styles.link} href={url}>
           {url}
-        </a>{' '}
-        i unesite novi kod iz Upravljanja lokalom.
+        </a>
+        ; ekran će tamo zatražiti odobrenje, a vi ga odobrite u Upravljanju lokalom.
       </p>
     </div>
   );

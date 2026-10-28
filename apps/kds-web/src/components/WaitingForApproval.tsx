@@ -24,8 +24,6 @@ export const PRIVATE_WINDOW_MESSAGE =
 interface Props {
   /** A line the pairing store already holds (e.g. why this screen was sent back here). */
   notice?: string | null;
-  /** Until codes are retired: the way to the code entry for a manager who has one. */
-  onUseCode?: () => void;
 }
 
 /**
@@ -34,7 +32,7 @@ interface Props {
  * Every change of state is announced through one polite live region. The till has the same
  * screen (apps/pos-web/src/features/pairing/WaitingForApproval.tsx).
  */
-export function WaitingForApproval({ notice, onUseCode }: Props) {
+export function WaitingForApproval({ notice }: Props) {
   const approval = useApprovalRequest('kds');
   const [privateWindow, setPrivateWindow] = useState(false);
 
@@ -106,14 +104,6 @@ export function WaitingForApproval({ notice, onUseCode }: Props) {
           <button type="button" className={loginStyles.submit} onClick={approval.retry}>
             Zatraži ponovo
           </button>
-        )}
-
-        {onUseCode && state !== 'approved' && (
-          <p className={styles.hint}>
-            <button type="button" className={styles.link} onClick={onUseCode}>
-              Imam kod
-            </button>
-          </p>
         )}
       </div>
     </div>

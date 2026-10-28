@@ -119,7 +119,7 @@ describe('a rejected device on a cloud API call', () => {
   });
 
   it('clears an unlinked till (TERMINAL_NOT_LINKED) and shows the gateway message on the code screen', () => {
-    const message = 'Ovaj uređaj nije povezan sa oblakom. Zamolite menadžera da napravi novi kod.';
+    const message = 'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo.';
     handleApiError(rejected(503, { error: { code: 'TERMINAL_NOT_LINKED', message } }));
     expect(readDeviceCredential()).toBeNull();
     expect(window.location.href).toBe('/pairing');

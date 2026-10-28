@@ -425,7 +425,7 @@ describe('POS auth store: PIN alone on a paired terminal', () => {
     await expect(useAuthStore.getState().loginWithPin('1234')).rejects.toThrow();
 
     expect(useAuthStore.getState().error).toBe(
-      'Terminal treba ponovo povezati — zatražite novi kod od menadžera.'
+      'Terminal treba ponovo povezati — zatražite odobrenje.'
     );
   });
 

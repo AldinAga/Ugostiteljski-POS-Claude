@@ -116,7 +116,7 @@ export function Station() {
         <div className={styles.empty}>
           <h2>Nije podešena lokacija</h2>
           {gateway ? (
-            <p>Ovaj ekran nema lokal. Odvežite ga i povežite novim kodom.</p>
+            <p>Ovaj ekran nema lokal. Odvežite ga i zatražite odobrenje ponovo.</p>
           ) : (
             <>
               <p>

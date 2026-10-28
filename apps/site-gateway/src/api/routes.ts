@@ -5,12 +5,7 @@ import { Type } from '@sinclair/typebox';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 import type { HardLockManager } from '../components/hard-lock.js';
-import {
-  INVALID_CODE_OUTCOME,
-  PairingCodeLimitError,
-  type CloudRedeemOutcome,
-  type DevicePairingService,
-} from '../components/device-pairing.js';
+import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import {
   getOutboxStatus,
@@ -25,11 +20,11 @@ import { requireEmployee, type EmployeeAssertionVerifier } from '../core/employe
 
 /**
  * Every route below is protected by the default-deny device-auth hook (core/device-auth.ts),
- * except `POST /api/pairing/verify` (a not-yet-paired device holds no credential; its control
- * is the one-time code plus the rate limiter here) and `POST /api/pairing/generate` (device
- * credential OR operator admin token). The other pairing routes a credential-less device uses
- * (redeem, adopt, and asking to be approved: `/api/pairing/requests`) carry their own controls,
- * described at each route.
+ * except the pairing routes a credential-less device uses: asking to be approved
+ * (`/api/pairing/requests`) and adopting a new gateway address (`/api/pairing/adopt`). Each
+ * carries its own controls, described at the route. Tills and kitchen screens no longer type
+ * codes: the code routes (generate, verify, redeem) are gone, not merely unused, because a
+ * registered credential-free route is a door on the LAN whether or not anything calls it.
  *
  * Every route that takes a body / params / query declares a typebox `schema`, so a malformed
  * request is rejected by Fastify's validator BEFORE any handler -- and before any database
@@ -42,18 +37,6 @@ const KeyParams = Type.Object(
   { key: Type.String({ minLength: 1, maxLength: 128 }) },
   { additionalProperties: false }
 );
-
-/**
- * What a person typed -> the code to send, or null when it cannot be a code. Strips spaces and
- * hyphens and uppercases, then accepts only 8 letters/digits. This is a SHAPE check, not the
- * code alphabet: the alphabet lives in @pos/contracts (isWellFormedCode) and the cloud applies it
- * when it hashes; copying it here would let the two drift apart and refuse a valid code.
- */
-export function normaliseTypedCode(input: string): string | null {
-  if (input.length > 64) return null;
-  const code = input.replace(/[\s-]+/g, '').toUpperCase();
-  return /^[A-Z0-9]{8}$/.test(code) ? code : null;
-}
 
 export interface ApiRouteDeps {
   pairingLimiter?: PairingAttemptLimiter;
@@ -452,216 +435,14 @@ export function registerApiRoutes(
     return reply.send(state);
   });
 
-  // Device pairing routes.
+  // Device pairing routes. A new till or kitchen screen asks to be approved (below); the typed
+  // code routes it once used (generate, verify, redeem) were removed with the codes themselves.
   //
-  // MINT: authorised by an already-paired device credential OR the operator's
-  // GATEWAY_ADMIN_TOKEN (see core/device-auth.ts ADMIN_TOKEN_ROUTES). Previously this was open
-  // to anyone on the LAN, which made the whole pairing scheme decorative.
-  gateway.post(
-    '/api/pairing/generate',
-    {
-      schema: {
-        body: Type.Optional(
-          Type.Object(
-            {
-              deviceType: Type.Optional(
-                Type.Union([Type.Literal('pos'), Type.Literal('kds'), Type.Literal('mobile')])
-              ),
-              name: Type.Optional(Type.String({ maxLength: 200 })),
-            },
-            { additionalProperties: false }
-          )
-        ),
-      },
-    },
-    async (request, reply) => {
-      const body = request.body as
-        { deviceType?: 'pos' | 'kds' | 'mobile'; name?: string } | undefined;
-      const deviceType = body?.deviceType ?? 'pos';
-
-      // A code made here becomes a permanent cloud-linked device on the next heartbeat, so who may
-      // make one matters: the operator (service token), or a till. A kitchen screen, an older
-      // untyped pairing or a mobile device holds a credential that must not buy new tills (and
-      // revoking it would not revoke what it made). A till may also not make a mobile code.
-      if (!request.isGatewayAdmin) {
-        if (request.device?.deviceType !== 'pos') {
-          return reply.status(403).send({
-            error: {
-              code: 'PAIRING_NOT_ALLOWED',
-              message: 'Kod za novi uređaj može da napravi samo kasa.',
-            },
-          });
-        }
-        if (deviceType === 'mobile') {
-          return reply.status(403).send({
-            error: {
-              code: 'PAIRING_TYPE_NOT_ALLOWED',
-              message: 'Sa kase može da se napravi kod samo za kasu ili kuhinjski ekran.',
-            },
-          });
-        }
-      }
-
-      let code;
-      try {
-        code = await devicePairing.generatePairingCode(deviceType, body?.name);
-      } catch (err) {
-        if (err instanceof PairingCodeLimitError) {
-          return reply.status(403).send({
-            error: {
-              code: 'TOO_MANY_LIVE_CODES',
-              message:
-                'Već postoji 5 važećih kodova. Iskoristite ih ili sačekajte da isteknu, pa pokušajte ponovo.',
-            },
-          });
-        }
-        throw err;
-      }
-      return reply.send({
-        code: code.code,
-        expiresAt: code.expiresAt,
-        deviceType: code.deviceType,
-        siteId: devicePairing.getSiteId(),
-      });
-    }
-  );
-
-  // REDEEM: the one unauthenticated write route (see core/device-auth.ts EXEMPT_ROUTES).
-  // Rate limited because a 6-digit code is otherwise enumerable inside its own 5-minute TTL.
-  gateway.post(
-    '/api/pairing/verify',
-    {
-      schema: {
-        body: Type.Object(
-          {
-            code: Type.String({ minLength: 6, maxLength: 6, pattern: '^[0-9]{6}$' }),
-            name: Type.Optional(Type.String({ maxLength: 200 })),
-            // The kind of screen typing the code, so a kitchen code is refused on a till before
-            // anything is stored. Optional: older bundles send none.
-            deviceType: Type.Optional(Type.Union([Type.Literal('pos'), Type.Literal('kds')])),
-          },
-          { additionalProperties: false }
-        ),
-      },
-    },
-    async (request, reply) => {
-      const body = request.body as { code: string; name?: string; deviceType?: 'pos' | 'kds' };
-      const clientKey = request.ip ?? 'unknown';
-
-      if (pairingLimiter.isBlocked(clientKey)) {
-        logger.warn({ clientKey }, 'Pairing redemption rate limit hit');
-        return reply
-          .status(429)
-          .header('retry-after', String(pairingLimiter.retryAfterSeconds()))
-          .send({ error: 'Too many pairing attempts. Try again later.' });
-      }
-
-      const result = await devicePairing.verifyPairingCode(body.code, body.name, body.deviceType);
-      if (!result.success) {
-        // A type mismatch counts too: it proves the code is live, which is what a guesser wants.
-        pairingLimiter.recordFailure(clientKey);
-        if (result.errorCode) {
-          return reply
-            .status(400)
-            .send({ error: { code: result.errorCode, message: result.errorMessage } });
-        }
-        return reply.status(400).send({ error: result.error });
-      }
-
-      // The plaintext credential is returned HERE and only here. The terminal must persist it
-      // and present it as X-Device-Credential from now on; the gateway keeps only the digest.
-      return reply.send({
-        device: result.device,
-        credential: result.credential,
-        deviceType: result.deviceType,
-      });
-    }
-  );
-
-  // REDEEM THROUGH THE CLOUD: a till or kitchen screen types the code the manager made in
-  // Upravljanje lokalom. Also unauthenticated by necessity (the device holds no credential yet),
-  // so the code is the only control and this is a guessing target. In order:
-  //   1. the throttle, before anything else: a blocked client costs no hashing and no cloud call;
-  //   2. the shape check, before any cloud call: a malformed code is answered EXACTLY like an
-  //      unknown one (same status, same body) and counted the same, so the response never tells a
-  //      guesser which part of the code was wrong. The gateway only checks what a person typed
-  //      against 8 letters/digits; whether it is a real code is the cloud's single-use claim;
-  //   3. the claim. Only refusals that say "this code is wrong" count as failures; the cloud being
-  //      down does not lock a restaurant out of pairing.
-  // The body schema is deliberately loose: a strict one would answer a malformed code with a
-  // validation error that looks different from an unknown code.
-  gateway.post(
-    '/api/pairing/redeem',
-    {
-      schema: {
-        body: Type.Object({
-          code: Type.Optional(Type.Any()),
-          name: Type.Optional(Type.Any()),
-        }),
-      },
-    },
-    async (request, reply) => {
-      const body = (request.body ?? {}) as { code?: unknown; name?: unknown };
-      const clientKey = request.ip ?? 'unknown';
-
-      // Take the slot NOW, in the same synchronous step as the check: the cloud call below is
-      // slow, and a check-then-record-after pattern lets a parallel burst all pass the check.
-      const slot = pairingLimiter.reserve(clientKey);
-      if (slot === null) {
-        logger.warn({ clientKey }, 'Pairing redemption rate limit hit');
-        return reply
-          .status(429)
-          .header('retry-after', String(pairingLimiter.retryAfterSeconds()))
-          .send({
-            error: {
-              code: 'TOO_MANY_ATTEMPTS',
-              message: 'Previše pokušaja. Sačekajte nekoliko minuta i pokušajte ponovo.',
-            },
-          });
-      }
-
-      const code = typeof body.code === 'string' ? normaliseTypedCode(body.code) : null;
-      const sendOutcome = (outcome: Extract<CloudRedeemOutcome, { ok: false }>) => {
-        if (outcome.retryAfterSeconds)
-          reply.header('retry-after', String(outcome.retryAfterSeconds));
-        return reply
-          .status(outcome.status)
-          .send({ error: { code: outcome.code, message: outcome.message } });
-      };
-
-      if (code === null) {
-        // The reserved slot stays taken: a malformed code is a failed guess.
-        return sendOutcome(INVALID_CODE_OUTCOME);
-      }
-
-      const name =
-        typeof body.name === 'string' && body.name.trim()
-          ? body.name.trim().slice(0, 150)
-          : undefined;
-      const result = await devicePairing.redeemFromCloud({ code, name });
-      // Only a refusal that says "this code is wrong" keeps its slot; success and every fault of
-      // the cloud or the gateway give it back, so they cannot lock a restaurant out of pairing.
-      if (!result.ok && !result.countsAsFailure) pairingLimiter.release(clientKey, slot);
-      if (!result.ok) return sendOutcome(result);
-      pairingLimiter.release(clientKey, slot);
-
-      // The plaintext credential is returned HERE and only here, after the row holding its
-      // digest is stored. The gateway keeps only the digest.
-      return reply.send({
-        device: result.device,
-        credential: result.credential,
-        locatorToken: result.locatorToken,
-        deviceType: result.deviceType,
-        kitchenStationId: result.kitchenStationId,
-      });
-    }
-  );
-
-  // ADOPT: a terminal paired through the cloud code, opened on this gateway's NEW address (DHCP
-  // gave it another one), has no credential on this origin. It proves who it is with its locator
-  // token and gets a fresh credential; the old one stops working. Unauthenticated for the same
-  // reason as redeem, so it shares redeem's limiter: the slot is taken first, kept on a refusal
-  // and given back on a success. The token is a 256-bit secret, so the limiter is defence in
+  // ADOPT: a terminal the cloud registered (an owner's approval), opened on this gateway's NEW
+  // address (DHCP gave it another one), has no credential on this origin. It proves who it is with
+  // its locator token and gets a fresh credential; the old one stops working. Unauthenticated by
+  // necessity, so it shares the pairing limiter: the slot is taken first, kept on a refusal and
+  // given back on a success. The token is a 256-bit secret, so the limiter is defence in
   // depth, not the control. The body schema is loose so every malformed body is answered like an
   // unknown token.
   gateway.post(

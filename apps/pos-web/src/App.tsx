@@ -29,11 +29,9 @@ import {
  */
 function PairingGuard({ children }: { children: React.ReactNode }) {
   const isPaired = usePairingStore((state) => state.isPaired);
-  const location = useLocation();
 
   if (!isPaired) {
-    // The fragment is kept: a till opened with #kod=... pairs itself on the pairing screen.
-    return <Navigate to={{ pathname: '/pairing', hash: location.hash }} replace />;
+    return <Navigate to="/pairing" replace />;
   }
 
   return <>{children}</>;

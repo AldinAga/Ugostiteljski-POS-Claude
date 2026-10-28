@@ -32,8 +32,8 @@ export function MigrationBannerView({ url }: { url: string | null }) {
         Ovaj ekran se seli na gateway. Otvorite{' '}
         <a className="migration-banner-link" href={url}>
           {url}
-        </a>{' '}
-        i unesite novi kod iz Upravljanja lokalom.
+        </a>
+        ; kasa će tamo zatražiti odobrenje, a vi je odobrite u Upravljanju lokalom.
       </p>
       <p className="migration-banner-text">
         Zaposleni se ubuduće prijavljuju samo PIN-om; PIN postavite u Upravljanju lokalom.

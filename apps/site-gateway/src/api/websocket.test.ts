@@ -35,7 +35,7 @@ function makeDb(): Database.Database {
   return db;
 }
 
-/** Inserts a paired device exactly as DevicePairingService.verifyPairingCode does. */
+/** Inserts a paired device as DevicePairingService stores one: only the credential digest. */
 function pairDevice(db: Database.Database, id: string): { id: string; credential: string } {
   const credential = generateDeviceCredential();
   db.prepare(

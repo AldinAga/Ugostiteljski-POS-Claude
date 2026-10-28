@@ -91,8 +91,8 @@ export function setupWebSocket(gateway: FastifyInstance, logger: Logger): void {
 /**
  * `pairing:generate` / `pairing:verify` message types used to be handled here too, as a second,
  * full reimplementation of the HTTP pairing endpoints (api/routes.ts) reachable over this
- * socket. No POS/KDS/mobile client has ever sent them (grep the monorepo for the string --
- * pairing goes exclusively through `POST /api/pairing/generate` / `verify`), and the duplicate
+ * socket. No POS/KDS/mobile client has ever sent them (pairing went exclusively through the
+ * HTTP routes, which have since been replaced by approval requests), and the duplicate
  * had neither of the two controls the HTTP route was deliberately given:
  *   - `pairing:generate` skipped the admin-token-or-paired-device gate in
  *     core/device-auth.ts's ADMIN_TOKEN_ROUTES.

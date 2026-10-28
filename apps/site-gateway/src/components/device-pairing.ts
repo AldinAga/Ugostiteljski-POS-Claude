@@ -1,16 +1,9 @@
-import { randomBytes, randomUUID } from 'crypto';
+import { randomBytes } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import { generateDeviceCredential, sha256Hex, timingSafeEqualHex } from '../core/device-auth.js';
-import type { TerminalClaim, TerminalClaimClient } from './cloud-terminal-claim.js';
-
-export interface DevicePairingCode {
-  code: string;
-  expiresAt: string;
-  deviceType: 'pos' | 'kds' | 'mobile';
-  name?: string;
-}
+import type { TerminalClaim } from './cloud-terminal-claim.js';
 
 export interface PairedDevice {
   id: string;
@@ -23,52 +16,15 @@ export interface PairedDevice {
   updatedAt: string;
 }
 
-export interface DevicePairingResult {
-  success: boolean;
-  device?: PairedDevice;
-  /**
-   * The plaintext device credential, returned EXACTLY ONCE, only on a successful redemption.
-   * Only its SHA-256 digest is persisted; it is never logged and cannot be re-read afterwards.
-   * The terminal must store it and send it as `X-Device-Credential` on every later request.
-   */
-  credential?: string;
-  /** The type the code was made for; what a screen compares against its own kind. */
-  deviceType?: 'pos' | 'kds' | 'mobile';
-  error?: string;
-  /** Set only when the code is good but made for another kind of device. */
-  errorCode?: 'DEVICE_TYPE_MISMATCH';
-  /** Serbian, shown to the person at the screen. */
-  errorMessage?: string;
-}
-
 /**
- * Said when a 6-digit code meets the wrong kind of screen. The code was made on a paired till
- * while the internet may be down, so unlike the cloud-code wording it does not send anyone to
- * Upravljanje lokalom.
+ * One answer for every refused adoption (unknown, revoked, malformed, another kind of screen):
+ * nothing tells them apart. The wire code stays INVALID_CODE because shipped apps match on it.
  */
-function deviceTypeMismatchMessage(codeType: DevicePairingCode['deviceType']): string {
-  if (codeType === 'kds') return 'Ovaj kod je za kuhinjski ekran. Napravite kod za kasu.';
-  if (codeType === 'pos') return 'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.';
-  return 'Ovaj kod nije za ovu vrstu uređaja.';
-}
-
-/** Most 6-digit codes that may be live at once on one gateway. */
-export const MAX_LIVE_CODES = 5;
-
-/** Thrown by generatePairingCode when MAX_LIVE_CODES codes are already live. */
-export class PairingCodeLimitError extends Error {
-  constructor() {
-    super('Too many live pairing codes');
-    this.name = 'PairingCodeLimitError';
-  }
-}
-
-/** One answer for an unknown, used, expired or malformed code: nothing tells them apart. */
 export const INVALID_CODE_OUTCOME = {
   ok: false,
   status: 400,
   code: 'INVALID_CODE',
-  message: 'Kod nije ispravan ili je istekao. U Upravljanju lokalom napravite novi.',
+  message: 'Uređaj nije prepoznat. Zatražite odobrenje ponovo.',
 } as const;
 
 const LOCAL_STORE_FAILED_OUTCOME = {
@@ -76,7 +32,7 @@ const LOCAL_STORE_FAILED_OUTCOME = {
   status: 500,
   code: 'LOCAL_STORE_FAILED',
   message:
-    'Kod je potrošen, ali uređaj nije sačuvan na gateway-u. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom i napravi novi kod.',
+    'Uređaj je odobren, ali nije sačuvan na gateway-u. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom, pa zatražite odobrenje ponovo.',
 } as const;
 
 export type CloudRedeemOutcome =
@@ -94,7 +50,7 @@ export type CloudRedeemOutcome =
       status: 400 | 429 | 500 | 502 | 503;
       code: string;
       message: string;
-      /** The refusal says the CODE was wrong: it counts toward the guessing limiter. */
+      /** The refusal says the TOKEN was wrong: it counts toward the guessing limiter. */
       countsAsFailure?: boolean;
       retryAfterSeconds?: number;
     };
@@ -125,136 +81,31 @@ function toPairedDevice(row: DeviceRow): PairedDevice {
 }
 
 /**
- * Device Pairing Service
+ * The gateway's local record of its tills and kitchen screens.
  *
- * 1. Gateway generates a short-lived pairing code
- * 2. Device enters the code
- * 3. Gateway verifies and registers the device
- * 4. Device receives a device ID for future authentication
+ * A terminal arrives one of two ways, both through an approved pairing request: the owner approved
+ * it in the cloud (storeCloudTerminal), or a manager approved it on a till while the internet was
+ * down (mintLocalTerminal). Either way its credential is minted here, once. Typed pairing codes
+ * (the gateway's own 6-digit ones and the cloud's 8-character ones) are retired.
  */
 export class DevicePairingService {
   private db: Database.Database;
   private config: Config;
   private logger: Logger;
   private siteId: string;
-  private pendingCodes: Map<string, DevicePairingCode> = new Map();
-  private readonly CODE_TTL_MS = 5 * 60 * 1000;
-  private cleanupTimer: NodeJS.Timeout | null = null;
 
-  constructor(
-    config: Config,
-    db: Database.Database,
-    logger: Logger,
-    /** Null/absent when the gateway has no cloud identity: redeem then refuses honestly. */
-    private readonly cloudClaim?: TerminalClaimClient | null
-  ) {
+  constructor(config: Config, db: Database.Database, logger: Logger) {
     this.config = config;
     this.db = db;
     this.logger = logger;
     this.siteId = config.SITE_ID ?? config.DEVICE_ID ?? 'site-' + randomBytes(4).toString('hex');
 
-    this.loadPersistedCodes();
-    this.startCleanupInterval();
-  }
-
-  /** Codes made here that are neither expired nor used. */
-  liveCodeCount(): number {
-    const now = Date.now();
-    let live = 0;
-    for (const pairingCode of this.pendingCodes.values()) {
-      if (new Date(pairingCode.expiresAt).getTime() > now) live += 1;
-    }
-    return live;
-  }
-
-  async generatePairingCode(
-    deviceType: 'pos' | 'kds' | 'mobile',
-    name?: string
-  ): Promise<DevicePairingCode> {
-    // Checked and stored in the same synchronous step (no await between), so two requests at once
-    // cannot both pass the check. Each live code is a permanent cloud-linked device waiting to
-    // happen, and a 6-digit code is guessable inside its TTL, so the number is kept small.
-    if (this.liveCodeCount() >= MAX_LIVE_CODES) throw new PairingCodeLimitError();
-
-    const code = this.generateNumericCode();
-    const expiresAt = new Date(Date.now() + this.CODE_TTL_MS).toISOString();
-
-    const pairingCode: DevicePairingCode = {
-      code,
-      expiresAt,
-      deviceType,
-      name,
-    };
-
-    this.pendingCodes.set(code, pairingCode);
-    this.persistCode(code, pairingCode);
-
-    // Never the code: anyone who reads the log could pair a device with it inside its TTL.
-    this.logger.info({ deviceType, expiresAt }, 'Generated pairing code');
-    return pairingCode;
+    this.dropRetiredCodes();
   }
 
   /**
-   * `expectedType` is the kind of screen that typed the code. When it is given and differs from
-   * the type the code was made for, nothing is stored and the code is NOT spent: the right screen
-   * can still use it, and the wrong one leaves no credentialed row behind.
-   */
-  async verifyPairingCode(
-    code: string,
-    deviceName?: string,
-    expectedType?: 'pos' | 'kds'
-  ): Promise<DevicePairingResult> {
-    let pairingCode = this.pendingCodes.get(code);
-
-    if (!pairingCode) {
-      const persisted = this.getPersistedCode(code);
-      if (persisted) {
-        this.pendingCodes.set(code, persisted);
-        pairingCode = persisted;
-      } else {
-        return { success: false, error: 'Invalid or expired pairing code' };
-      }
-    }
-
-    if (new Date(pairingCode.expiresAt).getTime() < Date.now()) {
-      this.pendingCodes.delete(code);
-      this.deletePersistedCode(code);
-      return { success: false, error: 'Pairing code expired' };
-    }
-
-    if (expectedType && pairingCode.deviceType !== expectedType) {
-      return {
-        success: false,
-        error: 'Pairing code is for another device type',
-        errorCode: 'DEVICE_TYPE_MISMATCH',
-        errorMessage: deviceTypeMismatchMessage(pairingCode.deviceType),
-      };
-    }
-
-    const deviceId = randomUUID();
-    const name =
-      deviceName?.trim() ||
-      pairingCode.name?.trim() ||
-      (pairingCode.deviceType === 'kds'
-        ? 'Kuhinjski ekran'
-        : pairingCode.deviceType === 'pos'
-          ? 'Kasa'
-          : `${pairingCode.deviceType}-${deviceId.slice(0, 6)}`);
-
-    const { device: pairedDevice, credential } = this.mintLocalTerminal({
-      deviceId,
-      deviceType: pairingCode.deviceType,
-      name,
-    });
-
-    this.pendingCodes.delete(code);
-    this.deletePersistedCode(code);
-    return { success: true, device: pairedDevice, credential, deviceType: pairingCode.deviceType };
-  }
-
-  /**
-   * Stores a terminal this gateway pairs on its own, with no cloud call: a 6-digit code, or a
-   * waiting device a manager approved on a till while the internet was down. Origin 'local' is
+   * Stores a terminal this gateway pairs on its own, with no cloud call: a waiting device a
+   * manager approved on a till while the internet was down. Origin 'local' is
    * what makes it offline-paired: the heartbeat reports it as such and the cloud registers it
    * under this very id (components/terminal-report.ts). Synchronous, so a caller can run it
    * inside the transaction that claims what it is minted for.
@@ -262,11 +113,10 @@ export class DevicePairingService {
    * `deviceId` must be a UUID: the cloud only accepts UUIDs for an offline-paired terminal (the
    * heartbeat report counts anything else as legacy and never links it).
    */
-  mintLocalTerminal(input: {
-    deviceId: string;
-    deviceType: 'pos' | 'kds' | 'mobile';
-    name: string;
-  }): { device: PairedDevice; credential: string } {
+  mintLocalTerminal(input: { deviceId: string; deviceType: 'pos' | 'kds'; name: string }): {
+    device: PairedDevice;
+    credential: string;
+  } {
     const { deviceId } = input;
     const now = new Date().toISOString();
 
@@ -321,97 +171,14 @@ export class DevicePairingService {
   }
 
   /**
-   * Redeems a code a till or kitchen screen typed on this gateway, by claiming it at the cloud.
-   *
-   * The cloud's claim is the single-use gate: one UPDATE spends the code and registers the
-   * terminal, so a second attempt (or two at once) gets INVALID_CODE and no second terminal. The
-   * gateway therefore does not look the code up, hash it or remember it; it only normalises its
-   * shape in the route and stores what the cloud returns.
-   *
-   * The credential is minted here, after a successful claim, and only returned once the row that
-   * holds its digest is stored: a credential nobody can verify must never leave this method.
-   * If the local insert fails the code is already spent, so the cloud terminal id is logged for
-   * support to revoke and the caller gets an honest 500 instead of a credential.
-   */
-  async redeemFromCloud(input: { code: string; name?: string }): Promise<CloudRedeemOutcome> {
-    if (!this.cloudClaim) {
-      return {
-        ok: false,
-        status: 503,
-        code: 'GATEWAY_NOT_LINKED',
-        message:
-          'Gateway nije povezan sa oblakom, pa ne može da primi kod. Povežite ga na stranici gateway-a.',
-      };
-    }
-
-    const outcome = await this.cloudClaim.claim(input);
-    switch (outcome.kind) {
-      case 'unreachable':
-        return {
-          ok: false,
-          status: 503,
-          code: 'CLOUD_UNREACHABLE',
-          message:
-            'Nema veze sa oblakom. Proverite internet gateway-a ili zamolite menadžera da doda uređaj sa već povezane kase.',
-        };
-      case 'gateway_rejected':
-        // Not a verdict on the code, and not told to the device as one: the gateway's own cloud
-        // identity is broken, which an operator has to fix.
-        this.logger.error('The cloud rejected this gateway while claiming a terminal code');
-        return {
-          ok: false,
-          status: 503,
-          code: 'GATEWAY_REJECTED',
-          message:
-            'Oblak ne prihvata ovaj gateway. Zamolite menadžera da ga ponovo poveže sa oblakom.',
-        };
-      case 'rate_limited':
-        return {
-          ok: false,
-          status: 429,
-          code: 'CLOUD_RATE_LIMITED',
-          message: 'Previše pokušaja. Sačekajte minut i pokušajte ponovo.',
-          retryAfterSeconds: 60,
-        };
-      case 'refused':
-        return outcome.code === 'CODE_OTHER_LOCATION'
-          ? {
-              ok: false,
-              status: 400,
-              code: 'CODE_OTHER_LOCATION',
-              message:
-                'Ovaj kod je napravljen za drugi lokal. U Upravljanju lokalom ovog lokala napravite novi kod.',
-              countsAsFailure: true,
-            }
-          : { ...INVALID_CODE_OUTCOME, countsAsFailure: true };
-      case 'claimed_unreadable':
-        // The cloud spent the code and registered a terminal, but we cannot read which. Say so
-        // loudly: a manager has to find and remove that orphan in Upravljanje lokalom.
-        this.logger.error(
-          {
-            gatewayDeviceId: this.config.DEVICE_ID,
-            claimedAt: new Date().toISOString(),
-            typedName: input.name ?? null,
-          },
-          'A terminal code was claimed at the cloud but its answer was unreadable; a cloud terminal now exists that this gateway does not know. Remove the newest unknown terminal of this location'
-        );
-        return LOCAL_STORE_FAILED_OUTCOME;
-      case 'claimed':
-        break;
-    }
-
-    return this.storeCloudTerminal(outcome.claim, input.name);
-  }
-
-  /**
-   * Stores a terminal the cloud registered under this gateway (a claimed code or an owner's
-   * approval) and mints its credential. Synchronous: the row exists before this returns, so a
+   * Stores a terminal the cloud registered under this gateway (an owner's approval) and mints
+   * its credential. Synchronous: the row exists before this returns, so a
    * caller that acknowledges anything to the cloud afterwards only acknowledges what is stored.
    */
   storeCloudTerminal(claim: TerminalClaim, typedName?: string): CloudRedeemOutcome {
     // The gateway is bound to one tenant and location. The cloud derives both from the gateway's
     // own row, so a different one is a cloud fault; storing it would put a foreign terminal on
-    // this gateway. The code is already spent, so the cloud id is logged for revocation.
+    // this gateway. The cloud terminal already exists, so its id is logged for revocation.
     if (
       (this.config.TENANT_ID && claim.tenantId !== this.config.TENANT_ID) ||
       (this.config.LOCATION_ID && claim.locationId !== this.config.LOCATION_ID)
@@ -425,7 +192,7 @@ export class DevicePairingService {
         status: 502,
         code: 'CLOUD_CLAIM_MISMATCH',
         message:
-          'Oblak je vratio uređaj za drugi lokal. Kod je potrošen; zamolite menadžera da ukloni uređaj u Upravljanju lokalom i napravi novi kod.',
+          'Oblak je vratio uređaj za drugi lokal. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom, pa zatražite odobrenje ponovo.',
       };
     }
     const now = new Date().toISOString();
@@ -462,7 +229,7 @@ export class DevicePairingService {
     } catch (err) {
       this.logger.error(
         { cloudDeviceId: claim.deviceId, err },
-        'A terminal code was claimed at the cloud but the terminal could not be stored on the gateway; revoke this cloud device'
+        'A terminal was registered at the cloud but could not be stored on the gateway; revoke this cloud device'
       );
       return LOCAL_STORE_FAILED_OUTCOME;
     }
@@ -491,18 +258,18 @@ export class DevicePairingService {
   }
 
   /**
-   * A terminal paired through the cloud code proves who it is with its locator token after the
+   * A terminal the cloud registered proves who it is with its locator token after the
    * gateway's address changed (the browser's storage is per origin, so the new address holds no
    * credential). The row is found by the token's digest, the digests are compared in constant
    * time, and the credential is ROTATED: the old one, wherever it still sits, stops working.
    *
    * Unknown, revoked and malformed all answer the same refusal as an invalid code, so the route
-   * tells a guesser nothing. The token is never logged. Offline-paired (6-digit) terminals never
-   * received a token, so they have no locator_hash and cannot adopt: they ask for a code.
+   * tells a guesser nothing. The token is never logged. Offline-approved terminals never received
+   * a token, so they have no locator_hash and cannot adopt: they ask to be approved again.
    */
   adoptByLocator(locatorToken: unknown, expectedType: unknown): CloudRedeemOutcome {
     const refused = { ...INVALID_CODE_OUTCOME, countsAsFailure: true } as const;
-    // The screen says which kind it is, like verifyPairingCode's expectedType: a till must never
+    // The screen says which kind it is: a till must never
     // take over a kitchen screen's identity (or the reverse). Required, and checked BEFORE the
     // credential rotates, so a wrong kind leaves the real device working.
     if (expectedType !== 'pos' && expectedType !== 'kds') return refused;
@@ -638,91 +405,21 @@ export class DevicePairingService {
     return this.siteId;
   }
 
-  stop(): void {
-    if (this.cleanupTimer) {
-      clearInterval(this.cleanupTimer);
-      this.cleanupTimer = null;
-    }
-  }
+  /** Nothing to stop since the code-expiry timer went with the codes; kept for its callers. */
+  stop(): void {}
 
-  private generateNumericCode(): string {
-    const bytes = randomBytes(3);
-    const num = bytes.readUIntBE(0, 3) % 1_000_000;
-    return num.toString().padStart(6, '0');
-  }
-
-  private persistCode(code: string, pairingCode: DevicePairingCode): void {
-    const key = `pairing_code_${code}`;
-    const value = JSON.stringify(pairingCode);
-    this.db
-      .prepare(
-        `INSERT INTO local_config (key, value, updated_at)
-         VALUES (?, ?, datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
-      )
-      .run(key, value);
-  }
-
-  private getPersistedCode(code: string): DevicePairingCode | null {
-    const key = `pairing_code_${code}`;
-    const row = this.db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(key) as
-      { value: string } | undefined;
-    if (!row) return null;
+  /**
+   * A gateway upgraded from a build that made 6-digit codes may still hold some in local_config.
+   * Nothing redeems them any more; they are removed so no stale secret lingers on disk.
+   */
+  private dropRetiredCodes(): void {
     try {
-      return JSON.parse(row.value) as DevicePairingCode;
-    } catch {
-      return null;
-    }
-  }
-
-  private deletePersistedCode(code: string): void {
-    const key = `pairing_code_${code}`;
-    this.db.prepare(`DELETE FROM local_config WHERE key = ?`).run(key);
-  }
-
-  private loadPersistedCodes(): void {
-    try {
-      const allConfigs = this.db
-        .prepare(`SELECT key, value FROM local_config WHERE key LIKE 'pairing_code_%'`)
-        .all() as Array<{ key: string; value: string }>;
-
-      const now = Date.now();
-      for (const config of allConfigs) {
-        try {
-          const pairingCode = JSON.parse(config.value) as DevicePairingCode;
-          if (new Date(pairingCode.expiresAt).getTime() > now) {
-            this.pendingCodes.set(pairingCode.code, pairingCode);
-          } else {
-            this.db.prepare(`DELETE FROM local_config WHERE key = ?`).run(config.key);
-          }
-        } catch {
-          this.db.prepare(`DELETE FROM local_config WHERE key = ?`).run(config.key);
-        }
-      }
-
-      this.logger.info({ count: this.pendingCodes.size }, 'Loaded persisted pairing codes');
+      const removed = this.db
+        .prepare(`DELETE FROM local_config WHERE key LIKE 'pairing_code_%'`)
+        .run().changes;
+      if (removed > 0) this.logger.info({ removed }, 'Removed retired pairing codes');
     } catch (err) {
-      this.logger.warn({ err }, 'Failed to load persisted pairing codes');
-    }
-  }
-
-  private startCleanupInterval(): void {
-    this.cleanupTimer = setInterval(() => {
-      const now = Date.now();
-      for (const [code, pairingCode] of this.pendingCodes.entries()) {
-        if (new Date(pairingCode.expiresAt).getTime() < now) {
-          this.pendingCodes.delete(code);
-          try {
-            this.deletePersistedCode(code);
-          } catch (err) {
-            this.logger.error({ err }, 'Failed to delete an expired pairing code');
-          }
-        }
-      }
-    }, 60_000);
-    // Do not keep process alive solely for cleanup
-    if (typeof this.cleanupTimer.unref === 'function') {
-      this.cleanupTimer.unref();
+      this.logger.warn({ err }, 'Failed to remove retired pairing codes');
     }
   }
 }

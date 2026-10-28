@@ -510,17 +510,17 @@ describe('Povezivanje restorana wizard', () => {
     it('a terminal goes to Na mreži only after being seen after the claim', async () => {
       devices = devicesWith({
         terminals: [
-          terminal({ id: 'a', name: 'Čeka', status: 'waiting' }),
           terminal({ id: 'b', name: 'Tek povezana', status: 'linked' }),
           terminal({ id: 'c', name: 'Javlja se', status: 'online', lastSeenAt: minutesAgo(0) }),
         ],
       });
       await openDevices();
       const rows = screen.getAllByTestId('device-row');
-      expect(within(rows[0]).getByText('Čeka kod')).toBeTruthy();
-      expect(within(rows[1]).getByText('Povezan')).toBeTruthy();
-      expect(within(rows[1]).queryByText('Na mreži')).toBeNull();
-      expect(within(rows[2]).getByText('Na mreži')).toBeTruthy();
+      expect(within(rows[0]).getByText('Povezan')).toBeTruthy();
+      expect(within(rows[0]).queryByText('Na mreži')).toBeNull();
+      expect(within(rows[1]).getByText('Na mreži')).toBeTruthy();
+      // Tills and kitchen screens no longer wait for a code; nothing on the page says they do.
+      expect(screen.queryByText('Čeka kod')).toBeNull();
     });
 
     it('Van mreže shows minutes since last seen', async () => {
@@ -535,7 +535,9 @@ describe('Povezivanje restorana wizard', () => {
       devices = devicesWith({ legacyTerminalCount: 3 });
       await openDevices();
       expect(
-        screen.getByText('Ranije upisani uređaji: 3. Povežite ih ponovo novim kodom.')
+        screen.getByText(
+          'Ranije upisani uređaji: 3. Na svakom otvorite adresu gateway-a i odobrite ga ponovo.'
+        )
       ).toBeTruthy();
     });
 
@@ -559,7 +561,7 @@ describe('Povezivanje restorana wizard', () => {
       devices = devicesWith({ terminals: [terminal({ id: 'dev-9' })] });
       await openDevices();
       fireEvent.click(screen.getByRole('button', { name: /Ukloni uređaj/ }));
-      expect(screen.getByText('Uređaj će morati ponovo da se poveže novim kodom.')).toBeTruthy();
+      expect(screen.getByText('Uređaj će morati ponovo da zatraži odobrenje.')).toBeTruthy();
       expect(revoke).not.toHaveBeenCalled();
 
       await act(async () => {
@@ -633,7 +635,7 @@ describe('Povezivanje restorana wizard', () => {
       const panel = screen.getByText('Ako se uređaj ne poveže sam').closest('details')!;
       expect(
         within(panel).getByText(
-          'Uređaji dodati šestocifrenim kodom sa kase ne prate sami promenu adrese gateway-a: posle promene im unesite novi kod. Zato gateway-u u ruteru dodelite stalnu adresu (DHCP rezervacija).'
+          'Uređaji odobreni na kasi dok interneta nije bilo ne prate sami promenu adrese gateway-a: posle promene ih ponovo odobrite. Zato gateway-u u ruteru dodelite stalnu adresu (DHCP rezervacija).'
         )
       ).toBeTruthy();
     });

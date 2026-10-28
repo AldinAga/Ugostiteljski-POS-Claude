@@ -40,7 +40,6 @@ export {
   useLocations,
   useGeneratePairingCode,
   usePairingCodeStatus,
-  useIssueTerminalCode,
   useLocationDevices,
   useRevokeDevice,
   useReplaceGateway,

@@ -44,9 +44,9 @@ export interface PairingRequestRow {
 }
 
 /**
- * The one-time body an approved device collects: exactly what `/api/pairing/redeem` returns. The
- * locator token is the cloud's, so a device approved on a till while the internet was down has
- * none, like one paired with a 6-digit code: after an address change it asks again.
+ * The one-time body an approved device collects (the shape the retired code redeem returned, so
+ * the apps' post-pairing step is unchanged). The locator token is the cloud's, so a device
+ * approved on a till while the internet was down has none: after an address change it asks again.
  */
 export type ApprovedOutcome = Omit<
   Extract<CloudRedeemOutcome, { ok: true }>,

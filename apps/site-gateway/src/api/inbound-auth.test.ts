@@ -152,7 +152,7 @@ async function buildHarness(
   return { db, app, pairing, fiscal, printQueue, limiter };
 }
 
-/** Inserts a paired device exactly as DevicePairingService.verifyPairingCode does. */
+/** Inserts a paired device as DevicePairingService stores one: only the credential digest. */
 function pairDevice(
   db: Database.Database,
   opts: {
@@ -221,7 +221,6 @@ const PROTECTED_ROUTES: Array<{
   { method: 'GET', url: '/api/entitlement/module/orders' },
   { method: 'GET', url: '/api/hard-lock/status' },
   { method: 'POST', url: '/api/hard-lock/refresh' },
-  { method: 'POST', url: '/api/pairing/generate', payload: { deviceType: 'pos' } },
   { method: 'GET', url: '/api/pairing/devices' },
   { method: 'DELETE', url: '/api/pairing/devices/dev-victim', effectTable: 'device' },
   { method: 'PATCH', url: '/api/pairing/devices/dev-victim', payload: { name: 'pwned' } },
@@ -463,29 +462,6 @@ describe('pairing bootstrap', () => {
     h.db.close();
   });
 
-  it('mints a pairing code for the operator admin token (bootstrap: no device paired yet)', async () => {
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/pairing/generate',
-      headers: { 'x-gateway-admin-token': ADMIN_TOKEN },
-      payload: { deviceType: 'pos' },
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json().code).toMatch(/^[0-9]{6}$/);
-  });
-
-  it('rejects a wrong admin token', async () => {
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/pairing/generate',
-      headers: { 'x-gateway-admin-token': 'not-the-token' },
-      payload: { deviceType: 'pos' },
-    });
-
-    expect(res.statusCode).toBe(401);
-  });
-
   it('serves the setup page at the bare gateway address, without a credential', async () => {
     const res = await h.app.inject({ method: 'GET', url: '/' });
     expect(res.statusCode).toBe(200);
@@ -548,91 +524,6 @@ describe('pairing bootstrap', () => {
     });
 
     expect(res.statusCode).toBe(401);
-  });
-
-  it('mints a pairing code for an already-paired device (no admin token needed)', async () => {
-    // Only a till may make a code (a kitchen screen or an untyped pairing is refused).
-    const good = pairDevice(h.db, {
-      id: 'dev-pos-1',
-      tenantId: TENANT_A,
-      locationId: LOCATION_A,
-      deviceType: 'pos',
-    });
-
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/pairing/generate',
-      headers: good.headers,
-      payload: { deviceType: 'kds' },
-    });
-
-    expect(res.statusCode).toBe(200);
-  });
-
-  it('redeems a code without a credential and returns the new credential exactly once', async () => {
-    const generated = await h.app.inject({
-      method: 'POST',
-      url: '/api/pairing/generate',
-      headers: { 'x-gateway-admin-token': ADMIN_TOKEN },
-      payload: { deviceType: 'pos' },
-    });
-    const code = generated.json().code as string;
-
-    // Redemption is the ONE exempt write route: a not-yet-paired terminal has no credential.
-    const redeemed = await h.app.inject({
-      method: 'POST',
-      url: '/api/pairing/verify',
-      payload: { code, name: 'POS 1' },
-    });
-
-    expect(redeemed.statusCode).toBe(200);
-    const credential = redeemed.json().credential as string;
-    expect(credential).toMatch(/^[0-9a-f]{64}$/);
-    // Only the digest is stored -- the plaintext exists nowhere in the database.
-    const row = h.db
-      .prepare('SELECT credential_hash, tenant_id, status FROM device WHERE id = ?')
-      .get(redeemed.json().device.id) as any;
-    expect(row.credential_hash).toBe(sha256Hex(credential));
-    expect(row.credential_hash).not.toBe(credential);
-    expect(row.tenant_id).toBe(TENANT_A);
-    expect(row.status).toBe('active');
-
-    // And it actually authenticates.
-    const authed = await h.app.inject({
-      method: 'GET',
-      url: '/api/pairing/devices',
-      headers: {
-        'x-device-id': redeemed.json().device.id,
-        'x-device-credential': credential,
-      },
-    });
-    expect(authed.statusCode).toBe(200);
-
-    // The code is single-use: replaying it does not mint a second credential.
-    const replay = await h.app.inject({
-      method: 'POST',
-      url: '/api/pairing/verify',
-      payload: { code },
-    });
-    expect(replay.statusCode).toBe(400);
-  });
-
-  it('rate limits brute-forced pairing codes (6 digits is otherwise enumerable in its own TTL)', async () => {
-    let sawRateLimit = false;
-    for (let i = 0; i < 15; i += 1) {
-      const res = await h.app.inject({
-        method: 'POST',
-        url: '/api/pairing/verify',
-        payload: { code: String(i).padStart(6, '0') },
-      });
-      if (res.statusCode === 429) {
-        sawRateLimit = true;
-        expect(res.headers['retry-after']).toBeTruthy();
-        break;
-      }
-      expect(res.statusCode).toBe(400);
-    }
-    expect(sawRateLimit).toBe(true);
   });
 
   it('revokes a device on unpair, and the revoked credential stops working immediately', async () => {
@@ -1139,12 +1030,6 @@ describe('request schema validation', () => {
         payload: { documentType: 'r', documentId: 'd', printerId: 'p' },
       },
       {
-        name: 'pairing generate with an unknown deviceType',
-        method: 'POST',
-        url: '/api/pairing/generate',
-        payload: { deviceType: 'fridge' },
-      },
-      {
         name: 'device registration with an unexpected extra field',
         method: 'POST',
         url: '/api/device',
@@ -1197,16 +1082,6 @@ describe('request schema validation', () => {
     for (const table of tables) {
       expect(`${table}=${countRows(h.db, table)}`).toBe(`${table}=${before[table]}`);
     }
-  });
-
-  it('rejects a malformed pairing code shape before touching the pairing service', async () => {
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/pairing/verify',
-      payload: { code: 'not-a-code' },
-    });
-
-    expect(res.statusCode).toBe(400);
   });
 });
 

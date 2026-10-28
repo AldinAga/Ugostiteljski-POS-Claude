@@ -82,7 +82,7 @@ describe('kitchen screen station (gateway mode)', () => {
   it('does not offer an environment location when the claim brought none', async () => {
     useSettingsStore.setState({ locationId: '' });
     renderDashboard();
-    await waitFor(() => expect(screen.getByText(/novim kodom/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/zatražite odobrenje ponovo/)).toBeInTheDocument());
     expect(stations.getAll).not.toHaveBeenCalled();
   });
 });

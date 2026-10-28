@@ -57,7 +57,7 @@ export interface CloudProxyOptions {
 
 /** Said to every till and kitchen screen of a gateway the cloud has unlinked. */
 export const GATEWAY_UNLINKED_MESSAGE =
-  'Ovaj gateway je odvezan od lokala. Uređaj povežite novim kodom.';
+  'Ovaj gateway je odvezan od lokala. Povežite gateway, pa na uređaju zatražite odobrenje ponovo.';
 
 /** Headers a browser must never be able to use to speak for a terminal, tenant or app. */
 const STRIPPED_CLIENT_HEADERS = [
@@ -73,7 +73,7 @@ const STRIPPED_CLIENT_HEADERS = [
   'origin',
 ];
 
-/** An offline-added terminal's id is a UUID (see DevicePairingService.verifyPairingCode). */
+/** An offline-added terminal's id is a UUID (see DevicePairingService.mintLocalTerminal). */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -212,7 +212,7 @@ export async function registerCloudProxy(
             error: {
               code: 'TERMINAL_NOT_LINKED',
               message:
-                'Ovaj uređaj ne može da se poveže sa oblakom jer gateway nije povezan sa oblakom. Povežite gateway, pa dodajte uređaj novim kodom.',
+                'Ovaj uređaj ne može da se poveže sa oblakom jer gateway nije povezan sa oblakom. Povežite gateway, pa zatražite odobrenje ponovo.',
             },
           });
         }
@@ -223,7 +223,7 @@ export async function registerCloudProxy(
             error: {
               code: 'TERMINAL_NOT_LINKED',
               message:
-                'Oblak nije prihvatio ovaj uređaj. Povežite ga novim kodom iz Upravljanja lokalom.',
+                'Oblak nije prihvatio ovaj uređaj. Zatražite odobrenje ponovo i odobrite ga u Upravljanju lokalom.',
             },
           });
         }
@@ -243,7 +243,7 @@ export async function registerCloudProxy(
           error: {
             code: 'TERMINAL_NOT_LINKED',
             message:
-              'Ovaj uređaj nije povezan sa oblakom. Zamolite menadžera da napravi novi kod u Upravljanju lokalom i unesite ga ponovo.',
+              'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo; vlasnik ili menadžer ga odobri u Upravljanju lokalom.',
           },
         });
       }

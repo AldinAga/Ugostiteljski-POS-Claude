@@ -18,11 +18,11 @@ import { setPairingNotice } from '@/utils/deviceRejected';
  */
 
 export const ADOPT_REFUSED_NOTICE =
-  'Uređaj nije prepoznat na novoj adresi gateway-a. Unesite novi kod.';
+  'Uređaj nije prepoznat na novoj adresi gateway-a. Zatražite odobrenje ponovo.';
 export const ADOPT_RATE_LIMITED_NOTICE =
-  'Previše pokušaja na novoj adresi gateway-a. Sačekajte nekoliko minuta, pa unesite novi kod.';
+  'Previše pokušaja na novoj adresi gateway-a. Sačekajte nekoliko minuta, pa zatražite odobrenje ponovo.';
 export const ADOPT_NETWORK_NOTICE =
-  'Nema veze sa gateway-om na novoj adresi. Proverite da li je uključen, pa unesite novi kod.';
+  'Nema veze sa gateway-om na novoj adresi. Proverite da li je uključen, pa zatražite odobrenje ponovo.';
 
 interface AdoptResponse {
   device: { id: string; tenantId: string | null };
@@ -56,7 +56,7 @@ function noticeFor(error: unknown): string {
   return ADOPT_NETWORK_NOTICE;
 }
 
-/** Never throws: the app boots afterwards either way, paired or on "Unesite kod". */
+/** Never throws: the app boots afterwards either way, paired or on "Čeka odobrenje". */
 export async function adoptFromFragment(): Promise<void> {
   if (!window.location.hash.startsWith('#preuzmi=')) return;
   const locatorToken = readAdoptFragment();

@@ -12,7 +12,7 @@ import { afterPaired } from './afterPaired';
  *                                                  403/429/503 { error: { code, message } }
  *   GET  /api/pairing/requests/:id, x-pairing-secret
  *     200 { status: 'pending'|'rejected'|'expired'|'collected', verificationCode, expiresAt }
- *     200 { status: 'approved', device, credential, … }   ONCE: the same body redeem returns
+ *     200 { status: 'approved', device, credential, … }   ONCE: what acceptPairing stores
  *     200 { status: 'approved_lost' }                     the gateway restarted in between
  *     404 for an unknown request or a wrong secret
  *
@@ -204,11 +204,11 @@ export function useApprovalRequest(deviceType: 'pos' | 'kds'): ApprovalRequest {
 
     function finish(body: Record<string, unknown>): void {
       // The gateway hands the credential out once, so it is stored even when this screen has
-      // just gone away (StrictMode's remount, "Imam kod"); only the screen's own reaction waits
+      // just gone away (StrictMode's remount); only the screen's own reaction waits
       // on still being mounted. The store's isPaired then takes the till home either way.
       const accepted = usePairingStore
         .getState()
-        .acceptPairing(body as unknown as VerifyPairingResponse, 'redeem');
+        .acceptPairing(body as unknown as VerifyPairingResponse);
       if (cancelled) return;
       if (!accepted) {
         show({ state: 'error', message: usePairingStore.getState().error ?? undefined });
