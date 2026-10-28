@@ -6,6 +6,7 @@ import { usePairingStore } from '@/stores/pairingStore';
 import { useAuthStore } from '@/stores/authStore';
 import { readDeviceCredential } from '@/utils/deviceCredential';
 import { buildHandbackUrl, goToStartPage } from '@/utils/startPage';
+import { WaitingForApproval } from '@/components/WaitingForApproval';
 import loginStyles from './Login.module.css';
 import styles from './Pairing.module.css';
 
@@ -24,7 +25,12 @@ function takeCodeFromFragment(): string | null {
 }
 
 /**
- * "Unesite kod": the screen before everything else on the gateway origin. The kitchen screen has
+ * The screen before everything else on the gateway origin. It opens on "Čeka odobrenje": the
+ * screen asks the gateway to be approved and shows the number the owner compares
+ * (components/WaitingForApproval). Until terminal codes are retired, "Imam kod" still opens
+ * "Unesite kod", and a code in the address goes straight there.
+ *
+ * "Unesite kod": The kitchen screen has
  * no staff login; the code a manager makes in Upravljanje lokalom is what lets it in. The code is
  * 8 letters and digits (so a text field, not a keypad); the older 6-digit code still works. It
  * may arrive in the address as #kod=..., which is submitted at once and removed from the address
@@ -43,6 +49,8 @@ export function Pairing() {
   // does not race that navigation.
   const handingBack = useRef(false);
   const fragmentTaken = useRef(false);
+  // The approval screen first, unless the address brought a code with it.
+  const [useCode, setUseCode] = useState(() => /^#kod=/.test(window.location.hash));
 
   useEffect(() => {
     if (errorKind === 'rate-limited' && retryAfterSeconds) setWaitSeconds(retryAfterSeconds);
@@ -96,6 +104,8 @@ export function Pairing() {
 
   // An already-paired screen has no business here (a bookmarked /login, a second tab).
   if (isAuthenticated && !handingBack.current) return <Navigate to="/dashboard" replace />;
+
+  if (!useCode) return <WaitingForApproval notice={error} onUseCode={() => setUseCode(true)} />;
 
   return (
     <div className={loginStyles.page}>
@@ -153,7 +163,17 @@ export function Pairing() {
         </button>
 
         <p className={styles.hint}>
-          Nemate kod? Zamolite menadžera da ga napravi u Upravljanju lokalom.
+          Nemate kod?{' '}
+          <button
+            type="button"
+            className={styles.link}
+            onClick={() => {
+              clearError();
+              setUseCode(false);
+            }}
+          >
+            Zatražite odobrenje
+          </button>
         </p>
       </form>
     </div>

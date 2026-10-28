@@ -8,6 +8,8 @@ import { config } from '@/utils/config';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { readDeviceCredential } from '@/utils/deviceCredential';
 import { buildHandbackUrl, goToStartPage } from '@/utils/startPage';
+import { WaitingForApproval } from '@/features/pairing/WaitingForApproval';
+import { isHandingBackAfterApproval } from '@/features/pairing/useApprovalRequest';
 
 // Where an operator mints the code this screen asks for (site-gateway's /admin page).
 const PAIRING_ADMIN_URL = `${config.gateway.baseUrl.replace(/\/+$/, '')}/admin`;
@@ -21,8 +23,11 @@ const PAIRING_ADMIN_URL = `${config.gateway.baseUrl.replace(/\/+$/, '')}/admin`;
  * someone might never visit.
  *
  * Two shapes, by build:
- *  - Gateway origin (served at /kasa/): "Unesite kod". The code is the 8-character one the cloud
- *    issues (letters and digits), so it is a text field, not a keypad. It may arrive in the
+ *  - Gateway origin (served at /kasa/): "Čeka odobrenje". The till asks the gateway to be
+ *    approved and shows the number the owner compares (features/pairing). Until terminal codes
+ *    are retired, "Imam kod" still opens "Unesite kod", and a code in the address goes
+ *    straight there. That code is the 8-character one the cloud issues (letters and digits),
+ *    so it is a text field, not a keypad. It may arrive in the
  *    address as #kod=..., which is submitted at once and removed from the address bar. After a
  *    successful pairing the till hands its address to the cloud start page, once.
  *  - Otherwise: the exact 6 digits the gateway minted (schema `^[0-9]{6}$`), entered on the
@@ -59,6 +64,8 @@ export function PairingPage() {
   // does not race that navigation.
   const handingBack = useRef(false);
   const fragmentTaken = useRef(false);
+  // Gateway origin: the approval screen first, unless the address brought a code with it.
+  const [useCode, setUseCode] = useState(() => /^#kod=/.test(window.location.hash));
 
   useEffect(() => {
     if (errorKind === 'rate-limited' && retryAfterSeconds) {
@@ -75,7 +82,8 @@ export function PairingPage() {
   // An already-paired terminal has no business here (e.g. a bookmarked /pairing, or a second tab
   // that paired first). Redirect rather than offering to burn a fresh code.
   useEffect(() => {
-    if (isPaired && !handingBack.current) navigate('/', { replace: true });
+    if (isPaired && !handingBack.current && !isHandingBackAfterApproval())
+      navigate('/', { replace: true });
   }, [isPaired, navigate]);
 
   const isWaiting = waitSeconds > 0;
@@ -132,6 +140,13 @@ export function PairingPage() {
   function handleSubmit() {
     if (!canSubmit) return;
     void submit(code);
+  }
+
+  if (gatewayOrigin && !useCode) {
+    // Paired (just approved, or a bookmarked /pairing): the redirect above is on its way, and the
+    // approval screen must not mount, or it would ask the gateway for a request nobody needs.
+    if (isPaired) return <div className="login-page" />;
+    return <WaitingForApproval notice={error} onUseCode={() => setUseCode(true)} />;
   }
 
   return (
@@ -222,7 +237,17 @@ export function PairingPage() {
 
         {gatewayOrigin ? (
           <p className="pairing-hint">
-            Nemate kod? Zamolite menadžera da ga napravi u Upravljanju lokalom.
+            Nemate kod?{' '}
+            <button
+              type="button"
+              className="approval-link"
+              onClick={() => {
+                clearError();
+                setUseCode(false);
+              }}
+            >
+              Zatražite odobrenje
+            </button>
           </p>
         ) : (
           <p className="pairing-hint">

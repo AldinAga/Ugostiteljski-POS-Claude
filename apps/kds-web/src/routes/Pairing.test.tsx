@@ -16,6 +16,7 @@ vi.mock('@/api/gatewayClient', () => ({
 vi.mock('@/utils/startPage', () => startPage);
 
 import { Login } from './Login';
+import { App } from '@/App';
 import { AuthProvider } from '@/components/AuthProvider';
 import { usePairingStore } from '@/stores/pairingStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -57,12 +58,43 @@ function renderLogin(initial = '/login') {
   );
 }
 
+/** The approval screen comes first; a code is typed after "Imam kod". */
 async function typeCode(value: string) {
+  const useCode = screen.queryByRole('button', { name: 'Imam kod' });
+  if (useCode) fireEvent.click(useCode);
   fireEvent.change(await screen.findByLabelText('Kod'), { target: { value } });
 }
 
+/** The gateway's approval routes: a created request that stays pending. */
+function stubApprovalRoutes() {
+  const fetchMock = vi.fn(async (_url: string, init: RequestInit = {}) =>
+    init.method === 'POST'
+      ? ({
+          status: 201,
+          ok: true,
+          json: async () => ({
+            requestId: 'req-1',
+            secret: 's'.repeat(64),
+            verificationCode: '482173',
+            suggestedName: 'Kuhinja 2',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          }),
+        } as Response)
+      : ({
+          status: 200,
+          ok: true,
+          json: async () => ({ status: 'pending', verificationCode: '482173' }),
+        } as Response)
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+let fetchMock: ReturnType<typeof stubApprovalRoutes>;
+
 beforeEach(() => {
   vi.stubEnv('VITE_SERVED_BY_GATEWAY', '1');
+  fetchMock = stubApprovalRoutes();
   localStorage.clear();
   sessionStorage.clear();
   gateway.post.mockReset();
@@ -75,15 +107,43 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
 
 describe('kitchen screen pairing (gateway mode)', () => {
-  it('gateway mode shows Unesite kod, not email', async () => {
+  it('gateway mode asks to be approved and shows the number, not email', async () => {
     renderLogin();
-    expect(await screen.findByRole('heading', { name: 'Unesite kod' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Čeka odobrenje' })).toBeInTheDocument();
+    expect(await screen.findByText('48 21 73')).toBeInTheDocument();
+    expect(screen.getByText('Broj za proveru')).toBeInTheDocument();
+    expect(
+      screen.getByText('Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom.')
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/pairing/requests',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ deviceType: 'kds' }) })
+    );
+    expect(screen.queryByLabelText('Kod')).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Email')).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Lozinka')).not.toBeInTheDocument();
+  });
+
+  it('"Imam kod" still opens Unesite kod until codes are retired', async () => {
+    renderLogin();
+    fireEvent.click(await screen.findByRole('button', { name: 'Imam kod' }));
+    expect(screen.getByRole('heading', { name: 'Unesite kod' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Zatražite odobrenje' }));
+    expect(await screen.findByRole('heading', { name: 'Čeka odobrenje' })).toBeInTheDocument();
+  });
+
+  it('the public /pairing route is the same screen (the start page links to it)', async () => {
+    render(
+      <MemoryRouter initialEntries={['/pairing']}>
+        <App />
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole('heading', { name: 'Čeka odobrenje' })).toBeInTheDocument();
   });
 
   it('pairing screen routes 6 digits to verify and 8 characters to redeem', async () => {

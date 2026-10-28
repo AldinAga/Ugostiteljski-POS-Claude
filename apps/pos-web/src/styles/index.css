@@ -824,6 +824,122 @@ body {
   }
 }
 
+/* Waiting for approval (features/pairing). The number is read from a metre away and compared
+   with the one in Upravljanje lokalom, so it is the largest thing on the screen, in tabular
+   figures so the pairs line up and nothing shifts when it changes. */
+.login-card--approval {
+  max-width: 520px;
+}
+
+.approval-status {
+  margin-top: var(--spacing-lg);
+}
+
+.approval-code-label {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+}
+
+.approval-code {
+  margin: var(--spacing-sm) 0 var(--spacing-lg);
+  font-size: clamp(3rem, 14vw, 5.5rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+.approval-instruction {
+  margin: 0 auto;
+  max-width: 34ch;
+  font-size: var(--font-size-lg);
+  line-height: 1.45;
+  color: var(--color-text-primary);
+}
+
+.approval-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: var(--spacing-lg) 0 0;
+  font-size: var(--font-size-md);
+  color: var(--color-text-secondary);
+}
+
+.approval-progress--quiet {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.approval-pulse {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background-color: var(--color-success);
+  animation: btn-spinner-pulse 1.6s ease infinite;
+}
+
+.approval-banner,
+.approval-notice {
+  margin: var(--spacing-md) 0 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+  text-align: left;
+}
+
+.approval-banner {
+  background-color: rgba(251, 191, 36, 0.12);
+  border: 1px solid var(--color-warning);
+  color: var(--color-text-primary);
+}
+
+.approval-notice {
+  background-color: color-mix(in srgb, var(--color-bg-tertiary) 70%, transparent);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+}
+
+.approval-final {
+  margin-bottom: 0;
+  font-size: var(--font-size-md);
+}
+
+.approval-link {
+  min-height: var(--touch-target-min);
+  padding: 0 var(--spacing-sm);
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.approval-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 480px) {
+  .login-card--approval {
+    padding: var(--spacing-xl) var(--spacing-lg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .approval-pulse {
+    animation: none;
+  }
+}
+
 /* Numeric keypad */
 .numeric-keypad {
   display: flex;

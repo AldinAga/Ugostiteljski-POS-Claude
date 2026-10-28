@@ -29,6 +29,9 @@ export function App() {
       <Routes>
         {/* Public routes */}
         <Route path="/login" element={<Login />} />
+        {/* The gateway start page links new screens here (/kuhinja/pairing); Login picks the
+            gateway's approval screen or the cloud build's email form, as on /login. */}
+        <Route path="/pairing" element={<Login />} />
 
         {/* Protected routes */}
         <Route path="/" element={<Layout />}>

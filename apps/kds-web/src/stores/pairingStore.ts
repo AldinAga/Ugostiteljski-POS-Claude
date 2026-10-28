@@ -64,7 +64,7 @@ interface PairedDeviceResponse {
   locationId: string | null;
 }
 
-interface PairingResponse {
+export interface PairingResponse {
   device: PairedDeviceResponse;
   credential: string;
   locatorToken?: string;
@@ -79,6 +79,14 @@ interface PairingState {
   /** Set only for 'rate-limited', from the gateway's Retry-After header. */
   retryAfterSeconds: number | null;
   pair: (code: string) => Promise<boolean>;
+  /**
+   * Stores what the gateway answered once it handed this screen a credential: after a redeemed
+   * code, and after the owner approved the screen's request (hooks/useApprovalRequest). One
+   * function for both, so the tenant and device-type checks cannot drift apart. `via: 'verify'`
+   * is the older 6-digit route, whose answer may carry no type. False (with `error` set) when
+   * refused.
+   */
+  acceptPairing: (response: PairingResponse, via?: 'redeem' | 'verify') => boolean;
   unpair: () => void;
   clearError: () => void;
 }
@@ -168,7 +176,7 @@ export function classifyPairingError(error: unknown): {
   return { kind: 'network', retryAfterSeconds: null };
 }
 
-export const usePairingStore = create<PairingState>((set) => ({
+export const usePairingStore = create<PairingState>((set, get) => ({
   isSubmitting: false,
   errorKind: null,
   // After a rejection the app reloads onto the code screen; the notice says why (read once).
@@ -204,51 +212,7 @@ export const usePairingStore = create<PairingState>((set) => ({
           : { code: normalized }
       );
 
-      // A device paired while the gateway has no tenant gets a credential that can never
-      // authenticate. Storing it would loop back here with no explanation; say what is wrong.
-      if (!response.device.tenantId) {
-        set({
-          isSubmitting: false,
-          errorKind: 'unconfigured-gateway',
-          error: PAIRING_MESSAGES['unconfigured-gateway'],
-        });
-        return false;
-      }
-
-      // The code is spent either way, but a till is not a kitchen screen: storing it would leave
-      // a screen that cannot show a board. Say so and stay on the code screen. (verify, the old
-      // route, sends no type.) A 6-digit answer that names a type is held to the same rule, in
-      // wording that needs no internet.
-      const refusedType =
-        path === PAIRING_REDEEM_PATH
-          ? response.deviceType !== 'kds'
-          : response.deviceType !== undefined && response.deviceType !== 'kds';
-      if (refusedType) {
-        set({
-          isSubmitting: false,
-          errorKind: 'till-code',
-          error:
-            path === PAIRING_REDEEM_PATH
-              ? PAIRING_MESSAGES['till-code']
-              : TILL_CODE_OFFLINE_MESSAGE,
-        });
-        return false;
-      }
-
-      saveDeviceCredential({
-        deviceId: response.device.id,
-        credential: response.credential,
-        tenantId: response.device.tenantId,
-        locatorToken: response.locatorToken,
-      });
-      // Who this screen is: its location and, when the code named one, its station. Always
-      // written, so a re-pairing never keeps the previous restaurant's.
-      useSettingsStore.getState().set({
-        locationId: response.device.locationId ?? '',
-        kitchenStationId: response.kitchenStationId ?? null,
-      });
-      set({ isSubmitting: false, error: null, errorKind: null, retryAfterSeconds: null });
-      return true;
+      return get().acceptPairing(response, path === PAIRING_REDEEM_PATH ? 'redeem' : 'verify');
     } catch (err) {
       const { kind, retryAfterSeconds, serverMessage } = classifyPairingError(err);
       const message =
@@ -258,6 +222,51 @@ export const usePairingStore = create<PairingState>((set) => ({
       set({ isSubmitting: false, errorKind: kind, error: message, retryAfterSeconds });
       return false;
     }
+  },
+
+  acceptPairing: (response, via = 'redeem') => {
+    // A device paired while the gateway has no tenant gets a credential that can never
+    // authenticate. Storing it would loop back here with no explanation; say what is wrong.
+    if (!response.device?.tenantId) {
+      set({
+        isSubmitting: false,
+        errorKind: 'unconfigured-gateway',
+        error: PAIRING_MESSAGES['unconfigured-gateway'],
+      });
+      return false;
+    }
+
+    // The code is spent either way, but a till is not a kitchen screen: storing it would leave
+    // a screen that cannot show a board. Say so and stay on the code screen. (verify, the old
+    // route, sends no type.) A 6-digit answer that names a type is held to the same rule, in
+    // wording that needs no internet.
+    const refusedType =
+      via === 'redeem'
+        ? response.deviceType !== 'kds'
+        : response.deviceType !== undefined && response.deviceType !== 'kds';
+    if (refusedType) {
+      set({
+        isSubmitting: false,
+        errorKind: 'till-code',
+        error: via === 'redeem' ? PAIRING_MESSAGES['till-code'] : TILL_CODE_OFFLINE_MESSAGE,
+      });
+      return false;
+    }
+
+    saveDeviceCredential({
+      deviceId: response.device.id,
+      credential: response.credential,
+      tenantId: response.device.tenantId,
+      locatorToken: response.locatorToken,
+    });
+    // Who this screen is: its location and, when the code named one, its station. Always
+    // written, so a re-pairing never keeps the previous restaurant's.
+    useSettingsStore.getState().set({
+      locationId: response.device.locationId ?? '',
+      kitchenStationId: response.kitchenStationId ?? null,
+    });
+    set({ isSubmitting: false, error: null, errorKind: null, retryAfterSeconds: null });
+    return true;
   },
 
   unpair: () => {

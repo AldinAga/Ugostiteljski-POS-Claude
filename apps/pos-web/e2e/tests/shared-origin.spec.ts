@@ -76,6 +76,24 @@ async function oneGatewayOrigin(context: BrowserContext, origin: string): Promis
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const headers = request.headers();
+    if (path === '/api/pairing/requests') {
+      // A new device asking to be approved: the request stays pending.
+      await route.fulfill({
+        status: 201,
+        json: {
+          requestId: 'req-1',
+          secret: 'e'.repeat(64),
+          verificationCode: '482173',
+          suggestedName: 'Kasa 2',
+          expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        },
+      });
+      return;
+    }
+    if (path.startsWith('/api/pairing/requests/')) {
+      await route.fulfill({ status: 200, json: { status: 'pending', verificationCode: '482173' } });
+      return;
+    }
     if (path === '/api/pairing/redeem') {
       const code = (request.postDataJSON() as { code?: string }).code;
       const device = DEVICES.find((d) => d.code === code);
@@ -189,8 +207,8 @@ test.describe('till and kitchen screen in one browser', () => {
     const till = await context.newPage();
 
     await till.goto('/kasa/');
-    // Not the till's: it asks for a new code and leaves the credential where it was.
-    await expect(till.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
+    // Not the till's: it asks to be approved and leaves the credential where it was.
+    await expect(till.getByRole('heading', { name: 'Čeka odobrenje' })).toBeVisible();
     expect(await stored(till)).toEqual({ till: null, kitchen: null, legacy: KITCHEN.id });
 
     const kitchen = await context.newPage();

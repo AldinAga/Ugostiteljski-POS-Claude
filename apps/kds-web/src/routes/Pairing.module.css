@@ -23,3 +23,20 @@
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
+
+.link {
+  min-height: var(--touch-target-min);
+  padding: 0 var(--spacing-xs, 0.25rem);
+  border: 0;
+  background: none;
+  color: var(--color-in-progress);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--color-in-progress);
+  outline-offset: 2px;
+  border-radius: 4px;
+}

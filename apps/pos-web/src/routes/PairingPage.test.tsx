@@ -20,6 +20,7 @@ import { usePairingStore } from '@/stores';
 
 let host: HTMLDivElement;
 let root: Root;
+let fetchMock: ReturnType<typeof vi.fn<[string, RequestInit?], Promise<Response>>>;
 
 function redeemResponse() {
   return {
@@ -53,6 +54,26 @@ async function render() {
 describe('PairingPage on the gateway origin', () => {
   beforeEach(() => {
     vi.stubEnv('VITE_SERVED_BY_GATEWAY', '1');
+    fetchMock = vi.fn(async (_url: string, init: RequestInit = {}) =>
+      init.method === 'POST'
+        ? ({
+            status: 201,
+            ok: true,
+            json: async () => ({
+              requestId: 'req-1',
+              secret: 's'.repeat(64),
+              verificationCode: '482173',
+              suggestedName: 'Kasa 2',
+              expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            }),
+          } as Response)
+        : ({
+            status: 200,
+            ok: true,
+            json: async () => ({ status: 'pending', verificationCode: '482173' }),
+          } as Response)
+    );
+    vi.stubGlobal('fetch', fetchMock);
     gateway.post.mockReset();
     startPage.goToStartPage.mockReset();
     startPage.buildHandbackUrl.mockReset().mockReturnValue(null);
@@ -74,12 +95,51 @@ describe('PairingPage on the gateway origin', () => {
     act(() => root.unmount());
     host.remove();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     window.history.replaceState(null, '', '/');
   });
 
-  it('is headed "Unesite kod"', async () => {
+  it('without a code it asks to be approved and shows the number, grouped', async () => {
     await render();
+    await act(async () => {});
+    expect(host.querySelector('h1')?.textContent).toBe('Čeka odobrenje');
+    expect(host.textContent).toContain('Broj za proveru');
+    expect(host.textContent).toContain('48 21 73');
+    expect(host.textContent).toContain(
+      'Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom.'
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('#kod')).toBeNull();
+  });
+
+  it('the state is announced through a polite live region', async () => {
+    await render();
+    await act(async () => {});
+    const live = host.querySelector('[aria-live="polite"]');
+    expect(live?.textContent).toContain('48 21 73');
+  });
+
+  it('"Imam kod" still opens the code entry until codes are retired', async () => {
+    await render();
+    await act(async () => {});
+    const useCode = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Imam kod');
+    await act(async () => useCode!.click());
     expect(host.querySelector('h1')?.textContent).toBe('Unesite kod');
+    expect(host.querySelector('#kod')).not.toBeNull();
+  });
+
+  it('the reason this till was sent back is shown on the approval screen', async () => {
+    usePairingStore.setState({ error: 'Terminal je odjavljen.' });
+    await render();
+    await act(async () => {});
+    expect(host.textContent).toContain('Terminal je odjavljen.');
+  });
+
+  it('an already-paired till does not ask the gateway for a request', async () => {
+    usePairingStore.setState({ isPaired: true, deviceId: 'dev-1' });
+    await render();
+    await act(async () => {});
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('auto-submits the code from the fragment and clears it', async () => {

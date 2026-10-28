@@ -51,7 +51,7 @@ interface PairedDeviceResponse {
   updatedAt: string;
 }
 
-interface VerifyPairingResponse {
+export interface VerifyPairingResponse {
   device: PairedDeviceResponse;
   credential: string;
   /** Redeem only: what the cloud start page uses to find this gateway again. */
@@ -102,6 +102,13 @@ interface PairingState {
   retryAfterSeconds: number | null;
 
   pair: (code: string, name?: string) => Promise<boolean>;
+  /**
+   * Stores what the gateway answered once it handed this till a credential: after a redeemed
+   * code, and after the owner approved the till's request (features/pairing). One function for
+   * both, so the tenant and device-type checks cannot drift apart. `via: 'verify'` is the older
+   * 6-digit route, whose answer may carry no type. False (with `error` set) when refused.
+   */
+  acceptPairing: (response: VerifyPairingResponse, via?: 'redeem' | 'verify') => boolean;
   unpair: () => void;
   clearError: () => void;
 }
@@ -203,7 +210,7 @@ export function classifyPairingError(error: unknown): {
   return { kind: 'network', retryAfterSeconds: null };
 }
 
-export const usePairingStore = create<PairingState>((set) => {
+export const usePairingStore = create<PairingState>((set, get) => {
   // Read synchronously at store creation rather than in a mount effect: an async "am I paired?"
   // check would flash the pairing screen (or the orders screen) on every boot of an already
   // paired till. localStorage is synchronous, so there is no reason to have a loading state.
@@ -263,57 +270,7 @@ export const usePairingStore = create<PairingState>((set) => {
               : { code: sentCode }
         );
 
-        // A device paired while the gateway has no TENANT_ID configured gets a credential that
-        // can never authenticate: DeviceAuthService returns DEVICE_NOT_PROVISIONED (and the same
-        // uniform 401) for a row with a null tenant_id. Storing it would leave the terminal
-        // looking paired and 401-ing on every order — a loop back to this screen with no
-        // explanation. Detect it here, where we can still say what is actually wrong.
-        if (!response.device.tenantId) {
-          set({
-            isSubmitting: false,
-            errorKind: 'unconfigured-gateway',
-            error: PAIRING_MESSAGES['unconfigured-gateway'],
-          });
-          return false;
-        }
-
-        // The code is spent either way, but a kitchen screen is not a till: it has no staff
-        // session, so storing it would leave a till that can never log anyone in. Say so and
-        // stay on the code screen. (An older gateway's verify sends no type.)
-        // A gateway that answers verify with a type says the same thing in the same words, minus
-        // the advice about Upravljanje lokalom (a 6-digit code needs no internet).
-        const refusedType =
-          path === PAIRING_REDEEM_PATH
-            ? response.deviceType !== 'pos'
-            : response.deviceType !== undefined && response.deviceType !== 'pos';
-        if (refusedType) {
-          set({
-            isSubmitting: false,
-            errorKind: 'kitchen-code',
-            error:
-              path === PAIRING_REDEEM_PATH
-                ? PAIRING_MESSAGES['kitchen-code']
-                : KITCHEN_CODE_OFFLINE_MESSAGE,
-          });
-          return false;
-        }
-
-        saveDeviceCredential({
-          deviceId: response.device.id,
-          credential: response.credential,
-          // The gateway's own device row says which restaurant this terminal belongs to.
-          tenantId: response.device.tenantId,
-          locatorToken: response.locatorToken,
-        });
-        set({
-          deviceId: response.device.id,
-          isPaired: true,
-          isSubmitting: false,
-          error: null,
-          errorKind: null,
-          retryAfterSeconds: null,
-        });
-        return true;
+        return get().acceptPairing(response, path === PAIRING_REDEEM_PATH ? 'redeem' : 'verify');
       } catch (err) {
         const { kind, retryAfterSeconds, serverMessage } = classifyPairingError(err);
         const message =
@@ -329,6 +286,57 @@ export const usePairingStore = create<PairingState>((set) => {
         });
         return false;
       }
+    },
+
+    acceptPairing: (response, via = 'redeem') => {
+      // A device paired while the gateway has no TENANT_ID configured gets a credential that
+      // can never authenticate: DeviceAuthService returns DEVICE_NOT_PROVISIONED (and the same
+      // uniform 401) for a row with a null tenant_id. Storing it would leave the terminal
+      // looking paired and 401-ing on every order — a loop back to this screen with no
+      // explanation. Detect it here, where we can still say what is actually wrong.
+      if (!response.device?.tenantId) {
+        set({
+          isSubmitting: false,
+          errorKind: 'unconfigured-gateway',
+          error: PAIRING_MESSAGES['unconfigured-gateway'],
+        });
+        return false;
+      }
+
+      // The code is spent either way, but a kitchen screen is not a till: it has no staff
+      // session, so storing it would leave a till that can never log anyone in. Say so and
+      // stay on the code screen. (An older gateway's verify sends no type.)
+      // A gateway that answers verify with a type says the same thing in the same words, minus
+      // the advice about Upravljanje lokalom (a 6-digit code needs no internet).
+      const refusedType =
+        via === 'redeem'
+          ? response.deviceType !== 'pos'
+          : response.deviceType !== undefined && response.deviceType !== 'pos';
+      if (refusedType) {
+        set({
+          isSubmitting: false,
+          errorKind: 'kitchen-code',
+          error: via === 'redeem' ? PAIRING_MESSAGES['kitchen-code'] : KITCHEN_CODE_OFFLINE_MESSAGE,
+        });
+        return false;
+      }
+
+      saveDeviceCredential({
+        deviceId: response.device.id,
+        credential: response.credential,
+        // The gateway's own device row says which restaurant this terminal belongs to.
+        tenantId: response.device.tenantId,
+        locatorToken: response.locatorToken,
+      });
+      set({
+        deviceId: response.device.id,
+        isPaired: true,
+        isSubmitting: false,
+        error: null,
+        errorKind: null,
+        retryAfterSeconds: null,
+      });
+      return true;
     },
 
     unpair: () => {

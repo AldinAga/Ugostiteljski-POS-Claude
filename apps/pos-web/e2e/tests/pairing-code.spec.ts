@@ -1,5 +1,6 @@
 /**
- * "Unesite kod": the till pairs by code on the site gateway's own origin.
+ * "Čeka odobrenje" and "Unesite kod": the till pairs on the site gateway's own origin, by the
+ * owner's approval or (until codes are retired) by a code.
  *
  * Runs against the gateway build (VITE_SERVED_BY_GATEWAY=1, served under /kasa/ -- see the
  * 'gateway-build' project in playwright.config.ts). This is the first place pos-web imports
@@ -31,17 +32,58 @@ const REDEEM_OK = {
   kitchenStationId: null,
 };
 
+const SECRET = 'e'.repeat(64);
+
 interface Seen {
   redeemBodies: unknown[];
   backendDeviceHeaders: Array<string | undefined>;
+  /** POST /api/pairing/requests bodies: one per request the till created. */
+  requestBodies: unknown[];
+  /** The x-pairing-secret of every poll, and the address it went to. */
+  polls: Array<{ url: string; secret: string | undefined }>;
 }
 
 /** The cloud behind the gateway: no staff session, and a 401 for a device the gateway rejects. */
 async function fakeGateway(
   page: Page,
-  options: { rejectDevice?: boolean; backendAnswer?: { status: number; json: unknown } } = {}
+  options: {
+    rejectDevice?: boolean;
+    backendAnswer?: { status: number; json: unknown };
+    /** Which poll the owner's approval arrives on; never, by default. */
+    approveOnPoll?: number;
+  } = {}
 ): Promise<Seen> {
-  const seen: Seen = { redeemBodies: [], backendDeviceHeaders: [] };
+  const seen: Seen = { redeemBodies: [], backendDeviceHeaders: [], requestBodies: [], polls: [] };
+  // The gateway's approval routes: one request, pending until the chosen poll.
+  await page.route('**/api/pairing/requests', async (route) => {
+    seen.requestBodies.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: 201,
+      json: {
+        requestId: 'req-1',
+        secret: SECRET,
+        verificationCode: '482173',
+        suggestedName: 'Kasa 2',
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      },
+    });
+  });
+  await page.route('**/api/pairing/requests/*', async (route) => {
+    const request = route.request();
+    seen.polls.push({ url: request.url(), secret: request.headers()['x-pairing-secret'] });
+    if (options.approveOnPoll !== undefined && seen.polls.length >= options.approveOnPoll) {
+      await route.fulfill({ status: 200, json: { status: 'approved', ...REDEEM_OK } });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      json: {
+        status: 'pending',
+        verificationCode: '482173',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+      },
+    });
+  });
   await page.route('**/api/pairing/redeem', async (route) => {
     seen.redeemBodies.push(route.request().postDataJSON());
     await route.fulfill({ status: 200, json: REDEEM_OK });
@@ -80,14 +122,66 @@ async function seedPairedTill(page: Page) {
   );
 }
 
+test.describe('Čeka odobrenje', () => {
+  test('an unpaired till asks to be approved and shows the number to compare', async ({ page }) => {
+    const seen = await fakeGateway(page);
+    await page.goto('/kasa/');
+
+    await expect(page).toHaveURL(/\/kasa\/pairing$/);
+    await expect(page.getByRole('heading', { name: 'Čeka odobrenje' })).toBeVisible();
+    await expect(page.getByText('Broj za proveru')).toBeVisible();
+    await expect(page.getByText('48 21 73')).toBeVisible();
+    expect(seen.requestBodies).toEqual([{ deviceType: 'pos' }]);
+    await expect.poll(() => seen.polls.length).toBeGreaterThan(0);
+    expect(seen.polls.every((p) => p.secret === SECRET && !p.url.includes(SECRET))).toBe(true);
+  });
+
+  test('a reload resumes the same request instead of asking again', async ({ page }) => {
+    const seen = await fakeGateway(page);
+    await page.goto('/kasa/pairing');
+    await expect(page.getByText('48 21 73')).toBeVisible();
+
+    for (let i = 0; i < 3; i++) {
+      await page.reload();
+      await expect(page.getByText('48 21 73')).toBeVisible();
+    }
+    expect(seen.requestBodies).toHaveLength(1);
+  });
+
+  test('the owner approves: the till stores its credential and ends on the PIN screen', async ({
+    page,
+  }) => {
+    await fakeGateway(page, { approveOnPoll: 2 });
+    await page.goto('/kasa/pairing');
+
+    await expect(page.getByText('Unesite PIN')).toBeVisible();
+    const stored = await page.evaluate(() => ({
+      id: localStorage.getItem('pos_gateway_device_id'),
+      credential: localStorage.getItem('pos_gateway_device_credential'),
+      request: localStorage.getItem('pos_pairing_request'),
+    }));
+    expect(stored).toEqual({ id: DEVICE_ID, credential: CREDENTIAL, request: null });
+  });
+
+  test('it fits a phone without scrolling sideways', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await fakeGateway(page);
+    await page.goto('/kasa/pairing');
+    await expect(page.getByText('48 21 73')).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true);
+  });
+});
+
 test.describe('Unesite kod', () => {
-  test('an unpaired till opens the code screen, and the build has no service worker', async ({
+  test('"Imam kod" opens the code screen, and the build has no service worker', async ({
     page,
   }) => {
     await fakeGateway(page);
     await page.goto('/kasa/');
 
-    await expect(page).toHaveURL(/\/kasa\/pairing$/);
+    await page.getByRole('button', { name: 'Imam kod' }).click();
     await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
     expect(
       await page.evaluate(() => navigator.serviceWorker?.getRegistrations().then((r) => r.length))
@@ -114,6 +208,7 @@ test.describe('Unesite kod', () => {
     const seen = await fakeGateway(page);
     await page.goto('/kasa/pairing');
 
+    await page.getByRole('button', { name: 'Imam kod' }).click();
     await page.getByLabel('Kod').fill('k7qm 3xpa');
     await page.getByRole('button', { name: 'Poveži terminal' }).click();
 
@@ -137,6 +232,7 @@ test.describe('Unesite kod', () => {
     );
     await page.goto('/kasa/pairing');
 
+    await page.getByRole('button', { name: 'Imam kod' }).click();
     await page.getByLabel('Kod').fill('K7QM3XPA');
     await page.getByRole('button', { name: 'Poveži terminal' }).click();
 
@@ -146,7 +242,7 @@ test.describe('Unesite kod', () => {
     ).toBeNull();
   });
 
-  test('a revoked till clears its credential and ends on the code screen', async ({ page }) => {
+  test('a revoked till clears its credential and ends on the approval screen', async ({ page }) => {
     await fakeGateway(page, { rejectDevice: true });
     await page.addInitScript(
       ([id, credential, tenant]) => {
@@ -162,14 +258,14 @@ test.describe('Unesite kod', () => {
     );
     await page.goto('/kasa/');
 
-    await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Čeka odobrenje' })).toBeVisible();
     await expect(page).toHaveURL(/\/kasa\/pairing$/);
     expect(
       await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
     ).toBeNull();
   });
 
-  test('a till the gateway paired without the cloud ends on the code screen with the gateway message', async ({
+  test('a till the gateway paired without the cloud ends on the approval screen with the gateway message', async ({
     page,
   }) => {
     const message =
@@ -180,7 +276,7 @@ test.describe('Unesite kod', () => {
     await seedPairedTill(page);
     await page.goto('/kasa/');
 
-    await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Čeka odobrenje' })).toBeVisible();
     await expect(page.getByRole('alert')).toHaveText(message);
     expect(
       await page.evaluate(() => localStorage.getItem('pos_gateway_device_credential'))
@@ -207,6 +303,7 @@ test.describe('Unesite kod', () => {
     );
     await page.goto('/kasa/pairing');
 
+    await page.getByRole('button', { name: 'Imam kod' }).click();
     await page.getByLabel('Kod').fill('K7QM3XPA');
     await page.getByRole('button', { name: 'Poveži terminal' }).click();
 

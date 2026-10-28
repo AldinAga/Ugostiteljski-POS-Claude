@@ -41,6 +41,24 @@ async function newGatewayOrigin(
   await context.route(`${NEW_ORIGIN}/api/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === '/api/pairing/requests') {
+      // A new device asking to be approved: the request stays pending.
+      await route.fulfill({
+        status: 201,
+        json: {
+          requestId: 'req-1',
+          secret: 'e'.repeat(64),
+          verificationCode: '482173',
+          suggestedName: 'Kasa 2',
+          expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        },
+      });
+      return;
+    }
+    if (path.startsWith('/api/pairing/requests/')) {
+      await route.fulfill({ status: 200, json: { status: 'pending', verificationCode: '482173' } });
+      return;
+    }
     if (path === '/api/pairing/adopt') {
       adoptBodies.push(request.postDataJSON());
       if (outcome === 'refused') {
@@ -114,7 +132,7 @@ test.describe('the gateway moved to a new address', () => {
     await page.goto(`${NEW_ORIGIN}/kasa/login${preuzmi(LOCATOR)}`);
 
     await expect(page.getByText('Unesite PIN')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Unesite kod' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Čeka odobrenje' })).toHaveCount(0);
     expect(adoptBodies).toEqual([{ locatorToken: LOCATOR, expectedType: 'pos' }]);
     expect(new URL(page.url()).origin).toBe(NEW_ORIGIN);
     expect(new URL(page.url()).hash).toBe('');
@@ -125,7 +143,7 @@ test.describe('the gateway moved to a new address', () => {
     });
   });
 
-  test('a refused adopt shows "Unesite kod" with an honest line', async ({
+  test('a refused adopt shows the approval screen with an honest line', async ({
     page,
     context,
     baseURL,
@@ -134,7 +152,7 @@ test.describe('the gateway moved to a new address', () => {
 
     await page.goto(`${NEW_ORIGIN}/kasa/login${preuzmi(LOCATOR)}`);
 
-    await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Čeka odobrenje' })).toBeVisible();
     await expect(page.getByRole('alert')).toHaveText(
       'Uređaj nije prepoznat na novoj adresi gateway-a. Unesite novi kod.'
     );
