@@ -1,3 +1,4 @@
+import { PairingRequestStore } from '../components/pairing-requests.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -56,6 +57,7 @@ describe('POST /api/pairing/adopt (the gateway moved to a new address)', () => {
     app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
     registerApiRoutes(app, db, logger, {} as never, {} as never, pairing, {} as never, {
+      pairingRequests: new PairingRequestStore(db),
       pairingLimiter: limiter,
       // Linked, so a pairing request reaches the shared limiter (an unlinked gateway refuses first).
       isCloudLinked: () => true,

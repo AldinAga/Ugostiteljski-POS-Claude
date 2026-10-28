@@ -81,6 +81,31 @@ describe('buildTerminalReport', () => {
     ]);
   });
 
+  it('carries the till approver of an offline-paired row, and never a non-UUID one', () => {
+    const APPROVER = '44444444-4444-4444-8444-444444444444';
+    const OTHER = '55555555-5555-4555-8555-555555555555';
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'pos', name: 'Kasa 3' });
+    insert(db, { id: OTHER, origin: 'local', type: 'pos', name: 'Kasa 4' });
+    insert(db, { id: CLOUD_ID, origin: 'cloud', type: 'pos', cloudId: CLOUD_ID });
+    const setApprover = db.prepare('UPDATE device SET approved_by_employee_id = ? WHERE id = ?');
+    setApprover.run(APPROVER, LOCAL_UUID);
+    // A malformed id would fail the cloud's validation and cost the whole heartbeat.
+    setApprover.run('emp-not-a-uuid', OTHER);
+    setApprover.run(APPROVER, CLOUD_ID);
+
+    const byId = Object.fromEntries(
+      buildTerminalReport(db, makeLogger()).terminals.map((t) => [t.id, t])
+    );
+    expect(byId[LOCAL_UUID]!.offlinePaired).toEqual({
+      deviceType: 'pos',
+      name: 'Kasa 3',
+      approvedByEmployeeId: APPROVER,
+    });
+    expect(byId[OTHER]!.offlinePaired).toEqual({ deviceType: 'pos', name: 'Kasa 4' });
+    // A cloud terminal is never offlinePaired; the cloud audited its approval itself.
+    expect(byId[CLOUD_ID]).not.toHaveProperty('offlinePaired');
+  });
+
   it('counts a typed local row with a non-UUID id as legacy instead of sending it', () => {
     insert(db, { id: 'dev-0123456789abcdef', origin: 'local', type: 'pos', name: 'Till' });
     const report = buildTerminalReport(db, makeLogger());

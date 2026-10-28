@@ -7,6 +7,8 @@ import { DeviceController } from './device.controller';
 import {
   AcknowledgeTerminalDecisionsDto,
   ApproveTerminalRequestDto,
+  OfflinePairedDto,
+  ReportUnappliedTerminalDecisionsDto,
   SubmitTerminalRequestDto,
   SubmitTerminalRequestsDto,
   WithdrawTerminalRequestDto,
@@ -338,6 +340,32 @@ describe('terminal request DTOs', () => {
     ]);
   });
 
+  it('a could-not-apply report takes uuids and one of the two reasons', async () => {
+    const ok = { localRequestId: valid.localRequestId, reason: 'not_applied' };
+    expect(await errorsOf(ReportUnappliedTerminalDecisionsDto, { reports: [ok] })).toEqual([]);
+    expect(
+      await errorsOf(ReportUnappliedTerminalDecisionsDto, { reports: [{ ...ok, reason: 'lost' }] })
+    ).toEqual([]);
+    for (const bad of [{ ...ok, reason: 'approved' }, { ...ok, localRequestId: 'x' }, {}]) {
+      expect(await errorsOf(ReportUnappliedTerminalDecisionsDto, { reports: [bad] })).toEqual([
+        'reports',
+      ]);
+    }
+    expect(await errorsOf(ReportUnappliedTerminalDecisionsDto, {})).toEqual(['reports']);
+  });
+
+  it('an offline-paired report takes an optional approver uuid and keeps the 150 name cap of the heartbeat', async () => {
+    const ok = { deviceType: 'pos', name: 'x'.repeat(150) };
+    expect(await errorsOf(OfflinePairedDto, ok)).toEqual([]);
+    expect(
+      await errorsOf(OfflinePairedDto, { ...ok, approvedByEmployeeId: valid.localRequestId })
+    ).toEqual([]);
+    expect(await errorsOf(OfflinePairedDto, { ...ok, approvedByEmployeeId: 'emp-1' })).toEqual([
+      'approvedByEmployeeId',
+    ]);
+    expect(await errorsOf(OfflinePairedDto, { ...ok, name: 'x'.repeat(151) })).toEqual(['name']);
+  });
+
   it('withdraw takes one uuid', async () => {
     expect(
       await errorsOf(WithdrawTerminalRequestDto, { localRequestId: valid.localRequestId })
@@ -358,6 +386,7 @@ describe('DeviceController — terminal request routes', () => {
       approveTerminalRequest: jest.fn().mockResolvedValue({ terminalDeviceId: 'd' }),
       rejectTerminalRequest: jest.fn().mockResolvedValue({ status: 'rejected' }),
       withdrawTerminalRequest: jest.fn().mockResolvedValue({ status: 'withdrawn' }),
+      reportUnappliedDecisions: jest.fn().mockResolvedValue({ unapplied: [] }),
     };
     return { service, controller: new DeviceController(service as any, {} as any, {} as any) };
   }
@@ -370,6 +399,9 @@ describe('DeviceController — terminal request routes', () => {
     await controller.acknowledgeTerminalDecisions({ localRequestIds: ['l'] } as any, request);
     await controller.withdrawTerminalRequest({ localRequestId: 'w' } as any, request);
     expect(service.withdrawTerminalRequest).toHaveBeenCalledWith(GW, 'w');
+    const reports = [{ localRequestId: 'u', reason: 'lost' }];
+    await controller.reportUnappliedTerminalDecisions({ reports } as any, request);
+    expect(service.reportUnappliedDecisions).toHaveBeenCalledWith(GW, reports);
     expect(service.submitTerminalRequests).toHaveBeenCalledWith(GW, []);
     expect(service.gatewayDecisions).toHaveBeenCalledWith(GW);
     expect(service.acknowledgeDecisions).toHaveBeenCalledWith(GW, ['l']);
@@ -397,6 +429,7 @@ describe('DeviceController — terminal request routes', () => {
     'submitTerminalRequests',
     'terminalDecisions',
     'acknowledgeTerminalDecisions',
+    'reportUnappliedTerminalDecisions',
     'withdrawTerminalRequest',
   ])(
     '%s is gateway-authenticated and throttled 120/min per gateway, guard order fixed',

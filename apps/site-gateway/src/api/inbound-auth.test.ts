@@ -1,3 +1,4 @@
+import { PairingRequestStore } from '../components/pairing-requests.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -129,6 +130,7 @@ async function buildHarness(
     new ModuleAccessResolver(config, licence),
     {
       pairingLimiter: limiter,
+      pairingRequests: new PairingRequestStore(db),
     }
   );
   registerAdminPage(app);

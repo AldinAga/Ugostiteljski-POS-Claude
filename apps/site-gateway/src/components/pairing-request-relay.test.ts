@@ -41,6 +41,7 @@ function makeLogger() {
 function makeClient() {
   let decisions: TerminalDecision[] = [];
   const acknowledged: string[][] = [];
+  const unapplied: Array<Array<{ localRequestId: string; reason: 'not_applied' | 'lost' }>> = [];
   const client = {
     submit: vi.fn(async (requests: Array<{ localRequestId: string }>) => ({
       accepted: requests.map((r) => r.localRequestId),
@@ -54,6 +55,15 @@ function makeClient() {
         _localRequestId: string
       ): Promise<{ kind: 'withdrawn' } | { kind: 'already_approved' }> => ({ kind: 'withdrawn' })
     ),
+    reportUnapplied: vi.fn(
+      async (reports: Array<{ localRequestId: string; reason: 'not_applied' | 'lost' }>) => {
+        unapplied.push(reports);
+        // Like the cloud: a decision recorded as not applied is no longer reported.
+        const ids = new Set(reports.map((r) => r.localRequestId));
+        decisions = decisions.filter((d) => !ids.has(d.localRequestId));
+        return { unapplied: reports.map((r) => r.localRequestId) };
+      }
+    ),
   };
   return {
     client: client as typeof client & TerminalRequestClient,
@@ -61,6 +71,7 @@ function makeClient() {
       decisions = d;
     },
     acknowledged,
+    unapplied,
   };
 }
 
@@ -233,41 +244,58 @@ describe('PairingRequestRelay', () => {
     expect(cloud.client.decisions).not.toHaveBeenCalled();
   });
 
-  it('a claim for another location is not acknowledged, stores nothing and logs the cloud device id', async () => {
+  it('a claim for another location is not acknowledged, stores nothing, is reported as not applied and logged once', async () => {
     const cloud = makeClient();
     const r = request();
+    const keepsPolling = request();
     const cloudId = '22222222-2222-4222-8222-222222222222';
-    cloud.setDecisions([
-      {
-        localRequestId: r.id,
-        status: 'approved',
-        claim: claimFor(cloudId, { locationId: 'loc-b' }),
-      },
-    ]);
-    await relayWith(cloud.client).tick();
+    const decision: TerminalDecision = {
+      localRequestId: r.id,
+      status: 'approved',
+      claim: claimFor(cloudId, { locationId: 'loc-b' }),
+    };
+    cloud.setDecisions([decision]);
+    // The cloud's answer to the report is lost: the decision is still reported on the next poll.
+    cloud.client.reportUnapplied.mockRejectedValueOnce(new Error('network down'));
+    const relay = relayWith(cloud.client);
+    await relay.tick();
     expect(deviceRows()).toHaveLength(0);
-    expect(requestRow(r.id).status).toBe('pending');
     expect(cloud.client.acknowledge).not.toHaveBeenCalled();
-    expect(log.lines.some((l) => l.includes(cloudId))).toBe(true);
+    // The device is told to ask again instead of waiting out an approval that cannot come.
+    expect(requestRow(r.id).status).toBe('expired');
+    expect(requestRow(keepsPolling.id).status).toBe('pending');
+    expect(store.listUnappliedOwed()).toEqual([{ localRequestId: r.id, reason: 'not_applied' }]);
+
+    await relay.tick();
+    await relay.tick();
+    expect(cloud.unapplied).toEqual([[{ localRequestId: r.id, reason: 'not_applied' }]]);
+    expect(store.listUnappliedOwed()).toEqual([]);
+
+    // The mismatch (and its cloud device id) is logged once, not on every 2 s poll.
+    const mismatch = log.lines.filter((l) => l.includes('another tenant or location'));
+    expect(mismatch).toHaveLength(1);
+    expect(mismatch[0]).toContain(cloudId);
     expect(log.lines.join('\n')).not.toContain('locator-token-secret-value');
   });
 
-  it('an approved decision without a claim is logged, left unacknowledged and the request untouched', async () => {
+  it('an approved decision without a claim is reported as not applied, never acknowledged, logged once', async () => {
     const cloud = makeClient();
     const r = request();
     cloud.setDecisions([{ localRequestId: r.id, status: 'approved' }]);
     const relay = relayWith(cloud.client);
     await relay.tick();
     expect(deviceRows()).toHaveLength(0);
-    expect(requestRow(r.id).status).toBe('pending');
     expect(cloud.client.acknowledge).not.toHaveBeenCalled();
-    expect(log.lines.some((l) => l.includes(r.id))).toBe(true);
+    expect(cloud.unapplied).toEqual([[{ localRequestId: r.id, reason: 'not_applied' }]]);
+    expect(requestRow(r.id).status).toBe('expired');
+    expect(
+      log.lines.filter((l) => l.includes(r.id) && l.includes('without the terminal'))
+    ).toHaveLength(1);
 
-    // Once the local request has run out nothing is pending, so polling stops: no endless loop.
-    clock += 10 * 60 * 1000 + 1;
+    // The cloud no longer reports it; nothing is pending or owed, so the relay goes idle.
+    cloud.setDecisions([]);
     cloud.client.decisions.mockClear();
     await relay.tick();
-    expect(requestRow(r.id).status).toBe('expired');
     expect(cloud.client.decisions).not.toHaveBeenCalled();
   });
 
@@ -281,7 +309,7 @@ describe('PairingRequestRelay', () => {
     expect(cloud.acknowledged).toEqual([[r.id]]);
   });
 
-  it('an approval that arrives after the local request expired stores nothing and is not acknowledged', async () => {
+  it('an approval that arrives after the local request expired stores nothing, is not acknowledged and is reported', async () => {
     const cloud = makeClient();
     const late = request();
     clock += 10 * 60 * 1000 + 1;
@@ -293,10 +321,63 @@ describe('PairingRequestRelay', () => {
     expect(requestRow(waiting.id).status).toBe('pending');
     expect(deviceRows()).toHaveLength(0);
     expect(cloud.client.acknowledge).not.toHaveBeenCalled();
+    expect(cloud.unapplied).toEqual([[{ localRequestId: late.id, reason: 'not_applied' }]]);
     expect(log.lines.some((l) => l.includes(cloudId))).toBe(true);
   });
 
-  it('an approval whose request expires during the cloud calls stores nothing and is not acknowledged', async () => {
+  it('an approval for a request this gateway has no row for at all is reported as not applied', async () => {
+    const cloud = makeClient();
+    const waiting = request(); // keeps the relay polling
+    const unknown = '99999999-9999-4999-8999-999999999999';
+    const cloudId = '66666666-6666-4666-8666-666666666666';
+    cloud.setDecisions([{ localRequestId: unknown, status: 'approved', claim: claimFor(cloudId) }]);
+    await relayWith(cloud.client).tick();
+    expect(deviceRows()).toHaveLength(0);
+    expect(cloud.client.acknowledge).not.toHaveBeenCalled();
+    expect(cloud.unapplied).toEqual([[{ localRequestId: unknown, reason: 'not_applied' }]]);
+    expect(requestRow(waiting.id).status).toBe('pending');
+  });
+
+  it('a could-not-apply report is owed while the cloud is unreachable: no idling, across a restart, until it lands', async () => {
+    const cloud = makeClient();
+    const r = request();
+    cloud.setDecisions([{ localRequestId: r.id, status: 'approved' }]);
+    cloud.client.reportUnapplied.mockRejectedValue(new Error('ECONNREFUSED'));
+    const relay = relayWith(cloud.client);
+    await relay.tick();
+    // Nothing is pending any more (the request ended), yet the report is still owed.
+    expect(store.listPending()).toEqual([]);
+    expect(store.listUnappliedOwed()).toHaveLength(1);
+    expect(relay.cloudReachable).toBe(false);
+
+    cloud.client.decisions.mockClear();
+    await relay.tick();
+    await relay.tick();
+    expect(cloud.client.reportUnapplied).toHaveBeenCalledTimes(3);
+    // While the report is owed the decisions are not fetched: the cloud would only repeat it.
+    expect(cloud.client.decisions).not.toHaveBeenCalled();
+
+    // A restart: a fresh relay over the same database still owes it, and delivers it.
+    cloud.client.reportUnapplied.mockReset();
+    cloud.client.reportUnapplied.mockImplementation(async (reports) => {
+      cloud.unapplied.push(reports);
+      return { unapplied: reports.map((x) => x.localRequestId) };
+    });
+    cloud.setDecisions([]);
+    const restarted = relayWith(cloud.client);
+    await restarted.tick();
+    expect(cloud.unapplied).toEqual([[{ localRequestId: r.id, reason: 'not_applied' }]]);
+    expect(store.listUnappliedOwed()).toEqual([]);
+
+    // Settled: the relay is idle again.
+    cloud.client.decisions.mockClear();
+    cloud.client.reportUnapplied.mockClear();
+    await restarted.tick();
+    expect(cloud.client.decisions).not.toHaveBeenCalled();
+    expect(cloud.client.reportUnapplied).not.toHaveBeenCalled();
+  });
+
+  it('an approval whose request expires during the cloud calls stores nothing, is not acknowledged and is reported', async () => {
     const cloud = makeClient();
     const r = request();
     const cloudId = '44444444-4444-4444-8444-444444444444';
@@ -315,6 +396,7 @@ describe('PairingRequestRelay', () => {
     expect(store.takeOutcome(r.id)).toBeNull();
     expect(log.lines.some((l) => l.includes('Terminal paired through the cloud'))).toBe(false);
     expect(log.lines.some((l) => l.includes('terminal stored'))).toBe(false);
+    expect(cloud.unapplied).toEqual([[{ localRequestId: r.id, reason: 'not_applied' }]]);
     expect(relay.cloudReachable).toBe(true);
   });
 
@@ -370,7 +452,8 @@ describe('PairingRequestRelay', () => {
       cloud.client.submit.mock.calls.length +
       cloud.client.decisions.mock.calls.length +
       cloud.client.acknowledge.mock.calls.length +
-      cloud.client.withdraw.mock.calls.length;
+      cloud.client.withdraw.mock.calls.length +
+      cloud.client.reportUnapplied.mock.calls.length;
     const ALSO_APPROVED = 'also approved in the cloud';
 
     it('is withdrawn from the cloud once, even with nothing else pending, then the relay is idle', async () => {
@@ -442,7 +525,7 @@ describe('PairingRequestRelay', () => {
       expect(store.listWithdrawOwed()).toEqual([]);
     });
 
-    it('the owner approved it in the cloud too: logged with the cloud device, acknowledged, nothing stored, not retried', async () => {
+    it('the owner approved it in the cloud too: logged with the cloud device, reported as not applied, nothing stored, not retried', async () => {
       const cloud = makeClient();
       const r = request();
       const relay = relayWith(cloud.client);
@@ -457,11 +540,14 @@ describe('PairingRequestRelay', () => {
 
       // The withdraw's conflict is logged as the case, naming the request.
       const lines = log.lines.filter((l) => l.includes(ALSO_APPROVED));
-      expect(lines.some((l) => l.includes(r.id) && l.includes('Revoke'))).toBe(true);
-      // The approval, fetched in the same tick, names the cloud device to revoke and is
-      // acknowledged, so the cloud stops reporting it.
+      expect(lines.some((l) => l.includes(r.id) && l.includes('revoked'))).toBe(true);
+      // The approval, fetched in the same tick, names the cloud device and is reported as not
+      // applied (never acknowledged as if stored), so the cloud revokes it and stops reporting it.
       expect(lines.some((l) => l.includes(cloudId) && l.includes(r.id))).toBe(true);
-      expect(cloud.acknowledged).toEqual([[r.id]]);
+      expect(cloud.acknowledged).toEqual([]);
+      expect(cloud.unapplied).toEqual([[{ localRequestId: r.id, reason: 'not_applied' }]]);
+      // The till's approval stands.
+      expect(requestRow(r.id).status).toBe('approved');
       expect(deviceRows()).toHaveLength(0);
       expect(requestRow(r.id).terminal_device_id).toBe(LOCAL_ID);
       expect(log.lines.join('\n')).not.toContain('locator-token-secret-value');
@@ -474,7 +560,7 @@ describe('PairingRequestRelay', () => {
       expect(cloud.client.withdraw).toHaveBeenCalledTimes(1);
     });
 
-    it('a cloud approval of a request the till approved is acknowledged even when no withdraw is owed', async () => {
+    it('a cloud approval of a request the till approved is reported as not applied even when no withdraw is owed', async () => {
       const cloud = makeClient();
       const r = request();
       const relay = relayWith(cloud.client);
@@ -487,7 +573,8 @@ describe('PairingRequestRelay', () => {
 
       await relay.tick();
 
-      expect(cloud.acknowledged).toEqual([[r.id]]);
+      expect(cloud.acknowledged).toEqual([]);
+      expect(cloud.unapplied).toEqual([[{ localRequestId: r.id, reason: 'not_applied' }]]);
       expect(deviceRows()).toHaveLength(0);
       expect(log.lines.some((l) => l.includes(ALSO_APPROVED) && l.includes(cloudId))).toBe(true);
       expect(requestRow(other.id).status).toBe('pending');
@@ -575,6 +662,23 @@ describe('HttpTerminalClaimClient terminal-request methods', () => {
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://cloud.test/api/v1/devices/terminal-requests/acknowledge');
     expect(JSON.parse(String(init.body))).toEqual({ localRequestIds: ['a', 'b'] });
+  });
+
+  it('posts could-not-apply reports and reads the ids the cloud recorded; a bad answer throws', async () => {
+    const reports = [{ localRequestId: 'a', reason: 'lost' as const }];
+    const fetchImpl = vi.fn(async () => okJson({ unapplied: ['a', 7] }));
+    expect(await make(fetchImpl as never).reportUnapplied(reports)).toEqual({ unapplied: ['a'] });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://cloud.test/api/v1/devices/terminal-requests/unapplied');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ reports });
+
+    await expect(
+      make(vi.fn(async () => okJson({})) as never).reportUnapplied(reports)
+    ).rejects.toThrow();
+    await expect(
+      make(vi.fn(async () => new Response('no', { status: 500 })) as never).reportUnapplied(reports)
+    ).rejects.toThrow();
   });
 
   it('withdraws one request; 200 and 404 both mean the cloud holds nothing to approve', async () => {

@@ -337,6 +337,13 @@
       "when": 1789500000000,
       "tag": "0047_terminal_pairing_request_withdrawn",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1789600000000,
+      "tag": "0048_terminal_pairing_request_unapplied",
+      "breakpoints": true
     }
   ]
 }

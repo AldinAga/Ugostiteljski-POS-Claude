@@ -960,15 +960,16 @@ export class DeviceService {
 
   /**
    * The gateway has stored these decisions locally. They stop being reported, and the plaintext
-   * locator is cleared: from here on only its hash (devices.locator_hash) exists.
+   * locator is cleared: from here on only its hash (devices.locator_hash) exists. Returns the ids
+   * this call acknowledged: an id a could-not-apply report claimed first is not among them.
    */
   async acknowledgeDecisions(
     gateway: AuthenticatedGateway,
     localRequestIds: string[]
-  ): Promise<void> {
-    if (!localRequestIds.length) return;
+  ): Promise<string[]> {
+    if (!localRequestIds.length) return [];
     const t = schema.terminalPairingRequests;
-    await this.db
+    const rows: Array<{ localRequestId: string }> = await this.db
       .update(t)
       .set({ acknowledgedAt: new Date(), pendingLocatorToken: null })
       .where(
@@ -979,7 +980,97 @@ export class DeviceService {
           inArray(t.status, ['approved', 'rejected']),
           isNull(t.acknowledgedAt)
         )
-      );
+      )
+      .returning({ localRequestId: t.localRequestId });
+    return (rows ?? []).map((r) => r.localRequestId);
+  }
+
+  /**
+   * The gateway could not apply these approvals, so nobody will ever hold their terminals. Left
+   * alone, each row would stay 'approved' and unacknowledged with its locator in plaintext and
+   * its terminal active, and a gateway with nothing pending never polls again. In ONE transaction,
+   * per report:
+   *   - the claim is a conditional UPDATE (approved, unapplied_at still NULL -> stamped), scoped
+   *     to this gateway's own id
+   *     AND tenant, its returned row checked. A 'not_applied' report also requires the decision to
+   *     be unacknowledged, so it races the gateway's own acknowledge with exactly one winner (an
+   *     acknowledged decision WAS applied). A 'lost' report is for a decision the gateway applied
+   *     and acknowledged, whose credential a restart then lost before the device collected it;
+   *   - the locator is cleared, so only its hash outlives the report;
+   *   - the terminal is revoked with the same conditional UPDATE revoke() uses (tenant, parent
+   *     gateway, not yet revoked), so an owner's revoke racing this one also has one winner and
+   *     the loser changes nothing;
+   *   - the audit log says what happened, naming the gateway as the actor.
+   * A report that claims nothing (already acknowledged, decided otherwise, unknown, another
+   * gateway's) changes nothing and is not an error: the gateway would only resend it forever.
+   */
+  async reportUnappliedDecisions(
+    gateway: AuthenticatedGateway,
+    reports: Array<{ localRequestId: string; reason: 'not_applied' | 'lost' }>
+  ): Promise<{ unapplied: string[] }> {
+    if (!reports.length) return { unapplied: [] };
+    const t = schema.terminalPairingRequests;
+    return this.db.transaction(async (tx: any) => {
+      const now = new Date();
+      const unapplied: string[] = [];
+      for (const report of reports) {
+        // Status stays 'approved' (the owner did approve); unapplied_at records that it never
+        // took effect, and acknowledged_at is stamped so gatewayDecisions stops reporting it.
+        const [claimed]: schema.TerminalPairingRequest[] = await tx
+          .update(t)
+          .set({
+            unappliedAt: now,
+            unappliedReason: report.reason,
+            pendingLocatorToken: null,
+            acknowledgedAt: sql`coalesce(${t.acknowledgedAt}, ${now})`,
+          })
+          .where(
+            and(
+              eq(t.gatewayDeviceId, gateway.id),
+              eq(t.tenantId, gateway.tenantId),
+              eq(t.localRequestId, report.localRequestId),
+              eq(t.status, 'approved'),
+              isNull(t.unappliedAt),
+              ...(report.reason === 'not_applied' ? [isNull(t.acknowledgedAt)] : [])
+            )
+          )
+          .returning();
+        if (!claimed) continue;
+        unapplied.push(claimed.localRequestId);
+
+        const revoked: Array<{ id: string }> = claimed.terminalDeviceId
+          ? await tx
+              .update(schema.devices)
+              .set({ status: 'revoked', revokedAt: now, updatedAt: now })
+              .where(
+                and(
+                  eq(schema.devices.id, claimed.terminalDeviceId),
+                  eq(schema.devices.tenantId, gateway.tenantId),
+                  eq(schema.devices.parentDeviceId, gateway.id),
+                  ne(schema.devices.status, 'revoked')
+                )
+              )
+              .returning({ id: schema.devices.id })
+          : [];
+
+        await tx.insert(schema.auditLogs).values({
+          tenantId: gateway.tenantId,
+          actorType: 'device',
+          actorId: gateway.id,
+          action: 'device.request.unapplied',
+          resourceType: 'terminal_pairing_request',
+          resourceId: claimed.id,
+          locationId: claimed.locationId,
+          metadata: {
+            gatewayDeviceId: gateway.id,
+            terminalDeviceId: claimed.terminalDeviceId,
+            reason: report.reason,
+            terminalRevoked: revoked.length > 0,
+          },
+        });
+      }
+      return { unapplied };
+    });
   }
 
   /**
@@ -1283,7 +1374,7 @@ export class DeviceService {
         ).values(),
       ];
       if (offline.length) {
-        await tx
+        const inserted: Array<{ id: string }> = await tx
           .insert(schema.devices)
           .values(
             offline.map((t) => ({
@@ -1302,7 +1393,13 @@ export class DeviceService {
               updatedAt: now,
             }))
           )
-          .onConflictDoNothing({ target: schema.devices.id });
+          .onConflictDoNothing({ target: schema.devices.id })
+          .returning({ id: schema.devices.id });
+        await this.auditOfflineApprovals(
+          tx,
+          gateway,
+          offline.filter((t) => (inserted ?? []).some((r) => r.id === t.id))
+        );
       }
 
       // Read back AFTER the insert instead of trusting it: DO NOTHING says nothing about who holds
@@ -1384,6 +1481,70 @@ export class DeviceService {
         linkedOfflineTerminalIds,
       };
     });
+  }
+
+  /**
+   * An approval a manager gave on a till while the cloud was unreachable reaches the cloud only
+   * here, with the terminal's first heartbeat; it is audited like an approval in the cloud
+   * (device.request.approve), naming the approver. Only for terminals THIS beat registered (a
+   * terminal reported again on a later beat was audited the first time).
+   *
+   * The approver id comes from the gateway, which took it from an employee assertion it verified
+   * (cloud-issued, so the id is the cloud's own). It is still only a lookup key here: resolved
+   * inside this tenant, an id that names nobody of this tenant is never recorded as the actor --
+   * the gateway is, with the reported id kept as data. Pre-v22 gateways report no approver; the
+   * gateway is then the actor and the entry says the approver is unknown.
+   */
+  private async auditOfflineApprovals(
+    tx: any,
+    gateway: schema.Device,
+    registered: HeartbeatTerminalDto[]
+  ): Promise<void> {
+    if (!registered.length) return;
+    const reportedIds = [
+      ...new Set(registered.flatMap((t) => t.offlinePaired?.approvedByEmployeeId ?? [])),
+    ];
+    const known = new Set<string>(
+      reportedIds.length
+        ? (
+            await tx
+              .select({ id: schema.employees.id })
+              .from(schema.employees)
+              .where(
+                and(
+                  inArray(schema.employees.id, reportedIds),
+                  eq(schema.employees.tenantId, gateway.tenantId)
+                )
+              )
+          ).map((r: { id: string }) => r.id)
+        : []
+    );
+    await tx.insert(schema.auditLogs).values(
+      registered.map((t) => {
+        const reported = t.offlinePaired?.approvedByEmployeeId ?? null;
+        const approver = reported && known.has(reported) ? reported : null;
+        return {
+          tenantId: gateway.tenantId,
+          actorType: approver ? ('employee' as const) : ('device' as const),
+          actorId: approver ?? gateway.id,
+          action: 'device.request.approve',
+          resourceType: 'device',
+          resourceId: t.id,
+          locationId: gateway.locationId,
+          after: {
+            terminalDeviceId: t.id,
+            deviceType: t.offlinePaired!.deviceType,
+            name: t.offlinePaired!.name.trim() || 'Uređaj',
+          },
+          metadata: {
+            gatewayDeviceId: gateway.id,
+            offline: true,
+            approvedByEmployeeId: approver,
+            ...(reported && !approver ? { reportedApproverUnknown: reported } : {}),
+          },
+        };
+      })
+    );
   }
 
   /**

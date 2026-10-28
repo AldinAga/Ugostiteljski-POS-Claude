@@ -26,6 +26,16 @@ export const MAX_PENDING_REQUESTS = 5;
 /** Draws before giving up on a unique verification number. 5 pending in 1e6 makes this moot. */
 const MAX_CODE_DRAWS = 20;
 
+/** The cloud's ceiling for one could-not-apply report (ReportUnappliedTerminalDecisionsDto). */
+const MAX_UNAPPLIED_PER_REPORT = 50;
+
+/**
+ * Why a cloud approval ended up held by nobody. 'not_applied': this gateway never stored it (the
+ * decision is still unacknowledged). 'lost': it was stored, then a restart lost the credential
+ * before the device collected it.
+ */
+export type UnappliedReason = 'not_applied' | 'lost';
+
 export type PairingRequestStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'collected';
 
 export interface PairingRequestRow {
@@ -293,6 +303,62 @@ export class PairingRequestStore {
   /** The cloud no longer offers it (withdrawn there, or it was decided there): nothing owed. */
   settleWithdraw(id: string): void {
     this.db.prepare('UPDATE pairing_request SET withdraw_owed = 0 WHERE id = ?').run(id);
+  }
+
+  /**
+   * Records that the cloud is owed a "could not apply" report for this request, so it revokes a
+   * terminal nobody will ever hold. On disk (a restart keeps owing it). True only when it was not
+   * already owed, so the caller logs the case once instead of on every 2 s poll.
+   */
+  oweUnapplied(id: string, reason: UnappliedReason, cloudDeviceId: string | null): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO pairing_unapplied_owed
+             (local_request_id, reason, cloud_device_id, created_at)
+           VALUES (?, ?, ?, ?)`
+        )
+        .run(id, reason, cloudDeviceId, this.nowIso()).changes === 1
+    );
+  }
+
+  /** Owed could-not-apply reports, oldest first, at most one cloud call's worth. */
+  listUnappliedOwed(): Array<{ localRequestId: string; reason: UnappliedReason }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT local_request_id, reason FROM pairing_unapplied_owed
+           ORDER BY created_at, rowid LIMIT ?`
+        )
+        .all(MAX_UNAPPLIED_PER_REPORT) as Array<{
+        local_request_id: string;
+        reason: UnappliedReason;
+      }>
+    ).map((r) => ({ localRequestId: r.local_request_id, reason: r.reason }));
+  }
+
+  /** The cloud took these reports: nothing is owed for them any more. */
+  settleUnapplied(ids: string[]): void {
+    const del = this.db.prepare('DELETE FROM pairing_unapplied_owed WHERE local_request_id = ?');
+    this.db.transaction(() => {
+      for (const id of ids) del.run(id);
+    })();
+  }
+
+  /**
+   * Ends a still-pending request whose cloud approval could not be applied. The device's only way
+   * forward is to ask again, and 'expired' is the status whose screen says exactly that (Zatraži
+   * ponovo) -- left pending, it would wait out the full 10 minutes for an approval that the cloud
+   * has already recorded as not applied and will never send again.
+   */
+  endUnapplied(id: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE pairing_request SET status = 'expired' WHERE id = ? AND status = 'pending'`
+        )
+        .run(id).changes === 1
+    );
   }
 
   markRejected(id: string): boolean {

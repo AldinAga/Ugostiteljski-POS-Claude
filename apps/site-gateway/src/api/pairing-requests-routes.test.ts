@@ -6,6 +6,8 @@ import { DeviceAuthService, registerDeviceAuth } from '../core/device-auth.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 import { PairingRequestStore, type ApprovedOutcome } from '../components/pairing-requests.js';
 import { registerApiRoutes } from './routes.js';
+import { DevicePairingService } from '../components/device-pairing.js';
+import type { Config } from '../config/index.js';
 import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
 
 /**
@@ -48,6 +50,7 @@ describe('pairing request routes', () => {
   let store: PairingRequestStore;
   let limiter: PairingAttemptLimiter;
   let linked: boolean;
+  let pairing: DevicePairingService;
 
   beforeEach(async () => {
     logged.length = 0;
@@ -58,7 +61,12 @@ describe('pairing request routes', () => {
     limiter = new PairingAttemptLimiter({ maxPerClient: 3 });
     app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
-    registerApiRoutes(app, db, logger, {} as never, {} as never, {} as never, {} as never, {
+    pairing = new DevicePairingService(
+      { SITE_ID: 'site-test', TENANT_ID: 'tenant-a', dataDir: '.' } as unknown as Config,
+      db,
+      logger
+    );
+    registerApiRoutes(app, db, logger, {} as never, {} as never, pairing, {} as never, {
       pairingLimiter: limiter,
       pairingRequests: store,
       isCloudLinked: () => linked,
@@ -196,13 +204,32 @@ describe('pairing request routes', () => {
     expect(second.body).not.toContain(OUTCOME.credential);
   });
 
-  it('answers approved_lost when the outcome is gone, and logs the terminal for removal', async () => {
+  it('answers approved_lost when the outcome is gone: revokes the orphan row, owes the cloud a lost report, logs once', async () => {
     const created = (await ask(LAN_IP)).json();
-    store.markApproved(created.requestId, 'term-lost');
+    // What a restart leaves behind: the terminal row stored, the request approved, no outcome.
+    const termId = '77777777-7777-4777-8777-777777777777';
+    pairing.mintLocalTerminal({ deviceId: termId, deviceType: 'pos', name: 'Kasa 2' });
+    store.markApproved(created.requestId, termId);
+    const status = () =>
+      db.prepare('SELECT status, credential_hash FROM device WHERE id = ?').get(termId) as any;
+    expect(status().status).toBe('active');
+
     const res = await poll(created.requestId, created.secret);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: 'approved_lost' });
-    expect(logged.some((l) => l.includes('term-lost'))).toBe(true);
+    expect(status()).toEqual({ status: 'revoked', credential_hash: null });
+    expect(store.listUnappliedOwed()).toEqual([
+      { localRequestId: created.requestId, reason: 'lost' },
+    ]);
+
+    // Polling again answers the same and owes nothing new, logs nothing new.
+    const lines = logged.filter((l) => l.includes(termId)).length;
+    expect(lines).toBeGreaterThan(0);
+    expect((await poll(created.requestId, created.secret)).json()).toEqual({
+      status: 'approved_lost',
+    });
+    expect(store.listUnappliedOwed()).toHaveLength(1);
+    expect(logged.filter((l) => l.includes('lost its credential')).length).toBe(1);
   });
 
   it('reports rejected and expired requests to their holder', async () => {

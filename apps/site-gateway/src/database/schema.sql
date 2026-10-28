@@ -88,6 +88,11 @@ CREATE TABLE IF NOT EXISTS device (
   locator_hash TEXT,
   -- v19: the station the cloud code named, so an adopted kitchen screen opens on it again.
   kitchen_station_id TEXT,
+  -- v22: the employee (from the verified employee assertion) who approved this terminal on a till
+  -- while the cloud was unreachable. The heartbeat carries it to the cloud's audit log, so an
+  -- offline approval names its approver like any other. NULL for cloud-approved terminals (the
+  -- cloud audited those itself) and for rows minted before v22.
+  approved_by_employee_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -428,3 +433,19 @@ CREATE TABLE IF NOT EXISTS pairing_request (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pairing_request_status ON pairing_request(status, expires_at);
+
+-- v22: a cloud approval this gateway could not apply (its copy of the request expired, a till had
+-- approved it under another terminal id, the claim was unusable, the local store failed) or whose
+-- credential a restart lost before the device collected it. The relay owes the cloud a
+-- "could not apply" report for it, so the cloud revokes the terminal nobody will ever hold. On
+-- disk, like withdraw_owed, so a restart keeps owing it; the relay does not idle while one is owed.
+-- Keyed by the local request id alone (no FK): a decision may name a request this gateway has no
+-- row for at all. New table, so no ALTER step is needed.
+CREATE TABLE IF NOT EXISTS pairing_unapplied_owed (
+  local_request_id TEXT PRIMARY KEY,
+  -- 'not_applied': never stored, decision unacknowledged. 'lost': stored and acknowledged, then
+  -- the in-memory credential was lost before collection.
+  reason TEXT NOT NULL CHECK (reason IN ('not_applied', 'lost')),
+  cloud_device_id TEXT,
+  created_at TEXT NOT NULL
+);

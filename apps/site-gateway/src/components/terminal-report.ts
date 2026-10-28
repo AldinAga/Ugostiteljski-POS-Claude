@@ -30,7 +30,12 @@ export interface ReportedTerminal {
   id: string;
   lastSeenAt: string | null;
   appVersion: string | null;
-  offlinePaired?: { deviceType: 'pos' | 'kds'; name: string };
+  offlinePaired?: {
+    deviceType: 'pos' | 'kds';
+    name: string;
+    /** Who approved it on a till (v22+ rows); the cloud's audit log names this employee. */
+    approvedByEmployeeId?: string;
+  };
 }
 
 export interface TerminalReport {
@@ -53,6 +58,7 @@ interface Row {
   origin: string | null;
   last_seen_at: string | null;
   app_version: string | null;
+  approved_by_employee_id: string | null;
 }
 
 function isoOrNull(value: string | null): string | null {
@@ -68,7 +74,7 @@ export function buildTerminalReport(db: Database.Database, logger: Logger): Term
   // unpaired them); reporting them would resurrect them in its list.
   const rows = db
     .prepare(
-      `SELECT id, name, device_type, origin, last_seen_at, app_version
+      `SELECT id, name, device_type, origin, last_seen_at, app_version, approved_by_employee_id
          FROM device WHERE status IS NULL OR status != 'revoked'`
     )
     .all() as Row[];
@@ -94,7 +100,15 @@ export function buildTerminalReport(db: Database.Database, logger: Logger): Term
     if ((row.device_type === 'pos' || row.device_type === 'kds') && sendable && name) {
       terminals.push({
         ...base,
-        offlinePaired: { deviceType: row.device_type, name: name.slice(0, MAX_NAME) },
+        offlinePaired: {
+          deviceType: row.device_type,
+          name: name.slice(0, MAX_NAME),
+          // Only a UUID is sent: the cloud validates it as one, and one bad field would cost the
+          // whole heartbeat. A row without one (pre-v22) simply names no approver.
+          ...(row.approved_by_employee_id && UUID.test(row.approved_by_employee_id)
+            ? { approvedByEmployeeId: row.approved_by_employee_id }
+            : {}),
+        },
       });
     } else {
       // Untyped (type unknown: inventing one would be fake) or typed but unsendable.

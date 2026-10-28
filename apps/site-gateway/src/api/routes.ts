@@ -15,7 +15,7 @@ import {
   skipOutboxEvent,
 } from '../components/outbox-status.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
-import { PairingRequestStore } from '../components/pairing-requests.js';
+import type { PairingRequestStore } from '../components/pairing-requests.js';
 import { requireEmployee, type EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 
 /**
@@ -41,7 +41,11 @@ const KeyParams = Type.Object(
 export interface ApiRouteDeps {
   pairingLimiter?: PairingAttemptLimiter;
   refreshThrottle?: RefreshThrottle;
-  pairingRequests?: PairingRequestStore;
+  /**
+   * The ONE store main.ts shares with the relay. Required: a second store would hold its own
+   * in-memory outcomes, so a device would never collect what the relay approved.
+   */
+  pairingRequests: PairingRequestStore;
   /**
    * Whether the gateway can reach the owner through the cloud. Without it nobody can approve a
    * request, so asking is refused honestly. Defaults to "not linked": an unwired gateway must not
@@ -130,19 +134,20 @@ export function registerApiRoutes(
   hardLockManager: HardLockManager,
   devicePairing: DevicePairingService,
   moduleAccess: ModuleAccessResolver,
-  deps: ApiRouteDeps = {}
+  deps: ApiRouteDeps
 ): void {
   const pairingLimiter = deps.pairingLimiter ?? new PairingAttemptLimiter();
   const refreshThrottle = deps.refreshThrottle ?? new RefreshThrottle();
-  const pairingRequests = deps.pairingRequests ?? new PairingRequestStore(db);
+  const pairingRequests = deps.pairingRequests;
   const isCloudLinked = deps.isCloudLinked ?? (() => false);
   const isCloudReachable = deps.isCloudReachable ?? (() => true);
 
   /**
    * The two approve-on-a-till routes: a till (never a kitchen screen, which has no staff session)
-   * with a manager logged in. True when the caller may go on; otherwise the 403 is already sent.
+   * with a manager logged in. The verified employee's id when the caller may go on (it is the one
+   * to record as the approver); otherwise null, and the 403 is already sent.
    */
-  function requireManagerAtTill(request: FastifyRequest, reply: FastifyReply): boolean {
+  function requireManagerAtTill(request: FastifyRequest, reply: FastifyReply): string | null {
     if (request.device?.deviceType !== 'pos') {
       reply.status(403).send({
         error: {
@@ -150,7 +155,7 @@ export function registerApiRoutes(
           message: 'Uređaje koji čekaju može da odobri samo kasa.',
         },
       });
-      return false;
+      return null;
     }
     const managerRequired = () =>
       reply.status(403).send({
@@ -158,15 +163,15 @@ export function registerApiRoutes(
       });
     if (!deps.employeeVerifier) {
       managerRequired();
-      return false;
+      return null;
     }
     const employee = requireEmployee(request, reply, deps.employeeVerifier);
-    if (!employee) return false;
+    if (!employee) return null;
     if (!employee.permissions.has(APPROVE_PERMISSION)) {
       managerRequired();
-      return false;
+      return null;
     }
-    return true;
+    return employee.employeeId;
   }
 
   // Device identity (legacy single-row helpers)
@@ -589,12 +594,18 @@ export function registerApiRoutes(
       const outcome = pairingRequests.takeOutcome(row.id);
       if (!outcome) {
         // The gateway restarted between the approval and this poll, and the credential lived
-        // only in memory. The cloud terminal exists but nobody holds its credential; say so to
-        // the device and leave the id in the log for the owner to remove.
-        logger.warn(
-          { requestId: row.id, terminalDeviceId: row.terminal_device_id },
-          'Approved pairing request lost its credential (gateway restarted); remove this terminal'
-        );
+        // only in memory. The terminal row exists here, but nobody holds its credential and
+        // nobody ever will: it is revoked locally now, and the cloud is owed a "lost" report so
+        // its copy is revoked too (the relay sends it, on disk until it lands). Both steps are
+        // idempotent, so the device polling again changes nothing and logs nothing new.
+        const terminalId = row.terminal_device_id;
+        if (terminalId) await devicePairing.removeDevice(terminalId);
+        if (pairingRequests.oweUnapplied(row.id, 'lost', terminalId)) {
+          logger.warn(
+            { requestId: row.id, terminalDeviceId: terminalId },
+            'Approved pairing request lost its credential (gateway restarted); the terminal is revoked here and reported to the cloud'
+          );
+        }
         return reply.send({ status: 'approved_lost' });
       }
       pairingRequests.markCollected(row.id);
@@ -619,7 +630,7 @@ export function registerApiRoutes(
   // device's screen. Device-authenticated (not exempt like the device's own poll above), a till
   // only, with a manager's employee assertion; never the request secret or the asker's address.
   gateway.get('/api/pairing/requests', async (request, reply) => {
-    if (!requireManagerAtTill(request, reply)) return reply;
+    if (requireManagerAtTill(request, reply) === null) return reply;
     return reply.send(
       pairingRequests.listPending().map((row) => ({
         id: row.id,
@@ -651,13 +662,15 @@ export function registerApiRoutes(
           { additionalProperties: false }
         ),
         body: Type.Object(
-          { name: Type.String({ maxLength: 150 }) },
+          // 60, the cap the owner's approval in the cloud has (ApproveTerminalRequestDto.name).
+          { name: Type.String({ maxLength: 60 }) },
           { additionalProperties: false }
         ),
       },
     },
     async (request, reply) => {
-      if (!requireManagerAtTill(request, reply)) return reply;
+      const approverId = requireManagerAtTill(request, reply);
+      if (approverId === null) return reply;
       if (isCloudReachable()) {
         return reply.status(409).send({
           error: {
@@ -685,7 +698,12 @@ export function registerApiRoutes(
       const deviceId = randomUUID();
       const approval = pairingRequests.approveLocally(id, deviceId, () => ({
         ok: true as const,
-        ...devicePairing.mintLocalTerminal({ deviceId, deviceType: row.device_type, name }),
+        ...devicePairing.mintLocalTerminal({
+          deviceId,
+          deviceType: row.device_type,
+          name,
+          approvedByEmployeeId: approverId,
+        }),
       }));
       if (approval.kind !== 'stored') return notWaiting();
 
@@ -699,7 +717,13 @@ export function registerApiRoutes(
         kitchenStationId: null,
       });
       logger.info(
-        { requestId: id, deviceId, deviceType: row.device_type, tillId: request.device?.id },
+        {
+          requestId: id,
+          deviceId,
+          deviceType: row.device_type,
+          tillId: request.device?.id,
+          approvedByEmployeeId: approverId,
+        },
         'Pairing request approved on a till while the cloud was unreachable; terminal stored'
       );
       return reply.status(201).send({

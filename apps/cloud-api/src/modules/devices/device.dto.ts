@@ -73,11 +73,24 @@ export class OfflinePairedDto {
   @IsIn(['pos', 'kds'])
   deviceType!: 'pos' | 'kds';
 
+  // 150, not the 60 a new approval takes (ApproveTerminalRequestDto, the till's approve-local):
+  // this is the backward-compatible heartbeat path. It also carries terminals named before the
+  // 60 cap -- the gateway's rename route takes up to 200 and older gateway builds report up to
+  // 150 -- and ONE entry failing validation answers 400 for the whole heartbeat (its LAN
+  // addresses and revocations too), so a tighter cap here would break gateways, not names.
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
   @MaxLength(150)
   name!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The employee who approved this terminal on a till (from the employee assertion the gateway verified). Audited as the approver.',
+  })
+  @IsOptional()
+  @IsUUID()
+  approvedByEmployeeId?: string;
 }
 
 /** One terminal the gateway has seen, as reported on its heartbeat. */
@@ -251,6 +264,32 @@ export class AcknowledgeTerminalDecisionsDto {
   @ArrayMaxSize(50)
   @IsUUID('all', { each: true })
   localRequestIds!: string[];
+}
+
+/** One approval the gateway could not apply. */
+export class UnappliedTerminalDecisionDto {
+  @ApiProperty({ description: 'Local request id of the approval' })
+  @IsUUID()
+  localRequestId!: string;
+
+  @ApiProperty({
+    enum: ['not_applied', 'lost'],
+    description:
+      'not_applied: the gateway never stored the terminal (decision unacknowledged). lost: it ' +
+      'stored and acknowledged it, then lost the credential before the device collected it.',
+  })
+  @IsIn(['not_applied', 'lost'])
+  reason!: 'not_applied' | 'lost';
+}
+
+export class ReportUnappliedTerminalDecisionsDto {
+  // The same ceiling as an acknowledge: a gateway holds a handful of decisions at a time.
+  @ApiProperty({ type: [UnappliedTerminalDecisionDto] })
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => UnappliedTerminalDecisionDto)
+  reports!: UnappliedTerminalDecisionDto[];
 }
 
 export class WithdrawTerminalRequestDto {

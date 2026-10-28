@@ -54,6 +54,14 @@ export interface TerminalRequestClient {
    * arrives with that approval among the decisions.
    */
   withdraw(localRequestId: string): Promise<WithdrawOutcome>;
+  /**
+   * Tells the cloud these approvals could not be applied here, so it revokes their terminals and
+   * stops reporting them. Answers the ids the cloud recorded as not applied; an id it did not
+   * claim (already acknowledged, decided otherwise, unknown) needs nothing more from the gateway.
+   */
+  reportUnapplied(
+    reports: Array<{ localRequestId: string; reason: 'not_applied' | 'lost' }>
+  ): Promise<{ unapplied: string[] }>;
 }
 
 export type WithdrawOutcome = { kind: 'withdrawn' } | { kind: 'already_approved' };
@@ -130,6 +138,18 @@ export class HttpTerminalClaimClient implements TerminalRequestClient {
 
   async acknowledge(localRequestIds: string[]): Promise<void> {
     await this.send('POST', '/devices/terminal-requests/acknowledge', { localRequestIds });
+  }
+
+  async reportUnapplied(
+    reports: Array<{ localRequestId: string; reason: 'not_applied' | 'lost' }>
+  ): Promise<{ unapplied: string[] }> {
+    const body = (await this.send('POST', '/devices/terminal-requests/unapplied', { reports })) as {
+      unapplied?: unknown;
+    } | null;
+    if (!Array.isArray(body?.unapplied)) {
+      throw new Error('Cloud POST /devices/terminal-requests/unapplied answered without ids');
+    }
+    return { unapplied: body.unapplied.filter((id): id is string => typeof id === 'string') };
   }
 
   /** The raw authenticated call; `send` and `withdraw` decide what its status means. */

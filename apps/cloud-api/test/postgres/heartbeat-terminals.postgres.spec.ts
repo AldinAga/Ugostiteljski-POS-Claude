@@ -281,6 +281,106 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect(row.credential_hash).toBeNull();
     });
 
+    describe('audit of an approval given on a till while the cloud was unreachable', () => {
+      async function employee(tenantId: string): Promise<string> {
+        const id = randomUUID();
+        await db.execute(
+          sql`insert into employees (id, tenant_id, first_name) values (${id}, ${tenantId}, 'Menadžer')`
+        );
+        return id;
+      }
+      async function audits(terminalId: string): Promise<any[]> {
+        const r: any = await db.execute(
+          sql`select * from audit_logs where resource_id = ${terminalId} and action = 'device.request.approve'`
+        );
+        return r.rows;
+      }
+
+      it('names the approving employee, once, on the beat that registers the terminal', async () => {
+        const gw = await makeGateway();
+        const manager = await employee(gw.tenantId);
+        const id = randomUUID();
+        const entry = {
+          id,
+          lastSeenAt: null,
+          offlinePaired: { deviceType: 'pos', name: 'Kasa 3', approvedByEmployeeId: manager },
+        };
+
+        await beat(gw, { terminals: [entry] });
+        await beat(gw, { terminals: [entry] }); // reported again: no second entry
+
+        const rows = await audits(id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          tenant_id: gw.tenantId,
+          actor_type: 'employee',
+          actor_id: manager,
+          resource_type: 'device',
+        });
+        expect(rows[0].metadata).toMatchObject({
+          gatewayDeviceId: gw.id,
+          offline: true,
+          approvedByEmployeeId: manager,
+        });
+        expect(rows[0].after).toMatchObject({ deviceType: 'pos', name: 'Kasa 3' });
+      });
+
+      it('an employee of another tenant is never recorded as the approver: the gateway is the actor', async () => {
+        const gw = await makeGateway();
+        const stranger = await employee(await makeTenant('hb-other'));
+        const id = randomUUID();
+
+        await beat(gw, {
+          terminals: [
+            {
+              id,
+              lastSeenAt: null,
+              offlinePaired: { deviceType: 'pos', name: 'K', approvedByEmployeeId: stranger },
+            },
+          ],
+        });
+
+        const [row] = await audits(id);
+        expect(row).toMatchObject({
+          tenant_id: gw.tenantId,
+          actor_type: 'device',
+          actor_id: gw.id,
+        });
+        expect(row.metadata).toMatchObject({
+          approvedByEmployeeId: null,
+          reportedApproverUnknown: stranger,
+        });
+      });
+
+      it('a gateway that reports no approver (pre-v22) is audited with the gateway as the actor', async () => {
+        const gw = await makeGateway();
+        const id = randomUUID();
+        await beat(gw, {
+          terminals: [{ id, lastSeenAt: null, offlinePaired: { deviceType: 'kds', name: 'K' } }],
+        });
+        const [row] = await audits(id);
+        expect(row).toMatchObject({ actor_type: 'device', actor_id: gw.id });
+        expect(row.metadata.approvedByEmployeeId).toBeNull();
+      });
+
+      it('an id this beat did not register (someone else holds it) writes no approval entry', async () => {
+        const mine = await makeGateway();
+        const manager = await employee(mine.tenantId);
+        const theirTerminal = await claimTerminal(await makeGateway());
+
+        await beat(mine, {
+          terminals: [
+            {
+              id: theirTerminal,
+              lastSeenAt: null,
+              offlinePaired: { deviceType: 'pos', name: 'X', approvedByEmployeeId: manager },
+            },
+          ],
+        });
+        expect(await audits(theirTerminal)).toHaveLength(0);
+      });
+    });
+
     it('an offline-paired entry cannot take over a device id that belongs to someone else', async () => {
       const mine = await makeGateway();
       const theirs = await makeGateway();

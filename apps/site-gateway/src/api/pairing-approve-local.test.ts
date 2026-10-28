@@ -220,7 +220,7 @@ describe('approving a waiting device on a till', () => {
     const rows = db
       .prepare(
         `SELECT id, name, device_type, origin, tenant_id, location_id, status, credential_hash,
-           cloud_device_id, locator_hash
+           cloud_device_id, locator_hash, approved_by_employee_id
          FROM device WHERE id NOT IN (?, ?)`
       )
       .all(till['x-device-id'], kitchen['x-device-id']) as Array<Record<string, string | null>>;
@@ -237,6 +237,8 @@ describe('approving a waiting device on a till', () => {
       status: 'active',
       cloud_device_id: null,
       locator_hash: null,
+      // The approver is the employee of the VERIFIED assertion, for the cloud's audit log.
+      approved_by_employee_id: 'emp-manager',
     });
     expect(row.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(res.json()).toEqual({
@@ -283,6 +285,14 @@ describe('approving a waiting device on a till', () => {
     expect((await approve(local.id, till, MANAGER)).statusCode).toBe(201);
 
     expect(store.listWithdrawOwed()).toEqual([relayed.id]);
+  });
+
+  it('takes a name of at most 60 characters, the cap of an approval in the cloud', async () => {
+    const long = waiting();
+    const res = await approve(long.id, till, MANAGER, { name: 'x'.repeat(61) });
+    expect(res.statusCode).toBe(400);
+    expect(statusOf(long.id)).toBe('pending');
+    expect((await approve(long.id, till, MANAGER, { name: 'x'.repeat(60) })).statusCode).toBe(201);
   });
 
   it('names the device by its suggestion when the manager leaves the name blank', async () => {

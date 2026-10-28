@@ -113,7 +113,13 @@ export class DevicePairingService {
    * `deviceId` must be a UUID: the cloud only accepts UUIDs for an offline-paired terminal (the
    * heartbeat report counts anything else as legacy and never links it).
    */
-  mintLocalTerminal(input: { deviceId: string; deviceType: 'pos' | 'kds'; name: string }): {
+  mintLocalTerminal(input: {
+    deviceId: string;
+    deviceType: 'pos' | 'kds';
+    name: string;
+    /** The verified employee who approved it on a till; reported to the cloud's audit log. */
+    approvedByEmployeeId?: string | null;
+  }): {
     device: PairedDevice;
     credential: string;
   } {
@@ -132,8 +138,8 @@ export class DevicePairingService {
       .prepare(
         `INSERT INTO device
            (id, site_id, name, credential_hash, tenant_id, location_id, status,
-            device_type, origin, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'local', ?, ?)`
+            device_type, origin, approved_by_employee_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'local', ?, ?, ?)`
       )
       .run(
         deviceId,
@@ -143,6 +149,7 @@ export class DevicePairingService {
         tenantId,
         locationId,
         input.deviceType,
+        input.approvedByEmployeeId ?? null,
         now,
         now
       );

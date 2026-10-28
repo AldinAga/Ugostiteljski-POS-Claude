@@ -170,6 +170,8 @@ describe('terminal pairing requests (Postgres)', () => {
           'suggested_name',
           'terminal_device_id',
           'tenant_id',
+          'unapplied_at',
+          'unapplied_reason',
           'verification_code',
         ].sort()
       );
@@ -188,11 +190,36 @@ describe('terminal pairing requests (Postgres)', () => {
       await expect(insert()).rejects.toThrow();
     });
 
-    it('refuses a status outside the four the plan names', async () => {
+    it('refuses a status outside the five it allows (pending, approved, rejected, expired, withdrawn)', async () => {
       const f = await makeTenant('chk');
       const { id } = await submit(f.gw1);
+      for (const bad of ['collected', 'unapplied']) {
+        await expect(
+          db.execute(sql`update terminal_pairing_requests set status = ${bad} where id = ${id}`)
+        ).rejects.toThrow();
+      }
+      // Each of the five is accepted (0047 added 'withdrawn').
+      for (const status of ['approved', 'rejected', 'expired', 'withdrawn', 'pending']) {
+        await db.execute(
+          sql`update terminal_pairing_requests set status = ${status} where id = ${id}`
+        );
+      }
+    });
+  });
+
+  describe('migration 0048', () => {
+    it("adds unapplied_at and unapplied_reason; the reason is one of the gateway's two", async () => {
+      const f = await makeTenant('chk48');
+      const { id } = await submit(f.gw1);
+      for (const reason of ['not_applied', 'lost']) {
+        await db.execute(
+          sql`update terminal_pairing_requests set unapplied_reason = ${reason} where id = ${id}`
+        );
+      }
       await expect(
-        db.execute(sql`update terminal_pairing_requests set status = 'collected' where id = ${id}`)
+        db.execute(
+          sql`update terminal_pairing_requests set unapplied_reason = 'approved' where id = ${id}`
+        )
       ).rejects.toThrow();
     });
   });
@@ -700,9 +727,223 @@ describe('terminal pairing requests (Postgres)', () => {
     });
   });
 
+  // The gateway could not apply an owner's approval (its copy expired, a till approved it under
+  // another id, the claim was unusable, the local store failed, or a restart lost the credential).
+  describe('reportUnappliedDecisions', () => {
+    async function approved(f: Fixture) {
+      const req = await submit(f.gw1);
+      const { terminalDeviceId } = await service.approveTerminalRequest(
+        f.tenantId,
+        req.id,
+        { name: 'Kasa 3' },
+        f.employeeId
+      );
+      return { ...req, terminalDeviceId };
+    }
+    async function deviceStatus(id: string): Promise<string> {
+      const r: any = await db.execute(sql`select status from devices where id = ${id}`);
+      return r.rows[0].status;
+    }
+    async function audits(resourceId: string): Promise<any[]> {
+      const r: any = await db.execute(
+        sql`select * from audit_logs where resource_id = ${resourceId} and action = 'device.request.unapplied'`
+      );
+      return r.rows;
+    }
+
+    it('not_applied: the row records it was never applied, the locator is cleared, the terminal revoked and audited', async () => {
+      const f = await makeTenant('ua');
+      const a = await approved(f);
+      expect((await requestRow(a.id)).pending_locator_token).not.toBeNull();
+
+      expect(
+        await service.reportUnappliedDecisions(f.gw1, [
+          { localRequestId: a.localRequestId, reason: 'not_applied' },
+        ])
+      ).toEqual({ unapplied: [a.localRequestId] });
+
+      const row = await requestRow(a.id);
+      // The owner did approve: the status says so, and unapplied_at says it never took effect.
+      expect(row.status).toBe('approved');
+      expect(row.unapplied_at).not.toBeNull();
+      expect(row.unapplied_reason).toBe('not_applied');
+      expect(row.pending_locator_token).toBeNull();
+      expect(row.acknowledged_at).not.toBeNull();
+      // The record of who approved it and which terminal it minted stays.
+      expect(row.terminal_device_id).toBe(a.terminalDeviceId);
+      expect(row.decided_by_employee_id).toBe(f.employeeId);
+      expect(await deviceStatus(a.terminalDeviceId)).toBe('revoked');
+      expect(await service.gatewayDecisions(f.gw1)).toEqual([]);
+      const [audit] = await audits(a.id);
+      expect(audit).toMatchObject({
+        tenant_id: f.tenantId,
+        actor_type: 'device',
+        actor_id: f.gw1.id,
+      });
+      expect(audit.metadata).toMatchObject({
+        reason: 'not_applied',
+        terminalDeviceId: a.terminalDeviceId,
+        terminalRevoked: true,
+      });
+
+      // Reporting it again claims nothing and writes nothing.
+      expect(
+        await service.reportUnappliedDecisions(f.gw1, [
+          { localRequestId: a.localRequestId, reason: 'not_applied' },
+        ])
+      ).toEqual({ unapplied: [] });
+      expect(await audits(a.id)).toHaveLength(1);
+    });
+
+    it('not_applied after the gateway acknowledged changes nothing: an acknowledged decision WAS applied', async () => {
+      const f = await makeTenant('ua2');
+      const a = await approved(f);
+      await service.acknowledgeDecisions(f.gw1, [a.localRequestId]);
+
+      expect(
+        await service.reportUnappliedDecisions(f.gw1, [
+          { localRequestId: a.localRequestId, reason: 'not_applied' },
+        ])
+      ).toEqual({ unapplied: [] });
+      expect((await requestRow(a.id)).unapplied_at).toBeNull();
+      expect(await deviceStatus(a.terminalDeviceId)).toBe('active');
+    });
+
+    it('lost: an acknowledged approval whose credential the gateway lost is unapplied and revoked', async () => {
+      const f = await makeTenant('ua3');
+      const a = await approved(f);
+      await service.acknowledgeDecisions(f.gw1, [a.localRequestId]);
+
+      expect(
+        await service.reportUnappliedDecisions(f.gw1, [
+          { localRequestId: a.localRequestId, reason: 'lost' },
+        ])
+      ).toEqual({ unapplied: [a.localRequestId] });
+      const row = await requestRow(a.id);
+      expect(row.unapplied_reason).toBe('lost');
+      expect(row.unapplied_at).not.toBeNull();
+      expect(await deviceStatus(a.terminalDeviceId)).toBe('revoked');
+      // A second lost report claims nothing: unapplied_at is set once.
+      expect(
+        await service.reportUnappliedDecisions(f.gw1, [
+          { localRequestId: a.localRequestId, reason: 'lost' },
+        ])
+      ).toEqual({ unapplied: [] });
+      expect(await audits(a.id)).toHaveLength(1);
+      expect((await audits(a.id))[0].metadata.reason).toBe('lost');
+    });
+
+    it('a pending, rejected or withdrawn request is never claimed', async () => {
+      const f = await makeTenant('ua4');
+      const pending = await submit(f.gw1);
+      const rejected = await submit(f.gw1);
+      await service.rejectTerminalRequest(f.tenantId, rejected.id, f.employeeId);
+      const withdrawn = await submit(f.gw1);
+      await service.withdrawTerminalRequest(f.gw1, withdrawn.localRequestId);
+
+      const res = await service.reportUnappliedDecisions(
+        f.gw1,
+        [pending, rejected, withdrawn].flatMap((r) => [
+          { localRequestId: r.localRequestId, reason: 'not_applied' as const },
+          { localRequestId: r.localRequestId, reason: 'lost' as const },
+        ])
+      );
+      expect(res).toEqual({ unapplied: [] });
+      expect((await requestRow(pending.id)).status).toBe('pending');
+      expect((await requestRow(rejected.id)).status).toBe('rejected');
+      expect((await requestRow(withdrawn.id)).status).toBe('withdrawn');
+    });
+
+    it("only the gateway's own request: another gateway or a foreign tenant claims nothing, the terminal stays active", async () => {
+      const f = await makeTenant('ua5');
+      const a = await approved(f);
+      const stranger = await makeTenant('ua5s');
+      const report = [{ localRequestId: a.localRequestId, reason: 'not_applied' as const }];
+
+      expect(await service.reportUnappliedDecisions(f.gw2, report)).toEqual({ unapplied: [] });
+      // The gateway's real id with a foreign tenant: the tenant predicate alone must refuse it.
+      expect(
+        await service.reportUnappliedDecisions({ ...f.gw1, tenantId: stranger.tenantId }, report)
+      ).toEqual({ unapplied: [] });
+
+      const row = await requestRow(a.id);
+      expect(row.unapplied_at).toBeNull();
+      expect(row.pending_locator_token).not.toBeNull();
+      expect(await deviceStatus(a.terminalDeviceId)).toBe('active');
+      expect(await audits(a.id)).toHaveLength(0);
+    });
+
+    it('revokes only a terminal of this gateway and tenant, even if the row names another one', async () => {
+      // terminal_device_id is a plain foreign key: nothing in the schema ties it to the tenant.
+      // A row pointing at a foreign terminal must not let the report revoke it.
+      const f = await makeTenant('ua6');
+      const other = await makeTenant('ua6o');
+      // (1) same tenant, another gateway's terminal: only the parent predicate refuses it.
+      const req2 = await submit(f.gw2);
+      const { terminalDeviceId: otherGatewayTerminal } = await service.approveTerminalRequest(
+        f.tenantId,
+        req2.id,
+        { name: 'G2' },
+        f.employeeId
+      );
+      // (2) another tenant's device hung under this gateway: only the tenant predicate refuses it.
+      const foreignUnderGw1 = randomUUID();
+      await db.execute(
+        sql`insert into devices (id, tenant_id, location_id, device_type, name, parent_device_id)
+            values (${foreignUnderGw1}, ${other.tenantId}, ${other.loc1}, 'pos', 'Tuđa', ${f.gw1.id})`
+      );
+
+      for (const target of [otherGatewayTerminal, foreignUnderGw1]) {
+        const a = await approved(f);
+        await db.execute(
+          sql`update terminal_pairing_requests set terminal_device_id = ${target} where id = ${a.id}`
+        );
+        expect(
+          await service.reportUnappliedDecisions(f.gw1, [
+            { localRequestId: a.localRequestId, reason: 'not_applied' },
+          ])
+        ).toEqual({ unapplied: [a.localRequestId] });
+        expect(await deviceStatus(target)).toBe('active');
+        expect((await audits(a.id))[0].metadata.terminalRevoked).toBe(false);
+      }
+    });
+  });
+
   describe('under real concurrency', () => {
     beforeAll(() => {
       requireRealConcurrency();
+    });
+
+    it('acknowledge racing a could-not-apply report: exactly one wins, and the terminal follows it', async () => {
+      for (let round = 0; round < 5; round++) {
+        const f = await makeTenant(`race-ua${round}`);
+        const req = await submit(f.gw1);
+        const { terminalDeviceId } = await service.approveTerminalRequest(
+          f.tenantId,
+          req.id,
+          { name: 'A' },
+          f.employeeId
+        );
+
+        const [acked, reported] = await Promise.all([
+          service.acknowledgeDecisions(f.gw1, [req.localRequestId]),
+          service.reportUnappliedDecisions(f.gw1, [
+            { localRequestId: req.localRequestId, reason: 'not_applied' },
+          ]),
+        ]);
+
+        const ackWon = acked.length === 1;
+        const reportWon = reported.unapplied.length === 1;
+        expect([ackWon, reportWon].filter(Boolean)).toHaveLength(1);
+        const row = await requestRow(req.id);
+        const dev: any = await db.execute(
+          sql`select status from devices where id = ${terminalDeviceId}`
+        );
+        expect(row.status).toBe('approved');
+        expect(row.unapplied_at === null).toBe(ackWon);
+        expect(dev.rows[0].status).toBe(ackWon ? 'active' : 'revoked');
+        expect(row.pending_locator_token).toBeNull();
+      }
     });
 
     it('two concurrent approves of one request: one terminal, one 409', async () => {

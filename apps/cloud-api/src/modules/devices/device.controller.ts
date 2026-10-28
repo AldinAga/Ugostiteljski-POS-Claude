@@ -21,6 +21,7 @@ import {
   AcknowledgeTerminalDecisionsDto,
   ApproveTerminalRequestDto,
   GeneratePairingCodeDto,
+  ReportUnappliedTerminalDecisionsDto,
   SubmitTerminalRequestsDto,
   WithdrawTerminalRequestDto,
   RedeemPairingCodeDto,
@@ -171,6 +172,23 @@ export class DeviceController {
   ) {
     await this.deviceService.acknowledgeDecisions(request.gateway, data.localRequestIds);
     return { acknowledged: true };
+  }
+
+  @Post('terminal-requests/unapplied')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'gateway', limit: 120, ttl: 60_000 })
+  @ApiOperation({
+    summary: 'The gateway could not apply these approvals; revoke their terminals',
+  })
+  @ApiResponse({ status: 200, description: 'Local request ids now recorded as not applied' })
+  @HttpCode(HttpStatus.OK)
+  async reportUnappliedTerminalDecisions(
+    @Body() data: ReportUnappliedTerminalDecisionsDto,
+    @Req() request: any
+  ) {
+    return this.deviceService.reportUnappliedDecisions(request.gateway, data.reports);
   }
 
   @Post('terminal-requests/withdraw')

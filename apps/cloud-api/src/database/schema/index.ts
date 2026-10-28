@@ -2416,6 +2416,10 @@ export const terminalPairingRequests = pgTable(
     pendingLocatorToken: text('pending_locator_token'),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
+    // 0048: an approval the gateway could not apply (its terminal was revoked). Status stays
+    // 'approved' -- the owner did approve -- and these say it was never applied, and why.
+    unappliedAt: timestamp('unapplied_at', { withTimezone: true }),
+    unappliedReason: text('unapplied_reason').$type<'not_applied' | 'lost'>(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -2438,6 +2442,11 @@ export const terminalPairingRequests = pgTable(
       sql`${table.deviceType} IN ('pos', 'kds')`
     ),
     check('terminal_pairing_requests_code_check', sql`${table.verificationCode} ~ '^[0-9]{6}$'`),
+    // Named the way PostgreSQL names 0048's inline column CHECK.
+    check(
+      'terminal_pairing_requests_unapplied_reason_check',
+      sql`${table.unappliedReason} IN ('not_applied', 'lost')`
+    ),
   ]
 );
 

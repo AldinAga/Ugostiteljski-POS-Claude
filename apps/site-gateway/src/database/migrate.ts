@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -221,6 +221,13 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
       'withdraw_owed',
       'withdraw_owed INTEGER NOT NULL DEFAULT 0'
     );
+  }
+
+  // v21 -> v22: a terminal a manager approves on a till records who approved it, for the cloud's
+  // audit log. Existing rows keep NULL: nobody recorded the approver before v22, and inventing one
+  // would be a false audit entry. pairing_unapplied_owed is a new table (schema.sql creates it).
+  if (fromVersion > 0 && fromVersion < 22 && tableExistsSync(db, 'device')) {
+    addColumnIfMissing(db, 'device', 'approved_by_employee_id', 'approved_by_employee_id TEXT');
   }
 }
 
