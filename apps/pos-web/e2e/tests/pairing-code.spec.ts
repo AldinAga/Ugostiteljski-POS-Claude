@@ -229,7 +229,7 @@ test.describe('No typed codes, and sending a till back to approval', () => {
     page,
   }) => {
     const message =
-      'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo; vlasnik ili menadžer ga odobri u Upravljanju lokalom.';
+      'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo; vlasnik ili menadžer ga odobri u Upravljanju lokalom → Povezivanje restorana.';
     await fakeGateway(page, {
       backendAnswer: { status: 503, json: { error: { code: 'TERMINAL_NOT_LINKED', message } } },
     });

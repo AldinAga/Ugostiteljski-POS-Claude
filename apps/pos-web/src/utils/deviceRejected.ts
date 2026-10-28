@@ -32,10 +32,10 @@ export const PAIRING_ROUTE = '/pairing';
 export function handleGatewayUnauthorized(notice?: string): void {
   clearDeviceCredential();
   try {
-    // The navigation below reloads the app; this is how the code screen can still say why.
+    // The navigation below reloads the app; this is how the approval screen can still say why.
     sessionStorage.setItem(NOTICE_KEY, notice ?? REPAIR_NOTICE);
   } catch {
-    // No storage: the code screen simply has no explanation.
+    // No storage: the approval screen simply has no explanation.
   }
   // appPath: behind the gateway the app lives under /kasa/, and a bare /pairing would leave it.
   if (window.location.pathname !== appPath(PAIRING_ROUTE)) {
@@ -50,8 +50,8 @@ export function handleGatewayUnauthorized(notice?: string): void {
  * Codes that say the TERMINAL itself is dead or unusable, matched on the code only (never on
  * message text, which the cloud also uses for failures that are not about this till):
  *  - DEVICE_UNAUTHORIZED: the gateway's own default-deny answer ({error:{code}});
- *  - TERMINAL_NOT_LINKED: the gateway's 503 for a till it paired without the cloud (the old
- *    6-digit code), which can never call the cloud and needs a new code;
+ *  - TERMINAL_NOT_LINKED: the gateway's 503 for a till it paired without the cloud, which can
+ *    never call the cloud and has to be approved again;
  *  - TERMINAL_REFUSED: the cloud's 401 once the gateway authenticated and the terminal is
  *    unknown, revoked or not this gateway's ({code} at the top level).
  * A plain 401, or a 503 without one of these codes (a cloud outage), is NOT a dead till.
@@ -104,7 +104,7 @@ export function setPairingNotice(notice: string): void {
   try {
     sessionStorage.setItem(NOTICE_KEY, notice);
   } catch {
-    // No storage: the code screen simply has no explanation.
+    // No storage: the approval screen simply has no explanation.
   }
 }
 

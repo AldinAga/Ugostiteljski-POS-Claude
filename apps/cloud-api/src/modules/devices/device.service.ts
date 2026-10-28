@@ -149,8 +149,12 @@ const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
 const STATION_NOT_FOUND = 'Stanica ne pripada ovom lokalu.';
 const USE_DEVICE_APPROVAL = {
   code: 'USE_DEVICE_APPROVAL',
+  message: `Kase i kuhinjski ekrani se sada dodaju bez koda: uređaj zatraži odobrenje, a vi ga odobrite u Upravljanju lokalom → Povezivanje restorana.`,
+};
+const TERMINAL_FIELDS_RETIRED = {
+  code: 'TERMINAL_FIELDS_RETIRED',
   message:
-    'Kase i kuhinjski ekrani se sada dodaju bez koda: uređaj zatraži odobrenje, a vi ga odobrite u Povezivanju restorana.',
+    'Gateway i stanica se više ne zadaju uz kod za uređaj: kase i kuhinjski ekrani se dodaju odobravanjem.',
 };
 
 /** The tenant always comes from the authenticated request, never from the body. */
@@ -230,12 +234,11 @@ export class DeviceService {
       throw new BadRequestException(USE_DEVICE_APPROVAL);
     }
     // Only a till or kitchen screen ever had a gateway or a station on its code, and neither
-    // gets a code now, so both are refused for every type rather than silently stored.
-    if (data.gatewayDeviceId) {
-      throw new BadRequestException(GATEWAY_NOT_FOUND);
-    }
-    if (data.kitchenStationId) {
-      throw new BadRequestException(STATION_NOT_FOUND);
+    // gets a code now, so both are refused for every type rather than silently stored. The
+    // answer says the field itself is retired: "gateway not found" would send the caller
+    // looking for a gateway that is there.
+    if (data.gatewayDeviceId || data.kitchenStationId) {
+      throw new BadRequestException(TERMINAL_FIELDS_RETIRED);
     }
 
     if (data.locationId) {
@@ -879,7 +882,7 @@ export class DeviceService {
       // stays reported until acknowledged; the error envelope forwards only the code.
       throw new ConflictException({
         code: 'REQUEST_ALREADY_APPROVED',
-        message: 'Zahtev je već odobren u Upravljanju lokalom.',
+        message: 'Zahtev je već odobren u Upravljanju lokalom → Povezivanje restorana.',
       });
     }
     return { status: seen.status as 'withdrawn' | 'rejected' | 'expired' };
@@ -1328,26 +1331,30 @@ export class DeviceService {
 
       const advanced = await this.applyTerminalReports(tx, gateway, [...reports.values()]);
 
-      // Evidence for the "connect" onboarding step: a terminal of this gateway, whose code was
-      // claimed through it, has been heard from by the cloud AFTER the claim. Both timestamps
+      // Evidence for the "connect" onboarding step: a terminal of this gateway that the owner
+      // approved through it has been heard from by the cloud AFTER the approval. Both timestamps
       // are the cloud's own clock (the gateway's clock is never compared with it), and
       // last_seen_at only moves on a report that advanced. Nothing is claimed on a guess.
+      //
+      // Only a cloud approval counts. A terminal a manager approved on a till while offline is
+      // registered by the very heartbeat that first reports it, so "heard after it was added"
+      // would compare two instants of one request; such a restaurant completes the step with the
+      // next terminal it approves in Povezivanje restorana, the step's own flow.
       if (advanced.length && this.onboarding) {
+        const r = schema.terminalPairingRequests;
         const [evidence] = await tx
-          .select({ id: schema.devicePairingCodes.id })
-          .from(schema.devicePairingCodes)
-          .innerJoin(
-            schema.devices,
-            eq(schema.devices.id, schema.devicePairingCodes.redeemedDeviceId)
-          )
+          .select({ id: r.id })
+          .from(r)
+          .innerJoin(schema.devices, eq(schema.devices.id, r.terminalDeviceId))
           .where(
             and(
-              eq(schema.devicePairingCodes.tenantId, tenantId),
-              eq(schema.devicePairingCodes.authorityDeviceId, gateway.id),
+              eq(r.tenantId, tenantId),
+              eq(r.gatewayDeviceId, gateway.id),
+              eq(r.status, 'approved'),
               eq(schema.devices.tenantId, tenantId),
               eq(schema.devices.parentDeviceId, gateway.id),
               inArray(schema.devices.id, advanced),
-              sql`${schema.devices.lastSeenAt} > ${schema.devicePairingCodes.redeemedAt}`
+              sql`${schema.devices.lastSeenAt} > ${r.decidedAt}`
             )
           )
           .limit(1);
@@ -1566,8 +1573,9 @@ export class DeviceService {
   }
 
   /**
-   * What the connect wizard shows for one location: its gateway, the terminals behind it and
-   * the codes still waiting to be typed. Every statement filters on the authenticated tenant; a
+   * What the connect wizard shows for one location: its gateway and the terminals behind it
+   * (devices waiting for approval are listed by listTerminalRequests). Every statement filters on
+   * the authenticated tenant; a
    * location of another tenant gets the same empty answer as an unknown one.
    */
   async locationStatus(tenantId: string, locationId: string | undefined): Promise<LocationStatus> {

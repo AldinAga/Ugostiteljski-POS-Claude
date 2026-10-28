@@ -162,7 +162,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     const tenantId = getActiveTenantId();
     if (!tenantId) {
       const message =
-        'Terminal nije povezan sa restoranom. Zatražite odobrenje u Upravljanju lokalom.';
+        'Terminal nije povezan sa restoranom. Zatražite odobrenje; vlasnik ga odobri u Upravljanju lokalom → Povezivanje restorana.';
       set({ isLoading: false, error: message });
       throw new Error(message);
     }

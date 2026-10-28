@@ -491,6 +491,47 @@ describe('pairing bootstrap', () => {
     expect(page.body).toMatch(/#failed-list li[^{]*\{[^}]*flex-direction:\s*column/);
   });
 
+  it('adopts without a credential and returns a new credential that is stored only as its digest', async () => {
+    // A terminal the cloud registered (an owner's approval), stored the way the relay stores it.
+    const locatorToken = 'a1'.repeat(32);
+    const stored = h.pairing.storeCloudTerminal({
+      deviceId: '11111111-2222-4333-8444-555555555555',
+      deviceType: 'pos',
+      name: 'Kasa 1',
+      kitchenStationId: null,
+      tenantId: TENANT_A,
+      locationId: LOCATION_A,
+      locatorToken,
+    });
+    expect(stored.ok).toBe(true);
+
+    // Adopt is an EXEMPT write route: on the gateway's new address the till holds no credential.
+    const adopted = await h.app.inject({
+      method: 'POST',
+      url: '/api/pairing/adopt',
+      payload: { locatorToken, expectedType: 'pos' },
+    });
+
+    expect(adopted.statusCode).toBe(200);
+    const credential = adopted.json().credential as string;
+    expect(credential).toMatch(/^[0-9a-f]{64}$/);
+    const row = h.db
+      .prepare('SELECT credential_hash, tenant_id, status FROM device WHERE id = ?')
+      .get(adopted.json().device.id) as any;
+    expect(row.credential_hash).toBe(sha256Hex(credential));
+    expect(row.credential_hash).not.toBe(credential);
+    expect(row.tenant_id).toBe(TENANT_A);
+    expect(row.status).toBe('active');
+
+    // And it actually authenticates.
+    const authed = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: { 'x-device-id': adopted.json().device.id, 'x-device-credential': credential },
+    });
+    expect(authed.statusCode).toBe(200);
+  });
+
   it('lets the operator admin token list paired devices', async () => {
     pairDevice(h.db, { id: 'dev-pos-listed', tenantId: TENANT_A, locationId: LOCATION_A });
 

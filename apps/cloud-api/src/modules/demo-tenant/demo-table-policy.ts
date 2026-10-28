@@ -52,6 +52,9 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   locations: preserve('device, KDS and login config point at this id'),
   devices: preserve('spec §3.3: a paired gateway keeps working after reset'),
   device_pairing_codes: preserve('spec §3.3: pairing survives reset'),
+  terminal_pairing_requests: preserve(
+    'spec §3.3: pairing survives reset; an approved request points at a device that survives too'
+  ),
   tenant_module_settings: preserve("the restaurant's own module switches, not demo content"),
   tenant_licence_state: preserve(
     'keeps logins licensed across resets (demo licence, see demo-licence.ts)'
@@ -185,6 +188,8 @@ export const DEMO_RESET_DELETE_ORDER: readonly string[] = [
 
 /** Teardown of a demo tenant after its business data is purged; `tenants` goes last, separately. */
 export const DEMO_TEARDOWN_DELETE_ORDER: readonly string[] = [
+  // Before devices: a request references its gateway and the terminal it produced.
+  'terminal_pairing_requests',
   'devices',
   'device_pairing_codes',
   'delivery_platform_configs',

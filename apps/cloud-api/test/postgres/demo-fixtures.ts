@@ -139,12 +139,26 @@ export async function fillEveryTenantTable(
     quantityPerUnit: '0.1',
   });
   await db.insert(schema.onboardingSteps).values({ tenantId, stepKey: 'location', status: 'done' });
-  await db.insert(schema.devices).values({
+  const [gatewayDevice] = await db
+    .insert(schema.devices)
+    .values({
+      tenantId,
+      locationId,
+      deviceType: 'site_gateway',
+      name: 'Demo gateway',
+      credentialHash: u(),
+    })
+    .returning();
+  // A device waiting for approval: pairing identity, preserved like the pairing code below.
+  await db.insert(schema.terminalPairingRequests).values({
     tenantId,
     locationId,
-    deviceType: 'site_gateway',
-    name: 'Demo gateway',
-    credentialHash: u(),
+    gatewayDeviceId: gatewayDevice.id,
+    localRequestId: u(),
+    deviceType: 'pos',
+    suggestedName: 'Kasa 2',
+    verificationCode: '482173',
+    expiresAt: now,
   });
   await db.insert(schema.devicePairingCodes).values({
     tenantId,

@@ -34,7 +34,8 @@ export function MigrationBannerView({ url }: { url: string | null }) {
         <a className={styles.link} href={url}>
           {url}
         </a>
-        ; ekran će tamo zatražiti odobrenje, a vi ga odobrite u Upravljanju lokalom.
+        ; ekran će tamo zatražiti odobrenje, a vi ga odobrite u Upravljanju lokalom → Povezivanje
+        restorana.
       </p>
     </div>
   );

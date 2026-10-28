@@ -553,7 +553,7 @@ export function registerApiRoutes(
           error: {
             code: 'TOO_MANY_PENDING',
             message:
-              'Već 5 uređaja čeka odobrenje. Odobrite ili odbijte neki u Upravljanju lokalom, pa pokušajte ponovo.',
+              'Već 5 uređaja čeka odobrenje. Odobrite ili odbijte neki u Upravljanju lokalom → Povezivanje restorana, pa pokušajte ponovo.',
           },
         });
       }
@@ -662,7 +662,8 @@ export function registerApiRoutes(
         return reply.status(409).send({
           error: {
             code: 'USE_ADMIN',
-            message: 'Internet radi. Odobrite uređaj u Upravljanju lokalom.',
+            message:
+              'Internet radi. Odobrite uređaj u Upravljanju lokalom → Povezivanje restorana.',
           },
         });
       }

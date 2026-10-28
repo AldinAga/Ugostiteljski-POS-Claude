@@ -185,7 +185,7 @@ export async function registerCloudProxy(
       if (linkRevoked()) {
         // First, before anything else: forwarding would send the dead gateway credential to the
         // cloud on every poll, where it only counts as a failure. TERMINAL_NOT_LINKED makes a
-        // till and a kitchen screen drop their credential and show the code screen.
+        // till and a kitchen screen drop their credential and show the approval screen.
         return reply
           .status(503)
           .send({ error: { code: 'TERMINAL_NOT_LINKED', message: GATEWAY_UNLINKED_MESSAGE } });
@@ -204,7 +204,7 @@ export async function registerCloudProxy(
         (request.device.deviceType === 'pos' || request.device.deviceType === 'kds') &&
         UUID.test(request.device.id)
       ) {
-        // Added by a 6-digit code while the internet was down. It is only "pending" while a link
+        // Approved on a till while the internet was down. It is only "pending" while a link
         // can still come: a heartbeat worker that is running and not revoked will report the row,
         // and the cloud lists it. Otherwise the wait would be a promise nobody can keep.
         if (!offlineLinkPossible()) {
@@ -218,12 +218,12 @@ export async function registerCloudProxy(
         }
         if (offlineLinkMisses(request.device.id) >= OFFLINE_LINK_MAX_MISSES) {
           // The cloud answered several heartbeats without listing it (an id it already holds is
-          // never taken over). Treated as a rejection, so the screen goes back to the code entry.
+          // never taken over). Treated as a rejection, so the screen goes back to asking for approval.
           return reply.status(503).send({
             error: {
               code: 'TERMINAL_NOT_LINKED',
               message:
-                'Oblak nije prihvatio ovaj uređaj. Zatražite odobrenje ponovo i odobrite ga u Upravljanju lokalom.',
+                'Oblak nije prihvatio ovaj uređaj. Zatražite odobrenje ponovo i odobrite ga u Upravljanju lokalom → Povezivanje restorana.',
             },
           });
         }
@@ -243,7 +243,7 @@ export async function registerCloudProxy(
           error: {
             code: 'TERMINAL_NOT_LINKED',
             message:
-              'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo; vlasnik ili menadžer ga odobri u Upravljanju lokalom.',
+              'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo; vlasnik ili menadžer ga odobri u Upravljanju lokalom → Povezivanje restorana.',
           },
         });
       }

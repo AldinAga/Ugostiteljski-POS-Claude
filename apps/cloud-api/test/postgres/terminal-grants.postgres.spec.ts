@@ -118,7 +118,7 @@ describe('till and kitchen-screen codes are retired (Postgres)', () => {
 
   it('a gateway or station on any other type is refused and stores nothing', async () => {
     const before = await codeCount(a.tenantId);
-    await refusal(
+    const retired = await refusal(
       service.generatePairingCode({
         tenantId: a.tenantId,
         locationId: a.loc,
@@ -126,6 +126,8 @@ describe('till and kitchen-screen codes are retired (Postgres)', () => {
         gatewayDeviceId: a.gateway,
       })
     );
+    // It says the field is retired, not that a perfectly real gateway was not found.
+    expect(retired).toMatchObject({ code: 'TERMINAL_FIELDS_RETIRED' });
     await refusal(
       service.generatePairingCode({
         tenantId: a.tenantId,

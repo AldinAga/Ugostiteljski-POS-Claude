@@ -49,7 +49,7 @@ export function PairingPage() {
         )}
         <p>
           Na ovom uređaju otvorite adresu sa nalepnice gateway-a. Kasa će zatražiti odobrenje, a
-          vlasnik ili menadžer je odobri u Upravljanju lokalom.
+          vlasnik ili menadžer je odobri u Upravljanju lokalom → Povezivanje restorana.
         </p>
       </div>
     </div>

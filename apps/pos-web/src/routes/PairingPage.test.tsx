@@ -81,7 +81,7 @@ describe('PairingPage on the gateway origin', () => {
     expect(host.textContent).toContain('Broj za proveru');
     expect(host.textContent).toContain('48 21 73');
     expect(host.textContent).toContain(
-      'Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom.'
+      'Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom → Povezivanje restorana.'
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector('#kod')).toBeNull();

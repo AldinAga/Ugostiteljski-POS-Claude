@@ -26,7 +26,7 @@ describe('MigrationBanner view', () => {
     expect(html).toContain('Ovaj ekran se seli na gateway. Otvorite');
     expect(html).toContain('href="http://192.168.1.50:3100/kasa/"');
     expect(html).toContain(
-      'kasa će tamo zatražiti odobrenje, a vi je odobrite u Upravljanju lokalom.'
+      'kasa će tamo zatražiti odobrenje, a vi je odobrite u Upravljanju lokalom → Povezivanje restorana.'
     );
     expect(html).not.toMatch(/novi kod/);
     expect(html).toContain(

@@ -81,7 +81,8 @@ export function WaitingForApproval({ notice }: Props) {
                 {groupVerificationCode(verificationCode)}
               </p>
               <p className="approval-instruction">
-                Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom.
+                Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom → Povezivanje
+                restorana.
               </p>
               <p className="approval-progress approval-progress--quiet">
                 <span className="approval-pulse" aria-hidden="true" />

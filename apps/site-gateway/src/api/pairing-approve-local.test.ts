@@ -205,7 +205,7 @@ describe('approving a waiting device on a till', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toEqual({
       code: 'USE_ADMIN',
-      message: 'Internet radi. Odobrite uređaj u Upravljanju lokalom.',
+      message: 'Internet radi. Odobrite uređaj u Upravljanju lokalom → Povezivanje restorana.',
     });
     expect(deviceCount()).toBe(2);
     expect(statusOf(request.id)).toBe('pending');

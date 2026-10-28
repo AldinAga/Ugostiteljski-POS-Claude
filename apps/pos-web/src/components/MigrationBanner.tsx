@@ -33,7 +33,8 @@ export function MigrationBannerView({ url }: { url: string | null }) {
         <a className="migration-banner-link" href={url}>
           {url}
         </a>
-        ; kasa će tamo zatražiti odobrenje, a vi je odobrite u Upravljanju lokalom.
+        ; kasa će tamo zatražiti odobrenje, a vi je odobrite u Upravljanju lokalom → Povezivanje
+        restorana.
       </p>
       <p className="migration-banner-text">
         Zaposleni se ubuduće prijavljuju samo PIN-om; PIN postavite u Upravljanju lokalom.

@@ -140,7 +140,7 @@ describe('pairing request routes', () => {
     expect(res.json().error).toEqual({
       code: 'TOO_MANY_PENDING',
       message:
-        'Već 5 uređaja čeka odobrenje. Odobrite ili odbijte neki u Upravljanju lokalom, pa pokušajte ponovo.',
+        'Već 5 uređaja čeka odobrenje. Odobrite ili odbijte neki u Upravljanju lokalom → Povezivanje restorana, pa pokušajte ponovo.',
     });
   });
 

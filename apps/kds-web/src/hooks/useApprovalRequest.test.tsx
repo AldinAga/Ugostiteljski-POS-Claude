@@ -533,7 +533,7 @@ describe('useApprovalRequest (kitchen screen)', () => {
 
   it('429 TOO_MANY_PENDING → error with the server’s message, and nothing is stored', async () => {
     const message =
-      'Već 5 uređaja čeka odobrenje. Odobrite ili odbijte neki u Upravljanju lokalom, pa pokušajte ponovo.';
+      'Već 5 uređaja čeka odobrenje. Odobrite ili odbijte neki u Upravljanju lokalom → Povezivanje restorana, pa pokušajte ponovo.';
     createAnswers = [{ status: 429, body: { error: { code: 'TOO_MANY_PENDING', message } } }];
 
     await mount();

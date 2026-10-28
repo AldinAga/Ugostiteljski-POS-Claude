@@ -106,7 +106,9 @@ describe('kitchen screen pairing (gateway mode)', () => {
     expect(await screen.findByText('48 21 73')).toBeInTheDocument();
     expect(screen.getByText('Broj za proveru')).toBeInTheDocument();
     expect(
-      screen.getByText('Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom.')
+      screen.getByText(
+        'Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom → Povezivanje restorana.'
+      )
     ).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/pairing/requests',

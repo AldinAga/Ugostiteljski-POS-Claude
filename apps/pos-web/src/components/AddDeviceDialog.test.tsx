@@ -163,7 +163,7 @@ describe('AddDeviceDialog', () => {
   it("shows the gateway's reason on the row when it refuses (internet is up)", async () => {
     signIn(['settings.manage']);
     gateway.get.mockResolvedValueOnce(PENDING.slice(0, 1));
-    const message = 'Internet radi. Odobrite uređaj u Upravljanju lokalom.';
+    const message = 'Internet radi. Odobrite uređaj u Upravljanju lokalom → Povezivanje restorana.';
     gateway.post.mockRejectedValueOnce(gatewayRefusal(409, 'USE_ADMIN', message));
     await render();
 

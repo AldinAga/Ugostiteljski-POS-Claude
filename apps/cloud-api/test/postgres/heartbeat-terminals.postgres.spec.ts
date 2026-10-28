@@ -81,6 +81,36 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
     return id;
   }
 
+  /**
+   * A terminal the owner approved through this gateway, as approveTerminalRequest leaves it: the
+   * device a credential-less child of the gateway, and the request 'approved' with decided_at on
+   * the cloud's clock (now()) and terminal_device_id pointing at it.
+   */
+  async function approvedTerminal(gw: Gateway): Promise<string> {
+    const le: any = await db.execute(
+      sql`insert into legal_entities (tenant_id, name, address, is_default)
+          values (${gw.tenantId}, 'LE', '{}'::jsonb, false) returning id`
+    );
+    const locationId = randomUUID();
+    await db.execute(
+      sql`insert into locations (id, tenant_id, legal_entity_id, name, code)
+          values (${locationId}, ${gw.tenantId}, ${le.rows[0].id}, 'Lokal', ${'L' + locationId.slice(0, 6)})`
+    );
+    const id = randomUUID();
+    await db.execute(
+      sql`insert into devices (id, tenant_id, location_id, device_type, name, parent_device_id, status)
+          values (${id}, ${gw.tenantId}, ${locationId}, 'pos', 'Kasa', ${gw.id}, 'active')`
+    );
+    await db.execute(
+      sql`insert into terminal_pairing_requests
+            (tenant_id, location_id, gateway_device_id, local_request_id, device_type,
+             suggested_name, verification_code, status, terminal_device_id, decided_at, expires_at)
+          values (${gw.tenantId}, ${locationId}, ${gw.id}, ${randomUUID()}, 'pos', 'Kasa', '482173',
+                  'approved', ${id}, now(), now() + interval '10 minutes')`
+    );
+    return id;
+  }
+
   async function device(id: string): Promise<any> {
     const res: any = await db.execute(sql`select * from devices where id = ${id}`);
     return res.rows[0];
@@ -423,7 +453,7 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
   describe('connect evidence', () => {
     it('connect is claimed on cloud time, whatever the gateway clock says', async () => {
       const gw = await makeGateway();
-      const t = await claimTerminal(gw);
+      const t = await approvedTerminal(gw);
       const behind = new Date(Date.now() - minutes(60)).toISOString();
 
       // Nothing seen yet: a report that did not advance is no evidence.
@@ -434,7 +464,7 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect(await step(gw.tenantId)).toEqual({ status: 'done', result_ref: gw.id });
     });
 
-    it('a terminal that was never claimed from a grant is no evidence', async () => {
+    it('a terminal that was never approved in the cloud is no evidence', async () => {
       const gw = await makeGateway();
       await beat(gw, {
         terminals: [
@@ -448,14 +478,48 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect(await step(gw.tenantId)).toBeUndefined();
     });
 
-    it('a terminal heard from before its code was claimed (cloud time) is no evidence', async () => {
+    it('a terminal paired with a retired till code is no evidence any more', async () => {
       const gw = await makeGateway();
       const t = await claimTerminal(gw);
-      // Push the claim an hour into the future: the terminal's cloud last_seen_at (now) is then
-      // EARLIER than redeemed_at, whatever the gateway reports.
+      await beat(gw, { terminals: [{ id: t, lastSeenAt: new Date().toISOString() }] });
+      expect(await step(gw.tenantId)).toBeUndefined();
+    });
+
+    it('a terminal heard from before its approval (cloud time) is no evidence', async () => {
+      const gw = await makeGateway();
+      const t = await approvedTerminal(gw);
+      // Push the approval an hour into the future: the terminal's cloud last_seen_at (now) is
+      // then EARLIER than decided_at, whatever the gateway reports.
       await db.execute(
-        sql`update device_pairing_codes set redeemed_at = now() + interval '1 hour'
-            where redeemed_device_id = ${t}`
+        sql`update terminal_pairing_requests set decided_at = now() + interval '1 hour'
+            where terminal_device_id = ${t}`
+      );
+
+      await beat(gw, { terminals: [{ id: t, lastSeenAt: new Date().toISOString() }] });
+
+      expect(await step(gw.tenantId)).toBeUndefined();
+    });
+
+    it('only an approved request counts: the same terminal under a withdrawn one is no evidence', async () => {
+      const gw = await makeGateway();
+      const t = await approvedTerminal(gw);
+      await db.execute(
+        sql`update terminal_pairing_requests set status = 'withdrawn' where terminal_device_id = ${t}`
+      );
+
+      await beat(gw, { terminals: [{ id: t, lastSeenAt: new Date().toISOString() }] });
+
+      expect(await step(gw.tenantId)).toBeUndefined();
+    });
+
+    it("another gateway's approval is no evidence for this gateway's terminal", async () => {
+      const gw = await makeGateway();
+      const other = await makeGateway(gw.tenantId);
+      const t = await approvedTerminal(gw);
+      // The approval names another gateway of the same tenant; the terminal is still gw's child.
+      await db.execute(
+        sql`update terminal_pairing_requests set gateway_device_id = ${other.id}
+            where terminal_device_id = ${t}`
       );
 
       await beat(gw, { terminals: [{ id: t, lastSeenAt: new Date().toISOString() }] });
@@ -465,14 +529,14 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
 
     it('a heartbeat with no terminals does not claim connect', async () => {
       const gw = await makeGateway();
-      await claimTerminal(gw);
+      await approvedTerminal(gw);
       await beat(gw);
       expect(await step(gw.tenantId)).toBeUndefined();
     });
 
     it('upgrades a skipped connect to done', async () => {
       const gw = await makeGateway();
-      const t = await claimTerminal(gw);
+      const t = await approvedTerminal(gw);
       await db.execute(
         sql`insert into onboarding_steps (tenant_id, step_key, status) values (${gw.tenantId}, 'connect', 'skipped')`
       );

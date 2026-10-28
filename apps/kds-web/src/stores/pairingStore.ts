@@ -25,11 +25,11 @@ export type PairingErrorKind =
 
 export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
   'unconfigured-gateway':
-    'Gateway još nije povezan sa oblakom, pa se ovaj uređaj ne može povezati. Povežite gateway u Upravljanju lokalom, pa zatražite odobrenje ponovo.',
+    'Gateway još nije povezan sa oblakom, pa se ovaj uređaj ne može povezati. Povežite gateway u Upravljanju lokalom → Povezivanje restorana, pa zatražite odobrenje ponovo.',
   network:
     'Nema veze sa lokalnim Gateway uređajem. Proverite da li je uključen i povezan na mrežu.',
   'till-device':
-    'Odobrena je kasa, a ovo je kuhinjski ekran. Odbijte taj uređaj u Upravljanju lokalom i zatražite odobrenje ponovo.',
+    'Odobrena je kasa, a ovo je kuhinjski ekran. Odbijte taj uređaj u Upravljanju lokalom → Povezivanje restorana i zatražite odobrenje ponovo.',
 };
 
 interface PairedDeviceResponse {

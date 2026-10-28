@@ -259,7 +259,7 @@ describe('cloud proxy', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
     expect(res.json().error.message).toBe(
-      'Oblak nije prihvatio ovaj uređaj. Zatražite odobrenje ponovo i odobrite ga u Upravljanju lokalom.'
+      'Oblak nije prihvatio ovaj uređaj. Zatražite odobrenje ponovo i odobrite ga u Upravljanju lokalom → Povezivanje restorana.'
     );
     expect(upstream.seen).toHaveLength(0);
   });

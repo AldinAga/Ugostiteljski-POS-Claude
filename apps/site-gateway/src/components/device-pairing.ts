@@ -32,7 +32,7 @@ const LOCAL_STORE_FAILED_OUTCOME = {
   status: 500,
   code: 'LOCAL_STORE_FAILED',
   message:
-    'Uređaj je odobren, ali nije sačuvan na gateway-u. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom, pa zatražite odobrenje ponovo.',
+    'Uređaj je odobren, ali nije sačuvan na gateway-u. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom → Povezivanje restorana, pa zatražite odobrenje ponovo.',
 } as const;
 
 export type CloudRedeemOutcome =
@@ -192,7 +192,7 @@ export class DevicePairingService {
         status: 502,
         code: 'CLOUD_CLAIM_MISMATCH',
         message:
-          'Oblak je vratio uređaj za drugi lokal. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom, pa zatražite odobrenje ponovo.',
+          'Oblak je vratio uređaj za drugi lokal. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom → Povezivanje restorana, pa zatražite odobrenje ponovo.',
       };
     }
     const now = new Date().toISOString();

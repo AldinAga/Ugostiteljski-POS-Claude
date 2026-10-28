@@ -166,7 +166,7 @@ const PAGE_HTML = `<!doctype html>
 <main>
   <header>
     <h1>Povezivanje uređaja</h1>
-    <p class="sub">Povežite gateway sa oblakom. Kase i kuhinjski ekrani se zatim dodaju sami: zatraže odobrenje, a vlasnik ih odobri u Upravljanju lokalom.</p>
+    <p class="sub">Povežite gateway sa oblakom. Kase i kuhinjski ekrani se zatim dodaju sami: zatraže odobrenje, a vlasnik ih odobri u Upravljanju lokalom → Povezivanje restorana.</p>
   </header>
 
   <section class="card">
