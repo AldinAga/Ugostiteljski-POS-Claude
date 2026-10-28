@@ -128,7 +128,7 @@ describe('till and kitchen-screen codes are retired (Postgres)', () => {
     );
     // It says the field is retired, not that a perfectly real gateway was not found.
     expect(retired).toMatchObject({ code: 'TERMINAL_FIELDS_RETIRED' });
-    await refusal(
+    const stationRetired = await refusal(
       service.generatePairingCode({
         tenantId: a.tenantId,
         locationId: a.loc,
@@ -136,6 +136,7 @@ describe('till and kitchen-screen codes are retired (Postgres)', () => {
         kitchenStationId: a.station,
       })
     );
+    expect(stationRetired).toMatchObject({ code: 'TERMINAL_FIELDS_RETIRED' });
     expect(await codeCount(a.tenantId)).toBe(before);
   });
 });

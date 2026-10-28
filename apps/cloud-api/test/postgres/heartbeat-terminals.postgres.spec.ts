@@ -512,6 +512,24 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect(await step(gw.tenantId)).toBeUndefined();
     });
 
+    it('a request row of another tenant on this gateway is no evidence, even seen after decided_at', async () => {
+      // tenant_id is a plain column: nothing but the tenant predicate stops a request row that
+      // names another tenant from counting for this gateway. Everything else matches: same
+      // gateway, approved, its terminal a child of this gateway, heard from after decided_at.
+      const gw = await makeGateway();
+      const t = await approvedTerminal(gw);
+      const otherTenant = await makeTenant('drugi');
+      await db.execute(
+        sql`update terminal_pairing_requests set tenant_id = ${otherTenant}
+            where terminal_device_id = ${t}`
+      );
+
+      await beat(gw, { terminals: [{ id: t, lastSeenAt: new Date().toISOString() }] });
+
+      expect(await step(gw.tenantId)).toBeUndefined();
+      expect(await step(otherTenant)).toBeUndefined();
+    });
+
     it("another gateway's approval is no evidence for this gateway's terminal", async () => {
       const gw = await makeGateway();
       const other = await makeGateway(gw.tenantId);

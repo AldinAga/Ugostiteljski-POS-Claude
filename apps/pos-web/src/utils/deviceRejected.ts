@@ -25,9 +25,10 @@ export const PAIRING_ROUTE = '/pairing';
  * pairing brings it back.
  *
  * There is no retry and no refresh. A gateway credential has no refresh flow — it is minted once
- * at redemption and never reissued — so retrying a 401 can only ever produce another 401. Every
- * retry would also spend one of the ten failed-attempt slots the operator will need in a moment
- * to actually re-pair. Clear once, redirect once, stop.
+ * when the till's pairing request is approved, and only an adoption on a new gateway address
+ * replaces it — so retrying a 401 can only ever produce another 401, and every retry would spend
+ * a slot of the gateway's pairing limiter the till needs to ask for approval again. Clear once,
+ * redirect once, stop.
  */
 export function handleGatewayUnauthorized(notice?: string): void {
   clearDeviceCredential();
@@ -81,7 +82,7 @@ export function isDeviceRejectionBody(data: unknown): boolean {
 }
 
 /**
- * TERMINAL_PENDING: the gateway's 503 for a till or screen that was added with a 6-digit code
+ * TERMINAL_PENDING: the gateway's 503 for a till or screen that a manager approved on a till
  * while the internet was down and is not yet linked to the cloud. It is NOT a dead device: the
  * credential stays, the call just cannot succeed yet, and the person is told to wait.
  */
@@ -99,7 +100,7 @@ export function deviceRejectionMessage(data: unknown): string | undefined {
   return typeof message === 'string' && !/admin/i.test(message) ? message : undefined;
 }
 
-/** Leaves a line for the code screen to show once (it survives the reload that gets there). */
+/** Leaves a line for the approval screen to show once (it survives the reload that gets there). */
 export function setPairingNotice(notice: string): void {
   try {
     sessionStorage.setItem(NOTICE_KEY, notice);
@@ -108,7 +109,7 @@ export function setPairingNotice(notice: string): void {
   }
 }
 
-/** What the code screen says after a rejection; read once. */
+/** What the approval screen says after a rejection; read once. */
 export function takePairingNotice(): string | null {
   try {
     const notice = sessionStorage.getItem(NOTICE_KEY);
@@ -119,7 +120,7 @@ export function takePairingNotice(): string | null {
   }
 }
 
-/** A rejected till clears its credential and lands on the code screen, told why. */
+/** A rejected till clears its credential and lands on the approval screen, told why. */
 export function handleDeviceRejection(data: unknown): void {
   handleGatewayUnauthorized(deviceRejectionMessage(data));
 }

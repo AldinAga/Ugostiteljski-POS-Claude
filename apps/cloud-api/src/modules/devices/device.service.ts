@@ -145,11 +145,10 @@ export interface TerminalDecision {
   claim?: TerminalClaimResult;
 }
 
-const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
-const STATION_NOT_FOUND = 'Stanica ne pripada ovom lokalu.';
 const USE_DEVICE_APPROVAL = {
   code: 'USE_DEVICE_APPROVAL',
-  message: `Kase i kuhinjski ekrani se sada dodaju bez koda: uređaj zatraži odobrenje, a vi ga odobrite u Upravljanju lokalom → Povezivanje restorana.`,
+  message:
+    'Kase i kuhinjski ekrani se sada dodaju bez koda: uređaj zatraži odobrenje, a vi ga odobrite u Upravljanju lokalom → Povezivanje restorana.',
 };
 const TERMINAL_FIELDS_RETIRED = {
   code: 'TERMINAL_FIELDS_RETIRED',
