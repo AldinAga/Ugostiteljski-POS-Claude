@@ -88,6 +88,7 @@ import type {
   LocationDevices,
   GatewayCandidates,
   KitchenStationOption,
+  TerminalRequestView,
 } from '@/types';
 
 // Base generic hooks
@@ -1461,6 +1462,53 @@ export function useReplaceGateway() {
         {}
       ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: LOCATION_DEVICES_KEY }),
+  });
+}
+
+const TERMINAL_REQUESTS_KEY = ['devices', 'terminal-requests'];
+
+/**
+ * GET /devices/terminal-requests, polled every 2 s while the panel is open: the owner is usually
+ * standing next to the new till, which shows its number the moment the gateway relays it.
+ */
+export function useTerminalRequests(locationId: string | null, intervalMs = 2000) {
+  return useQuery({
+    queryKey: [...TERMINAL_REQUESTS_KEY, locationId],
+    queryFn: () =>
+      apiClient.get<TerminalRequestView[]>(
+        `/devices/terminal-requests?${new URLSearchParams({ locationId: locationId ?? '' }).toString()}`
+      ),
+    enabled: Boolean(locationId),
+    refetchInterval: intervalMs,
+  });
+}
+
+/**
+ * POST /devices/terminal-requests/:id/approve. Settled either way: an approval adds a device row,
+ * and a refusal (already decided, expired) means the waiting list is out of date.
+ */
+export function useApproveTerminalRequest() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string; name: string; kitchenStationId?: string }) =>
+      apiClient.post<{ terminalDeviceId: string }>(
+        `/devices/terminal-requests/${encodeURIComponent(id)}/approve`,
+        body
+      ),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: TERMINAL_REQUESTS_KEY });
+      void queryClient.invalidateQueries({ queryKey: LOCATION_DEVICES_KEY });
+    },
+  });
+}
+
+/** POST /devices/terminal-requests/:id/reject. */
+export function useRejectTerminalRequest() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiClient.post<unknown>(`/devices/terminal-requests/${encodeURIComponent(id)}/reject`, {}),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: TERMINAL_REQUESTS_KEY }),
   });
 }
 

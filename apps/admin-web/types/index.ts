@@ -1204,6 +1204,19 @@ export interface KitchenStationOption {
   code: string;
 }
 
+/** GET /devices/terminal-requests: a till or kitchen screen waiting for the owner's approval. */
+export interface TerminalRequestView {
+  id: string;
+  deviceType: 'pos' | 'kds';
+  suggestedName: string;
+  /** Six digits the device shows on its own screen; the owner compares them before approving. */
+  verificationCode: string;
+  createdAt: string;
+  expiresAt: string;
+  /** Another waiting request of the same location shows the same number. */
+  duplicateCode: boolean;
+}
+
 // ============================================
 // First-run onboarding (GET /onboarding/progress and the step routes)
 // ============================================

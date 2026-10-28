@@ -3,14 +3,21 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { apiClient } from '@/api/client';
-import type { DeviceSummary, GatewayCandidates, LocationDevices, PairingCodeStatus } from '@/types';
+import type {
+  DeviceSummary,
+  GatewayCandidates,
+  LocationDevices,
+  PairingCodeStatus,
+  TerminalRequestView,
+} from '@/types';
 
 const issueGateway = vi.fn();
-const issueTerminal = vi.fn();
 const revoke = vi.fn();
 const replaceGateway = vi.fn();
 const locate = vi.fn();
 const select = vi.fn();
+const terminalRequestsFor = vi.fn();
+let terminalRequests: TerminalRequestView[] = [];
 let status: PairingCodeStatus | undefined;
 let devices: LocationDevices | undefined;
 let devicesError = false;
@@ -41,7 +48,12 @@ vi.mock('@/hooks', () => ({
     isError: devicesError,
     dataUpdatedAt: devicesUpdatedAt,
   }),
-  useIssueTerminalCode: () => ({ mutateAsync: issueTerminal, isPending: false }),
+  useTerminalRequests: (id: string | null) => {
+    terminalRequestsFor(id);
+    return { data: terminalRequests, isLoading: false, isError: false, refetch: vi.fn() };
+  },
+  useApproveTerminalRequest: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRejectTerminalRequest: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useRevokeDevice: () => ({ mutateAsync: revoke, isPending: false }),
   useReplaceGateway: () => ({ mutateAsync: replaceGateway, isPending: false }),
   useKitchenStations: () => ({
@@ -128,23 +140,18 @@ describe('Povezivanje restorana wizard', () => {
     devicesError = false;
     devicesUpdatedAt = undefined;
     issueGateway.mockReset();
-    issueTerminal.mockReset();
     revoke.mockReset();
     replaceGateway.mockReset();
     replaceGateway.mockResolvedValue({ revokedGatewayIds: ['gw-1'], revokedTerminalIds: [] });
     locate.mockReset();
     select.mockReset();
+    terminalRequestsFor.mockReset();
+    terminalRequests = [];
     issueGateway.mockResolvedValue({
       pairingCodeId: 'pc-1',
       code: 'K7QM3XPA',
       displayCode: 'K7QM 3XPA',
       deviceType: 'site_gateway',
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
-    issueTerminal.mockResolvedValue({
-      pairingCodeId: 'pc-2',
-      code: 'H4B5WQ9R',
-      deviceType: 'pos',
       expiresAt: new Date(Date.now() + 600_000).toISOString(),
     });
     revoke.mockResolvedValue({});
@@ -456,37 +463,48 @@ describe('Povezivanje restorana wizard', () => {
   });
 
   describe('Uređaji', () => {
-    it('issues a till code bound to the gateway of this location', async () => {
+    it('the old code buttons are gone: new devices are approved here instead', async () => {
       devices = devicesWith();
       await openDevices();
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /Dodaj kasu/ }));
-      });
-      expect(issueTerminal).toHaveBeenCalledWith({
-        deviceType: 'pos',
-        locationId: 'loc-2',
-        gatewayDeviceId: 'gw-1',
-      });
-      expect(screen.getByTestId('terminal-code-pos').textContent).toBe('H4B5 WQ9R');
-      expect(screen.getByRole('button', { name: /Novi kod/ })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Dodaj kasu/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Dodaj kuhinjski ekran/ })).toBeNull();
+      expect(screen.queryByTestId('terminal-code-pos')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Dodavanje uređaja' })).toBeTruthy();
+      expect(terminalRequestsFor).toHaveBeenCalledWith('loc-2');
+      expect(screen.getByText('Nijedan uređaj ne čeka odobrenje.')).toBeTruthy();
     });
 
-    it('asks which station a kitchen screen is for before issuing its code', async () => {
+    it('the approval panel points new devices at the gateway address', async () => {
       devices = devicesWith();
       await openDevices();
-      const pick = screen.getByLabelText('Za koju stanicu?') as HTMLSelectElement;
-      await act(async () => {
-        fireEvent.change(pick, { target: { value: 'st-2' } });
-      });
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /Dodaj kuhinjski ekran/ }));
-      });
-      expect(issueTerminal).toHaveBeenCalledWith({
-        deviceType: 'kds',
-        locationId: 'loc-2',
-        gatewayDeviceId: 'gw-1',
-        kitchenStationId: 'st-2',
-      });
+      const panel = screen.getByRole('heading', { name: 'Dodavanje uređaja' }).closest('section')!;
+      expect(
+        within(panel).getByRole('link', { name: 'http://192.168.1.50:3100' }).getAttribute('href')
+      ).toBe('http://192.168.1.50:3100');
+      expect(within(panel).getByRole('img', { name: /QR/ })).toBeTruthy();
+    });
+
+    it("a waiting kitchen screen is offered this location's stations", async () => {
+      devices = devicesWith();
+      terminalRequests = [
+        {
+          id: 'req-1',
+          deviceType: 'kds',
+          suggestedName: 'Kuhinja 1',
+          verificationCode: '482173',
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          duplicateCode: false,
+        },
+      ];
+      await openDevices();
+      const station = screen.getByLabelText('Za koju stanicu?') as HTMLSelectElement;
+      expect(Array.from(station.options).map((o) => o.textContent)).toEqual([
+        '—',
+        'Roštilj',
+        'Hladna kuhinja',
+      ]);
+      expect(screen.getByTestId('verification-code').textContent).toBe('48 21 73');
     });
 
     it('a terminal goes to Na mreži only after being seen after the claim', async () => {
@@ -630,9 +648,6 @@ describe('Povezivanje restorana wizard', () => {
       // The last answer is still shown, but not as a confirmed, green state.
       const row = screen.getByTestId('device-row');
       expect(within(row).getByText('Na mreži').className).not.toMatch(/emerald/);
-      expect(
-        (screen.getByRole('button', { name: /Dodaj kasu/ }) as HTMLButtonElement).disabled
-      ).toBe(true);
     });
 
     it('an answer older than 15 seconds counts as stale too', async () => {
@@ -640,14 +655,6 @@ describe('Povezivanje restorana wizard', () => {
       devicesUpdatedAt = Date.now() - 30_000;
       await openDevices();
       expect(screen.getByText(/Veza sa oblakom je prekinuta/)).toBeTruthy();
-    });
-
-    it('a stale list gives the stale reason, not an offline gateway', async () => {
-      devices = devicesWith();
-      devicesError = true;
-      await openDevices();
-      expect(screen.getAllByText('Nema veze sa oblakom. Status nije ažuran.')).toHaveLength(2);
-      expect(screen.queryByText('Dostupno kad je gateway na mreži.')).toBeNull();
     });
 
     it('a fresh answer shows no warning and a green Na mreži', async () => {
@@ -660,17 +667,6 @@ describe('Povezivanje restorana wizard', () => {
       expect(within(screen.getByTestId('device-row')).getByText('Na mreži').className).toMatch(
         /emerald/
       );
-    });
-
-    it('says why the add buttons are disabled until the gateway is Na mreži', async () => {
-      devices = devicesWith({
-        gateway: { ...devicesWith().gateway!, status: 'linked', lastSeenAt: null },
-      });
-      await openDevices();
-      expect(screen.getAllByText('Dostupno kad je gateway na mreži.')).toHaveLength(2);
-      expect(
-        (screen.getByRole('button', { name: /Dodaj kasu/ }) as HTMLButtonElement).disabled
-      ).toBe(true);
     });
 
     it('never prints a raw id in the normal view', async () => {

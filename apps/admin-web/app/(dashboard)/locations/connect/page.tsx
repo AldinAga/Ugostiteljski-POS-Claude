@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Check,
@@ -10,7 +10,6 @@ import {
   Loader2,
   Monitor,
   MonitorSmartphone,
-  Plus,
   PlugZap,
   RotateCcw,
   Router,
@@ -21,7 +20,6 @@ import { formatCode } from '@pos/contracts';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useGeneratePairingCode,
-  useIssueTerminalCode,
   useKitchenStations,
   useGatewayCandidates,
   useLocationDevices,
@@ -35,6 +33,7 @@ import { PERMISSIONS } from '@/lib/permissions';
 import { copyText, selectElementText } from '@/lib/clipboard';
 import { usePermission } from '@/components/PermissionGate';
 import { QrCode } from '@/components/QrCode';
+import { PendingDevices } from './PendingDevices';
 import type { DevicePairingCode, DeviceSummary, GatewayCandidate } from '@/types';
 
 type Step = 'location' | 'code' | 'devices';
@@ -88,8 +87,9 @@ function countdown(expiresAt: string, now: number): string | null {
 
 /**
  * Connects a restaurant's Site Gateway to the cloud and then its tills and kitchen screens. The
- * owner issues every code here and types it on the device itself (the start page of the
- * back office, /uredjaj, or the gateway's own setup page); nothing is copied into a gateway.
+ * gateway gets a code issued here and typed on the device itself (the start page of the back
+ * office, /uredjaj, or the gateway's own setup page). Tills and kitchen screens get no code: they
+ * open the gateway's address, ask to join, and the owner approves them here (PendingDevices).
  *
  * The gateway sits behind the restaurant's router, so this page cannot reach it. Everything it
  * shows is what the cloud knows: a row is "Povezan" only on a claim row, and "Na mreži" only
@@ -121,10 +121,6 @@ export default function ConnectRestaurantPage() {
   // it must not look like the new gateway arriving.
   const [replacedGatewayId, setReplacedGatewayId] = useState<string | null>(null);
 
-  const [terminalCodes, setTerminalCodes] = useState<
-    Partial<Record<'pos' | 'kds', DevicePairingCode>>
-  >({});
-  const [stationId, setStationId] = useState('');
   const [confirm, setConfirm] = useState<
     { kind: 'device'; id: string } | { kind: 'gateway' } | null
   >(null);
@@ -134,7 +130,6 @@ export default function ConnectRestaurantPage() {
   const locationsQuery = useLocations(tenantId, { activeOnly: true }, { enabled: canManage });
   const locations = useMemo(() => locationsQuery.data ?? [], [locationsQuery.data]);
   const generate = useGeneratePairingCode();
-  const issueTerminal = useIssueTerminalCode();
   const revoke = useRevokeDevice();
   const replaceGateway = useReplaceGateway();
   const gatewayCandidates = useGatewayCandidates();
@@ -151,10 +146,6 @@ export default function ConnectRestaurantPage() {
   useEffect(() => {
     if (!locationId && locations.length === 1) setLocationId(locations[0].id);
   }, [locations, locationId]);
-
-  useEffect(() => {
-    if (!stationId && stations.length === 1) setStationId(stations[0].id);
-  }, [stations, stationId]);
 
   // The cloud lists the redeemed gateway: move on by ourselves, the owner is at the other screen.
   useEffect(() => {
@@ -283,22 +274,6 @@ export default function ConnectRestaurantPage() {
     setError('Kopiranje nije uspelo — kod je izabran, pritisnite Ctrl+C.');
   }
 
-  async function issueTerminalCode(kind: 'pos' | 'kds') {
-    if (!gateway) return;
-    setError(null);
-    try {
-      const code = await issueTerminal.mutateAsync({
-        deviceType: kind,
-        locationId,
-        gatewayDeviceId: gateway.id,
-        ...(kind === 'kds' ? { kitchenStationId: stationId } : {}),
-      });
-      setTerminalCodes((prev) => ({ ...prev, [kind]: code }));
-    } catch (err) {
-      setError(errorText(err, 'Kod nije napravljen. Pokušajte ponovo.'));
-    }
-  }
-
   async function confirmRemoval() {
     const target = confirm;
     if (!target) return;
@@ -315,7 +290,6 @@ export default function ConnectRestaurantPage() {
       // would keep vouching for its terminals.
       await replaceGateway.mutateAsync(gateway.id);
       setConfirm(null);
-      setTerminalCodes({});
       // The old gateway and its terminals are gone; the new gateway needs a code right away.
       await createCode();
     } catch (err) {
@@ -327,7 +301,6 @@ export default function ConnectRestaurantPage() {
   function restart() {
     setIssued(null);
     setError(null);
-    setTerminalCodes({});
     setConfirm(null);
     setReplacedGatewayId(null);
     setStep('location');
@@ -346,14 +319,6 @@ export default function ConnectRestaurantPage() {
 
   const stepIndex = STEPS.findIndex((s) => s.id === step);
   const startPage = `${origin}/uredjaj`;
-  const gatewayOnline = gateway?.status === 'online' && !stale;
-  // A stale list says nothing about the gateway, so it must not be blamed.
-  const addReason = stale
-    ? 'Nema veze sa oblakom. Status nije ažuran.'
-    : gatewayOnline
-      ? null
-      : 'Dostupno kad je gateway na mreži.';
-
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-6">
@@ -613,7 +578,7 @@ export default function ConnectRestaurantPage() {
                   {selectedLocation?.name ?? 'Restoran'}
                 </h2>
                 <p className="text-sm text-gray-600 dark:text-gray-300">
-                  Uređaji se povezuju kodom koji ovde napravite.
+                  Nove kase i kuhinjski ekrani se ovde odobravaju.
                 </p>
               </div>
             </div>
@@ -657,46 +622,12 @@ export default function ConnectRestaurantPage() {
               />
             )}
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <AddCard
-                kind="pos"
-                title="Dodaj kasu"
-                icon={<Monitor className="h-5 w-5" aria-hidden />}
-                code={terminalCodes.pos}
-                now={now}
-                startPage={startPage}
-                disabled={!gatewayOnline || issueTerminal.isPending}
-                reason={addReason}
-                onIssue={() => issueTerminalCode('pos')}
-              />
-              <AddCard
-                kind="kds"
-                title="Dodaj kuhinjski ekran"
-                icon={<ChefHat className="h-5 w-5" aria-hidden />}
-                code={terminalCodes.kds}
-                now={now}
-                startPage={startPage}
-                disabled={!gatewayOnline || issueTerminal.isPending || !stationId}
-                reason={addReason ?? (!stationId ? 'Prvo izaberite stanicu.' : null)}
-                onIssue={() => issueTerminalCode('kds')}
-              >
-                <label className="block text-xs font-medium text-gray-600 dark:text-gray-300">
-                  Za koju stanicu?
-                  <select
-                    value={stationId}
-                    onChange={(e) => setStationId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-900"
-                  >
-                    {stations.length > 1 && <option value="">—</option>}
-                    {stations.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </AddCard>
-            </div>
+            {/* Tills and kitchen screens ask the gateway themselves; the owner only says yes here. */}
+            <PendingDevices
+              locationId={locationId}
+              stations={stations}
+              gatewayUrl={gateway.lanUrls[0] ?? null}
+            />
 
             {devices && devices.legacyTerminalCount > 0 && (
               <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
@@ -894,76 +825,6 @@ function ConfirmBar({
           Potvrdi
         </button>
       </div>
-    </div>
-  );
-}
-
-function AddCard({
-  kind,
-  title,
-  icon,
-  code,
-  now,
-  startPage,
-  disabled,
-  reason,
-  onIssue,
-  children,
-}: {
-  kind: 'pos' | 'kds';
-  title: string;
-  icon: ReactNode;
-  code: DevicePairingCode | undefined;
-  now: number;
-  startPage: string;
-  disabled: boolean;
-  /** Why the button is disabled, said next to it; null when it is not. */
-  reason: string | null;
-  onIssue: () => void;
-  children?: ReactNode;
-}) {
-  const left = code ? countdown(code.expiresAt, now) : null;
-  return (
-    <div className="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-white/10">
-      {children}
-      {!code ? (
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={onIssue}
-          className="btn-primary btn-shine inline-flex w-full items-center justify-center gap-2"
-        >
-          {icon} <Plus className="h-4 w-4" aria-hidden /> {title}
-        </button>
-      ) : (
-        <div className="space-y-2 text-center">
-          <p
-            data-testid={`terminal-code-${kind}`}
-            className={`select-all font-mono text-3xl font-bold tracking-[0.2em] text-gray-900 dark:text-white ${
-              left === null ? 'opacity-30' : ''
-            }`}
-          >
-            {formatCode(code.code)}
-          </p>
-          {left === null ? (
-            <p className="text-sm font-medium text-red-600">Kod je istekao.</p>
-          ) : (
-            <p className="text-sm tabular-nums text-gray-500">Važi još {left}</p>
-          )}
-          <p className="text-xs text-gray-600 dark:text-gray-300">
-            {`Unesite ovaj kod na uređaju, na adresi ${startPage}.`}
-          </p>
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={onIssue}
-            className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
-          >
-            <RotateCcw className="h-4 w-4" aria-hidden /> Novi kod
-          </button>
-        </div>
-      )}
-      {reason && <p className="text-xs text-gray-500">{reason}</p>}
     </div>
   );
 }
