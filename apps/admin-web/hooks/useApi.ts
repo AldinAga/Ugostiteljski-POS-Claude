@@ -1495,14 +1495,16 @@ export function useApproveTerminalRequest() {
         `/devices/terminal-requests/${encodeURIComponent(id)}/approve`,
         body
       ),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: TERMINAL_REQUESTS_KEY });
-      void queryClient.invalidateQueries({ queryKey: LOCATION_DEVICES_KEY });
-    },
+    // Returned, so mutateAsync resolves only once the refreshed list (without this card) is in.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: TERMINAL_REQUESTS_KEY }),
+        queryClient.invalidateQueries({ queryKey: LOCATION_DEVICES_KEY }),
+      ]),
   });
 }
 
-/** POST /devices/terminal-requests/:id/reject. */
+/** POST /devices/terminal-requests/:id/reject. Settles after the list refetch, like approve. */
 export function useRejectTerminalRequest() {
   const queryClient = useQueryClient();
   return useMutation({

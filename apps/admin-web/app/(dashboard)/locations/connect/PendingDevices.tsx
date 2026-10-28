@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
-import { ChefHat, Loader2, Monitor, TriangleAlert } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ChefHat, Inbox, Loader2, Monitor, TriangleAlert } from 'lucide-react';
 import { useApproveTerminalRequest, useRejectTerminalRequest, useTerminalRequests } from '@/hooks';
 import { QrCode } from '@/components/QrCode';
 import type { KitchenStationOption, TerminalRequestView } from '@/types';
@@ -36,10 +36,12 @@ export function PendingDevices({
   const [notice, setNotice] = useState<string | null>(null);
   const requests = requestsQuery.data;
 
-  async function decide(action: () => Promise<unknown>) {
+  /** Runs one decision; true when the cloud accepted it. */
+  async function decide(action: () => Promise<unknown>): Promise<boolean> {
     setNotice(null);
     try {
       await action();
+      return true;
     } catch (err) {
       setNotice(
         err instanceof Error && err.message ? err.message : 'Nije uspelo. Pokušajte ponovo.'
@@ -49,6 +51,7 @@ export function PendingDevices({
       if ((err as { code?: string } | null)?.code === 'REQUEST_NOT_PENDING') {
         void requestsQuery.refetch();
       }
+      return false;
     }
   }
 
@@ -117,7 +120,7 @@ export function PendingDevices({
           role="status"
           className="flex items-center gap-2 rounded-lg bg-gray-50 px-4 py-3 text-sm text-gray-600 dark:bg-white/5 dark:text-gray-300"
         >
-          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
+          <Inbox className="h-4 w-4 flex-shrink-0" aria-hidden />
           Nijedan uređaj ne čeka odobrenje.
         </p>
       ) : (
@@ -127,6 +130,7 @@ export function PendingDevices({
               <RequestCard
                 request={r}
                 stations={stations}
+                offline={requestsQuery.isError}
                 onApprove={(body) => decide(() => approve.mutateAsync({ id: r.id, ...body }))}
                 onReject={() => decide(() => reject.mutateAsync(r.id))}
               />
@@ -141,19 +145,24 @@ export function PendingDevices({
 function RequestCard({
   request,
   stations,
+  offline,
   onApprove,
   onReject,
 }: {
   request: TerminalRequestView;
   stations: KitchenStationOption[];
-  onApprove: (body: { name: string; kitchenStationId?: string }) => Promise<void>;
-  onReject: () => Promise<void>;
+  /** The waiting list could not be refreshed: this card may already be decided or expired. */
+  offline: boolean;
+  onApprove: (body: { name: string; kitchenStationId?: string }) => Promise<boolean>;
+  onReject: () => Promise<boolean>;
 }) {
   const ids = useId();
   const isKds = request.deviceType === 'kds';
   const [name, setName] = useState(request.suggestedName);
   const [stationId, setStationId] = useState(() => (stations.length === 1 ? stations[0].id : ''));
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
+  // State updates land after the event, so two clicks in one frame would both see busy === null.
+  const inFlight = useRef(false);
 
   // Stations can arrive after the card: one station is the only possible answer, so take it.
   useEffect(() => {
@@ -163,23 +172,40 @@ function RequestCard({
   const trimmed = name.trim();
   // Two cards with one number: the owner cannot tell which is the device in front of them, so
   // neither may be approved until the stranger is rejected.
-  const reason = request.duplicateCode
-    ? null
-    : !trimmed
-      ? 'Upišite naziv uređaja.'
-      : isKds && !stationId
-        ? 'Prvo izaberite stanicu.'
-        : null;
+  // An errored poll means the last answer may be out of date: no decision on a card that may
+  // already have expired or been decided by someone else.
+  const reason = offline
+    ? 'Veza sa serverom je prekinuta. Sačekajte da se spisak osveži.'
+    : request.duplicateCode
+      ? null
+      : !trimmed
+        ? 'Upišite naziv uređaja.'
+        : isKds && !stationId
+          ? 'Prvo izaberite stanicu.'
+          : null;
   const canApprove = !request.duplicateCode && reason === null && busy === null;
 
-  async function run(kind: 'approve' | 'reject', action: () => Promise<void>) {
+  async function run(kind: 'approve' | 'reject', action: () => Promise<boolean>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(kind);
+    let decided = false;
     try {
-      await action();
+      decided = await action();
     } finally {
-      setBusy(null);
+      // Decided: the card stays busy until the refreshed list drops it. Releasing it earlier lets
+      // a second click reach the cloud and come back as a false "already decided" error.
+      if (!decided) {
+        inFlight.current = false;
+        setBusy(null);
+      }
     }
   }
+
+  const reasonId = reason ? `${ids}-reason` : undefined;
+  const approveDescribedBy =
+    [request.duplicateCode ? `${ids}-duplicate` : null, reasonId].filter(Boolean).join(' ') ||
+    undefined;
 
   const Icon = isKds ? ChefHat : Monitor;
   return (
@@ -212,7 +238,10 @@ function RequestCard({
       </div>
 
       {request.duplicateCode && (
-        <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+        <p
+          id={`${ids}-duplicate`}
+          className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+        >
           <TriangleAlert className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden />
           Dva uređaja imaju isti broj. Odbijte onaj koji ne prepoznajete.
         </p>
@@ -256,7 +285,8 @@ function RequestCard({
         )}
         <button
           type="button"
-          disabled={busy !== null}
+          disabled={busy !== null || offline}
+          aria-describedby={offline ? reasonId : undefined}
           onClick={() => run('reject', onReject)}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-60 dark:border-white/10 dark:text-gray-200 dark:hover:bg-red-950/30"
         >
@@ -266,7 +296,7 @@ function RequestCard({
         <button
           type="button"
           disabled={!canApprove}
-          aria-describedby={reason ? `${ids}-reason` : undefined}
+          aria-describedby={approveDescribedBy}
           onClick={() =>
             run('approve', () =>
               onApprove({ name: trimmed, ...(isKds ? { kitchenStationId: stationId } : {}) })

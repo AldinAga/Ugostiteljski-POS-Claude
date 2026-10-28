@@ -273,6 +273,113 @@ describe('PendingDevices', () => {
     }
   });
 
+  describe('a decision in flight', () => {
+    const odobri = () => screen.getByRole('button', { name: 'Odobri' }) as HTMLButtonElement;
+
+    it('a second click after a successful approve never reaches the cloud', async () => {
+      // The mock list keeps the card, as the real one does until its refetch lands.
+      requests = [request({ id: 'req-1' })];
+      renderPanel();
+      await act(async () => {
+        fireEvent.click(odobri());
+      });
+      await act(async () => {
+        fireEvent.click(odobri());
+      });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(odobri().disabled).toBe(true);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('busy blocks a second approve while the first is still pending', async () => {
+      requests = [request({ id: 'req-1' })];
+      let finish!: (v: unknown) => void;
+      approve.mockReturnValue(new Promise((r) => (finish = r)));
+      renderPanel();
+      await act(async () => {
+        fireEvent.click(odobri());
+      });
+      expect(odobri().disabled).toBe(true);
+      expect((screen.getByRole('button', { name: 'Odbij' }) as HTMLButtonElement).disabled).toBe(
+        true
+      );
+      await act(async () => {
+        fireEvent.click(odobri());
+        fireEvent.click(screen.getByRole('button', { name: 'Odbij' }));
+      });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(reject).not.toHaveBeenCalled();
+      await act(async () => {
+        finish({ terminalDeviceId: 'term-1' });
+      });
+    });
+
+    it('two clicks in the same frame send one approve', async () => {
+      requests = [request({ id: 'req-1' })];
+      approve.mockReturnValue(new Promise(() => {}));
+      renderPanel();
+      await act(async () => {
+        const button = odobri();
+        fireEvent.click(button);
+        fireEvent.click(button);
+      });
+      expect(approve).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refused approve releases the card so the owner can act on the message', async () => {
+      requests = [request({ id: 'req-1', deviceType: 'kds' })];
+      approve.mockRejectedValue(
+        await refusal('STATION_OTHER_LOCATION', 'Stanica ne pripada ovom lokalu.', 400)
+      );
+      renderPanel(ONE_STATION);
+      await act(async () => {
+        fireEvent.click(odobri());
+      });
+      expect(odobri().disabled).toBe(false);
+      expect((screen.getByRole('button', { name: 'Odbij' }) as HTMLButtonElement).disabled).toBe(
+        false
+      );
+    });
+  });
+
+  it('an errored list disables both decisions on the last known cards, and says why', async () => {
+    requests = [request({ id: 'req-1' })];
+    requestsError = true;
+    renderPanel();
+    const reason = screen.getByText(
+      'Veza sa serverom je prekinuta. Sačekajte da se spisak osveži.'
+    );
+    for (const name of ['Odobri', 'Odbij']) {
+      const button = screen.getByRole('button', { name }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute('aria-describedby')?.split(' ')).toContain(reason.id);
+    }
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Odobri' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Odbij' }));
+    });
+    expect(approve).not.toHaveBeenCalled();
+    expect(reject).not.toHaveBeenCalled();
+  });
+
+  it('the duplicate warning is what describes the disabled Odobri', () => {
+    requests = [request({ id: 'req-1', duplicateCode: true })];
+    renderPanel();
+    const warning = screen.getByText(
+      'Dva uređaja imaju isti broj. Odbijte onaj koji ne prepoznajete.'
+    );
+    expect(warning.id).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Odobri' }).getAttribute('aria-describedby')?.split(' ')
+    ).toContain(warning.id);
+  });
+
+  it('the empty state is calm: no spinner next to "nobody is waiting"', () => {
+    renderPanel();
+    const empty = screen.getByText('Nijedan uređaj ne čeka odobrenje.');
+    expect(empty.querySelector('.animate-spin')).toBeNull();
+  });
+
   it('copy is ekavian and holds the exact strings', () => {
     const source = readFileSync(join(__dirname, 'PendingDevices.tsx'), 'utf8');
     expect(source).not.toMatch(/[Pp]rovjer|ovdje|vrijem|mjest|uvijek/);
