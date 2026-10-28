@@ -6,10 +6,8 @@ import { usePairingStore } from '@/stores';
 import { useShake } from '@/hooks/useShake';
 import { config } from '@/utils/config';
 import { servedByGateway } from '@/utils/gatewayMode';
-import { readDeviceCredential } from '@/utils/deviceCredential';
-import { buildHandbackUrl, goToStartPage } from '@/utils/startPage';
 import { WaitingForApproval } from '@/features/pairing/WaitingForApproval';
-import { isHandingBackAfterApproval } from '@/features/pairing/useApprovalRequest';
+import { afterPaired, isHandingBackToStartPage } from '@/features/pairing/afterPaired';
 
 // Where an operator mints the code this screen asks for (site-gateway's /admin page).
 const PAIRING_ADMIN_URL = `${config.gateway.baseUrl.replace(/\/+$/, '')}/admin`;
@@ -60,9 +58,6 @@ export function PairingPage() {
   // Counts down a 429 so the button re-enables on its own. A cashier must never be left
   // guessing whether the terminal is broken or just waiting.
   const [waitSeconds, setWaitSeconds] = useState(0);
-  // Set while the browser is being sent to the start page, so the "already paired" redirect below
-  // does not race that navigation.
-  const handingBack = useRef(false);
   const fragmentTaken = useRef(false);
   // Gateway origin: the approval screen first, unless the address brought a code with it.
   const [useCode, setUseCode] = useState(() => /^#kod=/.test(window.location.hash));
@@ -82,8 +77,9 @@ export function PairingPage() {
   // An already-paired terminal has no business here (e.g. a bookmarked /pairing, or a second tab
   // that paired first). Redirect rather than offering to burn a fresh code.
   useEffect(() => {
-    if (isPaired && !handingBack.current && !isHandingBackAfterApproval())
-      navigate('/', { replace: true });
+    // Not while the till is being sent to the start page (afterPaired): that navigation must not
+    // be raced.
+    if (isPaired && !isHandingBackToStartPage()) navigate('/', { replace: true });
   }, [isPaired, navigate]);
 
   const isWaiting = waitSeconds > 0;
@@ -96,18 +92,10 @@ export function PairingPage() {
   async function submit(value: string) {
     const ok = await pair(value);
     if (ok) {
-      // Only a pairing through the cloud code has a locator token to hand over; the start page
-      // then knows this gateway. No usable address (a dev host, no start page configured) means
-      // there is nowhere to hand it, and the till simply goes on to its own login.
-      const handback = gatewayOrigin
-        ? buildHandbackUrl(readDeviceCredential()?.locatorToken)
-        : null;
-      if (handback) {
-        handingBack.current = true;
-        goToStartPage(handback);
-        return;
-      }
-      navigate('/', { replace: true });
+      // On the gateway origin the start page learns this gateway (afterPaired, the same step an
+      // approval takes); the cloud-served build has no start page to tell.
+      if (gatewayOrigin) afterPaired(navigate);
+      else navigate('/', { replace: true });
     } else {
       // The code is single-use on the gateway even when redemption fails validation, and a
       // half-remembered code re-submitted is just another rate-limit slot spent. Clear it so the

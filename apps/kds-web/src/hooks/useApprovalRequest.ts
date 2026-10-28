@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PAIRING_MESSAGES, usePairingStore, type PairingResponse } from '@/stores/pairingStore';
-import { useAuthStore } from '@/stores/authStore';
+import { useSettingsStore } from '@/stores/settingsStore';
 import { readDeviceCredential } from '@/utils/deviceCredential';
-import { buildHandbackUrl, goToStartPage } from '@/utils/startPage';
+import { afterPaired } from '@/utils/afterPaired';
 
 /**
  * A new kitchen screen asks the gateway to be approved, and waits (gateway origin only). The
@@ -22,12 +22,19 @@ import { buildHandbackUrl, goToStartPage } from '@/utils/startPage';
  * same request instead of creating another: the gateway allows only 5 waiting at once, and the
  * owner would otherwise see a new number for every reload. The secret is what proves this tab
  * asked; it goes only in that header, and nothing here ever prints it.
+ *
+ * Whether a stored request is still alive is the gateway's call, never this device's clock: a
+ * screen whose clock runs ahead would otherwise throw away live requests on every reload and
+ * fill the gateway's list with abandoned ones. The holder of the right secret always gets an
+ * answer ('expired' included); only a 404 means the request is gone.
  */
 
 // Its own key: the till and the kitchen screen share the gateway origin, and so its storage.
 export const REQUEST_KEY = 'kds_pairing_request';
 const REQUESTS_PATH = '/api/pairing/requests';
 export const POLL_INTERVAL_MS = 2000;
+/** A request the gateway does not answer in this time counts as a lost connection. */
+export const REQUEST_TIMEOUT_MS = 10_000;
 
 export type ApprovalState = 'starting' | 'waiting' | 'approved' | 'rejected' | 'expired' | 'error';
 
@@ -88,9 +95,19 @@ function clearStored(): void {
   }
 }
 
-function isUnexpired(value: StoredRequest): boolean {
-  const at = Date.parse(value.expiresAt);
-  return Number.isFinite(at) && at > Date.now();
+/**
+ * fetch with a deadline: a gateway that accepts the connection and never answers would otherwise
+ * leave the poll waiting forever, and the screen would stop asking without saying so. The abort
+ * lands in the caller's network-failure branch.
+ */
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function readJson(response: Response): Promise<Record<string, unknown> | null> {
@@ -119,7 +136,7 @@ function createRequest(deviceType: 'pos' | 'kds'): Promise<Created> {
     creating = (async (): Promise<Created> => {
       let response: Response;
       try {
-        response = await fetch(REQUESTS_PATH, {
+        response = await fetchWithTimeout(REQUESTS_PATH, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ deviceType }),
@@ -189,32 +206,49 @@ export function useApprovalRequest(deviceType: 'pos' | 'kds'): ApprovalRequest {
     }
 
     function finish(body: Record<string, unknown>): void {
+      // The gateway hands the credential out once, so it is stored even when this screen has
+      // just gone away (StrictMode's remount, "Imam kod"); only the screen's own reaction waits
+      // on still being mounted. The next load of the app finds the stored pairing.
       const accepted = usePairingStore
         .getState()
         .acceptPairing(body as unknown as PairingResponse, 'redeem');
+      if (cancelled) return;
       if (!accepted) {
         show({ state: 'error', message: usePairingStore.getState().error ?? undefined });
         return;
       }
       show({ state: 'approved' });
-      // As after a redeemed code: the start page learns this gateway when there is one to tell,
-      // and sends the screen back; only without one does it go straight on to its board.
-      const handback = buildHandbackUrl(readDeviceCredential()?.locatorToken);
-      if (handback) {
-        goToStartPage(handback);
+      afterPaired(navigate);
+    }
+
+    /**
+     * 'collected': the approval was taken, by this browser if it now holds a credential (another
+     * tab of the same screen got there first). Then this tab is paired too, and asking again
+     * would only make the owner approve a second, duplicate screen.
+     */
+    function collected(): void {
+      const credential = readDeviceCredential();
+      if (!credential?.tenantId) {
+        show({ state: 'rejected', message: APPROVAL_MESSAGES.collectedElsewhere });
         return;
       }
-      useAuthStore.getState().markPaired();
-      navigate('/dashboard', { replace: true });
+      clearStored();
+      // The other tab wrote this screen's location and station; read them back from storage.
+      void useSettingsStore.persist.rehydrate();
+      show({ state: 'approved' });
+      afterPaired(navigate);
     }
 
     async function poll(request: StoredRequest): Promise<void> {
       let response: Response;
       try {
-        response = await fetch(`${REQUESTS_PATH}/${encodeURIComponent(request.requestId)}`, {
-          headers: { 'x-pairing-secret': request.secret },
-          cache: 'no-store',
-        });
+        response = await fetchWithTimeout(
+          `${REQUESTS_PATH}/${encodeURIComponent(request.requestId)}`,
+          {
+            headers: { 'x-pairing-secret': request.secret },
+            cache: 'no-store',
+          }
+        );
       } catch {
         // The gateway may be rebooting or the Wi-Fi blinked: the request is still valid, so keep
         // the number on screen and keep asking.
@@ -224,6 +258,11 @@ export function useApprovalRequest(deviceType: 'pos' | 'kds'): ApprovalRequest {
         return;
       }
       const body = await readJson(response);
+      if (response.ok && body?.status === 'approved') {
+        clearStored();
+        finish(body);
+        return;
+      }
       if (cancelled) return;
 
       if (response.status === 404) {
@@ -248,10 +287,6 @@ export function useApprovalRequest(deviceType: 'pos' | 'kds'): ApprovalRequest {
           show({ state: 'waiting', verificationCode: code });
           schedule(request);
           return;
-        case 'approved':
-          clearStored();
-          finish(body);
-          return;
         // The rest are final; the key stays until "Zatraži ponovo", so a reload shows the same
         // answer instead of quietly asking the owner again.
         case 'rejected':
@@ -261,8 +296,7 @@ export function useApprovalRequest(deviceType: 'pos' | 'kds'): ApprovalRequest {
           show({ state: 'expired', verificationCode: code, message: APPROVAL_MESSAGES.expired });
           return;
         case 'collected':
-          // Approved, and the credential already went to another tab of this browser.
-          show({ state: 'rejected', message: APPROVAL_MESSAGES.collectedElsewhere });
+          collected();
           return;
         case 'approved_lost':
           show({ state: 'error', message: APPROVAL_MESSAGES.approvedLost });
@@ -274,11 +308,11 @@ export function useApprovalRequest(deviceType: 'pos' | 'kds'): ApprovalRequest {
     }
 
     const stored = readStored();
-    if (stored && isUnexpired(stored)) {
-      // Resume at once: the number should be back on screen right after a reload.
+    if (stored) {
+      // Resume at once: the number should be back on screen right after a reload. Past its
+      // expiresAt by this device's clock or not, the gateway says whether it still lives.
       void poll(stored);
     } else {
-      clearStored();
       void start();
     }
 

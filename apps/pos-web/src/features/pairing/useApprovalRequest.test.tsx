@@ -11,7 +11,7 @@ vi.mock('@/utils/startPage', () => startPage);
 
 import { APPROVAL_MESSAGES, REQUEST_KEY, useApprovalRequest } from './useApprovalRequest';
 import { usePairingStore } from '@/stores';
-import { readDeviceCredential } from '@/utils/deviceCredential';
+import { readDeviceCredential, saveDeviceCredential } from '@/utils/deviceCredential';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,7 +19,7 @@ const NOW = new Date('2026-10-28T10:00:00.000Z');
 const SECRET = 's'.repeat(64);
 const IN_TEN_MINUTES = new Date(NOW.getTime() + 10 * 60_000).toISOString();
 
-type Answer = { status: number; body: unknown };
+type Answer = { status: number; body: unknown } | 'hang' | (() => Promise<Answer>);
 interface Call {
   url: string;
   method: string;
@@ -37,7 +37,7 @@ let latest: ReturnType<typeof useApprovalRequest>;
 /** The gateway, as far as the hook sees it: the request routes from Task 1. */
 function installFetch() {
   calls = [];
-  const fetchMock = vi.fn(async (input: string, init: RequestInit = {}) => {
+  const fetchMock = vi.fn(async (input: string, init: RequestInit = {}): Promise<Response> => {
     const method = (init.method ?? 'GET').toUpperCase();
     calls.push({
       url: String(input),
@@ -46,8 +46,18 @@ function installFetch() {
       body: init.body as string | undefined,
     });
     const queue = method === 'POST' ? createAnswers : pollAnswers;
-    const answer = queue.length > 1 ? queue.shift()! : queue[0];
+    let answer = queue.length > 1 ? queue.shift()! : queue[0];
     if (!answer) throw new TypeError('Failed to fetch');
+    if (answer === 'hang') {
+      // Never answers; only the caller's abort ends it, as fetch does.
+      return new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener('abort', () =>
+          reject(new DOMException('The operation was aborted.', 'AbortError'))
+        );
+      });
+    }
+    if (typeof answer === 'function') answer = await answer();
+    if (typeof answer !== 'object') throw new TypeError('Failed to fetch');
     return {
       status: answer.status,
       ok: answer.status >= 200 && answer.status < 300,
@@ -236,17 +246,47 @@ describe('useApprovalRequest (till)', () => {
     expect(posts()).toHaveLength(0);
   });
 
-  it('a stored expired request POSTs a new one', async () => {
+  it('a stored request past its expiresAt by this clock is still asked about, not replaced', async () => {
+    // This device's clock runs 20 minutes ahead of the gateway's: the request is alive there.
+    store({
+      requestId: 'req-old',
+      secret: 'o'.repeat(64),
+      expiresAt: new Date(NOW.getTime() - 20 * 60_000).toISOString(),
+    });
+
+    await mount();
+
+    expect(posts()).toHaveLength(0);
+    expect(polls()[0]!.url).toBe('/api/pairing/requests/req-old');
+    expect(latest.state).toBe('waiting');
+    expect(latest.verificationCode).toBe('482173');
+    expect(JSON.parse(localStorage.getItem(REQUEST_KEY)!).requestId).toBe('req-old');
+  });
+
+  it('a stored request the gateway calls expired is shown as such, and retry() POSTs a new one', async () => {
     store({
       requestId: 'req-old',
       secret: 'o'.repeat(64),
       expiresAt: new Date(NOW.getTime() - 1000).toISOString(),
     });
+    pollAnswers = [
+      {
+        status: 200,
+        body: { status: 'expired', verificationCode: '482173', expiresAt: IN_TEN_MINUTES },
+      },
+    ];
 
     await mount();
 
+    expect(posts()).toHaveLength(0);
+    expect(latest.state).toBe('expired');
+    // Kept until "Zatraži ponovo", so a reload shows the same answer.
+    expect(JSON.parse(localStorage.getItem(REQUEST_KEY)!).requestId).toBe('req-old');
+
+    pollAnswers = [pending()];
+    await act(async () => latest.retry());
+    await flush();
     expect(posts()).toHaveLength(1);
-    expect(polls().some((c) => c.url.endsWith('/req-old'))).toBe(false);
     expect(JSON.parse(localStorage.getItem(REQUEST_KEY)!).requestId).toBe('req-1');
   });
 
@@ -403,6 +443,73 @@ describe('useApprovalRequest (till)', () => {
       'Odobrenje je stiglo, ali je gateway u međuvremenu restartovan. Zatražite ponovo.'
     );
     expect(latest.message).toBe(APPROVAL_MESSAGES.approvedLost);
+  });
+
+  it('collected while this browser already holds a credential finishes as paired', async () => {
+    pollAnswers = [
+      {
+        status: 200,
+        body: { status: 'collected', verificationCode: '482173', expiresAt: IN_TEN_MINUTES },
+      },
+    ];
+    await mount();
+    // Another tab of this till took the approval in the meantime.
+    saveDeviceCredential({
+      deviceId: 'dev-9',
+      credential: 'c'.repeat(64),
+      tenantId: 'tenant-1',
+      locatorToken: 'locator-9',
+    });
+    await tick(2000);
+
+    expect(usePairingStore.getState().isPaired).toBe(true);
+    expect(localStorage.getItem(REQUEST_KEY)).toBeNull();
+    expect(posts()).toHaveLength(1);
+    // Navigated as after a redeem, with no "Zatraži ponovo" on the way.
+    expect(host.querySelector('#home')).not.toBeNull();
+  });
+
+  it('an approval arriving as the screen goes away is still stored', async () => {
+    let answer!: (value: Answer) => void;
+    pollAnswers = [() => new Promise<Answer>((resolve) => (answer = resolve))];
+
+    await mount();
+    await tick(2000);
+    expect(polls()).toHaveLength(1);
+    await unmount();
+
+    answer({ status: 200, body: approvedBody() });
+    await flush();
+
+    expect(readDeviceCredential()).toMatchObject({ deviceId: 'dev-9', credential: 'c'.repeat(64) });
+    expect(localStorage.getItem(REQUEST_KEY)).toBeNull();
+  });
+
+  it('a poll the gateway never answers times out after 10 s and the screen keeps asking', async () => {
+    await mount();
+    pollAnswers = ['hang'];
+    await tick(2000);
+    expect(polls()).toHaveLength(1);
+
+    await tick(9_999);
+    expect(latest.message).toBeUndefined();
+    await tick(1);
+    expect(latest.state).toBe('waiting');
+    expect(latest.message).toBeTruthy();
+
+    pollAnswers = [pending()];
+    await tick(2000);
+    expect(polls()).toHaveLength(2);
+    expect(latest.message).toBeUndefined();
+  });
+
+  it('a create the gateway never answers ends in an honest error after 10 s', async () => {
+    createAnswers = ['hang'];
+    await mount();
+    expect(latest.state).toBe('starting');
+    await tick(10_000);
+    expect(latest.state).toBe('error');
+    expect(latest.message).toBeTruthy();
   });
 
   it('collected without a credential here says another window took it', async () => {

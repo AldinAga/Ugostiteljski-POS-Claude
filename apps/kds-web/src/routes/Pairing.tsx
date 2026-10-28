@@ -4,8 +4,7 @@ import { isWellFormedCode, normalizeCode } from '@pos/contracts';
 import { useShake } from '@/hooks/useShake';
 import { usePairingStore } from '@/stores/pairingStore';
 import { useAuthStore } from '@/stores/authStore';
-import { readDeviceCredential } from '@/utils/deviceCredential';
-import { buildHandbackUrl, goToStartPage } from '@/utils/startPage';
+import { afterPaired, isHandingBackToStartPage } from '@/utils/afterPaired';
 import { WaitingForApproval } from '@/components/WaitingForApproval';
 import loginStyles from './Login.module.css';
 import styles from './Pairing.module.css';
@@ -39,15 +38,11 @@ function takeCodeFromFragment(): string | null {
 export function Pairing() {
   const navigate = useNavigate();
   const { pair, isSubmitting, error, errorKind, retryAfterSeconds, clearError } = usePairingStore();
-  const markPaired = useAuthStore((s) => s.markPaired);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [code, setCode] = useState('');
   const [cardRef, shake] = useShake<HTMLFormElement>();
   // Counts down a 429 so the button re-enables on its own.
   const [waitSeconds, setWaitSeconds] = useState(0);
-  // Set while the browser is being sent to the start page, so the "already paired" redirect below
-  // does not race that navigation.
-  const handingBack = useRef(false);
   const fragmentTaken = useRef(false);
   // The approval screen first, unless the address brought a code with it.
   const [useCode, setUseCode] = useState(() => /^#kod=/.test(window.location.hash));
@@ -77,17 +72,8 @@ export function Pairing() {
       shake();
       return;
     }
-    // Only a pairing through the cloud code has a locator token to hand over. No usable address
-    // (a dev host, no start page configured) means there is nowhere to hand it, and the screen
-    // simply goes on to its board.
-    const handback = buildHandbackUrl(readDeviceCredential()?.locatorToken);
-    if (handback) {
-      handingBack.current = true;
-      goToStartPage(handback);
-      return;
-    }
-    markPaired();
-    navigate('/dashboard', { replace: true });
+    // The same step an approval takes: hand the address to the start page, or go to the board.
+    afterPaired(navigate);
   }
 
   // The address may carry the code (#kod=...). Taken once: StrictMode runs this effect twice, and
@@ -103,7 +89,8 @@ export function Pairing() {
   }, []);
 
   // An already-paired screen has no business here (a bookmarked /login, a second tab).
-  if (isAuthenticated && !handingBack.current) return <Navigate to="/dashboard" replace />;
+  // Not while the screen is being sent to the start page (afterPaired): that must not be raced.
+  if (isAuthenticated && !isHandingBackToStartPage()) return <Navigate to="/dashboard" replace />;
 
   if (!useCode) return <WaitingForApproval notice={error} onUseCode={() => setUseCode(true)} />;
 
