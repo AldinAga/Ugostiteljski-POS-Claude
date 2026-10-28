@@ -252,6 +252,20 @@ describe('DeviceService — terminal requests (flow)', () => {
     });
   });
 
+  describe('listTerminalRequests', () => {
+    it.each([[''], ['not-a-uuid'], [undefined as unknown as string]])(
+      'a missing or malformed location (%p) is 400 LOCATION_REQUIRED, not an empty list',
+      async (locationId) => {
+        const r = await refusal(service.listTerminalRequests('t1', locationId));
+        expect(r).toEqual({
+          status: 400,
+          body: { code: 'LOCATION_REQUIRED', message: 'Izaberite lokal.' },
+        });
+        expect(db.select).not.toHaveBeenCalled();
+      }
+    );
+  });
+
   describe('submitTerminalRequests', () => {
     it('refuses a gateway that has no location, honestly, before writing', async () => {
       const r = await refusal(

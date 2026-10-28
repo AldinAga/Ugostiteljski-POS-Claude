@@ -222,6 +222,36 @@ describe('terminal pairing requests (Postgres)', () => {
       expect(Number(row.left_sec)).toBeGreaterThan(590);
     });
 
+    it('holds at most 5 pending requests per gateway: a 6th is neither stored nor accepted', async () => {
+      const f = await makeTenant('cap');
+      const five = [item(), item(), item(), item(), item()];
+      expect((await service.submitTerminalRequests(f.gw1, five)).accepted).toHaveLength(5);
+
+      const sixth = item();
+      // Re-sending the five alongside the sixth: the five stay accepted, the sixth is refused.
+      const res = await service.submitTerminalRequests(f.gw1, [...five, sixth]);
+      expect(res.accepted.sort()).toEqual(five.map((i) => i.localRequestId).sort());
+      const stored: any = await db.execute(
+        sql`select count(*)::int as n from terminal_pairing_requests where gateway_device_id = ${f.gw1.id}`
+      );
+      expect(stored.rows[0].n).toBe(5);
+
+      // Another gateway of the same tenant has its own allowance.
+      expect((await service.submitTerminalRequests(f.gw2, [item()])).accepted).toHaveLength(1);
+
+      // A decided or expired request frees its slot.
+      const [first] = five;
+      await db.execute(
+        sql`update terminal_pairing_requests set expires_at = now() - interval '1 second'
+            where local_request_id = ${first.localRequestId}`
+      );
+      expect((await service.submitTerminalRequests(f.gw1, [sixth])).accepted).toEqual([
+        sixth.localRequestId,
+      ]);
+      const seventh = item();
+      expect((await service.submitTerminalRequests(f.gw1, [seventh])).accepted).toEqual([]);
+    });
+
     it('keeps a shorter expiry the gateway gave', async () => {
       const f = await makeTenant('sub2');
       const it = item({ expiresAt: new Date(Date.now() + 60_000).toISOString() });
@@ -494,6 +524,20 @@ describe('terminal pairing requests (Postgres)', () => {
       expect(await terminalCount(f.gw1.id)).toBe(1);
     });
 
+    it('a gateway moved to another location since the request: 409 GATEWAY_MOVED, stays pending', async () => {
+      const f = await makeTenant('moved');
+      const { id } = await submit(f.gw1);
+      await db.execute(sql`update devices set location_id = ${f.loc2} where id = ${f.gw1.id}`);
+
+      expect(
+        await refusal(
+          service.approveTerminalRequest(f.tenantId, id, { name: 'Kasa' }, f.employeeId)
+        )
+      ).toEqual({ status: 409, code: 'GATEWAY_MOVED' });
+      expect(await terminalCount(f.gw1.id)).toBe(0);
+      expect((await requestRow(id)).status).toBe('pending');
+    });
+
     it('a request whose gateway was revoked is refused and creates nothing', async () => {
       const f = await makeTenant('rev');
       const { id } = await submit(f.gw1);
@@ -608,9 +652,17 @@ describe('terminal pairing requests (Postgres)', () => {
         service.rejectTerminalRequest(f.tenantId, id, f.employeeId),
       ]);
 
+      const lost = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(lost).toHaveLength(1);
+      // The loser was refused by the claim, not by anything else that happens to throw.
+      expect(lost[0].reason.getStatus()).toBe(409);
+      expect(lost[0].reason.getResponse().code).toBe('REQUEST_NOT_PENDING');
+      // The stored outcome is the winner's.
+      const approveWon = results[0].status === 'fulfilled';
       const row = await requestRow(id);
-      expect(await terminalCount(f.gw1.id)).toBe(row.status === 'approved' ? 1 : 0);
+      expect(row.status).toBe(approveWon ? 'approved' : 'rejected');
+      expect(await terminalCount(f.gw1.id)).toBe(approveWon ? 1 : 0);
     });
   });
 });

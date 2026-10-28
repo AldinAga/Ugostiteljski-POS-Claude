@@ -119,6 +119,9 @@ const REVOCATION_LOOKBACK_MS = 7 * 24 * 3600_000;
 /** A pairing request lives at most this long from the moment the cloud receives it. */
 const TERMINAL_REQUEST_TTL_MIN = 10;
 
+/** Pending, unexpired requests one gateway may hold in the cloud (the plan's limit of 5). */
+const TERMINAL_REQUEST_MAX_PENDING = 5;
+
 const REQUEST_NOT_FOUND = { code: 'REQUEST_NOT_FOUND', message: 'Zahtev nije pronađen.' };
 
 /** One waiting pairing request as the owner sees it. */
@@ -627,6 +630,12 @@ export class DeviceService {
    *
    * `accepted` lists every submitted local id the cloud now holds for this gateway, so the gateway
    * can stop re-sending them.
+   *
+   * At most TERMINAL_REQUEST_MAX_PENDING requests of one gateway wait at a time, the same ceiling
+   * the gateway applies itself; the cloud enforces it again because the gateway is a client. New
+   * items beyond it are not stored and not accepted, so the gateway keeps them unrelayed and
+   * sends them again once a slot frees. The gateway row is locked FOR UPDATE first, so two
+   * submits of one gateway count and insert one after the other and cannot both fill the last slot.
    */
   async submitTerminalRequests(
     gateway: AuthenticatedGateway,
@@ -641,11 +650,68 @@ export class DeviceService {
     }
     const locationId = gateway.locationId;
     const unique = [...new Map(items.map((i) => [i.localRequestId, i])).values()];
+    const t = schema.terminalPairingRequests;
 
-    await this.db
+    return this.db.transaction(async (tx: any) => {
+      await tx
+        .select({ id: schema.devices.id })
+        .from(schema.devices)
+        .where(
+          and(eq(schema.devices.id, gateway.id), eq(schema.devices.tenantId, gateway.tenantId))
+        )
+        .for('update');
+
+      const heldBefore: Array<{ localRequestId: string }> = await tx
+        .select({ localRequestId: t.localRequestId })
+        .from(t)
+        .where(
+          and(
+            eq(t.tenantId, gateway.tenantId),
+            eq(t.gatewayDeviceId, gateway.id),
+            inArray(
+              t.localRequestId,
+              unique.map((i) => i.localRequestId)
+            )
+          )
+        );
+      const [{ n: waiting }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(t)
+        .where(
+          and(
+            eq(t.tenantId, gateway.tenantId),
+            eq(t.gatewayDeviceId, gateway.id),
+            eq(t.status, 'pending'),
+            gt(t.expiresAt, sql`now()`)
+          )
+        );
+      const known = new Set(heldBefore.map((r) => r.localRequestId));
+      const fresh = unique
+        .filter((i) => !known.has(i.localRequestId))
+        .slice(0, Math.max(0, TERMINAL_REQUEST_MAX_PENDING - waiting));
+
+      if (fresh.length) {
+        await this.insertTerminalRequests(tx, gateway, locationId, fresh);
+      }
+      return {
+        accepted: [
+          ...heldBefore.map((r) => r.localRequestId),
+          ...fresh.map((i) => i.localRequestId),
+        ],
+      };
+    });
+  }
+
+  private async insertTerminalRequests(
+    tx: any,
+    gateway: AuthenticatedGateway,
+    locationId: string,
+    items: SubmitTerminalRequestDto[]
+  ): Promise<void> {
+    await tx
       .insert(schema.terminalPairingRequests)
       .values(
-        unique.map((i) => ({
+        items.map((i) => ({
           id: crypto.randomUUID(),
           tenantId: gateway.tenantId,
           locationId,
@@ -661,27 +727,14 @@ export class DeviceService {
           )})`,
         }))
       )
+      // Under the gateway lock a known id never reaches here; DO NOTHING stays as the backstop
+      // so the unique key, not a raised error, has the last word on a re-send.
       .onConflictDoNothing({
         target: [
           schema.terminalPairingRequests.gatewayDeviceId,
           schema.terminalPairingRequests.localRequestId,
         ],
       });
-
-    const held: Array<{ localRequestId: string }> = await this.db
-      .select({ localRequestId: schema.terminalPairingRequests.localRequestId })
-      .from(schema.terminalPairingRequests)
-      .where(
-        and(
-          eq(schema.terminalPairingRequests.tenantId, gateway.tenantId),
-          eq(schema.terminalPairingRequests.gatewayDeviceId, gateway.id),
-          inArray(
-            schema.terminalPairingRequests.localRequestId,
-            unique.map((i) => i.localRequestId)
-          )
-        )
-      );
-    return { accepted: held.map((r) => r.localRequestId) };
   }
 
   /**
@@ -689,9 +742,13 @@ export class DeviceService {
    * waiting, newest first. A location of another tenant reads as empty. `duplicateCode` marks a
    * number that another waiting request of the same location also shows; such a request cannot
    * be approved (approveTerminalRequest refuses it with DUPLICATE_CODE) until one is rejected.
+   * A missing or malformed location is a caller error, answered as one: an empty list would look
+   * exactly like "nobody is waiting".
    */
   async listTerminalRequests(tenantId: string, locationId: string): Promise<TerminalRequestView[]> {
-    if (!locationId || !UUID_RE.test(locationId)) return [];
+    if (!locationId || !UUID_RE.test(locationId)) {
+      throw new BadRequestException({ code: 'LOCATION_REQUIRED', message: 'Izaberite lokal.' });
+    }
     const t = schema.terminalPairingRequests;
     const rows: schema.TerminalPairingRequest[] = await this.db
       .select()
@@ -823,6 +880,16 @@ export class DeviceService {
         throw new ConflictException({
           code: 'GATEWAY_NOT_ACTIVE',
           message: 'Gateway koji je poslao ovaj zahtev više nije aktivan. Odbijte zahtev.',
+        });
+      }
+      // The terminal is born at the request's location under this gateway; if the gateway has
+      // since been moved, the two would disagree and the terminal would follow a gateway that no
+      // longer serves that location. The device has to ask again from where the gateway is now.
+      if (gateway.locationId !== request.locationId) {
+        throw new ConflictException({
+          code: 'GATEWAY_MOVED',
+          message:
+            'Gateway je u međuvremenu premešten na drugi lokal. Zahtev se mora poslati ponovo.',
         });
       }
 
