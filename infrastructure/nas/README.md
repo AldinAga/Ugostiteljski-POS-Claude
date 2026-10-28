@@ -150,60 +150,72 @@ Add `--link-gateway` when the gateway is not linked yet (`/api/setup-status` say
 then links it to the owner's location with a fresh gateway code. It creates
 a real till device: remove it afterwards in "Upravljanje lokalom".
 
-## Ručna provera vlasnika: povezivanje samo kroz čarobnjak
+## Ručna provera vlasnika: odobravanje uređaja
 
-Proverava vlasnik, na pravom tabletu i kasi u lokalnoj mreži. Upiši DA/NE i vreme posle svakog
-koraka; ako je NE, napiši šta piše na ekranu (ili pošalji snimak ekrana).
+Proverava vlasnik, na pravom tabletu ili telefonu u lokalnoj mreži. Posle svakog koraka upiši DA
+ili NE. Ako je NE, napiši šta piše na ekranu (ili pošalji snimak ekrana).
 
 Pre početka:
 
-- Treba ti nalog vlasnika novog restorana (napravljen u Centralnom adminu, aktiviran na
-  `/aktivacija`).
-- Gateway na stagingu sme biti povezan samo sa jednim restoranom. Ako je i dalje povezan sa
-  prethodnim, u tom restoranu otvori „Upravljanje lokalom“ i klikni „Ukloni uređaj“ kod
-  gateway-a. Na `http://192.168.1.199:13100/` posle najviše minut-dva više ne sme da piše
-  „Povezan sa: …“.
+- Gateway na stagingu je povezan sa restoranom (na `http://192.168.1.199:13100/` piše
+  „Povezan sa: …“).
+- Na računaru si prijavljen kao vlasnik na `http://192.168.1.199:13001`.
+
+Adrese:
+
+- Upravljanje lokalom (računar): `http://192.168.1.199:13001`
+- Gateway, nova kasa ili kuhinja (tablet): `http://192.168.1.199:13100/`
+- Kasa posle odobrenja: `http://192.168.1.199:13100/kasa/`
+- Kuhinja posle odobrenja: `http://192.168.1.199:13100/kuhinja/`
 
 Koraci:
 
-1. Na računaru se prijavi na `http://192.168.1.199:13001` kao vlasnik novog restorana. Otvara
-   se „Prvo pokretanje“. Prođi korake Lokal, Stanice, Vaš PIN za kasu, Meni (izaberi primer
-   menija) i Stolovi. Zapamti PIN koji si upisao.
-   - Rezultat: ____
-2. Na koraku za povezivanje klikni da napraviš kod za gateway. Na tabletu otvori
-   `http://192.168.1.199:13001/uredjaj` i upiši taj kod.
-   - Očekivano na stagingu: poruka „Gateway nije pronađen. Na kasi otvorite adresu prikazanu u
-     Upravljanju lokalom ili na nalepnici gateway-a.“ (staging ne može da prepozna gateway po
-     javnoj adresi, vidi gore). Ako se umesto toga otvori gateway, i to upiši.
-   - Rezultat: ____
-3. Na tabletu otvori `http://192.168.1.199:13100/` i tamo upiši isti kod za gateway.
-   - Očekivano: posle najviše minut na toj strani piše „Povezan sa: <naziv restorana> — <lokal>“,
-     a u čarobnjaku gateway prelazi u „Na mreži“.
-   - Rezultat: ____
-4. U čarobnjaku (ili u „Upravljanje lokalom“) napravi kod za kasu. Na kasi otvori
-   `http://192.168.1.199:13001/uredjaj` i upiši kod.
-   - Očekivano: kasa sama prelazi na `http://192.168.1.199:13100/kasa/`, uparuje se i traži PIN.
-     Upiši PIN iz koraka 1. Kasa se otvara bez imejla i lozinke. U čarobnjaku kasa je „Na mreži“.
-   - Rezultat: ____
-5. Napravi kod za kuhinju (izaberi stanicu Kuhinja) i upiši ga na drugom uređaju na
-   `http://192.168.1.199:13001/uredjaj`.
-   - Očekivano: otvara se `http://192.168.1.199:13100/kuhinja/` sa tablom „Kuhinja“. Na kasi
-     otvori sto, dodaj jelo iz kuhinje i pošalji porudžbinu. Porudžbina se pojavljuje na tabli
-     kuhinje za nekoliko sekundi, bez osvežavanja strane.
-   - Rezultat: ____
-6. Na kuhinjskom ekranu klikni „Promeni stanicu“ i upiši PIN vlasnika.
-   - Očekivano: PIN je prihvaćen i možeš da izabereš drugu stanicu.
-   - Rezultat: ____
-7. U „Upravljanje lokalom“ klikni „Ukloni uređaj“ kod kase.
-   - Očekivano: za najviše minut kasa sama prikazuje „Unesite kod“ (poruku da uređaj treba
-     ponovo upariti), bez ponovnog pokretanja.
-   - Rezultat: ____
-8. Kasa iz koraka 7 sada nije uparena. Na njoj ponovo otvori `http://192.168.1.199:13001/uredjaj`.
-   - Očekivano: strana te odmah šalje na gateway (pamti adresu gateway-a), ili traži novi kod.
-     Upiši šta se desilo.
-   - Rezultat: ____
+1. Na tabletu otvori `http://192.168.1.199:13100/`.
+   - Očekivano: piše „Šta je ovaj uređaj?“ i dva dugmeta, „Kasa“ i „Kuhinjski ekran“.
+   - DA / NE: ____
+2. Dodirni „Kasa“.
+   - Očekivano: piše „Čeka odobrenje“ i broj za proveru od 6 cifara.
+   - DA / NE: ____
+3. Na računaru otvori „Upravljanje lokalom → Povezivanje restorana“.
+   - Očekivano: za najviše 10 sekundi vidi se kartica nove kase sa ISTIM brojem kao na tabletu.
+   - DA / NE: ____
+4. Na kartici upiši ime (na primer „Kasa 2“) i klikni „Odobri“.
+   - Očekivano: tablet za nekoliko sekundi sam prelazi na ekran za PIN. Upiši svoj PIN i kasa se
+     otvara.
+   - DA / NE: ____
+5. Na drugom tabletu otvori `http://192.168.1.199:13100/` i dodirni „Kuhinjski ekran“.
+   - Očekivano: „Čeka odobrenje“ i broj za proveru.
+   - DA / NE: ____
+6. Na računaru, na kartici kuhinjskog ekrana, izaberi stanicu (na primer „Kuhinja“) i klikni
+   „Odobri“.
+   - Očekivano: tablet sam otvara tablu te stanice.
+   - DA / NE: ____
+7. Na kasi iz koraka 4 otvori sto, dodaj jelo iz kuhinje i pošalji porudžbinu.
+   - Očekivano: porudžbina se za nekoliko sekundi pojavi na kuhinjskom ekranu.
+   - DA / NE: ____
+8. Na trećem uređaju (ili u privatnom prozoru) otvori `http://192.168.1.199:13100/`, dodirni
+   „Kasa“, pa na računaru na toj kartici klikni „Odbij“.
+   - Očekivano: uređaj pokazuje da je zahtev odbijen i nudi „Zatraži ponovo“. Kartica nestaje
+     sa računara.
+   - DA / NE: ____
+9. Na uređaju iz koraka 8 dodirni „Zatraži ponovo“ i NE odobravaj 10 minuta.
+   - Očekivano: posle 10 minuta uređaj piše da je zahtev istekao i nudi „Zatraži ponovo“.
+     Kartica nestaje sa računara.
+   - DA / NE: ____
+10. Uređaji koji su već bili povezani pre ove provere (stara kasa, stara kuhinja) rade kao i
+    pre, bez ponovnog povezivanja.
+    - DA / NE: ____
 
-Šta posle: rezultate (DA/NE, vreme, snimke) pošalji u razgovor; upisuju se u izveštaj Task 31.
+Napomene:
+
+- Kuhinjski ekran koji menadžer odobri na kasi dok nema interneta prvo otvara izbor stanice.
+  Stanicu bira na samom ekranu.
+- Na stagingu gateway vidi sve uređaje pod jednom adresom Docker mreže (`172.29.0.1`), a ne
+  pod pravom adresom tableta. Zato ograničenje od 10 zahteva u 5 minuta važi za ceo lokal
+  zajedno. Ako dobiješ poruku da ima previše zahteva, sačekaj 5 minuta. Na pravom gateway-u
+  (Windows) toga nema.
+
+Šta posle: rezultate (DA/NE, snimke) pošalji u razgovor.
 
 ## Why it is built this way
 
