@@ -206,6 +206,32 @@ export class PairingRequestStore {
     );
   }
 
+  /**
+   * Claims the request as approved and stores its terminal in ONE transaction, claim first. An
+   * expiry that passed since the caller last looked makes the claim change nothing, so the
+   * terminal is never inserted; a store that refuses rolls the claim back to pending. Without
+   * this a terminal could be stored for a request the device was already told had expired.
+   */
+  approveWith<T extends { ok: boolean }>(
+    id: string,
+    terminalDeviceId: string,
+    storeTerminal: () => T
+  ): { kind: 'not_pending' } | { kind: 'refused'; result: T } | { kind: 'stored'; result: T } {
+    const refused = Symbol('refused');
+    let result: T | null = null;
+    try {
+      return this.db.transaction(() => {
+        if (!this.markApproved(id, terminalDeviceId)) return { kind: 'not_pending' as const };
+        result = storeTerminal();
+        if (!result.ok) throw refused; // undo the claim; the request stays pending
+        return { kind: 'stored' as const, result };
+      })();
+    } catch (err) {
+      if (err === refused && result !== null) return { kind: 'refused', result };
+      throw err;
+    }
+  }
+
   markRejected(id: string): boolean {
     return (
       this.db

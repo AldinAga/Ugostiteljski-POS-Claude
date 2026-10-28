@@ -115,10 +115,12 @@ export class PairingRequestRelay {
     this.store.expireOld();
     if (this.store.listPending().length === 0 && this.owedAcks.size === 0) return;
 
-    try {
-      const unrelayed = this.store.listUnrelayed();
-      if (unrelayed.length > 0) {
-        const { accepted } = await this.client.submit(
+    // Only the cloud calls decide cloudReachable. A local failure is logged as one and never
+    // reported as "unreachable": a till reading the flag would offer offline approval wrongly.
+    const unrelayed = this.store.listUnrelayed();
+    if (unrelayed.length > 0) {
+      const submitted = await this.cloud(() =>
+        this.client.submit(
           unrelayed.map((r) => ({
             localRequestId: r.id,
             deviceType: r.device_type,
@@ -126,34 +128,57 @@ export class PairingRequestRelay {
             verificationCode: r.verification_code,
             expiresAt: r.expires_at,
           }))
+        )
+      );
+      if (!submitted) return;
+      // Only what the cloud says it holds. The rest (its 5-pending cap) stays unrelayed and is
+      // sent again next tick, once a slot is free.
+      const sent = new Set(unrelayed.map((r) => r.id));
+      for (const id of submitted.value.accepted) if (sent.has(id)) this.store.markRelayed(id);
+    }
+
+    const fetched = await this.cloud(() => this.client.decisions());
+    if (!fetched) return;
+    const decisions = fetched.value;
+    const reportedNow = new Set(decisions.map((d) => d.localRequestId));
+    // An owed acknowledgement the cloud no longer reports was delivered after all (only its
+    // answer was lost); stop polling for it.
+    for (const id of this.owedAcks) if (!reportedNow.has(id)) this.owedAcks.delete(id);
+    for (const id of this.reported) if (!reportedNow.has(id)) this.reported.delete(id);
+
+    const applied: string[] = [];
+    for (const decision of decisions) {
+      try {
+        if (this.apply(decision)) applied.push(decision.localRequestId);
+      } catch (error) {
+        // This one stays unacknowledged and comes again next poll; the others still apply.
+        this.logger.error(
+          { err: error, localRequestId: decision.localRequestId },
+          'Could not apply a pairing decision on the gateway; left unacknowledged'
         );
-        // Only what the cloud says it holds. The rest (its 5-pending cap) stays unrelayed and is
-        // sent again next tick, once a slot is free.
-        const sent = new Set(unrelayed.map((r) => r.id));
-        for (const id of accepted) if (sent.has(id)) this.store.markRelayed(id);
       }
+    }
+    for (const id of applied) this.owedAcks.add(id);
+    if (applied.length > 0) {
+      const acked = await this.cloud(() => this.client.acknowledge(applied));
+      if (!acked) return; // still owed: the next poll sees them again and acknowledges them
+      for (const id of applied) this.owedAcks.delete(id);
+    }
+  }
 
-      const decisions = await this.client.decisions();
-      const reportedNow = new Set(decisions.map((d) => d.localRequestId));
-      // An owed acknowledgement the cloud no longer reports was delivered after all (only its
-      // answer was lost); stop polling for it.
-      for (const id of this.owedAcks) if (!reportedNow.has(id)) this.owedAcks.delete(id);
-      for (const id of this.reported) if (!reportedNow.has(id)) this.reported.delete(id);
-
-      const applied = decisions.filter((d) => this.apply(d)).map((d) => d.localRequestId);
-      for (const id of applied) this.owedAcks.add(id);
-      if (applied.length > 0) {
-        await this.client.acknowledge(applied);
-        for (const id of applied) this.owedAcks.delete(id);
-      }
+  /** Runs one cloud call; its success or failure is what cloudReachable reports. */
+  private async cloud<T>(call: () => Promise<T>): Promise<{ value: T } | null> {
+    try {
+      const value = await call();
       this.reachable = true;
+      return { value };
     } catch (error) {
-      // Whatever was written locally stays; what was not acknowledged comes again next poll.
       this.reachable = false;
       this.logger.warn(
         { err: error },
         'Pairing request relay could not reach the cloud; will retry'
       );
+      return null;
     }
   }
 
@@ -198,17 +223,23 @@ export class PairingRequestRelay {
       return false;
     }
 
-    // Mismatch and insert failure are logged inside, with the cloud device id.
-    const outcome = this.pairing.storeCloudTerminal(claim, row.suggested_name);
-    if (!outcome.ok) return false;
-
-    if (!this.store.markApproved(id, claim.deviceId)) {
-      this.logger.error(
+    // Claim, then store, in one transaction: the request may have run out during the cloud calls
+    // since this tick's expireOld, and then nothing may be stored. Mismatch and insert failure
+    // are logged inside storeCloudTerminal, with the cloud device id.
+    const approval = this.store.approveWith(id, claim.deviceId, () =>
+      this.pairing.storeCloudTerminal(claim, row.suggested_name)
+    );
+    if (approval.kind === 'not_pending') {
+      this.reportOnce(
+        id,
         { localRequestId: id, cloudDeviceId: claim.deviceId },
-        'A pairing request expired while its approved terminal was being stored; revoke this cloud device'
+        'A pairing request expired before its approval could be applied; nothing was stored. Revoke this cloud device'
       );
       return false;
     }
+    const outcome = approval.result;
+    if (approval.kind === 'refused' || !outcome.ok) return false;
+
     this.store.attachOutcome(id, {
       device: outcome.device,
       credential: outcome.credential,

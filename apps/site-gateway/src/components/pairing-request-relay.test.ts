@@ -291,6 +291,50 @@ describe('PairingRequestRelay', () => {
     expect(log.lines.some((l) => l.includes(cloudId))).toBe(true);
   });
 
+  it('an approval whose request expires during the cloud calls stores nothing and is not acknowledged', async () => {
+    const cloud = makeClient();
+    const r = request();
+    const cloudId = '44444444-4444-4444-8444-444444444444';
+    cloud.setDecisions([{ localRequestId: r.id, status: 'approved', claim: claimFor(cloudId) }]);
+    // expireOld already ran at the top of the tick; the expiry passes while the cloud answers.
+    cloud.client.decisions.mockImplementationOnce(async () => {
+      clock += 10 * 60 * 1000 + 1;
+      return [{ localRequestId: r.id, status: 'approved', claim: claimFor(cloudId) }];
+    });
+    const relay = relayWith(cloud.client);
+    await relay.tick();
+    expect(deviceRows()).toHaveLength(0);
+    expect(requestRow(r.id).status).not.toBe('approved');
+    expect(requestRow(r.id).terminal_device_id).toBeNull();
+    expect(cloud.client.acknowledge).not.toHaveBeenCalled();
+    expect(store.takeOutcome(r.id)).toBeNull();
+    expect(log.lines.some((l) => l.includes('Terminal paired through the cloud'))).toBe(false);
+    expect(log.lines.some((l) => l.includes('terminal stored'))).toBe(false);
+    expect(relay.cloudReachable).toBe(true);
+  });
+
+  it('a local failure applying one decision skips it but still applies and acknowledges the others', async () => {
+    const cloud = makeClient();
+    const failing = request();
+    const ok = request();
+    const cloudId = '55555555-5555-4555-8555-555555555555';
+    cloud.setDecisions([
+      { localRequestId: failing.id, status: 'rejected' },
+      { localRequestId: ok.id, status: 'approved', claim: claimFor(cloudId) },
+    ]);
+    vi.spyOn(store, 'markRejected').mockImplementationOnce(() => {
+      throw new Error('SQLITE_BUSY');
+    });
+    const relay = relayWith(cloud.client);
+    await relay.tick();
+    expect(requestRow(failing.id).status).toBe('pending');
+    expect(requestRow(ok.id).status).toBe('approved');
+    expect(cloud.acknowledged).toEqual([[ok.id]]);
+    expect(relay.cloudReachable).toBe(true);
+    expect(log.lines.some((l) => l.includes('could not reach the cloud'))).toBe(false);
+    expect(log.lines.some((l) => l.includes(failing.id))).toBe(true);
+  });
+
   it('cloud unreachable leaves requests pending and unrelayed, and flips cloudReachable', async () => {
     const cloud = makeClient();
     const r = request();
