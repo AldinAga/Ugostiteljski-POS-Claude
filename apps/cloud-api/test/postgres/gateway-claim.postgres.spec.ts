@@ -283,4 +283,157 @@ describe('gateway claim and status (Postgres)', () => {
       .where(and(eq(schema.gatewayAnnouncements.announceId, g.announceId)));
     expect(stillThere).toBeUndefined();
   });
+
+  async function insertEmployee(t: Tenant): Promise<string> {
+    const id = randomUUID();
+    await db.execute(
+      sql`insert into employees (id, tenant_id, first_name) values (${id}, ${t.tenantId}, 'Vlasnik')`
+    );
+    return id;
+  }
+
+  it('the minted code names the employee who claimed it', async () => {
+    const owner = await insertEmployee(a);
+    const g = await announce();
+    await claims.claim(a.tenantId, owner, g.code, a.locationId);
+    await claims.status(g.announceId, g.secret);
+    const [minted] = await codesFor(g.announceId);
+    expect(minted.createdByEmployeeId).toBe(owner);
+  });
+
+  it('a claimer who is not an employee of the claiming tenant still gets a code, unnamed', async () => {
+    // claimed_by is free text; the pairing code column is a foreign key. A dangling value (or an
+    // employee of another tenant) must not make the mint fail and strand the gateway.
+    const foreign = await insertEmployee(b);
+    for (const claimer of [a.employeeId, foreign]) {
+      const g = await announce();
+      await claims.claim(a.tenantId, claimer, g.code, a.locationId);
+      const s: any = await claims.status(g.announceId, g.secret);
+      expect(s.claimed).toBe(true);
+      const [minted] = await codesFor(g.announceId);
+      expect(minted.createdByEmployeeId).toBeNull();
+    }
+  });
+});
+
+/**
+ * POST /devices/pairing-codes and /pairing-codes/redeem answer with a plain code and a plain
+ * credential, so the global interceptor is skipped on them (device.controller.ts) and the service
+ * writes the trail itself. These read the stored rows back: the entry must exist and must not
+ * carry the code, the credential or either hash.
+ */
+describe('pairing-code audit entries carry no secret (Postgres)', () => {
+  let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
+  let devices: DeviceService;
+  const sha = (v: string) => createHash('sha256').update(v).digest('hex');
+  let tenantId: string;
+  let locationId: string;
+  let employeeId: string;
+
+  beforeAll(async () => {
+    db = await getPostgresTestDb();
+    devices = new DeviceService(db as any);
+    tenantId = randomUUID();
+    await db.execute(
+      sql`insert into tenants (id, name, slug) values (${tenantId}, 'Audit', ${'audit-' + tenantId})`
+    );
+    const le: any = await db.execute(
+      sql`insert into legal_entities (tenant_id, name, address, is_default)
+          values (${tenantId}, 'Audit', '{}'::jsonb, true) returning id`
+    );
+    locationId = randomUUID();
+    await db.execute(
+      sql`insert into locations (id, tenant_id, legal_entity_id, name, code)
+          values (${locationId}, ${tenantId}, ${le.rows[0].id}, 'Audit', 'L1')`
+    );
+    employeeId = randomUUID();
+    await db.execute(
+      sql`insert into employees (id, tenant_id, first_name) values (${employeeId}, ${tenantId}, 'Vlasnik')`
+    );
+  });
+
+  afterAll(async () => {
+    await closePostgresTestDb();
+  });
+
+  async function entries(action: string, resourceId: string) {
+    return db
+      .select()
+      .from(schema.auditLogs)
+      .where(
+        and(
+          eq(schema.auditLogs.tenantId, tenantId),
+          eq(schema.auditLogs.action, action),
+          eq(schema.auditLogs.resourceId, resourceId)
+        )
+      );
+  }
+
+  it('minting a pairing code is audited with ids, type, location and expiry, never the code', async () => {
+    const minted = await devices.generatePairingCode(
+      { tenantId, locationId, deviceType: 'site_gateway' },
+      employeeId
+    );
+    const rows = await entries('device.pairing_code.create', minted.pairingCodeId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      actorType: 'employee',
+      actorId: employeeId,
+      resourceType: 'device_pairing_code',
+      locationId,
+    });
+    expect(rows[0].metadata).toMatchObject({ deviceType: 'site_gateway' });
+    const stored = JSON.stringify(rows[0]);
+    expect(stored).not.toContain(minted.code);
+    expect(stored).not.toContain(minted.displayCode);
+    expect(stored).not.toContain(sha(minted.code));
+  });
+
+  it('redeeming is audited with the new device id, never the credential', async () => {
+    const minted = await devices.generatePairingCode(
+      { tenantId, locationId, deviceType: 'site_gateway' },
+      employeeId
+    );
+    const paired = await devices.redeemPairingCode({ code: minted.code, name: 'GW' } as any);
+    const rows = await entries('device.pairing_code.redeem', paired.deviceId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      actorType: 'device',
+      actorId: paired.deviceId,
+      resourceType: 'device',
+      locationId,
+    });
+    const stored = JSON.stringify(rows[0]);
+    expect(stored).not.toContain(paired.credential);
+    expect(stored).not.toContain(sha(paired.credential));
+    expect(stored).not.toContain(minted.code);
+    expect(stored).not.toContain(sha(minted.code));
+  });
+
+  it('a lost redeem writes no audit entry (it rolls back with the device)', async () => {
+    const minted = await devices.generatePairingCode(
+      { tenantId, locationId, deviceType: 'site_gateway' },
+      employeeId
+    );
+    await devices.redeemPairingCode({ code: minted.code, name: 'GW' } as any);
+    const before: any = await db.execute(
+      sql`select count(*)::int as n from audit_logs where tenant_id = ${tenantId} and action = 'device.pairing_code.redeem'`
+    );
+    await expect(
+      devices.redeemPairingCode({ code: minted.code, name: 'GW again' } as any)
+    ).rejects.toBeDefined();
+    const after: any = await db.execute(
+      sql`select count(*)::int as n from audit_logs where tenant_id = ${tenantId} and action = 'device.pairing_code.redeem'`
+    );
+    expect(after.rows[0].n).toBe(before.rows[0].n);
+  });
+
+  it('a code minted for a claimed gateway is not audited again (gateway.claim already is)', async () => {
+    const minted = await devices.generatePairingCode(
+      { tenantId, locationId, deviceType: 'site_gateway' },
+      employeeId,
+      { locatedAnnounceId: 'claimed-' + randomUUID() }
+    );
+    expect(await entries('device.pairing_code.create', minted.pairingCodeId)).toHaveLength(0);
+  });
 });

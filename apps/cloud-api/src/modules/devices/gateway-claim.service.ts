@@ -95,8 +95,19 @@ export class GatewayClaimService {
       .select({
         claimedTenantId: schema.gatewayAnnouncements.claimedTenantId,
         claimedLocationId: schema.gatewayAnnouncements.claimedLocationId,
+        claimerEmployeeId: schema.employees.id,
       })
       .from(schema.gatewayAnnouncements)
+      // claimed_by is free text, while the pairing code's created_by_employee_id is a foreign key to
+      // employees. Only an employee of the claiming tenant that still exists is carried over; any
+      // other value mints the code unnamed rather than failing the insert and stranding the gateway.
+      .leftJoin(
+        schema.employees,
+        and(
+          sql`${schema.employees.id}::text = ${schema.gatewayAnnouncements.claimedBy}`,
+          eq(schema.employees.tenantId, schema.gatewayAnnouncements.claimedTenantId)
+        )
+      )
       .where(
         and(
           eq(schema.gatewayAnnouncements.announceId, announceId),
@@ -107,16 +118,16 @@ export class GatewayClaimService {
       .limit(1);
     if (!row?.claimedTenantId || !row.claimedLocationId) return { claimed: false };
 
-    // Who claimed is already on the announcement row (claimed_by) and in the audit entry. The
-    // code is inserted already bound to this announcement: a bind as a second statement could fail
-    // and leave a live code that links whichever gateway types it.
+    // The code names the employee who claimed it, like a code minted in the wizard does. It is
+    // inserted already bound to this announcement: a bind as a second statement could fail and
+    // leave a live code that links whichever gateway types it.
     const minted = await this.devices.generatePairingCode(
       {
         tenantId: row.claimedTenantId,
         locationId: row.claimedLocationId,
         deviceType: 'site_gateway',
       },
-      undefined,
+      row.claimerEmployeeId ?? undefined,
       { locatedAnnounceId: announceId }
     );
     return { claimed: true, code: minted.code };

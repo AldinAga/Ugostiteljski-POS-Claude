@@ -301,6 +301,44 @@ describe('locate / announce / where (Postgres)', () => {
       expect((await rowOf(announceId)).claimCodeHash).toBe(hashBefore);
     });
 
+    it('sends the remaining TTL with the code, so the gateway never depends on the two clocks agreeing', async () => {
+      const callerIp = ip('203.0.113.150');
+      const announceId = randomBytes(12).toString('hex');
+      const res = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      expect(res.claim!.expiresInMs).toBe(15 * 60_000);
+      // Kept for a gateway that still reads it.
+      expect(new Date(res.claim!.expiresAt).getTime()).toBe(clock.getTime() + 15 * 60_000);
+    });
+
+    it('says the announcement is claimed (but not yet redeemed), with or without asking for a code', async () => {
+      const callerIp = ip('203.0.113.151');
+      const announceId = randomBytes(12).toString('hex');
+      const first = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      // Negative control: unclaimed says nothing about a claim.
+      expect(first.claimed).toBeUndefined();
+      await db
+        .update(schema.gatewayAnnouncements)
+        .set({ claimedAt: clock, claimedTenantId: a.tenantId, claimedLocationId: a.locationId })
+        .where(eq(schema.gatewayAnnouncements.announceId, announceId));
+      const asking = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', secret: first.secret, wantClaimCode: true },
+        callerIp
+      );
+      expect(asking).toMatchObject({ ok: true, claimed: true });
+      expect(asking.claim).toBeUndefined();
+      const quiet = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', secret: first.secret },
+        callerIp
+      );
+      expect(quiet.claimed).toBe(true);
+    });
+
     it('a wrong secret gets neither a code nor a rewrite', async () => {
       const callerIp = ip('203.0.113.124');
       const announceId = randomBytes(12).toString('hex');
@@ -586,6 +624,35 @@ describe('locate / announce / where (Postgres)', () => {
         expect((await codeRow(code)).locatedAnnounceId).toBe(onX.announceId);
         const after = await service.candidatesForCode(code, a.tenantId);
         expect(after.picked).toBe(onX.announceId);
+      });
+
+      it('a claimed announcement is no longer offered by locate, candidates or select', async () => {
+        const x = ip('203.0.113.135');
+        const free = await announceOne(x, 'slobodan');
+        // Otherwise fully eligible: fresh, has a secret, same public IP. Only claimed_at differs.
+        const taken = await announceOne(x, 'zauzet');
+        await db
+          .update(schema.gatewayAnnouncements)
+          .set({ claimedAt: clock, claimedTenantId: b.tenantId, claimedLocationId: b.locationId })
+          .where(eq(schema.gatewayAnnouncements.announceId, taken.announceId));
+        const code = await insertCode(a, { deviceType: 'site_gateway' });
+
+        const located = await service.locate(code, x);
+        expect(located.kind).toBe('gateway');
+        expect(
+          (located as { candidates: { announceId: string }[] }).candidates.map((c) => c.announceId)
+        ).toEqual([free.announceId]);
+
+        const listed = await service.candidatesForCode(code, a.tenantId);
+        expect(listed.candidates.map((c) => c.announceId)).toEqual([free.announceId]);
+
+        await expect(
+          service.selectCandidate(code, taken.announceId, a.tenantId)
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect((await codeRow(code)).locatedAnnounceId).toBeNull();
+        // Positive control: the unclaimed one on the same address is still selectable.
+        await service.selectCandidate(code, free.announceId, a.tenantId);
+        expect((await codeRow(code)).locatedAnnounceId).toBe(free.announceId);
       });
 
       it("a candidates read for another tenant's, an unknown, an expired or a terminal code is the same empty answer", async () => {

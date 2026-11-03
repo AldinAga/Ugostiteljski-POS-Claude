@@ -4,6 +4,7 @@ import { of } from 'rxjs';
 import { AuditInterceptor } from '../audit/audit.interceptor';
 import { GatewayClaimService } from './gateway-claim.service';
 import { DeviceController } from './device.controller';
+import { LocateController } from '../onboarding/locate.controller';
 
 /**
  * Only what needs no predicate evaluation lives here. The claim race, expiry, claimed and
@@ -30,16 +31,76 @@ describe('GatewayClaimService (unit)', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
-  it('status mints the code already bound to the announcement, in one insert', async () => {
-    const db = { select: () => chain([{ claimedTenantId: 'tenant', claimedLocationId: 'loc' }]) };
+  it('status mints the code already bound to the announcement, in one insert, naming the claimer', async () => {
+    const db = {
+      select: () =>
+        chain([{ claimedTenantId: 'tenant', claimedLocationId: 'loc', claimerEmployeeId: 'emp' }]),
+    };
     const generate = jest.fn().mockResolvedValue({ pairingCodeId: 'p', code: 'ABCDEFGH' });
     const svc = new GatewayClaimService(db, { generatePairingCode: generate } as any, {} as any);
     await expect(svc.status('ann-1', 's')).resolves.toEqual({ claimed: true, code: 'ABCDEFGH' });
     expect(generate).toHaveBeenCalledWith(
       { tenantId: 'tenant', locationId: 'loc', deviceType: 'site_gateway' },
-      undefined,
+      'emp',
       { locatedAnnounceId: 'ann-1' }
     );
+  });
+});
+
+/** Every route whose response carries a secret, run through the real interceptor and Reflector. */
+function interceptorLogs(controller: any, handler: any, url: string, response: unknown) {
+  const log = jest.fn();
+  const interceptor = new AuditInterceptor({ log } as any, new Reflector());
+  const ctx: any = {
+    getHandler: () => handler,
+    getClass: () => controller,
+    switchToHttp: () => ({
+      getRequest: () => ({ method: 'POST', url, headers: {}, tenantId: 't' }),
+    }),
+  };
+  interceptor.intercept(ctx, { handle: () => of(response) }).subscribe();
+  return log;
+}
+
+describe('routes answering with a secret are skipped by the global audit interceptor', () => {
+  it('positive control: an ordinary POST is audited with its response', () => {
+    const log = interceptorLogs(
+      DeviceController,
+      DeviceController.prototype.revoke,
+      '/devices/x/revoke',
+      { id: 'x' }
+    );
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('gateways/announce: the claim code and the announcement secret never reach audit_logs', () => {
+    const log = interceptorLogs(
+      LocateController,
+      LocateController.prototype.announce,
+      '/onboarding/gateways/announce',
+      { ok: true, secret: 'S'.repeat(64), claim: { code: 'SECRET12' } }
+    );
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('pairing-codes: the plain code never reaches audit_logs (the service audits without it)', () => {
+    const log = interceptorLogs(
+      DeviceController,
+      DeviceController.prototype.generatePairingCode,
+      '/devices/pairing-codes',
+      { pairingCodeId: 'p', code: 'SECRET12' }
+    );
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('pairing-codes/redeem: the device credential never reaches audit_logs', () => {
+    const log = interceptorLogs(
+      DeviceController,
+      DeviceController.prototype.redeemPairingCode,
+      '/devices/pairing-codes/redeem',
+      { deviceId: 'd', credential: 'C'.repeat(64) }
+    );
+    expect(log).not.toHaveBeenCalled();
   });
 });
 
