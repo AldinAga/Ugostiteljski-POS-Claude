@@ -11,6 +11,8 @@ import {
 } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import { PAIRING_CODE_ALPHABET, isWellFormedCode, normalizeCode } from '@pos/contracts';
+// hashCode normalises before hashing, so a typed and a displayed spelling find the same row.
+import { hashCode } from '@platform/onboarding/pairing/node';
 import { and, asc, eq, gt, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 
@@ -156,7 +158,7 @@ export class LocateService {
       .from(schema.devicePairingCodes)
       .where(
         and(
-          eq(schema.devicePairingCodes.codeHash, sha256Hex(code)),
+          eq(schema.devicePairingCodes.codeHash, hashCode(code)),
           isNull(schema.devicePairingCodes.redeemedAt),
           gt(schema.devicePairingCodes.expiresAt, now)
         )
@@ -221,7 +223,7 @@ export class LocateService {
         .set({ locatedAt: now, locatedIp: callerIp })
         .where(
           and(
-            eq(schema.devicePairingCodes.codeHash, sha256Hex(code)),
+            eq(schema.devicePairingCodes.codeHash, hashCode(code)),
             eq(schema.devicePairingCodes.deviceType, 'site_gateway'),
             isNull(schema.devicePairingCodes.redeemedAt),
             isNull(schema.devicePairingCodes.locatedAt),
@@ -255,7 +257,7 @@ export class LocateService {
       .from(schema.devicePairingCodes)
       .where(
         and(
-          eq(schema.devicePairingCodes.codeHash, sha256Hex(normalizeCode(rawCode))),
+          eq(schema.devicePairingCodes.codeHash, hashCode(rawCode)),
           eq(schema.devicePairingCodes.tenantId, tenantId),
           eq(schema.devicePairingCodes.deviceType, 'site_gateway'),
           isNull(schema.devicePairingCodes.authorityDeviceId),
@@ -327,7 +329,7 @@ export class LocateService {
       })
       .where(
         and(
-          eq(schema.devicePairingCodes.codeHash, sha256Hex(normalizeCode(rawCode))),
+          eq(schema.devicePairingCodes.codeHash, hashCode(rawCode)),
           // The code must be this restaurant's own, and the first pick is final: a second select
           // (or one from a session of another tenant) matches nothing.
           eq(schema.devicePairingCodes.tenantId, tenantId),
@@ -352,7 +354,7 @@ export class LocateService {
         .from(schema.devicePairingCodes)
         .where(
           and(
-            eq(schema.devicePairingCodes.codeHash, sha256Hex(normalizeCode(rawCode))),
+            eq(schema.devicePairingCodes.codeHash, hashCode(rawCode)),
             eq(schema.devicePairingCodes.tenantId, tenantId),
             isNull(schema.devicePairingCodes.redeemedAt),
             gt(schema.devicePairingCodes.expiresAt, now)

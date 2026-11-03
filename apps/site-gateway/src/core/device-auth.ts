@@ -47,6 +47,7 @@
  */
 
 import * as crypto from 'node:crypto';
+import { mintCredential, verifyCredential } from '@platform/onboarding/pairing/node';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type Database from 'better-sqlite3';
 import type { Logger } from './logger.js';
@@ -89,14 +90,20 @@ declare module 'fastify' {
   }
 }
 
+/**
+ * SHA-256 hex of a high-entropy secret that is not a device credential: the operator token, a
+ * pairing request's secret, a locator token. Device credentials go through the shared package's
+ * hashCredential / verifyCredential, which compute the same digest.
+ */
 export function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
-/** Mints the plaintext credential handed to a terminal exactly once, at pairing redemption. */
-export function generateDeviceCredential(): string {
-  return crypto.randomBytes(32).toString('hex');
-}
+/**
+ * Mints the plaintext credential handed to a terminal exactly once, at pairing redemption. The
+ * shared package's mintCredential (32 random bytes, hex), kept under this name for its callers.
+ */
+export const generateDeviceCredential: () => string = mintCredential;
 
 /**
  * Constant-time comparison of two hex digests. `crypto.timingSafeEqual` throws on unequal-length
@@ -163,7 +170,8 @@ export class DeviceAuthService {
       return { ok: false, reason: 'INVALID_CREDENTIAL' };
     }
 
-    if (!timingSafeEqualHex(row.credential_hash, sha256Hex(credential))) {
+    // The shared check: constant time over the digests, false (never a throw) on any mismatch.
+    if (!verifyCredential(row.credential_hash, credential)) {
       this.logger.warn({ deviceId }, 'Rejected gateway request with an invalid device credential');
       return { ok: false, reason: 'INVALID_CREDENTIAL' };
     }
