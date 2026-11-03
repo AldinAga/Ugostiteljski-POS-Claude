@@ -224,7 +224,13 @@ export class DeviceService {
     private readonly onboarding: OnboardingService | null = null
   ) {}
 
-  async generatePairingCode(data: GeneratePairingCodeInput, createdByEmployeeId?: string) {
+  async generatePairingCode(
+    data: GeneratePairingCodeInput,
+    createdByEmployeeId?: string,
+    // Internal (gateway claim status): the code is born bound to that announcement in the same
+    // INSERT, so no moment exists in which it is live and unbound.
+    options?: { locatedAnnounceId?: string }
+  ) {
     // A till or kitchen screen is added by approving the request it sends through its gateway
     // (approveTerminalRequest). A typed code for one is refused first, before anything is read:
     // an older admin page or script asking for one learns why instead of getting a code no
@@ -271,6 +277,7 @@ export class DeviceService {
         authorityDeviceId: null,
         kitchenStationId: null,
         displayName: data.displayName?.trim() || null,
+        locatedAnnounceId: options?.locatedAnnounceId ?? null,
         expiresAt,
         createdAt: new Date(),
       })

@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
@@ -107,27 +107,18 @@ export class GatewayClaimService {
       .limit(1);
     if (!row?.claimedTenantId || !row.claimedLocationId) return { claimed: false };
 
-    // Who claimed is already on the announcement row (claimed_by) and in the audit entry.
-    const minted = await this.devices.generatePairingCode({
-      tenantId: row.claimedTenantId,
-      locationId: row.claimedLocationId,
-      deviceType: 'site_gateway',
-    });
-
-    const bound = await this.db
-      .update(schema.devicePairingCodes)
-      .set({ locatedAnnounceId: announceId })
-      .where(
-        and(
-          eq(schema.devicePairingCodes.id, minted.pairingCodeId),
-          eq(schema.devicePairingCodes.tenantId, row.claimedTenantId)
-        )
-      )
-      .returning({ id: schema.devicePairingCodes.id });
-    if (!bound.length) {
-      // An unbound gateway code would link whichever gateway typed it. Never hand it out.
-      throw new ServiceUnavailableException('Kod trenutno nije moguće izdati. Pokušajte ponovo.');
-    }
+    // Who claimed is already on the announcement row (claimed_by) and in the audit entry. The
+    // code is inserted already bound to this announcement: a bind as a second statement could fail
+    // and leave a live code that links whichever gateway types it.
+    const minted = await this.devices.generatePairingCode(
+      {
+        tenantId: row.claimedTenantId,
+        locationId: row.claimedLocationId,
+        deviceType: 'site_gateway',
+      },
+      undefined,
+      { locatedAnnounceId: announceId }
+    );
     return { claimed: true, code: minted.code };
   }
 }

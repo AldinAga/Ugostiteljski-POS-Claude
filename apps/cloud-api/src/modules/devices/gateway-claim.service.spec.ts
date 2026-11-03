@@ -1,4 +1,4 @@
-import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { of } from 'rxjs';
 import { AuditInterceptor } from '../audit/audit.interceptor';
@@ -30,16 +30,16 @@ describe('GatewayClaimService (unit)', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
-  it('status never hands out a code that could not be bound to the announcement', async () => {
-    const db = {
-      select: () => chain([{ claimedTenantId: 'tenant', claimedLocationId: 'loc' }]),
-      update: () => chain([]),
-    };
-    const devices = {
-      generatePairingCode: jest.fn().mockResolvedValue({ pairingCodeId: 'p', code: 'ABCDEFGH' }),
-    };
-    const svc = new GatewayClaimService(db, devices as any, {} as any);
-    await expect(svc.status('a', 's')).rejects.toBeInstanceOf(ServiceUnavailableException);
+  it('status mints the code already bound to the announcement, in one insert', async () => {
+    const db = { select: () => chain([{ claimedTenantId: 'tenant', claimedLocationId: 'loc' }]) };
+    const generate = jest.fn().mockResolvedValue({ pairingCodeId: 'p', code: 'ABCDEFGH' });
+    const svc = new GatewayClaimService(db, { generatePairingCode: generate } as any, {} as any);
+    await expect(svc.status('ann-1', 's')).resolves.toEqual({ claimed: true, code: 'ABCDEFGH' });
+    expect(generate).toHaveBeenCalledWith(
+      { tenantId: 'tenant', locationId: 'loc', deviceType: 'site_gateway' },
+      undefined,
+      { locatedAnnounceId: 'ann-1' }
+    );
   });
 });
 
@@ -60,7 +60,7 @@ describe('gateway-claims routes and the global audit interceptor', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it('the claim route is still audited by the interceptor', () => {
+  it('the claim route is skipped by the interceptor: the service entry is the only record', () => {
     const log = jest.fn();
     const interceptor = new AuditInterceptor({ log } as any, new Reflector());
     const ctx: any = {
@@ -76,6 +76,6 @@ describe('gateway-claims routes and the global audit interceptor', () => {
       }),
     };
     interceptor.intercept(ctx, { handle: () => of({ hostname: 'x', lanUrls: [] }) }).subscribe();
-    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).not.toHaveBeenCalled();
   });
 });

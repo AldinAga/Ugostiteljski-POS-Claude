@@ -82,8 +82,11 @@ export class DeviceController {
 
   @Post('gateway-claims')
   @RequirePermission('settings.manage')
-  // Per IP through the global throttler, the per-user pattern routes here use:
-  // PrincipalThrottleGuard keys on gateway/terminal/authDevice principals only. 10 tries a
+  // GatewayClaimService writes the one audit entry, naming the user; the interceptor would add an
+  // anonymous duplicate.
+  @SkipAudit()
+  // Per IP, not per user: PrincipalThrottleGuard keys on gateway/terminal/authDevice principals
+  // only, so this uses the global per-IP throttler like the PIN routes. 10 tries a
   // minute makes guessing an 8-character code (32^8) hopeless inside its 15 minutes.
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.CREATED)
