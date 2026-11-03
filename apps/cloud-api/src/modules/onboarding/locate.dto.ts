@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsOptional,
   IsString,
   Length,
@@ -45,6 +46,14 @@ export class AnnounceGatewayDto {
   @IsString()
   @MaxLength(128)
   secret?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Ask for a claim code the owner can type in admin to link this gateway. The plain code is returned once, in the response of the call that mints it.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  wantClaimCode?: boolean;
 }
 
 export class SelectCandidateDto {

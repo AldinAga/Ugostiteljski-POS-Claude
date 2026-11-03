@@ -13,6 +13,7 @@ import * as crypto from 'node:crypto';
 import { PAIRING_CODE_ALPHABET, isWellFormedCode, normalizeCode } from '@pos/contracts';
 import { and, asc, eq, gt, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
+import { CLAIM_CODE_TTL_MS, generateClaimCode } from './claim-code';
 
 /** Injection token for the clock, so tests can move time instead of sleeping. */
 export const LOCATE_CLOCK = 'LOCATE_CLOCK';
@@ -377,9 +378,15 @@ export class LocateService {
    * announces cannot both slip under the cap.
    */
   async announce(
-    input: { announceId: string; lanUrls: string[]; hostname: string; secret?: string },
+    input: {
+      announceId: string;
+      lanUrls: string[];
+      hostname: string;
+      secret?: string;
+      wantClaimCode?: boolean;
+    },
     callerIp: string
-  ): Promise<{ ok: true; secret?: string }> {
+  ): Promise<{ ok: true; secret?: string; claim?: { code: string; expiresAt: string } }> {
     if (isPrivateOrLoopbackIp(callerIp)) {
       throw new ServiceUnavailableException(
         'Server ne vidi javnu adresu uređaja (proxy nije ispravno podešen), pa gateway ne može da se objavi.'
@@ -447,7 +454,30 @@ export class LocateService {
             )
           )
         );
-      return secret ? { ok: true as const, secret } : { ok: true as const };
+      // Mint only past the secret check above (first announce, or the matching secret), and only
+      // while nobody has claimed the announcement. The UPDATE itself is the guard: a claim that
+      // lands between the upsert and here leaves claimed_at set and this matches no row.
+      let claim: { code: string; expiresAt: string } | undefined;
+      if (input.wantClaimCode) {
+        const code = generateClaimCode();
+        const expiresAt = new Date(now.getTime() + CLAIM_CODE_TTL_MS);
+        const minted = await tx
+          .update(schema.gatewayAnnouncements)
+          .set({ claimCodeHash: sha256Hex(code), claimExpiresAt: expiresAt })
+          .where(
+            and(
+              eq(schema.gatewayAnnouncements.announceId, input.announceId),
+              isNull(schema.gatewayAnnouncements.claimedAt)
+            )
+          )
+          .returning({ announceId: schema.gatewayAnnouncements.announceId });
+        if (minted.length > 0) claim = { code, expiresAt: expiresAt.toISOString() };
+      }
+      return {
+        ok: true as const,
+        ...(secret ? { secret } : {}),
+        ...(claim ? { claim } : {}),
+      };
     });
   }
 
