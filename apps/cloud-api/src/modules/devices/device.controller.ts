@@ -110,7 +110,10 @@ export class DeviceController {
   // The response carries a pairing code and the route has no tenant: the interceptor would store
   // the code in audit_logs on every poll.
   @SkipAudit()
-  @Throttle({ default: { limit: 40, ttl: 60_000 } })
+  // Per IP, and several unlinked gateways can sit behind one NAT, each polling 20 times a minute
+  // while its code waits; 40 put the third of them into backoff. A guess needs the announcement
+  // secret (64 hex characters), so the higher ceiling costs nothing.
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
@@ -124,6 +127,9 @@ export class DeviceController {
 
   @Post('pairing-codes')
   @RequirePermission('settings.manage')
+  // The response carries the plain code, which the interceptor would store in audit_logs.after;
+  // DeviceService writes the entry itself, without it.
+  @SkipAudit()
   @ApiOperation({ summary: 'Generate a one-time, short-lived device pairing code (admin only)' })
   @ApiResponse({ status: 201, description: 'Pairing code generated; plaintext code returned once' })
   @HttpCode(HttpStatus.CREATED)
@@ -162,6 +168,9 @@ export class DeviceController {
   @Post('pairing-codes/redeem')
   @SkipAuth()
   @SkipTenancy()
+  // The response carries the device's long-lived credential (and a gateway's activation code);
+  // DeviceService audits the redemption itself with the new device id only.
+  @SkipAudit()
   @ApiOperation({
     summary: 'Redeem a pairing code and register a new device (device has no identity yet)',
   })
