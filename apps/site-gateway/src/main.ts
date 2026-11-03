@@ -13,6 +13,7 @@ import {
   getLinkState,
   isLinkedOrHandConfigured,
   linkToCloud,
+  recordCredentialCheck,
   tryBeginLink,
   readCloudLinkMeta,
   setLinkState,
@@ -90,11 +91,16 @@ async function bootstrap() {
   } else if (linkResult.skipped) {
     logger.warn(linkResult.skipped);
   }
+  if (linkResult.protectNote) logger.info(linkResult.protectNote);
 
   logger.info({ config: { port: config.PORT, host: config.HOST } }, 'Starting site gateway');
 
   const db = createDatabase(config.database);
   logger.info('Database connected');
+  // Settled once per start, from the decryption applyCloudLink already did: a credential this
+  // machine cannot open makes the gateway "relink" (not linked, takes a new code) instead of a
+  // "Povezan" that cannot authenticate. The per-request routes only read the mark.
+  recordCredentialCheck(db, linkResult.credentialUnreadable === true);
 
   // The licence: this gateway is an on-prem installation of Centralni admin (phase 2). It runs
   // on the stored signed licence offline; the parent only refreshes it.

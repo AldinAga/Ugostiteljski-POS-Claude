@@ -6,6 +6,7 @@ import type { Logger } from '../core/logger.js';
 import {
   CloudLinkError,
   getLinkState,
+  isReplaceable,
   linkToCloud,
   tryBeginLink,
   readCloudLinkMeta,
@@ -126,6 +127,9 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       // The code the owner types into admin-web instead of an admin-generated one.
       claimCode: claim?.code ?? null,
       claimExpiresAt: claim?.expiresAt ?? null,
+      // What is left by THIS gateway's clock. The page counts down from its own receive time, so
+      // a phone or till whose clock is off the gateway's still shows the right minutes.
+      claimExpiresInMs: claim ? Math.max(0, Date.parse(claim.expiresAt) - Date.now()) : null,
     });
   });
 
@@ -148,8 +152,8 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       licence: licenceSummary(),
       employeeAssertionKeyConfigured: Boolean(config.EMPLOYEE_ASSERTION_PUBLIC_KEY),
       // A hand-set identity can be replaced by linking here; a live one made here cannot, a
-      // revoked one can.
-      canLink: !stored || getLinkState(config.dataDir, db) === 'revoked',
+      // revoked one (or one whose credential this machine cannot open) can.
+      canLink: !stored || isReplaceable(getLinkState(config.dataDir, db)),
     });
   });
 

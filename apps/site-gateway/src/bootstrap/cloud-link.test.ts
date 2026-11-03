@@ -15,6 +15,7 @@ import {
   normalizeCloudApiUrl,
   readCloudLink,
   readCloudLinkMeta,
+  recordCredentialCheck,
   tryBeginLink,
   type CloudLink,
 } from './cloud-link.js';
@@ -32,8 +33,30 @@ import type { Config } from '../config/index.js';
 // Passthrough by default; a test makes unprotectSecret throw to prove a path never decrypts.
 vi.mock('../core/dpapi.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../core/dpapi.js')>();
-  return { ...real, unprotectSecret: vi.fn(real.unprotectSecret) };
+  return {
+    ...real,
+    unprotectSecret: vi.fn(real.unprotectSecret),
+    protectSecret: vi.fn(real.protectSecret),
+  };
 });
+
+/** Runs fn with one dpapi function replaced, then puts the real one back. */
+async function withDpapi<T>(
+  name: 'protectSecret' | 'unprotectSecret',
+  impl: (value: string) => string,
+  fn: () => Promise<T> | T
+): Promise<T> {
+  const mocked = vi.mocked(dpapi[name]);
+  const real = await vi.importActual<typeof import('../core/dpapi.js')>('../core/dpapi.js');
+  mocked.mockClear();
+  mocked.mockImplementation(impl);
+  try {
+    return await fn();
+  } finally {
+    mocked.mockReset();
+    mocked.mockImplementation(real[name]);
+  }
+}
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const LOCATION = '22222222-2222-4222-8222-222222222222';
@@ -182,6 +205,140 @@ describe('applyCloudLink', () => {
   });
 });
 
+describe('a stored credential that cannot be opened (another machine, a damaged file)', () => {
+  const NEW_DEVICE = '44444444-4444-4444-8444-444444444444';
+  const failUnprotect = () => {
+    throw new Error('DPAPI ne može da otvori sačuvani kredencijal');
+  };
+
+  it('is told apart from a corrupt file, and applies no identity', async () => {
+    writeLink(storedLink({ deviceCredential: 'dpapi:v1:AAAA' }));
+    const env: Record<string, string | undefined> = {};
+    const result = await withDpapi('unprotectSecret', failUnprotect, () =>
+      applyCloudLink(dataDir, env)
+    );
+    expect(result.credentialUnreadable).toBe(true);
+    expect(result.skipped).toMatch(/DPAPI/);
+    expect(env.DEVICE_ID).toBeUndefined();
+    expect(env.DEVICE_CREDENTIAL).toBeUndefined();
+
+    // A corrupt file is not "needs a new code": its tenant could not be read for the guard.
+    fs.writeFileSync(cloudLinkPath(dataDir), '{not json');
+    expect(applyCloudLink(dataDir, {}).credentialUnreadable).toBeUndefined();
+  });
+
+  it('is not linked: the state says relink, and a new code links again with the same-tenant guard', async () => {
+    writeLink(storedLink({ deviceCredential: 'dpapi:v1:AAAA' }));
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const result = await withDpapi('unprotectSecret', failUnprotect, () =>
+      applyCloudLink(dataDir, {})
+    );
+    recordCredentialCheck(db, result.credentialUnreadable === true);
+    expect(getLinkState(dataDir, db)).toBe('relink');
+    expect(isLinkedOrHandConfigured(dataDir, db, {})).toBe(false);
+
+    db.prepare(
+      `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+       VALUES ('evt-1', 'order', 'agg-1', 'payment.recorded', '{}')`
+    ).run();
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () =>
+        json(201, {
+          deviceId: NEW_DEVICE,
+          credential: 'e'.repeat(64),
+          device: {
+            id: NEW_DEVICE,
+            tenantId: TENANT,
+            locationId: LOCATION,
+            deviceType: 'site_gateway',
+          },
+        }),
+      '/devices/trust-keys': () => json(200, { employeeAssertion: { publicKey: 'K' } }),
+    });
+    const linked = await linkToCloud({
+      dataDir,
+      db,
+      cloudApiUrl: 'https://c.rs',
+      code: 'K7QM4XP2RA',
+      name: 'G',
+      fetchImpl,
+    });
+    expect(linked.link.deviceId).toBe(NEW_DEVICE);
+    // The tenant was read without decrypting anything, and guards the unsent receipts.
+    expect(calls[0].body).toMatchObject({ expectedTenantId: TENANT });
+    expect(readCloudLinkMeta(dataDir)?.deviceId).toBe(NEW_DEVICE);
+    expect(fs.readdirSync(dataDir).some((f) => f.startsWith('cloud-link.revoked-'))).toBe(true);
+    // Linked again, and a second code cannot replace it in the moment before the restart.
+    expect(getLinkState(dataDir, db)).toBe('linked');
+  });
+
+  it('the mark is set and cleared at each start, and never hides a revocation', () => {
+    writeLink();
+    const db = new Database(':memory:');
+    runMigrations(db);
+    recordCredentialCheck(db, true);
+    expect(getLinkState(dataDir, db)).toBe('relink');
+    recordCredentialCheck(db, false);
+    expect(getLinkState(dataDir, db)).toBe('linked');
+    setLinkState(db, 'revoked');
+    recordCredentialCheck(db, true);
+    expect(getLinkState(dataDir, db)).toBe('revoked');
+  });
+});
+
+describe('a credential stored in clear by an older version', () => {
+  it('is rewritten protected at startup, and the identity still applies', async () => {
+    writeLink();
+    const env: Record<string, string | undefined> = {};
+    const result = await withDpapi(
+      'protectSecret',
+      (v) => 'dpapi:v1:' + Buffer.from(v).toString('base64'),
+      () => applyCloudLink(dataDir, env)
+    );
+    const onDisk = JSON.parse(fs.readFileSync(cloudLinkPath(dataDir), 'utf8'));
+    expect(onDisk.deviceCredential).toBe(
+      'dpapi:v1:' + Buffer.from('c'.repeat(64)).toString('base64')
+    );
+    expect(JSON.stringify(onDisk)).not.toContain('c'.repeat(64));
+    // Everything else in the file is kept as it was.
+    expect(onDisk).toMatchObject({ deviceId: DEVICE, tenantId: TENANT, locationId: LOCATION });
+    expect(env.DEVICE_CREDENTIAL).toBe('c'.repeat(64));
+    expect(result.protectNote).toMatch(/protected/);
+    expect(result.protectNote).not.toContain('c'.repeat(64));
+    expect(fs.readdirSync(dataDir)).toEqual(['cloud-link.json']);
+  });
+
+  it('a failure to protect only notes it and leaves the file as it was', async () => {
+    writeLink();
+    const before = fs.readFileSync(cloudLinkPath(dataDir), 'utf8');
+    const env: Record<string, string | undefined> = {};
+    const result = await withDpapi(
+      'protectSecret',
+      () => {
+        throw new Error('DPAPI nije uspeo');
+      },
+      () => applyCloudLink(dataDir, env)
+    );
+    expect(fs.readFileSync(cloudLinkPath(dataDir), 'utf8')).toBe(before);
+    expect(env.DEVICE_CREDENTIAL).toBe('c'.repeat(64));
+    expect(result.protectNote).toMatch(/could not/);
+    expect(fs.readdirSync(dataDir)).toEqual(['cloud-link.json']);
+  });
+
+  it('off Windows (protect is the identity) nothing is rewritten', async () => {
+    writeLink();
+    const before = fs.readFileSync(cloudLinkPath(dataDir), 'utf8');
+    const result = await withDpapi(
+      'protectSecret',
+      (v) => v,
+      () => applyCloudLink(dataDir, {})
+    );
+    expect(fs.readFileSync(cloudLinkPath(dataDir), 'utf8')).toBe(before);
+    expect(result.protectNote).toBeUndefined();
+  });
+});
+
 describe('normalizeCloudApiUrl', () => {
   it('accepts the origin with or without the api prefix and trailing slash', () => {
     expect(normalizeCloudApiUrl('https://pos.example.rs/')).toBe('https://pos.example.rs');
@@ -195,6 +352,32 @@ describe('normalizeCloudApiUrl', () => {
 });
 
 describe('linkToCloud', () => {
+  it('does not spend the code at the cloud when DPAPI cannot protect a credential here', async () => {
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemOk(),
+      '/devices/trust-keys': () => json(200, { employeeAssertion: { publicKey: 'K' } }),
+    });
+    const err: any = await withDpapi(
+      'protectSecret',
+      () => {
+        throw new Error('DPAPI nije uspeo da zaštiti kredencijal: Access denied');
+      },
+      () =>
+        linkToCloud({
+          dataDir,
+          cloudApiUrl: 'https://cloud.example.rs',
+          code: 'K7QM4XP2RA',
+          name: 'G',
+          fetchImpl,
+        }).catch((e) => e)
+    );
+    expect(err).toBeInstanceOf(CloudLinkError);
+    expect(err.message).toMatch(/Kod nije iskorišćen/);
+    expect(err.message).toMatch(/Access denied/);
+    expect(calls).toHaveLength(0);
+    expect(fs.existsSync(cloudLinkPath(dataDir))).toBe(false);
+  });
+
   it('redeems the code as this gateway and stores the identity privately', async () => {
     const { fetchImpl, calls } = fakeCloud({
       '/devices/pairing-codes/redeem': () => redeemOk(),
@@ -1023,6 +1206,7 @@ describe('GET /api/setup-status', () => {
       fingerprint: null,
       claimCode: null,
       claimExpiresAt: null,
+      claimExpiresInMs: null,
     });
     expect(res.body).not.toMatch(UUID_RE);
   });
@@ -1073,6 +1257,7 @@ describe('GET /api/setup-status', () => {
       fingerprint: null,
       claimCode: null,
       claimExpiresAt: null,
+      claimExpiresInMs: null,
     });
   });
 
@@ -1083,6 +1268,32 @@ describe('GET /api/setup-status', () => {
     setLocalConfig(db, 'claim_expires_at', expiresAt);
     const res = await app.inject({ method: 'GET', url: '/api/setup-status' });
     expect(res.json()).toMatchObject({ claimCode: 'ABCD2345', claimExpiresAt: expiresAt });
+    // The page counts down from what is left by the GATEWAY clock, not from the browser's.
+    const left = res.json().claimExpiresInMs;
+    expect(left).toBeGreaterThan(590_000);
+    expect(left).toBeLessThanOrEqual(600_000);
+  });
+
+  it('a credential that cannot be opened: not linked, says relink, and shows the claim code', async () => {
+    writeLink(storedLink({ restaurantName: 'Kafana Centar', locationName: 'Sala' }));
+    const { app, db } = await makeStatusApp();
+    recordCredentialCheck(db, true);
+    setLocalConfig(db, 'claim_code', 'ABCD2345');
+    setLocalConfig(db, 'claim_expires_at', new Date(Date.now() + 600_000).toISOString());
+    const res = await app.inject({ method: 'GET', url: '/api/setup-status' });
+    expect(res.json()).toMatchObject({
+      linked: false,
+      state: 'relink',
+      restaurantName: null,
+      claimCode: 'ABCD2345',
+    });
+    // And the code typed on this page is accepted without the service token, like a revoked one.
+    const typed = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA' },
+    });
+    expect(typed.statusCode).toBe(201);
   });
 
   it('revoked: unlinked for every purpose, names withheld', async () => {

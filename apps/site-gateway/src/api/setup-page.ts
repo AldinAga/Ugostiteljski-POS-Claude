@@ -8,6 +8,7 @@
  *   unlinked: "Povežite gateway sa lokalom" with the claim code (the 8-character field is folded away)
  *   linked:   "Povezan sa: <restaurant> — <location>"
  *   revoked:  "Odvezan" and the field again
+ *   relink:   the stored credential cannot be opened here; asks for a new code, like revoked
  * The wizard opens it as /#kod=XXXXXXXX; the fragment never reaches a server or its logs, it is
  * read once, removed from the address bar and submitted. Everything comes from the public
  * GET /api/setup-status (names only, no ids) and POST /api/cloud-link (the code alone).
@@ -239,6 +240,23 @@ function describeClaimLeft(expiresAtIso, nowMs) {
   var n = minutesLeft(expiresAtIso, nowMs);
   return n > 0 ? 'Važi još ' + n + ' min' : 'Kod je istekao. Pravim novi…';
 }
+// The code's deadline on THIS browser's clock: the time left that the gateway reports, counted from
+// when the answer arrived. A phone or till whose clock is off the gateway's would otherwise show the
+// wrong minutes. An older gateway that sends no remaining time falls back to its absolute time.
+function claimDeadline(s, receivedAtMs) {
+  var left = s && s.claimExpiresInMs;
+  if (typeof left === 'number' && isFinite(left) && left >= 0) {
+    return new Date(receivedAtMs + left).toISOString();
+  }
+  return (s && s.claimExpiresAt) || null;
+}
+// The heading while not linked. relink: the stored credential cannot be opened on this machine, so
+// the gateway is honestly not connected and needs a new code.
+function unlinkedTitle(state) {
+  if (state === 'revoked') return 'Odvezan';
+  if (state === 'relink') return 'Gateway treba ponovo povezati. Unesite novi kod iz Upravljanja lokalom.';
+  return 'Povežite gateway sa lokalom';
+}
 function pollUntilLinked(load, delay, maxTries) {
   var tries = 0;
   function next() {
@@ -296,7 +314,7 @@ ${SETUP_HELPERS_JS}
     if (code.length === 8) {
       setText(claimCode, show(clean(s.claimCode)));
       claimCode.className = 'claim-code';
-      claimExpiresAt = s.claimExpiresAt || null;
+      claimExpiresAt = claimDeadline(s, Date.now());
       setText(claimLeft, describeClaimLeft(claimExpiresAt, Date.now()));
     } else {
       setText(claimCode, 'Pravim kod…');
@@ -315,7 +333,7 @@ ${SETUP_HELPERS_JS}
       setText(title, where);
       manual.hidden = true;
     } else {
-      setText(title, s.state === 'revoked' ? 'Odvezan' : 'Povežite gateway sa lokalom');
+      setText(title, unlinkedTitle(s.state));
       manual.hidden = false;
     }
     fpBox.hidden = !(s.state !== 'linked' && s.fingerprint);
