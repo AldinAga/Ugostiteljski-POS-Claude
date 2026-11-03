@@ -73,16 +73,17 @@ export class ClaimWatcher {
   }
 
   async tickOnce(): Promise<void> {
-    // `busy` covers the poll and the link that follows it, so a slow link is not polled over.
+    // `busy` only stops this watcher's own ticks from overlapping (a slow poll or link). The
+    // shared link guard is taken later, just before redeeming, so a routine poll never makes the
+    // owner's typed code answer 409.
     if (this.busy || Date.now() < this.retryAfter) return;
     if (this.cfg.isLinked() || !readClaimCode(this.cfg.db)) return;
     const announceId = getLocalConfig(this.cfg.db, ANNOUNCE_ID_KEY);
     const secret = getLocalConfig(this.cfg.db, ANNOUNCE_SECRET_KEY);
     if (!announceId || !secret) return;
 
-    const release = this.cfg.beginLink ? this.cfg.beginLink() : () => {};
-    if (!release) return; // a typed code is being redeemed right now
     this.busy = true;
+    let release: (() => void) | null = null;
     try {
       const base = this.cfg.cloudApiUrl.replace(/\/+$/, '');
       const res = await this.fetchFn(`${base}${STATUS_PATH}`, {
@@ -93,6 +94,7 @@ export class ClaimWatcher {
       });
       if (!res.ok) {
         this.logger.warn({ status: res.status }, 'The cloud refused the claim status check');
+        this.backOff();
         return;
       }
       const body = (await res.json().catch(() => null)) as {
@@ -101,15 +103,24 @@ export class ClaimWatcher {
       } | null;
       if (body?.claimed !== true || typeof body.code !== 'string' || body.code === '') return;
 
+      // A typed code is being redeemed right now: leave the claim for a later tick.
+      release = this.cfg.beginLink ? this.cfg.beginLink() : () => {};
+      if (!release) return;
+
       this.logger.info('Claim code entered by the owner; linking this gateway');
       await this.cfg.link(body.code);
     } catch {
-      this.retryAfter = Date.now() + (this.cfg.failureBackoffMs ?? CLAIM_FAILURE_BACKOFF_MS);
+      this.backOff();
       // The message is deliberately dropped: a failed link's error text may quote the code.
       this.logger.warn('Claim check or automatic link failed; will retry');
     } finally {
       this.busy = false;
-      release();
+      release?.();
     }
+  }
+
+  /** Each claimed answer mints a pairing row at the cloud, so a persistent failure must not poll fast. */
+  private backOff(): void {
+    this.retryAfter = Date.now() + (this.cfg.failureBackoffMs ?? CLAIM_FAILURE_BACKOFF_MS);
   }
 }

@@ -95,9 +95,11 @@ describe('ClaimWatcher', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('does not call the cloud while another link holds the shared guard', async () => {
+  it('does not hold the shared guard during a poll that finds nothing claimed', async () => {
     liveCode();
-    const fetchMock = vi.fn();
+    const { tryBeginLink } = await import('../bootstrap/cloud-link.js');
+    let answer!: (r: Response) => void;
+    const fetchMock = vi.fn().mockImplementation(() => new Promise<Response>((r) => (answer = r)));
     const w = new ClaimWatcher(
       logger,
       {
@@ -105,12 +107,46 @@ describe('ClaimWatcher', () => {
         cloudApiUrl: 'https://cloud.example.rs/',
         isLinked: () => false,
         link: vi.fn(),
+        beginLink: tryBeginLink,
+      },
+      fetchMock as any
+    );
+    const tick = w.tickOnce();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // A typed code arriving mid-poll can take the guard.
+    const mine = tryBeginLink();
+    expect(mine).not.toBeNull();
+    mine!();
+    answer(json(200, { claimed: false }));
+    await tick;
+  });
+
+  it('leaves a claim for a later tick when a typed code holds the shared guard', async () => {
+    liveCode();
+    const link = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { claimed: true, code: PAIRED }));
+    const w = new ClaimWatcher(
+      logger,
+      {
+        db,
+        cloudApiUrl: 'https://cloud.example.rs/',
+        isLinked: () => false,
+        link,
         beginLink: () => null,
       },
       fetchMock as any
     );
     await w.tickOnce();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it('backs off after a non-OK status answer', async () => {
+    liveCode();
+    const fetchMock = vi.fn().mockResolvedValue(json(500, { message: 'x' }));
+    const w = watcher(fetchMock, vi.fn());
+    await w.tickOnce();
+    await w.tickOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('releases the shared guard when the tick ends', async () => {
@@ -125,7 +161,7 @@ describe('ClaimWatcher', () => {
         link: vi.fn(),
         beginLink: () => release,
       },
-      vi.fn().mockResolvedValue(json(200, { claimed: false })) as any
+      vi.fn().mockResolvedValue(json(200, { claimed: true, code: PAIRED })) as any
     );
     await w.tickOnce();
     expect(release).toHaveBeenCalledTimes(1);
