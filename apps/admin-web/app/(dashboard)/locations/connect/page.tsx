@@ -16,12 +16,13 @@ import {
   Store,
   Trash2,
 } from 'lucide-react';
-import { formatCode } from '@pos/contracts';
+import { formatCode, isWellFormedCode, normalizeCode, PAIRING_CODE_LENGTH } from '@pos/contracts';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useGeneratePairingCode,
   useKitchenStations,
   useGatewayCandidates,
+  useClaimGateway,
   useLocationDevices,
   useLocations,
   usePairingCodeStatus,
@@ -104,6 +105,10 @@ export default function ConnectRestaurantPage() {
   const [issued, setIssued] = useState<DevicePairingCode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // Default path: the code the gateway shows on its own screen, typed here. `claimedHost` is set
+  // once the cloud accepted it; the page then waits for the gateway to appear in the device list.
+  const [typed, setTyped] = useState('');
+  const [claimedHost, setClaimedHost] = useState<string | null>(null);
   const [origin, setOrigin] = useState('');
   const codeRef = useRef<HTMLParagraphElement>(null);
 
@@ -134,6 +139,7 @@ export default function ConnectRestaurantPage() {
   const replaceGateway = useReplaceGateway();
   const gatewayCandidates = useGatewayCandidates();
   const selectGateway = useSelectGateway();
+  const claimGateway = useClaimGateway();
   const statusQuery = usePairingCodeStatus(issued?.pairingCodeId ?? null);
   const status = statusQuery.data;
   const devicesQuery = useLocationDevices(locationId || null);
@@ -167,6 +173,8 @@ export default function ConnectRestaurantPage() {
   const gatewayLeft = issued ? countdown(issued.expiresAt, now) : null;
   const expired = Boolean(issued) && (gatewayLeft === null || Boolean(status?.expired));
   const selectedLocation = locations.find((l) => l.id === locationId);
+  const half = PAIRING_CODE_LENGTH / 2;
+  const typedDisplay = typed.length > half ? `${typed.slice(0, half)} ${typed.slice(half)}` : typed;
 
   // Ask the cloud which gateways were offered for this code while it waits. The route is matched
   // on the address the device at the restaurant was seen at, so this works wherever the owner is.
@@ -240,9 +248,34 @@ export default function ConnectRestaurantPage() {
     }
   }
 
+  /** Back to an empty code input: forgets a typed code, an accepted one and any minted code. */
+  function showCodeInput() {
+    setError(null);
+    setTyped('');
+    setClaimedHost(null);
+    setIssued(null);
+    setStep('code');
+  }
+
+  async function submitTypedCode() {
+    if (!isWellFormedCode(typed) || claimGateway.isPending) return;
+    setError(null);
+    try {
+      const result = await claimGateway.mutateAsync({
+        code: normalizeCode(typed),
+        locationId,
+      });
+      setClaimedHost(result.hostname);
+    } catch (err) {
+      // The cloud answers every miss with the same text; show it as it is.
+      setError(errorText(err, 'Povezivanje nije uspelo. Pokušajte ponovo.'));
+    }
+  }
+
   async function createCode() {
     setError(null);
     setCopied(false);
+    setClaimedHost(null);
     setCandidates([]);
     setPicked(null);
     setLocated(false);
@@ -290,8 +323,8 @@ export default function ConnectRestaurantPage() {
       // would keep vouching for its terminals.
       await replaceGateway.mutateAsync(gateway.id);
       setConfirm(null);
-      // The old gateway and its terminals are gone; the new gateway needs a code right away.
-      await createCode();
+      // The old gateway and its terminals are gone; the new gateway shows a code of its own.
+      showCodeInput();
     } catch (err) {
       setReplacedGatewayId(null);
       setError(errorText(err, 'Uklanjanje nije uspelo. Pokušajte ponovo.'));
@@ -300,6 +333,8 @@ export default function ConnectRestaurantPage() {
 
   function restart() {
     setIssued(null);
+    setTyped('');
+    setClaimedHost(null);
     setError(null);
     setConfirm(null);
     setReplacedGatewayId(null);
@@ -452,16 +487,108 @@ export default function ConnectRestaurantPage() {
               ) : (
                 <button
                   type="button"
-                  className="btn-primary btn-shine inline-flex items-center gap-2"
-                  disabled={!locationId || generate.isPending}
-                  onClick={createCode}
+                  className="btn-primary btn-shine"
+                  disabled={!locationId}
+                  onClick={showCodeInput}
                 >
-                  {generate.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-                  Napravi kod za gateway
+                  Dalje: kod
                 </button>
               )}
             </div>
           </div>
+        )}
+
+        {step === 'code' && !issued && (
+          <form
+            className="space-y-6"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitTypedCode();
+            }}
+          >
+            <div className="text-center">
+              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+                Unesite kod sa gateway-a
+              </h2>
+              <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+                {`Lokacija: ${selectedLocation?.name ?? 'lokacija'}. Kod piše na ekranu gateway-a u restoranu.`}
+              </p>
+            </div>
+
+            {claimedHost ? (
+              <p
+                role="status"
+                className="flex items-center justify-center gap-2 rounded-lg bg-primary-50/70 px-4 py-3 text-sm text-primary-800 dark:bg-primary-950/30 dark:text-primary-200"
+              >
+                <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
+                {`Gateway ${claimedHost} se povezuje…`}
+              </p>
+            ) : (
+              <div className="mx-auto max-w-sm space-y-4">
+                <div>
+                  <label
+                    htmlFor="gateway-claim-code"
+                    className="mb-2 block text-center text-sm font-medium text-gray-700 dark:text-gray-200"
+                  >
+                    Kod sa ekrana gateway-a
+                  </label>
+                  <input
+                    id="gateway-claim-code"
+                    type="text"
+                    inputMode="text"
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    autoFocus
+                    placeholder="XXXX XXXX"
+                    value={typedDisplay}
+                    onChange={(e) =>
+                      setTyped(
+                        normalizeCode(e.target.value)
+                          .replace(/[^A-Z0-9]/g, '')
+                          .slice(0, PAIRING_CODE_LENGTH)
+                      )
+                    }
+                    className="w-full rounded-xl border border-gray-300 bg-white px-4 py-4 text-center font-mono text-3xl font-bold tracking-[0.2em] text-gray-900 placeholder:text-gray-300 focus:border-primary-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 dark:border-white/15 dark:bg-white/5 dark:text-white dark:placeholder:text-gray-600 sm:text-4xl"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="btn-primary btn-shine inline-flex w-full items-center justify-center gap-2"
+                  disabled={!isWellFormedCode(typed) || claimGateway.isPending}
+                >
+                  {claimGateway.isPending && (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  )}
+                  Poveži
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 text-sm">
+              {claimedHost && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClaimedHost(null);
+                    setTyped('');
+                  }}
+                  className="font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 dark:text-primary-300"
+                >
+                  Unesi drugi kod
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={createCode}
+                disabled={generate.isPending}
+                className="font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-60 dark:text-primary-300"
+              >
+                Gateway ne prikazuje kod?
+              </button>
+            </div>
+          </form>
         )}
 
         {step === 'code' && issued && (
