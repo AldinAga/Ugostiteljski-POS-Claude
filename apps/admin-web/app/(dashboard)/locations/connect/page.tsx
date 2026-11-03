@@ -53,6 +53,8 @@ const STEPS: { id: Step; label: string; icon: typeof Store }[] = [
 const CANDIDATES_EVERY_MS = 3_000;
 /** A device list older than this is not shown as current: the poll cannot reach the cloud. */
 const STALE_AFTER_MS = 15_000;
+/** A claimed gateway normally links within seconds; past this the owner is told what to check. */
+const SLOW_CLAIM_MS = 60_000;
 
 /**
  * Only a transient failure is worth asking again: no HTTP status at all (the network), a server
@@ -109,6 +111,9 @@ export default function ConnectRestaurantPage() {
   // once the cloud accepted it; the page then waits for the gateway to appear in the device list.
   const [typed, setTyped] = useState('');
   const [claimedHost, setClaimedHost] = useState<string | null>(null);
+  // When the claim was accepted: after SLOW_CLAIM_MS of "se povezuje…" the page says it is taking
+  // long, so an owner whose gateway is off or offline is not left watching a spinner.
+  const [claimedSince, setClaimedSince] = useState<number | null>(null);
   const [origin, setOrigin] = useState('');
   const codeRef = useRef<HTMLParagraphElement>(null);
 
@@ -271,6 +276,7 @@ export default function ConnectRestaurantPage() {
         locationId,
       });
       setClaimedHost(result.hostname);
+      setClaimedSince(Date.now());
     } catch (err) {
       const status = (err as { status?: number } | null)?.status;
       if (status === 429) setError('Previše pokušaja. Sačekajte minut pa pokušajte ponovo.');
@@ -528,13 +534,27 @@ export default function ConnectRestaurantPage() {
             </div>
 
             {claimedHost ? (
-              <p
-                role="status"
-                className="flex items-center justify-center gap-2 rounded-lg bg-primary-50/70 px-4 py-3 text-sm text-primary-800 dark:bg-primary-950/30 dark:text-primary-200"
-              >
-                <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
-                {`Gateway ${claimedHost} se povezuje…`}
-              </p>
+              <div className="space-y-2">
+                <p
+                  role="status"
+                  className="flex items-center justify-center gap-2 rounded-lg bg-primary-50/70 px-4 py-3 text-sm text-primary-800 dark:bg-primary-950/30 dark:text-primary-200"
+                >
+                  <Loader2
+                    className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                    aria-hidden
+                  />
+                  {`Gateway ${claimedHost} se povezuje…`}
+                </p>
+                {claimedSince !== null && now - claimedSince >= SLOW_CLAIM_MS && (
+                  <p
+                    role="status"
+                    className="text-center text-sm text-amber-700 dark:text-amber-300"
+                  >
+                    Traje duže nego obično. Proverite da li je gateway uključen i povezan na
+                    internet.
+                  </p>
+                )}
+              </div>
             ) : (
               <div className="mx-auto max-w-sm space-y-4">
                 <div>

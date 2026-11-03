@@ -360,6 +360,54 @@ describe('Povezivanje restorana wizard', () => {
       expect(screen.getByTestId('gateway-row')).toBeTruthy();
     });
 
+    describe('when linking takes longer than usual', () => {
+      const SLOW =
+        'Traje duže nego obično. Proverite da li je gateway uključen i povezan na internet.';
+      beforeEach(() => {
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+      const wait = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      it('says so after about a minute, next to the fallback, and not before', async () => {
+        render(<ConnectRestaurantPage />);
+        await chooseLocation();
+        typeCode('ABCDEFGH');
+        await submit();
+        expect(screen.getByText('Gateway pos-gw-7 se povezuje…')).toBeTruthy();
+
+        await wait(59_000);
+        expect(screen.queryByText(SLOW)).toBeNull();
+
+        await wait(2_000);
+        expect(screen.getByText(SLOW)).toBeTruthy();
+        expect(screen.getByRole('button', { name: /Gateway ne prikazuje kod\?/ })).toBeTruthy();
+      });
+
+      it('starts counting again for another code', async () => {
+        render(<ConnectRestaurantPage />);
+        await chooseLocation();
+        typeCode('ABCDEFGH');
+        await submit();
+        await wait(61_000);
+        expect(screen.getByText(SLOW)).toBeTruthy();
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Unesite drugi kod' }));
+        });
+        expect(screen.queryByText(SLOW)).toBeNull();
+        typeCode('JKLMNPQR');
+        await submit();
+        await wait(30_000);
+        expect(screen.queryByText(SLOW)).toBeNull();
+      });
+    });
+
     it('shows the server message for a wrong or expired code', async () => {
       claim.mockRejectedValue(
         Object.assign(new Error('Kod nije ispravan ili je istekao.'), { status: 404 })
