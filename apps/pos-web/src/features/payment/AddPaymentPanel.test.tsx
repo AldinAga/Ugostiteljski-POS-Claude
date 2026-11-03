@@ -106,7 +106,8 @@ describe('AddPaymentPanel', () => {
     const onSubmit = vi.fn(async () => true);
     render({ remainingMinor: 10000, paymentsCount: 0, onSubmit });
     await click(button('Podeli na 3'));
-    await tapDigits('5000');
+    // The keypad types whole dinars: 50 means 50,00 din.
+    await tapDigits('50');
 
     expect(host.textContent).toContain(`Kusur${formatMinor(1666, 'RSD')}`);
     await click(button('Naplati gotovinom'));
@@ -122,7 +123,7 @@ describe('AddPaymentPanel', () => {
   it('a short cash tender books only what was handed over and says what stays open', async () => {
     const onSubmit = vi.fn(async () => true);
     render({ remainingMinor: 350000, paymentsCount: 0, onSubmit });
-    await tapDigits('200000');
+    await tapDigits('2000');
     expect(host.textContent).toContain('Delimična uplata');
     await click(button('Naplati gotovinom'));
     expect(onSubmit).toHaveBeenCalledWith({
@@ -133,11 +134,55 @@ describe('AddPaymentPanel', () => {
     });
   });
 
-  it('keeps the cash button disabled until something is tendered', async () => {
-    render({ remainingMinor: 12000, paymentsCount: 0, onSubmit: vi.fn(async () => true) });
-    expect(button('Naplati gotovinom').disabled).toBe(true);
-    await tapDigits('1');
+  it('cash pays the exact amount due when nothing is tendered', async () => {
+    // Waiters usually confirm cash straight away and work out the change in their heads.
+    const onSubmit = vi.fn(async () => true);
+    render({ remainingMinor: 12050, paymentsCount: 0, onSubmit });
     expect(button('Naplati gotovinom').disabled).toBe(false);
+    await click(button('Naplati gotovinom'));
+    expect(onSubmit).toHaveBeenCalledWith({
+      methodType: 'cash',
+      amountMinor: 12050,
+      tenderedMinor: 12050,
+      changeMinor: 0,
+    });
+  });
+
+  it('an untouched split share is paid exactly in cash', async () => {
+    const onSubmit = vi.fn(async () => true);
+    render({ remainingMinor: 10000, paymentsCount: 0, onSubmit });
+    await click(button('Podeli na 3'));
+    await click(button('Naplati gotovinom'));
+    expect(onSubmit).toHaveBeenCalledWith({
+      methodType: 'cash',
+      amountMinor: 3334,
+      tenderedMinor: 3334,
+      changeMinor: 0,
+    });
+  });
+
+  it('the keypad types whole dinars, never paras', async () => {
+    render({ remainingMinor: 500000, paymentsCount: 0, onSubmit: vi.fn(async () => true) });
+    await tapDigits('150');
+    expect(host.textContent).toContain(`Primljeno (gotovina)${formatMinor(15000, 'RSD')}`);
+  });
+
+  it('cash still waits for the shift lookup even with nothing tendered', async () => {
+    act(() =>
+      root.render(
+        <AddPaymentPanel
+          remainingMinor={12000}
+          paymentsCount={0}
+          currency="RSD"
+          submitting={false}
+          cashBlocked={false}
+          cashLoading
+          onSubmit={vi.fn(async () => true)}
+        />
+      )
+    );
+    const pay = [...host.querySelectorAll('.add-payment__submit button')][0] as HTMLButtonElement;
+    expect(pay.disabled).toBe(true);
   });
 
   it('card payment builds its reference from the slip fields', async () => {
@@ -164,7 +209,7 @@ describe('AddPaymentPanel', () => {
     render({ remainingMinor: 5000, paymentsCount: 0, onSubmit });
     await click(button('Kartica'));
     await click(button('Drugi iznos'));
-    await tapDigits('6000');
+    await tapDigits('60');
     expect(host.textContent).toContain(
       `Iznos je veći od preostalog duga (preostalo: ${formatMinor(5000, 'RSD')})`
     );
@@ -181,7 +226,7 @@ describe('AddPaymentPanel', () => {
     // Opens on card when cash is blocked.
     expect(button('Plaćeno na terminalu').disabled).toBe(false);
     await click(button('Gotovina'));
-    await tapDigits('12000');
+    await tapDigits('120');
     expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
     expect(button('Naplati gotovinom').disabled).toBe(true);
   });

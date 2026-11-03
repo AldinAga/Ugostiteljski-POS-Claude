@@ -4,7 +4,9 @@ import { NumericKeypad, TouchButton } from '@/components';
 import { formatMinor } from '@/utils/money';
 import { buildCardReference, cashBooking, nextShare } from './paymentMath';
 
-const MAX_AMOUNT_DIGITS = 9; // caps entry well above any realistic bill total
+const MAX_AMOUNT_DIGITS = 7; // whole dinars: caps entry well above any realistic bill total
+/** The keypad types whole dinars, like the opening float (OpenCashSessionDialog). */
+const MINOR_PER_UNIT = 100;
 const MIN_SPLIT_PARTS = 2;
 const MAX_SPLIT_PARTS = 20;
 
@@ -34,7 +36,9 @@ interface AddPaymentPanelProps {
   onSubmit(submission: AddPaymentSubmission): Promise<boolean>;
 }
 
-const digitsToMinor = (digits: string) => (digits === '' ? 0 : Number(digits));
+// Paras are never typed: a cashier who taps 1000 means 1.000 din., not 10,00. An exact amount
+// with paras (a split share) is still paid in full by leaving "Primljeno" empty.
+const digitsToMinor = (digits: string) => (digits === '' ? 0 : Number(digits) * MINOR_PER_UNIT);
 
 /**
  * Takes the next payment on the bill: tender (cash / card), how much of the debt it covers
@@ -77,7 +81,7 @@ export function AddPaymentPanel({
   const partsPaid = Math.max(0, paymentsCount - splitBaseCount);
   const partsLeft = Math.max(1, splitParts - partsPaid);
   const customMinor = digitsToMinor(customDigits);
-  const tenderedMinor = digitsToMinor(tenderDigits);
+  const typedTenderMinor = digitsToMinor(tenderDigits);
 
   const dueMinor =
     shareMode === 'full'
@@ -85,16 +89,13 @@ export function AddPaymentPanel({
       : shareMode === 'split'
         ? nextShare(remainingMinor, partsLeft)
         : customMinor;
+  // Nothing typed means the guest paid exactly: waiters confirm cash straight away and work out
+  // the change in their heads rather than typing what they were handed.
+  const tenderedMinor = typedTenderMinor > 0 ? typedTenderMinor : dueMinor;
   const overRemaining = dueMinor > remainingMinor;
   const { bookedMinor, changeMinor } = cashBooking(tenderedMinor, dueMinor);
 
-  const canPayCash =
-    !submitting &&
-    !cashBlocked &&
-    !cashLoading &&
-    !overRemaining &&
-    dueMinor > 0 &&
-    tenderedMinor > 0;
+  const canPayCash = !submitting && !cashBlocked && !cashLoading && !overRemaining && dueMinor > 0;
   const canPayCard = !submitting && !overRemaining && dueMinor > 0;
 
   const effectiveTarget: KeypadTarget =

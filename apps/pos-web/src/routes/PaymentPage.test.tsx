@@ -249,7 +249,7 @@ describe('PaymentPage — several payments on one bill', () => {
   it('cash change shown but only share booked', async () => {
     await renderPage();
     await click(button('Podeli na 3'));
-    await tapDigits('5000');
+    await tapDigits('50');
     await click(button('Naplati gotovinom'));
 
     const [body] = posts(`/orders/${ORDER_ID}/payments`);
@@ -281,7 +281,7 @@ describe('PaymentPage — several payments on one bill', () => {
     });
     await renderPage();
 
-    await tapDigits('200000');
+    await tapDigits('2000');
     await click(button('Naplati gotovinom'));
     expect(posts('/fiscal/invoices')).toHaveLength(0); // not closed yet
 
@@ -378,7 +378,7 @@ describe('PaymentPage — several payments on one bill', () => {
 
     expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
     await click(button('Gotovina'));
-    await tapDigits('10000');
+    await tapDigits('100');
     expect(button('Naplati gotovinom').disabled).toBe(true);
 
     await click(button('Kartica'));
@@ -434,7 +434,7 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(cloud.get).toHaveBeenCalledTimes(1);
 
       await click(button('Gotovina'));
-      await tapDigits('10000');
+      await tapDigits('100');
       expect(button('Naplati gotovinom').disabled).toBe(false);
       await click(button('Naplati gotovinom'));
       expect(posts(`/orders/${ORDER_ID}/payments`)[0]).toMatchObject({
@@ -471,7 +471,7 @@ describe('PaymentPage — several payments on one bill', () => {
       await click(dialogButton('Otkaži'));
       expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
       await click(button('Gotovina'));
-      await tapDigits('10000');
+      await tapDigits('100');
       expect(button('Naplati gotovinom').disabled).toBe(true);
     });
 
@@ -594,7 +594,7 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(host.querySelector('[role="dialog"]')).toBeNull();
       expect(cloud.get).toHaveBeenCalledTimes(2);
       await click(button('Gotovina'));
-      await tapDigits('10000');
+      await tapDigits('100');
       await click(button('Naplati gotovinom'));
       expect(posts(`/orders/${ORDER_ID}/payments`)[0]).toMatchObject({
         cashSessionId: SESSION_ID,
@@ -635,7 +635,7 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(() => button('Otvori smenu')).toThrow();
       expect(button('Proveri ponovo')).toBeTruthy();
       await click(button('Gotovina'));
-      await tapDigits('10000');
+      await tapDigits('100');
       expect(button('Naplati gotovinom').disabled).toBe(true);
     });
 
@@ -679,7 +679,7 @@ describe('PaymentPage — several payments on one bill', () => {
       Object.assign(new Error('403'), { isAxiosError: true, response: { status: 403, data: {} } })
     );
     await renderPage();
-    await tapDigits('10000');
+    await tapDigits('100');
     await click(button('Naplati gotovinom'));
 
     expect(posts(`/orders/${ORDER_ID}/payments`)[0]).toMatchObject({ cashSessionId: SESSION_ID });
@@ -771,7 +771,7 @@ describe('PaymentPage — several payments on one bill', () => {
     await renderPage();
 
     await click(button('Gotovina'));
-    await tapDigits('10000');
+    await tapDigits('100');
     const cash = [...host.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Provera smene')
     );

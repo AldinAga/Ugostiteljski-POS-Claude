@@ -18,7 +18,8 @@ import { addProduct, loginAndOpenTable, openTable, pos, tapDigits } from '../sup
 const PAST_AUTO_CONTINUE = 20_000;
 
 /** 1 x Espreso = 12000 minor = "120,00 din."; the keypad takes MINOR units. */
-const TOTAL_MINOR_DIGITS = String(PRODUCT_ESPRESSO.basePriceMinor);
+// The keypad types whole dinars.
+const TOTAL_MINOR_DIGITS = String(PRODUCT_ESPRESSO.basePriceMinor / 100);
 
 /**
  * Login -> one Espreso -> payment screen, with the fiscal-profile lookup settled.
@@ -48,15 +49,16 @@ async function openPayment(page: import('@playwright/test').Page): Promise<void>
 }
 
 test.describe('Cash checkout', () => {
-  test('keeps the cash button disabled until cash is tendered; a short tender is a partial payment', async ({
+  test('cash is payable at once for the exact amount; a short tender is a partial payment', async ({
     page,
   }) => {
     await openPayment(page);
 
-    await expect(pos.payCash(page)).toBeDisabled();
+    // Nothing typed means the guest paid exactly.
+    await expect(pos.payCash(page)).toBeEnabled();
 
     // 100,00 din. — short of the 120,00 din. due: allowed now, it books a partial payment.
-    await tapDigits(page, '10000');
+    await tapDigits(page, '100');
     await expect(page.getByText('Primljeno (gotovina)')).toBeVisible();
     await expect(
       page.getByText(/^Delimična uplata 100,00 din\. — ostaje 20,00 din\.$/)
@@ -308,7 +310,7 @@ test.describe('Several payments on one bill', () => {
     await openPayment(page);
 
     // 50,00 din. cash towards the 120,00 din. bill.
-    await tapDigits(page, '5000');
+    await tapDigits(page, '50');
     await pos.payCash(page).click();
     await expect(page.getByRole('list', { name: 'Uplate' })).toContainText('Gotovina 50,00 din.');
     await expect(pos.fiscalBanner(page)).toHaveCount(0); // not closed yet
@@ -367,7 +369,7 @@ test.describe('Several payments on one bill', () => {
     await openPayment(page);
     await page.getByRole('button', { name: 'Kartica', exact: true }).click();
     await page.getByRole('button', { name: 'Drugi iznos', exact: true }).click();
-    await tapDigits(page, '13000');
+    await tapDigits(page, '130');
     // Refused client-side first — the button never lets it go out.
     await expect(
       page.getByText('Iznos je veći od preostalog duga (preostalo: 120,00 din.)')

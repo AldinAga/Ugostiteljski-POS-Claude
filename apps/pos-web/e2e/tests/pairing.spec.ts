@@ -143,7 +143,7 @@ test.describe('Fiscal compliance mode is read from the gateway, not guessed', ()
     await loginAndOpenTable(page);
     await addProduct(page, 'Espreso');
     await pos.goToPayment(page).click();
-    await tapDigits(page, '12000');
+    await tapDigits(page, '120');
     await pos.payCash(page).click();
 
     // The blocked banner only appears under 'required', which came from the gateway's field.

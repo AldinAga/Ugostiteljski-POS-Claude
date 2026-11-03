@@ -70,7 +70,6 @@ import {
   LOCATION_ID,
   PRINTER_ID,
   PRODUCTS,
-  SITE_ID,
   TENANT_ID,
 } from './seed';
 
