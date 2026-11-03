@@ -160,6 +160,11 @@ export class DeviceAuthService {
       )
       .get(deviceId) as DeviceRow | undefined;
 
+    // The shared check runs first, for every request: it digests the presented value before any
+    // early return, so an unknown, revoked or credential-less id costs the same work as a wrong
+    // credential and its timing cannot tell them apart. Constant time, false (never a throw).
+    const verified = verifyCredential(row?.credential_hash ?? null, credential);
+
     // ONE uniform failure for unknown / revoked / never-issued-a-credential / wrong-credential.
     // Anything more specific turns this into a device-id enumeration oracle.
     if (!row || row.status === 'revoked' || !row.credential_hash) {
@@ -170,8 +175,7 @@ export class DeviceAuthService {
       return { ok: false, reason: 'INVALID_CREDENTIAL' };
     }
 
-    // The shared check: constant time over the digests, false (never a throw) on any mismatch.
-    if (!verifyCredential(row.credential_hash, credential)) {
+    if (!verified) {
       this.logger.warn({ deviceId }, 'Rejected gateway request with an invalid device credential');
       return { ok: false, reason: 'INVALID_CREDENTIAL' };
     }

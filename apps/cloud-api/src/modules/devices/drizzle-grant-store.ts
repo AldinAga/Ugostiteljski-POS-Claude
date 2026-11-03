@@ -11,6 +11,8 @@ import {
   type GrantStore,
 } from '@platform/onboarding/pairing/node';
 import * as schema from '../../database/schema';
+// The helper locate.service writes gateway_announcements.secret_hash with.
+import { sha256Hex } from '../onboarding/locate.service';
 
 /** Grants in this table are all POS grants; the package's `productKey` has no column here. */
 export const POS_PRODUCT_KEY = 'pos';
@@ -198,7 +200,7 @@ export class DrizzleGrantStore implements GrantStore<PosClaimExtra> {
                   eq(t.locatedAnnounceId, opts.announceId),
                   sql`exists (select 1 from ${schema.gatewayAnnouncements}
                         where ${schema.gatewayAnnouncements.announceId} = ${opts.announceId}
-                          and ${schema.gatewayAnnouncements.secretHash} = ${hashCredential(opts.announceSecret)})`
+                          and ${schema.gatewayAnnouncements.secretHash} = ${sha256Hex(opts.announceSecret)})`
                 )
               )
             : isNull(t.locatedAnnounceId)

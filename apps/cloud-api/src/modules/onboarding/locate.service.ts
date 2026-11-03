@@ -54,7 +54,13 @@ const SELECT_NOT_FOUND = 'Kod ili objava nisu pronađeni.';
 const WHERE_NOT_FOUND = 'Uređaj nije pronađen.';
 const LOCATOR_RE = /^[0-9a-f]{64}$/i;
 
-function sha256Hex(value: string): string {
+/**
+ * SHA-256 hex for the secrets this module owns: announcement secrets (gateway_announcements.
+ * secret_hash) and terminal locator tokens (devices.locator_hash). Exported so every writer and
+ * reader of those two columns hashes with this one helper; device credentials use the shared
+ * package's hashCredential instead.
+ */
+export function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 

@@ -12,7 +12,6 @@ import * as crypto from 'node:crypto';
 import { PAIRING_CODE_TTL_MS, formatCode, generatePairingCode } from '@pos/contracts';
 import {
   hashCode,
-  hashCredential,
   mintCredential,
   verifyCredential,
   type ClaimFailure,
@@ -33,7 +32,8 @@ import {
 import { ParentLinkClient } from '../parent-link/parent-link.client';
 import { ParentRequestError } from '../parent-link/parent-link.errors';
 import { OnboardingService } from '../onboarding/onboarding.service';
-import { normalizeLanUrl } from '../onboarding/locate.service';
+// sha256Hex: the one helper for devices.locator_hash, which locate.service reads back.
+import { normalizeLanUrl, sha256Hex } from '../onboarding/locate.service';
 import { DrizzleGrantStore } from './drizzle-grant-store';
 
 /** Terminals that run behind a site gateway; the gateway vouches for them. */
@@ -160,8 +160,9 @@ const TERMINAL_FIELDS_RETIRED = {
 /** The tenant always comes from the authenticated request, never from the body. */
 export type GeneratePairingCodeInput = GeneratePairingCodeDto & { tenantId: string };
 
-// Pairing codes, device credentials and locator tokens are high-entropy random secrets, hashed
-// with the shared package's SHA-256 helpers (hashCode, hashCredential). NOT for human-chosen
+// Pairing codes and device credentials are high-entropy random secrets, hashed with the shared
+// package's SHA-256 helpers (hashCode, hashCredential); locator tokens with locate.service's
+// sha256Hex, which also reads them back. NOT for human-chosen
 // passwords/PINs, which use PasswordHasherService (Argon2id) elsewhere — see design doc §3.
 
 /**
@@ -496,7 +497,7 @@ export class DeviceService {
         credentialHash: null,
         parentDeviceId: gateway.id,
         kitchenStationId: input.kitchenStationId,
-        locatorHash: hashCredential(locatorToken),
+        locatorHash: sha256Hex(locatorToken),
         status: 'active',
         registeredAt: now,
         createdAt: now,
