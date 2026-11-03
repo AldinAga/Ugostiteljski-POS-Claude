@@ -28,6 +28,22 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 export const ANNOUNCE_ID_KEY = 'announce_id';
 export const ANNOUNCE_SECRET_KEY = 'announce_secret';
+export const CLAIM_CODE_KEY = 'claim_code';
+export const CLAIM_EXPIRES_KEY = 'claim_expires_at';
+
+/**
+ * The claim code the cloud minted for this announcement, or null when absent or expired. The
+ * owner types it into admin-web; the ClaimWatcher then links this gateway without a second
+ * step. The code is shown on the gateway page, so it is kept in clear here and never logged.
+ */
+export function readClaimCode(db: Database.Database): { code: string; expiresAt: string } | null {
+  const code = getLocalConfig(db, CLAIM_CODE_KEY);
+  const expiresAt = getLocalConfig(db, CLAIM_EXPIRES_KEY);
+  if (!code || !expiresAt) return null;
+  const at = Date.parse(expiresAt);
+  if (!Number.isFinite(at) || at <= Date.now()) return null;
+  return { code, expiresAt };
+}
 
 /** The same alphabet the pairing codes use (packages/contracts pairing-code.ts). */
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -144,9 +160,16 @@ export class AnnounceWorker {
       this.logger.warn({ status: res.status }, 'The cloud refused the gateway announcement');
       return;
     }
-    const body = (await res.json().catch(() => null)) as { secret?: unknown } | null;
+    const body = (await res.json().catch(() => null)) as {
+      secret?: unknown;
+      claim?: { code?: unknown; expiresAt?: unknown } | null;
+    } | null;
     if (typeof body?.secret === 'string' && body.secret !== '') {
       setLocalConfig(this.cfg.db, ANNOUNCE_SECRET_KEY, body.secret);
+    }
+    if (typeof body?.claim?.code === 'string' && typeof body.claim.expiresAt === 'string') {
+      setLocalConfig(this.cfg.db, CLAIM_CODE_KEY, body.claim.code);
+      setLocalConfig(this.cfg.db, CLAIM_EXPIRES_KEY, body.claim.expiresAt);
     }
   }
 
@@ -155,6 +178,9 @@ export class AnnounceWorker {
     const id = crypto.randomBytes(16).toString('hex');
     setLocalConfig(this.cfg.db, ANNOUNCE_ID_KEY, id);
     deleteLocalConfig(this.cfg.db, ANNOUNCE_SECRET_KEY);
+    // Each announcement has its own code; the old one belongs to the old id.
+    deleteLocalConfig(this.cfg.db, CLAIM_CODE_KEY);
+    deleteLocalConfig(this.cfg.db, CLAIM_EXPIRES_KEY);
     return id;
   }
 
@@ -169,6 +195,9 @@ export class AnnounceWorker {
         lanUrls,
         hostname: this.cfg.hostname().slice(0, 100),
         ...(secret ? { secret } : {}),
+        // Asking again would mint a new code and kill the one on screen, so only ask when this
+        // gateway holds no live code.
+        ...(readClaimCode(this.cfg.db) ? {} : { wantClaimCode: true }),
       }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });

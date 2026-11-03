@@ -979,6 +979,8 @@ describe('GET /api/setup-status', () => {
       licenceActivated: true,
       state: 'linked',
       fingerprint: null,
+      claimCode: null,
+      claimExpiresAt: null,
     });
     expect(res.body).not.toMatch(UUID_RE);
   });
@@ -993,7 +995,18 @@ describe('GET /api/setup-status', () => {
       licenceActivated: null,
       state: 'unlinked',
       fingerprint: null,
+      claimCode: null,
+      claimExpiresAt: null,
     });
+  });
+
+  it('unlinked with a live claim code shows it', async () => {
+    const { app, db } = await makeStatusApp();
+    const expiresAt = new Date(Date.now() + 600_000).toISOString();
+    setLocalConfig(db, 'claim_code', 'ABCD2345');
+    setLocalConfig(db, 'claim_expires_at', expiresAt);
+    const res = await app.inject({ method: 'GET', url: '/api/setup-status' });
+    expect(res.json()).toMatchObject({ claimCode: 'ABCD2345', claimExpiresAt: expiresAt });
   });
 
   it('revoked: unlinked for every purpose, names withheld', async () => {

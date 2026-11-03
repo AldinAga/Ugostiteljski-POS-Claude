@@ -1,6 +1,11 @@
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AnnounceWorker, fingerprintOf, readAnnouncementFingerprint } from './announce-worker.js';
+import {
+  AnnounceWorker,
+  fingerprintOf,
+  readAnnouncementFingerprint,
+  readClaimCode,
+} from './announce-worker.js';
 import { getLocalConfig, setLocalConfig } from '../core/local-config.js';
 import { runMigrations } from '../database/migrate.js';
 
@@ -200,5 +205,82 @@ describe('AnnounceWorker', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     w.stop();
+  });
+});
+
+describe('AnnounceWorker claim code', () => {
+  let db: Database.Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+  });
+
+  function worker(fetchMock: unknown) {
+    return new AnnounceWorker(
+      makeLogger(),
+      {
+        db,
+        cloudApiUrl: 'https://cloud.example.rs/',
+        lanUrls: () => ['http://192.168.1.50:3100'],
+        hostname: () => 'KASA-PC',
+        isLinked: () => false,
+      },
+      fetchMock as any
+    );
+  }
+  const future = () => new Date(Date.now() + 10 * 60_000).toISOString();
+  const past = () => new Date(Date.now() - 60_000).toISOString();
+
+  it('asks for a claim code when it holds none or an expired one, and stores the answer', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      json(201, {
+        ok: true,
+        secret: 's'.repeat(64),
+        claim: { code: 'ABCD2345', expiresAt: future() },
+      })
+    );
+    await worker(fetchMock).tickOnce();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).wantClaimCode).toBe(true);
+    expect(readClaimCode(db)?.code).toBe('ABCD2345');
+
+    // Expired code: asks again and replaces it.
+    setLocalConfig(db, 'claim_expires_at', past());
+    expect(readClaimCode(db)).toBeNull();
+    const second = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json(201, { ok: true, claim: { code: 'WXYZ6789', expiresAt: future() } })
+      );
+    await worker(second).tickOnce();
+    expect(JSON.parse(second.mock.calls[0][1].body).wantClaimCode).toBe(true);
+    expect(readClaimCode(db)?.code).toBe('WXYZ6789');
+  });
+
+  it('does not ask while its stored code is live', async () => {
+    setLocalConfig(db, 'announce_id', 'o'.repeat(32));
+    setLocalConfig(db, 'announce_secret', 'x'.repeat(64));
+    setLocalConfig(db, 'claim_code', 'ABCD2345');
+    setLocalConfig(db, 'claim_expires_at', future());
+    const fetchMock = vi.fn().mockResolvedValue(json(201, { ok: true }));
+    await worker(fetchMock).tickOnce();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('wantClaimCode');
+    expect(readClaimCode(db)?.code).toBe('ABCD2345');
+  });
+
+  it('a fresh announce id clears the stored code', async () => {
+    setLocalConfig(db, 'announce_id', 'o'.repeat(32));
+    setLocalConfig(db, 'announce_secret', 'x'.repeat(64));
+    setLocalConfig(db, 'claim_code', 'OLDOLD22');
+    setLocalConfig(db, 'claim_expires_at', future());
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(409, { message: 'x' }))
+      .mockResolvedValueOnce(json(201, { ok: true, secret: 'n'.repeat(64) }));
+    await worker(fetchMock).tickOnce();
+    // The first post presented the live code's id and did not ask; the retry under the new id
+    // must ask, because the old code belonged to the old id.
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('wantClaimCode');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).wantClaimCode).toBe(true);
+    expect(readClaimCode(db)).toBeNull();
   });
 });

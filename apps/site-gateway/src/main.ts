@@ -6,12 +6,13 @@ import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
 import { registerApiRoutes } from './api/routes.js';
 import { registerAdminPage } from './api/admin-page.js';
-import { registerCloudLinkRoutes } from './api/cloud-link-routes.js';
+import { baseLinkInput, registerCloudLinkRoutes } from './api/cloud-link-routes.js';
 import os from 'node:os';
 import {
   applyCloudLink,
   getLinkState,
   isLinkedOrHandConfigured,
+  linkToCloud,
   readCloudLink,
   setLinkState,
 } from './bootstrap/cloud-link.js';
@@ -24,6 +25,7 @@ import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
 import { AnnounceWorker } from './components/announce-worker.js';
+import { ClaimWatcher } from './components/claim-watcher.js';
 import { dockerAddressWarning, lanUrls, routeAddress } from './components/lan-urls.js';
 import {
   applyLinkedOfflineTerminals,
@@ -419,8 +421,31 @@ async function bootstrap() {
         isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
       })
     : null;
+  // Links this gateway itself once the owner types the claim code it shows. The arguments are
+  // the ones POST /api/cloud-link uses; the restart is the same too.
+  const claimWatcher = config.CLOUD_API_URL
+    ? new ClaimWatcher(logger, {
+        db,
+        cloudApiUrl: config.CLOUD_API_URL,
+        isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
+        link: async (code) => {
+          const result = await linkToCloud({
+            ...baseLinkInput({ config, db, activateLicence: (c) => licence.activate(c) }),
+            cloudApiUrl: config.CLOUD_API_URL!,
+            code,
+            name: 'Gateway',
+          });
+          logger.info(
+            { deviceId: result.link.deviceId },
+            'Gateway linked to the cloud by claim code; restarting to load the new identity'
+          );
+          setTimeout(() => void shutdown('cloud-link'), 500);
+        },
+      })
+    : null;
   if (announceWorker) {
     announceWorker.start();
+    claimWatcher?.start();
   } else {
     logger.warn('Announce worker not started: CLOUD_API_URL is not set');
   }
@@ -469,6 +494,7 @@ async function bootstrap() {
       { name: 'heartbeat-worker', run: () => heartbeatWorker?.stop() },
       { name: 'pairing-request-relay', run: () => pairingRequestRelay?.stop() },
       { name: 'announce-worker', run: () => announceWorker?.stop() },
+      { name: 'claim-watcher', run: () => claimWatcher?.stop() },
       { name: 'update-worker', run: () => updateWorker?.stop() },
       { name: 'device-pairing', run: () => devicePairing.stop() },
     ],

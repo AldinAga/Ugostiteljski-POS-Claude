@@ -16,6 +16,7 @@ import {
   ANNOUNCE_ID_KEY,
   ANNOUNCE_SECRET_KEY,
   readAnnouncementFingerprint,
+  readClaimCode,
 } from '../components/announce-worker.js';
 import { getLocalConfig } from '../core/local-config.js';
 
@@ -39,6 +40,31 @@ export interface CloudLinkRouteDeps {
     state: string;
     reason?: string;
     activationError: string | null;
+  };
+}
+
+/** Presented at the redeem so the cloud can bind a claimed or located code to this gateway. */
+function announcement(db: Database.Database): { id: string; secret: string } | undefined {
+  const id = getLocalConfig(db, ANNOUNCE_ID_KEY);
+  const secret = getLocalConfig(db, ANNOUNCE_SECRET_KEY);
+  return id && secret ? { id, secret } : undefined;
+}
+
+/**
+ * The arguments every link made on this box shares; the code, the cloud address and the
+ * operator's naming differ per caller. The POST route and main.ts's ClaimWatcher both start
+ * from this, so the two paths cannot drift apart.
+ */
+export function baseLinkInput(
+  deps: Pick<CloudLinkRouteDeps, 'config' | 'db' | 'activateLicence'>
+): Omit<LinkToCloudInput, 'cloudApiUrl' | 'code' | 'name'> {
+  return {
+    dataDir: deps.config.dataDir,
+    appVersion: deps.config.UPDATE_CURRENT_VERSION,
+    timeoutMs: deps.config.SYNC_REQUEST_TIMEOUT_MS,
+    activateLicence: deps.activateLicence,
+    db: deps.db,
+    announce: announcement(deps.db),
   };
 }
 
@@ -78,13 +104,6 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
     }
   }
 
-  /** Presented at the redeem so the cloud can bind a located code to this gateway. */
-  function announcement(): { id: string; secret: string } | undefined {
-    const id = getLocalConfig(db, ANNOUNCE_ID_KEY);
-    const secret = getLocalConfig(db, ANNOUNCE_SECRET_KEY);
-    return id && secret ? { id, secret } : undefined;
-  }
-
   // The owner's page at "/": who this gateway belongs to, in words. Public on purpose (core/
   // device-auth.ts): no ids, no credential, only names and a fingerprint of the announcement.
   gateway.get('/api/setup-status', async (_request, reply) => {
@@ -103,6 +122,9 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       state,
       // Lets the owner match this gateway to the wizard's candidate list; absent once linked.
       fingerprint: state === 'linked' ? null : readAnnouncementFingerprint(db),
+      // The code the owner types into admin-web instead of an admin-generated one.
+      claimCode: state === 'linked' ? null : (readClaimCode(db)?.code ?? null),
+      claimExpiresAt: state === 'linked' ? null : (readClaimCode(db)?.expiresAt ?? null),
     });
   });
 
@@ -192,16 +214,11 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       inFlight = true;
       try {
         const result = await link({
-          dataDir: config.dataDir,
+          ...baseLinkInput(deps),
           cloudApiUrl,
           code: body.code,
           name: (operator && body.name?.trim()) || 'Gateway',
           locationName: (operator && body.locationName?.trim()) || undefined,
-          appVersion: config.UPDATE_CURRENT_VERSION,
-          timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
-          activateLicence: deps.activateLicence,
-          db,
-          announce: announcement(),
         });
         logger.info(
           {

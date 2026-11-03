@@ -31,6 +31,8 @@ import { hasUnsyncedEvents } from '../components/outbox-status.js';
 import {
   ANNOUNCE_ID_KEY,
   ANNOUNCE_SECRET_KEY,
+  CLAIM_CODE_KEY,
+  CLAIM_EXPIRES_KEY,
   fingerprintOf,
 } from '../components/announce-worker.js';
 
@@ -453,6 +455,8 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   if (input.db) {
     deleteLocalConfig(input.db, ANNOUNCE_ID_KEY);
     deleteLocalConfig(input.db, ANNOUNCE_SECRET_KEY);
+    deleteLocalConfig(input.db, CLAIM_CODE_KEY);
+    deleteLocalConfig(input.db, CLAIM_EXPIRES_KEY);
   }
 
   // Only now, with the device identity safely stored, the licence: an activation failure must

@@ -1,0 +1,121 @@
+import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClaimWatcher } from './claim-watcher.js';
+import { setLocalConfig } from '../core/local-config.js';
+import { runMigrations } from '../database/migrate.js';
+
+function makeLogger() {
+  return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+}
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+const SECRET = 'SeCrEtSeCrEt'.repeat(5);
+const CLAIM = 'QQ22ZZ33';
+const PAIRED = 'PAIR5678';
+
+describe('ClaimWatcher', () => {
+  let db: Database.Database;
+  let logger: ReturnType<typeof makeLogger>;
+  let linked: boolean;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    logger = makeLogger();
+    linked = false;
+    setLocalConfig(db, 'announce_id', 'a'.repeat(32));
+    setLocalConfig(db, 'announce_secret', SECRET);
+  });
+
+  function liveCode() {
+    setLocalConfig(db, 'claim_code', CLAIM);
+    setLocalConfig(db, 'claim_expires_at', new Date(Date.now() + 600_000).toISOString());
+  }
+  function watcher(fetchMock: unknown, link: (c: string) => Promise<void>) {
+    return new ClaimWatcher(
+      logger,
+      { db, cloudApiUrl: 'https://cloud.example.rs/', isLinked: () => linked, link },
+      fetchMock as any
+    );
+  }
+
+  it('does nothing while linked or without a live code', async () => {
+    const fetchMock = vi.fn();
+    const link = vi.fn();
+    await watcher(fetchMock, link).tickOnce(); // no code
+    liveCode();
+    linked = true;
+    await watcher(fetchMock, link).tickOnce(); // linked
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it('on { claimed: true, code } calls link(code) once and stops polling while that link runs', async () => {
+    liveCode();
+    let release!: () => void;
+    const link = vi.fn().mockImplementation(() => new Promise<void>((r) => (release = r)));
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { claimed: true, code: PAIRED }));
+    const w = watcher(fetchMock, link);
+
+    const first = w.tickOnce();
+    await vi.waitFor(() => expect(link).toHaveBeenCalledTimes(1));
+    expect(link).toHaveBeenCalledWith(PAIRED);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://cloud.example.rs/api/v1/devices/gateway-claims/status');
+    expect(JSON.parse(init.body)).toEqual({ announceId: 'a'.repeat(32), secret: SECRET });
+
+    await w.tickOnce(); // link still running: no second poll, no second link
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(link).toHaveBeenCalledTimes(1);
+    release();
+    await first;
+  });
+
+  it('keeps polling while not claimed', async () => {
+    liveCode();
+    const link = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { claimed: false }));
+    const w = watcher(fetchMock, link);
+    await w.tickOnce();
+    await w.tickOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it('a failed link is retried on the next tick', async () => {
+    liveCode();
+    const link = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(undefined);
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async () => json(200, { claimed: true, code: PAIRED }));
+    const w = watcher(fetchMock, link);
+    await expect(w.tickOnce()).resolves.toBeUndefined();
+    await w.tickOnce();
+    expect(link).toHaveBeenCalledTimes(2);
+  });
+
+  it('never logs the secret or the code', async () => {
+    liveCode();
+    const link = vi.fn().mockRejectedValue(new Error(`failed for ${PAIRED}`));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(200, { claimed: true, code: PAIRED }))
+      .mockResolvedValueOnce(json(500, { message: 'x' }))
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const w = watcher(fetchMock, link);
+    await w.tickOnce();
+    await w.tickOnce();
+    await w.tickOnce();
+    const logged = JSON.stringify(
+      [logger.info, logger.warn, logger.error, logger.debug].map((f) => f.mock.calls)
+    );
+    expect(logged).not.toContain(SECRET);
+    expect(logged).not.toContain(CLAIM);
+    expect(logged).not.toContain(PAIRED);
+  });
+});
