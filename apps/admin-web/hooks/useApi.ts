@@ -1365,7 +1365,13 @@ export function useUploadTenantLogo() {
   return useMutation({
     mutationFn: ({ tenantId, file }: { tenantId: string; file: File }) =>
       apiClient.postFile<Tenant>(`/tenants/${tenantId}/branding/logo`, file),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenants'] }),
+    // The page and the sidebar read the tenant under ['tenant', id]; refreshing only ['tenants']
+    // left the old (or no) logo on screen after a successful upload.
+    onSuccess: (tenant, { tenantId }) => {
+      queryClient.setQueryData(['tenant', tenantId], tenant);
+      void queryClient.invalidateQueries({ queryKey: ['tenant'] });
+      void queryClient.invalidateQueries({ queryKey: ['tenants'] });
+    },
   });
 }
 
@@ -1374,7 +1380,11 @@ export function useUploadTenantBackground() {
   return useMutation({
     mutationFn: ({ tenantId, file }: { tenantId: string; file: File }) =>
       apiClient.postFile<Tenant>(`/tenants/${tenantId}/branding/background`, file),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenants'] }),
+    onSuccess: (tenant, { tenantId }) => {
+      queryClient.setQueryData(['tenant', tenantId], tenant);
+      void queryClient.invalidateQueries({ queryKey: ['tenant'] });
+      void queryClient.invalidateQueries({ queryKey: ['tenants'] });
+    },
   });
 }
 
