@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
+import { hashCredential } from '@platform/onboarding/pairing/node';
 import { generateDeviceCredential, sha256Hex, timingSafeEqualHex } from '../core/device-auth.js';
 import type { TerminalClaim } from './cloud-terminal-claim.js';
 
@@ -145,7 +146,7 @@ export class DevicePairingService {
         deviceId,
         this.siteId,
         input.name,
-        sha256Hex(credential),
+        hashCredential(credential),
         tenantId,
         locationId,
         input.deviceType,
@@ -222,7 +223,7 @@ export class DevicePairingService {
           claim.deviceId,
           this.siteId,
           name,
-          sha256Hex(credential),
+          hashCredential(credential),
           claim.tenantId,
           claim.locationId,
           claim.deviceType,
@@ -318,7 +319,7 @@ export class DevicePairingService {
         `UPDATE device SET credential_hash = ?, updated_at = ?
          WHERE id = ? AND status = 'active' AND locator_hash = ? AND credential_hash = ?`
       )
-      .run(sha256Hex(credential), now, row.id, digest, row.credential_hash).changes;
+      .run(hashCredential(credential), now, row.id, digest, row.credential_hash).changes;
     if (changed !== 1) return refused;
 
     this.logger.info(

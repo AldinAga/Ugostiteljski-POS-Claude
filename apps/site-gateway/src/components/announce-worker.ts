@@ -3,6 +3,8 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
 import { deleteLocalConfig, getLocalConfig, setLocalConfig } from '../core/local-config.js';
 import { inFlightWork } from '../core/in-flight.js';
+// The pairing-code alphabet, so the fingerprint reads in the same characters as a code.
+import { CODE_ALPHABET } from '@platform/onboarding/pairing';
 
 /**
  * Lets the admin-web wizard find an unlinked gateway on the restaurant's LAN.
@@ -28,9 +30,6 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 export const ANNOUNCE_ID_KEY = 'announce_id';
 export const ANNOUNCE_SECRET_KEY = 'announce_secret';
-
-/** The same alphabet the pairing codes use (packages/contracts pairing-code.ts). */
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 /**
  * Four characters of the code alphabet derived from the announcement secret, computed exactly

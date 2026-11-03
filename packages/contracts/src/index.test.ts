@@ -60,6 +60,14 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'CRASH_REPORT_APPS',
   'encodeCrashReportCursor',
   'decodeCrashReportCursor',
+  // pairing codes (re-exported from @platform/onboarding/pairing under POS's names)
+  'PAIRING_CODE_ALPHABET',
+  'PAIRING_CODE_LENGTH',
+  'PAIRING_CODE_TTL_MS',
+  'generatePairingCode',
+  'normalizeCode',
+  'isWellFormedCode',
+  'formatCode',
 ].sort();
 
 describe('the @pos/contracts public surface', () => {
