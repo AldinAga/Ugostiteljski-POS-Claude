@@ -1,5 +1,5 @@
 import * as crypto from 'node:crypto';
-import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import {
   hashCredential,
   mintCredential,
@@ -138,6 +138,11 @@ export class DrizzleGrantStore implements GrantStore<PosClaimExtra> {
       return refuse('expired', pairingCode);
     }
 
+    // Minted for every claim, because devices_credential_or_parent_chk refuses a device row with
+    // neither a credential nor a parent. Only claimForDevice hands it out. A bare claim() drops it,
+    // and in POS only the conformance suite calls claim(), including with a local authority:
+    // POS's own redeem always claims as the cloud (gateway-issued grants are no longer redeemed),
+    // so a device minted under a local authority with an unreachable credential is test-only.
     const credential = mintCredential();
     const device = opts.device;
     const [created]: schema.Device[] = await tx
@@ -167,11 +172,10 @@ export class DrizzleGrantStore implements GrantStore<PosClaimExtra> {
         and(
           eq(t.id, pairingCode.id),
           isNull(t.redeemedAt),
-          // Named through sql.identifier rather than the Drizzle column: the in-memory store of
-          // device.e2e-spec reads every column/value pair as equality and cannot evaluate `>`, so
-          // the real database is the only reader of this comparison. Postgres resolves the bare
-          // name against the UPDATE's table. The instant is the caller's `now`, never SQL now().
-          sql`${sql.identifier('expires_at')} > ${now.toISOString()}::timestamptz`,
+          // Re-checked here although the read above already refused an expired code: the row can
+          // change between that read and this UPDATE, and only the UPDATE decides. The instant is
+          // the caller's `now`, never SQL now().
+          gt(t.expiresAt, now),
           by.kind === 'cloud'
             ? // A grant a gateway issued (once, for its till or kitchen screen) must never be spent
               // as a cloud claim: this mints a CREDENTIALED device, which such a grant never
@@ -212,6 +216,8 @@ export class DrizzleGrantStore implements GrantStore<PosClaimExtra> {
         .limit(1);
       const row = fresh ?? pairingCode;
       if (row.redeemedAt) return refuse('used', row);
+      // Expired between the read above and the UPDATE: say so, not "used".
+      if (new Date(row.expiresAt).getTime() <= now.getTime()) return refuse('expired', row);
       if (!authorityMatches(pairingCode, by)) return refuse('wrong_authority', pairingCode);
       if (opts.expectedTenantId && pairingCode.tenantId !== opts.expectedTenantId) {
         return refuse('tenant_mismatch', pairingCode);

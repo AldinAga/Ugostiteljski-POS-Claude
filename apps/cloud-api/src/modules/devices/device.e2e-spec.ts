@@ -58,6 +58,8 @@ interface Constraint {
   values: any[];
   /** True for drizzle's ne(): the row must differ from the bound value. */
   ne?: boolean;
+  /** True for drizzle's gt(): the row's value must be later/greater than the bound value. */
+  gt?: boolean;
 }
 
 function collectConstraints(cond: any): Constraint[] {
@@ -70,6 +72,7 @@ function collectConstraints(cond: any): Constraint[] {
     let col: string | null = null;
     const values: any[] = [];
     let ne = false;
+    let gt = false;
     for (const chunk of node.queryChunks) {
       if (
         chunk?.constructor?.name === 'StringChunk' &&
@@ -77,6 +80,13 @@ function collectConstraints(cond: any): Constraint[] {
         chunk.value.some((v: string) => v.includes('<>'))
       ) {
         ne = true;
+      } else if (
+        chunk?.constructor?.name === 'StringChunk' &&
+        Array.isArray(chunk.value) &&
+        chunk.value.some((v: string) => v.trim() === '>')
+      ) {
+        // The pairing claim's `expires_at > now`: compared, not read as equality.
+        gt = true;
       } else if (isColumnChunk(chunk)) {
         col = jsColumnName(chunk);
       } else if (isParamChunk(chunk)) {
@@ -85,7 +95,7 @@ function collectConstraints(cond: any): Constraint[] {
         walk(chunk);
       }
     }
-    if (col !== null) out.push({ col, values, ne });
+    if (col !== null) out.push({ col, values, ne, gt });
   }
 }
 
@@ -96,6 +106,10 @@ function matchRow(row: Row, c: Constraint): boolean {
   // the atomic pairing-code redemption claim (`WHERE id = ? AND redeemedAt IS
   // NULL`) exercised by the TOCTOU race test below.
   if (c.values.length === 0) return row[c.col] === null || row[c.col] === undefined;
+  if (c.gt) {
+    const value = (v: any) => (v instanceof Date ? v.getTime() : v);
+    return value(row[c.col]) > value(c.values[0]);
+  }
   return c.ne ? c.values[0] !== row[c.col] : c.values[0] === row[c.col];
 }
 
