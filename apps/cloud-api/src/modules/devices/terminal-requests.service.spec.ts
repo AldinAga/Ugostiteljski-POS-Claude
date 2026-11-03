@@ -388,7 +388,10 @@ describe('DeviceController — terminal request routes', () => {
       withdrawTerminalRequest: jest.fn().mockResolvedValue({ status: 'withdrawn' }),
       reportUnappliedDecisions: jest.fn().mockResolvedValue({ unapplied: [] }),
     };
-    return { service, controller: new DeviceController(service as any, {} as any, {} as any) };
+    return {
+      service,
+      controller: new DeviceController(service as any, {} as any, {} as any, {} as any),
+    };
   }
 
   it('gateway routes take the gateway from the guard, never from the body', async () => {

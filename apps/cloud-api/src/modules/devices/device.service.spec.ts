@@ -20,7 +20,9 @@ describe('DeviceService', () => {
 
   function makeDb(overrides: Partial<any> = {}) {
     const base: any = {
-      insert: jest.fn(),
+      // Tests queue the inserts they care about with mockReturnValueOnce; any later one (the
+      // audit entry generatePairingCode and redeem write) is accepted and returns no rows.
+      insert: jest.fn(() => makeInsertReturning([])),
       update: jest.fn(),
       select: jest.fn(),
       ...overrides,

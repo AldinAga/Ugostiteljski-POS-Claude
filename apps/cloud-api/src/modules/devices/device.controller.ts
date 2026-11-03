@@ -16,6 +16,9 @@ import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { DeviceService } from './device.service';
+import { GatewayClaimService } from './gateway-claim.service';
+import { ClaimGatewayDto, GatewayClaimStatusDto } from './gateway-claim.dto';
+import { SkipAudit } from '../audit/audit.decorator';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import {
   AcknowledgeTerminalDecisionsDto,
@@ -48,7 +51,8 @@ export class DeviceController {
   constructor(
     private readonly deviceService: DeviceService,
     private readonly config: ConfigService,
-    private readonly ed25519: Ed25519Service
+    private readonly ed25519: Ed25519Service,
+    private readonly gatewayClaims: GatewayClaimService
   ) {}
 
   @Get('trust-keys')
@@ -76,8 +80,56 @@ export class DeviceController {
     };
   }
 
+  @Post('gateway-claims')
+  @RequirePermission('settings.manage')
+  // GatewayClaimService writes the one audit entry, naming the user; the interceptor would add an
+  // anonymous duplicate.
+  @SkipAudit()
+  // Per IP, not per user: PrincipalThrottleGuard keys on gateway/terminal/authDevice principals
+  // only, so this uses the global per-IP throttler like the PIN routes. 10 tries a
+  // minute makes guessing an 8-character code (32^8) hopeless inside its 15 minutes.
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Claim a gateway by the code it shows: binds it to a location' })
+  @ApiResponse({ status: 201, description: 'Gateway found; its name and LAN addresses' })
+  @ApiResponse({ status: 404, description: 'Code unknown, expired, used, or location not yours' })
+  claimGateway(@Body() body: ClaimGatewayDto, @Req() request: any) {
+    // Tenant and user come from the authenticated request only; the body names a location,
+    // which the service checks belongs to that tenant.
+    return this.gatewayClaims.claim(
+      request.tenantId,
+      request.employeeId,
+      body.code,
+      body.locationId
+    );
+  }
+
+  @Post('gateway-claims/status')
+  @SkipAuth()
+  @SkipTenancy()
+  // The response carries a pairing code and the route has no tenant: the interceptor would store
+  // the code in audit_logs on every poll.
+  @SkipAudit()
+  // Per IP, and several unlinked gateways can sit behind one NAT, each polling 20 times a minute
+  // while its code waits; 40 put the third of them into backoff. A guess needs the announcement
+  // secret (64 hex characters), so the higher ceiling costs nothing.
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Polled by an unlinked gateway: has its code been claimed? If so, a fresh pairing code. ' +
+      'Authenticated by the announcement secret; a wrong secret reads as not claimed.',
+  })
+  @ApiResponse({ status: 200, description: '{ claimed: false } or { claimed: true, code }' })
+  claimStatus(@Body() body: GatewayClaimStatusDto) {
+    return this.gatewayClaims.status(body.announceId, body.secret);
+  }
+
   @Post('pairing-codes')
   @RequirePermission('settings.manage')
+  // The response carries the plain code, which the interceptor would store in audit_logs.after;
+  // DeviceService writes the entry itself, without it.
+  @SkipAudit()
   @ApiOperation({ summary: 'Generate a one-time, short-lived device pairing code (admin only)' })
   @ApiResponse({ status: 201, description: 'Pairing code generated; plaintext code returned once' })
   @HttpCode(HttpStatus.CREATED)
@@ -116,6 +168,9 @@ export class DeviceController {
   @Post('pairing-codes/redeem')
   @SkipAuth()
   @SkipTenancy()
+  // The response carries the device's long-lived credential (and a gateway's activation code);
+  // DeviceService audits the redemption itself with the new device id only.
+  @SkipAudit()
   @ApiOperation({
     summary: 'Redeem a pairing code and register a new device (device has no identity yet)',
   })

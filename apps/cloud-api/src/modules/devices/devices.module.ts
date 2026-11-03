@@ -4,6 +4,8 @@ import { DeviceController } from './device.controller';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { ParentLinkModule } from '../parent-link/parent-link.module';
 import { OnboardingModule } from '../onboarding/onboarding.module';
+import { AuditModule } from '../audit/audit.module';
+import { GatewayClaimService } from './gateway-claim.service';
 import { DeviceCredentialAuthGuard } from './device-credential-auth.guard';
 
 /**
@@ -16,8 +18,8 @@ import { DeviceCredentialAuthGuard } from './device-credential-auth.guard';
  * there is no cycle.
  */
 @Module({
-  imports: [ParentLinkModule, OnboardingModule],
-  providers: [DeviceService, Ed25519Service, DeviceCredentialAuthGuard],
+  imports: [ParentLinkModule, OnboardingModule, AuditModule],
+  providers: [DeviceService, GatewayClaimService, Ed25519Service, DeviceCredentialAuthGuard],
   controllers: [DeviceController],
   exports: [DeviceService],
 })

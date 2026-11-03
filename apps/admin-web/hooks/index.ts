@@ -49,6 +49,7 @@ export {
   useKitchenStations,
   useGatewayCandidates,
   useSelectGateway,
+  useClaimGateway,
   useCreateLocation,
   useUpdateLocation,
   useDeactivateLocation,

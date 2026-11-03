@@ -107,10 +107,17 @@ export class DrizzleGrantStore implements GrantStore<PosClaimExtra> {
     codeHash: string,
     by: AuthorityRef,
     now: Date,
-    opts: ClaimOptions<PosClaimExtra> = {}
+    opts: ClaimOptions<PosClaimExtra> = {},
+    // Runs inside the claim's transaction after a successful claim, so whatever it writes (the
+    // redeem audit entry) commits or rolls back with the device the claim minted.
+    afterClaim?: (tx: any, outcome: Extract<PosClaimOutcome, { ok: true }>) => Promise<void>
   ): Promise<PosClaimOutcome> {
     try {
-      return await this.db.transaction((tx: any) => this.claimIn(tx, codeHash, by, now, opts));
+      return await this.db.transaction(async (tx: any) => {
+        const outcome = await this.claimIn(tx, codeHash, by, now, opts);
+        if (outcome.ok && afterClaim) await afterClaim(tx, outcome);
+        return outcome;
+      });
     } catch (err) {
       if (err instanceof ClaimRefused) return err.outcome;
       throw err;

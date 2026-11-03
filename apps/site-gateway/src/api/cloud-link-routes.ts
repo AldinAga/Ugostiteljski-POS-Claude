@@ -6,9 +6,11 @@ import type { Logger } from '../core/logger.js';
 import {
   CloudLinkError,
   getLinkState,
+  isReplaceable,
   linkToCloud,
-  readCloudLink,
-  type CloudLink,
+  tryBeginLink,
+  readCloudLinkMeta,
+  type CloudLinkMeta,
   type LinkState,
   type LinkToCloudInput,
 } from '../bootstrap/cloud-link.js';
@@ -16,6 +18,7 @@ import {
   ANNOUNCE_ID_KEY,
   ANNOUNCE_SECRET_KEY,
   readAnnouncementFingerprint,
+  readClaimCode,
 } from '../components/announce-worker.js';
 import { getLocalConfig } from '../core/local-config.js';
 
@@ -42,6 +45,31 @@ export interface CloudLinkRouteDeps {
   };
 }
 
+/** Presented at the redeem so the cloud can bind a claimed or located code to this gateway. */
+function announcement(db: Database.Database): { id: string; secret: string } | undefined {
+  const id = getLocalConfig(db, ANNOUNCE_ID_KEY);
+  const secret = getLocalConfig(db, ANNOUNCE_SECRET_KEY);
+  return id && secret ? { id, secret } : undefined;
+}
+
+/**
+ * The arguments every link made on this box shares; the code, the cloud address and the
+ * operator's naming differ per caller. The POST route and main.ts's ClaimWatcher both start
+ * from this, so the two paths cannot drift apart.
+ */
+export function baseLinkInput(
+  deps: Pick<CloudLinkRouteDeps, 'config' | 'db' | 'activateLicence'>
+): Omit<LinkToCloudInput, 'cloudApiUrl' | 'code' | 'name'> {
+  return {
+    dataDir: deps.config.dataDir,
+    appVersion: deps.config.UPDATE_CURRENT_VERSION,
+    timeoutMs: deps.config.SYNC_REQUEST_TIMEOUT_MS,
+    activateLicence: deps.activateLicence,
+    db: deps.db,
+    announce: announcement(deps.db),
+  };
+}
+
 /**
  * The gateway half of the admin-web "connect a restaurant" wizard: status and code entry.
  *
@@ -53,7 +81,6 @@ export interface CloudLinkRouteDeps {
 export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLinkRouteDeps): void {
   const { config, logger, db } = deps;
   const link = deps.link ?? linkToCloud;
-  let inFlight = false;
 
   function licenceSummary() {
     if (!deps.licenceStatus) return null;
@@ -70,19 +97,12 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
     }
   }
 
-  function storedLink(): CloudLink | null {
+  function storedLink(): CloudLinkMeta | null {
     try {
-      return readCloudLink(config.dataDir);
+      return readCloudLinkMeta(config.dataDir);
     } catch {
       return null;
     }
-  }
-
-  /** Presented at the redeem so the cloud can bind a located code to this gateway. */
-  function announcement(): { id: string; secret: string } | undefined {
-    const id = getLocalConfig(db, ANNOUNCE_ID_KEY);
-    const secret = getLocalConfig(db, ANNOUNCE_SECRET_KEY);
-    return id && secret ? { id, secret } : undefined;
   }
 
   // The owner's page at "/": who this gateway belongs to, in words. Public on purpose (core/
@@ -95,6 +115,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
         ? 'linked'
         : fileState;
     const stored = state === 'linked' ? storedLink() : null;
+    const claim = state === 'linked' ? null : readClaimCode(db);
     return reply.send({
       linked: state === 'linked',
       restaurantName: stored?.restaurantName ?? null,
@@ -103,6 +124,12 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       state,
       // Lets the owner match this gateway to the wizard's candidate list; absent once linked.
       fingerprint: state === 'linked' ? null : readAnnouncementFingerprint(db),
+      // The code the owner types into admin-web instead of an admin-generated one.
+      claimCode: claim?.code ?? null,
+      claimExpiresAt: claim?.expiresAt ?? null,
+      // What is left by THIS gateway's clock. The page counts down from its own receive time, so
+      // a phone or till whose clock is off the gateway's still shows the right minutes.
+      claimExpiresInMs: claim ? Math.max(0, Date.parse(claim.expiresAt) - Date.now()) : null,
     });
   });
 
@@ -125,8 +152,8 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       licence: licenceSummary(),
       employeeAssertionKeyConfigured: Boolean(config.EMPLOYEE_ASSERTION_PUBLIC_KEY),
       // A hand-set identity can be replaced by linking here; a live one made here cannot, a
-      // revoked one can.
-      canLink: !stored || getLinkState(config.dataDir, db) === 'revoked',
+      // revoked one (or one whose credential this machine cannot open) can.
+      canLink: !stored || isReplaceable(getLinkState(config.dataDir, db)),
     });
   });
 
@@ -183,25 +210,20 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       }
       // One redemption at a time: a double-click would otherwise burn the code on the first
       // request and report "already used" on the second.
-      if (inFlight) {
+      const releaseLink = tryBeginLink();
+      if (!releaseLink) {
         return reply.status(409).send({
           error: { code: 'LINK_IN_PROGRESS', message: 'Povezivanje je već u toku.' },
         });
       }
 
-      inFlight = true;
       try {
         const result = await link({
-          dataDir: config.dataDir,
+          ...baseLinkInput(deps),
           cloudApiUrl,
           code: body.code,
           name: (operator && body.name?.trim()) || 'Gateway',
           locationName: (operator && body.locationName?.trim()) || undefined,
-          appVersion: config.UPDATE_CURRENT_VERSION,
-          timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
-          activateLicence: deps.activateLicence,
-          db,
-          announce: announcement(),
         });
         logger.info(
           {
@@ -240,7 +262,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
           },
         });
       } finally {
-        inFlight = false;
+        releaseLink();
       }
     }
   );

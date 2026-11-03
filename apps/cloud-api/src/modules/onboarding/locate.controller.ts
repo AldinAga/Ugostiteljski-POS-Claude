@@ -5,6 +5,7 @@ import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
+import { SkipAudit } from '../audit/audit.decorator';
 import { AnnounceGatewayDto, LocateDto, SelectCandidateDto, WhereDto } from './locate.dto';
 import { LocateService } from './locate.service';
 
@@ -54,7 +55,9 @@ export class LocateController {
   @RequirePermission('settings.manage')
   @Throttle({ default: { limit: 40, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Announced gateways offered for the wizard link code, wherever the owner is' })
+  @ApiOperation({
+    summary: 'Announced gateways offered for the wizard link code, wherever the owner is',
+  })
   candidates(@Body() body: LocateDto, @Req() request: any) {
     return this.locateService.candidatesForCode(body.code, request.tenantId);
   }
@@ -62,6 +65,9 @@ export class LocateController {
   @Post('gateways/announce')
   @SkipAuth()
   @SkipTenancy()
+  // The response carries the claim code and, on the first announce, the announcement secret; the
+  // interceptor would store both in audit_logs.after. The route has no tenant to audit under.
+  @SkipAudit()
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'An unlinked gateway announces its LAN address' })

@@ -26,11 +26,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
+import { DPAPI_PREFIX, protectSecret, unprotectSecret } from '../core/dpapi.js';
 import { deleteLocalConfig, getLocalConfig, setLocalConfig } from '../core/local-config.js';
 import { hasUnsyncedEvents } from '../components/outbox-status.js';
 import {
   ANNOUNCE_ID_KEY,
   ANNOUNCE_SECRET_KEY,
+  CLAIM_KEYS,
   fingerprintOf,
 } from '../components/announce-worker.js';
 
@@ -63,22 +65,53 @@ export function cloudLinkPath(dataDir: string): string {
   return path.join(dataDir, CLOUD_LINK_FILENAME);
 }
 
-export type LinkState = 'unlinked' | 'linked' | 'revoked';
+export type LinkState = 'unlinked' | 'linked' | 'revoked' | 'relink';
 const LINK_STATE_KEY = 'link_state';
+/**
+ * Set at startup when the stored credential could not be opened. Kept apart from LINK_STATE_KEY
+ * on purpose: a revocation is the cloud's verdict and permanent, while this is decided again at
+ * every start (a PowerShell that timed out once must not become a revocation).
+ */
+const CREDENTIAL_UNREADABLE_KEY = 'link_credential_unreadable';
 
 /**
  * unlinked: no link file. linked: a link file the cloud still honours. revoked: a link file
  * whose device the cloud revoked (the heartbeat saw DEVICE_REVOKED); the file stays, because it
- * names the restaurant whose unsent receipts this gateway still holds.
+ * names the restaurant whose unsent receipts this gateway still holds. relink: a link file whose
+ * credential this machine could not open at startup (copied from another machine, damaged); the
+ * gateway has no working identity, so it is linked again exactly like a revoked one.
+ *
+ * Never decrypts: the per-request routes call this, and the answer was settled at startup.
  */
 export function getLinkState(dataDir: string, db: Database.Database): LinkState {
   if (!fs.existsSync(cloudLinkPath(dataDir))) return 'unlinked';
-  return getLocalConfig(db, LINK_STATE_KEY) === 'revoked' ? 'revoked' : 'linked';
+  if (getLocalConfig(db, LINK_STATE_KEY) === 'revoked') return 'revoked';
+  return getLocalConfig(db, CREDENTIAL_UNREADABLE_KEY) === '1' ? 'relink' : 'linked';
 }
 
 export function setLinkState(db: Database.Database, state: 'linked' | 'revoked'): void {
-  if (state === 'revoked') setLocalConfig(db, LINK_STATE_KEY, 'revoked');
-  else deleteLocalConfig(db, LINK_STATE_KEY);
+  if (state === 'revoked') {
+    setLocalConfig(db, LINK_STATE_KEY, 'revoked');
+    return;
+  }
+  deleteLocalConfig(db, LINK_STATE_KEY);
+  // A fresh link holds a credential this machine just protected itself.
+  deleteLocalConfig(db, CREDENTIAL_UNREADABLE_KEY);
+}
+
+/**
+ * Records, once per start, whether applyCloudLink could open the stored credential (main.ts
+ * passes ApplyCloudLinkResult.credentialUnreadable). Set and cleared every start, so it always
+ * describes this run.
+ */
+export function recordCredentialCheck(db: Database.Database, unreadable: boolean): void {
+  if (unreadable) setLocalConfig(db, CREDENTIAL_UNREADABLE_KEY, '1');
+  else deleteLocalConfig(db, CREDENTIAL_UNREADABLE_KEY);
+}
+
+/** States in which the stored link is no working identity and a new code may replace it. */
+export function isReplaceable(state: LinkState): state is 'revoked' | 'relink' {
+  return state === 'revoked' || state === 'relink';
 }
 
 /** The link file exists and the cloud has not revoked it. A revoked gateway is not linked. */
@@ -102,7 +135,10 @@ export function isLinkedOrHandConfigured(
   return !hasFile && Boolean(config.DEVICE_ID && config.DEVICE_CREDENTIAL);
 }
 
-export function readCloudLink(dataDir: string): CloudLink | null {
+/** The stored link without its credential: what names, status and tenant checks need. */
+export type CloudLinkMeta = Omit<CloudLink, 'deviceCredential'>;
+
+function parseCloudLinkFile(dataDir: string): CloudLink | null {
   let raw: string;
   try {
     raw = fs.readFileSync(cloudLinkPath(dataDir), 'utf8');
@@ -115,6 +151,26 @@ export function readCloudLink(dataDir: string): CloudLink | null {
     throw new Error(`${CLOUD_LINK_FILENAME} is missing required fields`);
   }
   return parsed as CloudLink;
+}
+
+/**
+ * Reads the link WITHOUT decrypting the credential. Public per-request routes (setup status, the
+ * owner's page) only need names, and unprotecting spawns a synchronous PowerShell that would
+ * stall the gateway's event loop on every reload; a DPAPI failure must not blank the names either.
+ */
+export function readCloudLinkMeta(dataDir: string): CloudLinkMeta | null {
+  const parsed = parseCloudLinkFile(dataDir);
+  if (!parsed) return null;
+  const { deviceCredential: _protected, ...meta } = parsed;
+  return meta;
+}
+
+/** Reads the link with the plain credential. Only for code that actually uses the credential. */
+export function readCloudLink(dataDir: string): CloudLink | null {
+  const parsed = parseCloudLinkFile(dataDir);
+  if (!parsed) return null;
+  // The file holds the DPAPI form on Windows; the caller gets the plain credential.
+  return { ...parsed, deviceCredential: unprotectSecret(parsed.deviceCredential) };
 }
 
 export interface ApplyCloudLinkResult {
@@ -131,6 +187,41 @@ export interface ApplyCloudLinkResult {
    * they stay empty rather than guessed: linking again (a new gateway code) stores them.
    */
   namesNote?: string;
+  /**
+   * The file is intact but its credential cannot be opened on this machine (DPAPI). main.ts hands
+   * this to recordCredentialCheck, so the gateway reports "relink" instead of a "Povezan" that
+   * cannot authenticate, and takes a new code. A corrupt file does not set it: its tenant cannot
+   * be read for the same-tenant guard.
+   */
+  credentialUnreadable?: true;
+  /** The one-time protection of a credential an older version stored in clear: done, or why not. */
+  protectNote?: string;
+}
+
+/**
+ * An older version stored the credential in clear. Rewrite the file with it protected, once, at
+ * startup. protectSecret decides the platform (it is the identity off Windows), so an unchanged
+ * value means there is nothing to do. A failure only notes it: the file keeps working as it is.
+ */
+function protectLegacyCredential(dataDir: string, parsed: CloudLink): string | undefined {
+  if (parsed.deviceCredential.startsWith(DPAPI_PREFIX)) return undefined;
+  const target = cloudLinkPath(dataDir);
+  const temp = `${target}.${process.pid}.${Date.now()}.protect.tmp`;
+  try {
+    const protectedValue = protectSecret(parsed.deviceCredential);
+    if (protectedValue === parsed.deviceCredential) return undefined;
+    fs.writeFileSync(
+      temp,
+      JSON.stringify({ ...parsed, deviceCredential: protectedValue }, null, 2),
+      { mode: 0o600 }
+    );
+    // A rename over the old file: at every instant a complete link file is under the real name.
+    fs.renameSync(temp, target);
+    return `${CLOUD_LINK_FILENAME}: the credential stored in clear is now protected with DPAPI`;
+  } catch (err: any) {
+    fs.rmSync(temp, { force: true });
+    return `${CLOUD_LINK_FILENAME}: could not protect the credential stored in clear (${err?.message ?? err}); it stays as it is`;
+  }
 }
 
 /**
@@ -138,16 +229,31 @@ export interface ApplyCloudLinkResult {
  * resolves DATA_DIR (which may itself come from .env), the second sees the applied values.
  */
 export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCloudLinkResult {
-  let link: CloudLink | null;
+  let parsed: CloudLink | null;
   try {
-    link = readCloudLink(dataDir);
+    parsed = parseCloudLinkFile(dataDir);
   } catch (err: any) {
     return {
       applied: [],
       skipped: `${cloudLinkPath(dataDir)} is unreadable (${err?.message ?? err}); the gateway runs unlinked`,
     };
   }
-  if (!link) return { applied: [] };
+  if (!parsed) return { applied: [] };
+
+  const protectNote = protectLegacyCredential(dataDir, parsed);
+  let link: CloudLink;
+  try {
+    // The value read above, not the rewritten file: a plain one passes through unchanged.
+    link = { ...parsed, deviceCredential: unprotectSecret(parsed.deviceCredential) };
+  } catch (err: any) {
+    // Decided here, once per start; the per-request routes never decrypt (readCloudLinkMeta).
+    return {
+      applied: [],
+      skipped: `${cloudLinkPath(dataDir)}: the credential cannot be opened (${err?.message ?? err}); the gateway runs unlinked and takes a new code`,
+      credentialUnreadable: true,
+      ...(protectNote ? { protectNote } : {}),
+    };
+  }
 
   // The file exists only because an operator linked this gateway through its /admin page, which
   // is offered on top of a hand-set identity on purpose ("Poveži preko čarobnjaka"). That later,
@@ -186,7 +292,12 @@ export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCl
   const namesNote = link.restaurantName
     ? undefined
     : `${CLOUD_LINK_FILENAME} has no restaurant name (linked before names were stored): the setup page shows "Povezan" without it until the gateway is linked again; the cloud offers no route to fetch it`;
-  return { applied, replacedEnvIdentity, ...(namesNote ? { namesNote } : {}) };
+  return {
+    applied,
+    replacedEnvIdentity,
+    ...(namesNote ? { namesNote } : {}),
+    ...(protectNote ? { protectNote } : {}),
+  };
 }
 
 /** A failure the operator can act on; `message` is shown on the gateway page as is. */
@@ -302,6 +413,21 @@ export interface LinkToCloudResult {
   licenceActivated: boolean;
 }
 
+let linkInFlight = false;
+
+/**
+ * One redemption at a time across every path on this box (the code typed on the setup page and
+ * the ClaimWatcher): two at once could each burn a pairing code at the cloud. Returns a release
+ * function, or null when another link is already running.
+ */
+export function tryBeginLink(): (() => void) | null {
+  if (linkInFlight) return null;
+  linkInFlight = true;
+  return () => {
+    linkInFlight = false;
+  };
+}
+
 /**
  * Redeems a cloud pairing code as this gateway and stores the resulting identity.
  *
@@ -332,7 +458,22 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   if (state === 'linked') {
     throw new CloudLinkError('Gateway je već povezan sa oblakom.', 409);
   }
-  const previous = state === 'revoked' ? readCloudLink(input.dataDir) : null;
+  // A revoked link and one whose credential cannot be opened are replaced the same way, and the
+  // tenant for the guard below is read without decrypting anything.
+  const previous = isReplaceable(state) ? readCloudLinkMeta(input.dataDir) : null;
+
+  // The redeem spends the code at the cloud and hands the credential over once. If this machine
+  // cannot protect it afterwards, the code would be gone with nothing stored, so DPAPI is tried on
+  // a throwaway value first (protectSecret is the identity off Windows).
+  try {
+    protectSecret('dpapi-probe');
+  } catch (err: any) {
+    throw new CloudLinkError(
+      'Gateway ne može da zaštiti kredencijal na ovom računaru (DPAPI), pa povezivanje nije ' +
+        `pokušano. Kod nije iskorišćen. ${err?.message ?? ''}`.trim(),
+      500
+    );
+  }
   // Only asked for when there is something to protect: receipts the cloud does not have yet.
   const expectedTenantId =
     previous && input.db && hasUnsyncedEvents(input.db) ? previous.tenantId : undefined;
@@ -432,7 +573,9 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
 
   fs.mkdirSync(input.dataDir, { recursive: true });
   const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(link, null, 2), { mode: 0o600 });
+  // Protect before the temp file exists: a failure leaves nothing on disk and no half link.
+  const onDisk: CloudLink = { ...link, deviceCredential: protectSecret(link.deviceCredential) };
+  fs.writeFileSync(temp, JSON.stringify(onDisk, null, 2), { mode: 0o600 });
   if (previous) {
     replaceRevokedLink(input.dataDir, target, temp);
   } else {
@@ -453,6 +596,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   if (input.db) {
     deleteLocalConfig(input.db, ANNOUNCE_ID_KEY);
     deleteLocalConfig(input.db, ANNOUNCE_SECRET_KEY);
+    for (const key of CLAIM_KEYS) deleteLocalConfig(input.db, key);
   }
 
   // Only now, with the device identity safely stored, the licence: an activation failure must

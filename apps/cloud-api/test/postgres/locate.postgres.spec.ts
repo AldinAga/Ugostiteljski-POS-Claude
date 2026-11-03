@@ -223,6 +223,140 @@ describe('locate / announce / where (Postgres)', () => {
     expect(after.hostname).toBe('two');
   });
 
+  describe('claim code on announce', () => {
+    const lan = ['http://192.168.1.60:3100'];
+    const rowOf = async (announceId: string) => {
+      const [row] = await db
+        .select()
+        .from(schema.gatewayAnnouncements)
+        .where(eq(schema.gatewayAnnouncements.announceId, announceId));
+      return row;
+    };
+
+    it('wantClaimCode mints an 8-char code once and stores only its hash', async () => {
+      const callerIp = ip('203.0.113.120');
+      const announceId = randomBytes(12).toString('hex');
+      const res = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      expect(res.claim?.code).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/);
+      expect(new Date(res.claim!.expiresAt).getTime()).toBe(clock.getTime() + 15 * 60_000);
+      const row = await rowOf(announceId);
+      expect(row.claimCodeHash).toBe(sha(res.claim!.code));
+      expect(row.claimExpiresAt!.getTime()).toBe(clock.getTime() + 15 * 60_000);
+      expect(JSON.stringify(row)).not.toContain(res.claim!.code);
+    });
+
+    it('without wantClaimCode there is no claim and the stored hash is kept', async () => {
+      const callerIp = ip('203.0.113.121');
+      const announceId = randomBytes(12).toString('hex');
+      const first = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      const before = await rowOf(announceId);
+      const again = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', secret: first.secret },
+        callerIp
+      );
+      expect(again.claim).toBeUndefined();
+      const after = await rowOf(announceId);
+      expect(after.claimCodeHash).toBe(before.claimCodeHash);
+      expect(after.claimExpiresAt!.getTime()).toBe(before.claimExpiresAt!.getTime());
+    });
+
+    it('a repeat announce that asks again mints a fresh code and replaces the hash', async () => {
+      const callerIp = ip('203.0.113.122');
+      const announceId = randomBytes(12).toString('hex');
+      const first = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      const second = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', secret: first.secret, wantClaimCode: true },
+        callerIp
+      );
+      expect(second.claim!.code).not.toBe(first.claim!.code);
+      expect((await rowOf(announceId)).claimCodeHash).toBe(sha(second.claim!.code));
+    });
+
+    it('refuses to mint for a claimed announcement', async () => {
+      const callerIp = ip('203.0.113.123');
+      const announceId = randomBytes(12).toString('hex');
+      const first = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      const hashBefore = (await rowOf(announceId)).claimCodeHash;
+      await db
+        .update(schema.gatewayAnnouncements)
+        .set({ claimedAt: clock, claimedTenantId: a.tenantId, claimedLocationId: a.locationId })
+        .where(eq(schema.gatewayAnnouncements.announceId, announceId));
+      const again = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', secret: first.secret, wantClaimCode: true },
+        callerIp
+      );
+      expect(again.claim).toBeUndefined();
+      expect((await rowOf(announceId)).claimCodeHash).toBe(hashBefore);
+    });
+
+    it('sends the remaining TTL with the code, so the gateway never depends on the two clocks agreeing', async () => {
+      const callerIp = ip('203.0.113.150');
+      const announceId = randomBytes(12).toString('hex');
+      const res = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      expect(res.claim!.expiresInMs).toBe(15 * 60_000);
+      // Kept for a gateway that still reads it.
+      expect(new Date(res.claim!.expiresAt).getTime()).toBe(clock.getTime() + 15 * 60_000);
+    });
+
+    it('says the announcement is claimed (but not yet redeemed), with or without asking for a code', async () => {
+      const callerIp = ip('203.0.113.151');
+      const announceId = randomBytes(12).toString('hex');
+      const first = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      // Negative control: unclaimed says nothing about a claim.
+      expect(first.claimed).toBeUndefined();
+      await db
+        .update(schema.gatewayAnnouncements)
+        .set({ claimedAt: clock, claimedTenantId: a.tenantId, claimedLocationId: a.locationId })
+        .where(eq(schema.gatewayAnnouncements.announceId, announceId));
+      const asking = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', secret: first.secret, wantClaimCode: true },
+        callerIp
+      );
+      expect(asking).toMatchObject({ ok: true, claimed: true });
+      expect(asking.claim).toBeUndefined();
+      const quiet = await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', secret: first.secret },
+        callerIp
+      );
+      expect(quiet.claimed).toBe(true);
+    });
+
+    it('a wrong secret gets neither a code nor a rewrite', async () => {
+      const callerIp = ip('203.0.113.124');
+      const announceId = randomBytes(12).toString('hex');
+      await service.announce(
+        { announceId, lanUrls: lan, hostname: 'kod', wantClaimCode: true },
+        callerIp
+      );
+      const hashBefore = (await rowOf(announceId)).claimCodeHash;
+      await expect(
+        service.announce(
+          { announceId, lanUrls: lan, hostname: 'x', secret: 'f'.repeat(64), wantClaimCode: true },
+          callerIp
+        )
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect((await rowOf(announceId)).claimCodeHash).toBe(hashBefore);
+    });
+  });
+
   it('a caller with no valid code is shown no LAN address even from the announcing IP', async () => {
     await announceOne(ip('203.0.113.77'), 'tajna', 'http://192.168.1.61:3100');
     const res = await service.locate(generatePairingCode(), ip('203.0.113.77'));
@@ -490,6 +624,35 @@ describe('locate / announce / where (Postgres)', () => {
         expect((await codeRow(code)).locatedAnnounceId).toBe(onX.announceId);
         const after = await service.candidatesForCode(code, a.tenantId);
         expect(after.picked).toBe(onX.announceId);
+      });
+
+      it('a claimed announcement is no longer offered by locate, candidates or select', async () => {
+        const x = ip('203.0.113.135');
+        const free = await announceOne(x, 'slobodan');
+        // Otherwise fully eligible: fresh, has a secret, same public IP. Only claimed_at differs.
+        const taken = await announceOne(x, 'zauzet');
+        await db
+          .update(schema.gatewayAnnouncements)
+          .set({ claimedAt: clock, claimedTenantId: b.tenantId, claimedLocationId: b.locationId })
+          .where(eq(schema.gatewayAnnouncements.announceId, taken.announceId));
+        const code = await insertCode(a, { deviceType: 'site_gateway' });
+
+        const located = await service.locate(code, x);
+        expect(located.kind).toBe('gateway');
+        expect(
+          (located as { candidates: { announceId: string }[] }).candidates.map((c) => c.announceId)
+        ).toEqual([free.announceId]);
+
+        const listed = await service.candidatesForCode(code, a.tenantId);
+        expect(listed.candidates.map((c) => c.announceId)).toEqual([free.announceId]);
+
+        await expect(
+          service.selectCandidate(code, taken.announceId, a.tenantId)
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect((await codeRow(code)).locatedAnnounceId).toBeNull();
+        // Positive control: the unclaimed one on the same address is still selectable.
+        await service.selectCandidate(code, free.announceId, a.tenantId);
+        expect((await codeRow(code)).locatedAnnounceId).toBe(free.announceId);
       });
 
       it("a candidates read for another tenant's, an unknown, an expired or a terminal code is the same empty answer", async () => {

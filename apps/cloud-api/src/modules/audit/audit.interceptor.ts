@@ -2,7 +2,7 @@ import { Injectable, NestInterceptor, ExecutionContext, CallHandler } from '@nes
 import { Observable, tap } from 'rxjs';
 import { Reflector } from '@nestjs/core';
 import { AuditService } from './audit.service';
-import { AUDIT_ACTION_KEY } from './audit.decorator';
+import { AUDIT_ACTION_KEY, AUDIT_SKIP_KEY } from './audit.decorator';
 
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
@@ -21,8 +21,12 @@ export class AuditInterceptor implements NestInterceptor {
       return next.handle();
     }
 
-    // Try to get explicit action from decorator
     const handler = context.getHandler();
+    if (this.reflector.get<boolean>(AUDIT_SKIP_KEY, handler)) {
+      return next.handle();
+    }
+
+    // Try to get explicit action from decorator
     const explicitAction = this.reflector.get<string>(AUDIT_ACTION_KEY, handler);
     const explicitResourceType = this.reflector.get<string>('audit:resourceType', handler);
 

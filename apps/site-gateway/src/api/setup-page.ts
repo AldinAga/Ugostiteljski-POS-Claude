@@ -2,10 +2,13 @@
  * The page an owner meets at the gateway's bare address ("/"): who this gateway belongs to, or
  * a field for the pairing code from "Upravljanje lokalom".
  *
+ * Unlinked it also shows the gateway's own claim code (from the status), which the owner types into
+ * "Povezivanje restorana"; the typed-code form is folded away under "Imate kod iz Upravljanja lokalom?".
  * It says only three things (plus an honest error when the cloud refuses a code):
- *   unlinked: "Unesite kod" and an 8-character field
+ *   unlinked: "Povežite gateway sa lokalom" with the claim code (the 8-character field is folded away)
  *   linked:   "Povezan sa: <restaurant> — <location>"
  *   revoked:  "Odvezan" and the field again
+ *   relink:   the stored credential cannot be opened here; asks for a new code, like revoked
  * The wizard opens it as /#kod=XXXXXXXX; the fragment never reaches a server or its logs, it is
  * read once, removed from the address bar and submitted. Everything comes from the public
  * GET /api/setup-status (names only, no ids) and POST /api/cloud-link (the code alone).
@@ -57,7 +60,29 @@ const SETUP_CSS = `
   .msg.err { color: var(--err); }
   .msg.ok { color: var(--ok); }
   .msg:empty, [hidden] { display: none !important; }
-  @media (prefers-reduced-motion: reduce) { .card { animation: none; } button:active:not(:disabled) { transform: none; } }
+  /* The claim code: the gateway shows it, the owner types it into Upravljanje lokalom. It has to be
+     readable from 2 m away on a till, so it is huge; the space in "XXXX XXXX" lets it wrap on a phone. */
+  .claim-code { margin: 0; font: 800 clamp(3.5rem, 11vw, 4rem)/1.1 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    letter-spacing: .08em; color: var(--text); overflow-wrap: anywhere; user-select: all; }
+  .claim-code.pending { font-size: 1.6rem; letter-spacing: 0; font-weight: 700; color: var(--muted); animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  .claim-left { margin: .75rem 0 0; font-size: 1.1rem; font-weight: 600; color: var(--accent); }
+  .claim-how { margin: 1.25rem 0 0; font-size: 1.1rem; line-height: 1.45; color: var(--text); }
+  details.manual { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--border); text-align: center; }
+  details.manual summary { display: inline-block; cursor: pointer; padding: .5rem .75rem; border-radius: 10px;
+    font-size: .95rem; font-weight: 600; color: var(--muted); }
+  details.manual summary { list-style: none; }
+  details.manual summary::-webkit-details-marker { display: none; }
+  /* A small chevron so the folded form still reads as something that opens. */
+  details.manual summary::after { content: ""; display: inline-block; width: .45em; height: .45em; margin-left: .55em;
+    border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-.12em) rotate(45deg);
+    transition: transform 160ms var(--ease-out); }
+  details.manual[open] summary::after { transform: translateY(.08em) rotate(-135deg); }
+  details.manual summary:hover { color: var(--text); }
+  details.manual summary:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+  details.manual[open] summary { margin-bottom: .75rem; }
+  @media (prefers-reduced-motion: reduce) { .card { animation: none; } button:active:not(:disabled) { transform: none; }
+    .claim-code.pending { animation: none; } details.manual summary::after { transition: none; } }
 `;
 
 export const SETUP_HTML = `<!doctype html>
@@ -73,11 +98,19 @@ ${SETUP_CSS}</style>
 <main>
   <div id="card" class="card">
     <h1 id="title" aria-live="polite">…</h1>
-    <form id="form" hidden autocomplete="off">
-      <input id="kod" type="text" maxlength="9" inputmode="text" autocomplete="off" autocapitalize="characters"
-        spellcheck="false" aria-label="Kod" placeholder="XXXX XXXX" />
-      <button id="send" type="submit" disabled>Poveži</button>
-    </form>
+    <section id="claim" hidden aria-label="Kod ovog gateway-a">
+      <p id="claim-code" class="claim-code pending" aria-live="polite">Pravim kod…</p>
+      <p id="claim-left" class="claim-left"></p>
+      <p class="claim-how">Na računaru ili telefonu otvorite <b>Upravljanje lokalom → Povezivanje restorana</b> i upišite ovaj kod.</p>
+    </section>
+    <details id="manual" class="manual" hidden>
+      <summary>Imate kod iz Upravljanja lokalom?</summary>
+      <form id="form" autocomplete="off">
+        <input id="kod" type="text" maxlength="9" inputmode="text" autocomplete="off" autocapitalize="characters"
+          spellcheck="false" aria-label="Kod" placeholder="XXXX XXXX" />
+        <button id="send" type="submit" disabled>Poveži</button>
+      </form>
+    </details>
     <p id="fingerprint" class="hint" hidden>Oznaka gateway-a: <b id="fp"></b></p>
     <p id="msg" class="msg" role="status"></p>
   </div>
@@ -189,6 +222,41 @@ function submitUntilPicked(send, delay, maxTries, onWaiting) {
   }
   return next();
 }
+// The countdown under the claim code. The server's expiry is an ISO time; a missing or unreadable one
+// counts as already run out, so the page never promises minutes it does not know.
+function minutesLeft(expiresAtIso, nowMs) {
+  var at = expiresAtIso ? Date.parse(expiresAtIso) : NaN;
+  if (isNaN(at)) return 0;
+  var left = Math.ceil((at - nowMs) / 60000);
+  return left > 0 ? left : 0;
+}
+// How often the page asks the status while unlinked, and whether it should ask right now: not once
+// linked (the loop is over), and not while a typed code is being sent (that path waits on its own).
+var POLL_MS = 5000;
+function shouldPoll(lastState, busy) {
+  return lastState !== 'linked' && !busy;
+}
+function describeClaimLeft(expiresAtIso, nowMs) {
+  var n = minutesLeft(expiresAtIso, nowMs);
+  return n > 0 ? 'Važi još ' + n + ' min' : 'Kod je istekao. Pravim novi…';
+}
+// The code's deadline on THIS browser's clock: the time left that the gateway reports, counted from
+// when the answer arrived. A phone or till whose clock is off the gateway's would otherwise show the
+// wrong minutes. An older gateway that sends no remaining time falls back to its absolute time.
+function claimDeadline(s, receivedAtMs) {
+  var left = s && s.claimExpiresInMs;
+  if (typeof left === 'number' && isFinite(left) && left >= 0) {
+    return new Date(receivedAtMs + left).toISOString();
+  }
+  return (s && s.claimExpiresAt) || null;
+}
+// The heading while not linked. relink: the stored credential cannot be opened on this machine, so
+// the gateway is honestly not connected and needs a new code.
+function unlinkedTitle(state) {
+  if (state === 'revoked') return 'Odvezan';
+  if (state === 'relink') return 'Gateway treba ponovo povezati. Unesite novi kod iz Upravljanja lokalom.';
+  return 'Povežite gateway sa lokalom';
+}
 function pollUntilLinked(load, delay, maxTries) {
   var tries = 0;
   function next() {
@@ -216,11 +284,16 @@ export const SETUP_JS = `(function () {
   'use strict';
   var ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   function $(id) { return document.getElementById(id); }
-  var card = $('card'), title = $('title'), form = $('form'), input = $('kod'), send = $('send');
+  var card = $('card'), title = $('title'), manual = $('manual'), input = $('kod'), send = $('send');
+  var claimBox = $('claim'), claimCode = $('claim-code'), claimLeft = $('claim-left');
+  var claimExpiresAt = null, lastState = null;
   var fpBox = $('fingerprint'), fp = $('fp'), msg = $('msg');
   var busy = false;
 ${SETUP_HELPERS_JS}
 
+  // Writes only when the text changed: title and claim code are aria-live, and a rewrite of the same
+  // words every 5 s would make a screen reader read them out again.
+  function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
   function setMsg(text, kind) { msg.textContent = text || ''; msg.className = 'msg' + (kind ? ' ' + kind : ''); }
 
   // Keeps only characters a code can contain and shows it as XXXX XXXX.
@@ -234,15 +307,34 @@ ${SETUP_HELPERS_JS}
   }
   function show(code) { return code.length > 4 ? code.slice(0, 4) + ' ' + code.slice(4) : code; }
 
+  // Shows the gateway's own claim code, or "Pravim kod…" while the first one is still being made.
+  function renderClaim(s) {
+    var code = s.state !== 'linked' ? clean(s.claimCode) : '';
+    claimBox.hidden = s.state === 'linked';
+    if (code.length === 8) {
+      setText(claimCode, show(clean(s.claimCode)));
+      claimCode.className = 'claim-code';
+      claimExpiresAt = claimDeadline(s, Date.now());
+      setText(claimLeft, describeClaimLeft(claimExpiresAt, Date.now()));
+    } else {
+      setText(claimCode, 'Pravim kod…');
+      claimCode.className = 'claim-code pending';
+      claimExpiresAt = null;
+      setText(claimLeft, '');
+    }
+  }
+
   function render(s) {
+    lastState = s.state;
+    renderClaim(s);
     card.className = 'card state-' + s.state;
     if (s.state === 'linked') {
       var where = s.restaurantName ? 'Povezan sa: ' + s.restaurantName + (s.locationName ? ' — ' + s.locationName : '') : 'Povezan';
-      title.textContent = where;
-      form.hidden = true;
+      setText(title, where);
+      manual.hidden = true;
     } else {
-      title.textContent = s.state === 'revoked' ? 'Odvezan' : 'Unesite kod';
-      form.hidden = false;
+      setText(title, unlinkedTitle(s.state));
+      manual.hidden = false;
     }
     fpBox.hidden = !(s.state !== 'linked' && s.fingerprint);
     fp.textContent = s.fingerprint || '';
@@ -265,7 +357,7 @@ ${SETUP_HELPERS_JS}
     ).then(function (linked) {
       if (linked) { setMsg('', ''); return; }
       setMsg('${GIVE_UP_TEXT}', 'err');
-      loadStatus().catch(function () { form.hidden = false; title.textContent = 'Unesite kod'; });
+      loadStatus().catch(function () { manual.hidden = false; manual.open = true; title.textContent = 'Unesite kod'; });
       busy = false;
     });
   }
@@ -293,7 +385,8 @@ ${SETUP_HELPERS_JS}
     ).then(function (answer) {
       if (answer.status === 201) {
         title.textContent = 'Povezivanje…';
-        form.hidden = true;
+        manual.hidden = true;
+        claimBox.hidden = true;
         setMsg('', '');
         waitForRestart();
         return;
@@ -311,7 +404,7 @@ ${SETUP_HELPERS_JS}
     input.value = show(code);
     send.disabled = busy || code.length !== 8;
   });
-  form.addEventListener('submit', function (e) { e.preventDefault(); submit(); });
+  $('form').addEventListener('submit', function (e) { e.preventDefault(); submit(); });
 
   // The wizard opens this page as /#kod=XXXXXXXX. The fragment never reaches a server or a log;
   // it is read once, removed from the address bar, and submitted without a click.
@@ -322,13 +415,33 @@ ${SETUP_HELPERS_JS}
     return code;
   })();
 
+  // While unlinked the page asks again every 5 s: a code that ran out is replaced, and a claim made
+  // from Upravljanje lokalom shows up as "Povezan sa" once the gateway is back from its restart.
+  // It stays quiet while a typed code is being sent (that path has its own wait), and a failed ask
+  // changes nothing: the gateway is probably restarting.
+  // A chained timeout, not an interval: the next ask is scheduled only after the last one has
+  // answered, so a slow gateway never gets overlapping asks. The loop ends once the page is linked.
+  function pollLater() {
+    if (lastState === 'linked') return;
+    setTimeout(function () {
+      if (lastState === 'linked') return;
+      if (!shouldPoll(lastState, busy)) { pollLater(); return; }
+      loadStatus().catch(function () {}).then(pollLater);
+    }, POLL_MS);
+  }
+  pollLater();
+  // The countdown moves on its own between polls, and stops with the page being linked.
+  var countdownTimer = setInterval(function () {
+    if (lastState === 'linked') { clearInterval(countdownTimer); return; }
+    if (claimExpiresAt) setText(claimLeft, describeClaimLeft(claimExpiresAt, Date.now()));
+  }, 15000);
+
   loadStatus().then(function (s) {
     if (s.state !== 'linked' && fromWizard.length === 8) {
+      manual.open = true;
       input.value = show(fromWizard);
       send.disabled = false;
       submit();
-    } else if (s.state !== 'linked') {
-      input.focus();
     }
   }).catch(function () { title.textContent = 'Gateway nije odgovorio.'; });
 })();`;

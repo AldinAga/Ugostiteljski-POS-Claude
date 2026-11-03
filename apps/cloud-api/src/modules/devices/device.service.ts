@@ -266,7 +266,13 @@ export class DeviceService {
   /** The pairing-code claim, over the same database handle (and so the same test doubles). */
   private readonly grants: DrizzleGrantStore;
 
-  async generatePairingCode(data: GeneratePairingCodeInput, createdByEmployeeId?: string) {
+  async generatePairingCode(
+    data: GeneratePairingCodeInput,
+    createdByEmployeeId?: string,
+    // Internal (gateway claim status): the code is born bound to that announcement in the same
+    // INSERT, so no moment exists in which it is live and unbound.
+    options?: { locatedAnnounceId?: string }
+  ) {
     // A till or kitchen screen is added by approving the request it sends through its gateway
     // (approveTerminalRequest). A typed code for one is refused first, before anything is read:
     // an older admin page or script asking for one learns why instead of getting a code no
@@ -301,30 +307,52 @@ export class DeviceService {
     const plaintextCode = generatePairingCode();
     const expiresAt = new Date(Date.now() + PAIRING_CODE_TTL_MS);
 
-    const [row] = await this.db
-      .insert(schema.devicePairingCodes)
-      .values({
-        id: crypto.randomUUID(),
-        tenantId: data.tenantId,
-        locationId: data.locationId ?? null,
-        deviceType: data.deviceType,
-        codeHash: hashCode(plaintextCode),
-        createdByEmployeeId: createdByEmployeeId ?? null,
-        authorityDeviceId: null,
-        kitchenStationId: null,
-        displayName: data.displayName?.trim() || null,
-        expiresAt,
-        createdAt: new Date(),
-      })
-      .returning();
+    // The route answering this is skipped by the audit interceptor (its response holds the plain
+    // code), so the code row and its audit entry are written here, together. A code minted for a
+    // claimed gateway (locatedAnnounceId) is not audited again: gateway.claim already names the
+    // claimer, and status mints one on every poll after the claim.
+    return this.db.transaction(async (tx: any) => {
+      const [row] = await tx
+        .insert(schema.devicePairingCodes)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId: data.tenantId,
+          locationId: data.locationId ?? null,
+          deviceType: data.deviceType,
+          codeHash: hashCode(plaintextCode),
+          createdByEmployeeId: createdByEmployeeId ?? null,
+          authorityDeviceId: null,
+          kitchenStationId: null,
+          displayName: data.displayName?.trim() || null,
+          locatedAnnounceId: options?.locatedAnnounceId ?? null,
+          expiresAt,
+          createdAt: new Date(),
+        })
+        .returning();
 
-    return {
-      pairingCodeId: row.id,
-      code: plaintextCode,
-      displayCode: formatCode(plaintextCode),
-      deviceType: row.deviceType,
-      expiresAt: row.expiresAt,
-    };
+      if (!options?.locatedAnnounceId) {
+        // Never the code, its hash or anything derived from it: audit_logs is read far more widely
+        // than the code's 15 minutes of life justify.
+        await tx.insert(schema.auditLogs).values({
+          tenantId: data.tenantId,
+          actorType: createdByEmployeeId ? 'employee' : 'system',
+          actorId: createdByEmployeeId ?? null,
+          action: 'device.pairing_code.create',
+          resourceType: 'device_pairing_code',
+          resourceId: row.id,
+          locationId: row.locationId ?? null,
+          metadata: { deviceType: row.deviceType, expiresAt: row.expiresAt },
+        });
+      }
+
+      return {
+        pairingCodeId: row.id,
+        code: plaintextCode,
+        displayCode: formatCode(plaintextCode),
+        deviceType: row.deviceType,
+        expiresAt: row.expiresAt,
+      };
+    });
   }
 
   /**
@@ -1180,6 +1208,22 @@ export class DeviceService {
           appVersion: data.appVersion ?? null,
           stationId: data.stationId ?? null,
         },
+      },
+      // The route is skipped by the audit interceptor: its response holds the device's long-lived
+      // credential. Written after the claim, in the same transaction, so a lost race leaves no
+      // entry. The actor is the new device; the tenant is the code row's (the device inherits
+      // it), never a client value.
+      async (tx, claimed) => {
+        await tx.insert(schema.auditLogs).values({
+          tenantId: claimed.device.tenantId,
+          actorType: 'device',
+          actorId: claimed.device.id,
+          action: 'device.pairing_code.redeem',
+          resourceType: 'device',
+          resourceId: claimed.device.id,
+          locationId: claimed.device.locationId ?? null,
+          metadata: { deviceType: claimed.device.deviceType, pairingCodeId: claimed.grant.id },
+        });
       }
     );
 

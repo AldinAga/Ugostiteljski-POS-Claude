@@ -583,3 +583,141 @@ describe('GET / when the gateway is linked: the start page chooser', () => {
     expect(res.body).not.toContain('/kasa/pairing');
   });
 });
+
+describe('setup page: the claim code', () => {
+  const claimHelpers = new Function(
+    SETUP_HELPERS_JS +
+      '; return { minutesLeft, describeClaimLeft, shouldPoll, POLL_MS, claimDeadline, unlinkedTitle };'
+  )() as {
+    minutesLeft: (expiresAtIso: string | null, nowMs: number) => number;
+    describeClaimLeft: (expiresAtIso: string | null, nowMs: number) => string;
+    shouldPoll: (lastState: string | null, busy: boolean) => boolean;
+    POLL_MS: number;
+    claimDeadline: (status: Record<string, unknown>, receivedAtMs: number) => string | null;
+    unlinkedTitle: (state: string) => string;
+  };
+  const NOW = Date.parse('2026-11-03T10:00:00.000Z');
+  const inMs = (ms: number) => new Date(NOW + ms).toISOString();
+
+  async function page() {
+    const app = Fastify();
+    registerAdminPage(app);
+    const html = (await app.inject({ method: 'GET', url: '/' })).body;
+    const js = (await app.inject({ method: 'GET', url: '/setup.js' })).body;
+    await app.close();
+    return { html, js };
+  }
+
+  it('has a claim block and shows the code as XXXX XXXX with the instruction', async () => {
+    const { html, js } = await page();
+    expect(html).toMatch(/id="claim"/);
+    expect(html).toMatch(/id="claim-code"/);
+    expect(html).toContain(
+      'Na računaru ili telefonu otvorite <b>Upravljanje lokalom → Povezivanje restorana</b> i upišite ovaj kod.'
+    );
+    // Nothing is typed on this screen, so the heading while the code is shown is not "Unesite kod".
+    expect(js).toContain('setText(title, unlinkedTitle(s.state))');
+    expect(claimHelpers.unlinkedTitle('unlinked')).toBe('Povežite gateway sa lokalom');
+    expect(claimHelpers.unlinkedTitle('revoked')).toBe('Odvezan');
+    expect(js).toContain('Pravim kod…');
+    expect(js).toContain('s.claimCode');
+    expect(js).toContain('s.claimExpiresAt');
+    // The same XXXX XXXX formatting the typed field uses.
+    expect(js).toMatch(/show\(clean\(s\.claimCode\)\)/);
+  });
+
+  it('keeps the typed-code form, folded inside a details element', async () => {
+    const { html } = await page();
+    const details = html.match(/<details[^>]*>([\s\S]*?)<\/details>/);
+    expect(details).not.toBeNull();
+    expect(details![1]).toMatch(
+      /<summary[^>]*>\s*Imate kod iz Upravljanja lokalom\?\s*<\/summary>/
+    );
+    expect(details![1]).toContain('id="form"');
+    expect(details![1]).toContain('maxlength="9"');
+  });
+
+  it('sets the code large enough to read from 2 m, in both themes, and honours reduced motion', async () => {
+    const { html } = await page();
+    const rule = html.match(/\.claim-code\s*\{[^}]*\}/);
+    expect(rule).not.toBeNull();
+    expect(rule![0]).toMatch(/monospace/);
+    expect(rule![0]).toMatch(/letter-spacing/);
+    // Smallest value of the clamp (or a plain value) must be at least 56px = 3.5rem.
+    const size =
+      rule![0].match(/(?:font-size:|font:\s*\d+)\s*clamp\(\s*([\d.]+)rem/) ??
+      rule![0].match(/(?:font-size:|font:\s*\d+)\s*([\d.]+)rem/);
+    expect(size).not.toBeNull();
+    expect(parseFloat(size![1]!)).toBeGreaterThanOrEqual(3.5);
+    expect(rule![0]).toContain('var(--text)');
+    expect(html).toMatch(/prefers-reduced-motion[\s\S]*claim/);
+  });
+
+  it('counts whole minutes up and never below zero', () => {
+    expect(claimHelpers.minutesLeft(inMs(15 * 60_000), NOW)).toBe(15);
+    expect(claimHelpers.minutesLeft(inMs(14 * 60_000 + 1), NOW)).toBe(15);
+    expect(claimHelpers.minutesLeft(inMs(30_000), NOW)).toBe(1);
+    expect(claimHelpers.minutesLeft(inMs(-5_000), NOW)).toBe(0);
+    expect(claimHelpers.minutesLeft(null, NOW)).toBe(0);
+    expect(claimHelpers.minutesLeft('not a date', NOW)).toBe(0);
+  });
+
+  it('counts down from the time left by the gateway clock, anchored to the browser receive time', async () => {
+    // The browser's clock is 20 minutes off the gateway's: the absolute time would already be past.
+    const status = { claimExpiresAt: inMs(-20 * 60_000), claimExpiresInMs: 9 * 60_000 };
+    const deadline = claimHelpers.claimDeadline(status, NOW);
+    expect(claimHelpers.describeClaimLeft(deadline, NOW)).toBe('Važi još 9 min');
+    // An older gateway without the remaining time falls back to its absolute time.
+    expect(claimHelpers.claimDeadline({ claimExpiresAt: inMs(60_000) }, NOW)).toBe(inMs(60_000));
+    expect(claimHelpers.claimDeadline({}, NOW)).toBeNull();
+    const { js } = await page();
+    expect(js).toContain('claimExpiresAt = claimDeadline(s, Date.now())');
+  });
+
+  it('a credential the gateway cannot open asks honestly for a new link', () => {
+    expect(claimHelpers.unlinkedTitle('relink')).toBe(
+      'Gateway treba ponovo povezati. Unesite novi kod iz Upravljanja lokalom.'
+    );
+    // It is not linked, so the page keeps asking and keeps showing the claim code.
+    expect(claimHelpers.shouldPoll('relink', false)).toBe(true);
+  });
+
+  it('words the countdown, and says so when the code has run out', () => {
+    expect(claimHelpers.describeClaimLeft(inMs(7 * 60_000), NOW)).toBe('Važi još 7 min');
+    expect(claimHelpers.describeClaimLeft(inMs(-1), NOW)).toBe('Kod je istekao. Pravim novi…');
+  });
+
+  it('polls the status while unlinked so a fresh code appears without a reload', async () => {
+    const { js } = await page();
+    expect(claimHelpers.POLL_MS).toBe(5000);
+    expect(js).toMatch(/setTimeout\(function \(\) \{[\s\S]*?\}, POLL_MS\)/);
+    // The next ask is chained after the last answer, never a fixed interval that can overlap.
+    expect(js).not.toMatch(/setInterval\(poll/);
+    expect(js).toContain('.then(pollLater)');
+  });
+
+  it('asks the status while unlinked or revoked, not while linked or sending a typed code', () => {
+    expect(claimHelpers.shouldPoll('unlinked', false)).toBe(true);
+    expect(claimHelpers.shouldPoll('revoked', false)).toBe(true);
+    expect(claimHelpers.shouldPoll(null, false)).toBe(true);
+    expect(claimHelpers.shouldPoll('linked', false)).toBe(false);
+    expect(claimHelpers.shouldPoll('unlinked', true)).toBe(false);
+  });
+
+  it('stops its timers once linked and does not rewrite unchanged live-region text', async () => {
+    const { js } = await page();
+    expect(js).toMatch(
+      /if \(lastState === 'linked'\) \{ clearInterval\(countdownTimer\); return; \}/
+    );
+    expect(js).toContain('function setText(el, text) { if (el.textContent !== text)');
+    expect(js).toContain('setText(claimCode, show(clean(s.claimCode)))');
+    expect(js).toContain('setText(title,');
+  });
+
+  it('keeps a visible chevron on the folded summary, still under reduced motion', async () => {
+    const { html } = await page();
+    expect(html).toMatch(/details\.manual summary::after\s*\{[^}]*content:/);
+    expect(html).toMatch(/details\.manual\[open\] summary::after\s*\{[^}]*rotate/);
+    expect(html).toMatch(/prefers-reduced-motion[\s\S]*summary::after \{ transition: none; \}/);
+  });
+});

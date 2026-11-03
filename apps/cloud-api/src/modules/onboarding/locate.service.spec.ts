@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import { LocateService, fingerprintOf, normalizeLanUrl } from './locate.service';
+import { CLAIM_CODE_TTL_MS, generateClaimCode, normalizeClaimCode } from './claim-code';
 
 // The database behaviour (code required, tenant scoping, announcement window) is proven against
 // real SQL in test/postgres/locate.postgres.spec.ts. What is checkable without a database is
@@ -60,5 +61,28 @@ describe('LocateService without a database', () => {
     ])('refuses %p', (input) => {
       expect(() => normalizeLanUrl(input)).toThrow(BadRequestException);
     });
+  });
+});
+
+describe('claim code', () => {
+  it('normalizeClaimCode uppercases and strips everything outside the alphabet', () => {
+    expect(normalizeClaimCode('abcd-efgh ')).toBe('ABCDEFGH');
+    expect(normalizeClaimCode('ab cd\tEF_gh')).toBe('ABCDEFGH');
+    // 0, 1, O and I are not in the alphabet, so they are dropped rather than guessed at.
+    expect(normalizeClaimCode('0O1I-ab23')).toBe('AB23');
+  });
+
+  it('generateClaimCode makes 8 characters from the pairing alphabet and varies', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 50; i++) {
+      const code = generateClaimCode();
+      expect(code).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/);
+      seen.add(code);
+    }
+    expect(seen.size).toBeGreaterThan(45);
+  });
+
+  it('lives for 15 minutes', () => {
+    expect(CLAIM_CODE_TTL_MS).toBe(15 * 60_000);
   });
 });

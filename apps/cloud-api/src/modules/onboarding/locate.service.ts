@@ -15,6 +15,7 @@ import { PAIRING_CODE_ALPHABET, isWellFormedCode, normalizeCode } from '@pos/con
 import { hashCode } from '@platform/onboarding/pairing/node';
 import { and, asc, eq, gt, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
+import { CLAIM_CODE_TTL_MS, generateClaimCode } from './claim-code';
 
 /** Injection token for the clock, so tests can move time instead of sleeping. */
 export const LOCATE_CLOCK = 'LOCATE_CLOCK';
@@ -201,6 +202,9 @@ export class LocateService {
           and(
             eq(schema.gatewayAnnouncements.publicIp, callerIp),
             isNotNull(schema.gatewayAnnouncements.secretHash),
+            // An owner already claimed this gateway by its own code; it is spoken for and must not
+            // be offered to a second link code as well.
+            isNull(schema.gatewayAnnouncements.claimedAt),
             gt(
               schema.gatewayAnnouncements.lastSeenAt,
               new Date(now.getTime() - ANNOUNCEMENT_WINDOW_MS)
@@ -287,6 +291,8 @@ export class LocateService {
           and(
             eq(schema.gatewayAnnouncements.publicIp, code.locatedIp),
             isNotNull(schema.gatewayAnnouncements.secretHash),
+            // Claimed by its own code: not a candidate, as in locate.
+            isNull(schema.gatewayAnnouncements.claimedAt),
             gt(
               schema.gatewayAnnouncements.lastSeenAt,
               new Date(now.getTime() - ANNOUNCEMENT_WINDOW_MS)
@@ -349,6 +355,7 @@ export class LocateService {
                 where ${schema.gatewayAnnouncements.announceId} = ${announceId}
                   and ${schema.gatewayAnnouncements.publicIp} = ${schema.devicePairingCodes.locatedIp}
                   and ${schema.gatewayAnnouncements.secretHash} is not null
+                  and ${schema.gatewayAnnouncements.claimedAt} is null
                   and ${schema.gatewayAnnouncements.lastSeenAt} > ${liveSince})`
         )
       )
@@ -385,9 +392,20 @@ export class LocateService {
    * announces cannot both slip under the cap.
    */
   async announce(
-    input: { announceId: string; lanUrls: string[]; hostname: string; secret?: string },
+    input: {
+      announceId: string;
+      lanUrls: string[];
+      hostname: string;
+      secret?: string;
+      wantClaimCode?: boolean;
+    },
     callerIp: string
-  ): Promise<{ ok: true; secret?: string }> {
+  ): Promise<{
+    ok: true;
+    secret?: string;
+    claim?: { code: string; expiresAt: string; expiresInMs: number };
+    claimed?: true;
+  }> {
     if (isPrivateOrLoopbackIp(callerIp)) {
       throw new ServiceUnavailableException(
         'Server ne vidi javnu adresu uređaja (proxy nije ispravno podešen), pa gateway ne može da se objavi.'
@@ -429,7 +447,7 @@ export class LocateService {
         );
       }
       const secret = existing ? undefined : crypto.randomBytes(32).toString('hex');
-      await tx
+      const [upserted]: { claimedAt: Date | null }[] = await tx
         .insert(schema.gatewayAnnouncements)
         .values({
           announceId: input.announceId,
@@ -443,7 +461,8 @@ export class LocateService {
         .onConflictDoUpdate({
           target: schema.gatewayAnnouncements.announceId,
           set: { publicIp: callerIp, lanUrls, hostname: input.hostname, lastSeenAt: now },
-        });
+        })
+        .returning({ claimedAt: schema.gatewayAnnouncements.claimedAt });
       await tx
         .delete(schema.gatewayAnnouncements)
         .where(
@@ -455,7 +474,43 @@ export class LocateService {
             )
           )
         );
-      return secret ? { ok: true as const, secret } : { ok: true as const };
+      // Mint only past the secret check above (first announce, or the matching secret), and only
+      // while nobody has claimed the announcement. The UPDATE itself is the guard: a claim that
+      // lands between the upsert and here leaves claimed_at set and this matches no row.
+      let claim: { code: string; expiresAt: string; expiresInMs: number } | undefined;
+      // Claimed but not yet redeemed: the gateway must keep polling the status route even after its
+      // code ran out by its own clock, or a claim made in the code's last seconds strands it (no
+      // new code is ever minted for a claimed row, so it would wait for one forever).
+      let claimed = Boolean(upserted?.claimedAt);
+      if (input.wantClaimCode) {
+        const code = generateClaimCode();
+        const expiresAt = new Date(now.getTime() + CLAIM_CODE_TTL_MS);
+        const minted = await tx
+          .update(schema.gatewayAnnouncements)
+          .set({ claimCodeHash: sha256Hex(code), claimExpiresAt: expiresAt })
+          .where(
+            and(
+              eq(schema.gatewayAnnouncements.announceId, input.announceId),
+              isNull(schema.gatewayAnnouncements.claimedAt)
+            )
+          )
+          .returning({ announceId: schema.gatewayAnnouncements.announceId });
+        // expiresInMs is what the gateway keeps (receive time + TTL): its own clock may be far off
+        // the cloud's. expiresAt stays for a gateway that still reads it.
+        if (minted.length > 0) {
+          claim = { code, expiresAt: expiresAt.toISOString(), expiresInMs: CLAIM_CODE_TTL_MS };
+        } else {
+          // The upserted row exists and the only other predicate is claimed_at IS NULL: a claim
+          // landed between the upsert and here.
+          claimed = true;
+        }
+      }
+      return {
+        ok: true as const,
+        ...(secret ? { secret } : {}),
+        ...(claim ? { claim } : {}),
+        ...(claimed ? { claimed: true as const } : {}),
+      };
     });
   }
 

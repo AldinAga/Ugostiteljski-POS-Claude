@@ -2340,6 +2340,16 @@ export const gatewayAnnouncements = pgTable(
     // SHA-256 of the secret returned once to the announcing gateway; null on pre-0042 rows.
     secretHash: varchar('secret_hash', { length: 64 }),
     firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    // Claim code (0049): SHA-256 of the 8-char code the gateway shows; the plain code is returned
+    // once at mint and never stored. Valid 15 minutes from minting.
+    claimCodeHash: varchar('claim_code_hash', { length: 64 }),
+    claimExpiresAt: timestamp('claim_expires_at', { withTimezone: true }),
+    // Filled by the one conditional UPDATE that binds the announcement to a tenant + location.
+    // claimedAt non-null means announce must not mint another code for it.
+    claimedTenantId: uuid('claimed_tenant_id'),
+    claimedLocationId: uuid('claimed_location_id'),
+    claimedBy: varchar('claimed_by', { length: 64 }),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }),
   },
   (table) => ({
     ipSeenIdx: index('gateway_announcements_ip_seen_idx').on(table.publicIp, table.lastSeenAt),

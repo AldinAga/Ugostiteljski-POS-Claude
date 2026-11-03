@@ -1528,6 +1528,17 @@ export function useSelectGateway() {
   });
 }
 
+/**
+ * POST /devices/gateway-claims: the owner types the code the gateway shows on its own screen. Every
+ * miss is the same 404 ("Kod nije ispravan ili je istekao."), so the caller shows the server text.
+ */
+export function useClaimGateway() {
+  return useMutation({
+    mutationFn: (data: { code: string; locationId: string }) =>
+      apiClient.post<{ hostname: string; lanUrls: string[] }>('/devices/gateway-claims', data),
+  });
+}
+
 // ============================================
 // First-run onboarding ("Prvo pokretanje")
 // ============================================
