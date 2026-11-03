@@ -16,6 +16,9 @@ import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { DeviceService } from './device.service';
+import { GatewayClaimService } from './gateway-claim.service';
+import { ClaimGatewayDto, GatewayClaimStatusDto } from './gateway-claim.dto';
+import { SkipAudit } from '../audit/audit.decorator';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import {
   AcknowledgeTerminalDecisionsDto,
@@ -48,7 +51,8 @@ export class DeviceController {
   constructor(
     private readonly deviceService: DeviceService,
     private readonly config: ConfigService,
-    private readonly ed25519: Ed25519Service
+    private readonly ed25519: Ed25519Service,
+    private readonly gatewayClaims: GatewayClaimService
   ) {}
 
   @Get('trust-keys')
@@ -74,6 +78,45 @@ export class DeviceController {
     return {
       employeeAssertion: { keyId, publicKey: this.ed25519.publicKeyFromPrivate(privateKey) },
     };
+  }
+
+  @Post('gateway-claims')
+  @RequirePermission('settings.manage')
+  // Per IP through the global throttler, the per-user pattern routes here use:
+  // PrincipalThrottleGuard keys on gateway/terminal/authDevice principals only. 10 tries a
+  // minute makes guessing an 8-character code (32^8) hopeless inside its 15 minutes.
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Claim a gateway by the code it shows: binds it to a location' })
+  @ApiResponse({ status: 201, description: 'Gateway found; its name and LAN addresses' })
+  @ApiResponse({ status: 404, description: 'Code unknown, expired, used, or location not yours' })
+  claimGateway(@Body() body: ClaimGatewayDto, @Req() request: any) {
+    // Tenant and user come from the authenticated request only; the body names a location,
+    // which the service checks belongs to that tenant.
+    return this.gatewayClaims.claim(
+      request.tenantId,
+      request.employeeId,
+      body.code,
+      body.locationId
+    );
+  }
+
+  @Post('gateway-claims/status')
+  @SkipAuth()
+  @SkipTenancy()
+  // The response carries a pairing code and the route has no tenant: the interceptor would store
+  // the code in audit_logs on every poll.
+  @SkipAudit()
+  @Throttle({ default: { limit: 40, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Polled by an unlinked gateway: has its code been claimed? If so, a fresh pairing code. ' +
+      'Authenticated by the announcement secret; a wrong secret reads as not claimed.',
+  })
+  @ApiResponse({ status: 200, description: '{ claimed: false } or { claimed: true, code }' })
+  claimStatus(@Body() body: GatewayClaimStatusDto) {
+    return this.gatewayClaims.status(body.announceId, body.secret);
   }
 
   @Post('pairing-codes')

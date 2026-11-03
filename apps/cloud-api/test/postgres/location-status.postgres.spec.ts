@@ -160,7 +160,7 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
       'location-status'
     );
     expect(names.indexOf('locationStatus')).toBeLessThan(names.indexOf('findById'));
-    const controller = new DeviceController(service, {} as any, {} as any);
+    const controller = new DeviceController(service, {} as any, {} as any, {} as any);
     expect(Array.isArray(await controller.findAll({ tenantId: a.tenantId }))).toBe(true);
   });
 
