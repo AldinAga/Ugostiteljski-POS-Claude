@@ -8,8 +8,8 @@ import {
   getLinkState,
   linkToCloud,
   tryBeginLink,
-  readCloudLink,
-  type CloudLink,
+  readCloudLinkMeta,
+  type CloudLinkMeta,
   type LinkState,
   type LinkToCloudInput,
 } from '../bootstrap/cloud-link.js';
@@ -96,9 +96,9 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
     }
   }
 
-  function storedLink(): CloudLink | null {
+  function storedLink(): CloudLinkMeta | null {
     try {
-      return readCloudLink(config.dataDir);
+      return readCloudLinkMeta(config.dataDir);
     } catch {
       return null;
     }

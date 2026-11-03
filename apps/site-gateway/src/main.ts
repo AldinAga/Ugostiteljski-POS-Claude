@@ -14,7 +14,7 @@ import {
   isLinkedOrHandConfigured,
   linkToCloud,
   tryBeginLink,
-  readCloudLink,
+  readCloudLinkMeta,
   setLinkState,
 } from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
@@ -261,7 +261,7 @@ async function bootstrap() {
   registerAdminPage(gateway, {
     isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
     // A hand-configured gateway has no link file, so no names: the chooser says just "Povezan".
-    linkedNames: () => readCloudLink(config.dataDir),
+    linkedNames: () => readCloudLinkMeta(config.dataDir),
   });
   registerCloudLinkRoutes(gateway, {
     config,

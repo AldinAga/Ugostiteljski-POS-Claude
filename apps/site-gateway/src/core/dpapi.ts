@@ -30,14 +30,24 @@ function runPowerShell(script: string, stdin: string): string {
     input: stdin,
     encoding: 'utf8',
     windowsHide: true,
+    // A hung PowerShell becomes the honest error below, not a frozen gateway.
+    timeout: 15_000,
     stdio: ['pipe', 'pipe', 'pipe'],
   }).trim();
 }
 
-/** First line of the failure only: PowerShell stderr never carries the secret (it is on stdin). */
+/**
+ * PowerShell's own reason: the first non-empty stderr line. err.message is the command line,
+ * which is useless to an operator. The secret is on stdin, so stderr never carries it.
+ */
 function firstLine(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  return msg.split(/\r?\n/)[0].slice(0, 200);
+  const stderr = (err as { stderr?: unknown })?.stderr;
+  const text =
+    typeof stderr === 'string' ? stderr : Buffer.isBuffer(stderr) ? stderr.toString() : '';
+  const line = text.split('\n').find((l) => l.trim() !== '');
+  if (line) return line.trim().slice(0, 200);
+  const code = (err as { code?: unknown })?.code;
+  return typeof code === 'string' ? code : 'nepoznata greška';
 }
 
 export function protectSecret(plain: string): string {

@@ -14,9 +14,12 @@ import {
   linkToCloud,
   normalizeCloudApiUrl,
   readCloudLink,
+  readCloudLinkMeta,
   tryBeginLink,
   type CloudLink,
 } from './cloud-link.js';
+import { registerAdminPage } from '../api/admin-page.js';
+import * as dpapi from '../core/dpapi.js';
 import { registerCloudLinkRoutes } from '../api/cloud-link-routes.js';
 import { hasUnsyncedEvents } from '../components/outbox-status.js';
 import { setLocalConfig } from '../core/local-config.js';
@@ -25,6 +28,12 @@ import { DeviceAuthService, registerDeviceAuth, sha256Hex } from '../core/device
 import { runMigrations } from '../database/migrate.js';
 import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
 import type { Config } from '../config/index.js';
+
+// Passthrough by default; a test makes unprotectSecret throw to prove a path never decrypts.
+vi.mock('../core/dpapi.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../core/dpapi.js')>();
+  return { ...real, unprotectSecret: vi.fn(real.unprotectSecret) };
+});
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const LOCATION = '22222222-2222-4222-8222-222222222222';
@@ -1016,6 +1025,40 @@ describe('GET /api/setup-status', () => {
       claimExpiresAt: null,
     });
     expect(res.body).not.toMatch(UUID_RE);
+  });
+
+  it('never decrypts the credential: names come from the metadata read', async () => {
+    writeLink(storedLink({ restaurantName: 'Kafana Centar', locationName: 'Sala' }));
+    const unprotect = vi.mocked(dpapi.unprotectSecret);
+    unprotect.mockClear();
+    unprotect.mockImplementation(() => {
+      throw new Error('DPAPI must not run on a public route');
+    });
+    try {
+      const { app } = await makeStatusApp({ DEVICE_ID: DEVICE, TENANT_ID: TENANT } as any);
+      const res = await app.inject({ method: 'GET', url: '/api/setup-status' });
+      expect(res.json()).toMatchObject({ restaurantName: 'Kafana Centar', locationName: 'Sala' });
+      const info = await app.inject({
+        method: 'GET',
+        url: '/api/cloud-link',
+        headers: { 'x-gateway-admin-token': 'operator-token-123' },
+      });
+      expect(info.json()).toMatchObject({ locationName: 'Sala' });
+      expect(info.body).not.toContain('deviceCredential');
+
+      const page = Fastify();
+      registerAdminPage(page, {
+        isLinked: () => true,
+        linkedNames: () => readCloudLinkMeta(dataDir),
+      });
+      const html = await page.inject({ method: 'GET', url: '/' });
+      expect(html.body).toContain('Kafana Centar');
+      expect(unprotect).not.toHaveBeenCalled();
+    } finally {
+      unprotect.mockReset();
+      const real = await vi.importActual<typeof import('../core/dpapi.js')>('../core/dpapi.js');
+      unprotect.mockImplementation(real.unprotectSecret);
+    }
   });
 
   it('unlinked: nothing is claimed, no names, no licence', async () => {

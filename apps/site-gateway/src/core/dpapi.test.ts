@@ -21,6 +21,10 @@ describe('dpapi', () => {
     expect(unprotectSecret('plain')).toBe('plain');
   });
 
+  it.runIf(!win)('refuses a Windows-protected value off Windows instead of returning it', () => {
+    expect(() => unprotectSecret('dpapi:v1:AAAA')).toThrow(/DPAPI/);
+  });
+
   it('passes a legacy plain value through unchanged', () => {
     expect(unprotectSecret('f'.repeat(64))).toBe('f'.repeat(64));
   });

@@ -105,7 +105,10 @@ export function isLinkedOrHandConfigured(
   return !hasFile && Boolean(config.DEVICE_ID && config.DEVICE_CREDENTIAL);
 }
 
-export function readCloudLink(dataDir: string): CloudLink | null {
+/** The stored link without its credential: what names, status and tenant checks need. */
+export type CloudLinkMeta = Omit<CloudLink, 'deviceCredential'>;
+
+function parseCloudLinkFile(dataDir: string): CloudLink | null {
   let raw: string;
   try {
     raw = fs.readFileSync(cloudLinkPath(dataDir), 'utf8');
@@ -117,8 +120,27 @@ export function readCloudLink(dataDir: string): CloudLink | null {
   if (!parsed.deviceId || !parsed.deviceCredential || !parsed.tenantId || !parsed.cloudApiUrl) {
     throw new Error(`${CLOUD_LINK_FILENAME} is missing required fields`);
   }
-  // The file holds the DPAPI form on Windows; every caller sees the plain credential.
-  return { ...(parsed as CloudLink), deviceCredential: unprotectSecret(parsed.deviceCredential) };
+  return parsed as CloudLink;
+}
+
+/**
+ * Reads the link WITHOUT decrypting the credential. Public per-request routes (setup status, the
+ * owner's page) only need names, and unprotecting spawns a synchronous PowerShell that would
+ * stall the gateway's event loop on every reload; a DPAPI failure must not blank the names either.
+ */
+export function readCloudLinkMeta(dataDir: string): CloudLinkMeta | null {
+  const parsed = parseCloudLinkFile(dataDir);
+  if (!parsed) return null;
+  const { deviceCredential: _protected, ...meta } = parsed;
+  return meta;
+}
+
+/** Reads the link with the plain credential. Only for code that actually uses the credential. */
+export function readCloudLink(dataDir: string): CloudLink | null {
+  const parsed = parseCloudLinkFile(dataDir);
+  if (!parsed) return null;
+  // The file holds the DPAPI form on Windows; the caller gets the plain credential.
+  return { ...parsed, deviceCredential: unprotectSecret(parsed.deviceCredential) };
 }
 
 export interface ApplyCloudLinkResult {
@@ -351,7 +373,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   if (state === 'linked') {
     throw new CloudLinkError('Gateway je već povezan sa oblakom.', 409);
   }
-  const previous = state === 'revoked' ? readCloudLink(input.dataDir) : null;
+  const previous = state === 'revoked' ? readCloudLinkMeta(input.dataDir) : null;
   // Only asked for when there is something to protect: receipts the cloud does not have yet.
   const expectedTenantId =
     previous && input.db && hasUnsyncedEvents(input.db) ? previous.tenantId : undefined;
