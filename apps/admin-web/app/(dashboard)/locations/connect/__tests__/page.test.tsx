@@ -303,6 +303,7 @@ describe('Povezivanje restorana wizard', () => {
       expect(field().getAttribute('autocapitalize')).toBe('characters');
       expect(connect().disabled).toBe(true);
       expect(issueGateway).not.toHaveBeenCalled();
+      expect(locate).not.toHaveBeenCalled();
     });
 
     it('shows XXXX XXXX while typing and sends the normalized code with the location', async () => {
@@ -369,6 +370,58 @@ describe('Povezivanje restorana wizard', () => {
       await submit();
       expect(screen.getByRole('alert').textContent).toBe('Kod nije ispravan ili je istekao.');
       expect(screen.queryByText(/se povezuje/)).toBeNull();
+    });
+
+    it.each([
+      [429, 'Previše pokušaja. Sačekajte minut pa pokušajte ponovo.'],
+      [403, 'Nemate dozvolu za povezivanje gateway-a.'],
+      [500, 'Povezivanje nije uspelo. Pokušajte ponovo.'],
+      [undefined, 'Povezivanje nije uspelo. Pokušajte ponovo.'],
+    ])('maps status %s to the Serbian text', async (status, text) => {
+      claim.mockRejectedValue(Object.assign(new Error('Too Many Requests'), { status }));
+      render(<ConnectRestaurantPage />);
+      await chooseLocation();
+      typeCode('ABCDEFGH');
+      await submit();
+      expect(screen.getByRole('alert').textContent).toBe(text);
+    });
+
+    it('explains why a character outside the alphabet keeps the button disabled', async () => {
+      render(<ConnectRestaurantPage />);
+      await chooseLocation();
+      expect(screen.queryByText(/Kod ne sadrži 0, 1, O ni I/)).toBeNull();
+      expect(field().getAttribute('aria-invalid')).not.toBe('true');
+      typeCode('ABCDEFG0');
+      const hint = screen.getByText(
+        'Kod ne sadrži 0, 1, O ni I. Proverite da li je to slovo ili cifra.'
+      );
+      expect(field().getAttribute('aria-invalid')).toBe('true');
+      expect(field().getAttribute('aria-describedby')).toBe(hint.id);
+      typeCode('ABCDEFGH');
+      expect(screen.queryByText(/Kod ne sadrži 0, 1, O ni I/)).toBeNull();
+    });
+
+    it('two rapid submits make one claim call', async () => {
+      claim.mockReturnValue(new Promise(() => {}));
+      render(<ConnectRestaurantPage />);
+      await chooseLocation();
+      typeCode('ABCDEFGH');
+      await act(async () => {
+        fireEvent.submit(field().closest('form')!);
+        fireEvent.submit(field().closest('form')!);
+      });
+      expect(claim).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears the error as soon as the code is edited', async () => {
+      claim.mockRejectedValue(new Error('Kod nije ispravan ili je istekao.'));
+      render(<ConnectRestaurantPage />);
+      await chooseLocation();
+      typeCode('ABCDEFGH');
+      await submit();
+      expect(screen.getByRole('alert')).toBeTruthy();
+      typeCode('ABCDEFG');
+      expect(screen.queryByRole('alert')).toBeNull();
     });
 
     it('Gateway ne prikazuje kod? runs the existing code generation', async () => {

@@ -140,6 +140,7 @@ export default function ConnectRestaurantPage() {
   const gatewayCandidates = useGatewayCandidates();
   const selectGateway = useSelectGateway();
   const claimGateway = useClaimGateway();
+  const claiming = useRef(false);
   const statusQuery = usePairingCodeStatus(issued?.pairingCodeId ?? null);
   const status = statusQuery.data;
   const devicesQuery = useLocationDevices(locationId || null);
@@ -174,6 +175,8 @@ export default function ConnectRestaurantPage() {
   const expired = Boolean(issued) && (gatewayLeft === null || Boolean(status?.expired));
   const selectedLocation = locations.find((l) => l.id === locationId);
   const half = PAIRING_CODE_LENGTH / 2;
+  // Characters the code alphabet never contains (0, 1, O, I ...) are kept so the typo stays visible.
+  const hasInvalidChars = !/^[A-HJ-NP-Z2-9]*$/.test(typed);
   const typedDisplay = typed.length > half ? `${typed.slice(0, half)} ${typed.slice(half)}` : typed;
 
   // Ask the cloud which gateways were offered for this code while it waits. The route is matched
@@ -258,7 +261,9 @@ export default function ConnectRestaurantPage() {
   }
 
   async function submitTypedCode() {
-    if (!isWellFormedCode(typed) || claimGateway.isPending) return;
+    // The ref closes the gap before isPending renders: two quick Enters must make one claim.
+    if (!isWellFormedCode(typed) || claiming.current) return;
+    claiming.current = true;
     setError(null);
     try {
       const result = await claimGateway.mutateAsync({
@@ -267,8 +272,15 @@ export default function ConnectRestaurantPage() {
       });
       setClaimedHost(result.hostname);
     } catch (err) {
-      // The cloud answers every miss with the same text; show it as it is.
-      setError(errorText(err, 'Povezivanje nije uspelo. Pokušajte ponovo.'));
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 429) setError('Previše pokušaja. Sačekajte minut pa pokušajte ponovo.');
+      else if (status === 403) setError('Nemate dozvolu za povezivanje gateway-a.');
+      // Every miss is the same 404 text from the cloud; show it as it is. Any other failure
+      // (network, 5xx) gets the generic line, never a raw English message.
+      else if (status === 404) setError(errorText(err, 'Kod nije ispravan ili je istekao.'));
+      else setError('Povezivanje nije uspelo. Pokušajte ponovo.');
+    } finally {
+      claiming.current = false;
     }
   }
 
@@ -543,15 +555,26 @@ export default function ConnectRestaurantPage() {
                     autoFocus
                     placeholder="XXXX XXXX"
                     value={typedDisplay}
-                    onChange={(e) =>
+                    aria-invalid={hasInvalidChars}
+                    aria-describedby={hasInvalidChars ? 'gateway-claim-code-hint' : undefined}
+                    onChange={(e) => {
+                      setError(null);
                       setTyped(
                         normalizeCode(e.target.value)
                           .replace(/[^A-Z0-9]/g, '')
                           .slice(0, PAIRING_CODE_LENGTH)
-                      )
-                    }
+                      );
+                    }}
                     className="w-full rounded-xl border border-gray-300 bg-white px-4 py-4 text-center font-mono text-3xl font-bold tracking-[0.2em] text-gray-900 placeholder:text-gray-300 focus:border-primary-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 dark:border-white/15 dark:bg-white/5 dark:text-white dark:placeholder:text-gray-600 sm:text-4xl"
                   />
+                  {hasInvalidChars && (
+                    <p
+                      id="gateway-claim-code-hint"
+                      className="mt-2 text-center text-sm text-amber-700 dark:text-amber-300"
+                    >
+                      Kod ne sadrži 0, 1, O ni I. Proverite da li je to slovo ili cifra.
+                    </p>
+                  )}
                 </div>
                 <button
                   type="submit"
@@ -576,7 +599,7 @@ export default function ConnectRestaurantPage() {
                   }}
                   className="font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 dark:text-primary-300"
                 >
-                  Unesi drugi kod
+                  Unesite drugi kod
                 </button>
               )}
               <button
