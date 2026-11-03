@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
+import { protectSecret, unprotectSecret } from '../core/dpapi.js';
 import { deleteLocalConfig, getLocalConfig, setLocalConfig } from '../core/local-config.js';
 import { hasUnsyncedEvents } from '../components/outbox-status.js';
 import {
@@ -116,7 +117,8 @@ export function readCloudLink(dataDir: string): CloudLink | null {
   if (!parsed.deviceId || !parsed.deviceCredential || !parsed.tenantId || !parsed.cloudApiUrl) {
     throw new Error(`${CLOUD_LINK_FILENAME} is missing required fields`);
   }
-  return parsed as CloudLink;
+  // The file holds the DPAPI form on Windows; every caller sees the plain credential.
+  return { ...(parsed as CloudLink), deviceCredential: unprotectSecret(parsed.deviceCredential) };
 }
 
 export interface ApplyCloudLinkResult {
@@ -449,7 +451,9 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
 
   fs.mkdirSync(input.dataDir, { recursive: true });
   const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(link, null, 2), { mode: 0o600 });
+  // Protect before the temp file exists: a failure leaves nothing on disk and no half link.
+  const onDisk: CloudLink = { ...link, deviceCredential: protectSecret(link.deviceCredential) };
+  fs.writeFileSync(temp, JSON.stringify(onDisk, null, 2), { mode: 0o600 });
   if (previous) {
     replaceRevokedLink(input.dataDir, target, temp);
   } else {

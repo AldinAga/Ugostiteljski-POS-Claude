@@ -215,6 +215,12 @@ describe('linkToCloud', () => {
     });
     // The activation code is a secret for the licence step only; it is never kept in the link.
     expect(fs.readFileSync(cloudLinkPath(dataDir), 'utf8')).not.toContain('AKT7Q2M9XP');
+    // On Windows the credential on disk is DPAPI-protected; readCloudLink gives the plain one back.
+    if (process.platform === 'win32') {
+      const onDisk = JSON.parse(fs.readFileSync(cloudLinkPath(dataDir), 'utf8'));
+      expect(onDisk.deviceCredential.startsWith('dpapi:v1:')).toBe(true);
+      expect(JSON.stringify(onDisk)).not.toContain('f'.repeat(64));
+    }
     if (process.platform !== 'win32') {
       expect(fs.statSync(cloudLinkPath(dataDir)).mode & 0o077).toBe(0);
     }
