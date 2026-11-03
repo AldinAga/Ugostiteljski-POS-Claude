@@ -586,10 +586,12 @@ describe('GET / when the gateway is linked: the start page chooser', () => {
 
 describe('setup page: the claim code', () => {
   const claimHelpers = new Function(
-    SETUP_HELPERS_JS + '; return { minutesLeft, describeClaimLeft };'
+    SETUP_HELPERS_JS + '; return { minutesLeft, describeClaimLeft, shouldPoll, POLL_MS };'
   )() as {
     minutesLeft: (expiresAtIso: string | null, nowMs: number) => number;
     describeClaimLeft: (expiresAtIso: string | null, nowMs: number) => string;
+    shouldPoll: (lastState: string | null, busy: boolean) => boolean;
+    POLL_MS: number;
   };
   const NOW = Date.parse('2026-11-03T10:00:00.000Z');
   const inMs = (ms: number) => new Date(NOW + ms).toISOString();
@@ -612,7 +614,7 @@ describe('setup page: the claim code', () => {
     );
     // Nothing is typed on this screen, so the heading while the code is shown is not "Unesite kod".
     expect(js).toContain(
-      "title.textContent = s.state === 'revoked' ? 'Odvezan' : 'Povežite gateway sa lokalom'"
+      "setText(title, s.state === 'revoked' ? 'Odvezan' : 'Povežite gateway sa lokalom')"
     );
     expect(js).toContain('Pravim kod…');
     expect(js).toContain('s.claimCode');
@@ -664,6 +666,35 @@ describe('setup page: the claim code', () => {
 
   it('polls the status while unlinked so a fresh code appears without a reload', async () => {
     const { js } = await page();
-    expect(js).toMatch(/setInterval|setTimeout\(poll/);
+    expect(claimHelpers.POLL_MS).toBe(5000);
+    expect(js).toMatch(/setTimeout\(function \(\) \{[\s\S]*?\}, POLL_MS\)/);
+    // The next ask is chained after the last answer, never a fixed interval that can overlap.
+    expect(js).not.toMatch(/setInterval\(poll/);
+    expect(js).toContain('.then(pollLater)');
+  });
+
+  it('asks the status while unlinked or revoked, not while linked or sending a typed code', () => {
+    expect(claimHelpers.shouldPoll('unlinked', false)).toBe(true);
+    expect(claimHelpers.shouldPoll('revoked', false)).toBe(true);
+    expect(claimHelpers.shouldPoll(null, false)).toBe(true);
+    expect(claimHelpers.shouldPoll('linked', false)).toBe(false);
+    expect(claimHelpers.shouldPoll('unlinked', true)).toBe(false);
+  });
+
+  it('stops its timers once linked and does not rewrite unchanged live-region text', async () => {
+    const { js } = await page();
+    expect(js).toMatch(
+      /if \(lastState === 'linked'\) \{ clearInterval\(countdownTimer\); return; \}/
+    );
+    expect(js).toContain('function setText(el, text) { if (el.textContent !== text)');
+    expect(js).toContain('setText(claimCode, show(clean(s.claimCode)))');
+    expect(js).toContain('setText(title,');
+  });
+
+  it('keeps a visible chevron on the folded summary, still under reduced motion', async () => {
+    const { html } = await page();
+    expect(html).toMatch(/details\.manual summary::after\s*\{[^}]*content:/);
+    expect(html).toMatch(/details\.manual\[open\] summary::after\s*\{[^}]*rotate/);
+    expect(html).toMatch(/prefers-reduced-motion[\s\S]*summary::after \{ transition: none; \}/);
   });
 });

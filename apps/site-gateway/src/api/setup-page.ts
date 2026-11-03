@@ -70,11 +70,18 @@ const SETUP_CSS = `
   details.manual { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--border); text-align: center; }
   details.manual summary { display: inline-block; cursor: pointer; padding: .5rem .75rem; border-radius: 10px;
     font-size: .95rem; font-weight: 600; color: var(--muted); }
+  details.manual summary { list-style: none; }
+  details.manual summary::-webkit-details-marker { display: none; }
+  /* A small chevron so the folded form still reads as something that opens. */
+  details.manual summary::after { content: ""; display: inline-block; width: .45em; height: .45em; margin-left: .55em;
+    border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-.12em) rotate(45deg);
+    transition: transform 160ms var(--ease-out); }
+  details.manual[open] summary::after { transform: translateY(.08em) rotate(-135deg); }
   details.manual summary:hover { color: var(--text); }
   details.manual summary:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
   details.manual[open] summary { margin-bottom: .75rem; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } button:active:not(:disabled) { transform: none; }
-    .claim-code.pending { animation: none; } }
+    .claim-code.pending { animation: none; } details.manual summary::after { transition: none; } }
 `;
 
 export const SETUP_HTML = `<!doctype html>
@@ -222,6 +229,12 @@ function minutesLeft(expiresAtIso, nowMs) {
   var left = Math.ceil((at - nowMs) / 60000);
   return left > 0 ? left : 0;
 }
+// How often the page asks the status while unlinked, and whether it should ask right now: not once
+// linked (the loop is over), and not while a typed code is being sent (that path waits on its own).
+var POLL_MS = 5000;
+function shouldPoll(lastState, busy) {
+  return lastState !== 'linked' && !busy;
+}
 function describeClaimLeft(expiresAtIso, nowMs) {
   var n = minutesLeft(expiresAtIso, nowMs);
   return n > 0 ? 'Važi još ' + n + ' min' : 'Kod je istekao. Pravim novi…';
@@ -260,6 +273,9 @@ export const SETUP_JS = `(function () {
   var busy = false;
 ${SETUP_HELPERS_JS}
 
+  // Writes only when the text changed: title and claim code are aria-live, and a rewrite of the same
+  // words every 5 s would make a screen reader read them out again.
+  function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
   function setMsg(text, kind) { msg.textContent = text || ''; msg.className = 'msg' + (kind ? ' ' + kind : ''); }
 
   // Keeps only characters a code can contain and shows it as XXXX XXXX.
@@ -278,15 +294,15 @@ ${SETUP_HELPERS_JS}
     var code = s.state !== 'linked' ? clean(s.claimCode) : '';
     claimBox.hidden = s.state === 'linked';
     if (code.length === 8) {
-      claimCode.textContent = show(clean(s.claimCode));
+      setText(claimCode, show(clean(s.claimCode)));
       claimCode.className = 'claim-code';
       claimExpiresAt = s.claimExpiresAt || null;
-      claimLeft.textContent = describeClaimLeft(claimExpiresAt, Date.now());
+      setText(claimLeft, describeClaimLeft(claimExpiresAt, Date.now()));
     } else {
-      claimCode.textContent = 'Pravim kod…';
+      setText(claimCode, 'Pravim kod…');
       claimCode.className = 'claim-code pending';
       claimExpiresAt = null;
-      claimLeft.textContent = '';
+      setText(claimLeft, '');
     }
   }
 
@@ -296,10 +312,10 @@ ${SETUP_HELPERS_JS}
     card.className = 'card state-' + s.state;
     if (s.state === 'linked') {
       var where = s.restaurantName ? 'Povezan sa: ' + s.restaurantName + (s.locationName ? ' — ' + s.locationName : '') : 'Povezan';
-      title.textContent = where;
+      setText(title, where);
       manual.hidden = true;
     } else {
-      title.textContent = s.state === 'revoked' ? 'Odvezan' : 'Povežite gateway sa lokalom';
+      setText(title, s.state === 'revoked' ? 'Odvezan' : 'Povežite gateway sa lokalom');
       manual.hidden = false;
     }
     fpBox.hidden = !(s.state !== 'linked' && s.fingerprint);
@@ -385,15 +401,21 @@ ${SETUP_HELPERS_JS}
   // from Upravljanje lokalom shows up as "Povezan sa" once the gateway is back from its restart.
   // It stays quiet while a typed code is being sent (that path has its own wait), and a failed ask
   // changes nothing: the gateway is probably restarting.
-  function poll() {
+  // A chained timeout, not an interval: the next ask is scheduled only after the last one has
+  // answered, so a slow gateway never gets overlapping asks. The loop ends once the page is linked.
+  function pollLater() {
     if (lastState === 'linked') return;
-    if (busy) return;
-    loadStatus().catch(function () {});
+    setTimeout(function () {
+      if (lastState === 'linked') return;
+      if (!shouldPoll(lastState, busy)) { pollLater(); return; }
+      loadStatus().catch(function () {}).then(pollLater);
+    }, POLL_MS);
   }
-  setInterval(poll, 5000);
-  // The countdown moves on its own between polls.
-  setInterval(function () {
-    if (claimExpiresAt) claimLeft.textContent = describeClaimLeft(claimExpiresAt, Date.now());
+  pollLater();
+  // The countdown moves on its own between polls, and stops with the page being linked.
+  var countdownTimer = setInterval(function () {
+    if (lastState === 'linked') { clearInterval(countdownTimer); return; }
+    if (claimExpiresAt) setText(claimLeft, describeClaimLeft(claimExpiresAt, Date.now()));
   }, 15000);
 
   loadStatus().then(function (s) {
