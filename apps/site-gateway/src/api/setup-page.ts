@@ -5,7 +5,7 @@
  * Unlinked it also shows the gateway's own claim code (from the status), which the owner types into
  * "Povezivanje restorana"; the typed-code form is folded away under "Imate kod iz Upravljanja lokalom?".
  * It says only three things (plus an honest error when the cloud refuses a code):
- *   unlinked: "Unesite kod" and an 8-character field
+ *   unlinked: "Povežite gateway sa lokalom" with the claim code (the 8-character field is folded away)
  *   linked:   "Povezan sa: <restaurant> — <location>"
  *   revoked:  "Odvezan" and the field again
  * The wizard opens it as /#kod=XXXXXXXX; the fragment never reaches a server or its logs, it is
@@ -93,7 +93,7 @@ ${SETUP_CSS}</style>
     <section id="claim" hidden aria-label="Kod ovog gateway-a">
       <p id="claim-code" class="claim-code pending" aria-live="polite">Pravim kod…</p>
       <p id="claim-left" class="claim-left"></p>
-      <p class="claim-how">Na računaru ili telefonu otvorite Upravljanje lokalom → Povezivanje restorana i upišite ovaj kod.</p>
+      <p class="claim-how">Na računaru ili telefonu otvorite <b>Upravljanje lokalom → Povezivanje restorana</b> i upišite ovaj kod.</p>
     </section>
     <details id="manual" class="manual" hidden>
       <summary>Imate kod iz Upravljanja lokalom?</summary>
@@ -299,7 +299,7 @@ ${SETUP_HELPERS_JS}
       title.textContent = where;
       manual.hidden = true;
     } else {
-      title.textContent = s.state === 'revoked' ? 'Odvezan' : 'Unesite kod';
+      title.textContent = s.state === 'revoked' ? 'Odvezan' : 'Povežite gateway sa lokalom';
       manual.hidden = false;
     }
     fpBox.hidden = !(s.state !== 'linked' && s.fingerprint);

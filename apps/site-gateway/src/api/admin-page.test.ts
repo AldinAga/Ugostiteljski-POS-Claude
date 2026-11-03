@@ -608,7 +608,11 @@ describe('setup page: the claim code', () => {
     expect(html).toMatch(/id="claim"/);
     expect(html).toMatch(/id="claim-code"/);
     expect(html).toContain(
-      'Na računaru ili telefonu otvorite Upravljanje lokalom → Povezivanje restorana i upišite ovaj kod.'
+      'Na računaru ili telefonu otvorite <b>Upravljanje lokalom → Povezivanje restorana</b> i upišite ovaj kod.'
+    );
+    // Nothing is typed on this screen, so the heading while the code is shown is not "Unesite kod".
+    expect(js).toContain(
+      "title.textContent = s.state === 'revoked' ? 'Odvezan' : 'Povežite gateway sa lokalom'"
     );
     expect(js).toContain('Pravim kod…');
     expect(js).toContain('s.claimCode');
