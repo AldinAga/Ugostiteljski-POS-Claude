@@ -83,6 +83,13 @@ describe('device grants schema (0041)', () => {
       select column_name from information_schema.columns where table_name = 'gateway_announcements'`);
     expect(ann.rows.map((r: any) => r.column_name).sort()).toEqual([
       'announce_id',
+      // 0049: the claim code an unlinked gateway shows and who claimed it.
+      'claim_code_hash',
+      'claim_expires_at',
+      'claimed_at',
+      'claimed_by',
+      'claimed_location_id',
+      'claimed_tenant_id',
       'first_seen_at',
       'hostname',
       'lan_urls',
