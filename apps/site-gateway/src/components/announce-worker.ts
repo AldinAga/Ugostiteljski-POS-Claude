@@ -3,6 +3,8 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
 import { deleteLocalConfig, getLocalConfig, setLocalConfig } from '../core/local-config.js';
 import { inFlightWork } from '../core/in-flight.js';
+// The pairing-code alphabet, so the fingerprint reads in the same characters as a code.
+import { CODE_ALPHABET } from '@platform/onboarding/pairing';
 
 /**
  * Lets the admin-web wizard find an unlinked gateway on the restaurant's LAN.
@@ -67,9 +69,6 @@ export function readClaimPending(db: Database.Database): boolean {
 function dropClaim(db: Database.Database): void {
   for (const key of CLAIM_KEYS) deleteLocalConfig(db, key);
 }
-
-/** The same alphabet the pairing codes use (packages/contracts pairing-code.ts). */
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 /**
  * Four characters of the code alphabet derived from the announcement secret, computed exactly

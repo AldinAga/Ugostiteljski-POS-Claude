@@ -30,80 +30,18 @@ import { OrderAdoptionService } from './order-adoption.service';
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 import { APP_FILTER } from '@nestjs/core';
 import { ErrorFilter } from '../../common/filters/error.filter';
+import {
+  collectConstraints,
+  jsColumnName,
+  matchRow,
+  type Row,
+} from '../../../test/helpers/drizzle-predicate';
 
-type Row = Record<string, any>;
 type HTTPRes = { status: number; body: any };
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '99999999-9999-4999-8999-999999999999';
 const LOCATION_A = '22222222-2222-4222-8222-222222222222';
-
-// ---------------------------------------------------------------------------
-// Drizzle SQL predicate parser (eq / and) — same approach as device.e2e-spec.ts
-// ---------------------------------------------------------------------------
-function isColumnChunk(c: any): boolean {
-  return (
-    !!c &&
-    typeof c === 'object' &&
-    typeof c.name === 'string' &&
-    !!c.table &&
-    !('value' in c) &&
-    !Array.isArray(c.queryChunks)
-  );
-}
-function isParamChunk(c: any): boolean {
-  return !!c && typeof c === 'object' && c.constructor?.name === 'Param';
-}
-function jsColumnName(col: any): string {
-  const table = col?.table;
-  if (table && typeof table === 'object') {
-    for (const key of Object.keys(table)) {
-      if (table[key] === col) return key;
-    }
-  }
-  return col?.name;
-}
-
-interface Constraint {
-  col: string;
-  values: any[];
-  /** True for drizzle's ne(): the row must differ from the bound value. */
-  ne?: boolean;
-}
-
-function collectConstraints(cond: any): Constraint[] {
-  const out: Constraint[] = [];
-  walk(cond);
-  return out;
-
-  function walk(node: any): void {
-    if (!node || !Array.isArray(node.queryChunks)) return;
-    let col: string | null = null;
-    const values: any[] = [];
-    let ne = false;
-    for (const chunk of node.queryChunks) {
-      if (
-        chunk?.constructor?.name === 'StringChunk' &&
-        Array.isArray(chunk.value) &&
-        chunk.value.some((v: string) => v.includes('<>'))
-      ) {
-        ne = true;
-      } else if (isColumnChunk(chunk)) {
-        col = jsColumnName(chunk);
-      } else if (isParamChunk(chunk)) {
-        values.push(chunk.value);
-      } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
-        walk(chunk);
-      }
-    }
-    if (col !== null) out.push({ col, values, ne });
-  }
-}
-
-function matchRow(row: Row, c: Constraint): boolean {
-  if (c.values.length === 0) return row[c.col] === null || row[c.col] === undefined;
-  return c.ne ? c.values[0] !== row[c.col] : c.values[0] === row[c.col];
-}
 
 // ---------------------------------------------------------------------------
 // In-memory Drizzle-like store

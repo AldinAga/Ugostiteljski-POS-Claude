@@ -9,14 +9,15 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import * as crypto from 'node:crypto';
+import { PAIRING_CODE_TTL_MS, formatCode, generatePairingCode } from '@pos/contracts';
 import {
-  PAIRING_CODE_TTL_MS,
-  formatCode,
-  generatePairingCode,
-  normalizeCode,
-} from '@pos/contracts';
+  hashCode,
+  mintCredential,
+  verifyCredential,
+  type ClaimFailure,
+} from '@platform/onboarding/pairing/node';
 import * as schema from '../../database/schema';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import {
   GeneratePairingCodeDto,
   RedeemPairingCodeDto,
@@ -31,9 +32,9 @@ import {
 import { ParentLinkClient } from '../parent-link/parent-link.client';
 import { ParentRequestError } from '../parent-link/parent-link.errors';
 import { OnboardingService } from '../onboarding/onboarding.service';
-import { normalizeLanUrl } from '../onboarding/locate.service';
-
-const CREDENTIAL_BYTES = 32;
+// sha256Hex: the one helper for devices.locator_hash, which locate.service reads back.
+import { normalizeLanUrl, sha256Hex } from '../onboarding/locate.service';
+import { DrizzleGrantStore } from './drizzle-grant-store';
 
 /** Terminals that run behind a site gateway; the gateway vouches for them. */
 const GATEWAY_BOUND_TYPES: ReadonlyArray<string> = ['pos', 'kds'];
@@ -159,15 +160,51 @@ const TERMINAL_FIELDS_RETIRED = {
 /** The tenant always comes from the authenticated request, never from the body. */
 export type GeneratePairingCodeInput = GeneratePairingCodeDto & { tenantId: string };
 
-/** SHA-256 hex digest — deterministic lookup hash for high-entropy random secrets
- * (pairing codes, device credentials). NOT for human-chosen passwords/PINs, which
- * use PasswordHasherService (Argon2id) elsewhere — see design doc §3 for rationale. */
-function sha256Hex(value: string): string {
-  return crypto.createHash('sha256').update(value).digest('hex');
-}
+// Pairing codes and device credentials are high-entropy random secrets, hashed with the shared
+// package's SHA-256 helpers (hashCode, hashCredential); locator tokens with locate.service's
+// sha256Hex, which also reads them back. NOT for human-chosen
+// passwords/PINs, which use PasswordHasherService (Argon2id) elsewhere — see design doc §3.
 
-function generateCredential(): string {
-  return crypto.randomBytes(CREDENTIAL_BYTES).toString('hex');
+/**
+ * POS's wording for a refused redeem, unchanged by the move to the shared claim contract. A
+ * gateway-issued grant never reveals its state here: used, expired and live alike answer like an
+ * unknown code, so this public route cannot confirm that such a grant exists.
+ */
+function redeemRefusal(
+  reason: ClaimFailure,
+  row: schema.DevicePairingCode | null
+): BadRequestException {
+  const gatewayIssued = Boolean(row?.authorityDeviceId);
+  switch (reason) {
+    case 'used':
+      return new BadRequestException(
+        gatewayIssued ? 'Invalid pairing code' : 'Pairing code has already been used'
+      );
+    case 'expired':
+      return new BadRequestException(
+        gatewayIssued ? 'Invalid pairing code' : 'Pairing code has expired'
+      );
+    case 'tenant_mismatch':
+      return new BadRequestException({
+        code: 'TENANT_MISMATCH',
+        message: 'Ovaj kod je za drugi lokal; gateway ima neposlate račune svog lokala.',
+      });
+    case 'refused':
+      // The announcement binding refused it. The gateway's setup page tells the two apart:
+      // NOT_PICKED is a wait (the owner has not picked a gateway in the wizard yet, so it
+      // retries), OTHER_GATEWAY a verdict.
+      return new BadRequestException({
+        code: 'GATEWAY_MISMATCH',
+        kind: row?.locatedAnnounceId ? 'OTHER_GATEWAY' : 'NOT_PICKED',
+        message: row?.locatedAnnounceId
+          ? 'Ovaj kod je vezan za drugi gateway od onog koji je izabran u čarobnjaku.'
+          : 'Gateway za ovaj kod nije izabran u čarobnjaku.',
+      });
+    case 'not_found':
+    case 'wrong_authority':
+    default:
+      return new BadRequestException('Invalid pairing code');
+  }
 }
 
 /** Strips the credential/code hash before returning a device/pairing-code row to callers. */
@@ -222,7 +259,12 @@ export class DeviceService {
     @Optional()
     @Inject(OnboardingService)
     private readonly onboarding: OnboardingService | null = null
-  ) {}
+  ) {
+    this.grants = new DrizzleGrantStore(db);
+  }
+
+  /** The pairing-code claim, over the same database handle (and so the same test doubles). */
+  private readonly grants: DrizzleGrantStore;
 
   async generatePairingCode(
     data: GeneratePairingCodeInput,
@@ -277,7 +319,7 @@ export class DeviceService {
           tenantId: data.tenantId,
           locationId: data.locationId ?? null,
           deviceType: data.deviceType,
-          codeHash: sha256Hex(plaintextCode),
+          codeHash: hashCode(plaintextCode),
           createdByEmployeeId: createdByEmployeeId ?? null,
           authorityDeviceId: null,
           kitchenStationId: null,
@@ -366,15 +408,14 @@ export class DeviceService {
   /**
    * Redeem a one-time pairing code and register the device it authorizes.
    *
-   * Atomic: the whole read-check-insert-claim sequence runs inside a single
-   * transaction, and the final "mark the code redeemed" step is a CONDITIONAL
-   * UPDATE (`WHERE id = ? AND redeemedAt IS NULL`) whose returned row count is
-   * checked. Without this, two concurrent redemptions of the same code could
-   * both pass the `if (pairingCode.redeemedAt)` check above (read before either
-   * writes) and both create a device — a classic TOCTOU race on a one-time
-   * code. If the conditional update matches zero rows, we lost the race: the
-   * transaction throws and rolls back (including the just-inserted device row),
-   * so exactly one device is ever created per code.
+   * Atomic: DrizzleGrantStore runs the device insert and the claim in one
+   * transaction, and the claim is a CONDITIONAL UPDATE (`WHERE id = ? AND
+   * redeemedAt IS NULL AND ...`) whose returned row count is checked. Without
+   * this, two concurrent redemptions of the same code could both pass a read of
+   * redeemedAt (read before either writes) and both create a device — a classic
+   * TOCTOU race on a one-time code. If the conditional update matches zero rows,
+   * the claim lost: the transaction rolls back (including the just-inserted
+   * device row), so exactly one device is ever created per code.
    */
   async redeemPairingCode(data: RedeemPairingCodeDto): Promise<RedeemResult> {
     const paired = await this.claimPairingCode(data);
@@ -470,7 +511,7 @@ export class DeviceService {
     }
   ): Promise<{ deviceId: string; locatorToken: string; device: schema.Device }> {
     const now = input.now ?? new Date();
-    const locatorToken = crypto.randomBytes(CREDENTIAL_BYTES).toString('hex');
+    const locatorToken = mintCredential();
     const [device] = await tx
       .insert(schema.devices)
       .values({
@@ -1149,164 +1190,50 @@ export class DeviceService {
   }
 
   private async claimPairingCode(data: RedeemPairingCodeDto) {
-    // Hash the normalized form so a code typed as "k7qm-3xpa" matches the one stored for K7QM3XPA.
-    const codeHash = sha256Hex(normalizeCode(data.code));
-
-    return this.db.transaction(async (tx: any) => {
-      const [pairingCode] = await tx
-        .select()
-        .from(schema.devicePairingCodes)
-        .where(eq(schema.devicePairingCodes.codeHash, codeHash))
-        .limit(1);
-
-      if (!pairingCode) {
-        throw new BadRequestException('Invalid pairing code');
-      }
-      // A gateway-issued grant never reveals its state here: used and expired answer like an
-      // unknown code. (A live one is refused by the claiming UPDATE below.)
-      const gatewayIssued = Boolean(pairingCode.authorityDeviceId);
-      if (pairingCode.redeemedAt) {
-        throw new BadRequestException(
-          gatewayIssued ? 'Invalid pairing code' : 'Pairing code has already been used'
-        );
-      }
-      if (new Date(pairingCode.expiresAt).getTime() <= Date.now()) {
-        throw new BadRequestException(
-          gatewayIssued ? 'Invalid pairing code' : 'Pairing code has expired'
-        );
-      }
-
-      const plaintextCredential = generateCredential();
-      const now = new Date();
-
-      const [device] = await tx
-        .insert(schema.devices)
-        .values({
-          id: crypto.randomUUID(),
-          tenantId: pairingCode.tenantId,
-          locationId: pairingCode.locationId,
-          deviceType: pairingCode.deviceType,
+    // The claim itself (one conditional UPDATE, the device it mints, the announcement binding)
+    // is the shared contract's, implemented by DrizzleGrantStore. This route claims as the cloud:
+    // it mints a credentialed device, which a gateway-issued grant never authorised. The instant
+    // is decided here, at the boundary, and the store uses it for expiry and redeemed_at.
+    const outcome = await this.grants.claimForDevice(
+      hashCode(data.code),
+      { kind: 'cloud' },
+      new Date(),
+      {
+        expectedTenantId: data.expectedTenantId,
+        announceId: data.announceId,
+        announceSecret: data.announceSecret,
+        device: {
           name: data.name,
           platform: data.platform ?? null,
           appVersion: data.appVersion ?? null,
           stationId: data.stationId ?? null,
-          credentialHash: sha256Hex(plaintextCredential),
-          status: 'active',
-          registeredAt: now,
-          lastSeenAt: now,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning();
-
-      const claimed = await tx
-        .update(schema.devicePairingCodes)
-        .set({ redeemedAt: now, redeemedDeviceId: device.id })
-        .where(
-          and(
-            eq(schema.devicePairingCodes.id, pairingCode.id),
-            isNull(schema.devicePairingCodes.redeemedAt),
-            // A grant once issued for a gateway's till or kitchen screen (before those were
-            // added by approval only) must never be spent here: this public route mints a
-            // CREDENTIALED device, which such a grant never authorised. Grants like that are no
-            // longer issued, but rows issued before that may still be live for their TTL. The
-            // predicate is in the UPDATE that decides, so no interleaving can skip it.
-            isNull(schema.devicePairingCodes.authorityDeviceId),
-            // Re-link guard: an installation that already belongs to a restaurant must not take
-            // a code issued for another one. Same place, same reason: a refusal leaves the code
-            // unclaimed and the device insert above rolls back.
-            data.expectedTenantId
-              ? eq(schema.devicePairingCodes.tenantId, data.expectedTenantId)
-              : undefined,
-            // Announcement binding: a code the wizard located through an announcement can only be
-            // redeemed by the gateway presenting THAT announcement's id and secret. Codes never
-            // located this way (located_announce_id IS NULL) behave as before. In the UPDATE, so a
-            // gateway that merely heard the code cannot slip in between a check and the claim.
-            // A code locate offered to a browser needs a recorded pick: located_at without
-            // located_announce_id is refused here, even for a gateway holding a valid secret.
-            or(
-              isNull(schema.devicePairingCodes.locatedAt),
-              isNotNull(schema.devicePairingCodes.locatedAnnounceId)
-            ),
-            data.announceId && data.announceSecret
-              ? or(
-                  isNull(schema.devicePairingCodes.locatedAnnounceId),
-                  and(
-                    eq(schema.devicePairingCodes.locatedAnnounceId, data.announceId),
-                    sql`exists (select 1 from ${schema.gatewayAnnouncements}
-                          where ${schema.gatewayAnnouncements.announceId} = ${data.announceId}
-                            and ${schema.gatewayAnnouncements.secretHash} = ${sha256Hex(data.announceSecret)})`
-                  )
-                )
-              : isNull(schema.devicePairingCodes.locatedAnnounceId)
-          )
-        )
-        .returning({ id: schema.devicePairingCodes.id });
-
-      if (!claimed.length) {
-        // Nothing was claimed and the transaction rolls back (the device insert above is undone
-        // with it). The row read above only picks the honest reason; it decided nothing.
-        if (pairingCode.authorityDeviceId) {
-          // Same answer as an unknown code: this route must not confirm that a gateway's grant exists.
-          throw new BadRequestException('Invalid pairing code');
-        }
-        if (data.expectedTenantId && pairingCode.tenantId !== data.expectedTenantId) {
-          throw new BadRequestException({
-            code: 'TENANT_MISMATCH',
-            message: 'Ovaj kod je za drugi lokal; gateway ima neposlate račune svog lokala.',
-          });
-        }
-        if (pairingCode.locatedAnnounceId || pairingCode.locatedAt) {
-          // Only reached with a live, unredeemed code (checked above), so the binding is what
-          // refused it unless a concurrent redemption won; that one is told apart by a fresh read.
-          const [fresh] = await tx
-            .select({ redeemedAt: schema.devicePairingCodes.redeemedAt })
-            .from(schema.devicePairingCodes)
-            .where(eq(schema.devicePairingCodes.id, pairingCode.id))
-            .limit(1);
-          if (!fresh?.redeemedAt) {
-            throw new BadRequestException({
-              code: 'GATEWAY_MISMATCH',
-              // The gateway's setup page tells the two apart: NOT_PICKED is a wait (the owner has
-              // not picked a gateway in the wizard yet, so it retries), OTHER_GATEWAY a verdict.
-              kind: pairingCode.locatedAnnounceId ? 'OTHER_GATEWAY' : 'NOT_PICKED',
-              message: pairingCode.locatedAnnounceId
-                ? 'Ovaj kod je vezan za drugi gateway od onog koji je izabran u čarobnjaku.'
-                : 'Gateway za ovaj kod nije izabran u čarobnjaku.',
-            });
-          }
-        }
-        // Lost the race to a concurrent redemption of the same code.
-        throw new BadRequestException('Pairing code has already been used');
-      }
-
-      if (pairingCode.locatedAnnounceId) {
-        // The announcement has done its job; its secret must not stay usable.
-        await tx
-          .delete(schema.gatewayAnnouncements)
-          .where(eq(schema.gatewayAnnouncements.announceId, pairingCode.locatedAnnounceId));
-      }
-
+        },
+      },
       // The route is skipped by the audit interceptor: its response holds the device's long-lived
       // credential. Written after the claim, in the same transaction, so a lost race leaves no
-      // entry. The actor is the new device; the tenant is the code row's, never a client value.
-      await tx.insert(schema.auditLogs).values({
-        tenantId: pairingCode.tenantId,
-        actorType: 'device',
-        actorId: device.id,
-        action: 'device.pairing_code.redeem',
-        resourceType: 'device',
-        resourceId: device.id,
-        locationId: device.locationId ?? null,
-        metadata: { deviceType: device.deviceType, pairingCodeId: pairingCode.id },
-      });
+      // entry. The actor is the new device; the tenant is the code row's (the device inherits
+      // it), never a client value.
+      async (tx, claimed) => {
+        await tx.insert(schema.auditLogs).values({
+          tenantId: claimed.device.tenantId,
+          actorType: 'device',
+          actorId: claimed.device.id,
+          action: 'device.pairing_code.redeem',
+          resourceType: 'device',
+          resourceId: claimed.device.id,
+          locationId: claimed.device.locationId ?? null,
+          metadata: { deviceType: claimed.device.deviceType, pairingCodeId: claimed.grant.id },
+        });
+      }
+    );
 
-      return {
-        deviceId: device.id,
-        credential: plaintextCredential,
-        device: toPublicDevice(device),
-      };
-    });
+    if (!outcome.ok) throw redeemRefusal(outcome.reason, outcome.row);
+
+    return {
+      deviceId: outcome.device.id,
+      credential: outcome.credential,
+      device: toPublicDevice(outcome.device),
+    };
   }
 
   /**
@@ -1320,12 +1247,10 @@ export class DeviceService {
   async authenticateDevice(id: string, credential: string): Promise<schema.Device> {
     const refuse = () => new UnauthorizedException('Invalid device credential');
     const device = await this.findByIdForCredentialAuth(id);
-    if (!device || !device.credentialHash || typeof credential !== 'string' || !credential) {
-      throw refuse();
-    }
-    const expected = Buffer.from(device.credentialHash, 'hex');
-    const provided = Buffer.from(sha256Hex(credential), 'hex');
-    if (expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
+    // verifyCredential digests the presented value before any early return and is false for a
+    // missing row, a NULL credential (terminal rows) or a wrong one, so all of them are one 401
+    // at one cost. An empty credential is refused outright, as before.
+    if (!verifyCredential(device?.credentialHash ?? null, credential) || !device || !credential) {
       throw refuse();
     }
     if (device.status === 'revoked') {

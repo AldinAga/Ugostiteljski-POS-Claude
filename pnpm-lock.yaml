@@ -183,6 +183,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: ^1.43.0
         version: 1.43.0
+      '@platform/onboarding':
+        specifier: 0.1.0
+        version: 0.1.0
       '@pos/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -720,6 +723,9 @@ importers:
       '@platform/licensing':
         specifier: 0.3.0
         version: 0.3.0
+      '@platform/onboarding':
+        specifier: 0.1.0
+        version: 0.1.0
       '@pos/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -836,6 +842,10 @@ importers:
         version: 1.6.1(@types/node@20.19.43)(jsdom@25.0.1)(terser@5.49.2)
 
   packages/contracts:
+    dependencies:
+      '@platform/onboarding':
+        specifier: 0.1.0
+        version: 0.1.0
     devDependencies:
       '@types/node':
         specifier: ^20.14.10
@@ -4101,6 +4111,10 @@ packages:
 
   '@platform/money@0.2.1':
     resolution: {integrity: sha512-gZMpVuFq9aYBOeGIYZixQZ+w/a/h1U4WQs8/JgfspleC8AjkKqAEB9BkwNBTD26+1HnXG0AwDYrxJwmfKOo8Ow==}
+    engines: {node: '>=20'}
+
+  '@platform/onboarding@0.1.0':
+    resolution: {integrity: sha512-yEeR6OaHdkYqd6/zHUwwqbSDSqMj/Zq2e5J95uK32ZBC1vBYnMcRVt5C5GF1AeAR3OYYwUwiuBuN2iJFuca4sA==}
     engines: {node: '>=20'}
 
   '@playwright/test@1.62.1':
@@ -15395,6 +15409,8 @@ snapshots:
   '@platform/licensing@0.3.0': {}
 
   '@platform/money@0.2.1': {}
+
+  '@platform/onboarding@0.1.0': {}
 
   '@playwright/test@1.62.1':
     dependencies:
