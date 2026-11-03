@@ -87,6 +87,26 @@ describe('ClaimWatcher', () => {
     expect(link).not.toHaveBeenCalled();
   });
 
+  it('a claim made in the code last seconds still links: it keeps polling on the claimed flag', async () => {
+    // The owner typed the code just before it ran out; by the time the announce said "claimed"
+    // the local code had expired. No new code is ever minted for a claimed announcement.
+    setLocalConfig(db, 'claim_code', CLAIM);
+    setLocalConfig(db, 'claim_expires_at', new Date(Date.now() - 1000).toISOString());
+    setLocalConfig(db, 'claim_claimed', '1');
+    const link = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { claimed: true, code: PAIRED }));
+    await watcher(fetchMock, link).tickOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(link).toHaveBeenCalledWith(PAIRED);
+  });
+
+  it('polls on the claimed flag even with no code stored at all', async () => {
+    setLocalConfig(db, 'claim_claimed', '1');
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { claimed: false }));
+    await watcher(fetchMock, vi.fn()).tickOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('does nothing with an expired stored code', async () => {
     setLocalConfig(db, 'claim_code', CLAIM);
     setLocalConfig(db, 'claim_expires_at', new Date(Date.now() - 1000).toISOString());

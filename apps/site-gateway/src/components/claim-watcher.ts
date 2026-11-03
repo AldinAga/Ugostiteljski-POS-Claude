@@ -2,15 +2,22 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
 import { getLocalConfig } from '../core/local-config.js';
 import { inFlightWork } from '../core/in-flight.js';
-import { ANNOUNCE_ID_KEY, ANNOUNCE_SECRET_KEY, readClaimCode } from './announce-worker.js';
+import {
+  ANNOUNCE_ID_KEY,
+  ANNOUNCE_SECRET_KEY,
+  readClaimCode,
+  readClaimPending,
+} from './announce-worker.js';
 
 /**
  * Links an unlinked gateway on its own once the owner has typed the claim code it shows.
  *
  * It asks the cloud "was my announcement claimed?" every few seconds, but only while it is
- * unlinked AND holds a live claim code: each "claimed" answer mints a fresh pairing code at the
- * cloud, and the status route is throttled per IP, so polling without a code on screen would
- * only burn both. A link in flight is never polled over, so one claim cannot start two links.
+ * unlinked AND either holds a live claim code or the cloud said it was claimed: each "claimed"
+ * answer mints a fresh pairing code at the cloud, and the status route is throttled per IP, so
+ * polling with neither would only burn both. The claimed flag matters because the code can run out
+ * by this gateway's clock after the owner typed it, and no new code comes for a claimed one. A
+ * link in flight is never polled over, so one claim cannot start two links.
  *
  * Neither the announcement secret nor any code is ever logged.
  */
@@ -77,7 +84,8 @@ export class ClaimWatcher {
     // shared link guard is taken later, just before redeeming, so a routine poll never makes the
     // owner's typed code answer 409.
     if (this.busy || Date.now() < this.retryAfter) return;
-    if (this.cfg.isLinked() || !readClaimCode(this.cfg.db)) return;
+    if (this.cfg.isLinked()) return;
+    if (!readClaimCode(this.cfg.db) && !readClaimPending(this.cfg.db)) return;
     const announceId = getLocalConfig(this.cfg.db, ANNOUNCE_ID_KEY);
     const secret = getLocalConfig(this.cfg.db, ANNOUNCE_SECRET_KEY);
     if (!announceId || !secret) return;

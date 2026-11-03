@@ -5,6 +5,7 @@ import {
   fingerprintOf,
   readAnnouncementFingerprint,
   readClaimCode,
+  readClaimPending,
 } from './announce-worker.js';
 import { getLocalConfig, setLocalConfig } from '../core/local-config.js';
 import { runMigrations } from '../database/migrate.js';
@@ -236,7 +237,7 @@ describe('AnnounceWorker claim code', () => {
       json(201, {
         ok: true,
         secret: 's'.repeat(64),
-        claim: { code: 'ABCD2345', expiresAt: future() },
+        claim: { code: 'ABCD2345', expiresAt: future(), expiresInMs: 600_000 },
       })
     );
     await worker(fetchMock).tickOnce();
@@ -246,11 +247,12 @@ describe('AnnounceWorker claim code', () => {
     // Expired code: asks again and replaces it.
     setLocalConfig(db, 'claim_expires_at', past());
     expect(readClaimCode(db)).toBeNull();
-    const second = vi
-      .fn()
-      .mockResolvedValueOnce(
-        json(201, { ok: true, claim: { code: 'WXYZ6789', expiresAt: future() } })
-      );
+    const second = vi.fn().mockResolvedValueOnce(
+      json(201, {
+        ok: true,
+        claim: { code: 'WXYZ6789', expiresAt: future(), expiresInMs: 600_000 },
+      })
+    );
     await worker(second).tickOnce();
     expect(JSON.parse(second.mock.calls[0][1].body).wantClaimCode).toBe(true);
     expect(readClaimCode(db)?.code).toBe('WXYZ6789');
@@ -282,5 +284,94 @@ describe('AnnounceWorker claim code', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('wantClaimCode');
     expect(JSON.parse(fetchMock.mock.calls[1][1].body).wantClaimCode).toBe(true);
     expect(readClaimCode(db)).toBeNull();
+  });
+
+  it('keeps its own expiry (receive time + expiresInMs), whatever time the cloud clock says', async () => {
+    // The cloud's absolute time is already past by this gateway's clock (a gateway clock 20 min
+    // fast). Storing it would hide the code at once; the remaining TTL keeps it live.
+    const skewed = new Date(Date.now() - 20 * 60_000).toISOString();
+    const before = Date.now();
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      json(201, {
+        ok: true,
+        secret: 's'.repeat(64),
+        claim: { code: 'ABCD2345', expiresAt: skewed, expiresInMs: 15 * 60_000 },
+      })
+    );
+    await worker(fetchMock).tickOnce();
+    const claim = readClaimCode(db);
+    expect(claim?.code).toBe('ABCD2345');
+    const at = Date.parse(claim!.expiresAt);
+    expect(at).toBeGreaterThanOrEqual(before + 15 * 60_000);
+    expect(at).toBeLessThanOrEqual(Date.now() + 15 * 60_000);
+  });
+
+  it('stores no code whose remaining TTL is missing, non-positive or implausibly long', async () => {
+    for (const expiresInMs of [undefined, 0, -5, 'x', 24 * 60 * 60_000]) {
+      const fresh = new Database(':memory:');
+      runMigrations(fresh);
+      db = fresh;
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        json(201, {
+          ok: true,
+          secret: 's'.repeat(64),
+          claim: { code: 'ABCD2345', expiresAt: future(), expiresInMs },
+        })
+      );
+      await worker(fetchMock).tickOnce();
+      expect(readClaimCode(db)).toBeNull();
+    }
+  });
+
+  it('remembers that the cloud says it is claimed, and forgets it when the cloud stops saying so', async () => {
+    setLocalConfig(db, 'announce_id', 'o'.repeat(32));
+    setLocalConfig(db, 'announce_secret', 'x'.repeat(64));
+    await worker(vi.fn().mockResolvedValueOnce(json(201, { ok: true, claimed: true }))).tickOnce();
+    expect(readClaimPending(db)).toBe(true);
+    await worker(vi.fn().mockResolvedValueOnce(json(201, { ok: true }))).tickOnce();
+    expect(readClaimPending(db)).toBe(false);
+  });
+
+  it('a repeat announce answered with a NEW secret (the row was rebuilt) drops the old code and flag', async () => {
+    setLocalConfig(db, 'announce_id', 'o'.repeat(32));
+    setLocalConfig(db, 'announce_secret', 'x'.repeat(64));
+    setLocalConfig(db, 'claim_code', 'OLDOLD22');
+    setLocalConfig(db, 'claim_expires_at', future());
+    setLocalConfig(db, 'claim_claimed', '1');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(201, { ok: true, secret: 'n'.repeat(64) }));
+    await worker(fetchMock).tickOnce();
+    expect(getLocalConfig(db, 'announce_secret')).toBe('n'.repeat(64));
+    expect(readClaimCode(db)).toBeNull();
+    expect(readClaimPending(db)).toBe(false);
+  });
+
+  it('a new secret that arrives with a new code keeps the new code', async () => {
+    setLocalConfig(db, 'announce_id', 'o'.repeat(32));
+    setLocalConfig(db, 'announce_secret', 'x'.repeat(64));
+    setLocalConfig(db, 'claim_code', 'OLDOLD22');
+    setLocalConfig(db, 'claim_expires_at', past());
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      json(201, {
+        ok: true,
+        secret: 'n'.repeat(64),
+        claim: { code: 'NEWNEW33', expiresAt: future(), expiresInMs: 600_000 },
+      })
+    );
+    await worker(fetchMock).tickOnce();
+    expect(readClaimCode(db)?.code).toBe('NEWNEW33');
+  });
+
+  it('the same secret repeated keeps the stored code', async () => {
+    setLocalConfig(db, 'announce_id', 'o'.repeat(32));
+    setLocalConfig(db, 'announce_secret', 'x'.repeat(64));
+    setLocalConfig(db, 'claim_code', 'OLDOLD22');
+    setLocalConfig(db, 'claim_expires_at', future());
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(201, { ok: true, secret: 'x'.repeat(64) }));
+    await worker(fetchMock).tickOnce();
+    expect(readClaimCode(db)?.code).toBe('OLDOLD22');
   });
 });

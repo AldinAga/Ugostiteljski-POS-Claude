@@ -30,11 +30,21 @@ export const ANNOUNCE_ID_KEY = 'announce_id';
 export const ANNOUNCE_SECRET_KEY = 'announce_secret';
 export const CLAIM_CODE_KEY = 'claim_code';
 export const CLAIM_EXPIRES_KEY = 'claim_expires_at';
+/** Set while the cloud says an owner claimed this announcement and the gateway has not linked yet. */
+export const CLAIM_PENDING_KEY = 'claim_claimed';
+
+/** The claim keys that belong to one announcement; dropped together whenever it changes. */
+export const CLAIM_KEYS = [CLAIM_CODE_KEY, CLAIM_EXPIRES_KEY, CLAIM_PENDING_KEY] as const;
+
+/** A code lives 15 minutes at the cloud; anything far past that is a malformed answer, not a TTL. */
+const MAX_CLAIM_TTL_MS = 60 * 60_000;
 
 /**
  * The claim code the cloud minted for this announcement, or null when absent or expired. The
  * owner types it into admin-web; the ClaimWatcher then links this gateway without a second
  * step. The code is shown on the gateway page, so it is kept in clear here and never logged.
+ * The expiry is this gateway's own (receive time + the TTL the cloud sent), so a gateway clock
+ * that is off the cloud's neither hides the code at once nor keeps a dead one on screen.
  */
 export function readClaimCode(db: Database.Database): { code: string; expiresAt: string } | null {
   const code = getLocalConfig(db, CLAIM_CODE_KEY);
@@ -43,6 +53,19 @@ export function readClaimCode(db: Database.Database): { code: string; expiresAt:
   const at = Date.parse(expiresAt);
   if (!Number.isFinite(at) || at <= Date.now()) return null;
   return { code, expiresAt };
+}
+
+/**
+ * True while an owner has claimed this gateway and it has not linked yet. The ClaimWatcher keeps
+ * polling on this even after the code ran out locally: a claim made in the code's last seconds
+ * would otherwise strand the gateway, since the cloud never mints a new code for a claimed one.
+ */
+export function readClaimPending(db: Database.Database): boolean {
+  return getLocalConfig(db, CLAIM_PENDING_KEY) === '1';
+}
+
+function dropClaim(db: Database.Database): void {
+  for (const key of CLAIM_KEYS) deleteLocalConfig(db, key);
 }
 
 /** The same alphabet the pairing codes use (packages/contracts pairing-code.ts). */
@@ -160,16 +183,36 @@ export class AnnounceWorker {
       this.logger.warn({ status: res.status }, 'The cloud refused the gateway announcement');
       return;
     }
+    const receivedAt = Date.now();
     const body = (await res.json().catch(() => null)) as {
       secret?: unknown;
-      claim?: { code?: unknown; expiresAt?: unknown } | null;
+      claimed?: unknown;
+      claim?: { code?: unknown; expiresInMs?: unknown } | null;
     } | null;
     if (typeof body?.secret === 'string' && body.secret !== '') {
+      const previous = getLocalConfig(this.cfg.db, ANNOUNCE_SECRET_KEY);
+      // A new secret on a repeat announce means the cloud rebuilt the row (it was pruned or
+      // redeemed): the code and the claim belonged to the old row and are dead there. A code that
+      // arrives in this same answer is the new row's and is stored below.
+      if (previous && previous !== body.secret) dropClaim(this.cfg.db);
       setLocalConfig(this.cfg.db, ANNOUNCE_SECRET_KEY, body.secret);
     }
-    if (typeof body?.claim?.code === 'string' && typeof body.claim.expiresAt === 'string') {
+    // Mirrors the cloud on every answer: claimed until the gateway links or the row is rebuilt.
+    if (body?.claimed === true) setLocalConfig(this.cfg.db, CLAIM_PENDING_KEY, '1');
+    else deleteLocalConfig(this.cfg.db, CLAIM_PENDING_KEY);
+
+    const ttl = body?.claim?.expiresInMs;
+    if (
+      typeof body?.claim?.code === 'string' &&
+      typeof ttl === 'number' &&
+      Number.isFinite(ttl) &&
+      ttl > 0 &&
+      ttl <= MAX_CLAIM_TTL_MS
+    ) {
+      // The expiry is counted on this gateway's clock from when the answer arrived. The cloud's
+      // absolute expiresAt is ignored: a gateway clock 15 minutes fast would never show the code.
       setLocalConfig(this.cfg.db, CLAIM_CODE_KEY, body.claim.code);
-      setLocalConfig(this.cfg.db, CLAIM_EXPIRES_KEY, body.claim.expiresAt);
+      setLocalConfig(this.cfg.db, CLAIM_EXPIRES_KEY, new Date(receivedAt + ttl).toISOString());
     }
   }
 
@@ -178,9 +221,8 @@ export class AnnounceWorker {
     const id = crypto.randomBytes(16).toString('hex');
     setLocalConfig(this.cfg.db, ANNOUNCE_ID_KEY, id);
     deleteLocalConfig(this.cfg.db, ANNOUNCE_SECRET_KEY);
-    // Each announcement has its own code; the old one belongs to the old id.
-    deleteLocalConfig(this.cfg.db, CLAIM_CODE_KEY);
-    deleteLocalConfig(this.cfg.db, CLAIM_EXPIRES_KEY);
+    // Each announcement has its own code and claim; the old ones belong to the old id.
+    dropClaim(this.cfg.db);
     return id;
   }
 
