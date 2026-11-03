@@ -87,13 +87,87 @@ describe('ClaimWatcher', () => {
     expect(link).not.toHaveBeenCalled();
   });
 
-  it('a failed link is retried on the next tick', async () => {
+  it('does nothing with an expired stored code', async () => {
+    setLocalConfig(db, 'claim_code', CLAIM);
+    setLocalConfig(db, 'claim_expires_at', new Date(Date.now() - 1000).toISOString());
+    const fetchMock = vi.fn();
+    await watcher(fetchMock, vi.fn()).tickOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not call the cloud while another link holds the shared guard', async () => {
+    liveCode();
+    const fetchMock = vi.fn();
+    const w = new ClaimWatcher(
+      logger,
+      {
+        db,
+        cloudApiUrl: 'https://cloud.example.rs/',
+        isLinked: () => false,
+        link: vi.fn(),
+        beginLink: () => null,
+      },
+      fetchMock as any
+    );
+    await w.tickOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('releases the shared guard when the tick ends', async () => {
+    liveCode();
+    const release = vi.fn();
+    const w = new ClaimWatcher(
+      logger,
+      {
+        db,
+        cloudApiUrl: 'https://cloud.example.rs/',
+        isLinked: () => false,
+        link: vi.fn(),
+        beginLink: () => release,
+      },
+      vi.fn().mockResolvedValue(json(200, { claimed: false })) as any
+    );
+    await w.tickOnce();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('backs off after a failed link instead of polling again at once', async () => {
+    liveCode();
+    vi.useFakeTimers();
+    try {
+      const link = vi.fn().mockRejectedValue(new Error('boom'));
+      const fetchMock = vi
+        .fn()
+        .mockImplementation(async () => json(200, { claimed: true, code: PAIRED }));
+      const w = watcher(fetchMock, link);
+      await w.tickOnce();
+      await w.tickOnce(); // inside the backoff: no poll, no new pairing row
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 31_000);
+      await w.tickOnce();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a failed link is retried once the backoff has passed', async () => {
     liveCode();
     const link = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(undefined);
     const fetchMock = vi
       .fn()
       .mockImplementation(async () => json(200, { claimed: true, code: PAIRED }));
-    const w = watcher(fetchMock, link);
+    const w = new ClaimWatcher(
+      logger,
+      {
+        db,
+        cloudApiUrl: 'https://cloud.example.rs/',
+        isLinked: () => false,
+        link,
+        failureBackoffMs: 0,
+      },
+      fetchMock as any
+    );
     await expect(w.tickOnce()).resolves.toBeUndefined();
     await w.tickOnce();
     expect(link).toHaveBeenCalledTimes(2);

@@ -14,6 +14,7 @@ import {
   linkToCloud,
   normalizeCloudApiUrl,
   readCloudLink,
+  tryBeginLink,
   type CloudLink,
 } from './cloud-link.js';
 import { registerCloudLinkRoutes } from '../api/cloud-link-routes.js';
@@ -661,6 +662,32 @@ describe('cloud-link routes', () => {
     });
     expect(res.statusCode).toBe(201);
     expect(link).toHaveBeenCalledTimes(1);
+  });
+
+  it('POST /api/cloud-link does not redeem while another link (the claim watcher) is in flight', async () => {
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    const { app } = await makeApp({}, link);
+    const release = tryBeginLink();
+    expect(release).not.toBeNull();
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/cloud-link',
+        payload: { code: 'K7QM4XP2RA' },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe('LINK_IN_PROGRESS');
+      expect(link).not.toHaveBeenCalled();
+    } finally {
+      release!();
+    }
+    // The guard is released again: a later request goes through.
+    const after = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA' },
+    });
+    expect(after.statusCode).toBe(201);
   });
 
   it('POST /api/cloud-link is 401 without a token once linked, and 409 with one', async () => {

@@ -7,6 +7,7 @@ import {
   CloudLinkError,
   getLinkState,
   linkToCloud,
+  tryBeginLink,
   readCloudLink,
   type CloudLink,
   type LinkState,
@@ -79,7 +80,6 @@ export function baseLinkInput(
 export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLinkRouteDeps): void {
   const { config, logger, db } = deps;
   const link = deps.link ?? linkToCloud;
-  let inFlight = false;
 
   function licenceSummary() {
     if (!deps.licenceStatus) return null;
@@ -114,6 +114,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
         ? 'linked'
         : fileState;
     const stored = state === 'linked' ? storedLink() : null;
+    const claim = state === 'linked' ? null : readClaimCode(db);
     return reply.send({
       linked: state === 'linked',
       restaurantName: stored?.restaurantName ?? null,
@@ -123,8 +124,8 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       // Lets the owner match this gateway to the wizard's candidate list; absent once linked.
       fingerprint: state === 'linked' ? null : readAnnouncementFingerprint(db),
       // The code the owner types into admin-web instead of an admin-generated one.
-      claimCode: state === 'linked' ? null : (readClaimCode(db)?.code ?? null),
-      claimExpiresAt: state === 'linked' ? null : (readClaimCode(db)?.expiresAt ?? null),
+      claimCode: claim?.code ?? null,
+      claimExpiresAt: claim?.expiresAt ?? null,
     });
   });
 
@@ -205,13 +206,13 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       }
       // One redemption at a time: a double-click would otherwise burn the code on the first
       // request and report "already used" on the second.
-      if (inFlight) {
+      const releaseLink = tryBeginLink();
+      if (!releaseLink) {
         return reply.status(409).send({
           error: { code: 'LINK_IN_PROGRESS', message: 'Povezivanje je već u toku.' },
         });
       }
 
-      inFlight = true;
       try {
         const result = await link({
           ...baseLinkInput(deps),
@@ -257,7 +258,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
           },
         });
       } finally {
-        inFlight = false;
+        releaseLink();
       }
     }
   );

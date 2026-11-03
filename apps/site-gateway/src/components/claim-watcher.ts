@@ -26,7 +26,13 @@ export interface ClaimWatcherConfig {
   /** Redeems the pairing code and restarts the gateway (main.ts wires linkToCloud into it). */
   link: (code: string) => Promise<void>;
   intervalMs?: number;
+  /** Shared with POST /api/cloud-link (tryBeginLink): null means another link is running. */
+  beginLink?: () => (() => void) | null;
+  /** Pause after a failure, so a persistent one does not mint a pairing row every poll. */
+  failureBackoffMs?: number;
 }
+
+export const CLAIM_FAILURE_BACKOFF_MS = 30_000;
 
 type FetchLike = typeof fetch;
 
@@ -34,6 +40,7 @@ export class ClaimWatcher {
   private running = false;
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
+  private retryAfter = 0;
 
   constructor(
     private readonly logger: Logger,
@@ -67,11 +74,14 @@ export class ClaimWatcher {
 
   async tickOnce(): Promise<void> {
     // `busy` covers the poll and the link that follows it, so a slow link is not polled over.
-    if (this.busy || this.cfg.isLinked() || !readClaimCode(this.cfg.db)) return;
+    if (this.busy || Date.now() < this.retryAfter) return;
+    if (this.cfg.isLinked() || !readClaimCode(this.cfg.db)) return;
     const announceId = getLocalConfig(this.cfg.db, ANNOUNCE_ID_KEY);
     const secret = getLocalConfig(this.cfg.db, ANNOUNCE_SECRET_KEY);
     if (!announceId || !secret) return;
 
+    const release = this.cfg.beginLink ? this.cfg.beginLink() : () => {};
+    if (!release) return; // a typed code is being redeemed right now
     this.busy = true;
     try {
       const base = this.cfg.cloudApiUrl.replace(/\/+$/, '');
@@ -94,10 +104,12 @@ export class ClaimWatcher {
       this.logger.info('Claim code entered by the owner; linking this gateway');
       await this.cfg.link(body.code);
     } catch {
+      this.retryAfter = Date.now() + (this.cfg.failureBackoffMs ?? CLAIM_FAILURE_BACKOFF_MS);
       // The message is deliberately dropped: a failed link's error text may quote the code.
       this.logger.warn('Claim check or automatic link failed; will retry');
     } finally {
       this.busy = false;
+      release();
     }
   }
 }

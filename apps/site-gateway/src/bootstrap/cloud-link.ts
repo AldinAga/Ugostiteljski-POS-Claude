@@ -304,6 +304,21 @@ export interface LinkToCloudResult {
   licenceActivated: boolean;
 }
 
+let linkInFlight = false;
+
+/**
+ * One redemption at a time across every path on this box (the code typed on the setup page and
+ * the ClaimWatcher): two at once could each burn a pairing code at the cloud. Returns a release
+ * function, or null when another link is already running.
+ */
+export function tryBeginLink(): (() => void) | null {
+  if (linkInFlight) return null;
+  linkInFlight = true;
+  return () => {
+    linkInFlight = false;
+  };
+}
+
 /**
  * Redeems a cloud pairing code as this gateway and stores the resulting identity.
  *

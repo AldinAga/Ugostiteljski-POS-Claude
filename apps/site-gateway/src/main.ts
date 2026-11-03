@@ -13,6 +13,7 @@ import {
   getLinkState,
   isLinkedOrHandConfigured,
   linkToCloud,
+  tryBeginLink,
   readCloudLink,
   setLinkState,
 } from './bootstrap/cloud-link.js';
@@ -428,6 +429,7 @@ async function bootstrap() {
         db,
         cloudApiUrl: config.CLOUD_API_URL,
         isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
+        beginLink: tryBeginLink,
         link: async (code) => {
           const result = await linkToCloud({
             ...baseLinkInput({ config, db, activateLicence: (c) => licence.activate(c) }),
