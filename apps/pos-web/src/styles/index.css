@@ -1,17 +1,17 @@
 :root {
   /* Colors - Dark Theme (Default) */
-  --color-bg-primary: #0f0f1a;
-  --color-bg-secondary: #1a1a2e;
-  --color-bg-tertiary: #252542;
-  --color-text-primary: #ffffff;
-  --color-text-secondary: #b0b0b0;
+  --color-bg-primary: #0b0d10;
+  --color-bg-secondary: #13161b;
+  --color-bg-tertiary: #1e232b;
+  --color-text-primary: #f4f1ea;
+  --color-text-secondary: #b4bac3;
   /*
    * Was #666666: 2.97:1 on bg-secondary, below the 4.5:1 minimum for body
    * text. On a tablet held at arm's length in a lit dining room this is the
    * first thing that stops being readable. #8b8ba7 keeps the same "recedes
    * into the background" role at 5.16:1.
    */
-  --color-text-muted: #8b8ba7;
+  --color-text-muted: #8a929d;
 
   /*
    * Two tiers per semantic colour, because one value cannot do both jobs.
@@ -25,16 +25,22 @@
    * on #4a9eff at 2.75:1 and white on #4caf50 at 2.78:1 — the primary and
    * confirm buttons, i.e. the two the staff press all shift.
    */
-  --color-accent: #60a5fa;
-  --color-accent-fill: #2563eb;
-  --color-accent-fill-hover: #1d4ed8;
-  --color-success: #4ade80;
+  --color-accent: #f7b955;
+  --color-accent-fill: #f5a524;
+  --color-accent-fill-hover: #e8961a;
+  /*
+   * Saffron is light, so text on the accent fill is dark (9:1), unlike the
+   * other fills which take white. Every surface painted with
+   * --color-accent-fill takes its text colour from here.
+   */
+  --color-on-accent: #1a1205;
+  --color-success: #3dd68c;
   --color-success-fill: #167c3c;
   --color-success-fill-hover: #12662f;
-  --color-warning: #fbbf24;
+  --color-warning: #ffb547;
   --color-warning-fill: #f59e0b;
   --color-warning-fill-hover: #d97706;
-  --color-danger: #f87171;
+  --color-danger: #ff6b6b;
   --color-danger-fill: #c62828;
   --color-danger-fill-hover: #a92222;
   /*
@@ -43,13 +49,16 @@
    */
   --color-on-warning: #12121c;
 
+  /* Calm status that is neither good nor bad: a reserved table. */
+  --color-info: #6cb4ff;
+
   /*
    * Decorative separators vs interactive control outlines. An input border
    * is a UI component boundary and needs 3:1 against its own background;
    * a divider between two panels does not, and looks heavy if forced to it.
    */
-  --color-border: #2a2a4a;
-  --color-border-strong: #7272a0;
+  --color-border: #262b33;
+  --color-border-strong: #6b737e;
 
   /* Spacing */
   --spacing-xs: 0.25rem;
@@ -60,13 +69,15 @@
   --spacing-2xl: 3rem;
 
   /* Border Radius */
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
 
   /* Typography */
-  --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+  --font-family:
+    'Geist', 'Inter', 'Segoe UI Variable Text', 'Segoe UI', Roboto, -apple-system,
+    BlinkMacSystemFont, sans-serif;
   --font-size-xs: 0.75rem;
   --font-size-sm: 0.875rem;
   --font-size-md: 1rem;
@@ -100,23 +111,23 @@
   --duration-modal: 220ms;
 
   /* Elevation. Depth comes from shadow, not from yet another background. */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 24px 48px -16px rgba(0, 0, 0, 0.6);
 
   /* Focus ring — one definition, so every control shows the same one. */
-  --focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.55);
+  --focus-ring: 0 0 0 3px rgba(245, 165, 36, 0.55);
 }
 
 .light {
-  --color-bg-primary: #f5f5f7;
+  --color-bg-primary: #f6f4ef;
   --color-bg-secondary: #ffffff;
-  --color-bg-tertiary: #ececf1;
-  --color-text-primary: #1a1a1a;
-  --color-text-secondary: #5c5c68;
-  --color-text-muted: #74747f;
-  --color-border: #dcdce4;
-  --color-border-strong: #8e8ea0;
+  --color-bg-tertiary: #efebe3;
+  --color-text-primary: #16171a;
+  --color-text-secondary: #5d636b;
+  --color-text-muted: #6b7079;
+  --color-border: #e3dfd6;
+  --color-border-strong: #8f949b;
 
   /*
    * The bright tier exists to be legible on a DARK background, so on white
@@ -124,7 +135,8 @@
    * bright value would wash out. The fills themselves are unchanged — they
    * already carry white text at >= 5:1, on either theme.
    */
-  --color-accent: #1d4ed8;
+  --color-accent: #9a5b00;
+  --color-info: #1f6fc4;
   --color-success: #166534;
   --color-warning: #92400e;
   --color-danger: #b91c1c;
@@ -283,7 +295,7 @@ body {
     var(--color-accent-fill),
     var(--color-accent-fill-hover)
   );
-  color: #ffffff;
+  color: var(--color-on-accent);
   box-shadow: var(--shadow-sm);
 }
 
@@ -368,7 +380,7 @@ body {
    * pasted on — and it costs one paint, since nothing here animates.
    */
   background:
-    radial-gradient(120% 90% at 50% 0%, rgba(96, 165, 250, 0.1) 0%, transparent 60%),
+    radial-gradient(120% 90% at 50% 0%, rgba(245, 165, 36, 0.1) 0%, transparent 60%),
     linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-primary) 100%);
 }
 
@@ -1155,15 +1167,15 @@ body {
  * is an arbitrary per-tenant value (admin-web, no gamut restriction), and roughly a third of
  * the hue wheel -- bright blue, orange, yellow -- fails WCAG AA for white text. `#ffffff`
  * here is only the fallback for the area-selection tabs on TablesPage, which have no
- * category colour and always sit on --color-accent-fill (already white-safe by design).
+ * category colour and always sit on --color-accent-fill (paired with --color-on-accent).
  */
 .category-tab--active {
-  color: var(--category-text-color, #ffffff);
+  color: var(--category-text-color, var(--color-on-accent));
   background-color: var(--category-color, var(--color-accent-fill));
 }
 
 .category-tab--active .category-tab-icon {
-  color: var(--category-text-color, #ffffff);
+  color: var(--category-text-color, var(--color-on-accent));
 }
 
 /* Discreet fixed footer, bottom-right corner. This is a staff-facing screen
@@ -1560,13 +1572,14 @@ body {
 .floor-table--available {
   border-color: var(--color-success);
 }
+/* Occupied is the normal busy state, so it takes the brand saffron; red is kept for problems. */
 .floor-table--occupied {
-  border-color: var(--color-danger);
-  --floor-table-tint: var(--color-danger);
+  border-color: var(--color-accent-fill);
+  --floor-table-tint: var(--color-accent-fill);
 }
 .floor-table--reserved {
-  border-color: var(--color-warning);
-  --floor-table-tint: var(--color-warning);
+  border-color: var(--color-info);
+  --floor-table-tint: var(--color-info);
 }
 .floor-table--cleaning,
 .floor-table--maintenance,
@@ -2307,7 +2320,7 @@ body {
 
 .segmented__option[aria-pressed='true'] {
   background-color: var(--color-accent-fill);
-  color: #ffffff;
+  color: var(--color-on-accent);
   box-shadow: var(--shadow-sm);
 }
 
@@ -2734,7 +2747,7 @@ body {
   width: 100%;
   padding: var(--spacing-2xl);
   background:
-    radial-gradient(120% 90% at 50% 0%, rgba(96, 165, 250, 0.1) 0%, transparent 60%),
+    radial-gradient(120% 90% at 50% 0%, rgba(245, 165, 36, 0.1) 0%, transparent 60%),
     linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-primary) 100%);
 }
 
@@ -3268,11 +3281,11 @@ body {
 }
 
 .table-summary-chip--occupied {
-  --chip-color: var(--color-danger);
+  --chip-color: var(--color-accent-fill);
 }
 
 .table-summary-chip--reserved {
-  --chip-color: var(--color-warning);
+  --chip-color: var(--color-info);
 }
 
 .table-summary-dot {
@@ -3373,14 +3386,14 @@ body {
 
 .floor-table--occupied {
   --table-glow:
-    0 0 0 4px color-mix(in srgb, var(--color-danger) 12%, transparent),
-    0 8px 22px -10px color-mix(in srgb, var(--color-danger) 50%, transparent);
+    0 0 0 4px color-mix(in srgb, var(--color-accent-fill) 14%, transparent),
+    0 8px 22px -10px color-mix(in srgb, var(--color-accent-fill) 55%, transparent);
 }
 
 .floor-table--reserved {
   --table-glow:
-    0 0 0 4px color-mix(in srgb, var(--color-warning) 14%, transparent),
-    0 8px 22px -10px color-mix(in srgb, var(--color-warning) 55%, transparent);
+    0 0 0 4px color-mix(in srgb, var(--color-info) 14%, transparent),
+    0 8px 22px -10px color-mix(in srgb, var(--color-info) 55%, transparent);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3560,10 +3573,10 @@ body {
 .item-chip--on {
   background: var(--color-accent-fill);
   border-color: var(--color-accent-fill);
-  color: #fff;
+  color: var(--color-on-accent);
 }
 .item-chip--on small {
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(26, 18, 5, 0.75);
 }
 .item-chip:active:not(:disabled) {
   transform: scale(0.97);
@@ -3843,4 +3856,12 @@ body {
   .order-ready-toast-action:active:not(:disabled) {
     transform: none;
   }
+}
+
+/* Amounts use same-width digits so totals do not jitter as they change. */
+.mono,
+[class*='total'],
+[class*='amount'],
+[class*='price'] {
+  font-variant-numeric: tabular-nums;
 }

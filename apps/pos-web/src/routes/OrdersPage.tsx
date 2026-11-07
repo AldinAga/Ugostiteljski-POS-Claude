@@ -11,7 +11,7 @@ import { prepAreaOf, type SelectedModifier } from '@/utils/modifierSelection';
 import { readableTextColor } from '@/utils/color';
 import { appPath } from '@/utils/gatewayMode';
 
-const FALLBACK_CATEGORY_COLOR = '#60a5fa';
+const FALLBACK_CATEGORY_COLOR = '#f5a524';
 
 export function OrdersPage() {
   const navigate = useNavigate();

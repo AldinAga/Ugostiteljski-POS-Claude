@@ -106,8 +106,8 @@ export class ErrorBoundary extends Component<Props, State> {
                 style={{
                   padding: '1rem 2rem',
                   fontSize: '1.1rem',
-                  backgroundColor: '#4a9eff',
-                  color: '#fff',
+                  backgroundColor: '#f5a524',
+                  color: '#1a1205',
                   border: 'none',
                   borderRadius: '8px',
                   cursor: 'pointer',
@@ -121,8 +121,8 @@ export class ErrorBoundary extends Component<Props, State> {
                   padding: '1rem 2rem',
                   fontSize: '1.1rem',
                   backgroundColor: 'transparent',
-                  color: '#4a9eff',
-                  border: '1px solid #4a9eff',
+                  color: '#f5a524',
+                  border: '1px solid #f5a524',
                   borderRadius: '8px',
                   cursor: 'pointer',
                 }}
