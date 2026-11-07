@@ -5,6 +5,7 @@ import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { clearDeviceCredential } from '@/utils/deviceCredential';
 import { appPath, servedByGateway } from '@/utils/gatewayMode';
+import { useRestaurantBrand } from '@/hooks/useRestaurantBrand';
 import { DemoChip } from './DemoChip';
 import { ManagerPinDialog } from './ManagerPinDialog';
 import styles from './Header.module.css';
@@ -18,6 +19,7 @@ export function Header() {
   const stationName = useKDSStore((s) => s.stationName);
   const isConnected = useKDSStore((s) => s.isConnected);
   const gateway = servedByGateway();
+  const brand = useRestaurantBrand();
   const [pending, setPending] = useState<GuardedAction | null>(null);
 
   const handleLogout = async (): Promise<void> => {
@@ -45,9 +47,18 @@ export function Header() {
     <>
       <header className={styles.header}>
         <div className={styles.left}>
-          <Link to="/dashboard" className={styles.logo}>
-            KDS
+          <Link
+            to="/dashboard"
+            className={styles.logo}
+            aria-label={brand ? `${brand.name}, početna` : undefined}
+          >
+            {brand?.logoSrc ? (
+              <img src={brand.logoSrc} alt="" className={styles.brandLogo} />
+            ) : (
+              'KDS'
+            )}
           </Link>
+          {brand && <span className={styles.restaurantName}>{brand.name}</span>}
           <span className={styles.stationName}>
             {stationName ? stationName : 'Kitchen Display'}
           </span>

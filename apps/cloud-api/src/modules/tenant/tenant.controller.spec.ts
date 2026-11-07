@@ -7,6 +7,52 @@ import {
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { TenantController } from './tenant.controller';
 
+describe('TenantController: GET me/branding', () => {
+  it('returns only the caller tenant display fields, never the whole row', async () => {
+    const tenantService: any = {
+      findById: jest.fn(async (id: string) => ({
+        id,
+        name: 'Dunja',
+        slug: 'dunja',
+        settings: { secret: 'x' },
+        branding: { logoUrl: 'http://cdn/logo.png', logoKey: 'k', primaryColor: '#123456' },
+      })),
+    };
+    const controller = new TenantController(tenantService);
+    await expect(controller.ownBranding({ tenantId: 'tenant-1' })).resolves.toEqual({
+      name: 'Dunja',
+      logoUrl: 'http://cdn/logo.png',
+      primaryColor: '#123456',
+    });
+    expect(tenantService.findById).toHaveBeenCalledWith('tenant-1');
+  });
+
+  it('answers null for a restaurant without a logo', async () => {
+    const tenantService: any = {
+      findById: jest.fn(async () => ({ id: 't', name: 'Bez loga', branding: {} })),
+    };
+    const controller = new TenantController(tenantService);
+    await expect(controller.ownBranding({ tenantId: 't' })).resolves.toEqual({
+      name: 'Bez loga',
+      logoUrl: null,
+      primaryColor: null,
+    });
+  });
+
+  it('refuses a caller with no tenant', async () => {
+    const tenantService: any = { findById: jest.fn() };
+    const controller = new TenantController(tenantService);
+    await expect(controller.ownBranding({})).rejects.toBeInstanceOf(ForbiddenException);
+    expect(tenantService.findById).not.toHaveBeenCalled();
+  });
+
+  it('is open to a kitchen screen by explicit opt-in', () => {
+    expect(Reflect.getMetadata('allow-kds-terminal', TenantController.prototype.ownBranding)).toBe(
+      true
+    );
+  });
+});
+
 // TenantController carries @SkipTenancy() (its :id is not a `tenantId` selector
 // TenancyGuard would compare), so the controller itself must pin every :id to the
 // caller's authenticated tenant. Before this, any tenant's owner could read,

@@ -20,7 +20,7 @@ import { TenantService } from './tenant.service';
 import { ApiTags, ApiOperation, ApiResponse, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { UpdateTenantDto } from './tenant.dto';
 import { SkipTenancy } from '../../common/guards';
-import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { AllowKdsTerminal, RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 
 // Logos only — keep this generous but bounded (5 MB) and image-only. Not a
@@ -67,6 +67,27 @@ export class TenantController {
   async findAll(@Req() request: TenantRequest) {
     const tenant = await this.tenantService.findById(ownTenantId(request));
     return tenant ? [tenant] : [];
+  }
+
+  // The restaurant's name and logo for the till, the kitchen screen and the owner app, which show
+  // them in their headers. Only the three display fields leave here, never the tenant row: a
+  // kitchen screen has no employee behind it, and it needs nothing else. The tenant is the
+  // caller's own (from the token, or from the screen's gateway for a kitchen screen); there is no
+  // id to pin. No @RequirePermission, so @AllowKdsTerminal is what lets a kitchen screen in.
+  @Get('me/branding')
+  @AllowKdsTerminal()
+  @ApiOperation({ summary: "The caller's own restaurant name and logo" })
+  @ApiResponse({ status: 200, description: 'Name, logo URL and primary colour (null when unset)' })
+  async ownBranding(@Req() request: TenantRequest) {
+    const tenant = await this.tenantService.findById(ownTenantId(request));
+    if (!tenant) throw new NotFoundException('Tenant not found');
+    const branding = (tenant.branding ?? {}) as Record<string, unknown>;
+    const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+    return {
+      name: tenant.name,
+      logoUrl: text(branding.logoUrl),
+      primaryColor: text(branding.primaryColor),
+    };
   }
 
   // No @RequirePermission: every admin-web login reads its own tenant's name and

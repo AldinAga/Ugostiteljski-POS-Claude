@@ -33,6 +33,27 @@
   letter-spacing: 0.05em;
 }
 
+/* The restaurant's own logo in place of the "KDS" wordmark. Bounded both ways so a wide or a
+ * tall upload cannot push the bar taller than its 64px or crowd out the station name. */
+.brandLogo {
+  display: block;
+  height: 40px;
+  width: auto;
+  max-width: 160px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.restaurantName {
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  color: var(--color-text-primary, #fff);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 24ch;
+}
+
 .stationName {
   font-size: var(--font-size-md);
   color: var(--color-text-secondary);

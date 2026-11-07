@@ -31,6 +31,7 @@ import { cashCardSplit, scopedStatCards } from '../utils/dashboardStats';
 import { CashCardTile } from '../components/CashCardTile';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { LocationSwitcher } from '../components/LocationSwitcher';
+import { RestaurantBrand } from '../components/RestaurantBrand';
 import { MainStackParamList, MainTabParamList } from '../types';
 
 /**
@@ -175,6 +176,8 @@ export function DashboardScreen() {
         }
         contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16 }]}
       >
+        <RestaurantBrand tenantId={user?.tenantId} />
+
         <View style={styles.header}>
           <View style={styles.welcome}>
             <Text style={[styles.welcomeText, { color: theme.colors.textSecondary }]}>

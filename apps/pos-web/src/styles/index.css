@@ -509,6 +509,28 @@ body {
   flex-shrink: 0;
 }
 
+/* The restaurant's uploaded logo in place of the badge. Same height as the badge so headers keep
+   their size; bounded in width so a wide wordmark logo cannot crowd the header titles. */
+.logo-brand {
+  display: block;
+  height: 32px;
+  width: auto;
+  max-width: 120px;
+  object-fit: contain;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.login-logo .logo-brand {
+  height: 64px;
+  max-width: 220px;
+}
+
+.customer-display-idle .logo-brand {
+  height: 96px;
+  max-width: 320px;
+}
+
 .logo-wordmark {
   font-size: var(--font-size-lg);
   font-weight: 700;

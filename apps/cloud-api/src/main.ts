@@ -186,6 +186,13 @@ async function bootstrap() {
   app.useStaticAssets(uploads.dir, {
     prefix: '/uploads/',
   });
+  // The same files again under the API prefix. A till or kitchen screen served by the site
+  // gateway reaches the cloud only through the gateway's /api/backend proxy, which maps onto
+  // /api/v1, so this is the only path by which it can fetch the restaurant logo it shows. Nothing
+  // new is exposed: these are the public files already served at /uploads above.
+  app.useStaticAssets(uploads.dir, {
+    prefix: '/api/v1/uploads/',
+  });
 
   // Global prefix
   app.setGlobalPrefix('api/v1');

@@ -9,6 +9,7 @@ export {
 export { dashboardApi, type OwnerDashboardResponse, type ActivityItem } from './dashboardApi';
 export { classifyApiError, type ApiErrorKind } from './apiErrors';
 export { restaurantsApi, type RestaurantQuery } from './restaurantsApi';
+export { brandingApi, type RestaurantBranding } from './brandingApi';
 export {
   notificationsApi,
   NOTIFICATION_SEVERITIES,

@@ -1,18 +1,26 @@
+import { useRestaurantBrand } from '@/hooks/useRestaurantBrand';
+
 /**
- * App logomark: a rounded badge with a fork/knife glyph plus the wordmark. There is no real
- * tenant brand asset in this repo (no public/ dir, nothing under `logo`) -- this is a designed
- * placeholder, not a guess at one, and every header that uses it takes it from one place so a
- * real uploaded tenant logo can replace the mark later without touching each screen.
+ * App logomark. When the restaurant has uploaded a logo (Upravljanje lokalom -> Podešavanja ->
+ * Brendiranje), that logo is the mark and the restaurant's name is the wordmark; otherwise a
+ * rounded badge with a fork/knife glyph and "Ugostiteljski POS". Every header takes it from here,
+ * so one place decides what a till shows as its brand.
  */
-export function Logo({
-  className,
-  wordmark = true,
-}: {
-  className?: string;
-  wordmark?: boolean;
-}) {
+export function Logo({ className, wordmark = true }: { className?: string; wordmark?: boolean }) {
+  const brand = useRestaurantBrand();
+  const classes = `logo${className ? ` ${className}` : ''}`;
+
+  if (brand?.logoSrc) {
+    return (
+      <span className={classes}>
+        <img className="logo-brand" src={brand.logoSrc} alt={wordmark ? '' : brand.name} />
+        {wordmark && <span className="logo-wordmark">{brand.name}</span>}
+      </span>
+    );
+  }
+
   return (
-    <span className={`logo${className ? ` ${className}` : ''}`}>
+    <span className={classes}>
       <svg className="logo-mark" viewBox="0 0 32 32" aria-hidden="true">
         <rect width="32" height="32" rx="9" fill="var(--color-accent-fill)" />
         <path
@@ -31,7 +39,7 @@ export function Logo({
           fill="none"
         />
       </svg>
-      {wordmark && <span className="logo-wordmark">Ugostiteljski POS</span>}
+      {wordmark && <span className="logo-wordmark">{brand?.name ?? 'Ugostiteljski POS'}</span>}
     </span>
   );
 }

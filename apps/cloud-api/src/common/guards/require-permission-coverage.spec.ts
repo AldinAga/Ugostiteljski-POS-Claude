@@ -43,6 +43,10 @@ export const ALLOWLIST: Record<string, string> = {
     "the caller's OWN tenant header (name, branding) that every admin-web login shows in " +
     'its sidebar, whatever the role; TenantController pins :id to request.tenantId, and ' +
     'every write on the tenant still needs settings.manage',
+  'GET /tenants/me/branding':
+    "the caller's OWN restaurant name, logo URL and colour, shown in the header of the till, " +
+    'the kitchen screen and the owner app whatever the role; the tenant comes from the session ' +
+    '(or the kitchen screen gateway), only those three display fields are returned, no write',
   'GET /onboarding/gateway-address':
     "one LAN address of the gateway of the caller's OWN location (tenant and employee from the " +
     "session; the location is read from the employee's row, never from the client), read by the " +
