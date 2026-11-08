@@ -8,84 +8,26 @@
  * substitute for real certification.
  */
 
-export type InvoiceType = 'Normal' | 'Copy' | 'Advance' | 'Training' | 'Proforma';
-export type TransactionType = 'Sale' | 'Refund';
-export type PaymentType = 'Cash' | 'Card' | 'WireTransfer' | 'Check' | 'Voucher' | 'Other';
+import type {
+  FiscalComplianceMode,
+  FiscalInvoiceRequest,
+  FiscalInvoiceResult,
+} from '@platform/fiscal-rs';
 
-export interface FiscalInvoiceItem {
-  name: string;
-  /** Tax rate labels (e.g. "Ђ", "Е"). Assigned per-business by the tax admin -- never hardcoded. */
-  labels: string[];
-  totalAmount: number;
-  unitPrice: number;
-  quantity: number;
-}
-
-export interface FiscalPayment {
-  amount: number;
-  paymentType: PaymentType;
-}
-
-export interface FiscalInvoiceRequest {
-  /** 32-hex-char idempotency key, sent as the PFR `RequestId` header. */
-  requestId: string;
-  invoiceType: InvoiceType;
-  transactionType: TransactionType;
-  items: FiscalInvoiceItem[];
-  payment: FiscalPayment[];
-  cashier?: string;
-  buyerId?: string;
-  /** Original invoice number this one refers to. Required for Copy/Refund. */
-  referentDocumentNumber?: string;
-  referentDocumentDT?: string;
-}
-
-export interface FiscalTaxItem {
-  label: string;
-  categoryName: string;
-  rate: number;
-  amount: number;
-}
-
-export interface FiscalInvoiceResult {
-  invoiceNumber: string;
-  verificationUrl: string;
-  qrCodeBase64: string;
-  signature: string;
-  taxItems: FiscalTaxItem[];
-  /** The only content legally allowed to be printed as the customer's fiscal receipt. */
-  invoiceImageBase64: string | null;
-  sdcDateTime: string;
-  totalAmount: number;
-}
-
-/**
- * `retryable = false` means the same request will never succeed as-is (e.g. a validation
- * error) and must not be retried automatically -- surfaced as failed_terminal.
- * `retryable = true` covers timeouts, connection failures, and 5xx/"element not ready"
- * responses -- the request is safe to retry with the *same* requestId (per PFR idempotency).
- */
-export class FiscalProviderError extends Error {
-  constructor(
-    message: string,
-    public readonly retryable: boolean,
-    public readonly errorCode?: string,
-    public readonly httpStatus?: number
-  ) {
-    super(message);
-    this.name = 'FiscalProviderError';
-  }
-}
-
-/**
- * `fiscal_compliance_mode` per Phase 5 spec section 6 (`fiscal_compliance_mode`) / 16 / 86 /
- * 113 / 147-148: governs what happens when fiscal issuance is unavailable at checkout time.
- * `required`  -- fiscalization is legally mandatory for this location; checkout must fail
- *                closed (block payment/order-close) when fiscal issuance genuinely fails.
- * `optional`  -- default; today's dev-safe behavior (best-effort, auto-continue banner).
- * `disabled`  -- fiscalization is not used at this location at all.
- */
-export type FiscalComplianceMode = 'required' | 'optional' | 'disabled';
+// The wire types, the error class and the compliance-mode type now live in @platform/fiscal-rs.
+// They are re-exported so existing imports from './types.js' keep working unchanged.
+export type {
+  InvoiceType,
+  TransactionType,
+  PaymentType,
+  FiscalInvoiceItem,
+  FiscalPayment,
+  FiscalInvoiceRequest,
+  FiscalTaxItem,
+  FiscalInvoiceResult,
+  FiscalComplianceMode,
+} from '@platform/fiscal-rs';
+export { FiscalProviderError } from '@platform/fiscal-rs';
 
 export interface FiscalProfileRow {
   id: string;

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { MockFiscalProvider } from '@platform/fiscal-rs/mock';
 import type {
   FiscalizationProvider,
   FiscalInvoiceRequest,
@@ -7,28 +7,18 @@ import type {
 } from './types.js';
 
 /**
- * Deterministic, offline fiscalization provider for dev/test. Never talks to a real PFR/ESIR
- * device -- there is no certified device or tax registration available in this environment.
- * Every response is clearly marked as a mock (invoice numbers are prefixed `MOCK-`) so it can
- * never be mistaken for a real fiscal document if it somehow reached a receipt.
+ * Deterministic, offline fiscalization provider for dev/test, now implemented by
+ * @platform/fiscal-rs. Every response is marked as a mock (invoice numbers are prefixed `MOCK-`)
+ * so it can never be mistaken for a real fiscal document. The mock ignores the endpoint, so the
+ * profile is not turned into one.
  */
 export class MockFiscalizationProvider implements FiscalizationProvider {
+  private readonly mock = new MockFiscalProvider();
+
   async issueInvoice(
     _profile: FiscalProfileRow,
     request: FiscalInvoiceRequest
   ): Promise<FiscalInvoiceResult> {
-    const totalAmount = request.items.reduce((sum, item) => sum + item.totalAmount, 0);
-    const label = request.items[0]?.labels[0] ?? 'MOCK';
-
-    return {
-      invoiceNumber: `MOCK-${request.requestId}`,
-      verificationUrl: `https://mock.fiscal.local/v/${request.requestId}`,
-      qrCodeBase64: Buffer.from(`mock-qr:${request.requestId}`).toString('base64'),
-      signature: randomUUID(),
-      taxItems: [{ label, categoryName: 'MOCK', rate: 0, amount: 0 }],
-      invoiceImageBase64: null,
-      sdcDateTime: new Date().toISOString(),
-      totalAmount,
-    };
+    return this.mock.issueInvoice({ baseUrl: null, apiKey: undefined }, request);
   }
 }
