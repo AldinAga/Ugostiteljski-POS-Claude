@@ -1032,6 +1032,13 @@ body {
   -webkit-text-fill-color: transparent;
 }
 
+/* On the light theme the pale end of the saffron gradient drops under 3:1, so it stops at a deeper amber. */
+.light .gradient-heading {
+  background: linear-gradient(90deg, var(--color-accent) 0%, #c47a00 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+}
+
 .pos-header-brand {
   display: flex;
   align-items: center;
