@@ -419,7 +419,7 @@ body {
 .login-page::after {
   bottom: 4%;
   left: calc(50% - 6vmax);
-  background: radial-gradient(circle, #c026d3 0%, transparent 70%);
+  background: radial-gradient(circle, #e2671f 0%, transparent 70%);
   opacity: 0.3;
 }
 
@@ -660,7 +660,7 @@ body {
 }
 
 .banner--info {
-  background-color: rgba(33, 150, 243, 0.12);
+  background-color: color-mix(in srgb, var(--color-info) 12%, transparent);
   border: 1px solid var(--color-accent);
   color: var(--color-text-primary);
   justify-content: flex-start;
@@ -1744,7 +1744,7 @@ body {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(6, 6, 14, 0.66);
+  background: rgba(5, 6, 8, 0.66);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3093,7 +3093,7 @@ body {
 .pos-screen--ambient::after {
   bottom: -26vmax;
   right: -14vmax;
-  background: radial-gradient(circle, #c026d3 0%, transparent 70%);
+  background: radial-gradient(circle, #e2671f 0%, transparent 70%);
   opacity: 0.14;
 }
 
