@@ -64,7 +64,7 @@
   --color-text-secondary: #5d636b;
   --color-text-muted: #6b7079;
   --color-border: #e3dfd6;
-  --color-border-strong: #8f949b;
+  --color-border-strong: #7d838b;
 
   /*
    * Default accent is saffron, same family as the till. Saffron is light, so a surface painted
@@ -72,13 +72,17 @@
    * Accent used AS TEXT or an icon on the light page is --color-accent-text (#9a5b00, 5:1+):
    * the fill itself would wash out there. --color-accent stays the bright tier for rings.
    *
-   * A restaurant's own primaryColor overrides all of these through useApplyBranding. That path
-   * darkens the fill until WHITE text passes AA, so it also sets --color-on-accent to white and
-   * --color-accent-text to the darkened fill.
+   * A restaurant's own primaryColor overrides all of these through useApplyBranding (see
+   * deriveAccentPalette): a flat fill with a computed --color-on-accent (white or dark), and
+   * --color-accent-text darkened to AA on the darkest light surface.
    */
   --color-accent: #f5a524;
   --color-accent-fill: #f5a524;
   --color-accent-fill-hover: #e8961a;
+  /* Lighter gradient stops of .cart-pill / .guest-submit-button. A tenant colour sets both to
+   * the flat fill so its on-accent text keeps AA contrast over the whole control. */
+  --color-accent-fill-top: color-mix(in srgb, var(--color-accent-fill) 85%, white);
+  --color-accent-fill-top-submit: color-mix(in srgb, var(--color-accent-fill) 80%, white);
   --color-accent-soft: #fdf0d5;
   --color-accent-text: #9a5b00;
   --color-on-accent: #1a1205;
@@ -654,7 +658,7 @@ button {
   padding: var(--spacing-md) var(--spacing-lg);
   background-image: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--color-accent-fill) 85%, white),
+    var(--color-accent-fill-top),
     var(--color-accent-fill)
   );
   color: var(--color-on-accent);
@@ -813,7 +817,7 @@ button {
   border-radius: var(--radius-lg);
   background-image: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--color-accent-fill) 80%, white),
+    var(--color-accent-fill-top-submit),
     var(--color-accent-fill)
   );
   box-shadow: 0 6px 18px color-mix(in srgb, var(--color-accent-fill) 30%, transparent);

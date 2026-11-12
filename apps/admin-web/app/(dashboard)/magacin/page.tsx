@@ -1095,7 +1095,7 @@ function MovementsTab({
             />
             <button
               type="submit"
-              className={`${primaryButtonClass} w-full bg-red-600 hover:bg-red-700`}
+              className={`${primaryButtonClass} w-full bg-red-600 text-white hover:bg-red-700 hover:text-white`}
             >
               Zabeleži otpis
             </button>

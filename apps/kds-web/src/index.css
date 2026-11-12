@@ -88,6 +88,15 @@
   --color-ready-soft: rgba(61, 214, 140, 0.14);
 
   /*
+   * Late-item row backgrounds: amber 12% / red 16% blended over --color-bg-highlight
+   * (#1e232b), precomputed to opaque colours. Not color-mix(): WebViews before
+   * Chrome 111 drop the whole declaration and the late-row signal would vanish.
+   * The high-contrast block below re-blends them over its own #1a1e25.
+   */
+  --color-pending-row: #39352e;
+  --color-urgent-row: #422f35;
+
+  /*
    * Saffron is the one accent. It is light, so text on the accent fill is
    * dark (#1a1205, 9:1) and never white. Every surface painted with
    * --color-accent-fill takes its text colour from --color-on-accent.
@@ -190,6 +199,8 @@ textarea {
   --color-bg-secondary: #0e1013;
   --color-bg-card: #0e1013;
   --color-bg-highlight: #1a1e25;
+  --color-pending-row: #353029;
+  --color-urgent-row: #3f2a30;
   --color-border: #3a414b;
   --color-border-strong: #8a929d;
   --color-text-primary: #ffffff;

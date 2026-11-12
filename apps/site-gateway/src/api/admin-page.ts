@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { SETUP_HTML, SETUP_JS, renderChooserHtml } from './setup-page.js';
+import { GATEWAY_TOKENS_CSS, SETUP_HTML, SETUP_JS, renderChooserHtml } from './setup-page.js';
 
 /**
  * Local service page for linking this gateway to the cloud (the code from admin-web's
@@ -86,79 +86,77 @@ const PAGE_HTML = `<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Gateway — povezivanje uređaja</title>
-<style>
-  :root {
-    color-scheme: light dark;
-    --bg: #f5f5f7; --card: rgba(255,255,255,0.72); --text: #1a1a1a; --muted: #5c5c68;
-    --border: rgba(16,16,32,0.12); --accent: #2563eb; --accent-2: #c026d3; --ok: #166534; --err: #b91c1c;
-    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0f0f1a; --card: rgba(26,26,46,0.66); --text: #fff; --muted: #b0b0b0;
-      --border: rgba(255,255,255,0.1); --accent: #60a5fa; --ok: #4ade80; --err: #f87171; }
-  }
+<style>${GATEWAY_TOKENS_CSS}
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  body { margin: 0; min-height: 100vh; font-family: var(--font);
     background: var(--bg); color: var(--text); display: grid; place-items: start center; padding: 2.5rem 1rem;
-    position: relative; overflow-x: hidden; }
-  body::before, body::after { content: ""; position: fixed; z-index: -1; width: 50vmax; height: 50vmax;
-    border-radius: 50%; filter: blur(90px); pointer-events: none; }
-  body::before { top: -20vmax; left: -10vmax; background: radial-gradient(circle, #2563eb 0%, transparent 70%); opacity: .3; }
-  body::after { bottom: -24vmax; right: -12vmax; background: radial-gradient(circle, #c026d3 0%, transparent 70%); opacity: .2; }
+    overflow-x: hidden; }
   main { width: 100%; max-width: 560px; display: grid; gap: 1.25rem; }
-  h1 { margin: 0; font-size: 1.6rem; background: linear-gradient(90deg, var(--accent), var(--accent-2));
-    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-  .sub { margin: .25rem 0 0; color: var(--muted); }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 1.5rem;
-    -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%);
-    box-shadow: 0 12px 32px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.08); }
-  label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: .35rem; }
-  input, select { width: 100%; font: inherit; padding: .7rem .85rem; border-radius: 10px; border: 1px solid var(--border);
-    background: rgba(127,127,127,.08); color: var(--text); }
-  input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+  h1 { margin: 0; font-size: 1.6rem; color: var(--text); }
+  .sub { margin: .25rem 0 0; color: var(--text-2); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 1.5rem;
+    box-shadow: 0 24px 48px -16px rgba(0,0,0,.6); }
+  label { display: block; font-size: .85rem; color: var(--text-2); margin-bottom: .35rem; }
+  input, select { width: 100%; min-height: 48px; font: inherit; padding: .7rem .85rem; border-radius: 12px; border: 1px solid var(--border-strong);
+    background: var(--raised); color: var(--text); }
+  input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
   .field { margin-bottom: 1rem; }
   .btn:active { transform: scale(.97); }
-  .btn { width: 100%; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700; font-size: 1.05rem; color: #fff;
-    background: linear-gradient(180deg, #2563eb, #1d4ed8); cursor: pointer; display: inline-flex; gap: .5rem;
-    align-items: center; justify-content: center; transition: transform 120ms var(--ease-out), box-shadow 160ms var(--ease-out); }
+  .btn { width: 100%; min-height: 48px; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700; font-size: 1.05rem; color: var(--on-accent);
+    background: var(--accent); cursor: pointer; display: inline-flex; gap: .5rem;
+    align-items: center; justify-content: center; transition: transform 120ms var(--ease-out), box-shadow 160ms var(--ease-out), background-color 120ms var(--ease-out); }
   .btn:disabled { opacity: .6; cursor: default; }
-  @media (hover: hover) and (pointer: fine) { .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 24px -8px #2563eb; } }
-  .btn-ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); font-size: .95rem; padding: .6rem; }
-  .spinner { width: 1em; height: 1em; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: spin 700ms linear infinite; }
+  @media (hover: hover) and (pointer: fine) { .btn:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-1px); box-shadow: 0 10px 24px -8px rgba(245,165,36,.5); } }
+  .btn-ghost { background: transparent; color: var(--accent-text); border: 1px solid var(--border-strong); font-size: .95rem; padding: .6rem; }
+  @media (hover: hover) and (pointer: fine) { .btn-ghost:hover:not(:disabled) { background: var(--raised); } }
+  .spinner { width: 1em; height: 1em; border-radius: 50%; border: 2px solid rgba(26,18,5,.35); border-top-color: var(--on-accent); animation: spin 700ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .msg { margin: .75rem 0 0; font-size: .9rem; }
   .msg.err { color: var(--err); }
   .msg.ok { color: var(--ok); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
-  li { display: flex; justify-content: space-between; gap: 1rem; padding: .7rem .85rem; border-radius: 10px; background: rgba(127,127,127,.08); font-size: .92rem; }
-  li small { color: var(--muted); }
-  .hint { font-size: .85rem; color: var(--muted); margin: .5rem 0 0; }
+  li { display: flex; justify-content: space-between; gap: 1rem; padding: .7rem .85rem; border-radius: 12px; background: var(--raised); font-size: .92rem; }
+  li small { color: var(--text-2); }
+  .hint { font-size: .85rem; color: var(--text-2); margin: .5rem 0 0; }
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-bottom: .9rem; }
-  .stat { padding: .7rem .8rem; border-radius: 12px; background: rgba(127,127,127,.08); }
+  .stat { padding: .7rem .8rem; border-radius: 12px; background: var(--raised); }
   .stat b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
-  .stat span { font-size: .78rem; color: var(--muted); }
+  .stat span { font-size: .78rem; color: var(--text-2); }
   .stat.alert b { color: var(--err); }
   /* Event rows stack label, reason and action: as a row, the label shrank to one word per line. */
   #failed-list li, #stuck-list li { flex-direction: column; gap: .2rem; }
   #failed-list li > span, #stuck-list li > span { overflow-wrap: anywhere; }
-  #failed-list li code, #stuck-list li code { font: .78rem ui-monospace, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
-  .badge { font-size: .78rem; font-weight: 700; padding: .25rem .6rem; border-radius: 999px; background: rgba(127,127,127,.15); color: var(--muted); white-space: nowrap; }
-  .badge.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  #failed-list li code, #stuck-list li code { font: .78rem var(--mono); color: var(--text-2); overflow-wrap: anywhere; }
+  .badge { font-size: .78rem; font-weight: 700; padding: .25rem .6rem; border-radius: 999px; background: var(--border); color: var(--text-2); white-space: nowrap; }
+  .badge.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
   .badge.err { background: color-mix(in srgb, var(--err) 16%, transparent); color: var(--err); }
   .msg:empty { display: none; }
   .msg.lead { font-size: 1rem; font-weight: 600; margin: 0 0 .9rem; }
-  .badge.warn { background: color-mix(in srgb, #d97706 20%, transparent); color: #d97706; }
+  .badge.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
   .banner { display: grid; gap: .2rem; padding: .8rem .95rem; margin-bottom: 1rem; border-radius: 12px;
     background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
     font-size: .92rem; animation: banner-in 260ms var(--ease-out); }
   @keyframes banner-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
-  .code-input { font: 700 1.35rem ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .14em; text-transform: uppercase; }
+  .code-input { font: 700 1.35rem var(--mono); letter-spacing: .14em; text-transform: uppercase; }
   [hidden] { display: none !important; }
+  /* Back to top: shown by /admin/app.js after one screen of scroll. Safe-area margins keep it clear
+     of the home indicator and rounded corners on a tablet. */
+  .to-top { position: fixed; right: max(1rem, env(safe-area-inset-right)); bottom: max(1rem, env(safe-area-inset-bottom));
+    z-index: 30; width: auto; min-width: 48px; min-height: 48px; padding: .6rem 1rem; border-radius: 999px;
+    border: 1px solid var(--border-strong); background: var(--raised); color: var(--text); font: inherit; font-weight: 600;
+    font-size: .95rem; cursor: pointer; box-shadow: 0 8px 24px -8px rgba(0,0,0,.7);
+    opacity: 0; transform: translateY(8px); pointer-events: none; visibility: hidden;
+    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out), visibility 0s linear 160ms; }
+  .to-top.show { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition-delay: 0s; }
+  .to-top:active { transform: scale(.97); }
+  @media (hover: hover) and (pointer: fine) { .to-top:hover { background: var(--border); } }
   @media (prefers-reduced-motion: reduce) {
     .spinner { animation: none; opacity: .7; }
     .banner { animation: none; }
     .btn:hover:not(:disabled), .btn:active { transform: none; }
+    .to-top, .to-top.show { transition: none; transform: none; }
+    .to-top:active { transform: none; }
   }
 </style>
 </head>
@@ -256,6 +254,7 @@ const PAGE_HTML = `<!doctype html>
     <p id="sync-msg" class="msg" role="status"></p>
   </section>
 </main>
+<button id="to-top" class="to-top" type="button" aria-label="Nazad na vrh">↑ Nazad na vrh</button>
 <script src="/admin/app.js"></script>
 </body>
 </html>`;
@@ -575,6 +574,20 @@ ${CLOUD_STATUS_JS}
     }
   });
   tokenInput.addEventListener('change', loadCloud);
+
+  // Back to top: appears once the page has been scrolled past one screen. Smooth scrolling is
+  // skipped when the user asked for reduced motion.
+  const toTop = $('to-top');
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  function syncToTop() {
+    toTop.classList.toggle('show', window.scrollY > window.innerHeight);
+  }
+  window.addEventListener('scroll', syncToTop, { passive: true });
+  window.addEventListener('resize', syncToTop);
+  toTop.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+  });
+  syncToTop();
 
   loadCloud();
   loadDevices();

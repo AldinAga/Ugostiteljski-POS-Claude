@@ -6,6 +6,8 @@ const OVERRIDDEN_PROPERTIES = [
   '--color-accent',
   '--color-accent-fill',
   '--color-accent-fill-hover',
+  '--color-accent-fill-top',
+  '--color-accent-fill-top-submit',
   '--color-accent-soft',
   '--color-accent-text',
   '--color-on-accent',
@@ -38,11 +40,12 @@ export function useApplyBranding() {
     root.style.setProperty('--color-accent-fill', palette.accentFill);
     root.style.setProperty('--color-accent-fill-hover', palette.accentFillHover);
     root.style.setProperty('--color-accent-soft', palette.accentSoft);
-    // The default palette is saffron (dark text on the fill, darker accent as text). A tenant
-    // fill is darkened until WHITE text passes AA, so white goes on it and the darkened fill
-    // doubles as the readable accent-as-text colour.
-    root.style.setProperty('--color-accent-text', palette.accentFill);
-    root.style.setProperty('--color-on-accent', '#ffffff');
+    // The palette picks on-accent text with readableTextColor and keeps the fill flat (the
+    // gradient's lighter stops equal the fill), so contrast holds over the whole control.
+    root.style.setProperty('--color-accent-fill-top', palette.accentFillTop);
+    root.style.setProperty('--color-accent-fill-top-submit', palette.accentFillTop);
+    root.style.setProperty('--color-accent-text', palette.accentText);
+    root.style.setProperty('--color-on-accent', palette.onAccent);
 
     return () => {
       for (const prop of OVERRIDDEN_PROPERTIES) root.style.removeProperty(prop);

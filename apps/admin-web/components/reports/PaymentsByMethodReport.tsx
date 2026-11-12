@@ -6,12 +6,12 @@ import { formatMinorMoney, formatShare, paymentMethodLabel, shareOfTotal } from 
 // is never the only carrier of meaning.
 const BAR_TONE: Record<string, string> = {
   cash: 'bg-emerald-500 dark:bg-emerald-400',
-  card: 'bg-sky-500 dark:bg-sky-400',
+  card: 'bg-[#1f6fc4] dark:bg-[#6cb4ff]',
 };
 
 const DOT_TONE: Record<string, string> = {
   cash: 'bg-emerald-500',
-  card: 'bg-sky-500',
+  card: 'bg-[#1f6fc4] dark:bg-[#6cb4ff]',
 };
 
 interface SummaryTileProps {

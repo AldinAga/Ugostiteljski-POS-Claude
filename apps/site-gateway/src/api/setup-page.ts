@@ -19,43 +19,57 @@
  */
 
 /**
- * Shared by the setup page and the linked start-page chooser so both wear the same tokens.
- * Filled buttons start at #2563eb, not #3b82f6: white text on #3b82f6 is 3.7:1, under WCAG AA's
- * 4.5:1 for text; #2563eb is 5.2:1 and #1d4ed8 6.7:1, so every point of the gradient passes.
+ * Design tokens shared by every page the gateway renders (setup, chooser, /admin), the same
+ * palette as the till (apps/pos-web/src/styles/index.css). Saffron is the only accent and it is
+ * light, so text ON the accent fill is the dark --on-accent (about 9:1), never white; saffron used
+ * AS text on a dark surface is --accent-text. Inputs take --border-strong because a control
+ * boundary needs 3:1 against its background, while --border is for dividers only.
+ * No webfont is bundled: the gateway has no static route for font files (a new route would need
+ * its own device-auth exemption), so the stack falls back to the system UI fonts.
  */
-const SETUP_CSS = `
+export const GATEWAY_TOKENS_CSS = `
   :root {
-    color-scheme: light dark;
-    --bg: #f5f5f7; --card: rgba(255,255,255,0.78); --text: #1a1a1a; --muted: #5c5c68;
-    --border: rgba(16,16,32,0.12); --accent: #2563eb; --ok: #166534; --err: #b91c1c;
+    color-scheme: dark;
+    --bg: #0b0d10; --surface: #13161b; --raised: #1e232b;
+    --text: #f4f1ea; --text-2: #b4bac3; --muted: #8a929d;
+    --border: #262b33; --border-strong: #6b737e;
+    --accent: #f5a524; --accent-hover: #e8961a; --accent-text: #f7b955; --on-accent: #1a1205;
+    --ok: #3dd68c; --warn: #ffb547; --err: #ff6b6b; --info: #6cb4ff;
+    --ring: rgba(245,165,36,0.55);
+    --font: 'Geist', 'Segoe UI Variable Text', 'Segoe UI', Roboto, system-ui, sans-serif;
+    --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0f0f1a; --card: rgba(26,26,46,0.7); --text: #fff; --muted: #b0b0b0;
-      --border: rgba(255,255,255,0.1); --accent: #60a5fa; --ok: #4ade80; --err: #f87171; }
-  }
+`;
+
+/**
+ * Shared by the setup page and the linked start-page chooser so both wear the same tokens.
+ * Filled buttons are saffron with dark text (--on-accent on --accent is about 9:1, above WCAG AA's
+ * 4.5:1), so no white-on-colour pair is left to check.
+ */
+const SETUP_CSS = `${GATEWAY_TOKENS_CSS}
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  body { margin: 0; min-height: 100vh; font-family: var(--font);
     background: var(--bg); color: var(--text); display: grid; place-items: center; padding: 1.5rem 1rem; }
   main { width: 100%; max-width: 440px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 2rem 1.5rem;
-    -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%);
-    box-shadow: 0 12px 32px rgba(0,0,0,.16); text-align: center; animation: in 260ms var(--ease-out); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 2rem 1.5rem;
+    box-shadow: 0 24px 48px -16px rgba(0,0,0,.6); text-align: center; animation: in 260ms var(--ease-out); }
   @keyframes in { from { opacity: 0; transform: translateY(6px); } }
   h1 { margin: 0 0 1.25rem; font-size: 1.5rem; line-height: 1.25; overflow-wrap: anywhere; }
   .state-revoked h1 { color: var(--err); }
   .state-linked h1 { color: var(--ok); }
-  input { width: 100%; font: 700 1.9rem ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .18em;
-    text-align: center; text-transform: uppercase; padding: .8rem .5rem; border-radius: 14px;
-    border: 1px solid var(--border); background: rgba(127,127,127,.08); color: var(--text); }
-  input:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
-  button { width: 100%; margin-top: 1rem; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700;
-    font-size: 1.05rem; color: #fff; background: linear-gradient(180deg, #2563eb, #1d4ed8); cursor: pointer;
-    transition: transform 120ms var(--ease-out); }
+  input { width: 100%; min-height: 48px; font: 700 1.9rem var(--mono); letter-spacing: .18em;
+    text-align: center; text-transform: uppercase; padding: .8rem .5rem; border-radius: 12px;
+    border: 1px solid var(--border-strong); background: var(--raised); color: var(--text); }
+  input:focus-visible, button:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+  button { width: 100%; min-height: 48px; margin-top: 1rem; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700;
+    font-size: 1.05rem; color: var(--on-accent); background: var(--accent); cursor: pointer;
+    transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) { button:hover:not(:disabled) { background: var(--accent-hover); } }
   button:active:not(:disabled) { transform: scale(.97); }
   button:disabled { opacity: .55; cursor: default; }
-  .hint { margin: 1rem 0 0; font-size: .9rem; color: var(--muted); }
-  .hint b { font: 700 1.05rem ui-monospace, Consolas, monospace; letter-spacing: .12em; color: var(--text); }
+  .hint { margin: 1rem 0 0; font-size: .9rem; color: var(--text-2); }
+  .hint b { font: 700 1.05rem var(--mono); letter-spacing: .12em; color: var(--text); }
   .msg { margin: 1rem 0 0; font-size: .95rem; }
   .msg.err { color: var(--err); }
   .msg.ok { color: var(--ok); }
@@ -66,11 +80,11 @@ const SETUP_CSS = `
     letter-spacing: .08em; color: var(--text); overflow-wrap: anywhere; user-select: all; }
   .claim-code.pending { font-size: 1.6rem; letter-spacing: 0; font-weight: 700; color: var(--muted); animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .45; } }
-  .claim-left { margin: .75rem 0 0; font-size: 1.1rem; font-weight: 600; color: var(--accent); }
+  .claim-left { margin: .75rem 0 0; font-size: 1.1rem; font-weight: 600; color: var(--accent-text); }
   .claim-how { margin: 1.25rem 0 0; font-size: 1.1rem; line-height: 1.45; color: var(--text); }
   details.manual { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--border); text-align: center; }
   details.manual summary { display: inline-block; cursor: pointer; padding: .5rem .75rem; border-radius: 10px;
-    font-size: .95rem; font-weight: 600; color: var(--muted); }
+    font-size: .95rem; font-weight: 600; color: var(--text-2); }
   details.manual summary { list-style: none; }
   details.manual summary::-webkit-details-marker { display: none; }
   /* A small chevron so the folded form still reads as something that opens. */
@@ -79,7 +93,7 @@ const SETUP_CSS = `
     transition: transform 160ms var(--ease-out); }
   details.manual[open] summary::after { transform: translateY(.08em) rotate(-135deg); }
   details.manual summary:hover { color: var(--text); }
-  details.manual summary:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+  details.manual summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
   details.manual[open] summary { margin-bottom: .75rem; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } button:active:not(:disabled) { transform: none; }
     .claim-code.pending { animation: none; } details.manual summary::after { transition: none; } }
@@ -154,11 +168,12 @@ export function renderChooserHtml(
   .choices { display: grid; gap: 1rem; margin: 0; }
   /* Large touch targets: a tablet on a counter is tapped with a thumb, not a pointer. */
   .choice { display: flex; align-items: center; justify-content: center; min-height: 7.5rem; padding: 1rem;
-    border-radius: 18px; font-size: 1.6rem; font-weight: 800; text-decoration: none; color: #fff;
-    background: linear-gradient(180deg, #2563eb, #1d4ed8); transition: transform 120ms var(--ease-out); }
+    border-radius: 16px; font-size: 1.6rem; font-weight: 800; text-decoration: none; color: var(--on-accent);
+    background: var(--accent); transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) { .choice:hover { background: var(--accent-hover); } }
   .choice:active { transform: scale(.97); }
-  .choice:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 3px; }
-  footer { margin-top: 1.5rem; font-size: .95rem; color: var(--muted); overflow-wrap: anywhere; }
+  .choice:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+  footer { margin-top: 1.5rem; font-size: .95rem; color: var(--text-2); overflow-wrap: anywhere; }
   @media (min-width: 560px) { .choices { grid-template-columns: 1fr 1fr; } .choice { min-height: 11rem; } }
   @media (prefers-reduced-motion: reduce) { .choice:active { transform: none; } }
 </style>

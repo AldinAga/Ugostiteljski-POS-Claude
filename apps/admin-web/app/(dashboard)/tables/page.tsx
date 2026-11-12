@@ -28,7 +28,7 @@ const CANVAS_H = 620;
 const inputClass =
   'rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 const primaryButtonClass =
-  'rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50';
+  'rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-50';
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));

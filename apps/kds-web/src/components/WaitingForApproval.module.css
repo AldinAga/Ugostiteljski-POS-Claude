@@ -83,6 +83,8 @@
 }
 
 .banner {
+  /* Plain fallback first: WebViews before Chrome 111 drop the color-mix() line. */
+  background: var(--color-pending-soft);
   background: color-mix(in srgb, var(--color-pending) 14%, transparent);
   border: 1px solid var(--color-pending);
 }

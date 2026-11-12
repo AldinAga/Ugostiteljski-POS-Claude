@@ -534,11 +534,15 @@ describe('GET / when the gateway is linked: the start page chooser', () => {
     expect(res.body).toContain('Povezan sa: Kafana Test — Centar');
   });
 
-  it('white button text keeps at least 4.5:1 contrast, and the question is not coloured as a state', async () => {
+  it('button text keeps at least 4.5:1 contrast, and the question is not coloured as a state', async () => {
     const res = await getLinked({ restaurantName: 'Kafana Test', locationName: 'Centar' });
-    // #3b82f6 under white text is 3.7:1 (WCAG AA needs 4.5:1); the gradient starts at #2563eb.
-    expect(res.body).not.toMatch(/#3b82f6/i);
-    expect(res.body).toContain('linear-gradient(180deg, #2563eb, #1d4ed8)');
+    // The old blue/violet palette is gone; saffron fills carry the dark --on-accent (#1a1205,
+    // about 9:1 on #f5a524), never white.
+    expect(res.body).not.toMatch(/#3b82f6|#2563eb|#1d4ed8|#c026d3/i);
+    expect(res.body).toContain('--accent: #f5a524');
+    expect(res.body).toContain('--on-accent: #1a1205');
+    expect(res.body).toMatch(/\.choice \{[^}]*color: var\(--on-accent\)/);
+    expect(res.body).toMatch(/\.choice \{[^}]*background: var\(--accent\)/);
     // The h1 asks a question; the green "linked" colour belongs to the state line, not to it.
     expect(res.body).not.toMatch(/class="[^"]*state-linked/);
     const setup = Fastify();
@@ -548,6 +552,21 @@ describe('GET / when the gateway is linked: the start page chooser', () => {
     await setup.close();
     expect(page.body).not.toMatch(/#3b82f6/i);
     expect(admin.statusCode === 200 ? admin.body : '').not.toMatch(/#3b82f6/i);
+    expect(admin.body).not.toMatch(/#2563eb|#1d4ed8|#c026d3/i);
+  });
+
+  it('the diagnostic page has a "Nazad na vrh" button that the page script shows after one screen', async () => {
+    const app = Fastify();
+    registerAdminPage(app);
+    const page = (await app.inject({ method: 'GET', url: '/admin' })).body;
+    const js = (await app.inject({ method: 'GET', url: '/admin/app.js' })).body;
+    await app.close();
+    expect(page).toMatch(/<button id="to-top"[^>]*aria-label="Nazad na vrh"/);
+    expect(page).toContain('safe-area-inset-bottom');
+    expect(page).toContain('prefers-reduced-motion');
+    expect(page).not.toMatch(/<script>/);
+    expect(js).toContain('window.innerHeight');
+    expect(js).toContain("reduceMotion.matches ? 'auto' : 'smooth'");
   });
 
   it('says just "Povezan" when the names are not known', async () => {

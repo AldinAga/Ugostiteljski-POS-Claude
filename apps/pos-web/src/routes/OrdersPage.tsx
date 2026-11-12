@@ -239,7 +239,16 @@ export function OrdersPage() {
         </section>
 
         <aside className="pos-cart">
-          <h2>Račun</h2>
+          <div className="pos-cart-head">
+            <h2>Račun</h2>
+            {/* The table is already named in the page header; repeated here for the eye only, so
+                a screen reader is not read it twice. */}
+            {tableLabel && (
+              <span className="pos-cart-table" aria-hidden="true">
+                {tableLabel}
+              </span>
+            )}
+          </div>
 
           {cartError && (
             <div className="banner banner--error" role="alert">
@@ -299,7 +308,7 @@ export function OrdersPage() {
               <div key={item.id} className="cart-item">
                 <div className="cart-item-main">
                   <span className="cart-item-name">
-                    {item.quantity}× {item.productName}
+                    <span className="cart-item-qty">{item.quantity}×</span> {item.productName}
                   </span>
                   <span className="cart-item-price">
                     {formatMinor(item.lineTotalMinor, currency)}
@@ -356,7 +365,7 @@ export function OrdersPage() {
                 : `Pošalji u kuhinju${pendingCount ? ` (${pendingCount})` : ''}`}
             </TouchButton>
             <TouchButton
-              variant="success"
+              variant="primary"
               size="xl"
               fullWidth
               disabled={!canPay}

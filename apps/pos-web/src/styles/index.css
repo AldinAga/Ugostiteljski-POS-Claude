@@ -696,27 +696,28 @@ body {
   font-size: var(--font-size-md);
 }
 
+/* Soft ~14% tint of the status colour, derived from the token so both themes follow it. */
 .banner--error {
-  background-color: rgba(244, 67, 54, 0.15);
+  background-color: color-mix(in srgb, var(--color-danger) 14%, transparent);
   border: 1px solid var(--color-danger);
   color: var(--color-text-primary);
 }
 
 .banner--success {
-  background-color: rgba(76, 175, 80, 0.15);
+  background-color: color-mix(in srgb, var(--color-success) 14%, transparent);
   border: 1px solid var(--color-success, #4caf50);
   color: var(--color-text-primary);
 }
 
 .banner--info {
-  background-color: color-mix(in srgb, var(--color-info) 12%, transparent);
+  background-color: color-mix(in srgb, var(--color-info) 14%, transparent);
   border: 1px solid var(--color-accent);
   color: var(--color-text-primary);
   justify-content: flex-start;
 }
 
 .banner--warning {
-  background-color: rgba(255, 152, 0, 0.15);
+  background-color: color-mix(in srgb, var(--color-warning) 14%, transparent);
   border: 1px solid var(--color-warning, #ff9800);
   color: var(--color-text-primary);
 }
@@ -880,8 +881,10 @@ body {
   width: 1.1em;
   height: 1.1em;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #fff;
+  /* currentColor, not white: the spinner sits inside the saffron primary button, whose text is dark,
+     and a white ring on saffron is close to invisible. It follows whatever the button's text is. */
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
   animation: btn-spin 700ms linear infinite;
 }
 
@@ -1053,9 +1056,11 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--spacing-md) var(--spacing-lg);
+  min-height: 64px;
+  padding: var(--spacing-sm) var(--spacing-lg);
   background-color: var(--color-bg-secondary);
-  box-shadow: var(--shadow-sm);
+  /* One hairline carries the edge; a shadow on top of it made the bar louder than the screen below. */
+  border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
   z-index: 1;
 }
@@ -1063,7 +1068,8 @@ body {
 .pos-header h1 {
   display: flex;
   align-items: baseline;
-  font-size: var(--font-size-xl);
+  font-size: var(--font-size-lg);
+  font-weight: 600;
 }
 
 /*
@@ -1144,9 +1150,21 @@ body {
   gap: var(--spacing-md);
 }
 
+/* Who is signed in: a quiet capsule on the right, not a competing label. Empty until the user loads. */
 .pos-employee {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--spacing-md);
+  border-radius: 999px;
+  background-color: var(--color-bg-tertiary);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.pos-employee:empty {
+  display: none;
 }
 
 .pos-header-table {
@@ -1195,15 +1213,16 @@ body {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-sm);
-  min-height: var(--touch-target-min);
+  min-height: 48px;
   padding: var(--spacing-sm) var(--spacing-lg);
-  border: none;
-  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  /* 12px like the approved preview's segmented tabs; a full pill read as a status chip, not navigation. */
+  border-radius: var(--radius-md);
   font-family: inherit;
   font-size: var(--font-size-md);
   font-weight: 600;
   color: var(--color-text-secondary);
-  background-color: var(--color-bg-tertiary);
+  background-color: var(--color-bg-secondary);
   cursor: pointer;
   transition:
     transform var(--duration-press) var(--ease-out),
@@ -1228,6 +1247,9 @@ body {
 .category-tab--active {
   color: var(--category-text-color, var(--color-on-accent));
   background-color: var(--category-color, var(--color-accent-fill));
+  border-color: transparent;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
 }
 
 .category-tab--active .category-tab-icon {
@@ -1309,14 +1331,14 @@ body {
 
 @media (hover: hover) and (pointer: fine) {
   .category-tab:not(.category-tab--active):hover {
-    background-color: var(--color-border);
+    background-color: var(--color-bg-tertiary);
   }
 }
 
 .product-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: var(--spacing-lg);
+  gap: var(--spacing-md);
 }
 
 .product-tile {
@@ -1325,21 +1347,18 @@ body {
   align-items: stretch;
   text-align: left;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  /* A faint top-lit gradient rather than a flat card fill -- consistent with the
-     buttons and floor-plan tokens, and just enough to stop a wall of tiles from
-     reading as identical grey rectangles. */
-  background-image: linear-gradient(
-    165deg,
-    var(--color-bg-tertiary) 0%,
-    var(--color-bg-secondary) 40%
-  );
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-lg);
+  /* A calm flat surface: the category-tinted image slot already gives each tile its identity,
+     so the card itself stays quiet and a wall of tiles does not shimmer. */
+  background-color: var(--color-bg-secondary);
   font-family: inherit;
+  color: var(--color-text-primary);
   cursor: pointer;
   overflow: hidden;
   transition:
     transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-press) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
     box-shadow var(--duration-fast) var(--ease-out);
   /*
    * Tiles fade up on catalog load, staggered. This is the one place in the
@@ -1353,8 +1372,11 @@ body {
   animation: tile-in var(--duration-modal) var(--ease-out) forwards;
 }
 
+/* Pressed: shrink, darken the surface and light the edge saffron, so the tap reads even under a finger. */
 .product-tile:active {
   transform: scale(0.97);
+  background-color: var(--color-bg-tertiary);
+  border-color: var(--color-accent);
 }
 
 .product-tile:focus-visible {
@@ -1367,9 +1389,10 @@ body {
     opacity: 0;
     transform: translateY(6px);
   }
+  /* Opacity only in `to`: with `forwards`, a transform here would be held after the animation
+     ends and override .product-tile:active's scale, so the tile would never visibly press. */
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -1417,7 +1440,7 @@ body {
 
 @media (hover: hover) and (pointer: fine) {
   .product-tile:hover:not(:disabled) {
-    box-shadow: var(--shadow-md);
+    border-color: var(--color-border-strong);
   }
 }
 
@@ -1459,8 +1482,10 @@ body {
 
 .product-tile-price {
   padding: var(--spacing-xs) var(--spacing-md) var(--spacing-md);
+  font-family: var(--font-mono);
   font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
+  font-weight: 600;
+  color: var(--color-accent);
   /* Prices are compared down a column, so the digits must not shift width. */
   font-variant-numeric: tabular-nums;
 }
@@ -1646,15 +1671,11 @@ body {
 
 /* Cart panel */
 .pos-cart {
-  width: 360px;
+  width: 380px;
   flex-shrink: 0;
   border-left: 1px solid var(--color-border);
-  background-image: linear-gradient(
-    180deg,
-    var(--color-bg-tertiary) 0%,
-    var(--color-bg-secondary) 240px
-  );
-  box-shadow: var(--shadow-md);
+  /* Flat panel with a single divider, as in the approved till preview; the order is the content. */
+  background-color: var(--color-bg-secondary);
   padding: var(--spacing-lg);
   display: flex;
   flex-direction: column;
@@ -1664,6 +1685,34 @@ body {
 .pos-cart h2 {
   margin-bottom: var(--spacing-md);
   font-size: var(--font-size-lg);
+}
+
+/* Header: "Račun" with the table it belongs to on the right, closed off by a hairline. */
+.pos-cart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding-bottom: var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.pos-cart-head h2 {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
+.pos-cart-table {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 /* QR bills at the table no till has taken yet: one tap takes one over as its own bill. */
@@ -1743,24 +1792,51 @@ body {
   }
 }
 
+/* min-height: 0 lets the list shrink and scroll; the total and buttons below never leave the screen. */
 .cart-items {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
 }
 
+/* Lines are rows separated by a dashed rule, like a printed receipt, not stacked cards. */
 .cart-item {
-  background-color: var(--color-bg-tertiary);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-sm) 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--color-border-strong) 55%, transparent);
+}
+
+.cart-item:last-child {
+  border-bottom: none;
 }
 
 .cart-item-main {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
+  gap: var(--spacing-md);
   font-size: var(--font-size-md);
+}
+
+.cart-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Quantity in saffron so the count is found before the name is read. */
+.cart-item-qty {
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.cart-item-price {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .cart-item-meta {
@@ -1770,30 +1846,73 @@ body {
   margin-top: var(--spacing-xs);
 }
 
+/*
+ * Soft pill: ~14% tint of the status colour behind text that is the status colour pulled a
+ * fifth of the way towards the body text colour. The pull is what keeps it AA in both themes:
+ * plain saffron on its own tint is 4.4:1 on the light theme, the mix is above 4.5.
+ */
 .cart-item-status {
+  --pill-color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--spacing-sm);
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--pill-color) 14%, transparent);
+  color: color-mix(in srgb, var(--pill-color) 80%, var(--color-text-primary));
   font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
+  font-weight: 600;
   text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.cart-item-status--pending {
+  --pill-color: var(--color-accent);
 }
 
 .cart-item-status--sent {
-  color: var(--color-success);
+  --pill-color: var(--color-success);
 }
 
+/* The footer: label small and quiet, the amount the largest figure on the panel. */
 .cart-total {
   display: flex;
   justify-content: space-between;
-  font-size: var(--font-size-xl);
-  font-weight: 700;
+  align-items: baseline;
+  gap: var(--spacing-md);
+  flex-shrink: 0;
+  font-size: var(--font-size-md);
+  font-weight: 500;
+  color: var(--color-text-secondary);
   padding: var(--spacing-md) 0;
   border-top: 1px solid var(--color-border);
   margin-top: var(--spacing-md);
+}
+
+.cart-total span:last-child {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
+  white-space: nowrap;
 }
 
 .cart-actions {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
+  flex-shrink: 0;
+}
+
+/* Both actions are 56px; "Naplati" is the saffron primary, sending to the kitchen is outlined and quiet. */
+.cart-actions .touch-button {
+  min-height: 56px;
+  font-size: var(--font-size-lg);
+}
+
+.cart-actions .touch-button--secondary {
+  background-color: transparent;
+  border: 1px solid var(--color-border-strong);
 }
 
 /* Modal (quantity picker) */
@@ -2075,7 +2194,7 @@ body {
     padding-top: var(--spacing-md);
   }
 
-  .add-payment .segmented__option,
+  /* .segmented__option is left out on purpose: payment method buttons keep their 56px here too. */
   .add-payment .share-mode,
   .add-payment .share-mode__label,
   .add-payment .share-mode__step,
@@ -2165,6 +2284,7 @@ body {
 /* An amount never breaks across lines ("1.260,00 / din." on a phone); it shrinks instead. */
 .payment-totals__row dd {
   color: var(--color-text-primary);
+  font-family: var(--font-mono);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -2178,10 +2298,11 @@ body {
   font-weight: 700;
 }
 
+/* The amount due is the figure this screen exists for: the biggest thing on it, in mono. */
 .payment-totals__row--remaining dd {
-  font-size: clamp(var(--font-size-xl), 7vw, var(--font-size-2xl));
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-size: clamp(var(--font-size-2xl), 8vw, 3rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .payment-totals__row--settled dd {
@@ -2333,6 +2454,7 @@ body {
 }
 
 .change-callout strong {
+  font-family: var(--font-mono);
   font-size: var(--font-size-2xl);
   color: var(--color-success);
 }
@@ -2372,6 +2494,11 @@ body {
     transform var(--duration-press) var(--ease-out),
     background-color var(--duration-fast) ease,
     border-color var(--duration-fast) ease;
+}
+
+/* Payment method buttons (Gotovina / Kartica): 56px, the tallest control in the group. */
+.segmented__option {
+  min-height: 56px;
 }
 
 .segmented__option[aria-pressed='true'] {
@@ -2450,8 +2577,10 @@ body {
 
 .amount-field__value {
   color: var(--color-text-primary);
+  font-family: var(--font-mono);
   font-size: var(--font-size-xl);
   font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .amount-field__value--due {
@@ -2670,8 +2799,9 @@ body {
   display: none;
 }
 
+/* Success FILL, not the bright text tier: white on #3dd68c is 1.7:1, on the deep fill it is 5:1. */
 .order-ready-toast {
-  background-color: var(--color-success);
+  background-color: var(--color-success-fill);
   color: #ffffff;
   padding: var(--spacing-md) var(--spacing-lg);
   border-radius: var(--radius-md);
@@ -3316,7 +3446,7 @@ body {
   border-radius: 999px;
   background-color: color-mix(
     in srgb,
-    var(--chip-color) 8%,
+    var(--chip-color) 14%,
     color-mix(in srgb, var(--color-bg-secondary) 72%, transparent)
   );
   -webkit-backdrop-filter: blur(12px);
@@ -3677,8 +3807,8 @@ body {
 }
 .cart-item-extras {
   display: block;
-  font-size: 0.82rem;
-  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
   margin-top: 2px;
   overflow-wrap: anywhere;
 }

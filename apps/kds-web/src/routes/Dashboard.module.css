@@ -98,7 +98,7 @@
   font-family: var(--font-mono);
   font-size: var(--font-size-lg);
   font-weight: 600;
-  color: var(--color-pending);
+  color: var(--color-text-secondary);
 }
 
 .empty {

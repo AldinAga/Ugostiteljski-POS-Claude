@@ -340,7 +340,7 @@ export default function DeviceStartPage() {
             onChange={(e) => setCode(e.target.value)}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? 'kod-greska' : undefined}
-            className="w-full rounded-xl border border-gray-300 bg-white/80 px-4 py-4 text-center font-mono text-2xl uppercase tracking-[0.3em] text-gray-900 shadow-sm focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900/60 dark:text-white"
+            className="w-full rounded-xl border border-gray-300 bg-white/80 px-4 py-4 text-center font-mono text-2xl uppercase tracking-[0.3em] text-gray-900 shadow-sm focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-600 dark:focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900/60 dark:text-white"
           />
         </div>
         {error && (

@@ -149,8 +149,13 @@ body {
    * rule does not override them; it only covers what has nothing.
    */
   :focus-visible {
-    outline: 2px solid theme('colors.primary.500');
+    /* Saffron fill (#f5a524) is 2.04:1 on white; the darker accent (#9a5b00) clears 3:1.
+       Dark surfaces keep the bright saffron. */
+    outline: 2px solid theme('colors.primary.600');
     outline-offset: 2px;
+  }
+  .dark :focus-visible {
+    outline-color: theme('colors.primary.500');
   }
 
   /*
@@ -322,7 +327,7 @@ body {
 
   /* Primary call-to-action: saffron fill, dark ink (white fails on saffron). */
   .btn-primary {
-    @apply rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:opacity-50 dark:focus-visible:ring-offset-gray-950;
+    @apply rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:opacity-50 dark:focus-visible:ring-primary-500 dark:focus-visible:ring-offset-gray-950;
   }
 
   /* Icon chip -- the little rounded-square backdrop behind a Lucide nav/brand icon. */
@@ -385,7 +390,29 @@ body {
   /* Input with a leading Lucide icon -- small lift + shadow on focus, on top of the
      ring Tailwind's own focus:ring utility already draws. */
   .login-input {
-    @apply w-full rounded-md border border-gray-300 bg-white/80 py-2 pl-10 pr-3 text-sm text-gray-900 shadow-sm transition-all duration-200 placeholder:text-gray-400 focus:-translate-y-0.5 focus:border-primary-400 focus:shadow-md focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900/60 dark:text-white;
+    @apply w-full rounded-md border border-[#7d838b] bg-white/80 py-2 pl-10 pr-3 text-sm text-gray-900 shadow-sm transition-all duration-200 placeholder:text-gray-400 focus:-translate-y-0.5 focus:border-primary-400 focus:shadow-md focus:outline-none focus:ring-2 focus:ring-primary-600 dark:border-[#6b737e] dark:bg-gray-900/60 dark:text-white dark:focus:ring-primary-500;
+  }
+
+  /*
+   * Form-control outlines. The theme's gray-300 (#b4bac3) is 1.95:1 on white and
+   * gray-600 (#5d636b) is 2.99:1 on the dark surface, both under the 3:1 a control
+   * boundary needs. Controls across the panel carry those two utilities directly,
+   * so they are corrected here for inputs, selects, textareas and outlined buttons
+   * only. Card and table dividers use the same utilities on divs and stay light on
+   * purpose. Element + class outranks the bare utility; hover:/focus: border
+   * utilities (class + pseudo-class) still win over this.
+   */
+  input.border-gray-300,
+  select.border-gray-300,
+  textarea.border-gray-300,
+  button.border-gray-300 {
+    border-color: #7d838b;
+  }
+  .dark input.dark\:border-gray-600,
+  .dark select.dark\:border-gray-600,
+  .dark textarea.dark\:border-gray-600,
+  .dark button.dark\:border-gray-600 {
+    border-color: #6b737e;
   }
   .login-input-icon {
     @apply pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400 transition-colors;

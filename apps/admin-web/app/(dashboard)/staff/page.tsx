@@ -554,7 +554,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
                 <button
                   type="button"
                   onClick={() => onToggle(role.id, isAssigned)}
-                  className={`rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+                  className={`rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                     isAssigned
                       ? 'border-red-300 text-red-600'
                       : 'border-gray-300 text-primary-600 dark:border-gray-600'

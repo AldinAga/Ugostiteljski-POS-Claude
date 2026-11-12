@@ -192,7 +192,9 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
 // Brendiranje (logo, akcentna boja, pozadina u guest-web meniju)
 // ---------------------------------------------------------------------------
 
-const DEFAULT_ACCENT = '#00a876'; // guest-web's own default --color-accent, shown as the picker's starting point
+// Saffron: the guest menu's own default accent. Display only (picker starting value and the
+// "podrazumijevana" label); it is never saved -- primaryColor is written solely by onChange.
+const DEFAULT_ACCENT = '#f5a524';
 
 /**
  * PUT /tenants/:id REPLACES the whole `branding` jsonb column (TenantService.update, no
@@ -426,7 +428,7 @@ function ModuleTogglesSection() {
                 type="button"
                 disabled={pendingKey === module.key}
                 onClick={() => apply(module.key, module.name, true)}
-                className="rounded border border-gray-300 px-3 py-1.5 text-sm text-primary-600 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-gray-600"
+                className="rounded border border-gray-300 px-3 py-1.5 text-sm text-primary-600 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 dark:border-gray-600"
                 aria-label={`Uključi modul ${module.name}`}
               >
                 Uključi
@@ -839,7 +841,7 @@ function WebhookEndpointsSection() {
                       type="button"
                       onClick={() => onRegenerateSecret(endpoint)}
                       disabled={updateEndpoint.isPending}
-                      className="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                      className="text-xs text-primary-600 hover:underline dark:text-primary-400"
                     >
                       Regeneriši secret
                     </button>

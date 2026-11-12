@@ -144,10 +144,11 @@ function ReadyItemRow({ item, orderId }: { item: ReadyBoardItem; orderId: string
 export function OrderCard({ order }: OrderCardProps) {
   const urgent = order.type === 'urgent';
   const elapsedMin = Math.floor(order.elapsedSeconds / 60);
+  const preparing = order.items.some((item) => item.status === 'preparing');
 
   return (
     <article
-      className={`${styles.card} ${urgent ? styles.urgent : ''} ${styles[`card_sla_${order.slaState}`] ?? ''}`}
+      className={`${styles.card} ${urgent ? styles.urgent : ''} ${preparing ? styles.card_preparing : ''} ${styles[`card_sla_${order.slaState}`] ?? ''}`}
       data-urgent={urgent || undefined}
       data-sla={order.slaState}
     >

@@ -447,7 +447,7 @@ export function PaymentPage() {
                     </TouchButton>
                   </div>
                 ) : (
-                  <TouchButton variant="success" size="xl" fullWidth onClick={handleContinue}>
+                  <TouchButton variant="primary" size="xl" fullWidth onClick={handleContinue}>
                     Nastavi
                   </TouchButton>
                 ))}
@@ -473,7 +473,7 @@ export function PaymentPage() {
             <div className="fiscal-result">
               <div className="banner banner--success">Račun je u potpunosti plaćen.</div>
               <TouchButton
-                variant="success"
+                variant="primary"
                 size="xl"
                 fullWidth
                 onClick={() =>

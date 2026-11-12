@@ -56,41 +56,73 @@ function lighten(hex: string, amount: number): string {
   return toHex(rgb.map((c) => c + (255 - c) * amount) as [number, number, number]);
 }
 
-const WHITE_TEXT_MIN_CONTRAST = 4.5;
+/** WCAG contrast ratio of two 6-digit hex colours, or null when either fails to parse. */
+export function contrastRatio(aHex: string, bHex: string): number | null {
+  const a = relativeLuminance(aHex);
+  const b = relativeLuminance(bHex);
+  if (a === null || b === null) return null;
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
 
-/** Darkens `hex` just enough that WHITE text reaches WCAG AA against it -- every existing
- *  --color-accent-fill usage in this stylesheet hardcodes white text (never reads a variable
- *  for it), so accentFill itself must be safe rather than pairing it with a computed text
- *  colour per element. A colour that's already dark enough is returned unchanged. */
-function darkenForWhiteText(hex: string): string {
+const MIN_CONTRAST = 4.5;
+// The darkest light surfaces accent-coloured text is drawn on (index.css --color-bg-tertiary;
+// --color-bg-primary and -secondary are lighter), plus the tenant's own pale tint below.
+const DARKEST_LIGHT_SURFACE = '#efebe3';
+
+/** Darkens `hex` until the better of white/dark text (readableTextColor) reaches AA on it, so
+ *  the fill carries a computed text colour instead of an assumed white. A fill that already
+ *  passes is returned unchanged. */
+function fillForReadableText(hex: string): string {
   let current = hex;
-  for (let i = 0; i < 12; i++) {
-    const luminance = relativeLuminance(current);
-    if (luminance === null) return hex;
-    const contrast = 1.05 / (luminance + 0.05);
-    if (contrast >= WHITE_TEXT_MIN_CONTRAST) return current;
-    current = darken(current, 0.12);
+  for (let i = 0; i < 30; i++) {
+    const ratio = contrastRatio(readableTextColor(current), current);
+    if (ratio === null || ratio >= MIN_CONTRAST) return current;
+    current = darken(current, 0.08);
+  }
+  return current;
+}
+
+/** Darkens `hex` until it reaches AA against EVERY background in `backgrounds` (the worst one
+ *  decides). There is no dark theme in guest-web, so text colours only ever need darkening. */
+function darkenUntilReadableOn(hex: string, backgrounds: string[]): string {
+  let current = hex;
+  for (let i = 0; i < 40; i++) {
+    const worst = Math.min(...backgrounds.map((bg) => contrastRatio(current, bg) ?? Infinity));
+    if (worst >= MIN_CONTRAST) return current;
+    current = darken(current, 0.05);
   }
   return current;
 }
 
 /**
  * Derives the full --color-accent-* family (see styles/index.css's :root) from one tenant-
- * chosen colour, the same relationship the hand-picked default teal palette already has
- * (the default is now saffron with dark text, see index.css; a tenant colour instead gets a
- * white-text fill: accent = the bright tier for icons/text/rings on light backgrounds; fill = the deep tier
- * that always carries white text, so it's darkened as needed to stay readable regardless of
- * what colour the tenant picked; soft = a pale tint for backgrounds). Returns null for
- * anything that doesn't parse as a 6-digit hex colour, so a bad/partial tenant value falls
- * back to guest-web's own default rather than breaking the theme.
+ * chosen colour. accent = the tenant colour itself (rings, icons). fill = the colour a control
+ * is painted with; it is darkened only as far as needed for onAccent (white or dark, chosen by
+ * readableTextColor) to reach AA on it, and the gradient's top stop (accentFillTop) is the same
+ * flat fill so the text contrast holds over the whole painted area. accentText = the colour
+ * for accent used as text, darkened until it reaches AA on the darkest light surface it sits on
+ * (#efebe3 and the pale accentSoft tint). Returns null for anything that doesn't parse as a
+ * 6-digit hex colour, so a bad tenant value falls back to guest-web's default palette.
  */
 export function deriveAccentPalette(primaryColor: string) {
   if (!parseHex(primaryColor)) return null;
-  const accentFill = darkenForWhiteText(primaryColor);
+  const accentFill = fillForReadableText(primaryColor);
+  const onAccent = readableTextColor(accentFill);
+  // Hover goes darker, which helps white text but can sink dark text under AA: fall back to a
+  // lighter hover then (lighter always helps dark text).
+  let accentFillHover = darken(accentFill, 0.15);
+  if ((contrastRatio(onAccent, accentFillHover) ?? Infinity) < MIN_CONTRAST) {
+    accentFillHover = lighten(accentFill, 0.12);
+  }
+  const accentSoft = lighten(primaryColor, 0.85);
   return {
     accent: primaryColor,
     accentFill,
-    accentFillHover: darken(accentFill, 0.15),
-    accentSoft: lighten(primaryColor, 0.85),
+    accentFillTop: accentFill,
+    accentFillHover,
+    accentSoft,
+    accentText: darkenUntilReadableOn(primaryColor, [DARKEST_LIGHT_SURFACE, accentSoft]),
+    onAccent,
   };
 }
+

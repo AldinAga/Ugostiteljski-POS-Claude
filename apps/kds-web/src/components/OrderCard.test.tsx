@@ -120,6 +120,30 @@ describe('OrderCard', () => {
     expect(button).toBeDisabled();
   });
 
+  it('kartica dobija klasu card_preparing kad je bar jedna stavka u pripremi', () => {
+    const order = makeOrder({
+      items: [
+        makeActiveItem({ id: 'item-1', status: 'sent' }),
+        makeActiveItem({ id: 'item-3', status: 'preparing' }),
+      ],
+    });
+    render(<OrderCard order={order} />);
+
+    expect(screen.getByRole('article').className).toMatch(/card_preparing/);
+  });
+
+  it('kartica nema klasu card_preparing kad su sve stavke nove', () => {
+    const order = makeOrder({
+      items: [
+        makeActiveItem({ id: 'item-1', status: 'sent' }),
+        makeActiveItem({ id: 'item-3', status: 'sent' }),
+      ],
+    });
+    render(<OrderCard order={order} />);
+
+    expect(screen.getByRole('article').className).not.toMatch(/card_preparing/);
+  });
+
   it('otkazana stavka (cancelled) je uklonjena sa board-a od strane servera — OrderCard ne renderuje ništa za nju (ni items ni readyItems je sadrže)', () => {
     // Server (getBoard) nikad ne šalje cancelled stavke u items/readyItems —
     // ista logika kao za 'ready' pre recall slice-a (§8: "drops off the

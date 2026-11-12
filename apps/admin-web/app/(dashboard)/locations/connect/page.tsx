@@ -465,7 +465,7 @@ export default function ConnectRestaurantPage() {
                       role="radio"
                       aria-checked={selected}
                       onClick={() => setLocationId(loc.id)}
-                      className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 active:scale-[0.98] motion-reduce:active:scale-100 ${
+                      className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 active:scale-[0.98] motion-reduce:active:scale-100 ${
                         selected
                           ? 'border-primary-500 bg-primary-50 shadow-sm dark:bg-primary-950/40'
                           : 'border-gray-200 hover:border-primary-300 dark:border-white/10'
@@ -585,7 +585,7 @@ export default function ConnectRestaurantPage() {
                           .slice(0, PAIRING_CODE_LENGTH)
                       );
                     }}
-                    className="w-full rounded-xl border border-gray-300 bg-white px-4 py-4 text-center font-mono text-3xl font-bold tracking-[0.2em] text-gray-900 placeholder:text-gray-300 focus:border-primary-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 dark:border-white/15 dark:bg-white/5 dark:text-white dark:placeholder:text-gray-600 sm:text-4xl"
+                    className="w-full rounded-xl border border-gray-300 bg-white px-4 py-4 text-center font-mono text-3xl font-bold tracking-[0.2em] text-gray-900 placeholder:text-gray-300 focus:border-primary-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 dark:border-white/15 dark:bg-white/5 dark:text-white dark:placeholder:text-gray-600 sm:text-4xl"
                   />
                   {hasInvalidChars && (
                     <p
@@ -617,7 +617,7 @@ export default function ConnectRestaurantPage() {
                     setClaimedHost(null);
                     setTyped('');
                   }}
-                  className="font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 dark:text-primary-300"
+                  className="font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 dark:text-primary-300"
                 >
                   Unesite drugi kod
                 </button>
@@ -626,7 +626,7 @@ export default function ConnectRestaurantPage() {
                 type="button"
                 onClick={createCode}
                 disabled={generate.isPending}
-                className="font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-60 dark:text-primary-300"
+                className="font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-60 dark:text-primary-300"
               >
                 Gateway ne prikazuje kod?
               </button>
@@ -700,7 +700,7 @@ export default function ConnectRestaurantPage() {
                         <button
                           type="button"
                           onClick={() => chooseCandidate(c)}
-                          className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 text-left transition hover:border-primary-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 active:scale-[0.98] motion-reduce:active:scale-100 dark:border-white/10"
+                          className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 text-left transition hover:border-primary-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 active:scale-[0.98] motion-reduce:active:scale-100 dark:border-white/10"
                         >
                           <span className="truncate font-medium text-gray-900 dark:text-white">
                             {c.hostname}

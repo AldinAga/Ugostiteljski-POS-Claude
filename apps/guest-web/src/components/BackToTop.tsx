@@ -12,7 +12,19 @@ export function BackToTop() {
     return () => window.removeEventListener('scroll', update);
   }, []);
 
-  if (!visible) return null;
+  // The cart sheet (MenuPage) keeps its open state locally, so watch the DOM for any modal
+  // dialog instead of threading that state up to App. While one is open this button is covered
+  // but would still take keyboard focus, so it is not rendered at all.
+  const [modalOpen, setModalOpen] = useState(false);
+  useEffect(() => {
+    const check = () => setModalOpen(document.querySelector('[aria-modal="true"]') !== null);
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+
+  if (!visible || modalOpen) return null;
 
   const handleClick = () => {
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;

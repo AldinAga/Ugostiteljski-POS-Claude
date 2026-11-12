@@ -59,11 +59,10 @@
   flex-wrap: wrap;
 }
 
-.card:has(.item_preparing) .header {
-  background:
-    linear-gradient(var(--color-pending-soft), var(--color-pending-soft)), var(--color-bg-secondary);
-}
-
+/* .card_preparing is set in OrderCard.tsx when any item is preparing. Computed in
+   React rather than with :has(), which WebViews before Chrome 105 do not support
+   (they would keep showing the blue "new" state on a ticket that is already cooking). */
+.card_preparing .header,
 .card_sla_warning .header {
   background:
     linear-gradient(var(--color-pending-soft), var(--color-pending-soft)), var(--color-bg-secondary);
@@ -75,7 +74,7 @@
     linear-gradient(var(--color-urgent-soft), var(--color-urgent-soft)), var(--color-bg-secondary);
 }
 
-.card:has(.item_preparing) .elapsed,
+.card_preparing .elapsed,
 .card_sla_warning .elapsed {
   color: var(--color-pending);
 }
@@ -196,11 +195,11 @@
 }
 
 .sla_warning {
-  background: color-mix(in srgb, var(--color-pending) 12%, var(--color-bg-highlight));
+  background: var(--color-pending-row);
 }
 
 .sla_critical {
-  background: color-mix(in srgb, var(--color-urgent) 16%, var(--color-bg-highlight));
+  background: var(--color-urgent-row);
 }
 
 .slaBadge {

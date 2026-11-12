@@ -311,7 +311,7 @@ export function AddPaymentPanel({
       <div className="add-payment__submit">
         {method === 'cash' ? (
           <TouchButton
-            variant="success"
+            variant="primary"
             size="xl"
             fullWidth
             disabled={!canPayCash}

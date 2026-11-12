@@ -52,8 +52,9 @@ export function StatCard({
           hero ? styles.heroValue : styles.value,
           { color: theme.colors.text, fontVariant: ['tabular-nums'] },
         ]}
-        numberOfLines={1}
+        numberOfLines={2}
         adjustsFontSizeToFit
+        minimumFontScale={0.6}
       >
         {value}
       </Text>
