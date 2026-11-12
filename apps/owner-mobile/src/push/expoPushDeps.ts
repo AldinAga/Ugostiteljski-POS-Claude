@@ -40,7 +40,7 @@ export function expoPushDeps(): PushDeps {
         await Notifications.setNotificationChannelAsync('default', {
           name: 'default',
           importance: Notifications.AndroidImportance.MAX,
-          lightColor: '#1a1a2e',
+          lightColor: '#F5A524',
         });
       }
       return (await Notifications.getExpoPushTokenAsync({ projectId })).data;

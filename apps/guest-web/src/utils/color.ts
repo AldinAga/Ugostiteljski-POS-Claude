@@ -77,7 +77,8 @@ function darkenForWhiteText(hex: string): string {
 /**
  * Derives the full --color-accent-* family (see styles/index.css's :root) from one tenant-
  * chosen colour, the same relationship the hand-picked default teal palette already has
- * (accent = the bright tier for icons/text/rings on light backgrounds; fill = the deep tier
+ * (the default is now saffron with dark text, see index.css; a tenant colour instead gets a
+ * white-text fill: accent = the bright tier for icons/text/rings on light backgrounds; fill = the deep tier
  * that always carries white text, so it's darkened as needed to stay readable regardless of
  * what colour the tenant picked; soft = a pale tint for backgrounds). Returns null for
  * anything that doesn't parse as a 6-digit hex colour, so a bad/partial tenant value falls

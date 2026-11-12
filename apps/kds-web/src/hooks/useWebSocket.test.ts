@@ -99,9 +99,7 @@ describe('useWebSocket', () => {
   it('applies reconnect backoff to ticket-fetch failures', async () => {
     vi.useFakeTimers();
     openSocket.mockRejectedValueOnce(new Error('ticket service unavailable'));
-    renderHook(() =>
-      useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 })
-    );
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 }));
     await act(async () => Promise.resolve());
     expect(FakeWebSocket.instances).toHaveLength(0);
 
@@ -188,9 +186,7 @@ describe('useWebSocket', () => {
 
   it('guards duplicate close triggers from issuing concurrent ticket fetches', async () => {
     vi.useFakeTimers();
-    renderHook(() =>
-      useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 })
-    );
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 }));
     await act(async () => Promise.resolve());
     const socket = FakeWebSocket.instances[0]!;
     act(() => socket.open());

@@ -13,15 +13,10 @@
   gap: var(--spacing-md);
   padding: var(--spacing-sm) var(--spacing-lg);
   /* .stationTitle/.clock/.backLink all use text-primary/text-secondary, not the
-     near-minimum text-muted pairing, so this bar can take the same lit gradient
-     as the rest of the app's chrome. */
-  background: linear-gradient(
-    120deg,
-    var(--color-bg-secondary) 0%,
-    color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%
-  );
-  border-radius: 1rem;
-  border: 2px solid var(--color-bg-highlight);
+     near-minimum text-muted pairing, so this bar sits safely on the flat surface. */
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-lg);
+  border: 2px solid var(--color-border);
 }
 
 .topLeft,
@@ -59,20 +54,21 @@
   font-size: var(--font-size-sm);
   font-weight: 700;
   padding: var(--spacing-xs) var(--spacing-md);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-md);
 }
 
 .statusOnline {
-  background: rgba(76, 175, 80, 0.2);
+  background: var(--color-ready-soft);
   color: var(--color-ready);
 }
 
 .statusOffline {
-  background: rgba(244, 67, 54, 0.2);
+  background: var(--color-urgent-soft);
   color: var(--color-urgent);
 }
 
 .clock {
+  font-family: var(--font-mono);
   font-size: var(--font-size-xl);
   font-weight: 700;
   color: var(--color-text-secondary);
@@ -84,7 +80,7 @@
   min-height: 64px;
   background: var(--color-bg-highlight);
   border: none;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-md);
   font-size: var(--font-size-xl);
   color: var(--color-text-primary);
   transition:
@@ -93,7 +89,8 @@
 }
 
 .fullscreenButton:hover {
-  background: var(--color-in-progress);
+  background: var(--color-accent-fill);
+  color: var(--color-on-accent);
 }
 
 .summaryBar {
@@ -154,15 +151,15 @@
 
 .settingsLink {
   font-size: var(--font-size-lg);
-  color: var(--color-in-progress);
+  color: var(--color-accent);
   text-decoration: none;
   padding: var(--spacing-md) var(--spacing-xl);
-  border: 2px solid var(--color-in-progress);
-  border-radius: 0.75rem;
+  border: 2px solid var(--color-accent);
+  border-radius: var(--radius-md);
 }
 
 .settingsLink:hover,
 .settingsLink:focus {
-  background: var(--color-in-progress);
-  color: #fff;
+  background: var(--color-accent-fill);
+  color: var(--color-on-accent);
 }

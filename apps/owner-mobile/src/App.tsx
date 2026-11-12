@@ -68,7 +68,7 @@ function AppContent() {
   if (!isReady) {
     return (
       <View style={[styles.loading, { backgroundColor: theme.colors.background }]}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
+        <ActivityIndicator size="large" color={theme.colors.accentText} />
       </View>
     );
   }
@@ -78,7 +78,7 @@ function AppContent() {
       theme={{
         dark: isDark,
         colors: {
-          primary: theme.colors.primary,
+          primary: theme.colors.accentText,
           background: theme.colors.background,
           card: theme.colors.surface,
           text: theme.colors.text,

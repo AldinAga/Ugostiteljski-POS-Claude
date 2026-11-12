@@ -21,8 +21,8 @@
   overflow-y: auto;
   padding: var(--spacing-xl);
   background: var(--color-bg-secondary);
-  border: 1px solid var(--color-bg-highlight);
-  border-radius: 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
   animation: rise var(--transition-normal) both;
 }
@@ -49,13 +49,14 @@
   letter-spacing: 0.4em;
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
-  border: 2px solid var(--color-bg-highlight);
-  border-radius: 0.75rem;
+  border: 2px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
   outline: none;
+  font-family: var(--font-mono);
 }
 
 .pin:focus {
-  border-color: var(--color-in-progress);
+  border-color: var(--color-accent);
 }
 
 .keypad {
@@ -71,9 +72,9 @@
   font-size: var(--font-size-lg);
   font-weight: 600;
   color: var(--color-text-primary);
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-bg-highlight);
-  border-radius: 0.75rem;
+  background: var(--color-bg-highlight);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
   cursor: pointer;
   transition: transform 120ms var(--ease-out);
 }
@@ -91,13 +92,9 @@
 }
 
 .confirm {
-  color: #fff;
+  color: var(--color-on-accent);
   border: none;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-in-progress) 75%, white),
-    var(--color-in-progress)
-  );
+  background: var(--color-accent-fill);
 }
 
 .confirm:disabled,
@@ -112,7 +109,7 @@
   text-align: center;
   font-size: var(--font-size-md);
   color: var(--color-urgent);
-  background: rgba(244, 67, 54, 0.2);
+  background: var(--color-urgent-soft);
   border-radius: 0.5rem;
 }
 

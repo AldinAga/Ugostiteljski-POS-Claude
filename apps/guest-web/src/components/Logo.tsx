@@ -21,20 +21,24 @@ export function Logo({
   return (
     <span className={`logo${className ? ` ${className}` : ''}`}>
       {logoUrl ? (
-        <img src={logoUrl} alt={tenantName ? `${tenantName} logo` : 'Logo restorana'} className="logo-mark logo-mark-image" />
+        <img
+          src={logoUrl}
+          alt={tenantName ? `${tenantName} logo` : 'Logo restorana'}
+          className="logo-mark logo-mark-image"
+        />
       ) : (
         <svg className="logo-mark" viewBox="0 0 32 32" aria-hidden="true">
           <rect width="32" height="32" rx="9" fill="var(--color-accent-fill)" />
           <path
             d="M11 8v6a2 2 0 0 0 2 2v8M11 8v4M13 8v4"
-            stroke="#ffffff"
+            stroke="var(--color-on-accent)"
             strokeWidth="1.6"
             strokeLinecap="round"
             fill="none"
           />
           <path
             d="M21 8c-1.4 0-2.3 1.7-2.3 4.2 0 1.9 1 2.9 1.8 3.3V24"
-            stroke="#ffffff"
+            stroke="var(--color-on-accent)"
             strokeWidth="1.6"
             strokeLinecap="round"
             strokeLinejoin="round"

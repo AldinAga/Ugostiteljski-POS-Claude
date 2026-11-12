@@ -102,10 +102,7 @@ export default function UnitsOfMeasurePage() {
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {canManage && showForm && (
-        <form
-          onSubmit={onSubmit}
-          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
-        >
+        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
           <input
             name="code"
             defaultValue={editing?.code ?? ''}
@@ -150,10 +147,7 @@ export default function UnitsOfMeasurePage() {
             className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
           />
           <div className="md:col-span-2">
-            <button
-              type="submit"
-              className="btn-primary"
-            >
+            <button type="submit" className="btn-primary">
               {editing ? 'Spremi izmjene' : 'Kreiraj jedinicu mjere'}
             </button>
           </div>

@@ -131,7 +131,7 @@ export default function DashboardSidebar() {
     >
       <div className="flex flex-col h-full">
         {/* Brand */}
-        <div className="flex items-center justify-between h-16 px-4 border-b border-white/60 dark:border-white/10">
+        <div className="flex items-center justify-between h-16 px-4 border-b border-gray-200 dark:border-gray-700">
           {!collapsed && (
             <Link href="/" className="flex items-center gap-2.5">
               {logoUrl ? (
@@ -151,7 +151,7 @@ export default function DashboardSidebar() {
           )}
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="p-1.5 rounded-md hover:bg-white/60 dark:hover:bg-white/10 transition-colors"
+            className="p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
             aria-label={collapsed ? 'Proširi meni' : 'Svedi meni'}
           >
             {collapsed ? (
@@ -174,8 +174,8 @@ export default function DashboardSidebar() {
                     href={item.href}
                     className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors ${
                       isActive
-                        ? 'bg-gradient-to-r from-primary-500 to-primary-700 text-white shadow-sm shadow-primary-900/20'
-                        : 'text-gray-600 dark:text-gray-300 hover:bg-white/60 dark:hover:bg-white/10'
+                        ? 'bg-primary-50 font-semibold text-primary-700 shadow-[inset_3px_0_0_0_#f5a524] dark:bg-primary-500/15 dark:text-primary-400'
+                        : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
                     }`}
                     aria-current={isActive ? 'page' : undefined}
                   >
@@ -189,7 +189,7 @@ export default function DashboardSidebar() {
         </nav>
 
         {/* User section */}
-        <div className="p-4 border-t border-white/60 dark:border-white/10">
+        <div className="p-4 border-t border-gray-200 dark:border-gray-700">
           {!collapsed && user && (
             <div className="mb-4">
               <p className="font-medium text-gray-900 dark:text-white truncate">{user.name}</p>
@@ -200,7 +200,7 @@ export default function DashboardSidebar() {
             type="button"
             onClick={() => void logout()}
             aria-label="Odjava"
-            className={`flex items-center gap-2 w-full px-3 py-2 text-gray-600 dark:text-gray-300 hover:bg-white/60 dark:hover:bg-white/10 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+            className={`flex items-center gap-2 w-full px-3 py-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
               collapsed ? 'justify-center' : ''
             }`}
           >

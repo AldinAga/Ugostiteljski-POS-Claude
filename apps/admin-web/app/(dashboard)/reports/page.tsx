@@ -355,7 +355,7 @@ function ReportsView() {
             onClick={() => setTab(key)}
             className={`rounded-lg px-3 py-2 text-sm ${
               tab === key
-                ? 'bg-primary-600 text-white press'
+                ? 'bg-primary-500 text-on-primary press'
                 : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
             }`}
           >

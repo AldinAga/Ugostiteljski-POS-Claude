@@ -7,7 +7,7 @@
   justify-content: center;
   height: 100vh;
   background:
-    radial-gradient(140% 70% at 50% 0%, rgba(33, 150, 243, 0.1) 0%, transparent 60%),
+    radial-gradient(140% 70% at 50% 0%, rgba(245, 165, 36, 0.08) 0%, transparent 60%),
     var(--color-bg-primary);
 }
 
@@ -31,15 +31,15 @@
 .page::before {
   top: -18vmax;
   left: -14vmax;
-  background: radial-gradient(circle, var(--color-in-progress) 0%, transparent 70%);
-  opacity: 0.3;
+  background: radial-gradient(circle, var(--color-accent) 0%, transparent 70%);
+  opacity: 0.14;
 }
 
 .page::after {
   bottom: -22vmax;
   right: -16vmax;
-  background: radial-gradient(circle, #c026d3 0%, transparent 70%);
-  opacity: 0.2;
+  background: radial-gradient(circle, var(--color-pending) 0%, transparent 70%);
+  opacity: 0.08;
 }
 
 .card {
@@ -52,11 +52,11 @@
   background: color-mix(in srgb, var(--color-bg-secondary) 64%, transparent);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
   backdrop-filter: blur(22px) saturate(150%);
-  border: 1px solid color-mix(in srgb, var(--color-bg-highlight) 70%, transparent);
+  border: 1px solid var(--color-border);
   box-shadow:
     0 12px 32px rgba(0, 0, 0, 0.4),
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  border-radius: 1.5rem;
+  border-radius: var(--radius-lg);
   min-width: 400px;
   max-width: 90vw;
   animation: cardIn var(--transition-normal, 250ms ease) both;
@@ -73,9 +73,9 @@
   padding: 1px;
   background: conic-gradient(
     from var(--login-glow-angle, 0deg),
-    var(--color-in-progress),
+    var(--color-accent),
     var(--color-bg-highlight),
-    var(--color-in-progress)
+    var(--color-accent)
   );
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,
@@ -110,7 +110,7 @@
   font-size: var(--font-size-3xl);
   text-align: center;
   margin: 0;
-  background: linear-gradient(90deg, var(--color-text-primary), var(--color-in-progress));
+  background: linear-gradient(90deg, var(--color-text-primary), var(--color-accent));
   background-clip: text;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -143,8 +143,8 @@
   padding: var(--spacing-md) var(--spacing-md) var(--spacing-md) calc(var(--spacing-md) * 2 + 18px);
   font-size: var(--font-size-lg);
   background: var(--color-bg-primary);
-  border: 2px solid var(--color-bg-highlight);
-  border-radius: 0.75rem;
+  border: 2px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
   color: var(--color-text-primary);
   outline: none;
   transition:
@@ -154,15 +154,15 @@
 }
 
 .input:focus {
-  border-color: var(--color-in-progress);
+  border-color: var(--color-accent);
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(33, 150, 243, 0.25);
+  box-shadow: 0 4px 14px rgba(245, 165, 36, 0.25);
 }
 
 .error {
   margin: 0;
   padding: var(--spacing-sm);
-  background: rgba(244, 67, 54, 0.2);
+  background: var(--color-urgent-soft);
   color: var(--color-urgent);
   border-radius: 0.5rem;
   font-size: var(--font-size-md);
@@ -175,14 +175,10 @@
   padding: var(--spacing-lg);
   font-size: var(--font-size-xl);
   font-weight: 600;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-in-progress) 75%, white),
-    var(--color-in-progress)
-  );
-  color: white;
+  background: var(--color-accent-fill);
+  color: var(--color-on-accent);
   border: none;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-md);
   cursor: pointer;
   min-height: var(--touch-target-min);
   display: inline-flex;
@@ -198,7 +194,7 @@
 @media (hover: hover) and (pointer: fine) {
   .submit:hover:not(:disabled) {
     transform: translateY(-1px);
-    box-shadow: 0 10px 24px -6px color-mix(in srgb, var(--color-in-progress) 60%, transparent);
+    box-shadow: 0 10px 24px -6px color-mix(in srgb, var(--color-accent) 60%, transparent);
   }
 }
 
@@ -211,8 +207,8 @@
   width: 1em;
   height: 1em;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #fff;
+  border: 2px solid rgba(26, 18, 5, 0.3);
+  border-top-color: var(--color-on-accent);
   animation: spin 700ms linear infinite;
 }
 
@@ -247,7 +243,7 @@
   inset: 0;
   left: -60%;
   width: 40%;
-  background: linear-gradient(115deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  background: linear-gradient(115deg, transparent, rgba(255, 255, 255, 0.3), transparent);
   transform: skewX(-20deg);
   transition: left 0.6s var(--ease-out);
   pointer-events: none;

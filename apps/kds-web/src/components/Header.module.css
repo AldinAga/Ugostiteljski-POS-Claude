@@ -5,17 +5,13 @@
   padding: var(--spacing-md) var(--spacing-lg);
   /*
    * Subtle lit gradient instead of a flat fill. Every label in this bar (.logo,
-   * .stationName, .conn) uses high-headroom colours (white, the blue accent, or a
-   * pill with its own solid background) -- none of the near-minimum-contrast pairs
-   * documented elsewhere in this app sit directly on this background, so the small
-   * lightness shift toward --color-bg-highlight is safe.
+   * .stationName, .conn) uses high-headroom colours (primary text, the saffron
+   * accent, or a pill with its own tinted background) -- none of the
+   * near-minimum-contrast pairs documented elsewhere in this app sit directly on
+   * this flat surface.
    */
-  background: linear-gradient(
-    120deg,
-    var(--color-bg-secondary) 0%,
-    color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%
-  );
-  border-bottom: 2px solid var(--color-bg-highlight);
+  background: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border);
   min-height: 64px;
 }
 
@@ -28,7 +24,7 @@
 .logo {
   font-size: var(--font-size-2xl);
   font-weight: 700;
-  color: var(--color-in-progress);
+  color: var(--color-accent);
   text-decoration: none;
   letter-spacing: 0.05em;
 }
@@ -74,8 +70,8 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   line-height: 1.4;
-  background: var(--color-warning-fill, var(--color-pending));
-  color: var(--color-on-warning, #12121c);
+  background: var(--color-pending);
+  color: var(--color-on-status);
   user-select: none;
 }
 
@@ -128,7 +124,7 @@
 @media (hover: hover) and (pointer: fine) {
   .logoutButton:hover {
     background: var(--color-urgent);
-    color: white;
+    color: var(--color-on-status);
   }
 }
 
@@ -140,11 +136,11 @@
 }
 
 .connOn {
-  background: rgba(76, 175, 80, 0.2);
+  background: var(--color-ready-soft);
   color: var(--color-ready);
 }
 
 .connOff {
-  background: rgba(244, 67, 54, 0.2);
+  background: var(--color-urgent-soft);
   color: var(--color-urgent);
 }

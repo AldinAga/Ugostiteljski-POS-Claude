@@ -113,14 +113,14 @@ export function DashboardScreen() {
       label: 'Smene i kasa',
       hint: 'Otvara otvorene i zatvorene kase',
       icon: 'cash-outline',
-      color: theme.colors.primary,
+      color: theme.colors.accentText,
       onPress: () => navigation.navigate('CashSessions'),
     },
     {
       label: 'Izveštaji',
       hint: 'Otvara izveštaje o prodaji',
       icon: 'bar-chart-outline',
-      color: theme.colors.primary,
+      color: theme.colors.accentText,
       onPress: () => navigation.navigate('ReportsTab'),
     },
     {
@@ -170,8 +170,8 @@ export function DashboardScreen() {
           <RefreshControl
             refreshing={dashboard.refreshing}
             onRefresh={() => void dashboard.refresh()}
-            colors={[theme.colors.primary]}
-            tintColor={theme.colors.primary}
+            colors={[theme.colors.accentText]}
+            tintColor={theme.colors.accentText}
           />
         }
         contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16 }]}
@@ -207,15 +207,27 @@ export function DashboardScreen() {
             Pregled poslovanja
           </Text>
           <View style={styles.statsGrid}>
-            {statCards.map((stat) => (
+            {statCards.slice(0, 1).map((stat) => (
               <StatCard
                 key={stat.label}
+                variant="hero"
                 label={stat.label}
                 value={stat.value}
                 change={stat.change}
                 tone={stat.tone}
               />
             ))}
+            <View style={styles.kpiRow}>
+              {statCards.slice(1).map((stat) => (
+                <StatCard
+                  key={stat.label}
+                  label={stat.label}
+                  value={stat.value}
+                  change={stat.change}
+                  tone={stat.tone}
+                />
+              ))}
+            </View>
             {split ? <CashCardTile split={split} /> : null}
           </View>
         </View>
@@ -234,7 +246,7 @@ export function DashboardScreen() {
           ) : live.error && !live.data ? (
             <Text style={{ color: theme.colors.error }}>{live.error}</Text>
           ) : (
-            <View style={styles.statsGrid}>
+            <View style={styles.kpiRow}>
               <StatCard label="Zauzeti stolovi" value={liveValue(live.data?.totals.openTables)} />
               <StatCard
                 label="Zahtevi gostiju"
@@ -321,17 +333,18 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   welcomeText: {
-    fontSize: 14,
+    fontSize: 15,
   },
   nameText: {
-    fontSize: 24,
+    fontSize: 30,
     fontWeight: '700',
+    letterSpacing: -0.5,
   },
   logoutButton: {
     paddingHorizontal: 16,
     minHeight: 44,
     justifyContent: 'center',
-    borderRadius: 10,
+    borderRadius: 14,
     borderWidth: 1,
   },
   logoutButtonText: {
@@ -348,6 +361,11 @@ const styles = StyleSheet.create({
   statsGrid: {
     gap: 12,
   },
+  kpiRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
   actionsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -357,7 +375,7 @@ const styles = StyleSheet.create({
   actionCard: {
     width: '48%',
     aspectRatio: 1.4,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',

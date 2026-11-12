@@ -25,7 +25,7 @@ export function LoadingState({ message = 'Učitavanje...' }: LoadingStateProps) 
       accessibilityLabel={message}
       accessibilityLiveRegion="polite"
     >
-      <ActivityIndicator size="large" color={theme.colors.primary} />
+      <ActivityIndicator size="large" color={theme.colors.accentText} />
       <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{message}</Text>
     </View>
   );
@@ -119,7 +119,9 @@ export function InlineErrorBanner({ message, onRetry }: ErrorStateProps) {
           accessibilityRole="button"
           accessibilityLabel="Pokušaj ponovo"
         >
-          <Text style={[styles.bannerRetry, { color: theme.colors.primary }]}>Pokušaj ponovo</Text>
+          <Text style={[styles.bannerRetry, { color: theme.colors.accentText }]}>
+            Pokušaj ponovo
+          </Text>
         </TouchableOpacity>
       ) : null}
     </View>

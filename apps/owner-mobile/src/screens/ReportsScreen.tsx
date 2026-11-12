@@ -173,8 +173,8 @@ export function ReportsScreen() {
             <RefreshControl
               refreshing={report.refreshing}
               onRefresh={() => void report.refresh()}
-              colors={[theme.colors.primary]}
-              tintColor={theme.colors.primary}
+              colors={[theme.colors.accentText]}
+              tintColor={theme.colors.accentText}
             />
           }
           ListHeaderComponent={

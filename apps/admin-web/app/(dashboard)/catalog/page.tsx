@@ -165,7 +165,11 @@ export default function CatalogPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function handleDeactivateCategory(category: Category) {
-    if (!confirm(`Deaktivirati kategoriju "${category.name}"? Proizvodi ostaju, ali kategorija se sakriva.`))
+    if (
+      !confirm(
+        `Deaktivirati kategoriju "${category.name}"? Proizvodi ostaju, ali kategorija se sakriva.`
+      )
+    )
       return;
     setDeleteError(null);
     try {
@@ -256,7 +260,7 @@ export default function CatalogPage() {
               onClick={() => changeCategory(null)}
               className={`rounded-full px-4 py-2 text-sm font-medium transition ${
                 selectedCategoryId === null
-                  ? 'bg-gradient-to-b from-primary-500 to-primary-700 text-white shadow-sm'
+                  ? 'bg-primary-500 text-on-primary shadow-sm'
                   : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
               }`}
             >
@@ -269,7 +273,7 @@ export default function CatalogPage() {
                   onClick={() => changeCategory(category.id)}
                   className={`flex items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-medium transition ${
                     selectedCategoryId === category.id
-                      ? 'bg-gradient-to-b from-primary-500 to-primary-700 text-white shadow-sm'
+                      ? 'bg-primary-500 text-on-primary shadow-sm'
                       : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
                   }`}
                 >
@@ -406,7 +410,9 @@ export default function CatalogPage() {
 
         {!productsQuery.isLoading && !productsQuery.isError && (
           <>
-            <div className={`grid gap-4 transition-all duration-300 ${DENSITY_GRID_CLASS[density]}`}>
+            <div
+              className={`grid gap-4 transition-all duration-300 ${DENSITY_GRID_CLASS[density]}`}
+            >
               {products.map((product) => (
                 <ProductCard
                   key={product.id}
@@ -520,7 +526,9 @@ function ProductCard({
           </div>
         )}
         {canManage && (
-          <div className={`absolute right-2 top-2 flex gap-1.5 ${compact ? 'scale-75 origin-top-right' : ''}`}>
+          <div
+            className={`absolute right-2 top-2 flex gap-1.5 ${compact ? 'scale-75 origin-top-right' : ''}`}
+          >
             <button
               type="button"
               onClick={onEdit}
@@ -627,15 +635,18 @@ function CategoryFormModal({
       } else {
         // Korak 1: kreiraj kategoriju bez slike.
         const created = (await onCreate({ name, code, description: description || undefined })) as
-          | { id: string }
-          | undefined;
+          { id: string } | undefined;
         // Korak 2: ako je korisnik odabrao fajl prije kreiranja, sad ga upload-uj.
         const file = fileInputRef.current?.files?.[0];
         if (created?.id && file) {
           try {
             await onUploadImage(created.id, file);
           } catch (err) {
-            setError(err instanceof Error ? `Kategorija je kreirana, ali upload slike nije uspio: ${err.message}` : 'Kategorija je kreirana, ali upload slike nije uspio.');
+            setError(
+              err instanceof Error
+                ? `Kategorija je kreirana, ali upload slike nije uspio: ${err.message}`
+                : 'Kategorija je kreirana, ali upload slike nije uspio.'
+            );
             return;
           }
         }
@@ -692,9 +703,7 @@ function CategoryFormModal({
             />
           </label>
         </div>
-        {uploading && (
-          <p className="mb-2 text-center text-xs text-gray-500">Otpremanje slike…</p>
-        )}
+        {uploading && <p className="mb-2 text-center text-xs text-gray-500">Otpremanje slike…</p>}
 
         <div className="grid gap-3">
           <div className="flex flex-col">
@@ -827,10 +836,16 @@ function ProductFormModal({
     }
 
     const allergens = allergensStr
-      ? allergensStr.split(',').map((s) => s.trim()).filter(Boolean)
+      ? allergensStr
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
       : undefined;
     const tags = tagsStr
-      ? tagsStr.split(',').map((s) => s.trim()).filter(Boolean)
+      ? tagsStr
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
       : undefined;
 
     setSaving(true);
@@ -860,7 +875,11 @@ function ProductFormModal({
           try {
             await onUploadImage(created.id, file);
           } catch (err) {
-            setError(err instanceof Error ? `Proizvod je kreiran, ali upload slike nije uspio: ${err.message}` : 'Proizvod je kreiran, ali upload slike nije uspio.');
+            setError(
+              err instanceof Error
+                ? `Proizvod je kreiran, ali upload slike nije uspio: ${err.message}`
+                : 'Proizvod je kreiran, ali upload slike nije uspio.'
+            );
             return;
           }
         }
@@ -920,9 +939,7 @@ function ProductFormModal({
             />
           </label>
         </div>
-        {uploading && (
-          <p className="mb-2 text-center text-xs text-gray-500">Otpremanje slike…</p>
-        )}
+        {uploading && <p className="mb-2 text-center text-xs text-gray-500">Otpremanje slike…</p>}
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col sm:col-span-2">
@@ -953,7 +970,10 @@ function ProductFormModal({
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="prod-category" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label
+              htmlFor="prod-category"
+              className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+            >
               Kategorija
             </label>
             <select
@@ -994,7 +1014,10 @@ function ProductFormModal({
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="prod-allergens" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label
+              htmlFor="prod-allergens"
+              className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+            >
               Alergeni (odvojeni zarezom)
             </label>
             <input

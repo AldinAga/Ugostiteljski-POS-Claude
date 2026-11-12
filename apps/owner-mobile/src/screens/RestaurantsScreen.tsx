@@ -96,7 +96,7 @@ export function RestaurantsScreen() {
       <View
         style={[styles.container, styles.centered, { backgroundColor: theme.colors.background }]}
       >
-        <ActivityIndicator size="large" color={theme.colors.primary} />
+        <ActivityIndicator size="large" color={theme.colors.accentText} />
       </View>
     );
   }
@@ -138,7 +138,9 @@ export function RestaurantsScreen() {
         <View style={styles.errorBanner}>
           <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
           <TouchableOpacity onPress={() => void loadRestaurants(search)}>
-            <Text style={[styles.retryText, { color: theme.colors.primary }]}>Pokušaj ponovo</Text>
+            <Text style={[styles.retryText, { color: theme.colors.accentText }]}>
+              Pokušaj ponovo
+            </Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -151,8 +153,8 @@ export function RestaurantsScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[theme.colors.primary]}
-            tintColor={theme.colors.primary}
+            colors={[theme.colors.accentText]}
+            tintColor={theme.colors.accentText}
           />
         }
         renderItem={({ item }) => (

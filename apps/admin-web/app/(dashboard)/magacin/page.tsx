@@ -33,10 +33,8 @@ const WAREHOUSE_TYPES: Record<string, string> = {
   other: 'Ostalo',
 };
 
-const inputClass =
-  'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
-const primaryButtonClass =
-  'btn-primary';
+const inputClass = 'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+const primaryButtonClass = 'btn-primary';
 
 export default function MagacinPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
@@ -68,7 +66,7 @@ export default function MagacinPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-600 text-white' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
+            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-500 text-on-primary' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
           >
             {label}
           </button>
@@ -179,10 +177,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {canManage && showForm && (
-        <form
-          onSubmit={onSubmit}
-          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
-        >
+        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
           <input
             name="name"
             defaultValue={editing?.name ?? ''}
@@ -253,9 +248,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
                   <td className="px-4 py-3">
                     <span
                       className={
-                        warehouse.isActive
-                          ? 'text-green-600'
-                          : 'text-gray-400 dark:text-gray-500'
+                        warehouse.isActive ? 'text-green-600' : 'text-gray-400 dark:text-gray-500'
                       }
                     >
                       {warehouse.isActive ? 'Aktivno' : 'Neaktivno'}
@@ -404,10 +397,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {canManage && showForm && (
-        <form
-          onSubmit={onSubmit}
-          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3"
-        >
+        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3">
           <input
             name="name"
             defaultValue={editing?.name ?? ''}
@@ -695,10 +685,7 @@ function ProductsTab({
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {(canCreate || canUpdate) && showForm && (
-        <form
-          onSubmit={onSubmit}
-          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3"
-        >
+        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3">
           <input
             name="name"
             defaultValue={editing?.name ?? ''}
@@ -784,11 +771,7 @@ function ProductsTab({
               Kvarljivo
             </label>
             <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                name="isTracked"
-                defaultChecked={editing?.isTracked ?? true}
-              />
+              <input type="checkbox" name="isTracked" defaultChecked={editing?.isTracked ?? true} />
               Prati se na stanju
             </label>
           </div>
@@ -976,7 +959,12 @@ function MovementsTab({
       return;
     }
     try {
-      await recordAdjustment.mutateAsync({ inventoryProductId, warehouseId, quantityDelta, reason });
+      await recordAdjustment.mutateAsync({
+        inventoryProductId,
+        warehouseId,
+        quantityDelta,
+        reason,
+      });
       event.currentTarget.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Korekcija nije uspjela.');
@@ -1020,7 +1008,12 @@ function MovementsTab({
       return;
     }
     try {
-      await recordTransfer.mutateAsync({ inventoryProductId, fromWarehouseId, toWarehouseId, quantity });
+      await recordTransfer.mutateAsync({
+        inventoryProductId,
+        fromWarehouseId,
+        toWarehouseId,
+        quantity,
+      });
       event.currentTarget.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Transfer nije uspio.');
@@ -1055,10 +1048,7 @@ function MovementsTab({
 
       {canRecord && (
         <div className="mb-6 grid gap-4 md:grid-cols-3">
-          <form
-            onSubmit={onAdjustment}
-            className="space-y-2 admin-card p-4"
-          >
+          <form onSubmit={onAdjustment} className="space-y-2 admin-card p-4">
             <h2 className="font-semibold text-gray-900 dark:text-white">Korekcija stanja</h2>
             <select name="inventoryProductId" required className={`${inputClass} w-full`}>
               {productOptions}
@@ -1074,21 +1064,13 @@ function MovementsTab({
               placeholder="Promena (+ ili -)"
               className={`${inputClass} w-full`}
             />
-            <input
-              name="reason"
-              required
-              placeholder="Razlog"
-              className={`${inputClass} w-full`}
-            />
+            <input name="reason" required placeholder="Razlog" className={`${inputClass} w-full`} />
             <button type="submit" className={`${primaryButtonClass} w-full`}>
               Zabeleži korekciju
             </button>
           </form>
 
-          <form
-            onSubmit={onWastage}
-            className="space-y-2 admin-card p-4"
-          >
+          <form onSubmit={onWastage} className="space-y-2 admin-card p-4">
             <h2 className="font-semibold text-gray-900 dark:text-white">Otpis</h2>
             <select name="inventoryProductId" required className={`${inputClass} w-full`}>
               {productOptions}
@@ -1111,16 +1093,18 @@ function MovementsTab({
               placeholder="Razlog (kvar, lom…)"
               className={`${inputClass} w-full`}
             />
-            <button type="submit" className={`${primaryButtonClass} w-full bg-red-600 hover:bg-red-700`}>
+            <button
+              type="submit"
+              className={`${primaryButtonClass} w-full bg-red-600 hover:bg-red-700`}
+            >
               Zabeleži otpis
             </button>
           </form>
 
-          <form
-            onSubmit={onTransfer}
-            className="space-y-2 admin-card p-4"
-          >
-            <h2 className="font-semibold text-gray-900 dark:text-white">Transfer između skladišta</h2>
+          <form onSubmit={onTransfer} className="space-y-2 admin-card p-4">
+            <h2 className="font-semibold text-gray-900 dark:text-white">
+              Transfer između skladišta
+            </h2>
             <select name="inventoryProductId" required className={`${inputClass} w-full`}>
               {productOptions}
             </select>

@@ -34,7 +34,10 @@ export function RestaurantBrand({ tenantId }: { tenantId: string | undefined }) 
       {showLogo && (
         <Image
           source={{ uri: brand.logoUrl as string }}
-          style={[styles.logo, { backgroundColor: theme.colors.surface }]}
+          style={[
+            styles.logo,
+            { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+          ]}
           resizeMode="contain"
           onError={() => setLogoFailed(true)}
           accessibilityIgnoresInvertColors
@@ -57,11 +60,12 @@ const styles = StyleSheet.create({
   logo: {
     width: 48,
     height: 48,
-    borderRadius: 12,
+    borderRadius: 14,
+    borderWidth: 1,
   },
   name: {
     flexShrink: 1,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
 });

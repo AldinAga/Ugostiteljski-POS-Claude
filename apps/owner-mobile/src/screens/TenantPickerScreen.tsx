@@ -62,7 +62,7 @@ export function TenantPickerScreen({ route, navigation }: Props) {
                 styles.row,
                 {
                   backgroundColor: theme.colors.surface,
-                  borderColor: isBusy ? theme.colors.primary : theme.colors.border,
+                  borderColor: isBusy ? theme.colors.accentText : theme.colors.border,
                   opacity: busy !== null && !isBusy ? 0.5 : pressed ? 0.85 : 1,
                 },
               ]}
@@ -72,12 +72,12 @@ export function TenantPickerScreen({ route, navigation }: Props) {
               accessibilityLabel={`Prijava u ${item.tenantName}`}
               accessibilityState={{ disabled: busy !== null, busy: isBusy }}
             >
-              <Ionicons name="storefront-outline" size={22} color={theme.colors.primary} />
+              <Ionicons name="storefront-outline" size={22} color={theme.colors.accentText} />
               <Text style={[styles.rowText, { color: theme.colors.text }]} numberOfLines={2}>
                 {item.tenantName}
               </Text>
               {isBusy ? (
-                <ActivityIndicator color={theme.colors.primary} />
+                <ActivityIndicator color={theme.colors.accentText} />
               ) : (
                 <Ionicons name="chevron-forward" size={20} color={theme.colors.textSecondary} />
               )}
@@ -93,7 +93,7 @@ export function TenantPickerScreen({ route, navigation }: Props) {
         hitSlop={8}
         style={styles.back}
       >
-        <Text style={[styles.backText, { color: theme.colors.primary }]}>Nazad</Text>
+        <Text style={[styles.backText, { color: theme.colors.accentText }]}>Nazad</Text>
       </Pressable>
     </SafeAreaView>
   );

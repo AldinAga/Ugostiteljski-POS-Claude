@@ -142,7 +142,7 @@ export default function ProcurementPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-600 text-white press' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
+            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-500 text-on-primary press' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
           >
             {label}
           </button>
@@ -154,10 +154,7 @@ export default function ProcurementPage() {
       {tab === 'orders' && (
         <div className="space-y-6">
           {canCreatePo && (
-            <form
-              onSubmit={onCreateOrder}
-              className="space-y-3 admin-card p-6"
-            >
+            <form onSubmit={onCreateOrder} className="space-y-3 admin-card p-6">
               <h2 className="font-semibold text-gray-900 dark:text-white">Nova narudžbenica</h2>
               <div className="grid gap-3 md:grid-cols-3">
                 <select
@@ -244,10 +241,7 @@ export default function ProcurementPage() {
                 >
                   Dodaj stavku
                 </button>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                >
+                <button type="submit" className="btn-primary">
                   Kreiraj nacrt
                 </button>
               </div>

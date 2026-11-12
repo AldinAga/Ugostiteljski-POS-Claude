@@ -194,8 +194,8 @@ export function AlertsScreen() {
           <RefreshControl
             refreshing={feed.refreshing}
             onRefresh={() => void feed.refresh()}
-            colors={[theme.colors.primary]}
-            tintColor={theme.colors.primary}
+            colors={[theme.colors.accentText]}
+            tintColor={theme.colors.accentText}
           />
         }
         ListEmptyComponent={
@@ -279,7 +279,7 @@ export function AlertsScreen() {
 
               {!acked ? (
                 <TouchableOpacity
-                  style={[styles.ackButton, { borderColor: theme.colors.primary }]}
+                  style={[styles.ackButton, { borderColor: theme.colors.accentText }]}
                   onPress={() => void onAcknowledge(item)}
                   disabled={acknowledging === item.deliveryId}
                   accessibilityRole="button"
@@ -288,11 +288,11 @@ export function AlertsScreen() {
                   accessibilityState={{ disabled: acknowledging === item.deliveryId }}
                 >
                   {acknowledging === item.deliveryId ? (
-                    <ActivityIndicator size="small" color={theme.colors.primary} />
+                    <ActivityIndicator size="small" color={theme.colors.accentText} />
                   ) : (
                     <>
-                      <Ionicons name="checkmark" size={16} color={theme.colors.primary} />
-                      <Text style={[styles.ackButtonText, { color: theme.colors.primary }]}>
+                      <Ionicons name="checkmark" size={16} color={theme.colors.accentText} />
+                      <Text style={[styles.ackButtonText, { color: theme.colors.accentText }]}>
                         Potvrdi
                       </Text>
                     </>

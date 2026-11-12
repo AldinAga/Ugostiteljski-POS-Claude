@@ -144,10 +144,7 @@ export default function DashboardPage() {
         />
       </div>
 
-      <section
-        className="admin-card p-6"
-        aria-label="Prodaja zadnjih 7 dana"
-      >
+      <section className="admin-card p-6" aria-label="Prodaja zadnjih 7 dana">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
             Prodaja zadnjih 7 dana

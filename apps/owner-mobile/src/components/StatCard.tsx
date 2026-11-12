@@ -8,10 +8,22 @@ interface StatCardProps {
   value: string;
   change?: string;
   tone?: DeltaTone;
+  /**
+   * 'hero' is the single prominent card (revenue): larger number, raised surface and an accent
+   * edge. 'compact' is the default KPI tile and sizes itself to share a row with a sibling.
+   */
+  variant?: 'hero' | 'compact';
 }
 
-export function StatCard({ label, value, change, tone = 'neutral' }: StatCardProps) {
+export function StatCard({
+  label,
+  value,
+  change,
+  tone = 'neutral',
+  variant = 'compact',
+}: StatCardProps) {
   const { theme } = useTheme();
+  const hero = variant === 'hero';
   const changeColor =
     tone === 'positive'
       ? theme.colors.success
@@ -23,34 +35,73 @@ export function StatCard({ label, value, change, tone = 'neutral' }: StatCardPro
     <View
       style={[
         styles.container,
-        { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+        hero ? styles.heroContainer : styles.compactContainer,
+        {
+          backgroundColor: hero ? theme.colors.raised : theme.colors.surface,
+          borderColor: theme.colors.border,
+          borderRadius: theme.borderRadius.lg,
+        },
+        hero && { borderTopColor: theme.colors.primary, borderTopWidth: 3 },
       ]}
     >
-      <Text style={[styles.label, { color: theme.colors.textSecondary }]}>{label}</Text>
-      <Text style={[styles.value, { color: theme.colors.text }]}>{value}</Text>
-      {change ? <Text style={[styles.change, { color: changeColor }]}>{change}</Text> : null}
+      <Text style={[hero ? styles.heroLabel : styles.label, { color: theme.colors.textSecondary }]}>
+        {label}
+      </Text>
+      <Text
+        style={[
+          hero ? styles.heroValue : styles.value,
+          { color: theme.colors.text, fontVariant: ['tabular-nums'] },
+        ]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
+        {value}
+      </Text>
+      {change ? (
+        <Text style={[styles.change, { color: changeColor, fontVariant: ['tabular-nums'] }]}>
+          {change}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    borderRadius: 12,
     borderWidth: 1,
-    padding: 16,
     flexDirection: 'column',
+  },
+  compactContainer: {
+    padding: 16,
     gap: 4,
+    flexGrow: 1,
+    flexBasis: '45%',
+  },
+  heroContainer: {
+    padding: 24,
+    gap: 6,
   },
   label: {
     fontSize: 13,
     fontWeight: '500',
   },
+  heroLabel: {
+    fontSize: 15,
+    fontWeight: '500',
+  },
   value: {
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: '700',
+    letterSpacing: -0.5,
+  },
+  heroValue: {
+    fontSize: 40,
+    fontWeight: '700',
+    letterSpacing: -1,
+    lineHeight: 46,
   },
   change: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
   },
 });

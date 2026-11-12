@@ -9,7 +9,7 @@
    * measured text-on-background contrast pairs elsewhere in this app.
    */
   background:
-    radial-gradient(140% 60% at 50% 0%, rgba(33, 150, 243, 0.06) 0%, transparent 55%),
+    radial-gradient(140% 60% at 50% 0%, rgba(245, 165, 36, 0.05) 0%, transparent 55%),
     var(--color-bg-primary);
   color: var(--color-text-primary);
   overflow: hidden;

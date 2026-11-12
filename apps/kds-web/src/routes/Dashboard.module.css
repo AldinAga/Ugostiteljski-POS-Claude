@@ -6,8 +6,8 @@
   font-size: var(--font-size-3xl);
   margin-bottom: var(--spacing-xl);
   /* Large decorative display text -- gradient stays within the accent already used
-     across the app (--color-in-progress), not a new colour. */
-  background: linear-gradient(90deg, var(--color-text-primary), var(--color-in-progress));
+     across the app (--color-accent), not a new colour. */
+  background: linear-gradient(90deg, var(--color-text-primary), var(--color-accent));
   background-clip: text;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -26,10 +26,14 @@
   /* No text-muted on this card (stationName/stationStatus/pendingCount all use
      higher-headroom colours), so the same lit-gradient + shadow treatment used
      elsewhere in the app is safe here. */
-  background: linear-gradient(150deg, color-mix(in srgb, var(--color-bg-card) 85%, var(--color-bg-highlight)), var(--color-bg-card));
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--color-bg-card) 85%, var(--color-bg-highlight)),
+    var(--color-bg-card)
+  );
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
-  border-radius: 1rem;
-  border: 2px solid transparent;
+  border-radius: var(--radius-lg);
+  border: 2px solid var(--color-border);
   text-decoration: none;
   color: var(--color-text-primary);
   transition:
@@ -44,14 +48,14 @@
  * half is gated, for the sticky-hover reason above.
  */
 .stationCard:focus {
-  border-color: var(--color-in-progress);
+  border-color: var(--color-accent);
   background: var(--color-bg-highlight);
   transform: scale(1.02);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .stationCard:hover {
-    border-color: var(--color-in-progress);
+    border-color: var(--color-accent);
     background: var(--color-bg-highlight);
     transform: scale(1.02);
   }
@@ -91,6 +95,7 @@
 }
 
 .pendingCount {
+  font-family: var(--font-mono);
   font-size: var(--font-size-lg);
   font-weight: 600;
   color: var(--color-pending);
@@ -102,9 +107,9 @@
   font-size: var(--font-size-lg);
   color: var(--color-text-secondary);
   background: var(--color-bg-card);
-  border-radius: 1rem;
+  border-radius: var(--radius-lg);
 }
 
 .empty a {
-  color: var(--color-in-progress);
+  color: var(--color-accent);
 }

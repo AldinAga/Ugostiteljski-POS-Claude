@@ -16,7 +16,7 @@ export function RootNavigator() {
   if (isLoading) {
     return (
       <View style={[styles.loading, { backgroundColor: theme.colors.background }]}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
+        <ActivityIndicator size="large" color={theme.colors.accentText} />
       </View>
     );
   }

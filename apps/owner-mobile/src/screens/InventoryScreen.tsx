@@ -155,8 +155,8 @@ export function InventoryScreen() {
           <RefreshControl
             refreshing={report.refreshing}
             onRefresh={() => void report.refresh()}
-            colors={[theme.colors.primary]}
-            tintColor={theme.colors.primary}
+            colors={[theme.colors.accentText]}
+            tintColor={theme.colors.accentText}
           />
         }
         ListEmptyComponent={
@@ -210,7 +210,7 @@ export function InventoryScreen() {
                 </View>
                 <View style={[styles.metricDivider, { backgroundColor: theme.colors.border }]} />
                 <View style={styles.metric}>
-                  <Text style={[styles.metricValue, { color: theme.colors.primary }]}>
+                  <Text style={[styles.metricValue, { color: theme.colors.accentText }]}>
                     {formatQuantity(item.reorderQuantity)}
                   </Text>
                   <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>

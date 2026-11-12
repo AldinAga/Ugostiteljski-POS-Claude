@@ -37,7 +37,7 @@ export function LocationSwitcher() {
         accessibilityLabel={`Lokacija: ${current}`}
         accessibilityHint="Otvara izbor lokacije za sve ekrane"
       >
-        <Ionicons name="location-outline" size={16} color={theme.colors.primary} />
+        <Ionicons name="location-outline" size={16} color={theme.colors.accentText} />
         <Text style={[styles.chipText, { color: theme.colors.text }]} numberOfLines={1}>
           {current}
         </Text>
@@ -92,7 +92,7 @@ export function LocationSwitcher() {
                     {item.name}
                   </Text>
                   {selected ? (
-                    <Ionicons name="checkmark" size={20} color={theme.colors.primary} />
+                    <Ionicons name="checkmark" size={20} color={theme.colors.accentText} />
                   ) : null}
                 </Pressable>
               );

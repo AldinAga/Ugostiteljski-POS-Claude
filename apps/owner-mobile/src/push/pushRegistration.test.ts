@@ -29,7 +29,10 @@ describe('registerPush', () => {
   it('registers and stores the server token id', async () => {
     const d = deps();
     await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
-    expect(d.postToken).toHaveBeenCalledWith({ token: 'ExponentPushToken[abc]', platform: 'android' });
+    expect(d.postToken).toHaveBeenCalledWith({
+      token: 'ExponentPushToken[abc]',
+      platform: 'android',
+    });
     expect(d.store.get('id')).toBe('tok-1');
   });
 

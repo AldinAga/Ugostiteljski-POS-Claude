@@ -39,7 +39,14 @@ export default function GlobalError({
 
   return (
     <html lang="hr">
-      <body style={{ margin: 0, fontFamily: 'system-ui, sans-serif', background: '#f9fafb' }}>
+      <body
+        style={{
+          margin: 0,
+          fontFamily: 'system-ui, sans-serif',
+          background: '#f6f4ef',
+          color: '#16171a',
+        }}
+      >
         <div
           style={{
             minHeight: '100vh',
@@ -54,16 +61,16 @@ export default function GlobalError({
               maxWidth: '28rem',
               width: '100%',
               background: '#fff',
-              borderRadius: '0.5rem',
+              borderRadius: '1rem',
               boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
               padding: '2rem',
               textAlign: 'center',
             }}
           >
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#dc2626', marginTop: 0 }}>
+            <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#c83434', marginTop: 0 }}>
               Greška
             </h1>
-            <p style={{ color: '#4b5563', lineHeight: 1.6 }}>
+            <p style={{ color: '#5d636b', lineHeight: 1.6 }}>
               Aplikacija se nije mogla učitati. Molimo pokušajte ponovo.
             </p>
             {/*
@@ -73,7 +80,7 @@ export default function GlobalError({
               without the browser ever shipping the stack to the screen.
             */}
             {error.digest && (
-              <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
+              <p style={{ fontSize: '0.75rem', color: '#6b7079' }}>
                 Kod greške: <code>{error.digest}</code>
               </p>
             )}
@@ -82,8 +89,9 @@ export default function GlobalError({
               style={{
                 marginTop: '1rem',
                 padding: '0.5rem 1rem',
-                background: '#4f46e5',
-                color: '#fff',
+                background: '#f5a524',
+                color: '#1a1205',
+                fontWeight: 600,
                 border: 'none',
                 borderRadius: '0.375rem',
                 cursor: 'pointer',

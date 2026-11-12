@@ -3,6 +3,54 @@
 @tailwind utilities;
 
 /*
+ * Geist and Geist Mono (SIL OFL 1.1, licence in app/fonts/OFL-Geist.txt) ship with
+ * the app, so the panel shows the approved typeface without any network request
+ * (the CSP allows font-src 'self' only). latin-ext carries č ć đ š ž.
+ */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('./fonts/geist-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('./fonts/geist-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('./fonts/geist-mono-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('./fonts/geist-mono-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/*
  * The `.light`/`.dark` class on <html> is the ONLY thing that decides the
  * theme here, matching tailwind.config.js's `darkMode: 'class'`.
  *
@@ -18,13 +66,15 @@
  */
 :root,
 .light {
-  --foreground: #171717;
-  --background: #ffffff;
+  --foreground: #16171a;
+  --background: #f6f4ef;
+  color-scheme: light;
 }
 
 .dark {
-  --foreground: #ededed;
-  --background: #0a0a0a;
+  --foreground: #f4f1ea;
+  --background: #0b0d10;
+  color-scheme: dark;
 }
 
 /*
@@ -76,7 +126,13 @@ body {
   color: var(--foreground);
   background: var(--background);
   font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    'Geist',
+    'Segoe UI Variable Text',
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -107,7 +163,8 @@ body {
   td,
   th,
   time,
-  [data-numeric] {
+  [data-numeric],
+  .font-mono {
     font-variant-numeric: tabular-nums;
   }
 
@@ -161,7 +218,7 @@ body {
   @media (hover: hover) and (pointer: fine) {
     .login-submit:hover:not(:disabled) {
       transform: translateY(-1px);
-      box-shadow: 0 10px 24px -6px theme('colors.primary.600 / 55%');
+      box-shadow: 0 10px 24px -8px theme('colors.primary.500 / 50%');
     }
   }
 
@@ -215,24 +272,35 @@ body {
     top: -20vmax;
     left: -10vmax;
     background: radial-gradient(circle, theme('colors.primary.400') 0%, transparent 70%);
-    opacity: 0.2;
+    opacity: 0.12;
   }
   .mesh-bg::after {
     bottom: -25vmax;
     right: -15vmax;
-    background: radial-gradient(circle, theme('colors.fuchsia.400') 0%, transparent 70%);
-    opacity: 0.14;
+    background: radial-gradient(circle, theme('colors.primary.600') 0%, transparent 70%);
+    opacity: 0.06;
   }
   .dark .mesh-bg::before {
-    opacity: 0.13;
+    opacity: 0.08;
   }
   .dark .mesh-bg::after {
-    opacity: 0.09;
+    opacity: 0.05;
   }
 
-  /* Frosted-glass chrome (sidebar, header) -- sits above .mesh-bg's blobs. */
+  /*
+   * Link/accent text is written as `text-primary-600`, which is the light-theme
+   * value (#9a5b00, 5.6:1 on white). On the dark surfaces that brown drops to
+   * about 3:1, so in dark it takes the bright saffron instead. Lives in the
+   * components layer on purpose: an explicit `dark:text-primary-*` utility on the
+   * same element is later in the cascade and still wins.
+   */
+  .dark .text-primary-600 {
+    color: theme('colors.primary.400');
+  }
+
+  /* Quiet chrome (sidebar, header): a solid surface with one hairline, no blur. */
   .glass-panel {
-    @apply bg-white/70 dark:bg-gray-900/60 backdrop-blur-xl border-white/60 dark:border-white/10;
+    @apply bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700;
   }
 
   /*
@@ -244,22 +312,22 @@ body {
    * layout utilities alongside it.
    */
   .admin-card {
-    @apply rounded-xl border border-white/60 dark:border-white/10 bg-white/75 dark:bg-gray-800/60 backdrop-blur-xl shadow-lg shadow-gray-900/5 dark:shadow-black/20;
+    @apply rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900;
   }
 
-  /* Gradient page-title treatment, same as pos-web's .gradient-heading. */
+  /* Page title: solid ink, tight tracking. (Was a gradient text fill.) */
   .admin-heading {
-    @apply bg-gradient-to-r from-primary-700 via-fuchsia-600 to-primary-500 bg-clip-text text-transparent dark:from-primary-300 dark:via-fuchsia-300 dark:to-primary-500;
+    @apply tracking-tight text-gray-900 dark:text-white;
   }
 
-  /* Primary call-to-action button -- gradient fill instead of a flat bg-primary-600. */
+  /* Primary call-to-action: saffron fill, dark ink (white fails on saffron). */
   .btn-primary {
-    @apply rounded-lg bg-gradient-to-b from-primary-500 to-primary-700 px-4 py-2 text-sm font-medium text-white shadow-md shadow-primary-900/25 transition hover:from-primary-400 hover:to-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50;
+    @apply rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:opacity-50 dark:focus-visible:ring-offset-gray-950;
   }
 
   /* Icon chip -- the little rounded-square backdrop behind a Lucide nav/brand icon. */
   .icon-chip {
-    @apply flex items-center justify-center rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 text-white shadow-sm shadow-primary-900/20;
+    @apply flex items-center justify-center rounded-lg bg-primary-500 text-on-primary;
   }
 
   /*
@@ -285,7 +353,7 @@ body {
     background: conic-gradient(
       from var(--login-glow-angle, 0deg),
       theme('colors.primary.400'),
-      theme('colors.fuchsia.400'),
+      theme('colors.primary.600'),
       theme('colors.primary.400')
     );
     -webkit-mask:
@@ -338,7 +406,7 @@ body {
     inset: 0;
     left: -60%;
     width: 40%;
-    background: linear-gradient(115deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+    background: linear-gradient(115deg, transparent, rgba(255, 255, 255, 0.35), transparent);
     transform: skewX(-20deg);
     transition: left 0.6s var(--ease-out);
     pointer-events: none;
@@ -353,8 +421,9 @@ body {
     width: 1rem;
     height: 1rem;
     border-radius: 9999px;
-    border: 2px solid rgb(255 255 255 / 0.35);
-    border-top-color: #fff;
+    /* Spinner sits on the saffron .btn-primary, so it is drawn in the dark ink. */
+    border: 2px solid rgb(26 18 5 / 0.25);
+    border-top-color: #1a1205;
     animation: btn-spin 700ms linear infinite;
   }
 }

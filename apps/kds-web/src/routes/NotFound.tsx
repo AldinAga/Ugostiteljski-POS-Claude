@@ -29,8 +29,8 @@ export function NotFound() {
         style={{
           padding: 'var(--spacing-md) var(--spacing-xl)',
           fontSize: 'var(--font-size-lg)',
-          background: 'var(--color-in-progress)',
-          color: 'white',
+          background: 'var(--color-accent-fill)',
+          color: 'var(--color-on-accent)',
           textDecoration: 'none',
           borderRadius: '0.75rem',
           fontWeight: 600,

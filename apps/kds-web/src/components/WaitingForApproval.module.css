@@ -89,7 +89,7 @@
 
 .notice {
   background: color-mix(in srgb, var(--color-bg-highlight) 60%, transparent);
-  border: 1px solid var(--color-bg-highlight);
+  border: 1px solid var(--color-border);
 }
 
 @media (max-width: 480px) {

@@ -395,7 +395,7 @@ export default function ConnectRestaurantPage() {
             >
               <div className="h-1 overflow-hidden rounded-full bg-gray-200 dark:bg-white/10">
                 <div
-                  className={`h-full rounded-full bg-gradient-to-r from-primary-500 to-fuchsia-500 transition-[width] duration-500 ease-out motion-reduce:transition-none ${
+                  className={`h-full rounded-full bg-primary-500 transition-[width] duration-500 ease-out motion-reduce:transition-none ${
                     done || current ? 'w-full' : 'w-0'
                   }`}
                 />

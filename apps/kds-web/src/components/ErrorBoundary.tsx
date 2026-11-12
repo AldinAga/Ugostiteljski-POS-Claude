@@ -112,8 +112,8 @@ export class ErrorBoundary extends Component<Props, State> {
             style={{
               padding: '1rem 2rem',
               fontSize: '1.5rem',
-              background: 'var(--color-in-progress)',
-              color: 'white',
+              background: 'var(--color-accent-fill)',
+              color: 'var(--color-on-accent)',
               border: 'none',
               borderRadius: '0.5rem',
               cursor: 'pointer',

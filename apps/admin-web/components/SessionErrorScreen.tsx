@@ -17,7 +17,12 @@ interface SessionErrorViewProps {
  * the tenant's entitlement snapshot withholds a module. The owner gets a way forward
  * (retry, or log out and try another account) instead of a bare status line.
  */
-export function SessionErrorView({ message, busy = false, onRetry, onLogout }: SessionErrorViewProps) {
+export function SessionErrorView({
+  message,
+  busy = false,
+  onRetry,
+  onLogout,
+}: SessionErrorViewProps) {
   return (
     <div className="relative flex min-h-screen items-center justify-center px-4">
       <div className="mesh-bg" aria-hidden="true" />

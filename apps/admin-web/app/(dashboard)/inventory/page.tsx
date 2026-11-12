@@ -5,8 +5,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { useStockLevels, useInventoryMovements, useUnitsOfMeasure } from '@/hooks';
 import type { StockLevelItem, InventoryMovement } from '@/types';
 
-const inputClass =
-  'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+const inputClass = 'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
 
 type StockStatus = 'OK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'NEGATIVE';
 
@@ -317,9 +316,7 @@ function StockItemDetailModal({
           </div>
           <div className="admin-card p-3">
             <p className="text-xs text-gray-500 dark:text-gray-400">Minimum</p>
-            <p className="text-xl font-bold text-gray-900 dark:text-white">
-              {reorderLevel ?? '—'}
-            </p>
+            <p className="text-xl font-bold text-gray-900 dark:text-white">{reorderLevel ?? '—'}</p>
           </div>
           <div className="admin-card p-3">
             <p className="text-xs text-gray-500 dark:text-gray-400">Jedinica mjere</p>
@@ -340,7 +337,9 @@ function StockItemDetailModal({
           {movementsQuery.isLoading ? (
             <p className="py-4 text-center text-gray-500">Učitavanje…</p>
           ) : movements.length === 0 ? (
-            <p className="py-4 text-center text-gray-500">Nema zabeleženog prometa za ovaj artikal.</p>
+            <p className="py-4 text-center text-gray-500">
+              Nema zabeleženog prometa za ovaj artikal.
+            </p>
           ) : (
             <table className="min-w-full text-left text-sm">
               <thead>
@@ -355,7 +354,9 @@ function StockItemDetailModal({
               <tbody>
                 {movements.map((movement: InventoryMovement) => (
                   <tr key={movement.id} className="border-b border-gray-100 dark:border-gray-700">
-                    <td className="py-2">{new Date(movement.occurredAt).toLocaleString('sr-RS')}</td>
+                    <td className="py-2">
+                      {new Date(movement.occurredAt).toLocaleString('sr-RS')}
+                    </td>
                     <td>{MOVEMENT_TYPE_LABELS[movement.type] ?? movement.type}</td>
                     <td>{movement.quantity}</td>
                     <td>{movement.referenceType ?? movement.batchRef ?? '—'}</td>

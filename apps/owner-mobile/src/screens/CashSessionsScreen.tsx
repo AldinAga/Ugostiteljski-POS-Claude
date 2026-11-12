@@ -156,7 +156,7 @@ export function CashSessionsScreen() {
           <RefreshControl
             refreshing={res.refreshing}
             onRefresh={() => void res.refresh()}
-            tintColor={theme.colors.primary}
+            tintColor={theme.colors.accentText}
           />
         }
         ListEmptyComponent={
@@ -201,7 +201,7 @@ export function CashSessionsScreen() {
                 <Text
                   style={[
                     styles.badge,
-                    { color: item.open ? theme.colors.primary : theme.colors.textSecondary },
+                    { color: item.open ? theme.colors.accentText : theme.colors.textSecondary },
                   ]}
                 >
                   {item.open ? 'Otvorena' : 'Zatvorena'}

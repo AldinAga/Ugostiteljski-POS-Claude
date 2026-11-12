@@ -34,7 +34,7 @@ export function ProfileScreen() {
           <Text style={[styles.email, { color: theme.colors.textSecondary }]}>
             {user?.email ?? ''}
           </Text>
-          <Text style={[styles.role, { color: theme.colors.primary }]}>
+          <Text style={[styles.role, { color: theme.colors.accentText }]}>
             {user?.role === 'admin' ? 'Administrator' : 'Vlasnik'}
           </Text>
         </View>
@@ -43,7 +43,7 @@ export function ProfileScreen() {
           style={[styles.logoutButton, { backgroundColor: theme.colors.error }]}
           onPress={handleLogout}
         >
-          <Text style={styles.logoutText}>Odjava</Text>
+          <Text style={[styles.logoutText, { color: theme.colors.onError }]}>Odjava</Text>
         </TouchableOpacity>
 
         <Text style={[styles.version, { color: theme.colors.textSecondary }]}>
@@ -76,7 +76,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   avatarText: {
-    color: '#FFFFFF',
     fontSize: 32,
     fontWeight: '700',
   },
@@ -97,7 +96,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   logoutText: {
-    color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '600',
   },

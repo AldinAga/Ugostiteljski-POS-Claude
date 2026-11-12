@@ -28,7 +28,7 @@ const CANVAS_H = 620;
 const inputClass =
   'rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 const primaryButtonClass =
-  'rounded-lg bg-gradient-to-b from-primary-500 to-primary-700 px-4 py-2 text-sm font-medium text-white shadow-sm shadow-primary-900/20 transition hover:from-primary-400 hover:to-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50';
+  'rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50';
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -42,7 +42,11 @@ export default function TablesLayoutPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
   const canManage = usePermission(PERMISSIONS.SETTINGS_MANAGE);
 
-  const locationsQuery = useLocations(tenantId, { activeOnly: true }, { enabled: Boolean(tenantId) });
+  const locationsQuery = useLocations(
+    tenantId,
+    { activeOnly: true },
+    { enabled: Boolean(tenantId) }
+  );
   const locations = locationsQuery.data ?? [];
   const [locationId, setLocationId] = useState<string>('');
   const activeLocationId = locationId || locations[0]?.id || '';
@@ -58,7 +62,7 @@ export default function TablesLayoutPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="bg-gradient-to-r from-primary-700 to-primary-500 bg-clip-text text-2xl font-bold text-transparent dark:from-primary-300 dark:to-primary-500">
+        <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
           Raspored stolova
         </h1>
         <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -95,7 +99,7 @@ export default function TablesLayoutPage() {
                 onClick={() => setAreaId(area.id)}
                 className={`rounded-lg px-3 py-2 text-sm transition ${
                   activeAreaId === area.id
-                    ? 'bg-gradient-to-b from-primary-500 to-primary-700 text-white shadow-sm'
+                    ? 'bg-primary-500 text-on-primary shadow-sm'
                     : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
                 }`}
               >
@@ -150,16 +154,19 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
   // `position` from the query is used as the source of truth otherwise -- this only
   // overrides it locally between pointerdown and the PUT settling, so a slow network
   // doesn't make the token snap backward mid-drag.
-  const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }>>(
-    {}
-  );
+  const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }>>({});
   const draggingId = useRef<string | null>(null);
   const [editingTable, setEditingTable] = useState<VenueTable | 'new' | null>(null);
 
   const visibleTables = useMemo(() => tables.filter((t) => t.isActive), [tables]);
 
   function positionOf(table: VenueTable): { x: number; y: number } {
-    return dragPositions[table.id] ?? { x: table.position?.x ?? CANVAS_W / 2, y: table.position?.y ?? CANVAS_H / 2 };
+    return (
+      dragPositions[table.id] ?? {
+        x: table.position?.x ?? CANVAS_W / 2,
+        y: table.position?.y ?? CANVAS_H / 2,
+      }
+    );
   }
 
   function toCanvasPoint(clientX: number, clientY: number) {
@@ -207,7 +214,8 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
 
     const point = dragPositions[table.id];
     const original = { x: table.position?.x ?? CANVAS_W / 2, y: table.position?.y ?? CANVAS_H / 2 };
-    const moved = point && (Math.abs(point.x - original.x) >= 2 || Math.abs(point.y - original.y) >= 2);
+    const moved =
+      point && (Math.abs(point.x - original.x) >= 2 || Math.abs(point.y - original.y) >= 2);
 
     if (!moved || !point) {
       clearDragPosition(table.id);
@@ -230,8 +238,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
         className="relative w-full overflow-hidden rounded-2xl border border-gray-200 bg-gradient-to-br from-white to-gray-50 shadow-inner dark:border-slate-700 dark:from-slate-800 dark:to-slate-900"
         style={{
           aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
-          backgroundImage:
-            'radial-gradient(circle, rgba(148,163,184,0.35) 1px, transparent 1px)',
+          backgroundImage: 'radial-gradient(circle, rgba(148,163,184,0.35) 1px, transparent 1px)',
           backgroundSize: '28px 28px',
         }}
       >
@@ -253,7 +260,9 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
               onPointerMove={handlePointerMove}
               onPointerUp={(e) => handlePointerUp(table, e)}
               className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${SHAPE_CLASS[shape]} ${
-                isDragging ? 'z-10 scale-110 cursor-grabbing shadow-xl' : 'cursor-grab shadow-md hover:shadow-lg'
+                isDragging
+                  ? 'z-10 scale-110 cursor-grabbing shadow-xl'
+                  : 'cursor-grab shadow-md hover:shadow-lg'
               } ${STATUS_RING[table.status]}`}
               style={{
                 left: `${(pos.x / CANVAS_W) * 100}%`,
@@ -276,7 +285,11 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <Legend />
         {canManage && (
-          <button type="button" className={primaryButtonClass} onClick={() => setEditingTable('new')}>
+          <button
+            type="button"
+            className={primaryButtonClass}
+            onClick={() => setEditingTable('new')}
+          >
             + Novi sto
           </button>
         )}
@@ -367,7 +380,14 @@ interface TableFormModalProps {
   onDeactivate: (id: string) => Promise<unknown>;
 }
 
-function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactivate }: TableFormModalProps) {
+function TableFormModal({
+  areaId,
+  table,
+  onClose,
+  onCreate,
+  onUpdate,
+  onDeactivate,
+}: TableFormModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [shape, setShape] = useState<TableShape>(table?.settings?.shape ?? 'round');

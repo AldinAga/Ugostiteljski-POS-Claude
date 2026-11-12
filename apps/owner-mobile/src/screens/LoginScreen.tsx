@@ -67,7 +67,9 @@ export function LoginScreen() {
     >
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.logoContainer}>
-          <Text style={[styles.logoText, { color: theme.colors.primary }]}>Ugostiteljski POS</Text>
+          <Text style={[styles.logoText, { color: theme.colors.accentText }]}>
+            Ugostiteljski POS
+          </Text>
           <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
             Prijava vlasnika
           </Text>
@@ -149,7 +151,7 @@ export function LoginScreen() {
             onPress={() => navigation.navigate('ForgotPassword')}
             disabled={busy}
           >
-            <Text style={[styles.linkText, { color: theme.colors.primary }]}>
+            <Text style={[styles.linkText, { color: theme.colors.accentText }]}>
               Zaboravili ste lozinku?
             </Text>
           </TouchableOpacity>

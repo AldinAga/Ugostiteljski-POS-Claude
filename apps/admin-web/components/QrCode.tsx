@@ -10,7 +10,15 @@ import QRCode from 'qrcode';
  * it behaves differently in the page and in tests. The matrix is the same everywhere, and an
  * SVG scales to any size without blurring on a phone screen.
  */
-export function QrCode({ value, label, size = 176 }: { value: string; label: string; size?: number }) {
+export function QrCode({
+  value,
+  label,
+  size = 176,
+}: {
+  value: string;
+  label: string;
+  size?: number;
+}) {
   const { count, path } = useMemo(() => {
     const { modules } = QRCode.create(value, { errorCorrectionLevel: 'M' });
     const n = modules.size;

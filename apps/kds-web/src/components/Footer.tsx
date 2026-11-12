@@ -8,12 +8,7 @@ export function Footer() {
   return (
     <footer className={styles.footer}>
       Developed by:{' '}
-      <a
-        href="https://ald1n.com"
-        target="_blank"
-        rel="noopener noreferrer"
-        className={styles.link}
-      >
+      <a href="https://ald1n.com" target="_blank" rel="noopener noreferrer" className={styles.link}>
         Ald1n
       </a>
     </footer>

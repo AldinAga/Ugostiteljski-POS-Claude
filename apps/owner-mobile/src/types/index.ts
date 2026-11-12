@@ -142,14 +142,22 @@ export type MainStackParamList = {
 export interface Theme {
   colors: {
     primary: string;
-    /** Text/icon colour on a `primary` fill — white on indigo, near-black on the light dark-mode indigo. */
+    /** Text/icon colour on a `primary` fill: always near-black, never white. */
     onPrimary: string;
+    /** Accent for text, icons and thin graphics (AA on background and surface). `primary` is for fills only. */
+    accentText: string;
     secondary: string;
+    info: string;
     background: string;
     surface: string;
+    /** Raised layer above surface (nested tiles, inputs). */
+    raised: string;
     text: string;
     textSecondary: string;
+    textMuted: string;
     error: string;
+    /** Text/icon colour on an `error` fill. */
+    onError: string;
     success: string;
     warning: string;
     border: string;

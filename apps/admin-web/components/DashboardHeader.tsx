@@ -19,7 +19,7 @@ export default function DashboardHeader() {
         <DemoChip />
         <button
           onClick={() => setSidebarOpen(true)}
-          className="lg:hidden p-2 rounded-md hover:bg-white/60 dark:hover:bg-white/10"
+          className="lg:hidden p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800"
           aria-label="Otvori meni"
         >
           <Menu className="w-6 h-6 text-gray-600 dark:text-gray-300" />
@@ -30,7 +30,7 @@ export default function DashboardHeader() {
           <input
             type="search"
             placeholder="Pretraži..."
-            className="w-64 pl-10 pr-4 py-2 bg-white/60 dark:bg-white/5 border border-white/60 dark:border-white/10 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+            className="w-64 pl-10 pr-4 py-2 bg-white/60 dark:bg-white/5 border border-gray-200 dark:border-gray-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
             aria-label="Pretraži"
           />
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
@@ -41,7 +41,7 @@ export default function DashboardHeader() {
         {/* Theme toggle */}
         <button
           onClick={toggleTheme}
-          className="p-2 rounded-lg hover:bg-white/60 dark:hover:bg-white/10 transition-colors"
+          className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
           aria-label={theme === 'dark' ? 'Svjetli način rada' : 'Tamni način rada'}
         >
           {theme !== 'dark' ? (
@@ -53,7 +53,7 @@ export default function DashboardHeader() {
 
         {/* Notifications placeholder */}
         <button
-          className="relative p-2 rounded-lg hover:bg-white/60 dark:hover:bg-white/10 transition-colors"
+          className="relative p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
           aria-label="Obavijesti"
         >
           <Bell className="w-5 h-5 text-gray-600 dark:text-gray-300" />
@@ -63,11 +63,13 @@ export default function DashboardHeader() {
         <div className="relative">
           <button
             onClick={() => {}}
-            className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white/60 dark:hover:bg-white/10 transition-colors"
+            className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
             aria-label="Korisnički meni"
           >
             <div className="icon-chip w-8 h-8 rounded-full">
-              <span className="text-sm font-medium text-white">{user?.name?.charAt(0) || 'U'}</span>
+              <span className="text-sm font-semibold text-on-primary">
+                {user?.name?.charAt(0) || 'U'}
+              </span>
             </div>
             <span className="hidden md:block text-sm font-medium text-gray-700 dark:text-gray-200">
               {user?.name || 'Korisnik'}

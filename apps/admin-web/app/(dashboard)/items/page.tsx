@@ -107,10 +107,7 @@ export default function ItemsPage() {
       </div>
 
       {showForm && (canCreate || (editing && canUpdate)) && (
-        <form
-          onSubmit={onSubmit}
-          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
-        >
+        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
           <input
             name="name"
             defaultValue={editing?.name}
@@ -185,10 +182,7 @@ export default function ItemsPage() {
           </label>
           {error && <p className="text-sm text-red-600 md:col-span-2">{error}</p>}
           <div className="md:col-span-2">
-            <button
-              type="submit"
-              className="btn-primary"
-            >
+            <button type="submit" className="btn-primary">
               {editing ? 'Spremi izmjene' : 'Kreiraj artikl'}
             </button>
           </div>

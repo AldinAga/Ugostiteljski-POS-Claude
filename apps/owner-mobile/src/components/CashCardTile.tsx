@@ -29,21 +29,25 @@ export function CashCardTile({ split }: { split: CashCardSplit }) {
             <View style={[styles.dot, { backgroundColor: theme.colors.success }]} />
             <Text style={[styles.label, { color: theme.colors.textSecondary }]}>Gotovina</Text>
           </View>
-          <Text style={[styles.value, { color: theme.colors.text }]}>{split.cashValue}</Text>
+          <Text style={[styles.value, { color: theme.colors.text, fontVariant: ['tabular-nums'] }]}>
+            {split.cashValue}
+          </Text>
         </View>
         <View style={styles.column}>
           <View style={styles.labelRow}>
-            <View style={[styles.dot, { backgroundColor: theme.colors.primary }]} />
+            <View style={[styles.dot, { backgroundColor: theme.colors.accentText }]} />
             <Text style={[styles.label, { color: theme.colors.textSecondary }]}>Kartice</Text>
           </View>
-          <Text style={[styles.value, { color: theme.colors.text }]}>{split.cardValue}</Text>
+          <Text style={[styles.value, { color: theme.colors.text, fontVariant: ['tabular-nums'] }]}>
+            {split.cardValue}
+          </Text>
         </View>
       </View>
       <View style={[styles.bar, { backgroundColor: theme.colors.border }]}>
         <View
           style={[
             styles.barCard,
-            { backgroundColor: theme.colors.primary, width: `${split.cardShare * 100}%` },
+            { backgroundColor: theme.colors.accentText, width: `${split.cardShare * 100}%` },
           ]}
         />
       </View>
@@ -53,7 +57,7 @@ export function CashCardTile({ split }: { split: CashCardSplit }) {
 
 const styles = StyleSheet.create({
   container: {
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 16,
     gap: 10,

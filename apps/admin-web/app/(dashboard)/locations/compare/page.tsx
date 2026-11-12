@@ -89,8 +89,7 @@ export default function LocationsComparePage() {
 
       {!canView ? (
         <div className="admin-card p-6 text-center text-gray-500 dark:text-gray-400">
-          Za prikaz poređenja lokacija potrebno je ovlaštenje{' '}
-          <code>owner.dashboard.view</code>.
+          Za prikaz poređenja lokacija potrebno je ovlaštenje <code>owner.dashboard.view</code>.
         </div>
       ) : dashboardQuery.isLoading ? (
         <div role="status" className="admin-card p-6 text-center text-gray-500">
@@ -120,7 +119,11 @@ export default function LocationsComparePage() {
                 </th>
                 {COLUMNS.map((col) => {
                   const active = sortKey === col.key;
-                  const Icon = active ? (sortDirection === 'desc' ? ArrowDown : ArrowUp) : ArrowUpDown;
+                  const Icon = active
+                    ? sortDirection === 'desc'
+                      ? ArrowDown
+                      : ArrowUp
+                    : ArrowUpDown;
                   return (
                     <th key={col.key} scope="col" className="px-4 py-3">
                       <button
