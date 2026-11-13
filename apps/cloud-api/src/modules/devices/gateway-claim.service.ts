@@ -1,12 +1,10 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import * as crypto from 'node:crypto';
 import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { AuditService } from '../audit/audit.service';
 import { normalizeClaimCode } from '../onboarding/claim-code';
+import { sha256Hex } from '../onboarding/locate.service';
 import { DeviceService } from './device.service';
-
-const sha256Hex = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
 
 // One message for every miss, so the route cannot be used to tell an unknown code from an
 // expired, claimed or foreign-location one.
