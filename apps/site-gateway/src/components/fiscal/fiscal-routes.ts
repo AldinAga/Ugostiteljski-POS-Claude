@@ -3,6 +3,12 @@ import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
 import type { FiscalizationService } from './fiscalization.service.js';
+import {
+  checkInvoiceInput,
+  DEFAULT_COMPLIANCE_MODE,
+  FISCAL_COMPLIANCE_MODES,
+  PAYMENT_TYPES,
+} from '@platform/fiscal-rs';
 import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } from './types.js';
 
 /**
@@ -21,19 +27,6 @@ import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } 
  * gateway hand out fake MOCK- invoice numbers for real sales, or set
  * `fiscalComplianceMode: 'disabled'` to stop fiscalizing entirely.
  */
-
-const PAYMENT_TYPES = ['Cash', 'Card', 'WireTransfer', 'Check', 'Voucher', 'Other'] as const;
-
-const FISCAL_COMPLIANCE_MODES = ['required', 'optional', 'disabled'] as const;
-
-/**
- * FAIL-CLOSED DEFAULT. A location that never registered a profile, or registered one without
- * naming a mode, is treated as `required` -- fiscalization is a legal obligation and "we never
- * configured it" must block a terminal fiscal failure, not wave the sale through. The previous
- * `?? 'optional'` here (and the matching column default) meant the unconfigured state was the
- * permissive one.
- */
-const DEFAULT_COMPLIANCE_MODE: FiscalComplianceMode = 'required';
 
 export function registerFiscalRoutes(
   gateway: FastifyInstance,
@@ -117,34 +110,25 @@ export function registerFiscalRoutes(
       const scope = resolveTenantScope(request, reply, body);
       if (!scope) return reply;
 
-      if (
-        (body.transactionType === 'Refund' || body.invoiceType === 'Copy') &&
-        !body.referentDocumentNumber
-      ) {
-        return reply
-          .status(400)
-          .send({ error: 'referentDocumentNumber is required for Refund/Copy' });
-      }
-
-      // A split bill reaches this route as several tenders. If they do not add up to the
-      // invoice total the PFR either refuses the receipt or signs one whose tenders contradict
-      // its own total (e.g. cash change fiscalized as revenue) — so refuse it here, before a
-      // fiscal_documents row or an outbox event exists for it.
-      const paymentsSumMinor = body.payments.reduce((sum, p) => sum + p.amountMinor, 0);
-      if (paymentsSumMinor !== body.totalAmountMinor) {
+      // The checks and their order (referent, payments, items) live in the package; the status
+      // and the Serbian bodies stay here. A split bill reaches this route as several tenders:
+      // refuse an invoice whose tenders or lines do not add up before a fiscal_documents row or
+      // an outbox event exists for it.
+      const failure = checkInvoiceInput(body);
+      if (failure) {
+        if (failure.code === 'REFERENT_DOCUMENT_REQUIRED') {
+          return reply
+            .status(400)
+            .send({ error: 'referentDocumentNumber is required for Refund/Copy' });
+        }
+        if (failure.code === 'PAYMENTS_TOTAL_MISMATCH') {
+          return reply.status(400).send({
+            error: `Zbir plaćanja (${failure.sumMinor}) ne odgovara ukupnom iznosu računa (${failure.totalMinor})`,
+            code: 'PAYMENTS_TOTAL_MISMATCH',
+          });
+        }
         return reply.status(400).send({
-          error: `Zbir plaćanja (${paymentsSumMinor}) ne odgovara ukupnom iznosu računa (${body.totalAmountMinor})`,
-          code: 'PAYMENTS_TOTAL_MISMATCH',
-        });
-      }
-
-      // The same rule for the item lines: a receipt whose lines add up to something other than
-      // its total is inconsistent on its face. This caught the removed-item case (final review
-      // C1) where the tenders matched a stale total while the lines had already dropped the item.
-      const itemsSumMinor = body.items.reduce((sum, i) => sum + i.totalAmountMinor, 0);
-      if (itemsSumMinor !== body.totalAmountMinor) {
-        return reply.status(400).send({
-          error: `Zbir stavki (${itemsSumMinor}) ne odgovara ukupnom iznosu računa (${body.totalAmountMinor})`,
+          error: `Zbir stavki (${failure.sumMinor}) ne odgovara ukupnom iznosu računa (${failure.totalMinor})`,
           code: 'ITEMS_TOTAL_MISMATCH',
         });
       }

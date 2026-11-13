@@ -1,6 +1,16 @@
+import { DEFAULT_COMPLIANCE_MODE } from '@platform/fiscal-rs';
+import type { FiscalComplianceMode, FiscalDocumentStatus } from '@platform/fiscal-rs';
 import { gatewayClient } from '@/api/gatewayClient';
 
-export type FiscalDocumentStatus = 'pending' | 'succeeded' | 'failed_retryable' | 'failed_terminal';
+// The shared vocabulary lives in the package; the names stay the same for every importer here.
+export type {
+  FiscalComplianceMode,
+  FiscalDocumentStatus,
+  InvoiceType,
+  PaymentType,
+  TransactionType,
+} from '@platform/fiscal-rs';
+import type { InvoiceType, PaymentType, TransactionType } from '@platform/fiscal-rs';
 
 export interface FiscalDocument {
   id: string;
@@ -25,18 +35,6 @@ export interface FiscalDocument {
   created_at: string;
   completed_at: string | null;
 }
-
-export type PaymentType = 'Cash' | 'Card' | 'WireTransfer' | 'Check' | 'Voucher' | 'Other';
-export type TransactionType = 'Sale' | 'Refund';
-export type InvoiceType = 'Normal' | 'Copy' | 'Advance' | 'Training' | 'Proforma';
-
-/**
- * `required`  -- fiscalization is legally mandatory at this location; checkout must fail
- *                closed when fiscal issuance genuinely (terminally) fails.
- * `optional`  -- default; best-effort, auto-continue banner on failure (today's behavior).
- * `disabled`  -- fiscalization not used at this location.
- */
-export type FiscalComplianceMode = 'required' | 'optional' | 'disabled';
 
 export interface FiscalProfile {
   id: string;
@@ -70,7 +68,7 @@ interface ListFiscalProfilesResponse {
  * an unconfigured till is that receipts must be fiscalized. The gateway now says exactly this
  * via `effectiveComplianceMode`; this constant only backstops an older gateway build.
  */
-const UNKNOWN_COMPLIANCE_MODE: FiscalComplianceMode = 'required';
+const UNKNOWN_COMPLIANCE_MODE: FiscalComplianceMode = DEFAULT_COMPLIANCE_MODE;
 
 /**
  * Last mode this terminal successfully read from the gateway, per tenant+location.

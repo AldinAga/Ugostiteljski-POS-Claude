@@ -1,0 +1,165 @@
+/**
+ * Pins the seams between the POS fiscal shims and @platform/fiscal-rs: the shared vector file,
+ * the terminal-on-4xx path through the real package provider, and the call-time key lookup that
+ * only the POS shim owns (the package never reads process.env).
+ */
+
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runMigrations } from '../../database/migrate.js';
+import { FiscalizationService, type IssueInput } from './fiscalization.service.js';
+import { HttpFiscalizationProvider } from './http-provider.js';
+import type { FiscalInvoiceRequest, FiscalProfileRow } from './types.js';
+
+// Same SHA-256 the package pins in its own repo (recorded once from the pre-extraction code).
+const VECTORS_SHA256 = '58a2710c2fdde21af764d07bf2cf2495315dafbfbad5e9658279f07b93fe6650';
+
+const ENV_VAR = 'FISCAL_ADOPTION_TEST_KEY';
+
+function makeLogger() {
+  return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+}
+
+function httpProfile(overrides: Partial<FiscalProfileRow> = {}): FiscalProfileRow {
+  return {
+    id: 'p1',
+    tenant_id: '',
+    location_id: '',
+    provider: 'http',
+    base_url: 'http://127.0.0.1:9000',
+    api_key_ref: ENV_VAR,
+    pfr_type: 'LPFR',
+    business_name: null,
+    tin: null,
+    active: 1,
+    fiscal_compliance_mode: 'optional',
+    created_at: '',
+    updated_at: '',
+    ...overrides,
+  };
+}
+
+const request: FiscalInvoiceRequest = {
+  requestId: 'r1',
+  invoiceType: 'Normal',
+  transactionType: 'Sale',
+  items: [{ name: 'x', labels: ['Đ'], totalAmount: 100, unitPrice: 100, quantity: 1 }],
+  payment: [{ amount: 100, paymentType: 'Cash' }],
+};
+
+function okResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      invoiceNumber: 'REAL-1',
+      verificationUrl: 'https://x',
+      verificationQRCode: 'qr',
+      signature: 'sig',
+      taxItems: [],
+      sdcDateTime: '2026-01-01T00:00:00Z',
+      totalAmount: 100,
+    }),
+    { status: 200 }
+  );
+}
+
+describe('package adoption', () => {
+  let db: Database.Database;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+  });
+
+  afterEach(() => {
+    db.close();
+    delete process.env[ENV_VAR];
+  });
+
+  it('the vendored vectors equal the published package vectors', () => {
+    const require = createRequire(import.meta.url);
+    const packagePath = require.resolve('@platform/fiscal-rs/vectors/pfr-v1.json');
+    const vendored = readFileSync(new URL('./__vectors__/pfr-v1.json', import.meta.url));
+    const published = readFileSync(packagePath);
+
+    expect(JSON.parse(vendored.toString('utf8'))).toEqual(JSON.parse(published.toString('utf8')));
+    expect(createHash('sha256').update(vendored).digest('hex')).toBe(VECTORS_SHA256);
+    expect(createHash('sha256').update(published).digest('hex')).toBe(VECTORS_SHA256);
+  });
+
+  it('a 4xx from the package provider fails terminally on the first attempt', async () => {
+    process.env[ENV_VAR] = 'secret-key';
+    db.prepare(
+      `INSERT INTO fiscal_profiles (id, provider, base_url, api_key_ref, active)
+       VALUES ('p-http', 'http', 'http://127.0.0.1:9000', ?, 1)`
+    ).run(ENV_VAR);
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValue(new Response('{"messages":"bad","errorCode":"X"}', { status: 400 }));
+    const service = new FiscalizationService(db, makeLogger(), {
+      provider: new HttpFiscalizationProvider({ fetchFn: fetchFn as unknown as typeof fetch }),
+    });
+    const input: IssueInput = {
+      orderId: 'order-1',
+      totalAmountMinor: 10000,
+      items: [
+        {
+          name: 'Espresso',
+          taxLabel: 'Đ',
+          totalAmountMinor: 10000,
+          unitPriceMinor: 5000,
+          quantity: 2,
+        },
+      ],
+      payments: [{ amountMinor: 10000, paymentType: 'Cash' }],
+    };
+
+    const doc = await service.issue(input);
+
+    expect(doc.status).toBe('failed_terminal');
+    expect(doc.attempt_count).toBe(1);
+    expect(doc.last_error).toBe('bad');
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('the http shim still resolves the key at call time', async () => {
+    process.env[ENV_VAR] = 'first-key';
+    const fetchFn = vi.fn().mockImplementation(async () => okResponse());
+    const provider = new HttpFiscalizationProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+
+    await provider.issueInvoice(httpProfile(), request);
+    process.env[ENV_VAR] = 'second-key';
+    await provider.issueInvoice(httpProfile(), request);
+
+    const auth = (i: number) =>
+      (fetchFn.mock.calls[i] as [string, { headers: Record<string, string> }])[1].headers
+        .Authorization;
+    expect(auth(0)).toBe('Bearer first-key');
+    expect(auth(1)).toBe('Bearer second-key');
+  });
+
+  it("the http shim keeps today's exact PROFILE_INCOMPLETE error and sends nothing", async () => {
+    const fetchFn = vi.fn();
+    const provider = new HttpFiscalizationProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+
+    const error = await provider
+      .issueInvoice(
+        httpProfile({ api_key_ref: 'FISCAL_ENV_VAR_THAT_IS_DEFINITELY_NOT_SET' }),
+        request
+      )
+      .catch((e: unknown) => e);
+
+    expect(error).toMatchObject({
+      name: 'FiscalProviderError',
+      message:
+        'Fiscal profile is missing base_url, or api_key_ref does not resolve to a set environment variable, for the http provider',
+      retryable: false,
+      errorCode: 'PROFILE_INCOMPLETE',
+    });
+    expect((error as { httpStatus?: number }).httpStatus).toBeUndefined();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});

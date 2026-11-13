@@ -12,11 +12,24 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import {
+  buildInvoiceRequest,
+  isFiscalProviderError,
+  isOncePerOrder,
+  newRequestId,
+  parseIssuePayload,
+  retryDecision,
+  serializeIssuePayload,
+  type FiscalDocumentStatus,
+  type IssueItemInput,
+  type IssuePayload as PersistedRequestInput,
+  type IssuePaymentInput,
+  type RetryPolicy,
+} from '@platform/fiscal-rs';
 import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import type {
   FiscalizationProvider,
-  FiscalInvoiceRequest,
   FiscalProfileRow,
   InvoiceType,
   TransactionType,
@@ -27,7 +40,8 @@ import { MockFiscalizationProvider } from './mock-provider.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
 import { inFlightWork } from '../../core/in-flight.js';
 
-export type FiscalDocumentStatus = 'pending' | 'succeeded' | 'failed_retryable' | 'failed_terminal';
+// Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
+export type { FiscalDocumentStatus, IssueItemInput, IssuePaymentInput, PersistedRequestInput };
 
 export interface FiscalDocumentRow {
   id: string;
@@ -49,35 +63,10 @@ export interface FiscalDocumentRow {
   attempt_count: number;
   last_error: string | null;
   next_attempt_at: string | null;
-  /** JSON PersistedRequestInput -- see buildRequest / schema.sql. Null only for pre-v10 rows. */
+  /** JSON PersistedRequestInput -- see buildInvoiceRequest / schema.sql. Null only for pre-v10 rows. */
   request_payload: string | null;
   created_at: string;
   completed_at: string | null;
-}
-
-/**
- * The subset of IssueInput needed to rebuild a faithful PFR request, persisted on the
- * document row (schema v10). Everything else on the request is derivable from the row itself.
- */
-export interface PersistedRequestInput {
-  items: IssueItemInput[];
-  payments: IssuePaymentInput[];
-  cashier?: string;
-  referentDocumentDT?: string;
-}
-
-export interface IssueItemInput {
-  name: string;
-  /** Serbia currently taxes each item at a single rate, hence a single label. */
-  taxLabel: string;
-  totalAmountMinor: number;
-  unitPriceMinor: number;
-  quantity: number;
-}
-
-export interface IssuePaymentInput {
-  amountMinor: number;
-  paymentType: PaymentType;
 }
 
 export interface IssueInput {
@@ -111,17 +100,11 @@ const DEFAULT_BASE_BACKOFF_MS = 3000;
 const DEFAULT_MAX_BACKOFF_MS = 120000;
 const DEFAULT_BATCH_SIZE = 5;
 
-function minorToDecimal(minor: number): number {
-  return Math.round(minor) / 100;
-}
-
 export class FiscalizationService {
   private readonly db: Database.Database;
   private readonly logger: Logger;
-  private readonly maxAttempts: number;
+  private readonly retryPolicy: RetryPolicy;
   private readonly pollIntervalMs: number;
-  private readonly baseBackoffMs: number;
-  private readonly maxBackoffMs: number;
   private readonly batchSize: number;
   private readonly explicitProvider: FiscalizationProvider | undefined;
   private readonly providerCache = new Map<
@@ -135,10 +118,12 @@ export class FiscalizationService {
   constructor(db: Database.Database, logger: Logger, options: FiscalizationServiceOptions = {}) {
     this.db = db;
     this.logger = logger;
-    this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+    this.retryPolicy = {
+      maxAttempts: options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+      baseBackoffMs: options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS,
+      maxBackoffMs: options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS,
+    };
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-    this.baseBackoffMs = options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
-    this.maxBackoffMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.explicitProvider = options.provider;
   }
@@ -182,7 +167,7 @@ export class FiscalizationService {
     const transactionType = input.transactionType ?? 'Sale';
     const invoiceType = input.invoiceType ?? 'Normal';
 
-    if (invoiceType !== 'Copy') {
+    if (isOncePerOrder(invoiceType)) {
       const existing = this.findOriginal(tenantId, locationId, input.orderId, transactionType);
       if (existing) {
         this.logger.info(
@@ -193,15 +178,15 @@ export class FiscalizationService {
       }
     }
 
-    const id = randomUUID().replace(/-/g, ''); // 32 hex chars -- also the PFR RequestId
+    const id = newRequestId(); // 32 hex chars -- also the PFR RequestId
     // Persisted in the SAME statement that creates the document: a crash between the two
     // would leave a pending document that can never be faithfully retried.
-    const requestPayloadJson = JSON.stringify({
+    const requestPayloadJson = serializeIssuePayload({
       items: input.items,
       payments: input.payments,
       cashier: input.cashier,
       referentDocumentDT: input.referentDocumentDT,
-    } satisfies PersistedRequestInput);
+    });
 
     try {
       this.db
@@ -233,23 +218,6 @@ export class FiscalizationService {
     const created = this.getById(id);
     if (!created) throw new Error('Failed to read back fiscal document');
     return created;
-  }
-
-  /**
-   * Reads back the persisted IssueInput snapshot for a document. Returns null for rows
-   * created before schema v10 (or with unparseable JSON) -- those cannot be faithfully
-   * retried and must fail loudly rather than be reconstructed by guesswork.
-   */
-  private loadRequestInput(doc: FiscalDocumentRow): PersistedRequestInput | null {
-    if (!doc.request_payload) return null;
-    try {
-      const parsed = JSON.parse(doc.request_payload) as PersistedRequestInput;
-      if (!Array.isArray(parsed.items) || !Array.isArray(parsed.payments)) return null;
-      if (parsed.items.length === 0 || parsed.payments.length === 0) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
   }
 
   private findOriginal(
@@ -406,7 +374,7 @@ export class FiscalizationService {
       return;
     }
 
-    const input = this.loadRequestInput(doc);
+    const input = parseIssuePayload(doc.request_payload);
     if (!input) {
       // No faithful request can be rebuilt. Fail TERMINALLY and loudly instead of submitting
       // a fabricated item breakdown / payment type to the tax authority.
@@ -424,7 +392,15 @@ export class FiscalizationService {
       );
       return;
     }
-    const request = this.buildRequest(doc, input);
+    const request = buildInvoiceRequest(
+      {
+        requestId: doc.id,
+        invoiceType: doc.invoice_type,
+        transactionType: doc.transaction_type,
+        referentDocumentNumber: doc.referent_document_number,
+      },
+      input
+    );
     const requestJson = JSON.stringify(request);
 
     try {
@@ -434,49 +410,16 @@ export class FiscalizationService {
       this.succeed(doc.id, result);
       this.enqueueOutboxEvent(doc);
     } catch (error) {
-      const err =
-        error instanceof FiscalProviderError
-          ? error
-          : new FiscalProviderError(
-              error instanceof Error ? error.message : 'Unknown fiscal error',
-              true
-            );
+      // Any other throw (a 2xx null body gives a plain TypeError) stays retryable, as before.
+      const err = isFiscalProviderError(error)
+        ? error
+        : new FiscalProviderError(
+            error instanceof Error ? error.message : 'Unknown fiscal error',
+            true
+          );
       this.recordAttempt(doc.id, attemptCount, requestJson, err.httpStatus ?? null, err.message);
       this.fail(doc.id, attemptCount, err.message, err.retryable);
     }
-  }
-
-  /**
-   * Builds the PFR invoice request from the document row plus its persisted request payload
-   * (schema v10). Because the payload is written in the same INSERT that creates the document,
-   * a retry picked up by tick() after a process restart rebuilds the SAME request -- the real
-   * item breakdown and the real payment types.
-   *
-   * There is deliberately NO synthetic fallback: an earlier version fabricated a single line
-   * item named `Order <id>` with a hardcoded `Cash` payment type, which silently reported a
-   * wrong payment method and a wrong (differently-taxed) item breakdown to the tax authority.
-   * Callers must handle a missing payload by failing the document -- see attemptById.
-   */
-  private buildRequest(doc: FiscalDocumentRow, input: PersistedRequestInput): FiscalInvoiceRequest {
-    return {
-      requestId: doc.id,
-      invoiceType: doc.invoice_type,
-      transactionType: doc.transaction_type,
-      cashier: input.cashier,
-      referentDocumentNumber: doc.referent_document_number ?? undefined,
-      referentDocumentDT: input.referentDocumentDT,
-      items: input.items.map((item) => ({
-        name: item.name,
-        labels: [item.taxLabel],
-        totalAmount: minorToDecimal(item.totalAmountMinor),
-        unitPrice: minorToDecimal(item.unitPriceMinor),
-        quantity: item.quantity,
-      })),
-      payment: input.payments.map((p) => ({
-        amount: minorToDecimal(p.amountMinor),
-        paymentType: p.paymentType,
-      })),
-    };
   }
 
   private recordAttempt(
@@ -526,8 +469,8 @@ export class FiscalizationService {
     errorMessage: string,
     retryable: boolean
   ): void {
-    const terminal = !retryable || attemptCount >= this.maxAttempts;
-    if (terminal) {
+    const decision = retryDecision(attemptCount, retryable, this.retryPolicy);
+    if (decision.terminal) {
       this.db
         .prepare(
           `UPDATE fiscal_documents SET status = 'failed_terminal', attempt_count = ?, last_error = ?, next_attempt_at = NULL WHERE id = ?`
@@ -540,11 +483,7 @@ export class FiscalizationService {
       return;
     }
 
-    const backoffMs = Math.min(
-      this.baseBackoffMs * Math.pow(2, attemptCount - 1),
-      this.maxBackoffMs
-    );
-    const nextAttemptAt = new Date(Date.now() + backoffMs).toISOString();
+    const nextAttemptAt = new Date(Date.now() + decision.delayMs).toISOString();
     this.db
       .prepare(
         `UPDATE fiscal_documents SET status = 'failed_retryable', attempt_count = ?, last_error = ?, next_attempt_at = ? WHERE id = ?`

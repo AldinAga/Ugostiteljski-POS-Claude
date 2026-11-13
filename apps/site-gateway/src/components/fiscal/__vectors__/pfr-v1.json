@@ -1,0 +1,915 @@
+{
+  "version": 1,
+  "endpoint": {
+    "baseUrl": "http://127.0.0.1:9000",
+    "apiKey": "test-key-not-a-secret",
+    "envVarName": "FISCAL_VECTOR_API_KEY"
+  },
+  "amounts": [
+    { "name": "zero", "minor": 0, "decimal": 0 },
+    { "name": "one-para", "minor": 1, "decimal": 0.01 },
+    { "name": "ten", "minor": 10, "decimal": 0.1 },
+    { "name": "one-dinar-five", "minor": 105, "decimal": 1.05 },
+    { "name": "ten-dinar-five-para", "minor": 1005, "decimal": 10.05 },
+    { "name": "nineteen-ninety-nine", "minor": 1999, "decimal": 19.99 },
+    { "name": "hundred-dinars", "minor": 10000, "decimal": 100 },
+    { "name": "large", "minor": 123456789, "decimal": 1234567.89 },
+    { "name": "non-integer-rounds-half-up", "minor": 2.5, "decimal": 0.03 },
+    { "name": "non-integer-rounds-down-below-half", "minor": 2.4, "decimal": 0.02 },
+    { "name": "non-integer-half-rounds-to-one", "minor": 0.5, "decimal": 0.01 }
+  ],
+  "requests": [
+    {
+      "name": "normal-sale-cash-single-item",
+      "header": {
+        "requestId": "a1000000000000000000000000000001",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "referentDocumentNumber": null
+      },
+      "payload": {
+        "items": [
+          {
+            "name": "Espresso",
+            "taxLabel": "Đ",
+            "totalAmountMinor": 10000,
+            "unitPriceMinor": 5000,
+            "quantity": 2
+          }
+        ],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }]
+      },
+      "storedPayload": "{\"items\":[{\"name\":\"Espresso\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":10000,\"unitPriceMinor\":5000,\"quantity\":2}],\"payments\":[{\"amountMinor\":10000,\"paymentType\":\"Cash\"}]}",
+      "request": {
+        "requestId": "a1000000000000000000000000000001",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "items": [
+          {
+            "name": "Espresso",
+            "labels": ["Đ"],
+            "totalAmount": 100,
+            "unitPrice": 50,
+            "quantity": 2
+          }
+        ],
+        "payment": [{ "amount": 100, "paymentType": "Cash" }]
+      },
+      "http": {
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/api/invoices",
+        "headers": {
+          "Authorization": "Bearer test-key-not-a-secret",
+          "RequestId": "a1000000000000000000000000000001",
+          "Content-Type": "application/json; charset=UTF-8"
+        },
+        "body": "{\"invoiceRequest\":{\"invoiceType\":\"Normal\",\"transactionType\":\"Sale\",\"payment\":[{\"amount\":100,\"paymentType\":\"Cash\"}],\"items\":[{\"name\":\"Espresso\",\"labels\":[\"Đ\"],\"totalAmount\":100,\"unitPrice\":50,\"quantity\":2}]}}"
+      }
+    },
+    {
+      "name": "multi-item-card-with-cashier",
+      "header": {
+        "requestId": "a2000000000000000000000000000002",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "referentDocumentNumber": null
+      },
+      "payload": {
+        "items": [
+          {
+            "name": "Espresso",
+            "taxLabel": "Đ",
+            "totalAmountMinor": 10000,
+            "unitPriceMinor": 5000,
+            "quantity": 2
+          },
+          {
+            "name": "Rakija",
+            "taxLabel": "A",
+            "totalAmountMinor": 14000,
+            "unitPriceMinor": 7000,
+            "quantity": 2
+          }
+        ],
+        "payments": [{ "amountMinor": 24000, "paymentType": "Card" }],
+        "cashier": "Marko"
+      },
+      "storedPayload": "{\"items\":[{\"name\":\"Espresso\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":10000,\"unitPriceMinor\":5000,\"quantity\":2},{\"name\":\"Rakija\",\"taxLabel\":\"A\",\"totalAmountMinor\":14000,\"unitPriceMinor\":7000,\"quantity\":2}],\"payments\":[{\"amountMinor\":24000,\"paymentType\":\"Card\"}],\"cashier\":\"Marko\"}",
+      "request": {
+        "requestId": "a2000000000000000000000000000002",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "items": [
+          {
+            "name": "Espresso",
+            "labels": ["Đ"],
+            "totalAmount": 100,
+            "unitPrice": 50,
+            "quantity": 2
+          },
+          { "name": "Rakija", "labels": ["A"], "totalAmount": 140, "unitPrice": 70, "quantity": 2 }
+        ],
+        "payment": [{ "amount": 240, "paymentType": "Card" }],
+        "cashier": "Marko"
+      },
+      "http": {
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/api/invoices",
+        "headers": {
+          "Authorization": "Bearer test-key-not-a-secret",
+          "RequestId": "a2000000000000000000000000000002",
+          "Content-Type": "application/json; charset=UTF-8"
+        },
+        "body": "{\"invoiceRequest\":{\"invoiceType\":\"Normal\",\"transactionType\":\"Sale\",\"payment\":[{\"amount\":240,\"paymentType\":\"Card\"}],\"items\":[{\"name\":\"Espresso\",\"labels\":[\"Đ\"],\"totalAmount\":100,\"unitPrice\":50,\"quantity\":2},{\"name\":\"Rakija\",\"labels\":[\"A\"],\"totalAmount\":140,\"unitPrice\":70,\"quantity\":2}],\"cashier\":\"Marko\"}}"
+      }
+    },
+    {
+      "name": "refund-with-referent-and-dt",
+      "header": {
+        "requestId": "a3000000000000000000000000000003",
+        "invoiceType": "Normal",
+        "transactionType": "Refund",
+        "referentDocumentNumber": "ABCD1234-ABCD1234-12"
+      },
+      "payload": {
+        "items": [
+          {
+            "name": "Espresso",
+            "taxLabel": "Đ",
+            "totalAmountMinor": 5000,
+            "unitPriceMinor": 5000,
+            "quantity": 1
+          }
+        ],
+        "payments": [{ "amountMinor": 5000, "paymentType": "Cash" }],
+        "cashier": "Marko",
+        "referentDocumentDT": "2026-11-02T10:15:30.000+01:00"
+      },
+      "storedPayload": "{\"items\":[{\"name\":\"Espresso\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":5000,\"unitPriceMinor\":5000,\"quantity\":1}],\"payments\":[{\"amountMinor\":5000,\"paymentType\":\"Cash\"}],\"cashier\":\"Marko\",\"referentDocumentDT\":\"2026-11-02T10:15:30.000+01:00\"}",
+      "request": {
+        "requestId": "a3000000000000000000000000000003",
+        "invoiceType": "Normal",
+        "transactionType": "Refund",
+        "referentDocumentNumber": "ABCD1234-ABCD1234-12",
+        "referentDocumentDT": "2026-11-02T10:15:30.000+01:00",
+        "items": [
+          { "name": "Espresso", "labels": ["Đ"], "totalAmount": 50, "unitPrice": 50, "quantity": 1 }
+        ],
+        "payment": [{ "amount": 50, "paymentType": "Cash" }],
+        "cashier": "Marko"
+      },
+      "http": {
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/api/invoices",
+        "headers": {
+          "Authorization": "Bearer test-key-not-a-secret",
+          "RequestId": "a3000000000000000000000000000003",
+          "Content-Type": "application/json; charset=UTF-8"
+        },
+        "body": "{\"invoiceRequest\":{\"invoiceType\":\"Normal\",\"transactionType\":\"Refund\",\"referentDocumentNumber\":\"ABCD1234-ABCD1234-12\",\"referentDocumentDT\":\"2026-11-02T10:15:30.000+01:00\",\"payment\":[{\"amount\":50,\"paymentType\":\"Cash\"}],\"items\":[{\"name\":\"Espresso\",\"labels\":[\"Đ\"],\"totalAmount\":50,\"unitPrice\":50,\"quantity\":1}],\"cashier\":\"Marko\"}}"
+      }
+    },
+    {
+      "name": "copy-with-referent",
+      "header": {
+        "requestId": "a4000000000000000000000000000004",
+        "invoiceType": "Copy",
+        "transactionType": "Sale",
+        "referentDocumentNumber": "ABCD1234-ABCD1234-12"
+      },
+      "payload": {
+        "items": [
+          {
+            "name": "Espresso",
+            "taxLabel": "Đ",
+            "totalAmountMinor": 10000,
+            "unitPriceMinor": 5000,
+            "quantity": 2
+          }
+        ],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }]
+      },
+      "storedPayload": "{\"items\":[{\"name\":\"Espresso\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":10000,\"unitPriceMinor\":5000,\"quantity\":2}],\"payments\":[{\"amountMinor\":10000,\"paymentType\":\"Cash\"}]}",
+      "request": {
+        "requestId": "a4000000000000000000000000000004",
+        "invoiceType": "Copy",
+        "transactionType": "Sale",
+        "referentDocumentNumber": "ABCD1234-ABCD1234-12",
+        "items": [
+          {
+            "name": "Espresso",
+            "labels": ["Đ"],
+            "totalAmount": 100,
+            "unitPrice": 50,
+            "quantity": 2
+          }
+        ],
+        "payment": [{ "amount": 100, "paymentType": "Cash" }]
+      },
+      "http": {
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/api/invoices",
+        "headers": {
+          "Authorization": "Bearer test-key-not-a-secret",
+          "RequestId": "a4000000000000000000000000000004",
+          "Content-Type": "application/json; charset=UTF-8"
+        },
+        "body": "{\"invoiceRequest\":{\"invoiceType\":\"Copy\",\"transactionType\":\"Sale\",\"referentDocumentNumber\":\"ABCD1234-ABCD1234-12\",\"payment\":[{\"amount\":100,\"paymentType\":\"Cash\"}],\"items\":[{\"name\":\"Espresso\",\"labels\":[\"Đ\"],\"totalAmount\":100,\"unitPrice\":50,\"quantity\":2}]}}"
+      }
+    },
+    {
+      "name": "empty-cashier-is-omitted",
+      "header": {
+        "requestId": "a5000000000000000000000000000005",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "referentDocumentNumber": null
+      },
+      "payload": {
+        "items": [
+          {
+            "name": "Espresso",
+            "taxLabel": "Đ",
+            "totalAmountMinor": 10000,
+            "unitPriceMinor": 5000,
+            "quantity": 2
+          }
+        ],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }],
+        "cashier": ""
+      },
+      "storedPayload": "{\"items\":[{\"name\":\"Espresso\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":10000,\"unitPriceMinor\":5000,\"quantity\":2}],\"payments\":[{\"amountMinor\":10000,\"paymentType\":\"Cash\"}],\"cashier\":\"\"}",
+      "request": {
+        "requestId": "a5000000000000000000000000000005",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "items": [
+          {
+            "name": "Espresso",
+            "labels": ["Đ"],
+            "totalAmount": 100,
+            "unitPrice": 50,
+            "quantity": 2
+          }
+        ],
+        "payment": [{ "amount": 100, "paymentType": "Cash" }],
+        "cashier": ""
+      },
+      "http": {
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/api/invoices",
+        "headers": {
+          "Authorization": "Bearer test-key-not-a-secret",
+          "RequestId": "a5000000000000000000000000000005",
+          "Content-Type": "application/json; charset=UTF-8"
+        },
+        "body": "{\"invoiceRequest\":{\"invoiceType\":\"Normal\",\"transactionType\":\"Sale\",\"payment\":[{\"amount\":100,\"paymentType\":\"Cash\"}],\"items\":[{\"name\":\"Espresso\",\"labels\":[\"Đ\"],\"totalAmount\":100,\"unitPrice\":50,\"quantity\":2}]}}"
+      }
+    },
+    {
+      "name": "fractional-quantity-cyrillic-label-non-ascii-name",
+      "header": {
+        "requestId": "a6000000000000000000000000000006",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "referentDocumentNumber": null
+      },
+      "payload": {
+        "items": [
+          {
+            "name": "Ćevapi u somunu",
+            "taxLabel": "Ђ",
+            "totalAmountMinor": 1005,
+            "unitPriceMinor": 2010,
+            "quantity": 0.5
+          }
+        ],
+        "payments": [{ "amountMinor": 1005, "paymentType": "Cash" }]
+      },
+      "storedPayload": "{\"items\":[{\"name\":\"Ćevapi u somunu\",\"taxLabel\":\"Ђ\",\"totalAmountMinor\":1005,\"unitPriceMinor\":2010,\"quantity\":0.5}],\"payments\":[{\"amountMinor\":1005,\"paymentType\":\"Cash\"}]}",
+      "request": {
+        "requestId": "a6000000000000000000000000000006",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "items": [
+          {
+            "name": "Ćevapi u somunu",
+            "labels": ["Ђ"],
+            "totalAmount": 10.05,
+            "unitPrice": 20.1,
+            "quantity": 0.5
+          }
+        ],
+        "payment": [{ "amount": 10.05, "paymentType": "Cash" }]
+      },
+      "http": {
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/api/invoices",
+        "headers": {
+          "Authorization": "Bearer test-key-not-a-secret",
+          "RequestId": "a6000000000000000000000000000006",
+          "Content-Type": "application/json; charset=UTF-8"
+        },
+        "body": "{\"invoiceRequest\":{\"invoiceType\":\"Normal\",\"transactionType\":\"Sale\",\"payment\":[{\"amount\":10.05,\"paymentType\":\"Cash\"}],\"items\":[{\"name\":\"Ćevapi u somunu\",\"labels\":[\"Ђ\"],\"totalAmount\":10.05,\"unitPrice\":20.1,\"quantity\":0.5}]}}"
+      }
+    },
+    {
+      "name": "advance-sale",
+      "header": {
+        "requestId": "a7000000000000000000000000000007",
+        "invoiceType": "Advance",
+        "transactionType": "Sale",
+        "referentDocumentNumber": null
+      },
+      "payload": {
+        "items": [
+          {
+            "name": "Avans",
+            "taxLabel": "Đ",
+            "totalAmountMinor": 50000,
+            "unitPriceMinor": 50000,
+            "quantity": 1
+          }
+        ],
+        "payments": [{ "amountMinor": 50000, "paymentType": "Cash" }]
+      },
+      "storedPayload": "{\"items\":[{\"name\":\"Avans\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":50000,\"unitPriceMinor\":50000,\"quantity\":1}],\"payments\":[{\"amountMinor\":50000,\"paymentType\":\"Cash\"}]}",
+      "request": {
+        "requestId": "a7000000000000000000000000000007",
+        "invoiceType": "Advance",
+        "transactionType": "Sale",
+        "items": [
+          { "name": "Avans", "labels": ["Đ"], "totalAmount": 500, "unitPrice": 500, "quantity": 1 }
+        ],
+        "payment": [{ "amount": 500, "paymentType": "Cash" }]
+      },
+      "http": {
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/api/invoices",
+        "headers": {
+          "Authorization": "Bearer test-key-not-a-secret",
+          "RequestId": "a7000000000000000000000000000007",
+          "Content-Type": "application/json; charset=UTF-8"
+        },
+        "body": "{\"invoiceRequest\":{\"invoiceType\":\"Advance\",\"transactionType\":\"Sale\",\"payment\":[{\"amount\":500,\"paymentType\":\"Cash\"}],\"items\":[{\"name\":\"Avans\",\"labels\":[\"Đ\"],\"totalAmount\":500,\"unitPrice\":500,\"quantity\":1}]}}"
+      }
+    },
+    {
+      "name": "training-sale",
+      "header": {
+        "requestId": "a8000000000000000000000000000008",
+        "invoiceType": "Training",
+        "transactionType": "Sale",
+        "referentDocumentNumber": null
+      },
+      "payload": {
+        "items": [
+          {
+            "name": "Espresso",
+            "taxLabel": "Đ",
+            "totalAmountMinor": 10000,
+            "unitPriceMinor": 5000,
+            "quantity": 2
+          }
+        ],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Card" }]
+      },
+      "storedPayload": "{\"items\":[{\"name\":\"Espresso\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":10000,\"unitPriceMinor\":5000,\"quantity\":2}],\"payments\":[{\"amountMinor\":10000,\"paymentType\":\"Card\"}]}",
+      "request": {
+        "requestId": "a8000000000000000000000000000008",
+        "invoiceType": "Training",
+        "transactionType": "Sale",
+        "items": [
+          {
+            "name": "Espresso",
+            "labels": ["Đ"],
+            "totalAmount": 100,
+            "unitPrice": 50,
+            "quantity": 2
+          }
+        ],
+        "payment": [{ "amount": 100, "paymentType": "Card" }]
+      },
+      "http": {
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/api/invoices",
+        "headers": {
+          "Authorization": "Bearer test-key-not-a-secret",
+          "RequestId": "a8000000000000000000000000000008",
+          "Content-Type": "application/json; charset=UTF-8"
+        },
+        "body": "{\"invoiceRequest\":{\"invoiceType\":\"Training\",\"transactionType\":\"Sale\",\"payment\":[{\"amount\":100,\"paymentType\":\"Card\"}],\"items\":[{\"name\":\"Espresso\",\"labels\":[\"Đ\"],\"totalAmount\":100,\"unitPrice\":50,\"quantity\":2}]}}"
+      }
+    }
+  ],
+  "responses": [
+    {
+      "name": "ok-png-image",
+      "status": 200,
+      "body": "{\"invoiceNumber\":\"ABCD1234-ABCD1234-1\",\"verificationUrl\":\"https://sandbox.suf.purs.gov.rs/v/?vl=abc\",\"verificationQRCode\":\"iVBORw0KGgo=\",\"signature\":\"SIG-ONE\",\"taxItems\":[{\"label\":\"Ђ\",\"categoryName\":\"ОСНОВНА СТОПА\",\"rate\":20,\"amount\":16.67}],\"invoiceImagePngBase64\":\"UE5HREFUQQ==\",\"invoiceImageHtml\":\"<html>receipt</html>\",\"sdcDateTime\":\"2026-11-02T10:15:30.000+01:00\",\"totalAmount\":100}",
+      "expected": {
+        "result": {
+          "invoiceNumber": "ABCD1234-ABCD1234-1",
+          "verificationUrl": "https://sandbox.suf.purs.gov.rs/v/?vl=abc",
+          "qrCodeBase64": "iVBORw0KGgo=",
+          "signature": "SIG-ONE",
+          "taxItems": [
+            { "label": "Ђ", "categoryName": "ОСНОВНА СТОПА", "rate": 20, "amount": 16.67 }
+          ],
+          "invoiceImageBase64": "UE5HREFUQQ==",
+          "sdcDateTime": "2026-11-02T10:15:30.000+01:00",
+          "totalAmount": 100
+        }
+      }
+    },
+    {
+      "name": "ok-html-image-only",
+      "status": 200,
+      "body": "{\"invoiceNumber\":\"ABCD1234-ABCD1234-2\",\"verificationUrl\":\"https://sandbox.suf.purs.gov.rs/v/?vl=def\",\"verificationQRCode\":\"QR2\",\"signature\":\"SIG-TWO\",\"taxItems\":[{\"label\":\"Ђ\",\"categoryName\":\"ОСНОВНА СТОПА\",\"rate\":20,\"amount\":8.33}],\"invoiceImageHtml\":\"<html>receipt</html>\",\"sdcDateTime\":\"2026-11-02T11:00:00.000+01:00\",\"totalAmount\":50}",
+      "expected": {
+        "result": {
+          "invoiceNumber": "ABCD1234-ABCD1234-2",
+          "verificationUrl": "https://sandbox.suf.purs.gov.rs/v/?vl=def",
+          "qrCodeBase64": "QR2",
+          "signature": "SIG-TWO",
+          "taxItems": [
+            { "label": "Ђ", "categoryName": "ОСНОВНА СТОПА", "rate": 20, "amount": 8.33 }
+          ],
+          "invoiceImageBase64": "<html>receipt</html>",
+          "sdcDateTime": "2026-11-02T11:00:00.000+01:00",
+          "totalAmount": 50
+        }
+      }
+    },
+    {
+      "name": "ok-no-image",
+      "status": 200,
+      "body": "{\"invoiceNumber\":\"ABCD1234-ABCD1234-3\",\"verificationUrl\":\"https://sandbox.suf.purs.gov.rs/v/?vl=ghi\",\"verificationQRCode\":\"QR3\",\"signature\":\"SIG-THREE\",\"taxItems\":[{\"label\":\"A\",\"categoryName\":\"ПОСЕБНА СТОПА\",\"rate\":10,\"amount\":1.27}],\"sdcDateTime\":\"2026-11-02T12:00:00.000+01:00\",\"totalAmount\":14}",
+      "expected": {
+        "result": {
+          "invoiceNumber": "ABCD1234-ABCD1234-3",
+          "verificationUrl": "https://sandbox.suf.purs.gov.rs/v/?vl=ghi",
+          "qrCodeBase64": "QR3",
+          "signature": "SIG-THREE",
+          "taxItems": [
+            { "label": "A", "categoryName": "ПОСЕБНА СТОПА", "rate": 10, "amount": 1.27 }
+          ],
+          "invoiceImageBase64": null,
+          "sdcDateTime": "2026-11-02T12:00:00.000+01:00",
+          "totalAmount": 14
+        }
+      }
+    },
+    {
+      "name": "ok-with-journal-dropped",
+      "status": 200,
+      "body": "{\"invoiceNumber\":\"ABCD1234-ABCD1234-4\",\"verificationUrl\":\"https://sandbox.suf.purs.gov.rs/v/?vl=jkl\",\"verificationQRCode\":\"QR4\",\"signature\":\"SIG-FOUR\",\"taxItems\":[{\"label\":\"Ђ\",\"categoryName\":\"ОСНОВНА СТОПА\",\"rate\":20,\"amount\":3.33,\"extraField\":\"dropped\"}],\"invoiceImagePngBase64\":\"UE5H\",\"journal\":\"JOURNAL TEXT MUST NEVER BE PRINTED\",\"sdcDateTime\":\"2026-11-02T13:00:00.000+01:00\",\"totalAmount\":20}",
+      "expected": {
+        "result": {
+          "invoiceNumber": "ABCD1234-ABCD1234-4",
+          "verificationUrl": "https://sandbox.suf.purs.gov.rs/v/?vl=jkl",
+          "qrCodeBase64": "QR4",
+          "signature": "SIG-FOUR",
+          "taxItems": [
+            { "label": "Ђ", "categoryName": "ОСНОВНА СТОПА", "rate": 20, "amount": 3.33 }
+          ],
+          "invoiceImageBase64": "UE5H",
+          "sdcDateTime": "2026-11-02T13:00:00.000+01:00",
+          "totalAmount": 20
+        }
+      }
+    },
+    {
+      "name": "ok-tax-items-missing",
+      "status": 200,
+      "body": "{\"invoiceNumber\":\"ABCD1234-ABCD1234-5\",\"verificationUrl\":\"https://sandbox.suf.purs.gov.rs/v/?vl=mno\",\"verificationQRCode\":\"QR5\",\"signature\":\"SIG-FIVE\",\"sdcDateTime\":\"2026-11-02T14:00:00.000+01:00\",\"totalAmount\":7}",
+      "expected": {
+        "result": {
+          "invoiceNumber": "ABCD1234-ABCD1234-5",
+          "verificationUrl": "https://sandbox.suf.purs.gov.rs/v/?vl=mno",
+          "qrCodeBase64": "QR5",
+          "signature": "SIG-FIVE",
+          "taxItems": [],
+          "invoiceImageBase64": null,
+          "sdcDateTime": "2026-11-02T14:00:00.000+01:00",
+          "totalAmount": 7
+        }
+      }
+    },
+    {
+      "name": "no-content-204",
+      "status": 204,
+      "body": null,
+      "expected": {
+        "error": {
+          "retryable": true,
+          "errorCode": "EMPTY_RESPONSE",
+          "httpStatus": 204,
+          "message": "PFR returned 204 No Content for invoice issuance"
+        }
+      }
+    },
+    {
+      "name": "non-json-200",
+      "status": 200,
+      "body": "<html>not json</html>",
+      "expected": {
+        "error": {
+          "retryable": false,
+          "errorCode": "INVALID_RESPONSE_BODY",
+          "httpStatus": 200,
+          "message": "PFR response was not valid JSON"
+        }
+      }
+    },
+    {
+      "name": "non-json-400",
+      "status": 400,
+      "body": "<html>bad request</html>",
+      "expected": {
+        "error": {
+          "retryable": false,
+          "errorCode": "INVALID_RESPONSE_BODY",
+          "httpStatus": 400,
+          "message": "PFR response was not valid JSON"
+        }
+      }
+    },
+    {
+      "name": "non-json-500",
+      "status": 500,
+      "body": "<html>server error</html>",
+      "expected": {
+        "error": {
+          "retryable": true,
+          "errorCode": "INVALID_RESPONSE_BODY",
+          "httpStatus": 500,
+          "message": "PFR response was not valid JSON"
+        }
+      }
+    },
+    {
+      "name": "non-json-503",
+      "status": 503,
+      "body": "<html>unavailable</html>",
+      "expected": {
+        "error": {
+          "retryable": true,
+          "errorCode": "INVALID_RESPONSE_BODY",
+          "httpStatus": 503,
+          "message": "PFR response was not valid JSON"
+        }
+      }
+    },
+    {
+      "name": "error-400-with-messages-and-code",
+      "status": 400,
+      "body": "{\"messages\":\"Invalid tax label\",\"errorCode\":\"2210\"}",
+      "expected": {
+        "error": {
+          "retryable": false,
+          "errorCode": "2210",
+          "httpStatus": 400,
+          "message": "Invalid tax label"
+        }
+      }
+    },
+    {
+      "name": "error-400-messages-not-string",
+      "status": 400,
+      "body": "{\"messages\":[\"first\",\"second\"]}",
+      "expected": {
+        "error": {
+          "retryable": false,
+          "errorCode": "400",
+          "httpStatus": 400,
+          "message": "PFR returned HTTP 400"
+        }
+      }
+    },
+    {
+      "name": "error-500-without-code",
+      "status": 500,
+      "body": "{\"detail\":\"element busy\"}",
+      "expected": {
+        "error": {
+          "retryable": true,
+          "errorCode": "500",
+          "httpStatus": 500,
+          "message": "PFR returned HTTP 500"
+        }
+      }
+    },
+    {
+      "name": "error-422-numeric-code",
+      "status": 422,
+      "body": "{\"messages\":\"Unprocessable\",\"errorCode\":2100}",
+      "expected": {
+        "error": {
+          "retryable": false,
+          "errorCode": 2100,
+          "httpStatus": 422,
+          "message": "Unprocessable"
+        }
+      }
+    }
+  ],
+  "storedPayloads": [
+    { "name": "null-column", "raw": null, "usable": false },
+    { "name": "empty-string", "raw": "", "usable": false },
+    { "name": "not-json", "raw": "not json", "usable": false },
+    { "name": "empty-object", "raw": "{}", "usable": false },
+    { "name": "json-array", "raw": "[]", "usable": false },
+    {
+      "name": "empty-items",
+      "raw": "{\"items\":[],\"payments\":[{\"amountMinor\":10000,\"paymentType\":\"Cash\"}]}",
+      "usable": false
+    },
+    {
+      "name": "empty-payments",
+      "raw": "{\"items\":[{\"name\":\"Espresso\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":10000,\"unitPriceMinor\":5000,\"quantity\":2}],\"payments\":[]}",
+      "usable": false
+    },
+    {
+      "name": "usable",
+      "raw": "{\"items\":[{\"name\":\"Espresso\",\"taxLabel\":\"Đ\",\"totalAmountMinor\":10000,\"unitPriceMinor\":5000,\"quantity\":2}],\"payments\":[{\"amountMinor\":10000,\"paymentType\":\"Cash\"}]}",
+      "usable": true
+    }
+  ],
+  "retry": [
+    {
+      "name": "defaults-five-retryable-attempts",
+      "policy": { "maxAttempts": 5, "baseBackoffMs": 3000, "maxBackoffMs": 120000 },
+      "steps": [
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 3000 } },
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 6000 } },
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 12000 } },
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 24000 } },
+        { "retryable": true, "expected": { "terminal": true } }
+      ]
+    },
+    {
+      "name": "non-retryable-is-terminal-at-attempt-1",
+      "policy": { "maxAttempts": 5, "baseBackoffMs": 3000, "maxBackoffMs": 120000 },
+      "steps": [{ "retryable": false, "expected": { "terminal": true } }]
+    },
+    {
+      "name": "backoff-is-capped",
+      "policy": { "maxAttempts": 10, "baseBackoffMs": 3000, "maxBackoffMs": 20000 },
+      "steps": [
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 3000 } },
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 6000 } },
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 12000 } },
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 20000 } },
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 20000 } }
+      ]
+    },
+    {
+      "name": "non-retryable-after-two-retryable",
+      "policy": { "maxAttempts": 5, "baseBackoffMs": 3000, "maxBackoffMs": 120000 },
+      "steps": [
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 3000 } },
+        { "retryable": true, "expected": { "terminal": false, "delayMs": 6000 } },
+        { "retryable": false, "expected": { "terminal": true } }
+      ]
+    }
+  ],
+  "validation": [
+    {
+      "name": "refund-without-referent",
+      "input": {
+        "transactionType": "Refund",
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 10000 }],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }]
+      },
+      "expected": { "code": "REFERENT_DOCUMENT_REQUIRED" },
+      "route": {
+        "status": 400,
+        "body": { "error": "referentDocumentNumber is required for Refund/Copy" }
+      }
+    },
+    {
+      "name": "copy-without-referent",
+      "input": {
+        "invoiceType": "Copy",
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 10000 }],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }]
+      },
+      "expected": { "code": "REFERENT_DOCUMENT_REQUIRED" },
+      "route": {
+        "status": 400,
+        "body": { "error": "referentDocumentNumber is required for Refund/Copy" }
+      }
+    },
+    {
+      "name": "refund-with-empty-string-referent",
+      "input": {
+        "transactionType": "Refund",
+        "referentDocumentNumber": "",
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 10000 }],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }]
+      },
+      "expected": { "code": "REFERENT_DOCUMENT_REQUIRED" },
+      "route": {
+        "status": 400,
+        "body": { "error": "referentDocumentNumber is required for Refund/Copy" }
+      }
+    },
+    {
+      "name": "tenders-short",
+      "input": {
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 10000 }],
+        "payments": [
+          { "amountMinor": 6000, "paymentType": "Cash" },
+          { "amountMinor": 3000, "paymentType": "Card" }
+        ]
+      },
+      "expected": { "code": "PAYMENTS_TOTAL_MISMATCH", "sumMinor": 9000, "totalMinor": 10000 },
+      "route": {
+        "status": 400,
+        "body": {
+          "error": "Zbir plaćanja (9000) ne odgovara ukupnom iznosu računa (10000)",
+          "code": "PAYMENTS_TOTAL_MISMATCH"
+        }
+      }
+    },
+    {
+      "name": "tenders-over",
+      "input": {
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 10000 }],
+        "payments": [{ "amountMinor": 12000, "paymentType": "Cash" }]
+      },
+      "expected": { "code": "PAYMENTS_TOTAL_MISMATCH", "sumMinor": 12000, "totalMinor": 10000 },
+      "route": {
+        "status": 400,
+        "body": {
+          "error": "Zbir plaćanja (12000) ne odgovara ukupnom iznosu računa (10000)",
+          "code": "PAYMENTS_TOTAL_MISMATCH"
+        }
+      }
+    },
+    {
+      "name": "lines-short",
+      "input": {
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 4000 }],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }]
+      },
+      "expected": { "code": "ITEMS_TOTAL_MISMATCH", "sumMinor": 4000, "totalMinor": 10000 },
+      "route": {
+        "status": 400,
+        "body": {
+          "error": "Zbir stavki (4000) ne odgovara ukupnom iznosu računa (10000)",
+          "code": "ITEMS_TOTAL_MISMATCH"
+        }
+      }
+    },
+    {
+      "name": "lines-over",
+      "input": {
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 6000 }, { "totalAmountMinor": 6000 }],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }]
+      },
+      "expected": { "code": "ITEMS_TOTAL_MISMATCH", "sumMinor": 12000, "totalMinor": 10000 },
+      "route": {
+        "status": 400,
+        "body": {
+          "error": "Zbir stavki (12000) ne odgovara ukupnom iznosu računa (10000)",
+          "code": "ITEMS_TOTAL_MISMATCH"
+        }
+      }
+    },
+    {
+      "name": "referent-is-checked-before-payments",
+      "input": {
+        "transactionType": "Refund",
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 10000 }],
+        "payments": [{ "amountMinor": 12000, "paymentType": "Cash" }]
+      },
+      "expected": { "code": "REFERENT_DOCUMENT_REQUIRED" },
+      "route": {
+        "status": 400,
+        "body": { "error": "referentDocumentNumber is required for Refund/Copy" }
+      }
+    },
+    {
+      "name": "payments-are-checked-before-lines",
+      "input": {
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 4000 }],
+        "payments": [{ "amountMinor": 12000, "paymentType": "Cash" }]
+      },
+      "expected": { "code": "PAYMENTS_TOTAL_MISMATCH", "sumMinor": 12000, "totalMinor": 10000 },
+      "route": {
+        "status": 400,
+        "body": {
+          "error": "Zbir plaćanja (12000) ne odgovara ukupnom iznosu računa (10000)",
+          "code": "PAYMENTS_TOTAL_MISMATCH"
+        }
+      }
+    },
+    {
+      "name": "valid-cash-plus-card",
+      "input": {
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 10000 }],
+        "payments": [
+          { "amountMinor": 6000, "paymentType": "Cash" },
+          { "amountMinor": 4000, "paymentType": "Card" }
+        ]
+      },
+      "expected": null,
+      "route": { "status": 201, "body": null }
+    },
+    {
+      "name": "valid-refund-with-referent",
+      "input": {
+        "transactionType": "Refund",
+        "referentDocumentNumber": "ABCD1234-ABCD1234-12",
+        "totalAmountMinor": 10000,
+        "items": [{ "totalAmountMinor": 10000 }],
+        "payments": [{ "amountMinor": 10000, "paymentType": "Cash" }]
+      },
+      "expected": null,
+      "route": { "status": 201, "body": null }
+    }
+  ],
+  "mock": [
+    {
+      "name": "two-items-first-label-wins",
+      "requestId": "b0000000000000000000000000000001",
+      "request": {
+        "requestId": "b0000000000000000000000000000001",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "items": [
+          {
+            "name": "Espresso",
+            "labels": ["Đ"],
+            "totalAmount": 100,
+            "unitPrice": 50,
+            "quantity": 2
+          },
+          { "name": "Rakija", "labels": ["A"], "totalAmount": 140, "unitPrice": 70, "quantity": 2 }
+        ],
+        "payment": [{ "amount": 240, "paymentType": "Card" }]
+      },
+      "expected": {
+        "invoiceNumber": "MOCK-b0000000000000000000000000000001",
+        "verificationUrl": "https://mock.fiscal.local/v/b0000000000000000000000000000001",
+        "qrCodeBase64": "bW9jay1xcjpiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMQ==",
+        "taxItems": [{ "label": "Đ", "categoryName": "MOCK", "rate": 0, "amount": 0 }],
+        "invoiceImageBase64": null,
+        "totalAmount": 240
+      }
+    },
+    {
+      "name": "no-items-falls-back-to-mock-label",
+      "requestId": "b0000000000000000000000000000002",
+      "request": {
+        "requestId": "b0000000000000000000000000000002",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "items": [],
+        "payment": []
+      },
+      "expected": {
+        "invoiceNumber": "MOCK-b0000000000000000000000000000002",
+        "verificationUrl": "https://mock.fiscal.local/v/b0000000000000000000000000000002",
+        "qrCodeBase64": "bW9jay1xcjpiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMg==",
+        "taxItems": [{ "label": "MOCK", "categoryName": "MOCK", "rate": 0, "amount": 0 }],
+        "invoiceImageBase64": null,
+        "totalAmount": 0
+      }
+    },
+    {
+      "name": "total-is-a-plain-float-sum",
+      "requestId": "b0000000000000000000000000000003",
+      "request": {
+        "requestId": "b0000000000000000000000000000003",
+        "invoiceType": "Normal",
+        "transactionType": "Sale",
+        "items": [
+          { "name": "A", "labels": ["Ђ"], "totalAmount": 0.1, "unitPrice": 0.1, "quantity": 1 },
+          { "name": "B", "labels": ["Ђ"], "totalAmount": 0.2, "unitPrice": 0.2, "quantity": 1 }
+        ],
+        "payment": [{ "amount": 0.3, "paymentType": "Cash" }]
+      },
+      "expected": {
+        "invoiceNumber": "MOCK-b0000000000000000000000000000003",
+        "verificationUrl": "https://mock.fiscal.local/v/b0000000000000000000000000000003",
+        "qrCodeBase64": "bW9jay1xcjpiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMw==",
+        "taxItems": [{ "label": "Ђ", "categoryName": "MOCK", "rate": 0, "amount": 0 }],
+        "invoiceImageBase64": null,
+        "totalAmount": 0.30000000000000004
+      }
+    }
+  ]
+}
