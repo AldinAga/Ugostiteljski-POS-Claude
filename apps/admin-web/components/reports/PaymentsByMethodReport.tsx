@@ -1,17 +1,17 @@
 import type { PaymentsByMethodRow } from '@/types';
 import { formatMinorMoney, formatShare, paymentMethodLabel, shareOfTotal } from '@/lib/money';
 
-// Cash and card get their own hue so the split reads at a glance; every other
-// method type shares the neutral one. The label is always text too, so colour
-// is never the only carrier of meaning.
+// Cash is the saffron accent and card a graphite neutral, so the split reads at
+// a glance within the palette; every other method type shares a lighter neutral.
+// The label is always text too, so colour is never the only carrier of meaning.
 const BAR_TONE: Record<string, string> = {
-  cash: 'bg-emerald-500 dark:bg-emerald-400',
-  card: 'bg-[#1f6fc4] dark:bg-[#6cb4ff]',
+  cash: 'bg-primary-500',
+  card: 'bg-gray-600 dark:bg-gray-300',
 };
 
 const DOT_TONE: Record<string, string> = {
-  cash: 'bg-emerald-500',
-  card: 'bg-[#1f6fc4] dark:bg-[#6cb4ff]',
+  cash: 'bg-primary-500',
+  card: 'bg-gray-600 dark:bg-gray-300',
 };
 
 interface SummaryTileProps {

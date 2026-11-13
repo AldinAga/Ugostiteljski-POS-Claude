@@ -55,7 +55,7 @@ export function MainTabNavigator() {
           return <Ionicons name={iconName} size={24} color={color} />;
         },
         tabBarActiveTintColor: theme.colors.accentText,
-        tabBarInactiveTintColor: theme.colors.textSecondary,
+        tabBarInactiveTintColor: theme.colors.textMuted,
         tabBarStyle: {
           backgroundColor: theme.colors.surface,
           borderTopColor: theme.colors.border,

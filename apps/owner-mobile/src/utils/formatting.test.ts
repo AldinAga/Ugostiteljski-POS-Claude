@@ -19,11 +19,14 @@ describe('money formatting (Serbian conventions, no Intl)', () => {
     expect(formatMinorExact(null)).toBe('0,00 RSD');
   });
 
-  it('formats whole dinars', () => {
-    expect(formatCurrency(0)).toBe('0 RSD');
-    expect(formatCurrency(19850)).toBe('19.850 RSD');
-    expect(formatMinor(1985000)).toBe('19.850 RSD');
-    expect(formatMinor(-115000)).toBe('-1.150 RSD');
+  it('uses one format for major and minor units: 1.000,00 RSD', () => {
+    expect(formatCurrency(0)).toBe('0,00 RSD');
+    expect(formatCurrency(1000)).toBe('1.000,00 RSD');
+    expect(formatCurrency(19850.5)).toBe('19.850,50 RSD');
+    expect(formatMinor(100000)).toBe('1.000,00 RSD');
+    expect(formatMinor(1985000)).toBe('19.850,00 RSD');
+    expect(formatMinor(-115000)).toBe('-1.150,00 RSD');
+    expect(formatMinor(null)).toBe('0,00 RSD');
   });
 
   it('formats plain numbers and trims quantity zeros', () => {

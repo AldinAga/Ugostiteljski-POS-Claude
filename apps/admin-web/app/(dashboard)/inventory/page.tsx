@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useStockLevels, useInventoryMovements, useUnitsOfMeasure } from '@/hooks';
+import { formatMinorAmount, formatQuantity } from '@/lib/money';
 import type { StockLevelItem, InventoryMovement } from '@/types';
 
 const inputClass = 'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
@@ -206,11 +207,11 @@ export default function InventoryDashboardPage() {
                   <td className="px-4 py-3">
                     {units.find((u) => u.id === item.unitOfMeasureId)?.abbreviation ?? '—'}
                   </td>
-                  <td className="px-4 py-3">{onHand}</td>
-                  <td className="px-4 py-3">{reorderLevel ?? '—'}</td>
+                  <td className="px-4 py-3">{formatQuantity(onHand)}</td>
+                  <td className="px-4 py-3">{formatQuantity(reorderLevel)}</td>
                   <td className="px-4 py-3">
                     {item.averageCostMinor !== null
-                      ? (toNumber(item.averageCostMinor) / 100).toFixed(2)
+                      ? formatMinorAmount(toNumber(item.averageCostMinor))
                       : '—'}
                   </td>
                   <td className="px-4 py-3">
@@ -311,12 +312,14 @@ function StockItemDetailModal({
           <div className="admin-card p-3">
             <p className="text-xs text-gray-500 dark:text-gray-400">Na stanju</p>
             <p className="text-xl font-bold text-gray-900 dark:text-white">
-              {onHand} {unitAbbreviation}
+              {formatQuantity(onHand)} {unitAbbreviation}
             </p>
           </div>
           <div className="admin-card p-3">
             <p className="text-xs text-gray-500 dark:text-gray-400">Minimum</p>
-            <p className="text-xl font-bold text-gray-900 dark:text-white">{reorderLevel ?? '—'}</p>
+            <p className="text-xl font-bold text-gray-900 dark:text-white">
+              {formatQuantity(reorderLevel)}
+            </p>
           </div>
           <div className="admin-card p-3">
             <p className="text-xs text-gray-500 dark:text-gray-400">Jedinica mjere</p>
@@ -355,10 +358,10 @@ function StockItemDetailModal({
                 {movements.map((movement: InventoryMovement) => (
                   <tr key={movement.id} className="border-b border-gray-100 dark:border-gray-700">
                     <td className="py-2">
-                      {new Date(movement.occurredAt).toLocaleString('sr-RS')}
+                      {new Date(movement.occurredAt).toLocaleString('sr-Latn-RS')}
                     </td>
                     <td>{MOVEMENT_TYPE_LABELS[movement.type] ?? movement.type}</td>
-                    <td>{movement.quantity}</td>
+                    <td>{formatQuantity(movement.quantity)}</td>
                     <td>{movement.referenceType ?? movement.batchRef ?? '—'}</td>
                     <td>{movement.note ?? '—'}</td>
                   </tr>

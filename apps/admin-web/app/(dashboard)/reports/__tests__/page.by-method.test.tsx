@@ -79,6 +79,6 @@ describe('Reports page — „Po načinu plaćanja“ tab', () => {
     paymentsQuery.mockReturnValue({ ...idle, isError: true });
     render(<ReportsPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Po načinu plaćanja' }));
-    expect(screen.getByText('Nije moguće učitati izvještaj.')).toBeTruthy();
+    expect(screen.getByText('Nije moguće učitati izveštaj.')).toBeTruthy();
   });
 });

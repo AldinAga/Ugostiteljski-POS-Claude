@@ -43,7 +43,7 @@ const TENANT_TOGGLEABLE_MODULES: { key: string; name: string; warning?: string }
   { key: 'production', name: 'Kuhinjska priprema' },
   { key: 'inventory', name: 'Zalihe' },
   { key: 'procurement', name: 'Nabava' },
-  { key: 'analytics', name: 'Analitika i izvještaji' },
+  { key: 'analytics', name: 'Analitika i izveštaji' },
   { key: 'notifications', name: 'Obavijesti' },
   { key: 'delivery', name: 'Dostava (Wolt/Glovo)' },
 ];

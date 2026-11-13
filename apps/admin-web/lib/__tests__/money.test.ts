@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { formatMinorMoney, paymentMethodLabel, shareOfTotal } from '../money';
+import {
+  formatIsoDate,
+  formatMinorAmount,
+  formatMinorMoney,
+  formatQuantity,
+  paymentMethodLabel,
+  shareOfTotal,
+} from '../money';
+
+describe('formatQuantity / formatMinorAmount / formatIsoDate', () => {
+  it('drops trailing zeros and uses a decimal comma', () => {
+    expect(formatQuantity('5.000000')).toBe('5');
+    expect(formatQuantity('2.500000')).toBe('2,5');
+    expect(formatQuantity(1234.25)).toBe('1.234,25');
+    expect(formatQuantity(null)).toBe('—');
+    expect(formatQuantity('abc')).toBe('abc');
+  });
+
+  it('formats money without currency in Serbian style', () => {
+    expect(formatMinorAmount(261120)).toBe('2.611,20');
+  });
+
+  it('formats ISO dates as dd.mm.yyyy.', () => {
+    expect(formatIsoDate('2026-10-12')).toBe('12.10.2026.');
+    expect(formatIsoDate('2026-11-13T09:00:00Z')).toBe('13.11.2026.');
+  });
+});
 
 describe('formatMinorMoney', () => {
   it('formats integer minor units as „1.234,00 RSD“ (dot groups thousands, comma decimals)', () => {

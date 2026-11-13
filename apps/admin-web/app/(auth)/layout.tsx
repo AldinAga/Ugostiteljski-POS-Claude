@@ -25,7 +25,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
       <div className="w-full max-w-md">{children}</div>
 
-      <p className="mt-8 text-xs text-white/50">
+      {/* Solid-ish band: bare text over the photo failed WCAG AA (4.5:1); white on gray-950/85 clears 10:1 even over a bright frame. */}
+      <p className="mt-8 rounded-full bg-gray-950/85 px-4 py-1.5 text-xs text-white backdrop-blur-sm">
         &copy; {new Date().getFullYear()} Ugostiteljski POS. Sva prava pridržana.
       </p>
     </div>

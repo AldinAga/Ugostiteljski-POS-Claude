@@ -23,11 +23,12 @@ import { apiClient } from '@/api/client';
 import { PERMISSIONS } from '@/lib/permissions';
 import PermissionGate, { PermissionRequired } from '@/components/PermissionGate';
 import { PaymentsByMethodReport } from '@/components/reports/PaymentsByMethodReport';
+import { formatIsoDate, formatMinorAmount, formatShare } from '@/lib/money';
 import type { AnalyticsReportType, ReportTab } from '@/types';
 
-function formatMinor(minor: number | undefined | null) {
-  return ((minor ?? 0) / 100).toFixed(2);
-}
+const formatMinor = formatMinorAmount;
+
+const formatDateTime = (iso: string) => new Date(iso).toLocaleString('sr-Latn-RS');
 
 function formatSeconds(seconds: number | null | undefined) {
   if (seconds === null || seconds === undefined) return '—';
@@ -97,13 +98,11 @@ const ALL_TABS: { key: ReportTab; label: string }[] = [
 ];
 
 function formatMinorSigned(minor: number | undefined | null) {
-  const value = (minor ?? 0) / 100;
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}`;
+  return `${(minor ?? 0) > 0 ? '+' : ''}${formatMinorAmount(minor)}`;
 }
 
 function formatMinutesAsHours(minutes: number | undefined | null) {
-  return ((minutes ?? 0) / 60).toFixed(1);
+  return ((minutes ?? 0) / 60).toFixed(1).replace('.', ',');
 }
 
 // Every /analytics/* read is behind @RequirePermission('analytics.reports.view')
@@ -265,7 +264,7 @@ function ReportsView() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">Izvještaji</h1>
+      <h1 className="mb-6 text-2xl font-bold admin-heading">Izveštaji</h1>
 
       <div className="mb-6 flex flex-wrap items-end gap-3 admin-card p-4">
         <div className="flex flex-col">
@@ -368,7 +367,7 @@ function ReportsView() {
 
       {!hasLocation && !locationsQuery.isLoading && (
         <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-          Odaberite lokaciju za prikaz izvještaja.
+          Odaberite lokaciju za prikaz izveštaja.
         </p>
       )}
 
@@ -390,7 +389,7 @@ function ReportsView() {
           {!hasLocation ? null : dailyQuery.isLoading ? (
             <p className="py-6 text-center text-gray-500">Učitavanje…</p>
           ) : dailyQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
           ) : dailyRows.length === 0 ? (
             <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
           ) : (
@@ -412,7 +411,7 @@ function ReportsView() {
                       key={row.businessDate}
                       className="border-b border-gray-100 dark:border-gray-700"
                     >
-                      <td className="px-4 py-3">{row.businessDate}</td>
+                      <td className="px-4 py-3">{formatIsoDate(row.businessDate)}</td>
                       <td className="px-4 py-3">{row.orderCount}</td>
                       <td className="px-4 py-3">{formatMinor(row.grossRevenueMinor)}</td>
                       <td className="px-4 py-3">{formatMinor(row.taxMinor)}</td>
@@ -450,7 +449,7 @@ function ReportsView() {
           {!hasLocation ? null : itemQuery.isLoading ? (
             <p className="py-6 text-center text-gray-500">Učitavanje…</p>
           ) : itemQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
           ) : itemRows.length === 0 ? (
             <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
           ) : (
@@ -501,7 +500,7 @@ function ReportsView() {
           {!hasLocation ? null : employeeQuery.isLoading ? (
             <p className="py-6 text-center text-gray-500">Učitavanje…</p>
           ) : employeeQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
           ) : employeeRows.length === 0 ? (
             <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
           ) : (
@@ -544,7 +543,7 @@ function ReportsView() {
           {!hasLocation ? null : paymentsByMethodQuery.isLoading ? (
             <p className="py-6 text-center text-gray-500">Učitavanje…</p>
           ) : paymentsByMethodQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
           ) : (
             <PaymentsByMethodReport
               rows={paymentsByMethodRows}
@@ -575,7 +574,7 @@ function ReportsView() {
             {!hasLocation ? null : cashSessionsQuery.isLoading ? (
               <p className="py-6 text-center text-gray-500">Učitavanje…</p>
             ) : cashSessionsQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
             ) : cashSessionRows.length === 0 ? (
               <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
             ) : (
@@ -604,8 +603,10 @@ function ReportsView() {
                         <td className="px-4 py-3">{row.status}</td>
                         <td className="px-4 py-3">{row.openedByEmployeeName ?? '—'}</td>
                         <td className="px-4 py-3">{row.latestCloseCountByEmployeeName ?? '—'}</td>
-                        <td className="px-4 py-3">{row.openedAt}</td>
-                        <td className="px-4 py-3">{row.closedAt ?? '—'}</td>
+                        <td className="px-4 py-3">{formatDateTime(row.openedAt)}</td>
+                        <td className="px-4 py-3">
+                          {row.closedAt ? formatDateTime(row.closedAt) : '—'}
+                        </td>
                         <td className="px-4 py-3">{formatMinor(row.openingFloatMinor)}</td>
                         <td className="px-4 py-3">{formatMinor(row.closingCountMinor)}</td>
                         <td className="px-4 py-3">{formatMinor(row.expectedCashMinor)}</td>
@@ -649,7 +650,7 @@ function ReportsView() {
             {!hasLocation ? null : cashTrendQuery.isLoading ? (
               <p className="py-6 text-center text-gray-500">Učitavanje…</p>
             ) : cashTrendQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
             ) : cashTrendRows.length === 0 ? (
               <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
             ) : (
@@ -666,7 +667,7 @@ function ReportsView() {
                   <tbody>
                     {cashTrendRows.map((row) => (
                       <tr key={row.date} className="border-b border-gray-100 dark:border-gray-700">
-                        <td className="px-4 py-3">{row.date}</td>
+                        <td className="px-4 py-3">{formatIsoDate(row.date)}</td>
                         <td className="px-4 py-3">{row.sessionCount}</td>
                         <td className="px-4 py-3">{formatMinor(row.totalVarianceMinor)}</td>
                         <td className="px-4 py-3">{formatMinor(row.avgVarianceMinor)}</td>
@@ -704,7 +705,7 @@ function ReportsView() {
             {!hasLocation ? null : kdsPerformanceQuery.isLoading ? (
               <p className="py-6 text-center text-gray-500">Učitavanje…</p>
             ) : kdsPerformanceQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
             ) : kdsPerformanceRows.length === 0 ? (
               <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
             ) : (
@@ -767,7 +768,7 @@ function ReportsView() {
             {!hasLocation ? null : kdsSlaBreachQuery.isLoading ? (
               <p className="py-6 text-center text-gray-500">Učitavanje…</p>
             ) : kdsSlaBreachQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
             ) : kdsSlaBreachRows.length === 0 ? (
               <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
             ) : (
@@ -792,7 +793,7 @@ function ReportsView() {
                         </td>
                         <td className="px-4 py-3">{row.breachCount}</td>
                         <td className="px-4 py-3">{row.totalCount}</td>
-                        <td className="px-4 py-3">{row.breachRatePercent.toFixed(1)}%</td>
+                        <td className="px-4 py-3">{formatShare(row.breachRatePercent)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -823,7 +824,7 @@ function ReportsView() {
             {!hasLocation ? null : marginQuery.isLoading ? (
               <p className="py-6 text-center text-gray-500">Učitavanje…</p>
             ) : marginQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
             ) : marginRows.length === 0 ? (
               <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
             ) : (
@@ -881,7 +882,7 @@ function ReportsView() {
             {!hasLocation ? null : varianceQuery.isLoading ? (
               <p className="py-6 text-center text-gray-500">Učitavanje…</p>
             ) : varianceQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
             ) : varianceRows.length === 0 ? (
               <p className="py-6 text-center text-gray-500">
                 Nema prijema robe za odabrani period.
@@ -944,7 +945,7 @@ function ReportsView() {
           {laborQuery.isLoading ? (
             <p className="py-6 text-center text-gray-500">Učitavanje…</p>
           ) : laborQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
           ) : laborRows.length === 0 ? (
             <p className="py-6 text-center text-gray-500">Nema zatvorenih smena u periodu.</p>
           ) : (

@@ -20,27 +20,24 @@ export const formatNumber = (value: number, decimals = 0): string => {
   return /^-0(,0+)?$/.test(out) ? out.slice(1) : out;
 };
 
-/** Major-unit amount, whole dinars: 19850 -> "19.850 RSD". */
-export const formatCurrency = (amount: number, currency = 'RSD') =>
-  `${formatNumber(Math.round(amount), 0)} ${currency}`;
-
 /**
- * Formats an integer MINOR-unit amount (para) as whole dinars.
- *
- * Every money value cloud-api's analytics endpoints return is an integer in
- * minor units (Phase 6 §37 forbids floating-point money), so callers must not
- * hand those straight to formatCurrency — which expects major units.
+ * THE money formatter: integer MINOR units (para) -> "19.850,00 RSD".
+ * Integer math, no float drift. Every money value cloud-api returns is an
+ * integer in minor units (Phase 6 §37 forbids floating-point money).
  */
-export const formatMinor = (minor: number | null | undefined, currency = 'RSD') =>
-  formatCurrency((minor ?? 0) / 100, currency);
-
-/** Minor units with para shown: 1985000 -> "19.850,00 RSD". Integer math, no float drift. */
 export const formatMinorExact = (minor: number | null | undefined, currency = 'RSD') => {
   const m = Math.round(minor ?? 0);
   const abs = Math.abs(m);
   const out = `${groupThousands(String(Math.floor(abs / 100)))},${String(abs % 100).padStart(2, '0')}`;
   return `${m < 0 ? '-' : ''}${out} ${currency}`;
 };
+
+/** Same format and same helper; kept as the name callers already use for minor units. */
+export const formatMinor = formatMinorExact;
+
+/** Major-unit amount (the dashboard/restaurants endpoints send these): 19850 -> "19.850,00 RSD". */
+export const formatCurrency = (amount: number, currency = 'RSD') =>
+  formatMinorExact(Math.round(amount * 100), currency);
 
 /**
  * Formats a quantity in a product's unit of measure. Unlike money these are

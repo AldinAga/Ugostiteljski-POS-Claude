@@ -10,6 +10,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { formatMinorAmount, formatQuantity } from '@/lib/money';
 import type { InventoryProduct } from '@/types';
 
 function formatMinor(minor: number) {
@@ -223,8 +224,8 @@ export default function ItemsPage() {
                       product.unitOfMeasure?.abbreviation ??
                       '—'}
                   </td>
-                  <td className="px-4 py-3">{formatMinor(product.purchasePriceMinor)}</td>
-                  <td className="px-4 py-3">{product.reorderLevel ?? '—'}</td>
+                  <td className="px-4 py-3">{formatMinorAmount(product.purchasePriceMinor)}</td>
+                  <td className="px-4 py-3">{formatQuantity(product.reorderLevel)}</td>
                   <td className="px-4 py-3">{product.isActive ? 'Aktivan' : 'Neaktivan'}</td>
                   <td className="px-4 py-3 text-right">
                     {canUpdate && (

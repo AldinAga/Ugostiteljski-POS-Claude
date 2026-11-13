@@ -80,7 +80,7 @@ export const navigation: readonly NavItem[] = [
   { name: 'Nabava', href: '/procurement', icon: ShoppingCart, anyOf: [STOCK] },
   { name: 'Zaposlenici', href: '/staff', icon: Users, anyOf: [PERMISSIONS.TENANCY_USERS_MANAGE] },
   {
-    name: 'Izvještaji',
+    name: 'Izveštaji',
     href: '/reports',
     icon: BarChart3,
     anyOf: [PERMISSIONS.ANALYTICS_REPORTS_VIEW],

@@ -22,6 +22,7 @@ import {
 } from '@/hooks';
 import type { InventoryProduct, Supplier, Warehouse } from '@/types';
 import { PERMISSIONS } from '@/lib/permissions';
+import { formatMinorAmount, formatQuantity } from '@/lib/money';
 import { useAnyPermission, usePermission } from '@/components/PermissionGate';
 
 const WAREHOUSE_TYPES: Record<string, string> = {
@@ -811,8 +812,8 @@ function ProductsTab({
                       units.find((u) => u.id === product.unitOfMeasureId)?.abbreviation ??
                       '—'}
                   </td>
-                  <td className="px-4 py-3">{(product.purchasePriceMinor / 100).toFixed(2)}</td>
-                  <td className="px-4 py-3">{product.reorderLevel ?? '—'}</td>
+                  <td className="px-4 py-3">{formatMinorAmount(product.purchasePriceMinor)}</td>
+                  <td className="px-4 py-3">{formatQuantity(product.reorderLevel)}</td>
                   <td className="px-4 py-3">
                     <span
                       className={
@@ -1169,7 +1170,9 @@ function MovementsTab({
             <tbody>
               {movements.map((movement) => (
                 <tr key={movement.id} className="border-b border-gray-100 dark:border-gray-700">
-                  <td className="py-2">{new Date(movement.occurredAt).toLocaleString('sr-RS')}</td>
+                  <td className="py-2">
+                    {new Date(movement.occurredAt).toLocaleString('sr-Latn-RS')}
+                  </td>
                   <td>{MOVEMENT_TYPE_LABELS[movement.type] ?? movement.type}</td>
                   <td>{productName(movement.inventoryProductId)}</td>
                   <td>
@@ -1177,7 +1180,7 @@ function MovementsTab({
                       ? `${warehouseName(movement.fromWarehouseId)} → ${warehouseName(movement.toWarehouseId)}`
                       : warehouseName(movement.warehouseId)}
                   </td>
-                  <td>{movement.quantity}</td>
+                  <td>{formatQuantity(movement.quantity)}</td>
                   <td>{movement.note ?? movement.batchRef ?? '—'}</td>
                 </tr>
               ))}

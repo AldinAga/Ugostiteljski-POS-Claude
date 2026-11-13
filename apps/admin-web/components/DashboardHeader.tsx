@@ -14,7 +14,7 @@ export default function DashboardHeader() {
   const [, setSidebarOpen] = useState(false);
 
   return (
-    <header className="glass-panel fixed top-0 right-0 h-16 border-b z-30 flex items-center justify-between px-4">
+    <header className="glass-panel fixed top-0 right-0 left-0 lg:left-64 h-16 border-b z-30 flex items-center justify-between px-4">
       <div className="flex items-center gap-4">
         <DemoChip />
         <button

@@ -8,6 +8,7 @@ import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import type { DailySalesReportRow } from '@/types';
 import FirstRunCard from '@/components/FirstRunCard';
+import { formatIsoDate, formatMinorMoney } from '@/lib/money';
 
 function toIsoDate(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -21,7 +22,7 @@ function last7Days() {
 }
 
 function formatMoney(minor: number, currency: string) {
-  return `${(minor / 100).toFixed(2)} ${currency}`;
+  return formatMinorMoney(minor, currency);
 }
 
 export default function DashboardPage() {
@@ -151,7 +152,7 @@ export default function DashboardPage() {
           </h2>
           {canViewReports && (
             <Link href="/reports" className="text-sm text-primary-600 hover:underline">
-              Svi izvještaji
+              Svi izveštaji
             </Link>
           )}
         </div>
@@ -203,7 +204,7 @@ export default function DashboardPage() {
                     key={row.businessDate}
                     className="border-b border-gray-100 dark:border-gray-700"
                   >
-                    <td className="px-4 py-3">{row.businessDate}</td>
+                    <td className="px-4 py-3">{formatIsoDate(row.businessDate)}</td>
                     <td className="px-4 py-3">{row.orderCount}</td>
                     <td className="px-4 py-3">{formatMoney(row.grossRevenueMinor, currency)}</td>
                     <td className="px-4 py-3">{formatMoney(row.discountMinor, currency)}</td>

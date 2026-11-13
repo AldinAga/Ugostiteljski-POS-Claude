@@ -19,6 +19,7 @@ import {
 import type { CreatePurchaseOrderLineDto } from '@/types';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { formatMinorAmount, formatQuantity } from '@/lib/money';
 
 const PO_STATUS: Record<string, string> = {
   draft: 'Nacrt',
@@ -290,7 +291,7 @@ export default function ProcurementPage() {
                       <td className="py-2">#{order.orderNumber}</td>
                       <td>{order.supplier?.name ?? '—'}</td>
                       <td>{PO_STATUS[order.status] ?? order.status}</td>
-                      <td>{(order.totalMinor / 100).toFixed(2)}</td>
+                      <td>{formatMinorAmount(order.totalMinor)}</td>
                       <td className="space-x-2 text-right">
                         {canSubmitPo && order.status === 'draft' && (
                           <button
@@ -348,7 +349,7 @@ export default function ProcurementPage() {
                   <span>
                     #{receipt.receiptNumber} · {receipt.status}
                   </span>
-                  <span>{(receipt.totalMinor / 100).toFixed(2)}</span>
+                  <span>{formatMinorAmount(receipt.totalMinor)}</span>
                 </li>
               ))}
             </ul>
@@ -424,8 +425,8 @@ export default function ProcurementPage() {
                       className="border-b border-gray-100"
                     >
                       <td className="py-2">{item.name}</td>
-                      <td>{item.onHand}</td>
-                      <td>{item.reorderLevel}</td>
+                      <td>{formatQuantity(item.onHand)}</td>
+                      <td>{formatQuantity(item.reorderLevel)}</td>
                       <td>{item.reorderQuantity ?? '—'}</td>
                     </tr>
                   ))}

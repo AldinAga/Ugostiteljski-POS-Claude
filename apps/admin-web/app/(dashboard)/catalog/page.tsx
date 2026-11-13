@@ -40,6 +40,8 @@ import type {
   Product,
 } from '@/types';
 
+import { formatMinorMoney } from '@/lib/money';
+
 const inputClass =
   'rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 
@@ -277,10 +279,7 @@ export default function CatalogPage() {
                       : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
                   }`}
                 >
-                  <span
-                    className="flex h-6 w-6 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-primary-100 to-primary-300 text-primary-700 dark:from-primary-900 dark:to-primary-700 dark:text-primary-100"
-                    style={category.color ? { background: category.color } : undefined}
-                  >
+                  <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-primary-100 to-primary-300 text-primary-700 dark:from-primary-900 dark:to-primary-700 dark:text-primary-100">
                     {category.imageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={category.imageUrl} alt="" className="h-full w-full object-cover" />
@@ -560,7 +559,7 @@ function ProductCard({
             className={`font-semibold text-primary-600 dark:text-primary-400 ${spacious ? 'text-base' : 'text-sm'}`}
             data-numeric
           >
-            {minorToDisplay(product.basePriceMinor)} {product.currency}
+            {formatMinorMoney(product.basePriceMinor, product.currency)}
           </span>
           {!product.isActive && !compact && (
             <span className="text-xs text-gray-400">Neaktivan</span>

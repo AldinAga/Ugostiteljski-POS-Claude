@@ -291,16 +291,21 @@ button {
 }
 
 /* On a 390px phone the venue name and the table label must share one row: the name
-   truncates, the table label is a compact chip that never wraps. */
+   wraps to at most two lines (ellipsis only past that), the table label is a compact chip
+   that never wraps. */
 .guest-header .logo {
   flex: 1;
   min-width: 0;
 }
 .guest-header .logo-wordmark {
   min-width: 0;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Feature #9: marks a demo tenant (tenants.is_demo). Token colours only. */
@@ -656,11 +661,7 @@ button {
   border: none;
   border-radius: 999px;
   padding: var(--spacing-md) var(--spacing-lg);
-  background-image: linear-gradient(
-    180deg,
-    var(--color-accent-fill-top),
-    var(--color-accent-fill)
-  );
+  background-image: linear-gradient(180deg, var(--color-accent-fill-top), var(--color-accent-fill));
   color: var(--color-on-accent);
   box-shadow: 0 10px 30px color-mix(in srgb, var(--color-accent-fill) 40%, transparent);
   font-weight: 700;

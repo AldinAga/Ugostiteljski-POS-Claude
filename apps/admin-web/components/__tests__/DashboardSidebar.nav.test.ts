@@ -46,7 +46,7 @@ describe('admin-web sidebar gating', () => {
       'Magacin',
       'Nabava',
       'Zaposlenici',
-      'Izvještaji',
+      'Izveštaji',
       'Postavke',
       'Poređenje lokacija',
       'Povezivanje restorana',
