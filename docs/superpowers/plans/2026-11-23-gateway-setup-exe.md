@@ -54,7 +54,7 @@
 
 **Produces:** `versions.json` = `{ node: {version, url, sha256}, winsw: {version, url, sha256}, isccMinVersion: "6.4" }`.
 
-State at plan time: Inno Setup 6.7.4 installed at `C:\Program Files (x86)\Inno Setup 6\ISCC.exe`. Node zip already downloaded and hash-verified at `D:\Claude\Ugostiteljski POS\build-tools\downloads\node-v24.22.3-win-x64.zip`. The controller (not the implementer) downloads WinSW `WinSW-net461.exe` v2.12.0 and `SerbianLatin.isl` into `D:\Claude\Ugostiteljski POS\build-tools\downloads\` after owner approval.
+State at plan time: Inno Setup 6.7.4 installed at `C:\Program Files (x86)\Inno Setup 6\ISCC.exe`. Node zip already downloaded and hash-verified at `D:\Claude\Ugostiteljski POS\build-tools\downloads\node-v24.22.3-win-x64.zip`. The controller (not the implementer) downloads WinSW `WinSW.NET461.exe` v2.12.0 (unsigned upstream, no published digest; hash pinned at first download over TLS from the official release) and `SerbianLatin.isl` into `D:\Claude\Ugostiteljski POS\build-tools\downloads\` after owner approval.
 
 - [ ] **Step 1:** `"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /?` runs.
 - [ ] **Step 2:** Copy the Node zip and WinSW exe from `build-tools\downloads\` into `installer/.cache/`. Record SHA-256 values in `versions.json` (recompute; Node must match the pinned value above). Copy `SerbianLatin.isl` into `installer/` and commit it with `versions.json`.
