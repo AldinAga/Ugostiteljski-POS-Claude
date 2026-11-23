@@ -14,6 +14,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   buildInvoiceRequest,
+  DEFAULT_COMPLIANCE_MODE,
+  DEFAULT_RETRY_POLICY,
   isFiscalProviderError,
   isOncePerOrder,
   newRequestId,
@@ -94,10 +96,7 @@ export interface FiscalizationServiceOptions {
   provider?: FiscalizationProvider;
 }
 
-const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_POLL_INTERVAL_MS = 2000;
-const DEFAULT_BASE_BACKOFF_MS = 3000;
-const DEFAULT_MAX_BACKOFF_MS = 120000;
 const DEFAULT_BATCH_SIZE = 5;
 
 export class FiscalizationService {
@@ -119,9 +118,9 @@ export class FiscalizationService {
     this.db = db;
     this.logger = logger;
     this.retryPolicy = {
-      maxAttempts: options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
-      baseBackoffMs: options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS,
-      maxBackoffMs: options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS,
+      maxAttempts: options.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts,
+      baseBackoffMs: options.baseBackoffMs ?? DEFAULT_RETRY_POLICY.baseBackoffMs,
+      maxBackoffMs: options.maxBackoffMs ?? DEFAULT_RETRY_POLICY.maxBackoffMs,
     };
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
@@ -281,7 +280,7 @@ export class FiscalizationService {
         profile.active,
         // Fail closed (schema v11): an omitted mode means "not configured", and the not-
         // configured state must be the BLOCKING one for a legally-mandated receipt.
-        profile.fiscal_compliance_mode ?? 'required'
+        profile.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE
       );
     // Evict the memoised provider instance: base_url / api_key_ref / provider may all have
     // changed, and a stale instance would keep talking to the old backend (or keep issuing
@@ -410,7 +409,8 @@ export class FiscalizationService {
       this.succeed(doc.id, result);
       this.enqueueOutboxEvent(doc);
     } catch (error) {
-      // Any other throw (a 2xx null body gives a plain TypeError) stays retryable, as before.
+      // Any non-package throw (a stray runtime error) stays retryable. The package itself now maps a
+      // 2xx without an invoice number, including a null body, to a terminal FiscalProviderError.
       const err = isFiscalProviderError(error)
         ? error
         : new FiscalProviderError(
