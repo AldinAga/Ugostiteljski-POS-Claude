@@ -1054,3 +1054,86 @@ button {
     transform: none;
   }
 }
+
+/* Item options sheet + per-line notes (modifiers and kitchen note). */
+.option-sheet-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  margin-bottom: var(--spacing-md);
+}
+.option-group-title {
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  margin-bottom: var(--spacing-sm);
+}
+.option-group-hint {
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin-left: var(--spacing-xs);
+}
+.option-group--unmet .option-group-title {
+  color: var(--color-danger);
+}
+.option-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+.option-chip {
+  min-height: 48px;
+  padding: 0 var(--spacing-md);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+.option-chip--on {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+.option-chip:disabled {
+  opacity: 0.45;
+}
+.option-chip-price {
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.option-note-input,
+.guest-cart-item-note {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 var(--spacing-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--font-size-md);
+}
+.guest-cart-item-note {
+  margin-top: var(--spacing-xs);
+  min-height: 40px;
+  font-size: var(--font-size-sm);
+  font-weight: 400;
+}
+.guest-cart-item-mods {
+  display: block;
+  font-size: var(--font-size-sm);
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+.option-error {
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+  margin-bottom: var(--spacing-sm);
+}
