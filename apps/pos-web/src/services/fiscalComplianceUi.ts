@@ -19,7 +19,12 @@ export type FiscalUiOutcome =
       verificationUrl: string | null;
       blocked: false;
     }
+  // retry-later: the gateway worker will still issue it. not-issued: terminal, nothing retries it.
+  // unknown: the till->gateway call failed, so the till cannot tell whether a document exists.
+  // PaymentPage renders all three the same (warning, not blocking, auto-continue).
   | { kind: 'retry-later'; message: string; blocked: false }
+  | { kind: 'not-issued'; message: string; blocked: false }
+  | { kind: 'unknown'; message: string; blocked: false }
   | { kind: 'blocked'; message: string; blocked: true };
 
 /** A fiscal document is only "genuinely failed" (won't fix itself via background retry) once
@@ -68,7 +73,7 @@ export function resolveFiscalUiOutcome(
 
   // optional/disabled mode with a genuine failure: not blocking, but nothing will retry it.
   if (isFiscalGenuinelyFailed(document)) {
-    return { kind: 'retry-later', message: NOT_ISSUED_MESSAGE, blocked: false };
+    return { kind: 'not-issued', message: NOT_ISSUED_MESSAGE, blocked: false };
   }
 
   // Still retryable (pending / failed_retryable), under any mode -- the worker will retry.
@@ -83,5 +88,5 @@ export function resolveFiscalUiOutcomeForError(mode: FiscalComplianceMode): Fisc
     // silently auto-continuing.
     return { kind: 'blocked', message: REQUIRED_CALL_FAILED_MESSAGE, blocked: true };
   }
-  return { kind: 'retry-later', message: CALL_FAILED_UNKNOWN_MESSAGE, blocked: false };
+  return { kind: 'unknown', message: CALL_FAILED_UNKNOWN_MESSAGE, blocked: false };
 }

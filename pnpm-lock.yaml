@@ -618,8 +618,8 @@ importers:
   apps/pos-web:
     dependencies:
       '@platform/fiscal-rs':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
       '@platform/money':
         specifier: 0.2.1
         version: 0.2.1
@@ -4110,10 +4110,6 @@ packages:
   '@pkgr/core@0.3.6':
     resolution: {integrity: sha512-SEeaJLb3qBNF/OaXnaR1NmmBbFYk1zC0ZH/52fATcRPLFg/p791YrcyFFy44Bo9sLaGuSuLp5Q6axbb/O+v/RA==}
     engines: {node: ^14.18.0 || >=16.0.0}
-
-  '@platform/fiscal-rs@0.1.0':
-    resolution: {integrity: sha512-WknGtsGpG9/gm9Ws2UivQpWMAqK/H1PujEXPgioYbkW7Yc2LGlKfztSxHrwk0IgJNExvHTf0Rj52SDUAupjOBg==}
-    engines: {node: '>=20'}
 
   '@platform/fiscal-rs@0.1.1':
     resolution: {integrity: sha512-ecesBGXUQZCqpljGGqa6un4MTCk3IqpeYRyuAszGuwIdNwXSBfv8cKVhec3pCEMh3E9wtdpvBw67BDeQyyI9cg==}
@@ -15419,8 +15415,6 @@ snapshots:
     optional: true
 
   '@pkgr/core@0.3.6': {}
-
-  '@platform/fiscal-rs@0.1.0': {}
 
   '@platform/fiscal-rs@0.1.1': {}
 

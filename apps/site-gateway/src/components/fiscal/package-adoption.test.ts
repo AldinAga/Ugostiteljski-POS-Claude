@@ -252,5 +252,71 @@ describe('package adoption', () => {
         dateNow.mockRestore();
       }
     });
+
+    /**
+     * Fails every attempt and drives the worker through each retry by moving the clock to the
+     * scheduled next_attempt_at. Returns the backoff the service scheduled after each attempt
+     * (null once terminal) so maxAttempts and maxBackoffMs are pinned by behaviour, not by
+     * reading the options back. Only Date is faked: tick() reads `new Date()`, which a
+     * Date.now spy would not reach.
+     */
+    async function driveUntilTerminal(options: { maxAttempts?: number }) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(1_800_000_000_000);
+        db.prepare(
+          `INSERT INTO fiscal_profiles (id, provider, active) VALUES ('p-mock', 'mock', 1)`
+        ).run();
+        const service = new FiscalizationService(db, makeLogger(), {
+          ...options,
+          provider: {
+            issueInvoice: async () => {
+              throw new FiscalProviderError('boom', true);
+            },
+          },
+        });
+
+        let doc = await service.issue(issueInput);
+        const delays: (number | null)[] = [];
+        // Bounded so a broken terminal condition fails the test instead of hanging it.
+        for (let i = 0; i < 50; i++) {
+          if (doc.status !== 'failed_retryable') {
+            delays.push(null);
+            break;
+          }
+          const due = new Date(doc.next_attempt_at as string).getTime();
+          delays.push(due - Date.now());
+          vi.setSystemTime(due);
+          await service.tick();
+          doc = service.getById(doc.id)!;
+        }
+        return { doc, delays };
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    it('with default options a document turns terminal exactly at DEFAULT_RETRY_POLICY.maxAttempts', async () => {
+      const { doc, delays } = await driveUntilTerminal({});
+
+      expect(doc.status).toBe('failed_terminal');
+      expect(doc.attempt_count).toBe(DEFAULT_RETRY_POLICY.maxAttempts);
+      // One scheduled retry per non-final attempt, then terminal.
+      expect(delays).toHaveLength(DEFAULT_RETRY_POLICY.maxAttempts);
+      expect(delays.at(-1)).toBeNull();
+    });
+
+    it('the default backoff is capped at DEFAULT_RETRY_POLICY.maxBackoffMs', async () => {
+      // With the default maxAttempts the doubling never reaches the cap, so only maxAttempts is
+      // lifted; baseBackoffMs and maxBackoffMs stay the service defaults under test.
+      const { delays } = await driveUntilTerminal({ maxAttempts: 10 });
+      const scheduled = delays.filter((d): d is number => d !== null);
+
+      expect(scheduled[0]).toBe(DEFAULT_RETRY_POLICY.baseBackoffMs);
+      expect(Math.max(...scheduled)).toBe(DEFAULT_RETRY_POLICY.maxBackoffMs);
+      // The cap was actually hit, not just never exceeded: the last delays sit on it.
+      expect(scheduled.at(-1)).toBe(DEFAULT_RETRY_POLICY.maxBackoffMs);
+      expect(scheduled.at(-2)).toBe(DEFAULT_RETRY_POLICY.maxBackoffMs);
+    });
   });
 });

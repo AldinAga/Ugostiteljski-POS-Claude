@@ -38,11 +38,11 @@ describe('resolveFiscalUiOutcome — required vs optional mode must diverge on g
     expect(outcome.blocked).toBe(true);
   });
 
-  it("optional mode + failed_terminal: does NOT block, stays best-effort (today's behavior)", () => {
+  it('optional mode + failed_terminal: does NOT block, reports the invoice as not issued', () => {
     const document = makeDocument({ status: 'failed_terminal' });
     const outcome = resolveFiscalUiOutcome('optional', document);
 
-    expect(outcome.kind).toBe('retry-later');
+    expect(outcome.kind).toBe('not-issued');
     expect(outcome.blocked).toBe(false);
   });
 
@@ -53,7 +53,7 @@ describe('resolveFiscalUiOutcome — required vs optional mode must diverge on g
 
       // Nothing retries a terminal document, so promising a later invoice would be untrue.
       expect(outcome).toMatchObject({
-        kind: 'retry-later',
+        kind: 'not-issued',
         blocked: false,
         message: 'Fiskalni račun nije izdat. Izdajte ga ručno.',
       });
@@ -114,10 +114,10 @@ describe('resolveFiscalUiOutcomeForError — required vs optional mode must dive
     expect(outcome.blocked).toBe(true);
   });
 
-  it('optional mode: does not block, same auto-continue banner as before', () => {
+  it('optional mode: does not block, reports the outcome as unknown', () => {
     const outcome = resolveFiscalUiOutcomeForError('optional');
 
-    expect(outcome.kind).toBe('retry-later');
+    expect(outcome.kind).toBe('unknown');
     expect(outcome.blocked).toBe(false);
   });
 
