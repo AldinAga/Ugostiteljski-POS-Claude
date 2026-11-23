@@ -121,6 +121,21 @@ describe('resolveFiscalUiOutcomeForError — required vs optional mode must dive
     expect(outcome.blocked).toBe(false);
   });
 
+  it.each(['optional', 'disabled'] as const)(
+    '%s mode: says the outcome is unknown and to check first, never that it will be retried automatically',
+    (mode) => {
+      const outcome = resolveFiscalUiOutcomeForError(mode);
+
+      // The till->gateway call is not retried by anything. If the request landed before the
+      // failure the gateway worker may still issue it (so a manual issue could duplicate it);
+      // if it never landed nothing will. The cashier must be told to check, not to wait.
+      expect(outcome.message).toBe(
+        'Ne znamo da li je fiskalni račun izdat, jer veza sa fiskalnim servisom nije uspela. Uplata je evidentirana. Proverite da li je račun izdat pre nego što ga izdate ručno.'
+      );
+      expect(outcome.message).not.toMatch(/automatski|ponovljena/);
+    }
+  );
+
   it('disabled mode: does not block', () => {
     const outcome = resolveFiscalUiOutcomeForError('disabled');
 
