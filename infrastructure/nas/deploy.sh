@@ -28,6 +28,17 @@ else
   nas() { ssh -i "$KEY" -o BatchMode=yes -o LogLevel=ERROR "$NAS" "$@"; }
 fi
 
+# One deploy at a time: two of them wipe each other's $ROOT/src in the middle of a build and both
+# fail, leaving staging half updated (2026-11-23). mkdir is atomic, so it is the lock. A lock older
+# than two hours belongs to a deploy that died without cleaning up, and is cleared first.
+LOCK="$ROOT/deploy.lock"
+if ! nas "mkdir -p $ROOT; find $LOCK -maxdepth 0 -mmin +120 -exec rmdir {} + 2>/dev/null; mkdir $LOCK" </dev/null; then
+  echo "another deploy is running on $NAS_HOST (lock $LOCK, see error above). Wait for it to finish." >&2
+  echo "If none is running: ssh -i \"$KEY\" $NAS rmdir $LOCK" >&2
+  exit 1
+fi
+trap 'nas "rmdir $LOCK" </dev/null' EXIT
+
 echo "==> $SHA: shipping source to $NAS_HOST:$ROOT/src"
 # Synology SFTP is chrooted, so scp to an absolute path fails; tar over ssh.
 nas "rm -rf $ROOT/src && mkdir -p $ROOT/src" </dev/null
