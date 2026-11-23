@@ -37,6 +37,10 @@ const REQUIRED_CALL_FAILED_MESSAGE =
 
 const RETRY_LATER_MESSAGE = 'Fiskalni račun će biti izdat naknadno.';
 
+// A terminal document is never retried by the worker, so under optional/disabled mode the till
+// must not promise a later invoice (see RETRY_LATER_MESSAGE, which is only true while it retries).
+const NOT_ISSUED_MESSAGE = 'Fiskalni račun nije izdat. Izdajte ga ručno.';
+
 const CALL_FAILED_RETRY_LATER_MESSAGE =
   'Fiskalizacija trenutno nije uspela, biće ponovljena automatski. Uplata je uspešno evidentirana.';
 
@@ -59,8 +63,12 @@ export function resolveFiscalUiOutcome(
     return { kind: 'blocked', message: REQUIRED_TERMINAL_MESSAGE, blocked: true };
   }
 
-  // optional/disabled mode, or still retryable (pending / failed_retryable) even under
-  // required mode -- today's existing best-effort behavior, unchanged.
+  // optional/disabled mode with a genuine failure: not blocking, but nothing will retry it.
+  if (isFiscalGenuinelyFailed(document)) {
+    return { kind: 'retry-later', message: NOT_ISSUED_MESSAGE, blocked: false };
+  }
+
+  // Still retryable (pending / failed_retryable), under any mode -- the worker will retry.
   return { kind: 'retry-later', message: RETRY_LATER_MESSAGE, blocked: false };
 }
 

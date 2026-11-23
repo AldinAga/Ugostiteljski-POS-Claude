@@ -46,6 +46,29 @@ describe('resolveFiscalUiOutcome — required vs optional mode must diverge on g
     expect(outcome.blocked).toBe(false);
   });
 
+  it.each(['optional', 'disabled'] as const)(
+    '%s mode + failed_terminal: says plainly that no invoice was issued, never "naknadno"',
+    (mode) => {
+      const outcome = resolveFiscalUiOutcome(mode, makeDocument({ status: 'failed_terminal' }));
+
+      // Nothing retries a terminal document, so promising a later invoice would be untrue.
+      expect(outcome).toMatchObject({
+        kind: 'retry-later',
+        blocked: false,
+        message: 'Fiskalni račun nije izdat. Izdajte ga ručno.',
+      });
+    }
+  );
+
+  it('optional mode + failed_retryable keeps the "naknadno" message -- the worker will retry it', () => {
+    const outcome = resolveFiscalUiOutcome(
+      'optional',
+      makeDocument({ status: 'failed_retryable' })
+    );
+
+    expect(outcome.message).toBe('Fiskalni račun će biti izdat naknadno.');
+  });
+
   it('disabled mode + failed_terminal: does NOT block either', () => {
     const document = makeDocument({ status: 'failed_terminal' });
     const outcome = resolveFiscalUiOutcome('disabled', document);

@@ -11,8 +11,9 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../database/migrate.js';
 import { FiscalizationService, type IssueInput } from './fiscalization.service.js';
+import { DEFAULT_COMPLIANCE_MODE, DEFAULT_RETRY_POLICY } from '@platform/fiscal-rs';
 import { HttpFiscalizationProvider } from './http-provider.js';
-import type { FiscalInvoiceRequest, FiscalProfileRow } from './types.js';
+import { FiscalProviderError, type FiscalInvoiceRequest, type FiscalProfileRow } from './types.js';
 
 // Same SHA-256 the package pins in its own repo (recorded once from the pre-extraction code).
 const VECTORS_SHA256 = '58a2710c2fdde21af764d07bf2cf2495315dafbfbad5e9658279f07b93fe6650';
@@ -161,5 +162,95 @@ describe('package adoption', () => {
     });
     expect((error as { httpStatus?: number }).httpStatus).toBeUndefined();
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  describe('0.1.1 behaviour', () => {
+    const issueInput: IssueInput = {
+      orderId: 'order-1',
+      totalAmountMinor: 10000,
+      items: [
+        {
+          name: 'Espresso',
+          taxLabel: 'Đ',
+          totalAmountMinor: 10000,
+          unitPriceMinor: 5000,
+          quantity: 2,
+        },
+      ],
+      payments: [{ amountMinor: 10000, paymentType: 'Cash' }],
+    };
+
+    function httpService(fetchFn: ReturnType<typeof vi.fn>, baseUrl = 'http://127.0.0.1:9000') {
+      process.env[ENV_VAR] = 'secret-key';
+      db.prepare(
+        `INSERT INTO fiscal_profiles (id, provider, base_url, api_key_ref, active)
+         VALUES ('p-http', 'http', ?, ?, 1)`
+      ).run(baseUrl, ENV_VAR);
+      return new FiscalizationService(db, makeLogger(), {
+        provider: new HttpFiscalizationProvider({ fetchFn: fetchFn as unknown as typeof fetch }),
+      });
+    }
+
+    it.each([
+      ['{}', 'a 2xx without an invoice number'],
+      ['null', 'a 2xx with body null'],
+    ])('%s: %s fails terminally on the first attempt, with no invoice recorded', async (body) => {
+      const fetchFn = vi.fn().mockResolvedValue(new Response(body, { status: 200 }));
+      const service = httpService(fetchFn);
+
+      const doc = await service.issue(issueInput);
+
+      expect(doc.status).toBe('failed_terminal');
+      expect(doc.attempt_count).toBe(1);
+      expect(doc.invoice_number).toBeNull();
+      expect(doc.last_error).toContain('invoice number');
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('a profile base_url with a trailing slash calls /api/invoices once', async () => {
+      const fetchFn = vi.fn().mockImplementation(async () => okResponse());
+      const service = httpService(fetchFn, 'http://127.0.0.1:9000/');
+
+      const doc = await service.issue(issueInput);
+
+      expect(doc.status).toBe('succeeded');
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(fetchFn.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/invoices');
+    });
+
+    it('upsertProfile without a mode stores DEFAULT_COMPLIANCE_MODE', () => {
+      const service = new FiscalizationService(db, makeLogger());
+      const { created_at: _c, updated_at: _u, ...row } = httpProfile({ id: 'p-default' });
+
+      const stored = service.upsertProfile({ ...row, fiscal_compliance_mode: undefined as never });
+
+      expect(stored.fiscal_compliance_mode).toBe(DEFAULT_COMPLIANCE_MODE);
+    });
+
+    it('the service retry defaults equal DEFAULT_RETRY_POLICY', async () => {
+      const now = 1_800_000_000_000;
+      const dateNow = vi.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        db.prepare(
+          `INSERT INTO fiscal_profiles (id, provider, active) VALUES ('p-mock', 'mock', 1)`
+        ).run();
+        const service = new FiscalizationService(db, makeLogger(), {
+          provider: {
+            issueInvoice: async () => {
+              throw new FiscalProviderError('boom', true);
+            },
+          },
+        });
+
+        const doc = await service.issue(issueInput);
+
+        expect(doc.status).toBe('failed_retryable');
+        expect(new Date(doc.next_attempt_at as string).getTime() - now).toBe(
+          DEFAULT_RETRY_POLICY.baseBackoffMs
+        );
+      } finally {
+        dateNow.mockRestore();
+      }
+    });
   });
 });
