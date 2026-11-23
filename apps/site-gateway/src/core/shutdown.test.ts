@@ -14,7 +14,7 @@ import {
 } from './device-auth.js';
 import { WsTicketStore, registerWsTicketRoute } from './ws-ticket.js';
 import { createGateway } from './gateway.js';
-import { createShutdown, trackConnections } from './shutdown.js';
+import { RESTART_EXIT_CODE, createShutdown, trackConnections } from './shutdown.js';
 import { InFlightWork, inFlightWork } from './in-flight.js';
 import { registerCloudProxy } from '../api/cloud-proxy.js';
 import { registerLocalWebSocket } from '../api/websocket.js';
@@ -342,5 +342,23 @@ describe('gateway shutdown', () => {
     await Promise.all([shutdown('cloud-link'), shutdown('SIGTERM')]);
     expect(stop).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  // WinSW reports a child that exits 0 as a clean stop, so Windows recovery never restarts it.
+  it('cloud-link restart exits with RESTART_EXIT_CODE (non-zero), not 0', async () => {
+    harness = await assembleGateway();
+    const exit = vi.fn();
+    const shutdown = createShutdown({
+      logger,
+      gateway: harness.app,
+      connections: trackConnections(harness.app.server),
+      work: new InFlightWork(),
+      stops: [],
+      after: [],
+      exit,
+      deadlineMs: 5_000,
+    });
+    await shutdown('cloud-link', RESTART_EXIT_CODE);
+    expect(exit).toHaveBeenCalledWith(75);
   });
 });

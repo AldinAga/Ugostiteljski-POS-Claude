@@ -89,6 +89,13 @@ export interface ShutdownOptions {
   graceMs?: number;
 }
 
+/**
+ * Exit code of the self-restart after linking. Under WinSW a child that exits 0 is reported to
+ * Windows as a clean stop, so the service's recovery actions never fire and the gateway stays
+ * down. 75 (EX_TEMPFAIL) reads as a failure there; Docker's restart policy restarts on any code.
+ */
+export const RESTART_EXIT_CODE = 75;
+
 const DEFAULT_DEADLINE_MS = 10_000;
 const DEFAULT_GRACE_MS = 2_000;
 
