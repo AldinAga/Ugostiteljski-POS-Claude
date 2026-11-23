@@ -144,7 +144,7 @@ function StaffView() {
           ? pinErrorMessage(err, '')
           : err instanceof Error
             ? err.message
-            : 'Spremanje zaposlenika nije uspjelo.'
+            : 'Spremanje zaposlenika nije uspelo.'
       );
     }
   }
@@ -188,7 +188,7 @@ function StaffView() {
         await updateEmployee.mutateAsync({ id: employee.id, data: { isActive: true } });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Promjena statusa nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Promena statusa nije uspela.');
     }
   }
 
@@ -372,7 +372,7 @@ function StaffView() {
 
           <div className="md:col-span-2">
             <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Spremanje…' : editing ? 'Spremi izmjene' : 'Kreiraj zaposlenika'}
+              {saving ? 'Spremanje…' : editing ? 'Spremi izmene' : 'Kreiraj zaposlenika'}
             </button>
           </div>
         </form>
@@ -505,7 +505,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
       }
       await assignedQuery.refetch();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Promjena uloge nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Promena uloge nije uspela.');
     }
   }
 
@@ -560,7 +560,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
                       : 'border-gray-300 text-primary-600 dark:border-gray-600'
                   }`}
                 >
-                  {isAssigned ? 'Ukloni' : 'Dodijeli'}
+                  {isAssigned ? 'Ukloni' : 'Dodeli'}
                 </button>
               </li>
             );

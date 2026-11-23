@@ -85,17 +85,18 @@ export class ErrorBoundary extends Component<Props, State> {
               height: '100vh',
               padding: '2rem',
               textAlign: 'center',
-              backgroundColor: '#0f0f1a',
-              color: '#fff',
+              // Inline on purpose: this screen must render even when the stylesheet failed to load.
+              backgroundColor: '#0b0d10',
+              color: '#f4f1ea',
             }}
           >
             <h1 style={{ marginBottom: '1rem' }}>Nešto je pošlo po zlu</h1>
-            <p style={{ marginBottom: '0.5rem', color: '#888', maxWidth: '32rem' }}>
+            <p style={{ marginBottom: '0.5rem', color: '#b4bac3', maxWidth: '32rem' }}>
               Aplikacija je naišla na grešku. Pokušajte ponovo — ako se greška ponovi, osvježite
               stranicu.
             </p>
             {/* The cashier's real question is "did I lose the bill?". Answer it. */}
-            <p style={{ marginBottom: '2rem', color: '#888', maxWidth: '32rem' }}>
+            <p style={{ marginBottom: '2rem', color: '#b4bac3', maxWidth: '32rem' }}>
               Nezavršeni računi ostaju sačuvani na terminalu.
             </p>
             <div
@@ -121,7 +122,7 @@ export class ErrorBoundary extends Component<Props, State> {
                   padding: '1rem 2rem',
                   fontSize: '1.1rem',
                   backgroundColor: 'transparent',
-                  color: '#f5a524',
+                  color: '#f7b955',
                   border: '1px solid #f5a524',
                   borderRadius: '8px',
                   cursor: 'pointer',

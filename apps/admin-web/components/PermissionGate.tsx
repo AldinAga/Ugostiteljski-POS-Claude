@@ -60,7 +60,7 @@ export function PermissionRequired({
   if (!permissionsLoaded) {
     return (
       <p role="status" className="py-8 text-center text-gray-500 dark:text-gray-400">
-        Provjera ovlaštenja…
+        Provera ovlaštenja…
       </p>
     );
   }

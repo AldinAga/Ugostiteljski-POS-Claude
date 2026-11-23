@@ -80,6 +80,16 @@ export const formatDate = (date: string | Date, format = 'short') => {
   return `${d.getDate()}. ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}. u ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 };
 
+/**
+ * Business date 'YYYY-MM-DD' -> "17.11.2026." by slicing the string. No Date
+ * object on purpose: parsing would shift the day by the device's UTC offset.
+ * Anything that is not a plain ISO day is returned unchanged.
+ */
+export const formatIsoDay = (iso: string): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return m ? `${m[3]}.${m[2]}.${m[1]}.` : iso;
+};
+
 /** "18:48" in device-local time. */
 export const formatTime = (date: string | Date) => {
   const d = typeof date === 'string' ? new Date(date) : date;

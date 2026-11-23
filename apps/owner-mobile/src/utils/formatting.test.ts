@@ -3,12 +3,25 @@ import {
   accountWord,
   formatCurrency,
   formatDate,
+  formatIsoDay,
   formatMinor,
   formatMinorExact,
   formatNumber,
   formatQuantity,
   formatTime,
 } from './index';
+
+describe('formatIsoDay', () => {
+  it('turns a business date into Serbian day format without timezone shift', () => {
+    expect(formatIsoDay('2026-11-17')).toBe('17.11.2026.');
+    expect(formatIsoDay('2026-01-01T23:59:59Z')).toBe('01.01.2026.');
+  });
+
+  it('leaves non-ISO input untouched', () => {
+    expect(formatIsoDay('')).toBe('');
+    expect(formatIsoDay('danas')).toBe('danas');
+  });
+});
 
 describe('money formatting (Serbian conventions, no Intl)', () => {
   it('formats minor units with para and thousands separators', () => {

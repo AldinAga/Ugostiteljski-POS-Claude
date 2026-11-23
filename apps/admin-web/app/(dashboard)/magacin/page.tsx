@@ -139,7 +139,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Čuvanje skladišta nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje skladišta nije uspelo.');
     }
   }
 
@@ -151,7 +151,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
         data: { isActive: !warehouse.isActive },
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Izmjena statusa nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Izmena statusa nije uspela.');
     }
   }
 
@@ -216,7 +216,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
           </select>
           <div className="md:col-span-2">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmjene' : 'Kreiraj skladište'}
+              {editing ? 'Spremi izmene' : 'Kreiraj skladište'}
             </button>
           </div>
         </form>
@@ -362,7 +362,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Čuvanje dobavljača nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje dobavljača nije uspelo.');
     }
   }
 
@@ -374,7 +374,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
         data: { isActive: !supplier.isActive },
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Izmjena statusa nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Izmena statusa nije uspela.');
     }
   }
 
@@ -463,7 +463,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
           </label>
           <div className="md:col-span-3">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmjene' : 'Kreiraj dobavljača'}
+              {editing ? 'Spremi izmene' : 'Kreiraj dobavljača'}
             </button>
           </div>
         </form>
@@ -593,7 +593,7 @@ function ProductsTab({
     const isTracked = form.get('isTracked') !== 'off';
 
     if (!editing && (!name || !unitOfMeasureId)) {
-      setError('Naziv i jedinica mjere su obavezni.');
+      setError('Naziv i jedinica mere su obavezni.');
       return;
     }
 
@@ -635,7 +635,7 @@ function ProductsTab({
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Čuvanje artikla nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje artikla nije uspelo.');
     }
   }
 
@@ -662,7 +662,7 @@ function ProductsTab({
       });
       setBalanceFor(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unos početnog stanja nije uspio.');
+      setError(err instanceof Error ? err.message : 'Unos početnog stanja nije uspeo.');
     }
   }
 
@@ -719,7 +719,7 @@ function ProductsTab({
             required
             className={inputClass}
           >
-            <option value="">Jedinica mjere</option>
+            <option value="">Jedinica mere</option>
             {units.map((unit) => (
               <option key={unit.id} value={unit.id}>
                 {unit.name} ({unit.abbreviation})
@@ -778,7 +778,7 @@ function ProductsTab({
           </div>
           <div className="md:col-span-3">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmjene' : 'Kreiraj artikal'}
+              {editing ? 'Spremi izmene' : 'Kreiraj artikal'}
             </button>
           </div>
         </form>
@@ -968,7 +968,7 @@ function MovementsTab({
       });
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Korekcija nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Korekcija nije uspela.');
     }
   }
 
@@ -988,7 +988,7 @@ function MovementsTab({
       await recordWastage.mutateAsync({ inventoryProductId, warehouseId, quantityWasted, reason });
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Otpis nije uspio.');
+      setError(err instanceof Error ? err.message : 'Otpis nije uspeo.');
     }
   }
 
@@ -1017,7 +1017,7 @@ function MovementsTab({
       });
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Transfer nije uspio.');
+      setError(err instanceof Error ? err.message : 'Transfer nije uspeo.');
     }
   }
 

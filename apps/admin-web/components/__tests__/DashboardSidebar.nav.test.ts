@@ -41,7 +41,7 @@ describe('admin-web sidebar gating', () => {
     const visible = names(CASHIER);
     for (const hidden of [
       'Artikli',
-      'Jedinice mjere',
+      'Jedinice mere',
       'Lager',
       'Magacin',
       'Nabava',

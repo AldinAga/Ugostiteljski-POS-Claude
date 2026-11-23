@@ -297,6 +297,8 @@ const EXEMPT_ROUTES = new Set<string>([
   // and no secret. What it shows comes from GET /api/setup-status below.
   'GET /',
   'GET /setup.js',
+  // The shared "Nazad na vrh" script of the three pages above: static, no data and no secret.
+  'GET /to-top.js',
   // What the setup page needs to say who this gateway belongs to. By design it carries only
   // names, the licence yes/no and a 4-character fingerprint: no ids, no credential. RESIDUAL RISK,
   // accepted: a guest on the LAN can read the restaurant's name.

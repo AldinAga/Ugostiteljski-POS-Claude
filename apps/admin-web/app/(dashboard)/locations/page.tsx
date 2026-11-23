@@ -119,7 +119,7 @@ export default function LocationsPage() {
       setShowForm(false);
       setEditing(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje lokacije nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje lokacije nije uspelo.');
     }
   }
 
@@ -134,7 +134,7 @@ export default function LocationsPage() {
         await updateLocation.mutateAsync({ id: location.id, data: { isActive: true } });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Promjena statusa lokacije nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Promena statusa lokacije nije uspela.');
     }
   }
 
@@ -334,7 +334,7 @@ export default function LocationsPage() {
 
           <div className="md:col-span-2">
             <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Spremanje…' : editing ? 'Spremi izmjene' : 'Kreiraj lokaciju'}
+              {saving ? 'Spremanje…' : editing ? 'Spremi izmene' : 'Kreiraj lokaciju'}
             </button>
           </div>
         </form>

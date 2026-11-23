@@ -178,7 +178,7 @@ export default function CatalogPage() {
       await deactivateCategory.mutateAsync(category.id);
       if (selectedCategoryId === category.id) setSelectedCategoryId(null);
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : 'Deaktivacija nije uspjela.');
+      setDeleteError(err instanceof Error ? err.message : 'Deaktivacija nije uspela.');
     }
   }
 
@@ -194,7 +194,7 @@ export default function CatalogPage() {
       await deleteCategory.mutateAsync(category.id);
       if (selectedCategoryId === category.id) setSelectedCategoryId(null);
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : 'Brisanje nije uspjelo.');
+      setDeleteError(err instanceof Error ? err.message : 'Brisanje nije uspelo.');
     }
   }
 
@@ -204,7 +204,7 @@ export default function CatalogPage() {
     try {
       await deleteProduct.mutateAsync(product.id);
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : 'Brisanje nije uspjelo.');
+      setDeleteError(err instanceof Error ? err.message : 'Brisanje nije uspelo.');
     }
   }
 
@@ -221,7 +221,7 @@ export default function CatalogPage() {
 
       {!canManage && (
         <p className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-          Za upravljanje katalogom (dodavanje/izmjena kategorija i proizvoda) potrebno je ovlaštenje{' '}
+          Za upravljanje katalogom (dodavanje/izmena kategorija i proizvoda) potrebno je ovlaštenje{' '}
           <code>catalog.manage</code>. Trenutno imate samo prikaz.
         </p>
       )}
@@ -603,7 +603,7 @@ function CategoryFormModal({
       try {
         await onUploadImage(category.id, file);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Upload slike nije uspio.');
+        setError(err instanceof Error ? err.message : 'Upload slike nije uspeo.');
       } finally {
         setUploading(false);
       }
@@ -643,8 +643,8 @@ function CategoryFormModal({
           } catch (err) {
             setError(
               err instanceof Error
-                ? `Kategorija je kreirana, ali upload slike nije uspio: ${err.message}`
-                : 'Kategorija je kreirana, ali upload slike nije uspio.'
+                ? `Kategorija je kreirana, ali upload slike nije uspeo: ${err.message}`
+                : 'Kategorija je kreirana, ali upload slike nije uspeo.'
             );
             return;
           }
@@ -652,7 +652,7 @@ function CategoryFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
     } finally {
       setSaving(false);
     }
@@ -805,7 +805,7 @@ function ProductFormModal({
       try {
         await onUploadImage(product.id, file);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Upload slike nije uspio.');
+        setError(err instanceof Error ? err.message : 'Upload slike nije uspeo.');
       } finally {
         setUploading(false);
       }
@@ -830,7 +830,7 @@ function ProductFormModal({
     }
     const basePriceMinor = displayToMinor(priceStr);
     if (!priceStr || basePriceMinor <= 0) {
-      setError('Cijena mora biti veća od 0.');
+      setError('Cena mora biti veća od 0.');
       return;
     }
 
@@ -876,8 +876,8 @@ function ProductFormModal({
           } catch (err) {
             setError(
               err instanceof Error
-                ? `Proizvod je kreiran, ali upload slike nije uspio: ${err.message}`
-                : 'Proizvod je kreiran, ali upload slike nije uspio.'
+                ? `Proizvod je kreiran, ali upload slike nije uspeo: ${err.message}`
+                : 'Proizvod je kreiran, ali upload slike nije uspeo.'
             );
             return;
           }
@@ -885,7 +885,7 @@ function ProductFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
     } finally {
       setSaving(false);
     }
@@ -955,7 +955,7 @@ function ProductFormModal({
           </div>
           <div className="flex flex-col">
             <label htmlFor="prod-price" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Cijena ({product?.currency ?? 'BAM'})
+              Cena ({product?.currency ?? 'BAM'})
             </label>
             <input
               id="prod-price"

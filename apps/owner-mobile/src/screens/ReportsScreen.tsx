@@ -23,7 +23,7 @@ import {
   revenueShare,
   totalDailySales,
 } from '../api/analyticsApi';
-import { accountWord, formatMinor, formatQuantity } from '../utils';
+import { accountWord, formatIsoDay, formatMinor, formatQuantity } from '../utils';
 
 const RANGE_OPTIONS: Array<ChipOption<RangePresetKey>> = RANGE_PRESETS.map((preset) => ({
   value: preset.key,
@@ -137,7 +137,9 @@ export function ReportsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.filters}>
-        <LocationSwitcher />
+        <View style={styles.switcher}>
+          <LocationSwitcher />
+        </View>
         {scope === 'all' && locations.length > 1 ? (
           <Text style={[styles.rangeText, { color: theme.colors.textSecondary }]}>
             Izveštaj za: {locations[0]?.name}
@@ -153,7 +155,7 @@ export function ReportsScreen() {
       </View>
 
       <Text style={[styles.rangeText, { color: theme.colors.textSecondary }]}>
-        Period: {range.from} - {range.to}
+        Period: {formatIsoDay(range.from)} – {formatIsoDay(range.to)}
       </Text>
 
       <DataFreshnessBar lastUpdatedAt={report.lastUpdatedAt} offline={report.offline} />
@@ -209,11 +211,11 @@ export function ReportsScreen() {
                     { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
                   ]}
                   accessible
-                  accessibilityLabel={`${row.businessDate}: promet ${formatMinor(row.grossRevenueMinor)}, ${row.orderCount} ${accountWord(row.orderCount)}.`}
+                  accessibilityLabel={`${formatIsoDay(row.businessDate)}: promet ${formatMinor(row.grossRevenueMinor)}, ${row.orderCount} ${accountWord(row.orderCount)}.`}
                 >
                   <View style={styles.rowMain}>
                     <Text style={[styles.rowTitle, { color: theme.colors.text }]}>
-                      {row.businessDate}
+                      {formatIsoDay(row.businessDate)}
                     </Text>
                     <Text style={[styles.rowSub, { color: theme.colors.textSecondary }]}>
                       {row.orderCount} {accountWord(row.orderCount)} · PDV{' '}
@@ -293,6 +295,8 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     gap: 4,
   },
+  // Pill sits on the page gutter; the chip scrollers below pad inside their own content.
+  switcher: { paddingHorizontal: 16 },
   rangeText: {
     fontSize: 12,
     paddingHorizontal: 16,

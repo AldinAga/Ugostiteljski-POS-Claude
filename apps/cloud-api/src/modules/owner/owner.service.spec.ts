@@ -339,6 +339,11 @@ describe('OwnerService', () => {
       expect(types).not.toContain('alert');
       // Sortirano opadajuće po timestamp-u: payment (10:00) pre order (09:00).
       expect(dashboard.recentActivity[0].type).toBe('payment');
+      // The owner app prints this sentence as-is, so the amount must already be "1.611,20 RSD",
+      // never a bare major-unit number such as "1611.2 RSD".
+      for (const item of dashboard.recentActivity) {
+        expect(item.description).toMatch(/ - \d{1,3}(\.\d{3})*,\d{2} RSD$/);
+      }
     });
 
     it('getOwnerDashboard vraća byLocation razbijanje samo za lokacije POZIVAOCEVOG tenant-a', async () => {

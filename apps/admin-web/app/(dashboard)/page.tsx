@@ -81,8 +81,8 @@ export default function DashboardPage() {
           role="alert"
           className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
         >
-          Ovlaštenja nije bilo moguće učitati ({permissionsError}). Dio sučelja je sakriven dok se
-          ne osvježe.
+          Ovlaštenja nije bilo moguće učitati ({permissionsError}). Deo sučelja je sakriven dok se
+          ne osveže.
         </p>
       )}
 
@@ -115,14 +115,14 @@ export default function DashboardPage() {
           loading={salesQuery.isLoading}
           unavailable={salesUnavailable}
           value={formatMoney(todayRow?.grossRevenueMinor ?? 0, currency)}
-          hint={`Poslovni dan ${today}`}
+          hint={`Poslovni dan ${formatIsoDate(today)}`}
         />
         <StatCard
           title="Narudžbe danas"
           loading={salesQuery.isLoading}
           unavailable={salesUnavailable}
           value={String(todayRow?.orderCount ?? 0)}
-          hint={`Poslovni dan ${today}`}
+          hint={`Poslovni dan ${formatIsoDate(today)}`}
         />
         <StatCard
           title="Aktivne lokacije"
@@ -180,7 +180,7 @@ export default function DashboardPage() {
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <caption className="sr-only">
-                Dnevna prodaja od {range.from} do {range.to}
+                Dnevna prodaja od {formatIsoDate(range.from)} do {formatIsoDate(range.to)}
               </caption>
               <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
                 <tr>

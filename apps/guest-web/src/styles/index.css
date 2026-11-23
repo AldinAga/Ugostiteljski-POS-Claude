@@ -283,29 +283,52 @@ button {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
 }
 
+/* Phones: two rows. Row 1 = venue name (+ DEMO chip), row 2 = table chip, so the name gets the
+   full width and a name like "Demo Restoran & Bar" is never squeezed into an ellipsis. From
+   480px up everything fits on one row. */
 .guest-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--spacing-md);
+  column-gap: var(--spacing-md);
+  row-gap: var(--spacing-sm);
   margin-bottom: var(--spacing-lg);
 }
-
-/* On a 390px phone the venue name and the table label must share one row: the name
-   wraps to at most two lines (ellipsis only past that), the table label is a compact chip
-   that never wraps. */
 .guest-header .logo {
-  flex: 1;
+  grid-column: 1;
+  grid-row: 1;
   min-width: 0;
+}
+.guest-header .demo-chip {
+  grid-column: 2;
+  grid-row: 1;
+}
+.guest-header .guest-header-table {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: start;
 }
 .guest-header .logo-wordmark {
   min-width: 0;
+  font-size: clamp(1rem, 4.6vw, var(--font-size-lg));
   line-height: 1.15;
-  overflow-wrap: anywhere;
+  /* Words break at spaces; break-word is only a guard for one endless token. */
+  overflow-wrap: break-word;
+  /* Last-resort guard for extremely long names: 3 lines, then ellipsis. */
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
+}
+@media (min-width: 480px) {
+  .guest-header {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .guest-header .guest-header-table {
+    grid-column: 3;
+    grid-row: 1;
+  }
 }
 
 /* Feature #9: marks a demo tenant (tenants.is_demo). Token colours only. */
@@ -326,7 +349,7 @@ button {
 
 .guest-header-table {
   flex-shrink: 0;
-  max-width: 50%;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

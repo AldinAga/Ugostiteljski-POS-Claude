@@ -176,7 +176,7 @@
   --color-text-secondary: #5d636b;
   --color-text-muted: #6b7079;
   --color-border: #e3dfd6;
-  --color-border-strong: #8f949b;
+  --color-border-strong: #80858c;
 
   /*
    * The bright tier exists to be legible on a DARK background, so on white
@@ -734,7 +734,8 @@ body {
 }
 
 .form-error {
-  background-color: rgba(248, 113, 113, 0.12);
+  background-color: rgba(255, 107, 107, 0.14);
+  background-color: color-mix(in srgb, var(--color-danger) 14%, transparent);
   border: 1px solid var(--color-danger);
   color: var(--color-text-primary);
   padding: var(--spacing-sm) var(--spacing-md);
@@ -863,7 +864,8 @@ body {
 .login-card .pairing-hint {
   margin: var(--spacing-md) 0 0;
   font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
+  /* Muted measured 4.19:1 on the light raised surface; secondary is 5.10:1 there. */
+  color: var(--color-text-secondary);
 }
 
 .login-card .pairing-hint a {
@@ -993,7 +995,8 @@ body {
 }
 
 .approval-banner {
-  background-color: rgba(251, 191, 36, 0.12);
+  background-color: rgba(255, 181, 71, 0.14);
+  background-color: color-mix(in srgb, var(--color-warning) 14%, transparent);
   border: 1px solid var(--color-warning);
   color: var(--color-text-primary);
 }
@@ -1935,6 +1938,11 @@ body {
 /* Modal (quantity picker) */
 .modal-overlay {
   position: fixed;
+  /* Longhands first: WebViews without `inset` would otherwise lose the full-screen backdrop. */
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgba(5, 6, 8, 0.66);
   display: flex;
@@ -3430,6 +3438,11 @@ body {
   color: #f59e0b;
 }
 
+/* The bright amber is 1.9:1 on the light background; the deep accent is 4.9:1. */
+.light .theme-toggle-icon--sun {
+  color: var(--color-accent);
+}
+
 .theme-toggle-icon--moon {
   color: var(--color-accent);
 }
@@ -3508,6 +3521,11 @@ body {
   font-size: var(--font-size-sm);
   font-weight: 500;
   color: var(--color-text-secondary);
+}
+
+/* Secondary text measured 4.42:1 on the tinted, active light chip; primary is above 14:1. */
+.light .table-summary-label {
+  color: var(--color-text-primary);
 }
 
 .table-summary-chip--active {

@@ -322,7 +322,7 @@ function StockItemDetailModal({
             </p>
           </div>
           <div className="admin-card p-3">
-            <p className="text-xs text-gray-500 dark:text-gray-400">Jedinica mjere</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Jedinica mere</p>
             <p className="text-xl font-bold text-gray-900 dark:text-white">{unitAbbreviation}</p>
           </div>
           <div className="admin-card p-3">

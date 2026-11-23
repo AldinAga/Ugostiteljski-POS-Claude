@@ -44,7 +44,7 @@ const TENANT_TOGGLEABLE_MODULES: { key: string; name: string; warning?: string }
   { key: 'inventory', name: 'Zalihe' },
   { key: 'procurement', name: 'Nabava' },
   { key: 'analytics', name: 'Analitika i izveštaji' },
-  { key: 'notifications', name: 'Obavijesti' },
+  { key: 'notifications', name: 'Obaveštenja' },
   { key: 'delivery', name: 'Dostava (Wolt/Glovo)' },
 ];
 
@@ -57,7 +57,7 @@ export default function SettingsPage() {
   if (!permissionsLoaded && !canManageSettings && !canManageModules) {
     return (
       <p role="status" className="py-8 text-center text-gray-500 dark:text-gray-400">
-        Provjera ovlaštenja…
+        Provera ovlaštenja…
       </p>
     );
   }
@@ -111,7 +111,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
       await updateTenant.mutateAsync({ id: tenantId, data: { name } });
       setSaved(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
     }
   }
 
@@ -147,7 +147,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
           </div>
           <div className="flex flex-col">
             <label htmlFor="tenant-slug" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Slug (nepromjenjiv)
+              Slug (nepromenljiv)
             </label>
             <input
               id="tenant-slug"
@@ -179,7 +179,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
             </div>
           ) : (
             <p className="text-sm text-gray-500 dark:text-gray-400 md:col-span-2">
-              Za izmjenu je potrebno ovlaštenje <code>settings.manage</code>.
+              Za izmenu je potrebno ovlaštenje <code>settings.manage</code>.
             </p>
           )}
         </form>
@@ -227,7 +227,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
     try {
       await uploadLogo.mutateAsync({ tenantId, file });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Otpremanje loga nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Otpremanje loga nije uspelo.');
     }
   }
 
@@ -237,7 +237,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
     try {
       await uploadBackground.mutateAsync({ tenantId, file });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Otpremanje pozadine nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Otpremanje pozadine nije uspelo.');
     }
   }
 
@@ -253,7 +253,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
       });
       setSaved(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje boje nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje boje nije uspelo.');
     }
   }
 
@@ -266,7 +266,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
       </h2>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
         Vaš logo, boja i naslovna fotografija prikazuju se gostu u meniju kojeg otvara skeniranjem
-        QR koda, kao i ovdje u Upravljanju lokalom.
+        QR koda, kao i ovde u Upravljanju lokalom.
       </p>
 
       <div className="grid gap-6 sm:grid-cols-2">
@@ -340,7 +340,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
           className="h-9 w-14 cursor-pointer rounded border disabled:cursor-not-allowed dark:border-gray-600"
         />
         <span className="text-xs text-gray-400">
-          {branding.primaryColor ?? `${DEFAULT_ACCENT} (podrazumijevana)`}
+          {branding.primaryColor ?? `${DEFAULT_ACCENT} (podrazumevana)`}
         </span>
       </div>
 
@@ -356,7 +356,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
       )}
       {!canEdit && (
         <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
-          Za izmjenu brendiranja potrebno je ovlaštenje <code>settings.manage</code>.
+          Za izmenu brendiranja potrebno je ovlaštenje <code>settings.manage</code>.
         </p>
       )}
     </section>
@@ -379,8 +379,8 @@ function ModuleTogglesSection() {
 
   async function apply(moduleKey: string, name: string, enabled: boolean, warning?: string) {
     const question = enabled
-      ? `Ponovno uključiti modul "${name}" za cijelu organizaciju?`
-      : `Isključiti modul "${name}" za cijelu organizaciju?${warning ? `\n\n${warning}` : ''}`;
+      ? `Ponovno uključiti modul "${name}" za celu organizaciju?`
+      : `Isključiti modul "${name}" za celu organizaciju?${warning ? `\n\n${warning}` : ''}`;
     if (!confirm(question)) return;
 
     setError(null);
@@ -492,7 +492,7 @@ function DeliverySettingsSection() {
       <p className="mb-1 text-sm text-gray-500 dark:text-gray-400">
         Unesite ovde API ključ i webhook secret koje dobijete od Wolt/Glovo partner portala kada se
         prijavite kao njihov partner restoran. Sistem ih čuva enkriptovano — jednom sačuvani, ovi
-        podaci se više nigdje ne prikazuju u cijelosti, samo oznaka da su podešeni.
+        podaci se više nigde ne prikazuju u celosti, samo oznaka da su podešeni.
       </p>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
         Webhook URL koji treba dati Wolt/Glovo timu je adresa vašeg cloud-api servera +{' '}
@@ -596,7 +596,7 @@ function DeliveryPlatformForm({
       if (apiKeyInput) apiKeyInput.value = '';
       if (webhookInput) webhookInput.value = '';
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
     }
   }
 
@@ -739,7 +739,7 @@ function WebhookEndpointsSection() {
       setRevealedSecret({ id: created.id, secret: created.secret });
       formRef.current?.reset();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Kreiranje nije uspjelo.');
+      setFormError(err instanceof Error ? err.message : 'Kreiranje nije uspelo.');
     }
   }
 
@@ -769,9 +769,9 @@ function WebhookEndpointsSection() {
         Webhook integracije
       </h2>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-        Sistem šalje potpisan POST zahtjev na jedan aktivan endpoint kada se dogodi poslovni događaj
+        Sistem šalje potpisan POST zahtev na jedan aktivan endpoint kada se dogodi poslovni događaj
         (npr. nova narudžba). Ako imate više uključenih endpoint-a, koristi se samo prvi —
-        isključite neiskorišćene da izbjegnete zabunu.
+        isključite neiskorišćene da izbegnete zabunu.
         {enabledCount > 1 && (
           <span className="ml-1 font-medium text-amber-600 dark:text-amber-400">
             Trenutno je uključeno {enabledCount} endpoint-a — samo jedan se stvarno koristi.

@@ -24,7 +24,7 @@ function formatMoney(value: number) {
 const COLUMNS: { key: SortKey; label: string }[] = [
   { key: 'revenue', label: 'Promet danas' },
   { key: 'orderCount', label: 'Broj narudžbina' },
-  { key: 'averageTicket', label: 'Prosječan račun' },
+  { key: 'averageTicket', label: 'Prosečan račun' },
   { key: 'revenueChangePct', label: 'Trend vs juče' },
 ];
 
@@ -105,7 +105,7 @@ export default function LocationsComparePage() {
           <Store className="h-8 w-8" strokeWidth={1.5} />
           <p className="font-medium text-gray-700 dark:text-gray-300">Samo jedna lokacija</p>
           <p className="text-sm">
-            Poređenje ima smisla tek kad tenant ima dvije ili više lokacija.
+            Poređenje ima smisla tek kad tenant ima dve ili više lokacija.
           </p>
         </div>
       ) : (

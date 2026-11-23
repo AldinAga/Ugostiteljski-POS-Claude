@@ -67,8 +67,8 @@ export default function TablesLayoutPage() {
         </h1>
         <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
           {canManage
-            ? 'Prevucite sto da promijenite njegovu poziciju na planu prostorije.'
-            : 'Pregled rasporeda. Za izmjenu je potrebno ovlaštenje settings.manage.'}
+            ? 'Prevucite sto da promenite njegovu poziciju na planu prostorije.'
+            : 'Pregled rasporeda. Za izmenu je potrebno ovlaštenje settings.manage.'}
         </p>
       </div>
 
@@ -401,7 +401,7 @@ function TableFormModal({
     const capacity = Number(form.get('capacity'));
 
     if (!Number.isInteger(number) || number < 1) {
-      setError('Broj stola mora biti pozitivan cijeli broj.');
+      setError('Broj stola mora biti pozitivan ceo broj.');
       return;
     }
 
@@ -430,7 +430,7 @@ function TableFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
     } finally {
       setSaving(false);
     }
@@ -444,7 +444,7 @@ function TableFormModal({
       await onDeactivate(table.id);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Deaktivacija nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Deaktivacija nije uspela.');
       setSaving(false);
     }
   }
@@ -486,7 +486,7 @@ function TableFormModal({
           </div>
           <div className="flex flex-col">
             <label htmlFor="capacity" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Kapacitet (broj mjesta)
+              Kapacitet (broj mesta)
             </label>
             <input
               id="capacity"

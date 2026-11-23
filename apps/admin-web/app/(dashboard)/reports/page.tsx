@@ -21,6 +21,7 @@ import {
 } from '@/hooks';
 import { apiClient } from '@/api/client';
 import { PERMISSIONS } from '@/lib/permissions';
+import DateField from '@/components/DateField';
 import PermissionGate, { PermissionRequired } from '@/components/PermissionGate';
 import { PaymentsByMethodReport } from '@/components/reports/PaymentsByMethodReport';
 import { formatIsoDate, formatMinorAmount, formatShare } from '@/lib/money';
@@ -258,7 +259,7 @@ function ReportsView() {
       link.remove();
       URL.revokeObjectURL(objectUrl);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Izvoz nije uspio.');
+      setExportError(err instanceof Error ? err.message : 'Izvoz nije uspeo.');
     }
   }
 
@@ -283,24 +284,16 @@ function ReportsView() {
           </select>
         </div>
         <div className="flex flex-col">
-          <label className="mb-1 text-xs text-gray-500 dark:text-gray-400">Od</label>
-          <input
-            type="date"
-            value={from}
-            max={to}
-            onChange={(e) => onManualFromChange(e.target.value)}
-            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
-          />
+          <label htmlFor="reports-from" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            Od
+          </label>
+          <DateField id="reports-from" value={from} max={to} onChange={onManualFromChange} />
         </div>
         <div className="flex flex-col">
-          <label className="mb-1 text-xs text-gray-500 dark:text-gray-400">Do</label>
-          <input
-            type="date"
-            value={to}
-            min={from}
-            onChange={(e) => onManualToChange(e.target.value)}
-            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
-          />
+          <label htmlFor="reports-to" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            Do
+          </label>
+          <DateField id="reports-to" value={to} min={from} onChange={onManualToChange} />
         </div>
         <button
           type="button"

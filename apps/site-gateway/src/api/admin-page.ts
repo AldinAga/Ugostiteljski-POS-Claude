@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { GATEWAY_TOKENS_CSS, SETUP_HTML, SETUP_JS, renderChooserHtml } from './setup-page.js';
+import { BACK_TO_TOP_CSS, BACK_TO_TOP_HTML, BACK_TO_TOP_JS } from './back-to-top.js';
 
 /**
  * Local service page for linking this gateway to the cloud (the code from admin-web's
@@ -140,25 +141,12 @@ const PAGE_HTML = `<!doctype html>
   @keyframes banner-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
   .code-input { font: 700 1.35rem var(--mono); letter-spacing: .14em; text-transform: uppercase; }
   [hidden] { display: none !important; }
-  /* Back to top: shown by /admin/app.js after one screen of scroll. Safe-area margins keep it clear
-     of the home indicator and rounded corners on a tablet. */
-  .to-top { position: fixed; right: max(1rem, env(safe-area-inset-right)); bottom: max(1rem, env(safe-area-inset-bottom));
-    z-index: 30; width: auto; min-width: 48px; min-height: 48px; padding: .6rem 1rem; border-radius: 999px;
-    border: 1px solid var(--border-strong); background: var(--raised); color: var(--text); font: inherit; font-weight: 600;
-    font-size: .95rem; cursor: pointer; box-shadow: 0 8px 24px -8px rgba(0,0,0,.7);
-    opacity: 0; transform: translateY(8px); pointer-events: none; visibility: hidden;
-    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out), visibility 0s linear 160ms; }
-  .to-top.show { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition-delay: 0s; }
-  .to-top:active { transform: scale(.97); }
-  @media (hover: hover) and (pointer: fine) { .to-top:hover { background: var(--border); } }
   @media (prefers-reduced-motion: reduce) {
     .spinner { animation: none; opacity: .7; }
     .banner { animation: none; }
     .btn:hover:not(:disabled), .btn:active { transform: none; }
-    .to-top, .to-top.show { transition: none; transform: none; }
-    .to-top:active { transform: none; }
   }
-</style>
+${BACK_TO_TOP_CSS}</style>
 </head>
 <body>
 <main>
@@ -254,7 +242,7 @@ const PAGE_HTML = `<!doctype html>
     <p id="sync-msg" class="msg" role="status"></p>
   </section>
 </main>
-<button id="to-top" class="to-top" type="button" aria-label="Nazad na vrh">↑ Nazad na vrh</button>
+${BACK_TO_TOP_HTML}
 <script src="/admin/app.js"></script>
 </body>
 </html>`;
@@ -575,20 +563,6 @@ ${CLOUD_STATUS_JS}
   });
   tokenInput.addEventListener('change', loadCloud);
 
-  // Back to top: appears once the page has been scrolled past one screen. Smooth scrolling is
-  // skipped when the user asked for reduced motion.
-  const toTop = $('to-top');
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  function syncToTop() {
-    toTop.classList.toggle('show', window.scrollY > window.innerHeight);
-  }
-  window.addEventListener('scroll', syncToTop, { passive: true });
-  window.addEventListener('resize', syncToTop);
-  toTop.addEventListener('click', () => {
-    window.scrollTo({ top: 0, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
-  });
-  syncToTop();
-
   loadCloud();
   loadDevices();
   loadSync();
@@ -634,6 +608,13 @@ export function registerAdminPage(gateway: FastifyInstance, options: AdminPageOp
       .type('text/html; charset=utf-8')
       .header('cache-control', 'no-store')
       .send(PAGE_HTML);
+  });
+
+  gateway.get('/to-top.js', async (_request, reply) => {
+    return reply
+      .type('application/javascript; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .send(BACK_TO_TOP_JS);
   });
 
   gateway.get('/admin/app.js', async (_request, reply) => {

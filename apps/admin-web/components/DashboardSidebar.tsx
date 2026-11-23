@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -19,6 +19,7 @@ import {
   ShoppingCart,
   Store,
   UtensilsCrossed,
+  X,
   BookOpen,
   Users,
   Warehouse,
@@ -73,7 +74,7 @@ export const navigation: readonly NavItem[] = [
   },
   { name: 'Katalog', href: '/catalog', icon: BookOpen, anyOf: [PERMISSIONS.CATALOG_VIEW] },
   { name: 'Artikli', href: '/items', icon: Package, anyOf: [STOCK] },
-  { name: 'Jedinice mjere', href: '/units-of-measure', icon: Scale, anyOf: [STOCK] },
+  { name: 'Jedinice mere', href: '/units-of-measure', icon: Scale, anyOf: [STOCK] },
   { name: 'Lager', href: '/inventory', icon: Warehouse, anyOf: [STOCK] },
   { name: 'Magacin', href: '/magacin', icon: Boxes, anyOf: [STOCK] },
   { name: 'Raspored stolova', href: '/tables', icon: Armchair, anyOf: [PERMISSIONS.VENUE_VIEW] },
@@ -115,25 +116,80 @@ export function activeHref(pathname: string, items: readonly NavItem[]): string 
   return best;
 }
 
-export default function DashboardSidebar() {
+export interface DashboardSidebarProps {
+  /** Below lg the sidebar is an off-canvas drawer; this is its open state. */
+  mobileOpen: boolean;
+  onMobileClose: () => void;
+  /** At lg+ the sidebar collapses to a 64px icon rail. */
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  /** Focus goes back here when the drawer closes (the hamburger in the header). */
+  returnFocusRef?: RefObject<HTMLElement | null>;
+}
+
+export default function DashboardSidebar({
+  mobileOpen,
+  onMobileClose,
+  collapsed,
+  onToggleCollapsed,
+  returnFocusRef,
+}: DashboardSidebarProps) {
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
   const { user, logout } = useAuthStore();
   const items = visibleNavigation(user?.permissions);
   const tenantId = user?.tenantId ?? '';
   const tenantQuery = useTenant(tenantId, { enabled: Boolean(tenantId) });
   const logoUrl = tenantQuery.data?.branding?.logoUrl as string | undefined;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  // Labels hide only in the desktop rail; the mobile drawer is always full width.
+  const railHide = collapsed ? 'lg:hidden' : '';
+
+  // Drawer behaviour: Escape closes, body does not scroll behind it, focus moves
+  // in on open and back to the hamburger on close.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const returnTo = returnFocusRef?.current;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onMobileClose();
+    };
+    document.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+      returnTo?.focus();
+    };
+  }, [mobileOpen, onMobileClose, returnFocusRef]);
+
+  // Navigating (also back/forward) always closes the drawer.
+  useEffect(() => {
+    onMobileClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
 
   return (
-    <aside
-      className={`glass-panel fixed left-0 top-0 h-full border-r transition-all duration-200 z-40 ${collapsed ? 'w-16' : 'w-64'}`}
-      aria-label="Glavno navigacijsko meni"
-    >
-      <div className="flex flex-col h-full">
-        {/* Brand */}
-        <div className="flex items-center justify-between h-16 px-4 border-b border-gray-200 dark:border-gray-700">
-          {!collapsed && (
-            <Link href="/" className="flex items-center gap-2.5">
+    <>
+      {mobileOpen && (
+        <div
+          data-testid="sidebar-backdrop"
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          aria-hidden="true"
+          onClick={onMobileClose}
+        />
+      )}
+      <aside
+        id="dashboard-sidebar"
+        className={`glass-panel fixed left-0 top-0 h-full w-64 border-r z-50 lg:z-40 transition-[transform,visibility,width] duration-200 motion-reduce:transition-none ${
+          collapsed ? 'lg:w-16' : ''
+        } ${mobileOpen ? 'translate-x-0' : '-translate-x-full max-lg:invisible'} lg:translate-x-0`}
+        aria-label="Glavno navigacijsko meni"
+      >
+        <div className="flex flex-col h-full">
+          {/* Brand */}
+          <div className="flex items-center justify-between h-16 px-4 border-b border-gray-200 dark:border-gray-700">
+            <Link href="/" className={`flex items-center gap-2.5 ${railHide}`}>
               {logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -148,67 +204,78 @@ export default function DashboardSidebar() {
               )}
               <span className="font-bold text-lg admin-heading">Upravljanje lokalom</span>
             </Link>
-          )}
-          <button
-            onClick={() => setCollapsed(!collapsed)}
-            className="p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-            aria-label={collapsed ? 'Proširi meni' : 'Svedi meni'}
-          >
-            {collapsed ? (
-              <ChevronRight className="w-5 h-5 text-gray-600 dark:text-gray-300" />
-            ) : (
-              <ChevronLeft className="w-5 h-5 text-gray-600 dark:text-gray-300" />
+            <button
+              type="button"
+              ref={closeRef}
+              onClick={onMobileClose}
+              className="lg:hidden p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+              aria-label="Zatvori meni"
+            >
+              <X className="w-5 h-5 text-gray-600 dark:text-gray-300" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleCollapsed}
+              className="hidden lg:block p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+              aria-label={collapsed ? 'Proširi meni' : 'Svedi meni'}
+            >
+              {collapsed ? (
+                <ChevronRight className="w-5 h-5 text-gray-600 dark:text-gray-300" />
+              ) : (
+                <ChevronLeft className="w-5 h-5 text-gray-600 dark:text-gray-300" />
+              )}
+            </button>
+          </div>
+
+          {/* Navigation */}
+          <nav className="flex-1 py-4 px-2 overflow-y-auto" aria-label="Glavna navigacija">
+            <ul className="space-y-1" role="list">
+              {items.map((item) => {
+                const isActive = activeHref(pathname, items) === item.href;
+                const Icon = item.icon;
+                return (
+                  <li key={item.name}>
+                    <Link
+                      href={item.href}
+                      className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors ${
+                        isActive
+                          ? 'bg-primary-50 font-semibold text-primary-700 shadow-[inset_3px_0_0_0_#f5a524] dark:bg-primary-500/15 dark:text-primary-400'
+                          : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                      }`}
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={onMobileClose}
+                    >
+                      <Icon className="w-[18px] h-[18px] flex-shrink-0" strokeWidth={2} />
+                      <span className={`font-medium text-sm ${railHide}`}>{item.name}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+
+          {/* User section */}
+          <div className="p-4 border-t border-gray-200 dark:border-gray-700">
+            {user && (
+              <div className={`mb-4 ${railHide}`}>
+                <p className="font-medium text-gray-900 dark:text-white truncate">{user.name}</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{user.email}</p>
+              </div>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              aria-label="Odjava"
+              className={`flex items-center gap-2 w-full px-3 py-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
+                collapsed ? 'lg:justify-center' : ''
+              }`}
+            >
+              <LogOut className="w-[18px] h-[18px] flex-shrink-0" strokeWidth={2} />
+              <span className={`text-sm ${railHide}`}>Odjava</span>
+            </button>
+          </div>
         </div>
-
-        {/* Navigation */}
-        <nav className="flex-1 py-4 px-2 overflow-y-auto" aria-label="Glavna navigacija">
-          <ul className="space-y-1" role="list">
-            {items.map((item) => {
-              const isActive = activeHref(pathname, items) === item.href;
-              const Icon = item.icon;
-              return (
-                <li key={item.name}>
-                  <Link
-                    href={item.href}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors ${
-                      isActive
-                        ? 'bg-primary-50 font-semibold text-primary-700 shadow-[inset_3px_0_0_0_#f5a524] dark:bg-primary-500/15 dark:text-primary-400'
-                        : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
-                    }`}
-                    aria-current={isActive ? 'page' : undefined}
-                  >
-                    <Icon className="w-[18px] h-[18px] flex-shrink-0" strokeWidth={2} />
-                    {!collapsed && <span className="font-medium text-sm">{item.name}</span>}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        {/* User section */}
-        <div className="p-4 border-t border-gray-200 dark:border-gray-700">
-          {!collapsed && user && (
-            <div className="mb-4">
-              <p className="font-medium text-gray-900 dark:text-white truncate">{user.name}</p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{user.email}</p>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => void logout()}
-            aria-label="Odjava"
-            className={`flex items-center gap-2 w-full px-3 py-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
-              collapsed ? 'justify-center' : ''
-            }`}
-          >
-            <LogOut className="w-[18px] h-[18px] flex-shrink-0" strokeWidth={2} />
-            {!collapsed && <span className="text-sm">Odjava</span>}
-          </button>
-        </div>
-      </div>
-    </aside>
+      </aside>
+    </>
   );
 }

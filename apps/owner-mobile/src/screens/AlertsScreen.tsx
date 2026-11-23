@@ -155,7 +155,9 @@ export function AlertsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.filters}>
-        <LocationSwitcher />
+        <View style={styles.switcher}>
+          <LocationSwitcher />
+        </View>
         <FilterChips
           groupLabel="Status"
           options={STATUS_OPTIONS}
@@ -318,6 +320,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  switcher: { paddingHorizontal: 16 },
   filters: {
     paddingTop: 12,
     gap: 4,

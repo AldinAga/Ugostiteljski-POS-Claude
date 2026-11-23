@@ -19,13 +19,14 @@ import {
 import type { CreatePurchaseOrderLineDto } from '@/types';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import DateField from '@/components/DateField';
 import { formatMinorAmount, formatQuantity } from '@/lib/money';
 
 const PO_STATUS: Record<string, string> = {
   draft: 'Nacrt',
   submitted: 'Poslano',
   confirmed: 'Potvrđeno',
-  partially_received: 'Djelomično primljeno',
+  partially_received: 'Delimično primljeno',
   received: 'Primljeno',
   cancelled: 'Otkazano',
 };
@@ -103,7 +104,7 @@ export default function ProcurementPage() {
       setLines([{ inventoryProductId: '', quantity: 1, unitCostMinor: 0 }]);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kreiranje naloga nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Kreiranje naloga nije uspelo.');
     }
   }
 
@@ -122,7 +123,7 @@ export default function ProcurementPage() {
     try {
       await receivePo.mutateAsync({ id: orderId, tenantId, data: { warehouseId, receivedByLine } });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Prijem nije uspio.');
+      setError(err instanceof Error ? err.message : 'Prijem nije uspeo.');
     }
   }
 
@@ -180,11 +181,7 @@ export default function ProcurementPage() {
                     </option>
                   ))}
                 </select>
-                <input
-                  name="expectedDeliveryDate"
-                  type="date"
-                  className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-                />
+                <DateField name="expectedDeliveryDate" aria-label="Očekivana isporuka" optional />
               </div>
               {lines.map((line, index) => (
                 <div key={index} className="grid gap-3 md:grid-cols-3">
@@ -228,7 +225,7 @@ export default function ProcurementPage() {
                       setLines(next);
                     }}
                     className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-                    placeholder="Cijena (minor)"
+                    placeholder="Cena (minor)"
                   />
                 </div>
               ))}
