@@ -41,8 +41,11 @@ const RETRY_LATER_MESSAGE = 'Fiskalni račun će biti izdat naknadno.';
 // must not promise a later invoice (see RETRY_LATER_MESSAGE, which is only true while it retries).
 const NOT_ISSUED_MESSAGE = 'Fiskalni račun nije izdat. Izdajte ga ručno.';
 
-const CALL_FAILED_RETRY_LATER_MESSAGE =
-  'Fiskalizacija trenutno nije uspela, biće ponovljena automatski. Uplata je uspešno evidentirana.';
+// Nothing retries the till->gateway call. If the request landed before the failure (timeout,
+// 5xx) the gateway already holds a pending document its worker will issue, so a manual issue
+// could duplicate it; if it never landed, nothing will issue it. Hence: unknown, check first.
+const CALL_FAILED_UNKNOWN_MESSAGE =
+  'Ne znamo da li je fiskalni račun izdat, jer veza sa fiskalnim servisom nije uspela. Uplata je evidentirana. Proverite da li je račun izdat pre nego što ga izdate ručno.';
 
 /** Outcome when `issueFiscalInvoice` returned a document (the gateway call itself succeeded). */
 export function resolveFiscalUiOutcome(
@@ -80,5 +83,5 @@ export function resolveFiscalUiOutcomeForError(mode: FiscalComplianceMode): Fisc
     // silently auto-continuing.
     return { kind: 'blocked', message: REQUIRED_CALL_FAILED_MESSAGE, blocked: true };
   }
-  return { kind: 'retry-later', message: CALL_FAILED_RETRY_LATER_MESSAGE, blocked: false };
+  return { kind: 'retry-later', message: CALL_FAILED_UNKNOWN_MESSAGE, blocked: false };
 }
