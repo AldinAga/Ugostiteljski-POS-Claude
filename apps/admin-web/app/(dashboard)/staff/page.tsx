@@ -16,6 +16,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { PermissionRequired, usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { Employee } from '@/types';
 
 function fullName(employee: Employee) {
@@ -194,16 +195,18 @@ function StaffView() {
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold admin-heading">Zaposlenici</h1>
-        <button
-          type="button"
-          onClick={() => (showForm ? setShowForm(false) : openCreate())}
-          className="btn-primary"
-        >
-          {showForm ? 'Zatvori' : 'Novi zaposlenik'}
-        </button>
-      </div>
+      <PageHeader
+        title="Zaposlenici"
+        actions={
+          <button
+            type="button"
+            onClick={() => (showForm ? setShowForm(false) : openCreate())}
+            className="btn-primary"
+          >
+            {showForm ? 'Zatvori' : 'Novi zaposlenik'}
+          </button>
+        }
+      />
 
       <div className="mb-4">
         <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">

@@ -25,6 +25,7 @@ import DateField from '@/components/DateField';
 import PermissionGate, { PermissionRequired } from '@/components/PermissionGate';
 import { PaymentsByMethodReport } from '@/components/reports/PaymentsByMethodReport';
 import { formatIsoDate, formatMinorAmount, formatShare } from '@/lib/money';
+import { PageHeader } from '@/components/PageHeader';
 import type { AnalyticsReportType, ReportTab } from '@/types';
 
 const formatMinor = formatMinorAmount;
@@ -265,7 +266,7 @@ function ReportsView() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">Izveštaji</h1>
+      <PageHeader title="Izveštaji" />
 
       <div className="mb-6 flex flex-wrap items-end gap-3 admin-card p-4">
         <div className="flex flex-col">

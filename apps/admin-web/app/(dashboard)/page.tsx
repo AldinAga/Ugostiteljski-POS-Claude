@@ -8,6 +8,7 @@ import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import type { DailySalesReportRow } from '@/types';
 import FirstRunCard from '@/components/FirstRunCard';
+import { PageHeader } from '@/components/PageHeader';
 import { formatIsoDate, formatMinorMoney } from '@/lib/money';
 
 function toIsoDate(date: Date) {
@@ -70,9 +71,7 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">
-        Dobrodošli, {user?.name || 'Korisnik'}!
-      </h1>
+      <PageHeader title={`Dobrodošli, ${user?.name || 'Korisnik'}!`} />
 
       <FirstRunCard />
 

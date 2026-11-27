@@ -20,6 +20,7 @@ import type { CreatePurchaseOrderLineDto } from '@/types';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import DateField from '@/components/DateField';
+import { PageHeader } from '@/components/PageHeader';
 import { formatMinorAmount, formatQuantity } from '@/lib/money';
 
 const PO_STATUS: Record<string, string> = {
@@ -129,7 +130,7 @@ export default function ProcurementPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">Nabava</h1>
+      <PageHeader title="Nabava" />
 
       <div className="mb-6 flex flex-wrap gap-2">
         {(

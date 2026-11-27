@@ -12,6 +12,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { TableShape, VenueTable } from '@/types';
 
 // The editor's own logical coordinate space. Chosen to match the grid
@@ -61,16 +62,14 @@ export default function TablesLayoutPage() {
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
-          Raspored stolova
-        </h1>
-        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          {canManage
+      <PageHeader
+        title="Raspored stolova"
+        description={
+          canManage
             ? 'Prevucite sto da promenite njegovu poziciju na planu prostorije.'
-            : 'Pregled rasporeda. Za izmenu je potrebno ovlaštenje settings.manage.'}
-        </p>
-      </div>
+            : 'Pregled rasporeda. Za izmenu je potrebno ovlaštenje settings.manage.'
+        }
+      />
 
       <div className="mb-4 flex flex-wrap gap-3">
         <select

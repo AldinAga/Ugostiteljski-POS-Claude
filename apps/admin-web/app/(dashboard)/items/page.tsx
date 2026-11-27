@@ -11,6 +11,7 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { formatMinorAmount, formatQuantity } from '@/lib/money';
+import { PageHeader } from '@/components/PageHeader';
 import type { InventoryProduct } from '@/types';
 
 function formatMinor(minor: number) {
@@ -82,21 +83,23 @@ export default function ItemsPage() {
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold admin-heading">Zalihe artikala</h1>
-        {canCreate && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setShowForm((open) => !open);
-            }}
-            className="btn-primary"
-          >
-            {showForm ? 'Zatvori' : 'Novi artikl'}
-          </button>
-        )}
-      </div>
+      <PageHeader
+        title="Zalihe artikala"
+        actions={
+          canCreate && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setShowForm((open) => !open);
+              }}
+              className="btn-primary"
+            >
+              {showForm ? 'Zatvori' : 'Novi artikl'}
+            </button>
+          )
+        }
+      />
 
       <div className="mb-4">
         <input

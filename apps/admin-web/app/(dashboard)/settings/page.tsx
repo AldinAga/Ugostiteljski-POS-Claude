@@ -18,6 +18,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { DeliverySettings, WebhookEndpoint } from '@/types';
 
 /**
@@ -64,7 +65,7 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">Postavke</h1>
+      <PageHeader title="Postavke" />
       <TenantProfileSection canEdit={canManageSettings} />
       <BrandingSection canEdit={canManageSettings} />
       {canManageModules ? (

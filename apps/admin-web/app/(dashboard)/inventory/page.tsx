@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useStockLevels, useInventoryMovements, useUnitsOfMeasure } from '@/hooks';
 import { formatMinorAmount, formatQuantity } from '@/lib/money';
+import { PageHeader } from '@/components/PageHeader';
 import type { StockLevelItem, InventoryMovement } from '@/types';
 
 const inputClass = 'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
@@ -118,7 +119,7 @@ export default function InventoryDashboardPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">Lager</h1>
+      <PageHeader title="Lager" />
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
         <SummaryCard label="Aktivnih artikala" value={summary.totalActive} tone="default" />

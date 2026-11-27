@@ -23,6 +23,7 @@ import {
 import type { InventoryProduct, Supplier, Warehouse } from '@/types';
 import { PERMISSIONS } from '@/lib/permissions';
 import { formatMinorAmount, formatQuantity } from '@/lib/money';
+import { PageHeader } from '@/components/PageHeader';
 import { useAnyPermission, usePermission } from '@/components/PermissionGate';
 
 const WAREHOUSE_TYPES: Record<string, string> = {
@@ -52,7 +53,7 @@ export default function MagacinPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">Magacin</h1>
+      <PageHeader title="Magacin" />
 
       <div className="mb-6 flex flex-wrap gap-2">
         {(

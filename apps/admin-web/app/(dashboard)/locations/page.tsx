@@ -11,6 +11,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { Location, LocationType } from '@/types';
 
 // `location_type` pgEnum in apps/cloud-api/src/database/schema/index.ts.
@@ -140,26 +141,28 @@ export default function LocationsPage() {
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold admin-heading">Lokacije</h1>
-        {canManage && (
-          <button
-            type="button"
-            onClick={() => {
-              if (showForm) {
-                setShowForm(false);
-              } else {
-                setEditing(null);
-                setError(null);
-                setShowForm(true);
-              }
-            }}
-            className="btn-primary"
-          >
-            {showForm ? 'Zatvori' : 'Nova lokacija'}
-          </button>
-        )}
-      </div>
+      <PageHeader
+        title="Lokacije"
+        actions={
+          canManage && (
+            <button
+              type="button"
+              onClick={() => {
+                if (showForm) {
+                  setShowForm(false);
+                } else {
+                  setEditing(null);
+                  setError(null);
+                  setShowForm(true);
+                }
+              }}
+              className="btn-primary"
+            >
+              {showForm ? 'Zatvori' : 'Nova lokacija'}
+            </button>
+          )
+        }
+      />
 
       <div className="mb-4">
         <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">

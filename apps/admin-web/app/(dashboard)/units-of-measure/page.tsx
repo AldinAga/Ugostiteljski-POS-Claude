@@ -10,6 +10,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
 
 export default function UnitsOfMeasurePage() {
@@ -83,21 +84,23 @@ export default function UnitsOfMeasurePage() {
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold admin-heading">Jedinice mere</h1>
-        {canManage && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setShowForm((open) => !open);
-            }}
-            className="btn-primary"
-          >
-            {showForm ? 'Zatvori' : 'Nova jedinica mere'}
-          </button>
-        )}
-      </div>
+      <PageHeader
+        title="Jedinice mere"
+        actions={
+          canManage && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setShowForm((open) => !open);
+              }}
+              className="btn-primary"
+            >
+              {showForm ? 'Zatvori' : 'Nova jedinica mere'}
+            </button>
+          )
+        }
+      />
 
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
