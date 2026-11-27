@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="sr-Latn">
+  <meta charset="utf-8" />
+  <title>Stalna adresa gateway računara</title>
+  <style>
+    body {
+      max-width: 48rem;
+      margin: 3rem auto;
+      padding: 0 1rem;
+      font: 18px/1.55 system-ui;
+      color: #292524;
+    }
+    h1 {
+      color: #9a3412;
+    }
+    code {
+      background: #f5f5f4;
+      padding: 0.15rem 0.35rem;
+    }
+  </style>
+  <h1>Kako da gateway uvek ima istu adresu</h1>
+  <p>
+    Otvorite podešavanja rutera i pronađite odeljak <strong>DHCP reservation</strong>,
+    <strong>Address reservation</strong> ili <strong>Static lease</strong>.
+  </p>
+  <p>
+    Na listi povezanih uređaja izaberite ovaj računar, pa rezervišite IP adresu koju je instalacioni
+    program prikazao.
+  </p>
+  <p>
+    Ako ruter traži MAC adresu, u komandnoj liniji pokrenite <code>ipconfig /all</code> i prepišite
+    „Physical Address“ aktivne mrežne kartice.
+  </p>
+  <p>Sačuvajte promenu. Ako ruter to zatraži, ponovo pokrenite ruter i ovaj računar.</p>
+  <p>
+    Ne upisujte ručno statičku adresu u Windows. Rezervacija na ruteru sprečava sukob adresa i čuva
+    pristup internetu.
+  </p>
+  <p>Ako ne možete da pronađete ovu opciju, obratite se osobi koja održava mrežu lokala.</p>
+</html>
