@@ -264,8 +264,9 @@ id in flight during the failover, and `apps/cloud-api`'s `/health/ready`
 
 ### 4.3 Real process/pod kill (Site Gateway itself, mid-transaction)
 
-**Precondition:** a real deployment (Windows service per
-`apps/site-gateway/scripts/service-control.js`, or a real container/pod).
+**Precondition:** a real deployment (the `UgostiteljskiPOS-Gateway` Windows
+service installed by Setup.exe, see `apps/site-gateway/README.md`
+"Instalacioni program (Windows)", or a real container/pod).
 
 ```bash
 # Mid-flow (order created, item added, about to send-to-kitchen), kill
