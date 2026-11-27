@@ -106,7 +106,7 @@ async function copyDir(src: string, dest: string): Promise<void> {
  * installers already use") and a symlink elsewhere, so this is portable
  * enough to unit-test on any OS.
  */
-async function pointCurrentAt(layout: InstallLayout, version: string): Promise<void> {
+export async function pointCurrentAt(layout: InstallLayout, version: string): Promise<void> {
   const link = currentLinkPath(layout);
   const target = versionDir(layout, version);
   if (await pathExists(link)) {
