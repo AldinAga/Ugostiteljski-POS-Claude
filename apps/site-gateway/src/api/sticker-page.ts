@@ -58,11 +58,23 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+// The first address may be an operator-set GATEWAY_PUBLIC_URL, and this page is unauthenticated:
+// only scheme+host+port is printed and encoded, never userinfo, a path, a query or a fragment.
+// An entry that is not an http(s) URL is skipped rather than printed raw.
+function originOf(candidate: string): string | null {
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return `${parsed.origin}/`;
+  } catch {
+    return null;
+  }
+}
+
 async function renderStickerHtml(urls: string[], hostname: string): Promise<string> {
-  const first = urls[0];
+  const url = urls.map(originOf).find((origin) => origin !== null);
   let body: string;
-  if (first) {
-    const url = first.endsWith('/') ? first : `${first}/`;
+  if (url) {
     const svg = await QRCode.toString(url, { type: 'svg', errorCorrectionLevel: 'M' });
     body = `<h1>Kasa i kuhinja: otvorite ovu adresu</h1>
     <p class="url">${escapeHtml(url)}</p>

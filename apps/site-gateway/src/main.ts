@@ -50,7 +50,7 @@ import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
 import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
 import { WsTicketStore, registerWsTicketRoute } from './core/ws-ticket.js';
 import { registerDeviceSelfRoute } from './core/device-self.js';
-import { RESTART_EXIT_CODE, createShutdown, trackConnections } from './core/shutdown.js';
+import { createShutdown, requestCloudLinkRestart, trackConnections } from './core/shutdown.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -276,7 +276,7 @@ async function bootstrap() {
     config,
     logger,
     db,
-    onLinked: () => void shutdown('cloud-link', RESTART_EXIT_CODE),
+    onLinked: () => requestCloudLinkRestart(shutdown),
     activateLicence: (code) => licence.activate(code),
     licenceStatus: () => licence.evaluate(),
   });
@@ -450,7 +450,7 @@ async function bootstrap() {
             { deviceId: result.link.deviceId },
             'Gateway linked to the cloud by claim code; restarting to load the new identity'
           );
-          setTimeout(() => void shutdown('cloud-link', RESTART_EXIT_CODE), 500);
+          setTimeout(() => requestCloudLinkRestart(shutdown), 500);
         },
       })
     : null;

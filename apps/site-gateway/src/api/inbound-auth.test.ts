@@ -487,6 +487,23 @@ describe('pairing bootstrap', () => {
     expect(script.headers['content-type']).toContain('javascript');
   });
 
+  it('does not extend the sticker exemption to neighbouring paths or other methods', async () => {
+    const attempts: Array<[string, string]> = [
+      ['GET', '/nalepnica/x'],
+      ['GET', '/nalepnica.json'],
+      ['POST', '/nalepnica'],
+      ['PUT', '/nalepnica.js'],
+    ];
+    for (const [method, url] of attempts) {
+      const res = await h.app.inject({ method: method as 'GET', url });
+      expect(`${method} ${url}=${res.statusCode}`).toBe(
+        `${method} ${url}=401`
+      );
+      expect(res.body).not.toContain('Kasa i kuhinja');
+      expect(res.body).not.toContain('<svg');
+    }
+  });
+
   it('serves the operator page and its script without any credential (they carry no data)', async () => {
     const page = await h.app.inject({ method: 'GET', url: '/admin' });
     const script = await h.app.inject({ method: 'GET', url: '/admin/app.js' });
