@@ -6,6 +6,7 @@ import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
 import { registerApiRoutes } from './api/routes.js';
 import { registerAdminPage } from './api/admin-page.js';
+import { registerStickerPage } from './api/sticker-page.js';
 import { baseLinkInput, registerCloudLinkRoutes } from './api/cloud-link-routes.js';
 import os from 'node:os';
 import {
@@ -269,6 +270,8 @@ async function bootstrap() {
     // A hand-configured gateway has no link file, so no names: the chooser says just "Povezan".
     linkedNames: () => readCloudLinkMeta(config.dataDir),
   });
+  // currentLanUrls is declared further down; it is only called per request, after listen().
+  registerStickerPage(gateway, { lanUrls: () => currentLanUrls(), hostname: () => os.hostname() });
   registerCloudLinkRoutes(gateway, {
     config,
     logger,

@@ -17,7 +17,7 @@ Accepted (2026-09-21) — implemented: Site Gateway `UpdateManager` core mechani
 
 Phase 8 §25 ("Remote Update System") and §14 ("Site Gateway Packaging") require a way to push new Site Gateway versions to restaurant-premise hardware, with signed artifacts, staged rollout, and a maintenance-window-aware update flow that never restarts a device mid-shift. Today:
 
-- `apps/site-gateway` is packaged as a Windows service via `node-windows` (`scripts/install-service.js`) — a real installer exists, but it only installs, never updates.
+- `apps/site-gateway` is packaged by `UgostiteljskiPOS-Gateway-Setup.exe` as a WinSW Windows service. The installer deploys a private Node runtime and the versioned `installs/<version>` plus `current` layout, but the update controller still needs follow-up before it can restart this service safely.
 - `.github/workflows/release.yml` already builds, cosign-signs, and generates an SBOM for `cloud-api`/`site-gateway`/`cloud-worker` container images pushed to GHCR — but Site Gateway does not run as a container in a restaurant (ADR-0014 explicitly forbids Kubernetes there, and a bare Docker daemon requirement on unattended restaurant hardware carries similar support burden).
 - The central platform (Phase 7) already has a `Device` registry (`apps/cloud-api/src/modules/central-admin/central-device.*`) tracking `app_version` per device and a heartbeat channel — the data model for "what version does this Gateway run" already exists; nothing consumes it to trigger an update.
 - There is no code anywhere that checks for a new version, downloads it, verifies a signature, or restarts the service. An earlier audit (2026-09) confirmed this explicitly: `grep -r "update.?check|autoUpdate|UpdateManager"` across `apps/site-gateway/src` returns nothing.
@@ -77,7 +77,7 @@ Flow, matching Phase 8 §25's ten numbered steps:
         (Owner/Admin can force-approve via central-admin-web's device panel).
 7.  Install: extract to installs/{new-version}/, swap a `current` symlink/
     junction (same mechanism Windows service installers already use), restart
-    the node-windows service.
+    the Windows service.
 8.  Post-install health check: hit the Gateway's own /health/ready within a
     bounded timeout (reuses the health endpoints ADR-0015/Phase 8 already
     require).
@@ -143,11 +143,11 @@ The Gateway only ever asks "what channel am I on, what's latest for it" — it h
 
 ### Mitigations
 
-| Concern                                    | Mitigation                                                                                   |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Compromised signing key                    | Same key-rotation procedure as entitlement signing (ADR-0019); a compromised key is revoked by rotating the Gateway's trusted-public-key set, same mechanism already designed for entitlements. |
-| Update during active shift                 | Precondition gate (step 6) + maintenance-window default + manual owner override — never silently applied during business hours unless explicitly approved. |
-| Bad release bricking the fleet             | Staged rollout (internal → pilot → 5% → ...) + automatic health-check rollback (steps 8-9) bound the blast radius to the current stage before it advances. |
+| Concern                                            | Mitigation                                                                                                                                                                                                                                   |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compromised signing key                            | Same key-rotation procedure as entitlement signing (ADR-0019); a compromised key is revoked by rotating the Gateway's trusted-public-key set, same mechanism already designed for entitlements.                                              |
+| Update during active shift                         | Precondition gate (step 6) + maintenance-window default + manual owner override — never silently applied during business hours unless explicitly approved.                                                                                   |
+| Bad release bricking the fleet                     | Staged rollout (internal → pilot → 5% → ...) + automatic health-check rollback (steps 8-9) bound the blast radius to the current stage before it advances.                                                                                   |
 | No Windows CI runner available in this environment | GitHub Actions' hosted `windows-latest` runner covers this without new infrastructure; local development can still unit-test the pure logic (manifest parsing, signature verification, precondition evaluation) without a real service swap. |
 
 ## Migration / Reversal Plan
