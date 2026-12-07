@@ -3,8 +3,8 @@
 Automatski testovi pokrivaju skripte (`configure`, `preflight`, `build`), ali ne i sam čarobnjak, servis, zaštitni zid ni dozvole. Ove stvari proverava samo čovek na pravom računaru.
 
 **Šta se proverava:** `UgostiteljskiPOS-Gateway-Setup.exe`, verzija 0.1.0, nepotpisan.
-**Gde je:** `D:\Claude\Ugostiteljski POS\dist-installer\UgostiteljskiPOS-Gateway-Setup.exe` (33.840.462 bajta, oko 32 MB).
-**SHA-256:** `5d3af7c4ca25e6eaf27a8620b6fb75c976126de89e8e176b7139ab24e6bb8619`
+**Gde je:** `D:\Claude\Ugostiteljski POS\dist-installer\UgostiteljskiPOS-Gateway-Setup.exe` (33.777.236 bajta, oko 32 MB).
+**SHA-256:** `76a9dd694790ba21385bd01ba01b0eba5a64e09b0468def436ad8de2c1ec1a91`
 (`Get-FileHash <putanja> -Algorithm SHA256` mora da vrati istu vrednost pre prvog pokretanja.)
 **Ciljna adresa u buildu:** NAS (cloud-api `http://192.168.1.199:13000`, admin-web `http://192.168.1.199:13001`). Računar za test mora da vidi NAS.
 
