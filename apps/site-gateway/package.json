@@ -16,6 +16,7 @@
     "test:watch": "vitest",
     "lint": "eslint src --ext .ts",
     "clean": "rimraf dist",
+    "installer:build": "node installer/build.mjs",
     "service:install": "node scripts/install-service.js",
     "service:uninstall": "node scripts/uninstall-service.js",
     "service:start": "node scripts/service-control.js start",
