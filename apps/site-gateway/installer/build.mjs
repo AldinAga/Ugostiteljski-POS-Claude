@@ -112,6 +112,19 @@ export function readInputs(env) {
   return { cloudApiUrl, adminWebUrl, signCommand, defaults, missing };
 }
 
+// Type declarations and source maps are never loaded at runtime. Dropping them halves the file count and
+// keeps the deepest path (nested @smithy copies) under the 260-character limit ISCC and Explorer share.
+const NEVER_LOADED = /(\.d\.[cm]?ts|\.map)$|[\\/]dist-types([\\/]|$)/;
+export const MAX_STAGE_PATH = 250;
+
+function findLongPaths(dir, found) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (path.length > MAX_STAGE_PATH) found.push(`path too long (${path.length}): ${path}`);
+    if (entry.isDirectory() && !entry.isSymbolicLink()) findLongPaths(path, found);
+  }
+}
+
 function findLinks(dir, root, found) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
@@ -133,6 +146,7 @@ export function verifyStage(appDir) {
     if (lstatSync(modules).isSymbolicLink()) problems.push('link under node_modules: node_modules');
     else findLinks(modules, appDir, problems);
   }
+  findLongPaths(appDir, problems);
   return problems;
 }
 
@@ -197,7 +211,8 @@ export function copyProductionClosure({ wsRoot, destModules, app, local = [] }) 
     placed.set(dest, src);
     cpSync(src, dest, {
       recursive: true,
-      filter: (path) => relative(src, path).split(/[\\/]/)[0] !== 'node_modules',
+      filter: (path) =>
+        relative(src, path).split(/[\\/]/)[0] !== 'node_modules' && !NEVER_LOADED.test(path),
     });
     walk(
       { srcDir: src, destDir: dest },

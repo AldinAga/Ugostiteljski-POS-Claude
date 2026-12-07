@@ -25,6 +25,7 @@ import {
   REQUIRED_STAGE_FILES,
   sha256File,
   STARTUP_SMOKE,
+  MAX_STAGE_PATH,
   verifyStage,
   versionAtLeast,
   workspaceCacheKey,
@@ -253,6 +254,29 @@ describe('copyProductionClosure', () => {
     expect(existsSync(join(dest, 'dev-only'))).toBe(false);
     // a nested node_modules is only copied when something resolves into it
     expect(existsSync(join(dest, 'c', 'node_modules'))).toBe(false);
+  });
+
+  it('leaves type declarations and source maps out of the stage but keeps runtime files', () => {
+    const { ws, dest, run } = layout();
+    const nm = join(ws, 'node_modules');
+    pkg(nm, 'a');
+    for (const file of ['a.d.ts', 'a.d.mts', 'a.js.map', 'dist-types/x.js', 'dist-es/x.js']) {
+      mkdirSync(dirname(join(nm, 'a', file)), { recursive: true });
+      writeFileSync(join(nm, 'a', file), '');
+    }
+    run({ dependencies: { a: '1' } });
+    for (const gone of ['a.d.ts', 'a.d.mts', 'a.js.map', 'dist-types']) {
+      expect(existsSync(join(dest, 'a', gone))).toBe(false);
+    }
+    expect(existsSync(join(dest, 'a', 'dist-es', 'x.js'))).toBe(true);
+    expect(existsSync(join(dest, 'a', 'index.js'))).toBe(true);
+  });
+
+  it('verifyStage names a path longer than the Inno and Windows limit', () => {
+    const app = join(tempDir(), 'app');
+    const deep = join(app, 'node_modules', 'x'.repeat(MAX_STAGE_PATH));
+    mkdirSync(deep, { recursive: true });
+    expect(verifyStage(app).some((p) => p.startsWith('path too long'))).toBe(true);
   });
 
   it('ships the gateway own version of a package, not the one hoisted to the workspace root', () => {
