@@ -1,4 +1,4 @@
-; *** Inno Setup version 6.5.0+ Serbian (Latin) messages ***
+﻿; *** Inno Setup version 6.5.0+ Serbian (Latin) messages ***
 ;
 ; To download user-contributed translations of this file, go to:
 ;   https://jrsoftware.org/files/istrans/

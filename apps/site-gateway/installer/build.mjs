@@ -220,23 +220,59 @@ function main() {
     });
   });
 
-  step('2. pnpm deploy --prod (hoisted, no junctions)', () => {
+  step('2. production node_modules (hoisted, real folders only)', () => {
+    // `pnpm deploy` with a hoisted linker installs over the dev workspace (measured: removes
+    // packages/config/node_modules, rewrites pnpm-lock.yaml). A scratch workspace holding only the
+    // manifests, the lockfile and the built config package gives the same locked versions without
+    // touching the checkout.
+    const wsDir = join(stageDir, '..', 'ws');
+    const lockSha = sha256File(join(repoRoot, 'pnpm-lock.yaml'));
+    const marker = join(wsDir, '.lock-sha');
+    const cached = existsSync(marker) && readFileSync(marker, 'utf8') === lockSha;
+    if (!cached) {
+      rmSync(wsDir, { recursive: true, force: true });
+      mkdirSync(join(wsDir, 'apps', 'site-gateway'), { recursive: true });
+      mkdirSync(join(wsDir, 'packages', 'config'), { recursive: true });
+      for (const file of ['pnpm-lock.yaml', '.npmrc', 'package.json'])
+        cpSync(join(repoRoot, file), join(wsDir, file));
+      writeFileSync(
+        join(wsDir, 'pnpm-workspace.yaml'),
+        'packages:\n  - "apps/*"\n  - "packages/*"\n'
+      );
+      cpSync(join(gatewayDir, 'package.json'), join(wsDir, 'apps', 'site-gateway', 'package.json'));
+      cpSync(
+        join(repoRoot, 'packages', 'config', 'package.json'),
+        join(wsDir, 'packages', 'config', 'package.json')
+      );
+      run(
+        'pnpm',
+        [
+          'install',
+          '--frozen-lockfile',
+          '--prod',
+          // Step 3 fetches the prebuilt better-sqlite3; compiling it here needs Visual Studio.
+          '--ignore-scripts',
+          '--config.node-linker=hoisted',
+          '--filter',
+          '@ugostiteljski-pos/site-gateway...',
+        ],
+        { cwd: wsDir }
+      );
+      writeFileSync(marker, lockSha);
+    }
+
     rmSync(stageDir, { recursive: true, force: true });
-    mkdirSync(stageDir, { recursive: true });
-    run(
-      'pnpm',
-      [
-        '--filter',
-        '@ugostiteljski-pos/site-gateway',
-        '--prod',
-        '--config.node-linker=hoisted',
-        'deploy',
-        appDir,
-      ],
-      {
-        cwd: repoRoot,
-      }
-    );
+    mkdirSync(appDir, { recursive: true });
+    cpSync(join(gatewayDir, 'package.json'), join(appDir, 'package.json'));
+    cpSync(join(gatewayDir, 'dist'), join(appDir, 'dist'), { recursive: true });
+    cpSync(join(wsDir, 'node_modules'), join(appDir, 'node_modules'), { recursive: true });
+    // The workspace package is a junction in the scratch app; ship a real copy instead.
+    const configDir = join(appDir, 'node_modules', '@pos', 'config');
+    mkdirSync(configDir, { recursive: true });
+    cpSync(join(repoRoot, 'packages', 'config', 'package.json'), join(configDir, 'package.json'));
+    cpSync(join(repoRoot, 'packages', 'config', 'dist'), join(configDir, 'dist'), {
+      recursive: true,
+    });
   });
 
   step(`3. better-sqlite3 prebuilt binary for Node ${versions.node.version} win32 x64`, () => {
