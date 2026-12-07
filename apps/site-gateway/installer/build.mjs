@@ -12,12 +12,15 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { builtinModules, createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import AdmZip from 'adm-zip';
 
@@ -133,47 +136,234 @@ export function verifyStage(appDir) {
   return problems;
 }
 
+// Directories Node searches for node_modules, nearest first: `dir` and each parent up to `stop`,
+// skipping folders that are themselves called node_modules.
+function lookupDirs(dir, stop) {
+  const dirs = [];
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    if (basename(d) !== 'node_modules') dirs.push(d);
+    if (d === resolve(stop) || dirname(d) === d) return dirs;
+  }
+}
+
 /**
- * Copies only the packages the app can load in production out of a hoisted node_modules.
- * The scratch install holds every package of the lockfile; this follows `dependencies` and
- * `optionalDependencies` from the app's package.json with Node's own lookup (nearest
- * node_modules upwards), so versions stay exactly the locked ones and nested copies keep their path.
- * Returns the copied package paths, relative to the node_modules folder.
+ * Copies only the packages the app can load in production out of the scratch workspace, with
+ * Node's own resolution on both sides. A package INSTANCE is identified by its source folder in
+ * the scratch workspace (`wsRoot`), so ws/apps/site-gateway/node_modules/uuid (v11) and
+ * ws/node_modules/uuid (v8) stay two different things. `app` (the gateway) and every `local`
+ * workspace package (e.g. @pos/config, copied by the caller to destModules/<name> before this
+ * runs) resolve their dependencies from their own source folder upwards. A dependency goes to
+ * destModules/<name> when that slot is free or already holds the same instance, otherwise it is
+ * nested under the requirer. A final pass re-resolves every edge in the destination tree and
+ * throws when Node would load another instance than the source tree does.
+ * Returns the copied package paths relative to destModules.
  */
-export function copyProductionClosure(appPackageJson, sourceModules, destModules, skip = []) {
-  const copied = new Set();
-  const resolveFrom = (name, fromRel) => {
-    // Node's lookup: the package's own node_modules, then each enclosing one, then the top level.
-    const parts = fromRel === '' ? [] : fromRel.split('/node_modules/');
-    for (let k = parts.length; k >= 0; k--) {
-      const prefix = parts.slice(0, k).join('/node_modules/');
-      const candidate = prefix === '' ? name : prefix + '/node_modules/' + name;
-      if (existsSync(join(sourceModules, candidate, 'package.json'))) return candidate;
+export function copyProductionClosure({ wsRoot, destModules, app, local = [] }) {
+  const stageRoot = dirname(destModules);
+  const placed = new Map(); // destination folder -> source instance
+  const edges = []; // { fromDest, name, src } for the final verification
+  const localNames = new Set(local.map((pkg) => pkg.name));
+  for (const pkg of local) placed.set(join(destModules, pkg.name), resolve(pkg.srcDir));
+
+  const find = (name, srcDir) => {
+    for (const d of lookupDirs(srcDir, wsRoot)) {
+      const candidate = join(d, 'node_modules', name);
+      if (existsSync(join(candidate, 'package.json'))) return candidate;
     }
     return null;
   };
-  const visit = (name, fromDir, optional) => {
-    const rel = resolveFrom(name, fromDir);
-    if (rel === null) {
-      if (optional) return;
-      throw new Error(`production dependency ${name} not found from ${fromDir || '<app>'}`);
+  const slotFrom = (name, destDir) => {
+    for (const d of lookupDirs(destDir, stageRoot)) {
+      const candidate = join(d, 'node_modules', name);
+      if (placed.has(candidate)) return candidate;
     }
-    if (copied.has(rel)) return;
-    copied.add(rel);
-    const source = join(sourceModules, rel);
-    cpSync(source, join(destModules, rel), {
-      recursive: true,
-      filter: (path) => relative(source, path).split(/[\\/]/)[0] !== 'node_modules',
-    });
-    const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
-    for (const dep of Object.keys(manifest.dependencies ?? {})) visit(dep, rel, false);
-    for (const dep of Object.keys(manifest.optionalDependencies ?? {})) visit(dep, rel, true);
+    return null;
   };
-  for (const dep of Object.keys(appPackageJson.dependencies ?? {})) {
-    if (!skip.includes(dep)) visit(dep, '', false);
+
+  const visit = (name, from, optional) => {
+    if (localNames.has(name)) return; // already in place; its own dependencies are walked below
+    const src = find(name, from.srcDir);
+    if (src === null) {
+      if (optional) return;
+      throw new Error(
+        `production dependency ${name} not found from ${relative(wsRoot, from.srcDir).split(sep).join('/') || '<ws>'}`
+      );
+    }
+    edges.push({ fromDest: from.destDir, name, src });
+    const slot = slotFrom(name, from.destDir);
+    if (slot !== null && placed.get(slot) === src) return; // same instance already copied
+    const dest = slot === null ? join(destModules, name) : join(from.destDir, 'node_modules', name);
+    if (placed.has(dest)) throw new Error(`${dest} already holds another ${name}`);
+    placed.set(dest, src);
+    cpSync(src, dest, {
+      recursive: true,
+      filter: (path) => relative(src, path).split(/[\\/]/)[0] !== 'node_modules',
+    });
+    walk(
+      { srcDir: src, destDir: dest },
+      JSON.parse(readFileSync(join(src, 'package.json'), 'utf8'))
+    );
+  };
+  const walk = (from, manifest) => {
+    for (const dep of Object.keys(manifest.dependencies ?? {})) visit(dep, from, false);
+    for (const dep of Object.keys(manifest.optionalDependencies ?? {})) visit(dep, from, true);
+  };
+
+  walk({ srcDir: app.srcDir, destDir: stageRoot }, app.manifest);
+  for (const pkg of local) {
+    walk({ srcDir: pkg.srcDir, destDir: join(destModules, pkg.name) }, pkg.manifest);
   }
-  for (const dep of Object.keys(appPackageJson.optionalDependencies ?? {})) visit(dep, '', true);
-  return [...copied].sort();
+
+  for (const { fromDest, name, src } of edges) {
+    const slot = slotFrom(name, fromDest);
+    if (slot === null || placed.get(slot) !== src) {
+      throw new Error(
+        `${relative(stageRoot, fromDest) || '<app>'} would load a different ${name} than the scratch install resolves`
+      );
+    }
+  }
+  return [...placed.keys()]
+    .filter((dest) => ![...localNames].some((name) => dest === join(destModules, name)))
+    .map((dest) => relative(destModules, dest).split(sep).join('/'))
+    .sort();
+}
+
+// Imports of dist/**/*.js that may stay unresolved in the stage. node-windows is a devDependency
+// loaded lazily by src/update/update-installer.ts; the updater cannot restart a WinSW service
+// anyway (ADR-0021, README known gaps), so it is deliberately not shipped. Anything else that is
+// missing fails the build.
+export const KNOWN_UNRESOLVED_IMPORTS = ['node-windows'];
+
+const IMPORT_SPECIFIER =
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"])([^'"\r\n]+)\1/g;
+const PACKAGE_SPECIFIER = /^(?:@[a-z0-9._~-]+\/)?[a-z0-9._~-]+(?:\/\S*)?$/i;
+
+/** `@scope/name/sub` -> `@scope/name`, `name/sub` -> `name`. */
+export function packageNameOf(specifier) {
+  const parts = specifier.split('/');
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+}
+
+// Is `./sub` (or `.`) reachable through package.json "exports", under any condition?
+function exportsHas(exportsField, key) {
+  const isMap =
+    exportsField && typeof exportsField === 'object' && !Array.isArray(exportsField)
+      ? Object.keys(exportsField).some((k) => k.startsWith('.'))
+      : false;
+  if (!isMap) return key === '.';
+  return Object.keys(exportsField).some((pattern) => {
+    if (pattern === key) return true;
+    const star = pattern.indexOf('*');
+    return (
+      star >= 0 &&
+      key.startsWith(pattern.slice(0, star)) &&
+      key.endsWith(pattern.slice(star + 1)) &&
+      key.length >= pattern.length - 1
+    );
+  });
+}
+
+function resolvesInStage(specifier, file, appDir) {
+  const name = packageNameOf(specifier);
+  for (const d of lookupDirs(dirname(file), appDir)) {
+    const pkgDir = join(d, 'node_modules', name);
+    const manifestPath = join(pkgDir, 'package.json');
+    if (!existsSync(manifestPath)) continue;
+    const sub = specifier.slice(name.length); // '' or '/x/y'
+    if (sub === '') return true;
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (manifest.exports !== undefined) return exportsHas(manifest.exports, `.${sub}`);
+    return ['', '.js', '.json', '/index.js'].some((ext) => existsSync(join(pkgDir, sub + ext)));
+  }
+  return false;
+}
+
+function jsFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return jsFiles(path);
+    return /\.(?:js|mjs|cjs)$/.test(entry.name) ? [path] : [];
+  });
+}
+
+/**
+ * Static scan of appDir/dist (and @pos/config's dist) for bare imports that cannot be resolved from the importing file
+ * inside the stage (lookup stops at appDir, so a node_modules outside the stage cannot hide a gap).
+ * Returns `specifier (from dist/x.js)` per unresolved import; relative, node: and builtin
+ * specifiers are skipped. Dynamic imports with a computed argument are not seen.
+ */
+export function findUnresolvedImports(appDir, allow = KNOWN_UNRESOLVED_IMPORTS) {
+  const unresolved = new Set();
+  // The gateway's dist and the dist of the workspace package copied by hand (@pos/config).
+  const roots = [join(appDir, 'dist'), join(appDir, 'node_modules', '@pos', 'config', 'dist')];
+  for (const file of roots.filter((dir) => existsSync(dir)).flatMap(jsFiles)) {
+    // Comments are dropped when they start a line (how tsc emits them): prose such as
+    // "from 'mock'" in a JSDoc is not an import.
+    const source = readFileSync(file, 'utf8')
+      .replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, '')
+      .replace(/^[ \t]*\/\/.*$/gm, '');
+    for (const match of source.matchAll(IMPORT_SPECIFIER)) {
+      const specifier = match[2];
+      if (/^[./]|^[a-z][a-z0-9+.-]*:/i.test(specifier) || !PACKAGE_SPECIFIER.test(specifier))
+        continue;
+      const name = packageNameOf(specifier);
+      if (builtinModules.includes(specifier) || builtinModules.includes(name)) continue;
+      if (allow.includes(name) || resolvesInStage(specifier, file, appDir)) continue;
+      unresolved.add(`${specifier} (from ${relative(appDir, file).split(sep).join('/')})`);
+    }
+  }
+  return [...unresolved].sort();
+}
+
+/** The scratch workspace is reused only while this hash of everything pnpm reads is unchanged. */
+export function workspaceCacheKey(files, extra = []) {
+  const hash = createHash('sha256');
+  for (const file of files) hash.update(file).update('\0').update(readFileSync(file)).update('\0');
+  for (const text of extra) hash.update(text).update('\0');
+  return hash.digest('hex');
+}
+
+/** A cached workspace without node_modules (an aborted install) is stale whatever the marker says. */
+export function workspaceIsFresh(wsDir, key) {
+  const marker = join(wsDir, '.cache-key');
+  return (
+    existsSync(join(wsDir, 'node_modules')) &&
+    existsSync(marker) &&
+    readFileSync(marker, 'utf8') === key
+  );
+}
+
+/**
+ * The better-sqlite3 prebuilt is downloaded by prebuild-install, not cached, so its hash is pinned
+ * in versions.json. A new better-sqlite3 version has to be pinned deliberately.
+ */
+export function checkPrebuilt(file, pin, installedVersion) {
+  if (installedVersion !== pin.version) {
+    throw new Error(
+      `better-sqlite3 ${installedVersion} is installed but versions.json pins ${pin.version}; verify the new prebuilt and update versions.json`
+    );
+  }
+  const actual = sha256File(file);
+  if (actual !== pin.sha256) {
+    throw new Error(
+      `${file} has the wrong SHA-256\n  expected ${pin.sha256}\n  actual   ${actual}\nthe prebuilt for better-sqlite3 ${pin.version} changed`
+    );
+  }
+}
+
+/** "6.7.4" from the "Compiler engine version: Inno Setup 6.7.4" line ISCC prints on every compile. */
+export function parseIsccVersion(text) {
+  return /Compiler engine version:\s*Inno Setup\s+(\d+(?:\.\d+)+)/i.exec(text)?.[1] ?? null;
+}
+
+export function versionAtLeast(actual, minimum) {
+  const a = actual.split('.').map(Number);
+  const b = minimum.split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return true;
 }
 
 /** ISCC flags (the .iss path is appended by the caller). Signing only when a command is given. */
@@ -222,6 +412,32 @@ function run(command, args, options = {}) {
   if (result.status !== 0) throw new Error(`${line} exited with ${result.status}`);
 }
 
+// Runs in the bundled node.exe: opens a file-backed database the way main.ts does (createDatabase
+// applies schema.sql and the migrations) and proves the tables exist before closing it.
+export const STARTUP_SMOKE = `
+const { createDatabase } = await import(process.argv[1]);
+const db = createDatabase({ filename: process.argv[2], wal: true });
+const tables = db.prepare("select count(*) as n from sqlite_master where type = 'table'").get().n;
+db.close();
+if (tables === 0) throw new Error('migrations created no tables');
+console.log('  startup smoke ok: ' + tables + ' tables');
+`;
+
+/** ISCC prints its engine version only while compiling, so probe it with a script that fails fast. */
+function isccEngineVersion(iscc) {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-iscc-'));
+  try {
+    const probe = join(dir, 'probe.iss');
+    writeFileSync(probe, '[Setup]\nNoSuchDirective=1\n');
+    const result = spawnSync(iscc, [probe], { encoding: 'utf8' });
+    const version = parseIsccVersion(`${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+    if (!version) throw new Error(`could not read the version from ${iscc}`);
+    return version;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function step(name, fn) {
   console.log(`\n[build] ${name}`);
   try {
@@ -258,6 +474,9 @@ function main() {
   });
 
   step('1. build the gateway and its workspace dependencies', () => {
+    // tsc never deletes output of a source file that no longer exists; only the gateway's own dist
+    // is cleaned, so a removed module cannot ship.
+    rmSync(join(gatewayDir, 'dist'), { recursive: true, force: true });
     run('pnpm', ['--filter', '@ugostiteljski-pos/site-gateway...', 'run', 'build'], {
       cwd: repoRoot,
     });
@@ -269,10 +488,22 @@ function main() {
     // manifests, the lockfile and the built config package gives the same locked versions without
     // touching the checkout.
     const wsDir = join(stageDir, '..', 'ws');
-    const lockSha = sha256File(join(repoRoot, 'pnpm-lock.yaml'));
-    const marker = join(wsDir, '.lock-sha');
-    const cached = existsSync(marker) && readFileSync(marker, 'utf8') === lockSha;
-    if (!cached) {
+    const pnpmVersion = spawnSync('pnpm --version', {
+      shell: true,
+      encoding: 'utf8',
+    }).stdout.trim();
+    if (!pnpmVersion) throw new Error('pnpm --version printed nothing; is pnpm installed?');
+    const key = workspaceCacheKey(
+      [
+        'pnpm-lock.yaml',
+        '.npmrc',
+        'package.json',
+        join('apps', 'site-gateway', 'package.json'),
+        join('packages', 'config', 'package.json'),
+      ].map((file) => join(repoRoot, file)),
+      [`pnpm ${pnpmVersion}`]
+    );
+    if (!workspaceIsFresh(wsDir, key)) {
       rmSync(wsDir, { recursive: true, force: true });
       mkdirSync(join(wsDir, 'apps', 'site-gateway'), { recursive: true });
       mkdirSync(join(wsDir, 'packages', 'config'), { recursive: true });
@@ -301,34 +532,46 @@ function main() {
         ],
         { cwd: wsDir }
       );
-      writeFileSync(marker, lockSha);
+      writeFileSync(join(wsDir, '.cache-key'), key);
     }
 
     rmSync(stageDir, { recursive: true, force: true });
     mkdirSync(appDir, { recursive: true });
     cpSync(join(gatewayDir, 'package.json'), join(appDir, 'package.json'));
     cpSync(join(gatewayDir, 'dist'), join(appDir, 'dist'), { recursive: true });
-    const copied = copyProductionClosure(
-      JSON.parse(readFileSync(join(gatewayDir, 'package.json'), 'utf8')),
-      join(wsDir, 'node_modules'),
-      join(appDir, 'node_modules'),
-      ['@pos/config'] // a junction in the scratch app; copied for real below
+    // The workspace package is a symlink in the scratch app; ship a real copy (no junction) and
+    // let the closure add its dependencies (zod, @aws-sdk/client-ssm) next to or under it.
+    const configManifest = JSON.parse(
+      readFileSync(join(repoRoot, 'packages', 'config', 'package.json'), 'utf8')
     );
-    console.log('  production packages copied: ' + copied.length);
-    // The workspace package is a junction in the scratch app; ship a real copy instead.
     const configDir = join(appDir, 'node_modules', '@pos', 'config');
     mkdirSync(configDir, { recursive: true });
     cpSync(join(repoRoot, 'packages', 'config', 'package.json'), join(configDir, 'package.json'));
     cpSync(join(repoRoot, 'packages', 'config', 'dist'), join(configDir, 'dist'), {
       recursive: true,
     });
+    const copied = copyProductionClosure({
+      wsRoot: wsDir,
+      destModules: join(appDir, 'node_modules'),
+      app: {
+        srcDir: join(wsDir, 'apps', 'site-gateway'),
+        manifest: JSON.parse(readFileSync(join(gatewayDir, 'package.json'), 'utf8')),
+      },
+      local: [
+        {
+          name: '@pos/config',
+          srcDir: join(wsDir, 'packages', 'config'),
+          manifest: configManifest,
+        },
+      ],
+    });
+    console.log('  production packages copied: ' + copied.length);
   });
 
   step(`3. better-sqlite3 prebuilt binary for Node ${versions.node.version} win32 x64`, () => {
     const addon = join(appDir, 'node_modules', 'better-sqlite3');
-    const prebuild = join(appDir, 'node_modules', 'prebuild-install', 'bin.js');
-    if (!existsSync(prebuild))
-      throw new Error(`${prebuild} not found (deploy layout is not hoisted?)`);
+    // prebuild-install may sit next to or under better-sqlite3, depending on the closure placement.
+    const prebuild = createRequire(join(addon, 'package.json')).resolve('prebuild-install/bin.js');
     run(
       process.execPath,
       [
@@ -346,6 +589,11 @@ function main() {
         cwd: addon,
       }
     );
+    checkPrebuilt(
+      join(addon, 'build', 'Release', 'better_sqlite3.node'),
+      versions.betterSqlite3,
+      JSON.parse(readFileSync(join(addon, 'package.json'), 'utf8')).version
+    );
   });
 
   step('4. schema.sql next to dist/database/migrate.js', () => {
@@ -357,6 +605,8 @@ function main() {
 
   step('5. pos-web and kds-web served by the gateway', () => {
     const filters = ['--filter', '@pos/pos-web...', '--filter', '@pos/kds-web...'];
+    // Unlike step 2 this install runs in the real checkout (the web builds need the dev
+    // dependencies there); it is frozen, so it changes node_modules but never the lockfile.
     run('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts', ...filters], {
       cwd: repoRoot,
     });
@@ -408,18 +658,40 @@ function main() {
 
   step('8. verify the stage and smoke-test the bundled node.exe', () => {
     const problems = verifyStage(appDir);
-    // The smoke runs even when files are missing, so one run reports both.
-    const smoke = spawnSync(
-      join(stageDir, 'node', 'node.exe'),
-      [
+    for (const unresolved of findUnresolvedImports(appDir))
+      problems.push(`unresolved import: ${unresolved}`);
+    // The smokes run even when files are missing, so one run reports everything.
+    const nodeExe = join(stageDir, 'node', 'node.exe');
+    const smoke = (label, args) => {
+      const result = spawnSync(nodeExe, args, {
+        cwd: appDir,
+        stdio: ['ignore', 'inherit', 'pipe'],
+        encoding: 'utf8',
+      });
+      if (result.error) problems.push(`${label}: ${result.error.message}`);
+      else if (result.status !== 0)
+        problems.push(
+          `${label}: bundled node.exe exited ${result.status}: ${result.stderr.trim()}`
+        );
+    };
+    smoke('smoke', [
+      '-e',
+      "new (require('better-sqlite3'))(':memory:').prepare('select 1').get(); console.log('  smoke ok: ' + process.version)",
+    ]);
+    // The startup path of main.ts: a file-backed database in a throwaway folder, WAL on, schema and
+    // migrations applied, then closed.
+    const scratch = mkdtempSync(join(tmpdir(), 'gw-smoke-'));
+    try {
+      smoke('startup smoke', [
+        '--input-type=module',
         '-e',
-        "new (require('better-sqlite3'))(':memory:').prepare('select 1').get(); console.log('  smoke ok: ' + process.version)",
-      ],
-      { cwd: appDir, stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8' }
-    );
-    if (smoke.error) problems.push(`smoke: ${smoke.error.message}`);
-    else if (smoke.status !== 0)
-      problems.push(`smoke: bundled node.exe exited ${smoke.status}: ${smoke.stderr.trim()}`);
+        STARTUP_SMOKE,
+        pathToFileURL(join(appDir, 'dist', 'database', 'connection.js')).href,
+        join(scratch, 'gateway.db'),
+      ]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
     if (problems.length > 0) throw new Error(`\n  ${problems.join('\n  ')}`);
   });
 
@@ -436,10 +708,18 @@ function main() {
       throw new Error(
         `ISCC not found at ${iscc} (set ISCC_PATH; Inno Setup >= ${versions.isccMinVersion})`
       );
-    run(iscc, [...isccArgs({ ...inputs, version, stageDir }), iss]);
+    const isccVersion = isccEngineVersion(iscc);
+    if (!versionAtLeast(isccVersion, versions.isccMinVersion))
+      throw new Error(`ISCC ${isccVersion} is older than the required ${versions.isccMinVersion}`);
+    console.log(`  ISCC ${isccVersion}`);
+    // A Setup.exe left by an earlier build must never pass for this one.
     const exe = join(outDir, 'UgostiteljskiPOS-Gateway-Setup.exe');
-    if (!existsSync(exe)) throw new Error(`ISCC exited 0 but ${exe} does not exist`);
+    rmSync(exe, { force: true });
+    run(iscc, [...isccArgs({ ...inputs, version, stageDir }), iss]);
+    if (!existsSync(exe)) throw new Error(`ISCC exited 0 but ${exe} was not produced`);
     console.log(`\n[build] ${exe}`);
+    if (!inputs.signCommand)
+      console.warn('[build] WARNING: this Setup.exe is UNSIGNED (UGPOS_SIGN_COMMAND is not set)');
   });
 }
 

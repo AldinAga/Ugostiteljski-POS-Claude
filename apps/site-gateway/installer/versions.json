@@ -11,5 +11,10 @@
     "file": "WinSW.NET461.exe",
     "sha256": "b5066b7bbdfba1293e5d15cda3caaea88fbeab35bd5b38c41c913d492aadfc4f"
   },
+  "betterSqlite3": {
+    "version": "12.11.1",
+    "note": "sha256 of better_sqlite3.node as prebuild-install fetched it for Node 24.22.3 win32 x64 on the first build that pinned it; not compared against an independent source. Re-pin deliberately when better-sqlite3 or Node changes.",
+    "sha256": "e75b8c024a85179d8e0e51203a8b8867916e9a51327ce3953db5f8483cc9a91e"
+  },
   "isccMinVersion": "6.4"
 }
