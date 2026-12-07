@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkCachedFile,
+  copyProductionClosure,
   isccArgs,
   readInputs,
   REQUIRED_STAGE_FILES,
@@ -168,5 +169,53 @@ describe('cache files', () => {
     );
     expect(() => checkCachedFile(file, actual)).not.toThrow();
     expect(() => checkCachedFile(join(dirname(file), 'absent.zip'), expected)).toThrow(/Task 0/);
+  });
+});
+
+describe('copyProductionClosure', () => {
+  function pkg(root, rel, manifest) {
+    const dir = join(root, ...rel.split('/'));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: rel, version: '1.0.0', ...manifest })
+    );
+    writeFileSync(join(dir, 'index.js'), '');
+  }
+
+  it('copies the production closure, keeps nested versions, and leaves dev-only packages out', () => {
+    const src = join(tempDir(), 'node_modules');
+    const dest = join(tempDir(), 'node_modules');
+    pkg(src, 'a', { dependencies: { b: '1', c: '1' }, optionalDependencies: { gone: '1' } });
+    pkg(src, 'b', { dependencies: { c: '2' } });
+    pkg(src, 'b/node_modules/c', {});
+    pkg(src, 'c', {});
+    pkg(src, 'dev-only', { dependencies: { c: '1' } });
+    const copied = copyProductionClosure(
+      { dependencies: { a: '1' }, devDependencies: { 'dev-only': '1' } },
+      src,
+      dest
+    );
+    expect(copied).toEqual(['a', 'b', 'b/node_modules/c', 'c']);
+    expect(existsSync(join(dest, 'b', 'node_modules', 'c', 'package.json'))).toBe(true);
+    expect(existsSync(join(dest, 'dev-only'))).toBe(false);
+    // a nested node_modules is only copied when something resolves into it
+    expect(existsSync(join(dest, 'c', 'node_modules'))).toBe(false);
+  });
+
+  it('fails loudly when a required dependency is missing, and skips what the caller handles', () => {
+    const src = join(tempDir(), 'node_modules');
+    pkg(src, 'a', { dependencies: { missing: '1' } });
+    expect(() =>
+      copyProductionClosure({ dependencies: { a: '1' } }, src, join(tempDir(), 'nm'))
+    ).toThrow(/missing not found from a/);
+    expect(
+      copyProductionClosure(
+        { dependencies: { '@pos/config': 'workspace:*' } },
+        src,
+        join(tempDir(), 'nm'),
+        ['@pos/config']
+      )
+    ).toEqual([]);
   });
 });

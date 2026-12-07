@@ -133,6 +133,49 @@ export function verifyStage(appDir) {
   return problems;
 }
 
+/**
+ * Copies only the packages the app can load in production out of a hoisted node_modules.
+ * The scratch install holds every package of the lockfile; this follows `dependencies` and
+ * `optionalDependencies` from the app's package.json with Node's own lookup (nearest
+ * node_modules upwards), so versions stay exactly the locked ones and nested copies keep their path.
+ * Returns the copied package paths, relative to the node_modules folder.
+ */
+export function copyProductionClosure(appPackageJson, sourceModules, destModules, skip = []) {
+  const copied = new Set();
+  const resolveFrom = (name, fromRel) => {
+    // Node's lookup: the package's own node_modules, then each enclosing one, then the top level.
+    const parts = fromRel === '' ? [] : fromRel.split('/node_modules/');
+    for (let k = parts.length; k >= 0; k--) {
+      const prefix = parts.slice(0, k).join('/node_modules/');
+      const candidate = prefix === '' ? name : prefix + '/node_modules/' + name;
+      if (existsSync(join(sourceModules, candidate, 'package.json'))) return candidate;
+    }
+    return null;
+  };
+  const visit = (name, fromDir, optional) => {
+    const rel = resolveFrom(name, fromDir);
+    if (rel === null) {
+      if (optional) return;
+      throw new Error(`production dependency ${name} not found from ${fromDir || '<app>'}`);
+    }
+    if (copied.has(rel)) return;
+    copied.add(rel);
+    const source = join(sourceModules, rel);
+    cpSync(source, join(destModules, rel), {
+      recursive: true,
+      filter: (path) => relative(source, path).split(/[\\/]/)[0] !== 'node_modules',
+    });
+    const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+    for (const dep of Object.keys(manifest.dependencies ?? {})) visit(dep, rel, false);
+    for (const dep of Object.keys(manifest.optionalDependencies ?? {})) visit(dep, rel, true);
+  };
+  for (const dep of Object.keys(appPackageJson.dependencies ?? {})) {
+    if (!skip.includes(dep)) visit(dep, '', false);
+  }
+  for (const dep of Object.keys(appPackageJson.optionalDependencies ?? {})) visit(dep, '', true);
+  return [...copied].sort();
+}
+
 /** ISCC flags (the .iss path is appended by the caller). Signing only when a command is given. */
 export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signCommand }) {
   const args = [
@@ -265,7 +308,13 @@ function main() {
     mkdirSync(appDir, { recursive: true });
     cpSync(join(gatewayDir, 'package.json'), join(appDir, 'package.json'));
     cpSync(join(gatewayDir, 'dist'), join(appDir, 'dist'), { recursive: true });
-    cpSync(join(wsDir, 'node_modules'), join(appDir, 'node_modules'), { recursive: true });
+    const copied = copyProductionClosure(
+      JSON.parse(readFileSync(join(gatewayDir, 'package.json'), 'utf8')),
+      join(wsDir, 'node_modules'),
+      join(appDir, 'node_modules'),
+      ['@pos/config'] // a junction in the scratch app; copied for real below
+    );
+    console.log('  production packages copied: ' + copied.length);
     // The workspace package is a junction in the scratch app; ship a real copy instead.
     const configDir = join(appDir, 'node_modules', '@pos', 'config');
     mkdirSync(configDir, { recursive: true });
