@@ -78,7 +78,7 @@ Flow, matching Phase 8 §25's ten numbered steps:
 7.  Install: extract to installs/{new-version}/, swap a `current` symlink/
     junction (same mechanism Windows service installers already use), restart
     the Windows service.
-8.  Post-install health check: hit the Gateway's own /health/ready within a
+8.  Post-install health check: hit the Gateway's own /ready within a
     bounded timeout (reuses the health endpoints ADR-0015/Phase 8 already
     require).
 9.  FAIL → automatic rollback: swap `current` back to the saved backup

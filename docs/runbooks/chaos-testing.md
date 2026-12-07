@@ -271,10 +271,14 @@ service installed by Setup.exe, see `apps/site-gateway/README.md`
 ```bash
 # Mid-flow (order created, item added, about to send-to-kitchen), kill
 # the Gateway process hard:
-taskkill /F /PID <gateway-pid>          # Windows service deployment
+taskkill /F /PID <node-pid>             # Windows service deployment: the PID of node.exe
+                                        # (not UgostiteljskiPOS-Gateway.exe, the WinSW wrapper)
 # or: kubectl delete pod <gateway-pod> --grace-period=0 --force
 
-# Restart it, then verify via GET /orders/:id/local that the order and
+# On Windows the service restarts itself after about 5 s (sc failure recovery;
+# not yet verified on a real machine, see M5 in
+# docs/runbooks/gateway-setup-manual-checklist.md). Do not restart it by hand.
+# Once /live answers again, verify via GET /orders/:id/local that the order and
 # item survived (better-sqlite3's WAL/journal durability — this is what
 # local-order.service.test.ts's "leaves no row if the write fails
 # (transactional)" tests already prove for an in-process failure; this

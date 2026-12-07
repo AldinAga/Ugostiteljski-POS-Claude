@@ -129,7 +129,10 @@ gateway i updater pišu je u `C:\ProgramData\UgostiteljskiPOS\Gateway\`: `.env`,
 `data\` (SQLite baza, `cloud-link.json`), `logs\`, `installs\<verzija>\` i
 junction `current` na aktivnu verziju (raspored koji koristi ADR-0021 updater).
 Servis se zove `UgostiteljskiPOS-Gateway`, radi kao `NT AUTHORITY\LocalService`,
-startuje automatski i Windows ga ponovo pokreće posle pada (5 s, 10 s, 60 s).
+startuje automatski i Windows ga ponovo pokreće posle pada (5 s, 10 s, 60 s;
+posle povezivanja sa oblakom gateway izlazi sa kodom 75 radi učitavanja
+identiteta). Ponovno pokretanje, WinSW i kod 75 još nisu proveravani na pravom
+računaru (M5, M6 u `docs/runbooks/gateway-setup-manual-checklist.md`).
 Instalirani gateway sluša na portu 13100; firewall pravilo
 `UgostiteljskiPOS Gateway (TCP 13100)` dozvoljava dolazni TCP 13100 samo na
 privatnom mrežnom profilu. Deinstalacija podrazumevano čuva `data\` i `.env`.

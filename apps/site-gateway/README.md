@@ -56,7 +56,8 @@ On Windows the data directory defaults to `%LOCALAPPDATA%\ugostiteljski-pos\site
 
 Reserve the gateway's address in the router (a DHCP reservation for its MAC
 address). Tills and kitchen screens live on the gateway's LAN origin
-(`http://<gateway>:3100/kasa/`, `/kuhinja/`), and the browser keeps their
+(`http://<gateway>:3100/kasa/`, `/kuhinja/`; port 3100 in development, 13100
+when installed by Setup.exe), and the browser keeps their
 credential per origin, so a new address means an empty browser storage.
 
 When the address changes anyway, devices paired with a cloud code (the
@@ -218,7 +219,9 @@ wizard shows that line and the log path instead of "Gotovo".
 The installed gateway listens on **13100**, not the default 3100: the installer
 writes `PORT=13100` to `.env`. Linking makes the gateway exit with code 75 to
 reload its identity; Windows recovery then restarts the service. An exit code
-of 0 would look like a clean stop and the service would stay down.
+of 0 would look like a clean stop and the service would stay down. This
+restart path, the WinSW wrapper and the `sc failure` recovery are not yet
+verified on a real machine (M5, M6 in the owner checklist below).
 
 ### Install layout
 
@@ -255,10 +258,23 @@ cd apps/site-gateway
 UGPOS_CLOUD_API_URL=... UGPOS_ADMIN_WEB_URL=... npm run installer:build
 ```
 
+PowerShell:
+
+```powershell
+cd apps/site-gateway
+$env:UGPOS_CLOUD_API_URL='...'; $env:UGPOS_ADMIN_WEB_URL='...'; npm run installer:build
+```
+
 Output: `installer/out/UgostiteljskiPOS-Gateway-Setup.exe` (staging tree in
 `installer/out/stage/`). The build needs Inno Setup 6.4 or newer
 (`ISCC.exe`), network access, and the NAS Verdaccio token in `~/.npmrc` for the
 `@platform/*` packages. It is not a CI step.
+
+Run it from a checkout that is not nested inside another repository's folder.
+In a worktree under `repo/` the build fails with `TS2688`, because TypeScript
+also picks up the parent's `node_modules/@types`. The first build takes about
+6 minutes (it installs the production dependencies into a scratch workspace,
+`installer/out/ws`, and later builds reuse that cache).
 
 | Variable                              | Required | Becomes                                 |
 | ------------------------------------- | -------- | --------------------------------------- |
@@ -271,7 +287,8 @@ Output: `installer/out/UgostiteljskiPOS-Gateway-Setup.exe` (staging tree in
 | `UGPOS_SIGN_COMMAND`                  | no       | Authenticode signing (see below)        |
 
 Without one of the two required values the build refuses to start. Missing
-optional values are listed in a summary at the end. Without the root keyset the
+optional values are listed in the first build step ("inputs and toolchain
+cache"), each with a `!` prefix. Without the root keyset the
 gateway installs and runs, but stays hard-locked (see "Licence" above) until
 `CENTRAL_ADMIN_ROOT_KEYSET` is added to `.env` and the service is restarted.
 `CENTRAL_ADMIN_ALLOW_INSECURE` is never written by the build or the installer.
@@ -337,10 +354,10 @@ real, elevated install before a release:
 | --- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | M1  | Run the unsigned Setup                                                                  | SmartScreen asks "Ipak pokreni"                                                                 |
 | M2  | Pre-flight with the cable out                                                           | network and cloud ✗ with a sentence; replug → "Proveri ponovo" turns green                      |
-| M2  | Port 13100 held by `node -e "require('net').createServer().listen(13100)"`              | port ✗                                                                                          |
+| M2  | Port 13100 held by `$l=[Net.Sockets.TcpListener]::new('0.0.0.0',13100);$l.Start()`      | port ✗                                                                                          |
 | M2  | Network set to Public                                                                   | profile warns                                                                                   |
-| M3  | `sc qc UgostiteljskiPOS-Gateway`                                                        | `AUTO_START`, `NT AUTHORITY\LocalService`                                                       |
-| M3  | `sc qfailure UgostiteljskiPOS-Gateway`                                                  | 3 × RESTART                                                                                     |
+| M3  | `sc.exe qc UgostiteljskiPOS-Gateway`                                                    | `AUTO_START`, `NT AUTHORITY\LocalService`                                                       |
+| M3  | `sc.exe qfailure UgostiteljskiPOS-Gateway`                                              | 3 × RESTART                                                                                     |
 | M3  | `Get-NetFirewallRule -DisplayName "UgostiteljskiPOS Gateway (TCP 13100)"` + port filter | TCP 13100, Private, Inbound                                                                     |
 | M4  | `where node` in a new cmd                                                               | not found (unless Node was already installed)                                                   |
 | M5  | End `node.exe` in Task Manager                                                          | `/live` answers again within 15 s                                                               |
@@ -349,7 +366,7 @@ real, elevated install before a release:
 | M8  | Print the sticker                                                                       | one A6 page; phone scan opens the address                                                       |
 | M9  | Standard user: `type C:\ProgramData\UgostiteljskiPOS\Gateway\data\cloud-link.json`      | Access denied                                                                                   |
 | M10 | Install a newer Setup over this one                                                     | `.env` kept, still linked, `current` → new version                                              |
-| M11 | Uninstall, answer Ne                                                                    | `sc query` → 1060, firewall rule gone, `data\` present; reinstall → still linked                |
+| M11 | Uninstall, answer Ne                                                                    | `sc.exe query` → 1060, firewall rule gone, `data\` present; reinstall → still linked            |
 | M11 | Uninstall, answer Da                                                                    | the ProgramData folder is gone                                                                  |
 | M12 | Later, with a certificate: build with `UGPOS_SIGN_COMMAND`                              | `Get-AuthenticodeSignature` Valid on Setup and `unins000.exe`                                   |
 
