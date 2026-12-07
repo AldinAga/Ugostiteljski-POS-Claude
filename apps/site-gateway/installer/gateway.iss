@@ -12,6 +12,8 @@
 #endif
 
 #define GatewayRoot "UgostiteljskiPOS\Gateway"
+#define ServiceId "UgostiteljskiPOS-Gateway"
+#define GatewayPort "13100"
 
 [Setup]
 AppId={{7E3F5E77-62D5-4C9F-A365-5C92D81E45A1}
@@ -58,10 +60,10 @@ Source: "{#StageDir}\app\*"; DestDir: "{commonappdata}\{#GatewayRoot}\installs\{
 
 [Code]
 const
-  ServiceName = 'UgostiteljskiPOS-Gateway';
-  GatewayUrl = 'http://127.0.0.1:13100/';
-  SetupStatusUrl = 'http://127.0.0.1:13100/api/setup-status';
-  StickerUrl = 'http://127.0.0.1:13100/nalepnica';
+  ServiceName = '{#ServiceId}';
+  GatewayUrl = 'http://127.0.0.1:{#GatewayPort}/';
+  SetupStatusUrl = 'http://127.0.0.1:{#GatewayPort}/api/setup-status';
+  StickerUrl = 'http://127.0.0.1:{#GatewayPort}/nalepnica';
 
 var
   PreflightPage: TWizardPage;
@@ -90,6 +92,9 @@ var
 
   ConfigureFailed: Boolean;
   ConfigureFailureText: String;
+  InstallCompleted: Boolean;
+  ServiceStoppedByUs: Boolean;
+  ServiceExePath: String;
   DeleteDataOnUninstall: Boolean;
 
 function GatewayRootDir: String;
@@ -233,39 +238,50 @@ begin
   PreflightHasErrors := False;
   SeenCheck := False;
 
-    for I := 0 to GetArrayLength(Lines) - 1 do
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Lines[I];
+    if I = 0 then
     begin
-      Line := Lines[I];
-      if Copy(Line, 1, 5) = 'addr' + #9 then
-      begin
-        TabAt := Pos(#9, Line);
-        if (TabAt = 0) or (Copy(Line, TabAt + 1, Length(Line)) = '') then
-          exit;
-        PreflightAddresses.Add(Copy(Line, TabAt + 1, Length(Line)));
-      end
+      // LoadStringsFromFile may leave a UTF-8 BOM in the first line.
+      if (Length(Line) > 0) and (Ord(Line[1]) = $FEFF) then
+        Line := Copy(Line, 2, Length(Line))
+      else if Copy(Line, 1, 3) = #$EF#$BB#$BF then
+        Line := Copy(Line, 4, Length(Line));
+    end;
+    if Line = '' then
+      Continue;
+
+    if Copy(Line, 1, 5) = 'addr' + #9 then
+    begin
+      TabAt := Pos(#9, Line);
+      if (TabAt = 0) or (Copy(Line, TabAt + 1, Length(Line)) = '') then
+        exit;
+      PreflightAddresses.Add(Copy(Line, TabAt + 1, Length(Line)));
+    end
+    else
+    begin
+      if not ParseCheckLine(Line, Level, Title, Fix) then
+        exit;
+
+      SeenCheck := True;
+      if Level = 'ok' then
+        SymbolText := '✓'
+      else if Level = 'warn' then
+        SymbolText := '!'
       else
       begin
-        if not ParseCheckLine(Line, Level, Title, Fix) then
-          exit;
-
-        SeenCheck := True;
-        if Level = 'ok' then
-          SymbolText := '✓'
-        else if Level = 'warn' then
-          SymbolText := '!'
-        else
-        begin
-          SymbolText := '✗';
-          PreflightHasErrors := True;
-        end;
-
-        DisplayLine := SymbolText + ' ' + Title;
-        if Fix <> '' then
-          DisplayLine := DisplayLine + #13#10 + '    ' + Fix;
-        PreflightMemo.Lines.Add(DisplayLine);
-        PreflightMemo.Lines.Add('');
+        SymbolText := '✗';
+        PreflightHasErrors := True;
       end;
+
+      DisplayLine := SymbolText + ' ' + Title;
+      if Fix <> '' then
+        DisplayLine := DisplayLine + #13#10 + '    ' + Fix;
+      PreflightMemo.Lines.Add(DisplayLine);
+      PreflightMemo.Lines.Add('');
     end;
+  end;
 
   if not SeenCheck then
     exit;
@@ -488,6 +504,12 @@ begin
   CheckLinkStatus;
 end;
 
+// A stale file from an earlier run must never be shown as this run's reason.
+procedure ClearInstallerError;
+begin
+  DeleteFile(GatewayRootDir + '\logs\install-last-error.txt');
+end;
+
 function ReadInstallerError(const Fallback: String): String;
 var
   Lines: TArrayOfString;
@@ -515,25 +537,27 @@ begin
   if not UpgradeDetected then
     exit;
 
-  ServiceExe := ExpandConstant('{app}\service\UgostiteljskiPOS-Gateway.exe');
+  ServiceExe := ExpandConstant('{app}\service\{#ServiceId}.exe');
+  ServiceExePath := ServiceExe;
   if not FileExists(ServiceExe) then
   begin
-    Result :=
-      'Postojeća usluga je pronađena, ali njen program nedostaje.' + #13#10 +
-      'Dnevnik instalacije: ' + SetupLogPath;
-    Log(Result);
+    // Leftover of a failed install; configure re-registers the service.
+    Log('Service is registered but ' + ServiceExe + ' is missing; nothing to stop.');
     exit;
   end;
 
+  // Same codes as configure.ts STOP_OK: 0 stopped, 1060 not installed, 1062 not started.
   if not Exec(ServiceExe, 'stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
-    (ResultCode <> 0) then
+    ((ResultCode <> 0) and (ResultCode <> 1060) and (ResultCode <> 1062)) then
   begin
     Result :=
       'Postojeća gateway usluga nije mogla da se zaustavi (kod ' +
       IntToStr(ResultCode) + ').' + #13#10 +
       'Dnevnik instalacije: ' + SetupLogPath;
     Log(Result);
+    exit;
   end;
+  ServiceStoppedByUs := ResultCode = 0;
 end;
 
 procedure RunConfigure;
@@ -553,6 +577,7 @@ begin
     Params := Params + ' --upgrade';
 
   Log('Running gateway configure step. Details: ' + InstallLogPath);
+  ClearInstallerError;
   if not Exec(NodePath, Params, GatewayRootDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) or
     (ResultCode <> 0) then
   begin
@@ -560,12 +585,14 @@ begin
     ConfigureFailureText := ReadInstallerError(Fallback) + #13#10 +
       'Dnevnik instalacije: ' + InstallLogPath;
     Log(ConfigureFailureText);
+    // MsgBox is suppressed under /SILENT; the exception makes Setup exit non-zero in every mode.
     MsgBox(ConfigureFailureText, mbError, MB_OK);
-    exit;
+    RaiseException(ConfigureFailureText);
   end;
 
   ConfigureFailed := False;
   ConfigureFailureText := '';
+  InstallCompleted := True;
 end;
 
 procedure UpdateAddressPage;
@@ -671,7 +698,7 @@ begin
   PreflightPage := CreateCustomPage(
     wpWelcome,
     'Provera računara',
-    'Pre instalacije proveravamo Windows, disk, mrežu, oblak i port 13100.'
+    'Pre instalacije proveravamo Windows, disk, mrežu, oblak i port {#GatewayPort}.'
   );
 
   PreflightStatusLabel := TNewStaticText.Create(PreflightPage);
@@ -773,8 +800,54 @@ begin
 end;
 
 procedure DeinitializeSetup;
+var
+  ResultCode: Integer;
 begin
-  PreflightAddresses.Free;
+  // Cancelled or failed after PrepareToInstall stopped a running service: bring it back.
+  if ServiceStoppedByUs and not InstallCompleted and (ServiceExePath <> '') then
+  begin
+    ResultCode := -1;
+    if Exec(ServiceExePath, 'start', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Log('Restarted the previous gateway service after an unfinished install (code ' +
+        IntToStr(ResultCode) + ').')
+    else
+      Log('Could not restart the previous gateway service (code ' + IntToStr(ResultCode) + ').');
+  end;
+  if PreflightAddresses <> nil then
+    PreflightAddresses.Free;
+end;
+
+// After a failed first install {root}\current may not exist; fall back to the newest installs\<version>.
+// shortcut: newest = highest version folder name by text compare, fine while versions stay same-width.
+function FindUninstallConfigureScript: String;
+var
+  FindRec: TFindRec;
+  InstallsDir, Best: String;
+begin
+  Result := GatewayRootDir + '\current\dist\installer\configure.js';
+  if FileExists(Result) then
+    exit;
+
+  InstallsDir := GatewayRootDir + '\installs';
+  Best := '';
+  if FindFirst(InstallsDir + '\*', FindRec) then
+  try
+    repeat
+      if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+        (FindRec.Name <> '.') and (FindRec.Name <> '..') and
+        FileExists(InstallsDir + '\' + FindRec.Name + '\dist\installer\configure.js') and
+        (CompareText(FindRec.Name, Best) > 0) then
+        Best := FindRec.Name;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+
+  if Best <> '' then
+  begin
+    Result := InstallsDir + '\' + Best + '\dist\installer\configure.js';
+    Log('current is missing; uninstalling with ' + Result);
+  end;
 end;
 
 function RunUninstallConfigure(var FailureText: String): Boolean;
@@ -784,11 +857,12 @@ var
 begin
   ResultCode := -1;
   NodePath := ExpandConstant('{app}\node\node.exe');
-  ScriptPath := GatewayRootDir + '\current\dist\installer\configure.js';
+  ScriptPath := FindUninstallConfigureScript;
   Params := QuoteArg(ScriptPath) +
     ' --uninstall --app ' + QuoteArg(ExpandConstant('{app}')) +
     ' --root ' + QuoteArg(GatewayRootDir);
 
+  ClearInstallerError;
   Result := Exec(NodePath, Params, GatewayRootDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) and
     (ResultCode = 0);
   if not Result then
