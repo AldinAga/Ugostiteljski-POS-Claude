@@ -26,6 +26,7 @@ import {
   sha256File,
   STARTUP_SMOKE,
   MAX_STAGE_PATH,
+  MAX_STAGE_RELATIVE_PATH,
   verifyStage,
   versionAtLeast,
   workspaceCacheKey,
@@ -274,9 +275,12 @@ describe('copyProductionClosure', () => {
 
   it('verifyStage names a path longer than the Inno and Windows limit', () => {
     const app = join(tempDir(), 'app');
-    const deep = join(app, 'node_modules', 'x'.repeat(MAX_STAGE_PATH));
+    const deep = join(app, 'node_modules', 'x'.repeat(MAX_STAGE_RELATIVE_PATH));
     mkdirSync(deep, { recursive: true });
     expect(verifyStage(app).some((p) => p.startsWith('path too long'))).toBe(true);
+    const shallow = join(tempDir(), 'app');
+    mkdirSync(join(shallow, 'node_modules', 'x'.repeat(100)), { recursive: true });
+    expect(verifyStage(shallow).some((p) => p.startsWith('path too long'))).toBe(false);
   });
 
   it('ships the gateway own version of a package, not the one hoisted to the workspace root', () => {

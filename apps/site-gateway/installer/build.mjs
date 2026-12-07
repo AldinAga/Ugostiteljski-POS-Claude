@@ -115,13 +115,19 @@ export function readInputs(env) {
 // Type declarations and source maps are never loaded at runtime. Dropping them halves the file count and
 // keeps the deepest path (nested @smithy copies) under the 260-character limit ISCC and Explorer share.
 const NEVER_LOADED = /(\.d\.[cm]?ts|\.map)$|[\\/]dist-types([\\/]|$)/;
-export const MAX_STAGE_PATH = 250;
+// ISCC fails to open a source path above 259 characters (measured: 263 failed, 252 compiled). On the
+// target the same files sit under C:\ProgramData\UgostiteljskiPOS\Gateway\installs\<version>\
+// (about 70 characters), so the part below the app folder must stay short as well.
+export const MAX_STAGE_PATH = 259;
+export const MAX_STAGE_RELATIVE_PATH = 185;
 
-function findLongPaths(dir, found) {
+function findLongPaths(dir, found, root = dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (path.length > MAX_STAGE_PATH) found.push(`path too long (${path.length}): ${path}`);
-    if (entry.isDirectory() && !entry.isSymbolicLink()) findLongPaths(path, found);
+    const rel = relative(root, path).length;
+    if (path.length > MAX_STAGE_PATH || rel > MAX_STAGE_RELATIVE_PATH)
+      found.push(`path too long (${path.length}, ${rel} below the app folder): ${path}`);
+    if (entry.isDirectory() && !entry.isSymbolicLink()) findLongPaths(path, found, root);
   }
 }
 
