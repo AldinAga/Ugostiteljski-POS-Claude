@@ -1,17 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  aclSteps,
+  checkAcl,
   execFileExec,
-  installSteps,
   isEntryScript,
   main,
   mergeEnv,
   renderWinswXml,
+  retireSteps,
+  rootProblem,
   runSteps,
+  serviceSteps,
   uninstallSteps,
   waitForLive,
   writeEnvAtomic,
@@ -88,6 +92,12 @@ describe('mergeEnv', () => {
     expect(out.match(/^PORT=/gm)).toHaveLength(1);
   });
 
+  it('mergeEnv keeps the first of two PORT lines, rewrites it, and drops the duplicate', () => {
+    const out = mergeEnv('PORT=1\nOWNER=x\nPORT=2\n', {}, PATHS);
+    expect(out.match(/^PORT=/gm)).toEqual(['PORT=']);
+    expect(out.split('\n').slice(0, 2)).toEqual(['PORT=13100', 'OWNER=x']);
+  });
+
   it('mergeEnv writes the root keyset as one base64 line', () => {
     const keyset = JSON.stringify({ keys: [{ kid: 'k1', x: 'abc' }] }, null, 2);
     const out = mergeEnv('', { CENTRAL_ADMIN_ROOT_KEYSET: keyset }, PATHS);
@@ -126,11 +136,11 @@ describe('renderWinswXml', () => {
   });
 });
 
-describe('installSteps / uninstallSteps', () => {
+describe('service steps', () => {
   const svc = `${APP}\\service\\${SERVICE_NAME}.exe`;
 
-  it('installSteps: firewall rule is exactly TCP 13100, private profile, inbound', () => {
-    const steps = installSteps({ app: APP, root: ROOT, upgrade: false });
+  it('serviceSteps: firewall rule is exactly TCP 13100, private profile, inbound', () => {
+    const steps = serviceSteps({ app: APP });
     const addRule = steps.find((s) => s.file === 'netsh' && s.args.includes('add'))!;
     expect(addRule.args).toEqual([
       'advfirewall',
@@ -153,12 +163,18 @@ describe('installSteps / uninstallSteps', () => {
       'rule',
       `name=${FIREWALL_RULE_NAME}`,
     ]);
-    expect(delRule.okExitCodes).toEqual([0, 1]);
+    // Exit 1 is not accepted any more: netsh also uses it for "access denied".
+    expect(delRule.okExitCodes).toEqual([0]);
+    expect(delRule.probe).toMatchObject({
+      args: ['advfirewall', 'firewall', 'show', 'rule', `name=${FIREWALL_RULE_NAME}`],
+      presentExitCodes: [0],
+      absentExitCodes: [1],
+    });
     expect(steps.indexOf(delRule)).toBeLessThan(steps.indexOf(addRule));
   });
 
-  it('installSteps: service runs as NT AUTHORITY\\LocalService with auto start and three restart actions', () => {
-    const steps = installSteps({ app: APP, root: ROOT, upgrade: false });
+  it('serviceSteps: service runs as NT AUTHORITY\\LocalService with auto start and three restart actions', () => {
+    const steps = serviceSteps({ app: APP });
     expect(stepBy(steps, 'sc.exe', 'config').args).toEqual([
       'config',
       SERVICE_NAME,
@@ -178,14 +194,6 @@ describe('installSteps / uninstallSteps', () => {
       'restart/5000/restart/10000/restart/60000',
     ]);
     expect(stepBy(steps, 'sc.exe', 'failureflag').args).toEqual(['failureflag', SERVICE_NAME, '1']);
-    expect(stepBy(steps, 'icacls', ROOT).args).toEqual([
-      ROOT,
-      '/inheritance:r',
-      '/grant:r',
-      '*S-1-5-18:(OI)(CI)F',
-      '*S-1-5-32-544:(OI)(CI)F',
-      '*S-1-5-19:(OI)(CI)M',
-    ]);
     expect(steps.map((s) => [s.file, s.args[0]])).toEqual([
       [svc, 'install'],
       ['sc.exe', 'config'],
@@ -193,24 +201,30 @@ describe('installSteps / uninstallSteps', () => {
       ['sc.exe', 'failureflag'],
       ['netsh', 'advfirewall'],
       ['netsh', 'advfirewall'],
-      ['icacls', ROOT],
       [svc, 'start'],
     ]);
     for (const s of steps) expect(s.label).toMatch(/\S/);
   });
 
-  it('installSteps: upgrade stops and uninstalls the old service first', () => {
-    const steps = installSteps({ app: APP, root: ROOT, upgrade: true });
-    expect(steps.slice(0, 3).map((s) => [s.file, s.args])).toEqual([
-      [svc, ['stop']],
-      [svc, ['uninstall']],
-      [svc, ['install']],
+  it('aclSteps: apply the three grants, then list the folder to verify them', () => {
+    const steps = aclSteps({ root: ROOT });
+    expect(steps[0]!.args).toEqual([
+      ROOT,
+      '/inheritance:r',
+      '/grant:r',
+      '*S-1-5-18:(OI)(CI)F',
+      '*S-1-5-32-544:(OI)(CI)F',
+      '*S-1-5-19:(OI)(CI)M',
     ]);
-    expect(steps[0]!.okExitCodes).toContain(0);
-    expect(installSteps({ app: APP, root: ROOT, upgrade: false })[0]!.args).toEqual(['install']);
+    expect(steps[1]!.args).toEqual([ROOT]);
+    expect(steps[1]!.check).toBeTypeOf('function');
   });
 
-  it('uninstallSteps delete the rule by the same name', () => {
+  it('retireSteps stop and uninstall the old service; uninstallSteps delete the rule by name', () => {
+    expect(retireSteps({ app: APP }).map((s) => [s.file, s.args])).toEqual([
+      [svc, ['stop']],
+      [svc, ['uninstall']],
+    ]);
     const steps = uninstallSteps({ app: APP, root: ROOT });
     expect(steps.map((s) => [s.file, s.args])).toEqual([
       [svc, ['stop']],
@@ -222,11 +236,7 @@ describe('installSteps / uninstallSteps', () => {
   it('the sc.exe argv survives Windows command-line quoting token for token', async () => {
     // execFile, no shell: what the child parses must be what we passed, including the empty
     // password token and the backslash in the account name.
-    const args = stepBy(
-      installSteps({ app: APP, root: ROOT, upgrade: false }),
-      'sc.exe',
-      'config'
-    ).args;
+    const args = stepBy(serviceSteps({ app: APP }), 'sc.exe', 'config').args;
     const echoed = await new Promise<string>((resolve, reject) =>
       execFile(
         process.execPath,
@@ -235,6 +245,36 @@ describe('installSteps / uninstallSteps', () => {
       )
     );
     expect(JSON.parse(echoed)).toEqual(args);
+  });
+});
+
+/** What `icacls <root>` prints for the given principals (first entry shares the path's line). */
+function icaclsListing(root: string, principals: string[]): string {
+  return (
+    principals
+      .map((p, i) => (i === 0 ? `${root} ${p}:(OI)(CI)(F)` : `${' '.repeat(root.length + 1)}${p}:(OI)(CI)(F)`))
+      .join('\n') + '\n\nSuccessfully processed 1 files; Failed processing 0 files\n'
+  );
+}
+const GOOD_PRINCIPALS = ['NT AUTHORITY\\SYSTEM', 'BUILTIN\\Administrators', 'NT AUTHORITY\\LOCAL SERVICE'];
+
+describe('checkAcl', () => {
+  it('accepts exactly SYSTEM, Administrators and LocalService, even under a path containing "Users"', () => {
+    expect(checkAcl(ROOT, icaclsListing(ROOT, GOOD_PRINCIPALS))).toBeNull();
+    const userRoot = 'C:\\Users\\Ana\\Gateway';
+    expect(checkAcl(userRoot, icaclsListing(userRoot, GOOD_PRINCIPALS))).toBeNull();
+  });
+
+  it('rejects a fourth entry, a Users group and an empty listing with a Serbian reason', () => {
+    for (const principals of [
+      [...GOOD_PRINCIPALS, 'BUILTIN\\Users'],
+      [...GOOD_PRINCIPALS.slice(0, 2), 'BUILTIN\\Users'],
+      [...GOOD_PRINCIPALS.slice(0, 2), 'Everyone'],
+      [],
+    ]) {
+      const reason = checkAcl(ROOT, icaclsListing(ROOT, principals));
+      expect(reason, principals.join('|')).toContain('nisu ograničena');
+    }
   });
 });
 
@@ -260,6 +300,7 @@ describe('runSteps', () => {
     expect(ran).toEqual(['a.exe', 'b.exe']);
     expect(result).toEqual({
       ok: false,
+      index: 1,
       label: 'Otvaranje porta u zaštitnom zidu',
       exitCode: 5,
       stderr: 'Access is denied.',
@@ -298,55 +339,410 @@ describe('runSteps', () => {
   });
 });
 
-describe('CLI', () => {
-  it('uses the injected exec and logs command, exit code and stderr for the failing step', async () => {
+describe('runSteps firewall delete', () => {
+  const del = serviceSteps({ app: APP }).find((s) => s.args.includes('delete'))!;
+  const run = async (probeExit: number, deleteExit: number) => {
+    const calls: string[] = [];
+    const result = await runSteps(
+      [del],
+      async (_file, args) => {
+        calls.push(args[2]!);
+        return { exitCode: args[2] === 'show' ? probeExit : deleteExit, stdout: '', stderr: '' };
+      },
+      () => {}
+    );
+    return { result, calls };
+  };
+
+  it('a rule that exists and cannot be deleted (access denied) is a failure', async () => {
+    const { result, calls } = await run(0, 1);
+    expect(calls).toEqual(['show', 'delete']);
+    expect(result).toMatchObject({ ok: false, exitCode: 1 });
+  });
+
+  it('a rule that does not exist is skipped without running the delete', async () => {
+    const { result, calls } = await run(1, 1);
+    expect(calls).toEqual(['show']);
+    expect(result).toEqual({ ok: true });
+  });
+
+  it('a rule that exists and is deleted is a success; an unexpected probe exit is a failure', async () => {
+    expect((await run(0, 0)).result).toEqual({ ok: true });
+    expect((await run(5, 0)).result).toMatchObject({ ok: false, exitCode: 5 });
+  });
+});
+
+describe('rootProblem', () => {
+  it('accepts a Gateway folder and rejects drive roots, relative paths and other names', () => {
+    expect(rootProblem(ROOT)).toBeNull();
+    expect(rootProblem('D:\\Gateway\\')).toBeNull();
+    for (const bad of [
+      'C:\\',
+      'C:',
+      'C:\\ProgramData',
+      'Gateway',
+      '\\ProgramData\\Gateway',
+      '\\\\server\\share\\Gateway',
+      'C:\\ProgramData\\..\\Gateway',
+    ]) {
+      expect(rootProblem(bad), bad).toEqual(expect.any(String));
+    }
+  });
+});
+
+// main() drives real Windows-style paths; the installer itself only ever runs on Windows.
+describe.skipIf(process.platform !== 'win32')('CLI', () => {
+  interface Env {
+    dir: string;
+    root: string;
+    app: string;
+    envPath: string;
+  }
+  type Call = { file: string; args: string[] };
+  const VERSION = '1.4.0';
+
+  async function setup(): Promise<Env> {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-cli-'));
-    const root = path.join(dir, 'root');
+    const root = path.join(dir, 'Gateway');
     const app = path.join(dir, 'app');
-    const version = '1.4.0';
-    await fs.mkdir(path.join(root, 'installs', version), { recursive: true });
+    await fs.mkdir(path.join(root, 'installs', VERSION), { recursive: true });
     await fs.mkdir(path.join(app, 'service'), { recursive: true });
+    await fs.writeFile(path.join(app, 'service', `${SERVICE_NAME}.exe`), '');
     await fs.writeFile(
-      path.join(root, 'installs', version, 'installer-defaults.json'),
+      path.join(root, 'installs', VERSION, 'installer-defaults.json'),
       JSON.stringify({ CLOUD_API_URL: 'https://api.example.rs' })
     );
+    return { dir, root, app, envPath: path.join(root, '.env') };
+  }
 
-    const calls: Array<{ file: string; args: string[] }> = [];
-    const code = await main(['--app', app, '--root', root, '--version', version], {
+  /** Every command succeeds, the old service is already gone and no firewall rule exists. */
+  function scripted(
+    env: Env,
+    calls: Call[],
+    override: (file: string, args: string[]) => Partial<ExecResult> | undefined = () => undefined
+  ) {
+    return async (file: string, args: string[]): Promise<ExecResult> => {
+      calls.push({ file, args });
+      const base: ExecResult = { exitCode: 0, stdout: '', stderr: '' };
+      if (file === 'icacls' && args.length === 1) {
+        base.stdout = icaclsListing(env.root, GOOD_PRINCIPALS);
+      }
+      if (file === 'sc.exe' && args[0] === 'query') base.exitCode = 1060;
+      if (file === 'netsh' && args[2] === 'show') base.exitCode = 1;
+      return { ...base, ...override(file, args) };
+    };
+  }
+
+  const label = (c: Call): string => {
+    if (c.file === 'icacls') return c.args.length > 1 ? 'icacls apply' : 'icacls verify';
+    if (c.file === 'sc.exe') return `sc ${c.args[0]}`;
+    if (c.file === 'netsh') return `netsh ${c.args[2]}`;
+    return `svc ${c.args[0]}`;
+  };
+
+  const FRESH_INSTALL = [
+    'icacls apply',
+    'icacls verify',
+    'svc install',
+    'sc config',
+    'sc failure',
+    'sc failureflag',
+    'netsh show',
+    'netsh add',
+    'svc start',
+  ];
+
+  it('installs: .env, WinSW xml and the current link exist, and the ACL is applied before .env is written', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const exec = scripted(env, calls);
+    const envAtAcl: boolean[] = [];
+    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
       exec: async (file, args) => {
-        calls.push({ file, args });
-        return file === 'sc.exe'
-          ? { exitCode: 5, stdout: '', stderr: 'Access is denied.' }
-          : { exitCode: 0, stdout: '', stderr: '' };
+        if (file === 'icacls' && args.length > 1) envAtAcl.push(existsSync(env.envPath));
+        return exec(file, args);
       },
+      waitForLive: async () => true,
+    });
+
+    expect(code).toBe(0);
+    expect(envAtAcl).toEqual([false]);
+    expect(calls.map(label)).toEqual(FRESH_INSTALL);
+    const envText = await fs.readFile(env.envPath, 'utf8');
+    expect(envText).toContain('PORT=13100');
+    expect(envText).toContain(`UPDATE_CURRENT_VERSION=${VERSION}`);
+    expect(envText).toContain('CLOUD_API_URL=https://api.example.rs');
+    const xml = await fs.readFile(path.join(env.app, 'service', `${SERVICE_NAME}.xml`), 'utf8');
+    expect(xml).toContain(`<id>${SERVICE_NAME}</id>`);
+    const current = path.join(env.root, 'current');
+    expect((await fs.lstat(current)).isSymbolicLink()).toBe(true);
+    expect(await fs.realpath(current)).toBe(
+      await fs.realpath(path.join(env.root, 'installs', VERSION))
+    );
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('a failed ACL check stops before .env, the current link and any service exist', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
+      exec: scripted(env, calls, (file, args) =>
+        file === 'icacls' && args.length === 1
+          ? { stdout: icaclsListing(env.root, [...GOOD_PRINCIPALS, 'BUILTIN\\Users']) }
+          : undefined
+      ),
+      pointCurrentAt: async () => {
+        throw new Error('current must not be touched');
+      },
+    });
+    expect(code).toBe(1);
+    expect(calls.map(label)).toEqual(['icacls apply', 'icacls verify']);
+    expect(existsSync(env.envPath)).toBe(false);
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    expect(errorLine).toContain('nisu ograničena');
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('a fresh install that fails after the service was registered rolls the service and rule back', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
+      exec: scripted(env, calls, (file, args) => {
+        if (file === 'sc.exe' && args[0] === 'config') {
+          return { exitCode: 5, stderr: 'Access is denied.' };
+        }
+        // The rule exists by the time the rollback looks for it.
+        return file === 'netsh' && args[2] === 'show' ? { exitCode: 0 } : undefined;
+      }),
+      waitForLive: async () => true,
+    });
+
+    expect(code).toBe(1);
+    expect(calls.map(label)).toEqual([
+      'icacls apply',
+      'icacls verify',
+      'svc install',
+      'sc config',
+      'svc stop',
+      'svc uninstall',
+      'netsh show',
+      'netsh delete',
+    ]);
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    // The original failure is what the owner sees; the rollback never replaces it.
+    expect(errorLine).toMatch(/^Korak „.+” nije uspeo \(izlazni kod 5\)\./);
+    expect(errorLine).not.toContain('Stara usluga');
+    const log = await fs.readFile(path.join(env.root, 'logs', 'install.log'), 'utf8');
+    expect(log).toContain('poništeno: Uklanjanje usluge');
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('a fresh install whose gateway never answers /live is rolled back too', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
+      exec: scripted(env, calls),
+      waitForLive: async () => false,
+    });
+    expect(code).toBe(1);
+    expect(calls.map(label)).toEqual([...FRESH_INSTALL, 'svc stop', 'svc uninstall', 'netsh show']);
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('upgrade: retires the old service before current and .env change, and does not roll back', async () => {
+    const env = await setup();
+    await fs.writeFile(env.envPath, 'UPDATE_CURRENT_VERSION=1.3.0\r\n');
+    const calls: Call[] = [];
+    const exec = scripted(env, calls);
+    const queries: number[] = [];
+    const sleeps: number[] = [];
+    const seen: Record<string, string> = {};
+    const code = await main(
+      ['--app', env.app, '--root', env.root, '--version', VERSION, '--upgrade'],
+      {
+        exec: async (file, args) => {
+          const step = label({ file, args });
+          if (step === 'svc stop' || step === 'svc install') {
+            seen[step] = await fs.readFile(env.envPath, 'utf8');
+          }
+          const result = await exec(file, args);
+          if (step === 'sc query') {
+            queries.push(1);
+            // The first two polls still see the service (marked for deletion).
+            if (queries.length <= 2) return { ...result, exitCode: 0, stdout: 'STATE : 1' };
+          }
+          return result;
+        },
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+        waitForLive: async () => true,
+      }
+    );
+
+    expect(code).toBe(0);
+    expect(calls.map(label)).toEqual([
+      'icacls apply',
+      'icacls verify',
+      'svc stop',
+      'svc uninstall',
+      ...Array<string>(3).fill('sc query'),
+      ...FRESH_INSTALL.slice(2),
+    ]);
+    expect(sleeps).toHaveLength(2);
+    expect(seen['svc stop']).toContain('UPDATE_CURRENT_VERSION=1.3.0');
+    expect(seen['svc install']).toContain(`UPDATE_CURRENT_VERSION=${VERSION}`);
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('upgrade: a service that never leaves the "marked for deletion" state fails before current changes', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(
+      ['--app', env.app, '--root', env.root, '--version', VERSION, '--upgrade'],
+      {
+        exec: scripted(env, calls, (file, args) =>
+          file === 'sc.exe' && args[0] === 'query' ? { exitCode: 0 } : undefined
+        ),
+        sleep: async () => {},
+        pointCurrentAt: async () => {
+          throw new Error('current must not be touched');
+        },
+      }
+    );
+    expect(code).toBe(1);
+    expect(calls.filter((c) => label(c) === 'sc query')).toHaveLength(10);
+    expect(existsSync(env.envPath)).toBe(false);
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    expect(errorLine).toContain('označena za brisanje');
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('upgrade: a failure after the old service was stopped is kept, not rolled back, and says so', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(
+      ['--app', env.app, '--root', env.root, '--version', VERSION, '--upgrade'],
+      {
+        exec: scripted(env, calls, (file, args) =>
+          file === 'sc.exe' && args[0] === 'config' ? { exitCode: 5 } : undefined
+        ),
+      }
+    );
+    expect(code).toBe(1);
+    expect(calls.map(label).slice(-2)).toEqual(['svc install', 'sc config']);
+    expect(calls.filter((c) => label(c) === 'svc uninstall')).toHaveLength(1);
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    expect(errorLine).toContain('Stara usluga je već zaustavljena; pokrenite Setup ponovo');
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('--uninstall stops and removes the service and deletes the rule that exists', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(['--uninstall', '--app', env.app, '--root', env.root], {
+      exec: scripted(env, calls, (file, args) =>
+        file === 'netsh' && args[2] === 'show' ? { exitCode: 0 } : undefined
+      ),
+    });
+    expect(code).toBe(0);
+    expect(calls.map(label)).toEqual(['svc stop', 'svc uninstall', 'netsh show', 'netsh delete']);
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('--uninstall reports a rule that exists but cannot be deleted', async () => {
+    const env = await setup();
+    const code = await main(['--uninstall', '--app', env.app, '--root', env.root], {
+      exec: scripted(env, [], (file, args) =>
+        file === 'netsh' ? { exitCode: args[2] === 'show' ? 0 : 1 } : undefined
+      ),
+    });
+    expect(code).toBe(1);
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it.each([['..\\x'], [''], ['1.0/..']])('rejects --version %j before any change', async (bad) => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(['--app', env.app, '--root', env.root, '--version', bad], {
+      exec: scripted(env, calls),
+    });
+    expect(code).toBe(1);
+    expect(calls).toEqual([]);
+    expect(existsSync(env.envPath)).toBe(false);
+    expect(existsSync(path.join(env.root, 'data'))).toBe(false);
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    expect(errorLine).toContain('Neispravna verzija');
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('rejects a --root that is not a Gateway folder without creating anything', async () => {
+    const env = await setup();
+    const wrongRoot = path.join(env.dir, 'Other');
+    const written: string[] = [];
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    const code = await main(['--app', env.app, '--root', wrongRoot, '--version', VERSION], {
+      exec: scripted(env, []),
+    }).finally(() => stderr.mockRestore());
+    expect(code).toBe(1);
+    expect(written.join('')).toContain('Gateway');
+    expect(existsSync(wrongRoot)).toBe(false);
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('rejects an --app without the WinSW wrapper before any change', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
+      exec: scripted(env, calls),
+      fileExists: () => false,
+    });
+    expect(code).toBe(1);
+    expect(calls).toEqual([]);
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    expect(errorLine).toContain('Nedostaje program usluge');
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('rejects a relative --app', async () => {
+    const env = await setup();
+    const code = await main(['--app', 'app', '--root', env.root, '--version', VERSION], {
+      exec: scripted(env, []),
+      fileExists: () => true,
+    });
+    expect(code).toBe(1);
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('uses the injected exec and logs command, exit code and stderr for the failing step', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
+      exec: scripted(env, calls, (file) =>
+        file === 'sc.exe' ? { exitCode: 5, stderr: 'Access is denied.' } : undefined
+      ),
       waitForLive: async () => {
         throw new Error('live wait must not run after a failed step');
       },
     });
 
     expect(code).toBe(1);
-    expect(calls.map(({ file }) => path.basename(file))).toEqual([`${SERVICE_NAME}.exe`, 'sc.exe']);
-    const log = await fs.readFile(path.join(root, 'logs', 'install.log'), 'utf8');
+    const log = await fs.readFile(path.join(env.root, 'logs', 'install.log'), 'utf8');
     expect(log).toContain('sc.exe config');
     expect(log).toContain('izlazni kod 5');
     expect(log).toContain('stderr: Access is denied.');
-    const errorLine = await fs.readFile(path.join(root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
     expect(errorLine).toMatch(/^Korak „.+” nije uspeo \(izlazni kod 5\)\.[^\r\n]+\r?\n$/);
-
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(env.dir, { recursive: true, force: true });
   });
 
   it('treats a /live timeout as a logged failure', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-live-'));
-    const root = path.join(dir, 'root');
-    const app = path.join(dir, 'app');
-    const version = '1.4.0';
-    await fs.mkdir(path.join(root, 'installs', version), { recursive: true });
-    await fs.mkdir(path.join(app, 'service'), { recursive: true });
-    await fs.writeFile(path.join(root, 'installs', version, 'installer-defaults.json'), '{}');
-
-    const code = await main(['--app', app, '--root', root, '--version', version], {
-      exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    const env = await setup();
+    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
+      exec: scripted(env, []),
       waitForLive: async (url, timeoutMs) => {
         expect(url).toBe('http://127.0.0.1:13100/live');
         expect(timeoutMs).toBe(60_000);
@@ -355,20 +751,20 @@ describe('CLI', () => {
     });
 
     expect(code).toBe(1);
-    const errorLine = await fs.readFile(path.join(root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
     expect(errorLine).toContain('gateway se nije javio');
     expect(errorLine.trim().split(/\r?\n/)).toHaveLength(1);
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(env.dir, { recursive: true, force: true });
   });
 
   it('logs an argument parsing exception when --root identifies the log folder', async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-args-'));
-    const code = await main(['--root', root, '--unknown-option']);
+    const env = await setup();
+    const code = await main(['--root', env.root, '--unknown-option']);
     expect(code).toBe(1);
-    const errorLine = await fs.readFile(path.join(root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
     expect(errorLine).toContain('Podešavanje nije uspelo');
     expect(errorLine).toContain('Unknown option');
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(env.dir, { recursive: true, force: true });
   });
 
   it('execFileExec passes argv without a shell', async () => {
@@ -420,6 +816,61 @@ describe('filesystem steps (real temp dir)', () => {
     expect(Buffer.compare(await fs.readFile(envPath), original)).toBe(0);
     expect(await fs.readdir(dir)).toEqual(['.env']);
     await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('replaces a dangling current (its version folder was deleted)', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-dangle-'));
+    await fs.mkdir(path.join(root, 'installs', '1.2.0'), { recursive: true });
+    await fs.mkdir(path.join(root, 'installs', '1.4.0'), { recursive: true });
+    await pointCurrentAt({ installsRoot: root }, '1.2.0');
+    await fs.rm(path.join(root, 'installs', '1.2.0'), { recursive: true });
+
+    await pointCurrentAt({ installsRoot: root }, '1.4.0');
+
+    expect(await fs.realpath(path.join(root, 'current'))).toBe(
+      await fs.realpath(path.join(root, 'installs', '1.4.0'))
+    );
+    expect(await fs.readdir(root)).toEqual(['current', 'installs']);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('puts the previous current back when the swap fails halfway', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-swap-'));
+    await fs.mkdir(path.join(root, 'installs', '1.3.0'), { recursive: true });
+    await fs.mkdir(path.join(root, 'installs', '1.4.0'), { recursive: true });
+    await pointCurrentAt({ installsRoot: root }, '1.3.0');
+
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('EPERM rename'));
+    try {
+      await expect(pointCurrentAt({ installsRoot: root }, '1.4.0')).rejects.toThrow('EPERM rename');
+    } finally {
+      rename.mockRestore();
+    }
+
+    expect(await fs.realpath(path.join(root, 'current'))).toBe(
+      await fs.realpath(path.join(root, 'installs', '1.3.0'))
+    );
+    // No half-built link is left next to it.
+    expect(await fs.readdir(root)).toEqual(['current', 'installs']);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('keeps the old current when the new link cannot be created', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-keep-'));
+    await fs.mkdir(path.join(root, 'installs', '1.3.0'), { recursive: true });
+    await pointCurrentAt({ installsRoot: root }, '1.3.0');
+
+    const symlink = vi.spyOn(fs, 'symlink').mockRejectedValueOnce(new Error('EPERM symlink'));
+    try {
+      await expect(pointCurrentAt({ installsRoot: root }, '1.4.0')).rejects.toThrow('EPERM symlink');
+    } finally {
+      symlink.mockRestore();
+    }
+
+    expect(await fs.realpath(path.join(root, 'current'))).toBe(
+      await fs.realpath(path.join(root, 'installs', '1.3.0'))
+    );
+    await fs.rm(root, { recursive: true, force: true });
   });
 
   it('points current at installs/<version> as a junction', async () => {

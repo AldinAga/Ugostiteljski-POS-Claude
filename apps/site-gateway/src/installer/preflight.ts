@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { lanUrls, routeAddress } from '../components/lan-urls.js';
-import { GATEWAY_PORT } from './constants.js';
+import { GATEWAY_PORT, SERVICE_NAME } from './constants.js';
 
 /**
  * The checks the Setup wizard runs before it installs anything. The wizard copies this file,
@@ -39,6 +39,8 @@ export interface PreflightDeps {
   probePort: (port: number) => Promise<void>;
   /** Local address of the interface that reaches the cloud, or null (lan-urls routeAddress). */
   routeAddress: (cloudUrl: string) => Promise<string | null>;
+  /** True when the installed gateway service is in the RUNNING state. */
+  serviceRunning: () => Promise<boolean>;
 }
 
 export interface PreflightOptions {
@@ -108,10 +110,21 @@ const PROFILE_FIX =
 
 async function checkProfile(deps: PreflightDeps): Promise<Check> {
   try {
-    const categories = await deps.networkCategories();
-    return categories.some((c) => c.trim().toLowerCase() === 'public')
-      ? { id: 'profile', level: 'warn', title: 'Mreža je označena kao javna', fix: PROFILE_FIX }
-      : { id: 'profile', level: 'ok', title: 'Mreža je privatna', fix: '' };
+    const categories = (await deps.networkCategories()).map((c) => c.trim().toLowerCase());
+    // The firewall rule is profile=private only, so anything but Private (a domain network, or
+    // no answer at all) leaves the tills outside it.
+    if (categories.includes('public')) {
+      return { id: 'profile', level: 'warn', title: 'Mreža je označena kao javna', fix: PROFILE_FIX };
+    }
+    if (categories.length === 0 || categories.some((c) => c !== 'private')) {
+      return {
+        id: 'profile',
+        level: 'warn',
+        title: 'Mreža nije označena kao privatna',
+        fix: 'U Podešavanja → Mreža i internet izaberite Privatna mreža, inače kase ne mogu da se povežu.',
+      };
+    }
+    return { id: 'profile', level: 'ok', title: 'Mreža je privatna', fix: '' };
   } catch (err) {
     // A warn, like Public itself: the profile only decides whether tills get through the firewall.
     return {
@@ -160,7 +173,10 @@ async function checkPort(deps: PreflightDeps, port: number, upgrade: boolean): P
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | undefined)?.code;
     if (code === 'EADDRINUSE') {
-      return upgrade
+      // Only our own running service may hold the port during an upgrade; any other listener
+      // would survive the replacement and break the new gateway at start.
+      const ours = upgrade && (await deps.serviceRunning().catch(() => false));
+      return ours
         ? {
             id: 'port',
             level: 'ok',
@@ -263,7 +279,25 @@ function readNetworkCategories(): Promise<string[]> {
   });
 }
 
+/**
+ * `sc query` prints `STATE : 4  RUNNING`. The label and the word are localized on some Windows
+ * versions, the number 4 is not, so match the number.
+ */
+export function parseServiceRunning(scOutput: string): boolean {
+  return /:\s*4\s+\S+/.test(scOutput);
+}
+
+function readServiceRunning(): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile('sc.exe', ['query', SERVICE_NAME], { timeout: 15000, windowsHide: true }, (err, stdout) => {
+      // Exit 1060 (no such service) or any failure: not a running gateway.
+      resolve(!err && parseServiceRunning(stdout));
+    });
+  });
+}
+
 export const defaultDeps: PreflightDeps = {
+  serviceRunning: readServiceRunning,
   platform: () => process.platform,
   release: () => os.release(),
   env: process.env,

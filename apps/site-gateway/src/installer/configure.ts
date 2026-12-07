@@ -205,6 +205,14 @@ export interface Step {
   file: string;
   args: string[];
   okExitCodes: number[];
+  /**
+   * Runs first; the step itself runs only when the probe says the thing exists. Needed because
+   * netsh exits 1 both for "no such rule" and for "access denied", so a delete cannot tell them
+   * apart; the probe can, and the delete is then checked strictly.
+   */
+  probe?: { file: string; args: string[]; presentExitCodes: number[]; absentExitCodes: number[] };
+  /** Inspects a successful run; a returned Serbian sentence turns it into a failure. */
+  check?: (result: ExecResult) => string | null;
 }
 
 // WinSW stop/uninstall may meet a service that is already stopped (1062) or absent (1060), e.g.
@@ -214,31 +222,79 @@ const firewallDelete = (label: string): Step => ({
   label,
   file: 'netsh',
   args: ['advfirewall', 'firewall', 'delete', 'rule', `name=${FIREWALL_RULE_NAME}`],
-  // netsh exits 1 when no rule matched.
-  okExitCodes: [0, 1],
+  okExitCodes: [0],
+  probe: {
+    file: 'netsh',
+    args: ['advfirewall', 'firewall', 'show', 'rule', `name=${FIREWALL_RULE_NAME}`],
+    presentExitCodes: [0],
+    absentExitCodes: [1],
+  },
 });
 
 function serviceExe(app: string): string {
   return win.join(app, 'service', `${SERVICE_NAME}.exe`);
 }
 
-export function installSteps({
-  app,
-  root,
-  upgrade,
-}: {
-  app: string;
-  root: string;
-  upgrade: boolean;
-}): Step[] {
+/**
+ * After `icacls <root>` the folder must be reachable by SYSTEM, Administrators and LocalService
+ * only. Counts the entries instead of matching names: the names are localized, the count is not.
+ * shortcut: names are only checked against an English deny list (Everyone, Users, ...); add a
+ * SID-based listing if a localized "Users" group ever slips through.
+ */
+export function checkAcl(root: string, icaclsOutput: string): string | null {
+  const principals: string[] = [];
+  for (const raw of icaclsOutput.split(/\r?\n/)) {
+    let line = raw.trim();
+    const at = line.toLowerCase().indexOf(root.toLowerCase());
+    if (at === 0) line = line.slice(root.length).trim();
+    const principal = /^(.+?):\(/.exec(line)?.[1];
+    if (principal) principals.push(principal);
+  }
+  const open = principals.some((p) => /\b(everyone|users|authenticated users|creator owner)\b/i.test(p));
+  return principals.length === 3 && !open
+    ? null
+    : `Prava pristupa nad folderom ${root} nisu ograničena na SYSTEM, Administratore i LocalService (nađeno: ${principals.join(', ') || 'ništa'}).`;
+}
+
+/** First step of an install: secrets written afterwards are never world-readable. */
+export function aclSteps({ root }: { root: string }): Step[] {
+  return [
+    {
+      // DPAPI LocalMachine scope means the ACL is the real protection of cloud-link.json.
+      label: 'Podešavanje prava pristupa nad folderom podataka',
+      file: 'icacls',
+      args: [
+        root,
+        '/inheritance:r',
+        '/grant:r',
+        `*${SYSTEM_SID}:(OI)(CI)F`,
+        `*${ADMINISTRATORS_SID}:(OI)(CI)F`,
+        `*${LOCAL_SERVICE_SID}:(OI)(CI)M`,
+      ],
+      okExitCodes: [0],
+    },
+    {
+      label: 'Provera prava pristupa nad folderom podataka',
+      file: 'icacls',
+      args: [root],
+      okExitCodes: [0],
+      check: (r) => checkAcl(root, r.stdout),
+    },
+  ];
+}
+
+/** Upgrade only: the old service must be gone before `current` and `.env` are touched. */
+export function retireSteps({ app }: { app: string }): Step[] {
+  const svc = serviceExe(app);
+  return [
+    { label: 'Zaustavljanje stare usluge', file: svc, args: ['stop'], okExitCodes: STOP_OK },
+    { label: 'Uklanjanje stare usluge', file: svc, args: ['uninstall'], okExitCodes: STOP_OK },
+  ];
+}
+
+export function serviceSteps({ app }: { app: string }): Step[] {
   const svc = serviceExe(app);
   const steps: Step[] = [];
-  if (upgrade) {
-    steps.push(
-      { label: 'Zaustavljanje stare usluge', file: svc, args: ['stop'], okExitCodes: STOP_OK },
-      { label: 'Uklanjanje stare usluge', file: svc, args: ['uninstall'], okExitCodes: STOP_OK }
-    );
-  }
   steps.push(
     { label: 'Registrovanje usluge', file: svc, args: ['install'], okExitCodes: [0] },
     {
@@ -296,20 +352,6 @@ export function installSteps({
       ],
       okExitCodes: [0],
     },
-    {
-      // DPAPI LocalMachine scope means the ACL is the real protection of cloud-link.json.
-      label: 'Podešavanje prava pristupa nad folderom podataka',
-      file: 'icacls',
-      args: [
-        root,
-        '/inheritance:r',
-        '/grant:r',
-        `*${SYSTEM_SID}:(OI)(CI)F`,
-        `*${ADMINISTRATORS_SID}:(OI)(CI)F`,
-        `*${LOCAL_SERVICE_SID}:(OI)(CI)M`,
-      ],
-      okExitCodes: [0],
-    },
     { label: 'Pokretanje usluge', file: svc, args: ['start'], okExitCodes: [0] }
   );
   return steps;
@@ -333,12 +375,45 @@ export interface ExecResult {
 export type Exec = (file: string, args: string[]) => Promise<ExecResult>;
 
 export type StepsResult =
-  { ok: true } | { ok: false; label: string; exitCode?: number; stderr: string };
+  | { ok: true }
+  | {
+      ok: false;
+      /** Position of the failed step in the list that was run. */
+      index: number;
+      label: string;
+      exitCode?: number;
+      stderr: string;
+      /** Serbian reason when the command ran but its outcome was wrong (see Step.check). */
+      reason?: string;
+    };
 
 function commandLine(file: string, args: string[]): string {
   return [file, ...args.map((a) => (a === '' || /[\s"]/.test(a) ? JSON.stringify(a) : a))].join(
     ' '
   );
+}
+
+/** Runs one command and logs it; a spawn error comes back as `error`, never as a thrown value. */
+async function logged(
+  exec: Exec,
+  log: (line: string) => void,
+  title: string,
+  file: string,
+  args: string[]
+): Promise<{ result: ExecResult } | { error: string }> {
+  log(`> ${title}: ${commandLine(file, args)}`);
+  try {
+    const result = await exec(file, args);
+    log(`  izlazni kod ${result.exitCode}`);
+    if (result.stdout.trim()) log(`  stdout: ${result.stdout.trim()}`);
+    log(`  stderr: ${result.stderr.trim() || '(prazno)'}`);
+    return { result };
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    log('  izlazni kod nije dostupan');
+    log(`  stderr: ${error}`);
+    return { error };
+  }
 }
 
 /** Runs steps in order; only a listed exit code counts as success. Stops at the first failure. */
@@ -347,25 +422,62 @@ export async function runSteps(
   exec: Exec,
   log: (line: string) => void
 ): Promise<StepsResult> {
-  for (const step of steps) {
-    log(`> ${step.label}: ${commandLine(step.file, step.args)}`);
-    let result: ExecResult;
-    try {
-      result = await exec(step.file, step.args);
-    } catch (err) {
-      const stderr = err instanceof Error ? err.message : String(err);
-      log('  izlazni kod nije dostupan');
-      log(`  stderr: ${stderr}`);
-      return { ok: false, label: step.label, stderr };
+  for (const [index, step] of steps.entries()) {
+    if (step.probe) {
+      const p = step.probe;
+      const probed = await logged(exec, log, `${step.label} (provera)`, p.file, p.args);
+      if ('error' in probed) return { ok: false, index, label: step.label, stderr: probed.error };
+      if (p.absentExitCodes.includes(probed.result.exitCode)) {
+        log('  nema šta da se ukloni; korak je preskočen');
+        continue;
+      }
+      if (!p.presentExitCodes.includes(probed.result.exitCode)) {
+        return {
+          ok: false,
+          index,
+          label: step.label,
+          exitCode: probed.result.exitCode,
+          stderr: probed.result.stderr,
+        };
+      }
     }
-    log(`  izlazni kod ${result.exitCode}`);
-    if (result.stdout.trim()) log(`  stdout: ${result.stdout.trim()}`);
-    log(`  stderr: ${result.stderr.trim() || '(prazno)'}`);
+    const ran = await logged(exec, log, step.label, step.file, step.args);
+    if ('error' in ran) return { ok: false, index, label: step.label, stderr: ran.error };
+    const { result } = ran;
     if (!step.okExitCodes.includes(result.exitCode)) {
-      return { ok: false, label: step.label, exitCode: result.exitCode, stderr: result.stderr };
+      return {
+        ok: false,
+        index,
+        label: step.label,
+        exitCode: result.exitCode,
+        stderr: result.stderr,
+      };
+    }
+    const reason = step.check?.(result);
+    if (reason) {
+      return { ok: false, index, label: step.label, stderr: result.stderr, reason };
     }
   }
   return { ok: true };
+}
+
+/** After `uninstall`, Windows may keep the service "marked for deletion" (1072) for a moment. */
+async function waitForServiceGone(
+  exec: Exec,
+  log: (line: string) => void,
+  sleep: (ms: number) => Promise<void>,
+  attempts = 10
+): Promise<boolean> {
+  for (let i = 0; i < attempts; i += 1) {
+    const q = await logged(exec, log, 'Provera da je stara usluga uklonjena', 'sc.exe', [
+      'query',
+      SERVICE_NAME,
+    ]);
+    // 1060: the service does not exist any more.
+    if ('result' in q && q.result.exitCode === 1060) return true;
+    if (i < attempts - 1) await sleep(1000);
+  }
+  return false;
 }
 
 /** No shell: execFile passes argv to the program exactly as built above. */
@@ -427,6 +539,7 @@ export async function waitForLive(
 // CLI
 
 function failureLine(r: Extract<StepsResult, { ok: false }>, logFile: string): string {
+  if (r.reason) return `Korak „${r.label}” nije uspeo: ${r.reason} Detalji su u ${logFile}.`;
   const code = r.exitCode === undefined ? 'nije pokrenuto' : `izlazni kod ${r.exitCode}`;
   return `Korak „${r.label}” nije uspeo (${code}). Detalji su u ${logFile}.`;
 }
@@ -435,6 +548,43 @@ export interface ConfigureDependencies {
   exec?: Exec;
   waitForLive?: (url: string, timeoutMs: number) => Promise<boolean>;
   pointCurrentAt?: typeof pointCurrentAt;
+  /** existsSync for the WinSW wrapper check; injected so tests stay hermetic. */
+  fileExists?: (file: string) => boolean;
+  /** Delay between "is the old service gone" polls; tests pass an instant one. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Null when `dir` is an absolute Windows path that is safe to treat as the install root. */
+export function rootProblem(root: string): string | null {
+  const norm = win.normalize(root).replace(/[\\/]+$/, '');
+  if (!/^[A-Za-z]:[\\/]/.test(root)) return `--root mora biti apsolutna putanja sa oznakom diska: „${root}”.`;
+  if (root.split(/[\\/]/).includes('..')) return `--root ne sme da sadrži „..”: „${root}”.`;
+  if (win.parse(norm).root.replace(/[\\/]+$/, '') === norm || win.basename(norm).toLowerCase() !== 'gateway') {
+    return `--root mora biti folder pod imenom Gateway (ne koren diska): „${root}”.`;
+  }
+  return null;
+}
+
+function appProblem(app: string, fileExists: (file: string) => boolean): string | null {
+  if (!/^[A-Za-z]:[\\/]/.test(app) || app.split(/[\\/]/).includes('..')) {
+    return `--app mora biti apsolutna putanja sa oznakom diska: „${app}”.`;
+  }
+  const exe = serviceExe(app);
+  return fileExists(exe) ? null : `Nedostaje program usluge: ${exe}.`;
+}
+
+/** Best-effort undo of a fresh install that failed after the service was registered. */
+async function rollbackFreshInstall(
+  app: string,
+  root: string,
+  exec: Exec,
+  log: (line: string) => void
+): Promise<void> {
+  log('Poništavanje nove instalacije: uklanjanje usluge i pravila zaštitnog zida.');
+  for (const step of uninstallSteps({ app, root })) {
+    const r = await runSteps([step], exec, log);
+    log(r.ok ? `  poništeno: ${step.label}` : `  NIJE poništeno: ${step.label}`);
+  }
 }
 
 function optionValue(argv: string[], name: string): string | undefined {
@@ -454,6 +604,12 @@ export async function main(
   // Find the log root before strict parsing so even a malformed invocation records its reason.
   const root = optionValue(argv, '--root');
   if (!root) throw new Error('Nedostaje --root.');
+  // Before the log folder is created: a bad root must not leave anything behind.
+  const badRoot = rootProblem(root);
+  if (badRoot) {
+    process.stderr.write(`${badRoot}\n`);
+    return 1;
+  }
   const logs = path.join(root, 'logs');
   mkdirSync(logs, { recursive: true });
   const logFile = path.join(logs, 'install.log');
@@ -461,11 +617,18 @@ export async function main(
   rmSync(errFile, { force: true });
   const log = (line: string) =>
     appendFileSync(logFile, `[${new Date().toISOString()}] ${line}\n`, 'utf8');
+  // Set once an upgrade has stopped the old service: from then on any failure leaves the machine
+  // without a running gateway, and the owner must be told to run Setup again.
+  let oldServiceStopped = false;
   const fail = (line: string): number => {
-    log(`GREŠKA: ${line}`);
-    writeFileSync(errFile, `${line}\n`, 'utf8');
+    const full = oldServiceStopped
+      ? `${line} Stara usluga je već zaustavljena; pokrenite Setup ponovo da se gateway vrati.`
+      : line;
+    log(`GREŠKA: ${full}`);
+    writeFileSync(errFile, `${full}\n`, 'utf8');
     return 1;
   };
+  const exec = dependencies.exec ?? execFileExec;
 
   try {
     const { values } = parseArgs({
@@ -482,13 +645,11 @@ export async function main(
     log(`configure ${argv.join(' ')}`);
     const app = values.app;
     if (!app) return fail('Nedostaje putanja programa (--app).');
+    const badApp = appProblem(app, dependencies.fileExists ?? existsSync);
+    if (badApp) return fail(badApp);
 
     if (values.uninstall) {
-      const r = await runSteps(
-        uninstallSteps({ app, root }),
-        dependencies.exec ?? execFileExec,
-        log
-      );
+      const r = await runSteps(uninstallSteps({ app, root }), exec, log);
       if (!r.ok) return fail(failureLine(r, logFile));
       log('Uklanjanje završeno.');
       return 0;
@@ -501,35 +662,56 @@ export async function main(
     const installDir = path.join(root, 'installs', version);
     if (!existsSync(installDir)) return fail(`Nedostaje folder verzije: ${installDir}.`);
 
-    mkdirSync(path.join(root, 'data'), { recursive: true });
-
+    // Everything that can be checked without changing the machine is checked first.
     const defaults = JSON.parse(
       readFileSync(path.join(installDir, 'installer-defaults.json'), 'utf8')
     ) as EnvDefaults;
     const envPath = path.join(root, '.env');
     const existing = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
-    await writeEnvAtomic(envPath, mergeEnv(existing, defaults, { root, version }));
-    log(`.env upisan: ${envPath}`);
+    const envText = mergeEnv(existing, defaults, { root, version });
+    const upgrade = values.upgrade === true;
+
+    // The ACL goes first so the secrets written below are never world-readable.
+    let r = await runSteps(aclSteps({ root }), exec, log);
+    if (!r.ok) return fail(failureLine(r, logFile));
+    mkdirSync(path.join(root, 'data'), { recursive: true });
+
+    if (upgrade) {
+      // `current` and `.env` change only once the old service no longer runs from them.
+      r = await runSteps(retireSteps({ app }), exec, log);
+      if (r.ok || r.index >= 1) oldServiceStopped = true;
+      if (!r.ok) return fail(failureLine(r, logFile));
+      const sleep = dependencies.sleep ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms)));
+      if (!(await waitForServiceGone(exec, log, sleep))) {
+        return fail(
+          'Stara usluga je i dalje označena za brisanje. Zatvorite prozor Usluge (services.msc) i pokrenite Setup ponovo.'
+        );
+      }
+    }
 
     await (dependencies.pointCurrentAt ?? pointCurrentAt)({ installsRoot: root }, version);
     log(`current -> ${installDir}`);
+
+    await writeEnvAtomic(envPath, envText);
+    log(`.env upisan: ${envPath}`);
 
     const xmlPath = path.join(app, 'service', `${SERVICE_NAME}.xml`);
     writeFileSync(xmlPath, renderWinswXml({ app, root }), 'utf8');
     log(`WinSW konfiguracija upisana: ${xmlPath}`);
 
-    const r = await runSteps(
-      installSteps({ app, root, upgrade: values.upgrade === true }),
-      dependencies.exec ?? execFileExec,
-      log
-    );
-    if (!r.ok) return fail(failureLine(r, logFile));
-
-    const liveUrl = `http://127.0.0.1:${GATEWAY_PORT}/live`;
-    if (!(await (dependencies.waitForLive ?? waitForLive)(liveUrl, 60_000))) {
-      return fail(
-        `Usluga je pokrenuta, ali gateway se nije javio na ${liveUrl} za 60 sekundi. Detalji su u ${logs}.`
-      );
+    r = await runSteps(serviceSteps({ app }), exec, log);
+    let failure: string | null = r.ok ? null : failureLine(r, logFile);
+    if (r.ok) {
+      const liveUrl = `http://127.0.0.1:${GATEWAY_PORT}/live`;
+      if (!(await (dependencies.waitForLive ?? waitForLive)(liveUrl, 60_000))) {
+        failure = `Usluga je pokrenuta, ali gateway se nije javio na ${liveUrl} za 60 sekundi. Detalji su u ${logs}.`;
+      }
+    }
+    if (failure) {
+      // A fresh install leaves nothing behind; an upgrade keeps what it has (there is no old
+      // service to go back to) and `fail` tells the owner to run Setup again.
+      if (!upgrade) await rollbackFreshInstall(app, root, exec, log);
+      return fail(failure);
     }
     log('Podešavanje završeno.');
     return 0;

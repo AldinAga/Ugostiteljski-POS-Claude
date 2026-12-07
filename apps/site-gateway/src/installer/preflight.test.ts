@@ -7,6 +7,7 @@ import type { NetworkInterfaceInfo } from 'node:os';
 import {
   defaultDeps,
   main,
+  parseServiceRunning,
   runPreflight,
   type Check,
   type PreflightDeps,
@@ -40,6 +41,7 @@ function deps(overrides: Partial<PreflightDeps> = {}): PreflightDeps {
     fetch: async () => new Response('ok', { status: 200 }),
     probePort: async () => {},
     routeAddress: async () => null,
+    serviceRunning: async () => false,
     ...overrides,
   };
 }
@@ -121,6 +123,17 @@ describe('runPreflight', () => {
     expect(c.fix).toContain('Privatna mreža');
   });
 
+  it('profile: anything but Private warns, because the firewall rule is private-only', async () => {
+    for (const categories of [['DomainAuthenticated'], [], ['Private', 'DomainAuthenticated']]) {
+      const c = await check('profile', deps({ networkCategories: async () => categories }));
+      expect(c.level, JSON.stringify(categories)).toBe('warn');
+      expect(c.title).not.toBe('Mreža je privatna');
+    }
+    expect((await check('profile', deps({ networkCategories: async () => ['Private'] }))).level).toBe(
+      'ok'
+    );
+  });
+
   it('profile: a PowerShell that fails is a warn with the reason, never ok', async () => {
     const c = await check(
       'profile',
@@ -175,9 +188,38 @@ describe('runPreflight', () => {
     expect(fresh.level).toBe('error');
     expect(fresh.fix).toBe('Port 13100 koristi drugi program; zatvorite ga ili nas pozovite.');
 
-    const upgrade = await check('port', busy, { upgrade: true });
+    const upgrade = await check('port', { ...busy, serviceRunning: async () => true }, {
+      upgrade: true,
+    });
     expect(upgrade.level).toBe('ok');
     expect(upgrade.title).toContain('koristi ga postojeći gateway; biće zamenjen');
+  });
+
+  it('port: with --upgrade a listener that is not our running service is still an error', async () => {
+    const busy = (serviceRunning: PreflightDeps['serviceRunning']) =>
+      deps({
+        probePort: async () => {
+          throw portError('EADDRINUSE');
+        },
+        serviceRunning,
+      });
+    expect((await check('port', busy(async () => false), { upgrade: true })).level).toBe('error');
+    // A crashed service probe must not turn into "existing gateway".
+    const crashed = await check(
+      'port',
+      busy(async () => {
+        throw new Error('sc.exe failed');
+      }),
+      { upgrade: true }
+    );
+    expect(crashed.level).toBe('error');
+  });
+
+  it('parseServiceRunning reads the numeric state, not the localized word', () => {
+    expect(parseServiceRunning('SERVICE_NAME: X\n        STATE              : 4  RUNNING\n')).toBe(true);
+    expect(parseServiceRunning('        ZUSTAND            : 4  AUSGEFÜHRT\n')).toBe(true);
+    expect(parseServiceRunning('        STATE              : 1  STOPPED\n')).toBe(false);
+    expect(parseServiceRunning('')).toBe(false);
   });
 
   it('port: EACCES reports the reserved-port sentence', async () => {

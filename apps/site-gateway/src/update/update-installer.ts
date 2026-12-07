@@ -5,7 +5,7 @@ import * as path from 'node:path';
  * Injectable seam for the one non-filesystem side effect of an install:
  * restarting the node-windows service (ADR-0021 step 7/9). The real
  * implementation wraps the same `node-windows` `Service` API already used by
- * `scripts/install-service.js` (`.stop()` / `.start()` events); tests use
+ * formerly `scripts/install-service.js` (removed; `.stop()` / `.start()` events); tests use
  * `NoopServiceController` so the filesystem logic can be proven without a
  * real Windows service host (ADR-0021's "Negative consequences" note: CI
  * can unit-test manifest/signature/rollback logic without a Windows runner).
@@ -25,7 +25,7 @@ export class NoopServiceController implements ServiceController {
 
 /**
  * Real controller: same node-windows `Service` object shape used by
- * scripts/install-service.js (name/description/script), driven via its
+ * formerly scripts/install-service.js (removed; name/description/script), driven via its
  * stop -> start event pair (node-windows has no atomic "restart" event, so
  * we chain the two, matching the pattern the existing install script's
  * `svc.on('install', ...) -> svc.start()` already establishes).
@@ -37,8 +37,8 @@ export class NodeWindowsServiceController implements ServiceController {
   ) {}
 
   async restart(): Promise<void> {
-    // Lazy require: node-windows is a devDependency here (as it is for
-    // install-service.js) and is only ever exercised on a real Windows
+    // Lazy require: node-windows is a devDependency here (as it was for
+    // the removed scripts/install-service.js) and is only ever exercised on a real Windows
     // service host, never in unit tests. See ./node-windows.d.ts for why
     // this is an ambient `declare module` rather than a typed import.
     const { Service } = await import('node-windows');
@@ -109,11 +109,28 @@ async function copyDir(src: string, dest: string): Promise<void> {
 export async function pointCurrentAt(layout: InstallLayout, version: string): Promise<void> {
   const link = currentLinkPath(layout);
   const target = versionDir(layout, version);
-  if (await pathExists(link)) {
-    await fs.rm(link, { recursive: true, force: true });
-  }
   const symlinkType = process.platform === 'win32' ? 'junction' : 'dir';
-  await fs.symlink(target, link, symlinkType);
+  // The new link is built under a temp name first, so a failure to create it leaves the old
+  // `current` untouched.
+  const staged = `${link}.new`;
+  await fs.rm(staged, { recursive: true, force: true });
+  await fs.symlink(target, staged, symlinkType);
+
+  // lstat, not access: access follows the link, so a dangling `current` (its version folder was
+  // deleted) looked absent, was never removed, and the rename below then failed with EEXIST.
+  const old = await fs.lstat(link).catch(() => null);
+  const oldTarget = old?.isSymbolicLink() ? await fs.readlink(link) : null;
+  try {
+    if (old) await fs.rm(link, { recursive: true, force: true });
+    await fs.rename(staged, link);
+  } catch (err) {
+    await fs.rm(staged, { recursive: true, force: true }).catch(() => {});
+    // Best effort: put the previous link back; the original error is the one that matters.
+    if (oldTarget !== null && !(await fs.lstat(link).catch(() => null))) {
+      await fs.symlink(oldTarget, link, symlinkType).catch(() => {});
+    }
+    throw err;
+  }
 }
 
 /**
