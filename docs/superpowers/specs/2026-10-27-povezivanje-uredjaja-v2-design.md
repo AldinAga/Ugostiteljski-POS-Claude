@@ -207,8 +207,10 @@ gateway“, opoziv sa kaskadom, tekstovi na srpskom.
 - Redosled uvođenja: predlog je prvo Tok 2 sa odobravanjem (najveći dobitak za vlasnika), zatim
   ključevi u pregledaču, pa instalacioni program.
 
-## Poznati otvoreni kvar koji nije deo ovog dizajna
+## Raniji kvar kuhinjskog socketa (ispravljen)
 
-Kuhinjski socket preko gateway-a kratko je „Uživo“, pa „Oflajn“ (oblak ne beleži nijedno
-zatvaranje; uzrok je na gateway-u ili u pregledaču). Ispravlja se odvojeno; novi tok ga ne rešava
-sam po sebi.
+Kuhinjski socket preko gateway-a bio je kratko „Uživo“, pa „Oflajn“. Uzrok: `@fastify/websocket`
+je obmotao rutu `/ws/kds` i zatvarao svaki socket (1005) odmah posle upgrade-a. Ispravljeno
+commit-om `441d332` (27.10.2026); klijent „Uživo“ prikazuje tek po prvom okviru servera.
+Pokriveno testom `kds-socket-through-gateway.test.ts`. Provera sa pravim oblakom i pravim
+kuhinjskim ekranom nije rađena.

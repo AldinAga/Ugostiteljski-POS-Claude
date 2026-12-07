@@ -23,9 +23,11 @@
  * 3. Cookies set by the cloud are rewritten for plain http (no `Secure`, no `Domain`), or the
  *    browser would silently drop the session cookie on the LAN origin.
  *
- * LIMIT, stated honestly: a browser cannot put custom headers on a WebSocket handshake, and the
- * default-deny hook requires the terminal's credential headers. The kitchen app therefore cannot
- * authenticate this socket until it is given a way to present the credential (Task 26).
+ * A browser cannot put custom headers on a WebSocket handshake, so the kitchen socket does not
+ * carry the terminal's credential from the browser: the gateway adds its own identity headers to
+ * the upstream handshake (see wsClientOptions below) and the app sends its `auth` frame after the
+ * upgrade. kds-socket-through-gateway.test.ts proves this against a fake cloud; it has not been
+ * run against the real cloud and a real kitchen screen.
  */
 
 import net from 'node:net';
