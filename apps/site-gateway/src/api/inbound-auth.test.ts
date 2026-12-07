@@ -14,6 +14,7 @@ import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
 import { registerApiRoutes } from './routes.js';
 import { registerAdminPage } from './admin-page.js';
+import { registerStickerPage } from './sticker-page.js';
 import { registerHealthRoutes } from './health.js';
 import { registerMetricsRoutes } from './metrics-routes.js';
 import { MetricsService } from '../components/metrics.service.js';
@@ -134,6 +135,10 @@ async function buildHarness(
     }
   );
   registerAdminPage(app);
+  registerStickerPage(app, {
+    lanUrls: () => ['http://192.168.1.42:13100'],
+    hostname: () => 'KASA-PC',
+  });
   // Device-auth tests only; employee checks are covered in void-authorization.test.ts.
   registerOrderRoutes(
     app,
@@ -470,6 +475,16 @@ describe('pairing bootstrap', () => {
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.body).toContain('/setup.js');
     expect((await h.app.inject({ method: 'GET', url: '/setup.js' })).statusCode).toBe(200);
+  });
+
+  it('serves the A6 sticker and its script without a credential', async () => {
+    const page = await h.app.inject({ method: 'GET', url: '/nalepnica' });
+    const script = await h.app.inject({ method: 'GET', url: '/nalepnica.js' });
+    expect(page.statusCode).toBe(200);
+    expect(page.headers['content-type']).toContain('text/html');
+    expect(page.body).toContain('/nalepnica.js');
+    expect(script.statusCode).toBe(200);
+    expect(script.headers['content-type']).toContain('javascript');
   });
 
   it('serves the operator page and its script without any credential (they carry no data)', async () => {

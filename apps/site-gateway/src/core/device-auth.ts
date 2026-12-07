@@ -297,6 +297,12 @@ const EXEMPT_ROUTES = new Set<string>([
   // and no secret. What it shows comes from GET /api/setup-status below.
   'GET /',
   'GET /setup.js',
+  // The printable A6 sticker (api/sticker-page.ts) the installer opens on the gateway PC, and its
+  // print script. It shows only this gateway's LAN address, a QR of it and the hostname -- the
+  // same address a guest on the LAN already reached it by. Never the claim code or anything
+  // from the cloud link: the route is given only the address and hostname, nothing else.
+  'GET /nalepnica',
+  'GET /nalepnica.js',
   // What the setup page needs to say who this gateway belongs to. By design it carries only
   // names, the licence yes/no and a 4-character fingerprint: no ids, no credential. RESIDUAL RISK,
   // accepted: a guest on the LAN can read the restaurant's name.
