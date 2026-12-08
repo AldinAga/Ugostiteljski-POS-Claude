@@ -84,6 +84,12 @@ build_image Dockerfile.node pos-api-claude "$ROOT/stage/api"
 # (VITE_*/NEXT_PUBLIC_* are inlined), so the database and cloud-api come up
 # first. --wait returns only once cloud-api's healthcheck is green, i.e. every
 # migration has been applied.
+# A copy of the database before the new cloud-api image starts: it migrates inside its own start,
+# and a migration that fails half way leaves nothing to go back to. A failed or incomplete dump
+# stops the deploy here (set -e), before any container changes. First deploy: nothing to copy.
+echo "==> backup of the database (before the new cloud-api starts)"
+bash "$HERE/backup-db.sh" "$SHA"
+
 echo "==> postgres, redis, cloud-api (migrations run at cloud-api start)"
 compose up -d --wait postgres redis cloud-api
 
