@@ -1010,8 +1010,11 @@ button {
  */
 .back-to-top {
   position: fixed;
-  right: calc(var(--spacing-md) + env(safe-area-inset-right));
-  bottom: calc(8.5rem + env(safe-area-inset-bottom) + var(--guest-request-bar-h, 0px));
+  right: 1rem;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: calc(8.5rem + var(--guest-request-bar-h, 0px));
+  /* The measured request bar already includes the bottom safe area. */
+  bottom: calc(8.5rem + var(--guest-request-bar-h, env(safe-area-inset-bottom, 0px)));
   z-index: 15;
   width: var(--touch-target-min);
   height: var(--touch-target-min);

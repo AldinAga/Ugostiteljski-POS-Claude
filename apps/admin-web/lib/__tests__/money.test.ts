@@ -6,6 +6,7 @@ import {
   formatQuantity,
   paymentMethodLabel,
   shareOfTotal,
+  unitTypeLabel,
 } from '../money';
 
 describe('formatQuantity / formatMinorAmount / formatIsoDate', () => {
@@ -54,6 +55,24 @@ describe('paymentMethodLabel', () => {
 
   it('shows any other method type as its raw key instead of hiding it', () => {
     expect(paymentMethodLabel('voucher')).toBe('voucher');
+  });
+});
+
+describe('unitTypeLabel', () => {
+  it('maps every unit type to Serbian and shows unknown keys raw', () => {
+    expect(['weight', 'volume', 'count', 'length', 'other'].map(unitTypeLabel)).toEqual([
+      'Težina',
+      'Zapremina',
+      'Komadi',
+      'Dužina',
+      'Ostalo',
+    ]);
+    expect(unitTypeLabel('area')).toBe('area');
+  });
+
+  it('formats a conversion factor without trailing zeros', () => {
+    expect(formatQuantity('0.001000')).toBe('0,001');
+    expect(formatQuantity('1000.000000')).toBe('1.000');
   });
 });
 

@@ -40,12 +40,22 @@ export default function DateField({
   const autoId = useId();
   const inputId = id ?? autoId;
   const errorId = `${inputId}-error`;
+  const inputRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLInputElement>(null);
   const isControlled = value !== undefined;
 
   const [iso, setIso] = useState(value ?? defaultValue);
   const [text, setText] = useState(formatSerbianDate(value ?? defaultValue));
   const [error, setError] = useState<string | null>(null);
+  const parsedText = parseSerbianDate(text);
+  const validityError = parsedText === null
+    ? (optional && text.trim() === '' ? '' : FORMAT_ERROR)
+    : (check(parsedText) ?? '');
+
+  useEffect(() => {
+    // The visible input must block submission even when Enter skips blur.
+    inputRef.current?.setCustomValidity(validityError);
+  }, [validityError]);
 
   // Follow the parent (range reset, automatic range) unless the user is mid-edit on the same value.
   useEffect(() => {
@@ -68,9 +78,10 @@ export default function DateField({
 
   function onType(raw: string) {
     setText(raw);
-    if (raw.trim() === '' && optional) {
+    if (raw.trim() === '') {
+      // Clear the inline error during editing while keeping required form validation active.
       setError(null);
-      commit('');
+      if (optional) commit('');
       return;
     }
     const parsed = parseSerbianDate(raw);
@@ -81,7 +92,7 @@ export default function DateField({
   }
 
   function onBlur() {
-    if (text.trim() === '' && optional) return;
+    if (text.trim() === '') return;
     const parsed = parseSerbianDate(text);
     if (parsed === null) {
       setError(FORMAT_ERROR);
@@ -93,7 +104,7 @@ export default function DateField({
   }
 
   function onPick(picked: string) {
-    if (!picked) return;
+    if (!picked || check(picked)) return;
     setText(formatSerbianDate(picked));
     setError(null);
     commit(picked);
@@ -117,6 +128,7 @@ export default function DateField({
     <div className="flex flex-col">
       <div className="relative">
         <input
+          ref={inputRef}
           id={inputId}
           type="text"
           inputMode="numeric"
@@ -128,6 +140,7 @@ export default function DateField({
           value={text}
           onChange={(e) => onType(e.target.value)}
           onBlur={onBlur}
+          onInvalid={(e) => setError(e.currentTarget.validationMessage)}
           className={`w-full rounded border py-2 pl-3 pr-10 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500 ${
             error ? 'border-red-500' : ''
           } ${className}`}
@@ -154,11 +167,10 @@ export default function DateField({
         />
         {name && <input type="hidden" name={name} value={iso} />}
       </div>
-      {error && (
-        <p id={errorId} role="alert" className="mt-1 text-xs text-red-600">
-          {error}
-        </p>
-      )}
+      {/* Keep room for validation so the next row and adjacent inputs stay put. */}
+      <p id={errorId} role={error ? 'alert' : undefined} className="min-h-5 pt-1 text-xs text-red-600">
+        {error}
+      </p>
     </div>
   );
 }

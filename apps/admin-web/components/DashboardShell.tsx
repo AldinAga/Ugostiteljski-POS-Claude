@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState } from 'react';
 import DashboardSidebar from './DashboardSidebar';
 import DashboardHeader from './DashboardHeader';
+import BackToTop from './BackToTop';
 
 /**
  * Owns the two sidebar states the header, the sidebar and the main padding must
@@ -28,17 +29,21 @@ export default function DashboardShell({ children }: { children: React.ReactNode
         onToggleCollapsed={toggleCollapsed}
         returnFocusRef={menuButtonRef}
       />
-      <DashboardHeader
-        menuOpen={mobileOpen}
-        onMenuClick={toggleMobile}
-        menuButtonRef={menuButtonRef}
-        railCollapsed={collapsed}
-      />
-      <main
-        className={`relative z-10 ${collapsed ? 'lg:pl-16' : 'lg:pl-64'} pt-16 min-h-[calc(100vh-4rem)]`}
-      >
-        <div className="p-6 lg:p-8 page-enter">{children}</div>
-      </main>
+      <div>
+        <DashboardHeader
+          menuOpen={mobileOpen}
+          onMenuClick={toggleMobile}
+          menuButtonRef={menuButtonRef}
+          railCollapsed={collapsed}
+        />
+        <main
+          tabIndex={-1}
+          className={`relative z-10 ${collapsed ? 'lg:pl-16' : 'lg:pl-64'} pt-16 min-h-[calc(100vh-4rem)]`}
+        >
+          <div className="p-6 lg:p-8 page-enter">{children}</div>
+        </main>
+        <BackToTop />
+      </div>
     </div>
   );
 }

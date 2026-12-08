@@ -18,6 +18,7 @@
  * backslashes in it.
  */
 import { BACK_TO_TOP_CSS, BACK_TO_TOP_HTML } from './back-to-top.js';
+import { GATEWAY_FONT_FACE_CSS } from './fonts.js';
 
 /**
  * Design tokens shared by every page the gateway renders (setup, chooser, /admin), the same
@@ -25,10 +26,10 @@ import { BACK_TO_TOP_CSS, BACK_TO_TOP_HTML } from './back-to-top.js';
  * light, so text ON the accent fill is the dark --on-accent (about 9:1), never white; saffron used
  * AS text on a dark surface is --accent-text. Inputs take --border-strong because a control
  * boundary needs 3:1 against its background, while --border is for dividers only.
- * No webfont is bundled: the gateway has no static route for font files (a new route would need
- * its own device-auth exemption), so the stack falls back to the system UI fonts.
+ * Geist is served by the gateway itself (api/fonts.ts, two exact routes); until it loads, and if
+ * it never does, the stack falls back to the system UI fonts.
  */
-export const GATEWAY_TOKENS_CSS = `
+export const GATEWAY_TOKENS_CSS = `${GATEWAY_FONT_FACE_CSS}
   :root {
     color-scheme: dark;
     --bg: #0b0d10; --surface: #13161b; --raised: #1e232b;
