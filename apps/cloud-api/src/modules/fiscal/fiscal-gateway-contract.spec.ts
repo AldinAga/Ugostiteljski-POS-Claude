@@ -82,6 +82,7 @@ function harness() {
   const mirrored: any[] = [];
   const inbox: any[] = [];
   const db: any = {
+    transaction: async (fn: (tx: unknown) => unknown) => fn(db),
     select: () => ({
       from: () => ({ where: () => ({ limit: async () => [{ id: LOCATION }] }) }),
     }),
