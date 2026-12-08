@@ -22,6 +22,7 @@ import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } 
  *                                  400 PAYMENTS_TOTAL_MISMATCH when the tenders do not sum to the total
  *                                  400 ITEMS_TOTAL_MISMATCH when the item lines do not sum to it
  *   GET  /fiscal/invoices?orderId  documents of one order (with refundedBy)
+ *   GET  /fiscal/invoices?limit    recent documents of the till location, newest first (max 100)
  *   POST /fiscal/invoices/:id/refund  full storno built from the stored original
  *   POST /fiscal/invoices/:id/copy    Copy of a Normal Sale/Refund (30 s dedupe)
  *   GET  /fiscal/invoices/:id      document status
@@ -209,13 +210,17 @@ export function registerFiscalRoutes(
     }
   );
 
-  // Documents of one order, so the till can find the original without knowing invoice numbers.
+  // Documents of one order, so the till can find the original without knowing invoice numbers;
+  // without orderId, the location's most recent documents (bounded) for the recent-receipts screen.
   gateway.get(
     '/fiscal/invoices',
     {
       schema: {
         querystring: Type.Object(
-          { orderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          {
+            orderId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+          },
           { additionalProperties: false }
         ),
       },
@@ -223,8 +228,12 @@ export function registerFiscalRoutes(
     async (request, reply) => {
       const scope = resolveTenantScope(request, reply, {});
       if (!scope) return reply;
-      const { orderId } = request.query as { orderId: string };
-      return reply.send({ documents: fiscalService.listByOrder(scope, orderId) });
+      const { orderId, limit } = request.query as { orderId?: string; limit?: number };
+      return reply.send({
+        documents: orderId
+          ? fiscalService.listByOrder(scope, orderId)
+          : fiscalService.listRecent(scope, limit ?? 50),
+      });
     }
   );
 

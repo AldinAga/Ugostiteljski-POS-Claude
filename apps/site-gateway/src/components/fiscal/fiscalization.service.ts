@@ -341,6 +341,30 @@ export class FiscalizationService {
    * that is still pending is not "refunded".
    */
   listByOrder(scope: FiscalScope, orderId: string): FiscalDocumentSummary[] {
+    return this.summaries(`d.order_id IN (?, ?)`, 'ASC', -1, [
+      scope.tenantId,
+      scope.locationId,
+      orderId,
+      orderKeyFor('Advance', orderId),
+    ]);
+  }
+
+  /**
+   * The location's most recent documents, newest first, bounded by `limit` (the route caps it at
+   * 100). Same summary shape as listByOrder: no image, QR or request payload. Scoped by tenant
+   * AND location in SQL, exactly like listByOrder.
+   */
+  listRecent(scope: FiscalScope, limit: number): FiscalDocumentSummary[] {
+    return this.summaries('1=1', 'DESC', limit, [scope.tenantId, scope.locationId]);
+  }
+
+  private summaries(
+    extraWhere: string,
+    direction: 'ASC' | 'DESC',
+    limit: number,
+    params: unknown[]
+  ): FiscalDocumentSummary[] {
+    const [tenantId, locationId, ...rest] = params;
     return this.db
       .prepare(
         `SELECT d.id, d.order_id, d.invoice_type, d.transaction_type, d.status, d.invoice_number,
@@ -353,15 +377,11 @@ export class FiscalizationService {
                     AND r.referent_document_number = d.invoice_number
                   LIMIT 1) AS refundedBy
            FROM fiscal_documents d
-          WHERE d.tenant_id = ? AND d.location_id = ? AND d.order_id IN (?, ?)
-          ORDER BY d.created_at ASC, d.rowid ASC`
+          WHERE d.tenant_id = ? AND d.location_id = ? AND ${extraWhere}
+          ORDER BY d.created_at ${direction}, d.rowid ${direction}
+          LIMIT ?`
       )
-      .all(
-        scope.tenantId,
-        scope.locationId,
-        orderId,
-        orderKeyFor('Advance', orderId)
-      ) as FiscalDocumentSummary[];
+      .all(tenantId, locationId, ...rest, limit) as FiscalDocumentSummary[];
   }
 
   /**

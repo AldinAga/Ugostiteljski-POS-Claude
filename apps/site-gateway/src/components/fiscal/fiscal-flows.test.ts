@@ -221,6 +221,48 @@ describe('fiscal till flows (gateway)', () => {
     });
   });
 
+  describe('GET /fiscal/invoices (recent, no orderId)', () => {
+    const recent = (headers: Record<string, string>, query = '') =>
+      h.app.inject({ method: 'GET', url: `/fiscal/invoices${query}`, headers });
+
+    it('lists the location documents newest first, with refundedBy and no image or request payload', async () => {
+      const a = await sale('order-a');
+      const b = await sale('order-b');
+      const refund = (await post(`/fiscal/invoices/${a.id}/refund`)).json().document;
+
+      const res = await recent(h.headers);
+      expect(res.statusCode).toBe(200);
+      const docs = res.json().documents as Array<Record<string, unknown>>;
+      expect(docs.map((d) => d.id)).toEqual([refund.id, b.id, a.id]);
+      expect(docs.find((d) => d.id === a.id)?.refundedBy).toBe(refund.id);
+      for (const d of docs) {
+        expect(d).not.toHaveProperty('invoice_image_base64');
+        expect(d).not.toHaveProperty('request_payload');
+      }
+    });
+
+    it('is bounded: the limit caps the rows (newest kept) and an oversize limit is refused', async () => {
+      await sale('order-a');
+      await sale('order-b');
+      const c = await sale('order-c');
+      const docs = (await recent(h.headers, '?limit=1')).json().documents as Array<{ id: string }>;
+      expect(docs.map((d) => d.id)).toEqual([c.id]);
+      expect((await recent(h.headers, '?limit=101')).statusCode).toBe(400);
+      expect((await recent(h.headers, '?limit=0')).statusCode).toBe(400);
+    });
+
+    it('never returns another tenant or another location documents', async () => {
+      await sale('order-a');
+      const own = (await recent(h.headers)).json().documents as unknown[];
+      expect(own).toHaveLength(1);
+      for (const headers of [h.other, h.otherLocation]) {
+        const res = await recent(headers);
+        expect(res.statusCode).toBe(200);
+        expect(res.json().documents).toEqual([]);
+      }
+    });
+  });
+
   describe('POST /fiscal/invoices/:id/refund', () => {
     it('issues a full Refund built from the stored original, referencing its number and time', async () => {
       const original = await sale();
