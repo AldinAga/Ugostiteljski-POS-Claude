@@ -416,6 +416,60 @@ export function checkCachedFile(path, expected) {
   }
 }
 
+function filesBelow(dir, root = dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? filesBelow(path, root) : [relative(root, path)];
+  });
+}
+
+/**
+ * Zips the verified stage/app (without installer-defaults.json, which holds this installer's own
+ * cloud URL and keys) into outDir/bundle-<version>.zip and writes its SHA-256 and an UNSIGNED
+ * manifest template. Signing is a separate step with a key this build never sees. The version in
+ * the manifest must equal the package.json inside the finished zip.
+ */
+export function buildUpdateBundle({ appDir, outDir, version, nodeAbi }) {
+  const problems = [];
+  findLongPaths(appDir, problems);
+  if (problems.length > 0) throw new Error(`\n  ${problems.join('\n  ')}`);
+  mkdirSync(outDir, { recursive: true });
+  const zipPath = join(outDir, `bundle-${version}.zip`);
+  const manifestPath = join(outDir, 'manifest.unsigned.json');
+  rmSync(manifestPath, { force: true });
+  rmSync(zipPath, { force: true });
+
+  const zip = new AdmZip();
+  for (const rel of filesBelow(appDir)) {
+    const name = rel.split(sep).join('/');
+    if (name === 'installer-defaults.json') continue;
+    zip.addFile(name, readFileSync(join(appDir, rel)));
+  }
+  zip.writeZip(zipPath);
+
+  // Read the finished zip back: the check must cover what ships, not what was meant to ship.
+  const packed = new AdmZip(zipPath).readAsText('package.json');
+  const packedVersion = packed ? JSON.parse(packed).version : undefined;
+  if (packedVersion !== version) {
+    rmSync(zipPath, { force: true });
+    throw new Error(
+      `the zip holds package.json version ${packedVersion} but the manifest would say ${version}`
+    );
+  }
+
+  const bundleSha256 = sha256File(zipPath);
+  writeFileSync(`${zipPath}.sha256`, `${bundleSha256}  bundle-${version}.zip\n`);
+  const manifest = {
+    unsigned: true,
+    version,
+    bundleSha256,
+    bundleBytes: readFileSync(zipPath).length,
+    nodeAbi,
+  };
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  return { zipPath, manifestPath, manifest };
+}
+
 // ─── The real build ─────────────────────────────────────────────────────────
 
 const quote = (arg) => (/[\s"&|<>^]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg);
@@ -715,6 +769,26 @@ function main() {
     }
     if (problems.length > 0) throw new Error(`\n  ${problems.join('\n  ')}`);
   });
+
+  if (process.argv.includes('--update-zip')) {
+    step('8b. update bundle (UNSIGNED manifest template)', () => {
+      const abi = spawnSync(
+        join(stageDir, 'node', 'node.exe'),
+        ['-p', 'process.versions.modules'],
+        { encoding: 'utf8' }
+      );
+      if (abi.status !== 0 || !abi.stdout.trim())
+        throw new Error(`could not read nodeAbi from the bundled node.exe: ${abi.stderr}`);
+      const { zipPath, manifestPath, manifest } = buildUpdateBundle({
+        appDir,
+        outDir: join(outDir, 'update'),
+        version,
+        nodeAbi: abi.stdout.trim(),
+      });
+      console.log(`  ${zipPath} (${manifest.bundleBytes} bytes, sha256 ${manifest.bundleSha256})`);
+      console.log(`  ${manifestPath} is UNSIGNED; signing is a separate, manual step`);
+    });
+  }
 
   if (process.argv.includes('--stage-only')) {
     console.log(`\n[build] stage ready at ${stageDir} (--stage-only: ISCC skipped)`);

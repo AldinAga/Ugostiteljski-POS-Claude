@@ -27,11 +27,13 @@ import {
   STARTUP_SMOKE,
   MAX_STAGE_PATH,
   MAX_STAGE_RELATIVE_PATH,
+  buildUpdateBundle,
   verifyStage,
   versionAtLeast,
   workspaceCacheKey,
   workspaceIsFresh,
 } from './build.mjs';
+import AdmZip from 'adm-zip';
 
 const dirs = [];
 function tempDir() {
@@ -600,5 +602,70 @@ describe('prebuilt pin, workspace cache key and ISCC version', () => {
     expect(versionAtLeast('6.3.9', '6.4')).toBe(false);
     expect(versionAtLeast('5.9', '6.4')).toBe(false);
     expect(versionAtLeast('6.10', '6.9')).toBe(true);
+  });
+});
+
+describe('buildUpdateBundle', () => {
+  function fixtureStage(version = '1.2.3') {
+    const stage = tempDir();
+    const app = join(stage, 'app');
+    mkdirSync(join(app, 'dist'), { recursive: true });
+    mkdirSync(join(app, 'node_modules', 'x'), { recursive: true });
+    mkdirSync(join(app, 'web', 'pos'), { recursive: true });
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'gw', version }));
+    writeFileSync(join(app, 'dist', 'main.js'), 'console.log(1)');
+    writeFileSync(join(app, 'node_modules', 'x', 'index.js'), 'x');
+    writeFileSync(join(app, 'web', 'pos', 'index.html'), '<html>');
+    writeFileSync(join(app, 'installer-defaults.json'), '{"CLOUD_API_URL":"http://secret"}');
+    return { app, out: join(stage, 'out', 'update') };
+  }
+
+  it('zips stage/app without installer-defaults.json and writes an unsigned manifest', () => {
+    const { app, out } = fixtureStage();
+    const result = buildUpdateBundle({ appDir: app, outDir: out, version: '1.2.3', nodeAbi: '137' });
+
+    const zip = new AdmZip(result.zipPath);
+    const names = zip.getEntries().map((e) => e.entryName);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'package.json',
+        'dist/main.js',
+        'node_modules/x/index.js',
+        'web/pos/index.html',
+      ])
+    );
+    expect(names).not.toContain('installer-defaults.json');
+
+    const bytes = readFileSync(result.zipPath);
+    const sha = sha256File(result.zipPath);
+    expect(readFileSync(`${result.zipPath}.sha256`, 'utf8')).toContain(sha);
+    const manifest = JSON.parse(readFileSync(result.manifestPath, 'utf8'));
+    expect(manifest).toMatchObject({
+      version: '1.2.3',
+      bundleSha256: sha,
+      bundleBytes: bytes.length,
+      nodeAbi: '137',
+      unsigned: true,
+    });
+    expect(manifest.signature).toBeUndefined();
+    expect(result.zipPath.endsWith('bundle-1.2.3.zip')).toBe(true);
+  });
+
+  it('refuses when the zip carries another package.json version than the manifest', () => {
+    const { app, out } = fixtureStage('1.2.3');
+    expect(() =>
+      buildUpdateBundle({ appDir: app, outDir: out, version: '9.9.9', nodeAbi: '137' })
+    ).toThrow(/1\.2\.3.*9\.9\.9|9\.9\.9.*1\.2\.3/);
+    expect(existsSync(join(out, 'manifest.unsigned.json'))).toBe(false);
+  });
+
+  it('refuses a stage that fails the path-length guard', () => {
+    const { app, out } = fixtureStage();
+    let deep = join(app, 'node_modules', 'x');
+    while (deep.length <= MAX_STAGE_PATH) deep = join(deep, 'd'.repeat(40));
+    mkdirSync(deep, { recursive: true });
+    expect(() =>
+      buildUpdateBundle({ appDir: app, outDir: out, version: '1.2.3', nodeAbi: '137' })
+    ).toThrow(/path too long/);
   });
 });

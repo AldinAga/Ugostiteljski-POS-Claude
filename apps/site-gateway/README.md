@@ -333,6 +333,19 @@ the `ugpos` sign tool, and both Setup.exe and `unins000.exe` are signed.
 Authenticode needs an X.509 code-signing certificate; the Ed25519 key that signs
 updates (ADR-0021) cannot be used for it.
 
+### Update bundle
+
+`node installer/build.mjs --update-zip` (same environment as a normal build, add
+`--stage-only` to skip ISCC) also writes, after the stage passes its checks,
+`installer/out/update/bundle-<version>.zip`: the whole of `stage/app`
+(`dist`, `node_modules`, `web/pos`, `web/kds`, `package.json`) except
+`installer-defaults.json`. Next to it are `bundle-<version>.zip.sha256` and
+`manifest.unsigned.json` (`version`, `bundleSha256`, `bundleBytes`, `nodeAbi`,
+`unsigned: true`). The build never reads the signing key: the manifest must be
+signed separately, and the build refuses when the zip's `package.json` version
+differs from the manifest version. `nodeAbi` comes from the bundled `node.exe`;
+a different ABI needs a new Setup.exe, not an update.
+
 ### Uninstall
 
 Uninstall stops and removes the service, deletes the firewall rule, and removes
@@ -379,8 +392,9 @@ real, elevated install before a release:
   NET STOP its own process, and LocalService cannot control services. Planned
   fix: after a version swap, exit with code 75 and let Windows recovery restart
   the service.
-- ADR-0021's update zip holds `dist/`, `package.json` and the manifest. It lacks
-  `node_modules` and `web/`, so it cannot fill `installs\<version>` on its own.
+- Nothing signs update manifests yet, and the cloud-api route that serves
+  `/updates/...` does not exist. Both are owner decisions (who holds the Ed25519
+  private key, key rotation by `keyId`).
 - `infrastructure/docker/Dockerfile.site-gateway` still uses Node 20 (end of
   life), while Setup.exe bundles Node 24.
 
