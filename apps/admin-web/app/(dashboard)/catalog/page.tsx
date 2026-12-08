@@ -43,6 +43,9 @@ import type {
 
 import { formatMinorMoney } from '@/lib/money';
 
+const focusRing =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 dark:focus-visible:ring-primary-300 dark:focus-visible:ring-offset-gray-900';
+
 const inputClass =
   'rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 
@@ -247,17 +250,18 @@ export default function CatalogPage() {
           </p>
         )}
         {categoriesQuery.isError && (
-          <p role="alert" className="py-6 text-center text-sm text-red-600">
+          <p role="alert" className="py-6 text-center text-sm text-red-600 dark:text-red-400">
             Nije moguće učitati kategorije.
           </p>
         )}
 
         {!categoriesQuery.isLoading && !categoriesQuery.isError && (
-          <div className="flex flex-wrap gap-2">
+          <div role="group" aria-label="Filter po kategoriji" className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => changeCategory(null)}
-              className={`rounded-full px-4 py-2 text-sm font-medium transition ${
+              aria-pressed={selectedCategoryId === null}
+              className={`min-h-10 rounded-full px-4 py-2 text-sm font-medium transition ${focusRing} ${
                 selectedCategoryId === null
                   ? 'bg-primary-500 text-on-primary shadow-sm'
                   : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -266,11 +270,12 @@ export default function CatalogPage() {
               Sve
             </button>
             {categories.map((category) => (
-              <div key={category.id} className="group relative">
+              <div key={category.id} className="group relative flex items-center gap-1 sm:block">
                 <button
                   type="button"
                   onClick={() => changeCategory(category.id)}
-                  className={`flex items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-medium transition ${
+                  aria-pressed={selectedCategoryId === category.id}
+                  className={`flex min-h-10 items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-medium transition ${focusRing} ${
                     selectedCategoryId === category.id
                       ? 'bg-primary-500 text-on-primary shadow-sm'
                       : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -287,39 +292,39 @@ export default function CatalogPage() {
                   {category.name}
                 </button>
                 {canManage && (
-                  <div className="pointer-events-none absolute -right-1 -top-1 flex gap-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+                  <div className="flex gap-1 transition-opacity sm:pointer-events-none sm:absolute sm:-right-1 sm:-top-1 sm:opacity-0 sm:group-focus-within:pointer-events-auto sm:group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100">
                     <button
                       type="button"
                       aria-label={`Uredi kategoriju ${category.name}`}
                       onClick={() => setEditingCategory(category)}
-                      className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200"
+                      className={`flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
                     >
-                      <Pencil className="h-3 w-3" />
+                      <Pencil className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       aria-label={`Deaktiviraj kategoriju ${category.name}`}
                       title="Deaktiviraj (sakrij, može se vratiti iz baze po potrebi)"
                       onClick={() => handleDeactivateCategory(category)}
-                      className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200"
+                      className={`flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
                     >
-                      <Archive className="h-3 w-3" />
+                      <Archive className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       aria-label={`Trajno obriši kategoriju ${category.name}`}
                       title="Trajno obriši"
                       onClick={() => handleDeleteCategory(category)}
-                      className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-red-600 shadow ring-1 ring-gray-200 dark:bg-gray-700"
+                      className={`flex h-10 w-10 items-center justify-center rounded-full bg-white text-red-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-red-400 sm:h-5 sm:w-5 ${focusRing}`}
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
                     </button>
                   </div>
                 )}
               </div>
             ))}
             {categories.length === 0 && (
-              <p className="py-2 text-sm text-gray-400">Još nema kategorija.</p>
+              <p className="py-2 text-sm text-gray-500 dark:text-gray-400">Još nema kategorija.</p>
             )}
           </div>
         )}
@@ -349,7 +354,11 @@ export default function CatalogPage() {
             se po uređaju (localStorage), ne po tenantu -- svaki radnik radi u prikazu koji
             njemu odgovara. */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/60 bg-white/60 px-3 py-2 backdrop-blur-sm dark:border-white/10 dark:bg-gray-800/40">
-          <div className="flex items-center gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-900/60">
+          <div
+            role="group"
+            aria-label="Veličina kartica"
+            className="flex items-center gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-900/60"
+          >
             {DENSITY_OPTIONS.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
@@ -357,27 +366,27 @@ export default function CatalogPage() {
                 onClick={() => changeDensity(key)}
                 aria-pressed={density === key}
                 title={`Veličina kartica: ${label}`}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`flex min-h-10 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${focusRing} ${
                   density === key
                     ? 'bg-white text-primary-600 shadow-sm dark:bg-gray-700 dark:text-primary-300'
-                    : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                    : 'text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" strokeWidth={2.25} />
+                <Icon className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden="true" />
                 {label}
               </button>
             ))}
           </div>
 
           <div className="flex items-center gap-2">
-            <label htmlFor="catalog-page-size" className="text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="catalog-page-size" className="text-xs text-gray-600 dark:text-gray-400">
               Po stranici
             </label>
             <select
               id="catalog-page-size"
               value={pageSize}
               onChange={(e) => changePageSize(Number(e.target.value))}
-              className="rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+              className={`min-h-10 rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900 dark:text-white ${focusRing}`}
             >
               {PAGE_SIZE_OPTIONS.map((size) => (
                 <option key={size} value={size}>
@@ -394,12 +403,12 @@ export default function CatalogPage() {
           </p>
         )}
         {productsQuery.isError && (
-          <p role="alert" className="py-8 text-center text-red-600">
+          <p role="alert" className="py-8 text-center text-red-600 dark:text-red-400">
             Nije moguće učitati proizvode.
           </p>
         )}
         {deleteError && (
-          <p role="alert" className="mb-3 text-sm text-red-600">
+          <p role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">
             {deleteError}
           </p>
         )}
@@ -420,14 +429,17 @@ export default function CatalogPage() {
                 />
               ))}
               {products.length === 0 && (
-                <p className="col-span-full py-8 text-center text-sm text-gray-400">
+                <p className="col-span-full py-8 text-center text-sm text-gray-500 dark:text-gray-400">
                   Nema proizvoda{selectedCategoryId ? ' u ovoj kategoriji' : ''}.
                 </p>
               )}
             </div>
 
             {total > 0 && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-500 dark:text-gray-400">
+              <nav
+                aria-label="Straničenje proizvoda"
+                className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600 dark:text-gray-400"
+              >
                 <span>
                   {rangeStart}–{rangeEnd} od {total}
                 </span>
@@ -436,25 +448,25 @@ export default function CatalogPage() {
                     type="button"
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
                     disabled={page <= 1}
-                    className="press flex h-8 w-8 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800"
+                    className={`press flex h-10 w-10 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
                     aria-label="Prethodna stranica"
                   >
-                    <ChevronLeft className="h-4 w-4" />
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                   </button>
-                  <span className="min-w-[4.5rem] text-center">
+                  <span className="min-w-[4.5rem] text-center" aria-live="polite">
                     Strana {page} / {pageCount}
                   </span>
                   <button
                     type="button"
                     onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
                     disabled={page >= pageCount}
-                    className="press flex h-8 w-8 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800"
+                    className={`press flex h-10 w-10 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
                     aria-label="Sledeća stranica"
                   >
-                    <ChevronRight className="h-4 w-4" />
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
-              </div>
+              </nav>
             )}
           </>
         )}
@@ -516,8 +528,12 @@ function ProductCard({
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-gray-400 dark:text-gray-500">
-            <ImagePlus className={compact ? 'h-5 w-5' : 'h-8 w-8'} strokeWidth={1.5} />
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-gray-500 dark:text-gray-400">
+            <ImagePlus
+              aria-hidden="true"
+              className={compact ? 'h-5 w-5' : 'h-8 w-8'}
+              strokeWidth={1.5}
+            />
             {!compact && <span className="text-xs">Bez slike</span>}
           </div>
         )}
@@ -529,18 +545,18 @@ function ProductCard({
               type="button"
               onClick={onEdit}
               aria-label={`Uredi ${product.name}`}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200"
+              className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
             >
-              <Pencil className="h-4 w-4" />
+              <Pencil className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onDelete}
               aria-label={`Trajno obriši ${product.name}`}
               title="Trajno obriši"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80"
+              className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -559,7 +575,7 @@ function ProductCard({
             {formatMinorMoney(product.basePriceMinor, product.currency)}
           </span>
           {!product.isActive && !compact && (
-            <span className="text-xs text-gray-400">Neaktivan</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400">Neaktivan</span>
           )}
         </div>
       </div>
@@ -660,32 +676,33 @@ function CategoryFormModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
+      aria-labelledby="cat-modal-title"
     >
       <form
         onSubmit={onSubmit}
         className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800"
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+          <h2 id="cat-modal-title" className="text-lg font-semibold text-gray-900 dark:text-white">
             {category ? `Uredi kategoriju` : 'Nova kategorija'}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Zatvori"
-            className="rounded-full p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+            className={`rounded-full p-2 text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
         <div className="mb-4 flex justify-center">
-          <label className="group relative flex h-24 w-24 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-gray-100 to-gray-200 text-gray-400 ring-2 ring-white shadow dark:from-gray-700 dark:to-gray-900">
+          <label className="group relative flex h-24 w-24 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-gray-100 to-gray-200 text-gray-500 ring-2 ring-white shadow focus-within:ring-primary-500 dark:from-gray-700 dark:to-gray-900 dark:text-gray-300">
             {previewUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={previewUrl} alt="" className="h-full w-full object-cover" />
             ) : (
-              <ImagePlus className="h-8 w-8" strokeWidth={1.5} />
+              <ImagePlus className="h-8 w-8" strokeWidth={1.5} aria-hidden="true" />
             )}
             <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
               <Upload className="h-5 w-5" />
@@ -694,12 +711,17 @@ function CategoryFormModal({
               ref={fileInputRef}
               type="file"
               accept="image/png,image/jpeg,image/webp"
-              className="hidden"
+              aria-label="Slika kategorije"
+              className="sr-only"
               onChange={(e) => handleFileChange(e.target.files?.[0])}
             />
           </label>
         </div>
-        {uploading && <p className="mb-2 text-center text-xs text-gray-500">Otpremanje slike…</p>}
+        {uploading && (
+          <p role="status" className="mb-2 text-center text-xs text-gray-500 dark:text-gray-400">
+            Otpremanje slike…
+          </p>
+        )}
 
         <div className="grid gap-3">
           <div className="flex flex-col">
@@ -737,7 +759,7 @@ function CategoryFormModal({
         </div>
 
         {error && (
-          <p role="alert" className="mt-3 text-sm text-red-600">
+          <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
             {error}
           </p>
         )}
@@ -747,7 +769,7 @@ function CategoryFormModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200"
+            className={`min-h-10 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
           >
             Otkaži
           </button>
@@ -893,33 +915,34 @@ function ProductFormModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
+      aria-labelledby="prod-modal-title"
     >
       <form
         onSubmit={onSubmit}
         className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800"
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+          <h2 id="prod-modal-title" className="text-lg font-semibold text-gray-900 dark:text-white">
             {product ? `Uredi proizvod` : 'Novi proizvod'}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Zatvori"
-            className="rounded-full p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+            className={`rounded-full p-2 text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
         <div className="mb-4 flex justify-center">
-          <label className="group relative flex aspect-[4/3] w-full max-w-xs cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-100 to-gray-200 text-gray-400 ring-1 ring-gray-200 dark:from-gray-700 dark:to-gray-900 dark:ring-gray-700">
+          <label className="group relative flex aspect-[4/3] w-full max-w-xs cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-100 to-gray-200 text-gray-500 ring-1 ring-gray-200 focus-within:ring-2 focus-within:ring-primary-500 dark:from-gray-700 dark:to-gray-900 dark:text-gray-300 dark:ring-gray-700">
             {previewUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={previewUrl} alt="" className="h-full w-full object-cover" />
             ) : (
               <div className="flex flex-col items-center gap-1.5">
-                <ImagePlus className="h-8 w-8" strokeWidth={1.5} />
+                <ImagePlus className="h-8 w-8" strokeWidth={1.5} aria-hidden="true" />
                 <span className="text-xs">Dodaj sliku</span>
               </div>
             )}
@@ -930,12 +953,17 @@ function ProductFormModal({
               ref={fileInputRef}
               type="file"
               accept="image/png,image/jpeg,image/webp"
-              className="hidden"
+              aria-label="Slika proizvoda"
+              className="sr-only"
               onChange={(e) => handleFileChange(e.target.files?.[0])}
             />
           </label>
         </div>
-        {uploading && <p className="mb-2 text-center text-xs text-gray-500">Otpremanje slike…</p>}
+        {uploading && (
+          <p role="status" className="mb-2 text-center text-xs text-gray-500 dark:text-gray-400">
+            Otpremanje slike…
+          </p>
+        )}
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col sm:col-span-2">
@@ -1037,7 +1065,7 @@ function ProductFormModal({
         </div>
 
         {error && (
-          <p role="alert" className="mt-3 text-sm text-red-600">
+          <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
             {error}
           </p>
         )}
@@ -1047,7 +1075,7 @@ function ProductFormModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200"
+            className={`min-h-10 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
           >
             Otkaži
           </button>
