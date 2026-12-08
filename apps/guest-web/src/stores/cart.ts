@@ -35,7 +35,8 @@ interface CartState {
 }
 
 function localId(): string {
-  return crypto.randomUUID();
+  // crypto.randomUUID exists only in secure contexts; over plain http (staging) it is undefined.
+  return newIdempotencyKey();
 }
 
 /** cloud-api error body: Nest's `{ message }` (a string, or a list from validation). */
