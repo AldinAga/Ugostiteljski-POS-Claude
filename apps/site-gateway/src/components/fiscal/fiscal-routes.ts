@@ -17,6 +17,9 @@ import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } 
  *   POST /fiscal/invoices          issue (or return existing) fiscal document for an order;
  *                                  400 PAYMENTS_TOTAL_MISMATCH when the tenders do not sum to the total
  *                                  400 ITEMS_TOTAL_MISMATCH when the item lines do not sum to it
+ *   GET  /fiscal/invoices?orderId  documents of one order (with refundedBy)
+ *   POST /fiscal/invoices/:id/refund  full storno built from the stored original
+ *   POST /fiscal/invoices/:id/copy    Copy of a Normal Sale/Refund (30 s dedupe)
  *   GET  /fiscal/invoices/:id      document status
  *   GET  /fiscal/profiles          list configured fiscal profiles (includes fiscal_compliance_mode)
  *   POST /fiscal/profiles          register/update a fiscal profile (accepts apiKeyRef, never a raw key)
@@ -177,6 +180,68 @@ export function registerFiscalRoutes(
       return reply.send({ document });
     }
   );
+
+  // Documents of one order, so the till can find the original without knowing invoice numbers.
+  gateway.get(
+    '/fiscal/invoices',
+    {
+      schema: {
+        querystring: Type.Object(
+          { orderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const scope = resolveTenantScope(request, reply, {});
+      if (!scope) return reply;
+      const { orderId } = request.query as { orderId: string };
+      return reply.send({ documents: fiscalService.listByOrder(scope, orderId) });
+    }
+  );
+
+  // Refund and Copy are built by the gateway from the stored original; the till sends no body.
+  // Cross-tenant and cross-location ids 404 (never 403) like GET /fiscal/invoices/:id; a document
+  // that exists but cannot be refunded/copied is a 409 with a Serbian reason and a stable code.
+  for (const action of ['refund', 'copy'] as const) {
+    gateway.post(
+      `/fiscal/invoices/:id/${action}`,
+      {
+        schema: {
+          params: Type.Object(
+            { id: Type.String({ minLength: 1, maxLength: 64 }) },
+            { additionalProperties: false }
+          ),
+        },
+      },
+      async (request, reply) => {
+        const scope = resolveTenantScope(request, reply, {});
+        if (!scope) return reply;
+        const { id } = request.params as { id: string };
+        try {
+          const result =
+            action === 'refund'
+              ? await fiscalService.refund(scope, id)
+              : await fiscalService.copy(scope, id);
+          if (result.kind === 'not_found') {
+            return reply.status(404).send({ error: 'Fiscal document not found' });
+          }
+          if (result.kind === 'refused') {
+            return reply.status(409).send({
+              error: result.message,
+              code: result.code,
+              ...(result.refundedBy ? { refundedBy: result.refundedBy } : {}),
+            });
+          }
+          const status = result.document.status === 'succeeded' ? 201 : 202;
+          return reply.status(status).send({ document: result.document });
+        } catch (error) {
+          logger.error({ err: error }, `Failed to ${action} fiscal document`);
+          return reply.status(500).send({ error: `Failed to ${action} fiscal document` });
+        }
+      }
+    );
+  }
 
   gateway.get(
     '/fiscal/profiles',
