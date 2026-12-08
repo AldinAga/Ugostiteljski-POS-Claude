@@ -382,6 +382,10 @@ describe('CatalogService', () => {
         delete: jest.fn().mockReturnValue({ where: jest.fn() }),
       };
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      // Tenant ownership check of the item's product (predicates are proven in the postgres tier).
+      db.select.mockReturnValue({
+        from: () => ({ where: () => Promise.resolve([{ id: 'p-1' }]) }),
+      });
 
       const result = await service.upsertPriceList(
         {

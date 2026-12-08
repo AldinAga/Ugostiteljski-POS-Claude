@@ -101,12 +101,18 @@ describe('HttpEmailProvider', () => {
   });
 
   it('reports failed, retryable, never throws, on a network error or timeout', async () => {
-    const { provider } = providerReturning({ throws: new Error('The operation was aborted') });
+    const { provider } = providerReturning({
+      throws: Object.assign(new Error('fetch https://relay.example/?token=SECRET failed'), {
+        name: 'TimeoutError',
+      }),
+    });
 
     const result = await provider.send(MESSAGE);
 
     expect(result.status).toBe('failed');
-    expect(result.error).toContain('The operation was aborted');
+    expect(result.error).toContain('TimeoutError');
+    expect(result.error).not.toContain('SECRET');
+    expect(result.error).not.toContain('relay.example');
     expect(result.retryable).toBe(true);
   });
 

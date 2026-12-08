@@ -1,4 +1,10 @@
 import { createHmac } from 'node:crypto';
+import {
+  checkOutboundUrl,
+  defaultLookup,
+  describeNetworkError,
+  type LookupAll,
+} from './ssrf-guard.js';
 import type { WebhookDeliveryResult, WebhookMessage, WebhookProvider } from './webhook.types.js';
 
 /**
@@ -42,18 +48,29 @@ export interface HttpWebhookProviderOptions {
   /** Injectable for tests so a signature can be asserted against a fixed
    *  timestamp; defaults to the real clock. */
   now?: () => number;
+  /** Injectable DNS resolver for tests; defaults to dns.lookup(all). */
+  lookupImpl?: LookupAll;
 }
 
 export class HttpWebhookProvider implements WebhookProvider {
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
+  private readonly lookup: LookupAll;
 
   constructor(private readonly options: HttpWebhookProviderOptions) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.now = options.now ?? Date.now;
+    this.lookup = options.lookupImpl ?? defaultLookup;
   }
 
   async send(message: WebhookMessage): Promise<WebhookDeliveryResult> {
+    // SSRF guard: refuse internal targets before anything is sent. Not retryable —
+    // the URL itself is wrong. The reason names no URL.
+    const refusal = await checkOutboundUrl(message.url, this.lookup);
+    if (refusal) {
+      return { status: 'failed', error: `Webhook refused: ${refusal}`, retryable: false };
+    }
+
     // Serialise once. This exact string is both signed and sent.
     const rawBody = JSON.stringify(message.payload);
     const timestamp = Math.floor(this.now() / 1000).toString();
@@ -71,13 +88,19 @@ export class HttpWebhookProvider implements WebhookProvider {
           'x-webhook-timestamp': timestamp,
         },
         body: rawBody,
+        // A redirect could point at an internal address; never follow one.
+        redirect: 'manual',
         signal: AbortSignal.timeout(this.options.timeoutMs),
       });
     } catch (error) {
       // Network error / DNS / timeout — never claim success. The request was
       // never proven bad, so another attempt could still succeed.
-      const reason = error instanceof Error ? error.message : String(error);
-      return { status: 'failed', error: `Webhook request failed: ${reason}`, retryable: true };
+      // Class/code only: error.message from fetch can embed the URL (token in path).
+      return {
+        status: 'failed',
+        error: `Webhook request failed: ${describeNetworkError(error)}`,
+        retryable: true,
+      };
     }
 
     if (!response.ok) {
