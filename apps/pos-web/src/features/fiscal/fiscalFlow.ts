@@ -1,0 +1,94 @@
+import { useRef, useState } from 'react';
+import type { FiscalComplianceMode, FiscalDocumentListItem } from '@/services/fiscal';
+import {
+  resolveFiscalUiOutcomeForError,
+  type FiscalAction,
+  type FiscalUiOutcome,
+} from '@/services/fiscalComplianceUi';
+import { extractErrorMessage } from '@/utils/errors';
+
+/** Permission keys the till flows are gated on (cloud-api seeds them; we consume by name). */
+export const FISCAL_PERMISSIONS = {
+  refund: 'pos.payments.refund',
+  copy: 'pos.fiscal.copy',
+  advance: 'pos.fiscal.advance',
+} as const;
+
+/**
+ * Hides what the gateway/cloud would refuse. The gateway still decides; a missing permission
+ * list (the /auth/me lookup failed) allows nothing.
+ */
+export function hasPermission(
+  permissions: readonly string[] | undefined,
+  key: (typeof FISCAL_PERMISSIONS)[keyof typeof FISCAL_PERMISSIONS]
+): boolean {
+  return !!permissions?.includes(key);
+}
+
+export type Eligibility = { ok: true } | { ok: false; reason: string | null };
+
+/**
+ * Whether a document may be stornoed. `reason: null` means "not a document this action applies
+ * to at all" (no button, no explanation); a string is shown in place of the button.
+ * Full refund only (owner decision 2026-12-08): a refunded document is simply done.
+ */
+export function refundEligibility(doc: FiscalDocumentListItem): Eligibility {
+  const refundable =
+    doc.transaction_type === 'Sale' &&
+    (doc.invoice_type === 'Normal' || doc.invoice_type === 'Advance');
+  if (!refundable) return { ok: false, reason: null };
+  if (doc.status !== 'succeeded') {
+    return { ok: false, reason: 'Račun još nije fiskalizovan — storno nije moguć.' };
+  }
+  if (doc.refundedBy) return { ok: false, reason: 'Račun je već storniran.' };
+  return { ok: true };
+}
+
+/** Copy is limited to Normal Sale/Refund until the tax-admin answer on Copy-of-Advance (Q4). */
+export function copyEligibility(doc: FiscalDocumentListItem): Eligibility {
+  if (doc.invoice_type !== 'Normal') return { ok: false, reason: null };
+  if (doc.status !== 'succeeded') return { ok: false, reason: 'Original još nije fiskalizovan.' };
+  return { ok: true };
+}
+
+/**
+ * Guards a click handler against a second tap while the first is in flight. The ref, not the
+ * state, is the guard: two taps inside one render would both see `busy === false`.
+ */
+export function useSingleFlight() {
+  const inFlight = useRef(false);
+  const [busy, setBusy] = useState(false);
+  async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
+    if (inFlight.current) return undefined;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      return await task();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+  return { busy, run };
+}
+
+/**
+ * Outcome for a failed gateway call. A 4xx means the gateway ANSWERED and refused (ineligible,
+ * not found): nothing was issued, so say so with its reason. Anything else (no response, 5xx,
+ * timeout) is unknown -- the request may have landed.
+ */
+export function outcomeFromError(
+  error: unknown,
+  mode: FiscalComplianceMode,
+  action: FiscalAction
+): FiscalUiOutcome {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    return {
+      kind: 'not-issued',
+      message: `Nije izdato: ${extractErrorMessage(error, 'fiskalni servis je odbio zahtev.')}`,
+      blocked: false,
+    };
+  }
+  return resolveFiscalUiOutcomeForError(mode, action);
+}

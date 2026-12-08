@@ -190,3 +190,94 @@ export async function issueFiscalInvoice(input: IssueFiscalInvoiceInput): Promis
   const response = await gatewayClient.post<IssueFiscalInvoiceResponse>('/fiscal/invoices', input);
   return response.document;
 }
+
+/**
+ * A fiscal document as the till list route returns it: the gateway row plus `refundedBy`, the id
+ * of a succeeded Refund that references it (null when none). That field is what makes
+ * "already refunded" visible without the till knowing any numbers.
+ */
+export interface FiscalDocumentListItem extends FiscalDocument {
+  refundedBy: string | null;
+}
+
+/** Documents of one order (or one advance key), so the till shows real state, not a guess. */
+export async function listFiscalDocuments(orderId: string): Promise<FiscalDocumentListItem[]> {
+  const response = await gatewayClient.get<{ documents: FiscalDocumentListItem[] }>(
+    '/fiscal/invoices',
+    { params: { orderId } }
+  );
+  return response.documents;
+}
+
+/**
+ * Full storno of document `id`. The gateway builds items, payments and the referent from the
+ * stored original, so the till sends only the id: a sum mismatch cannot be expressed.
+ * 201 = succeeded, 202 = accepted and retried in the background (same as issuance).
+ */
+export async function refundFiscalInvoice(id: string): Promise<FiscalDocument> {
+  const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(
+    `/fiscal/invoices/${encodeURIComponent(id)}/refund`,
+    {}
+  );
+  return response.document;
+}
+
+/** Copy (Kopija) of document `id`; same gateway-built shape as refund. */
+export async function copyFiscalInvoice(id: string): Promise<FiscalDocument> {
+  const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(
+    `/fiscal/invoices/${encodeURIComponent(id)}/copy`,
+    {}
+  );
+  return response.document;
+}
+
+export interface IssueAdvanceInput {
+  tenantId?: string;
+  locationId?: string;
+  amountMinor: number;
+  paymentType: PaymentType;
+  /** Tax label of the single "Avans" line (config default until the tax rule is confirmed). */
+  taxLabel: string;
+  cashier?: string;
+  /**
+   * Caller-chosen `advance:<uuid>` key. Passing the same key again is a retry the gateway's
+   * once-per-order index answers with the same document, so an unknown outcome can be retried safely.
+   */
+  advanceKey?: string;
+}
+
+/**
+ * Issues an Advance (Avans) for `amountMinor`.
+ *
+ * It must NOT use a real order id: the gateway's once-per-order unique index would make a later
+ * Normal Sale for that order return the advance instead of issuing (a silent fake success).
+ * Every advance gets its own `advance:<uuid>` key, which also lists it again later.
+ */
+export async function issueAdvance(
+  input: IssueAdvanceInput
+): Promise<{ document: FiscalDocument; advanceKey: string }> {
+  if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
+    throw new Error('Iznos avansa mora biti ceo broj veći od nule (minor jedinice).');
+  }
+  const advanceKey = input.advanceKey ?? `advance:${crypto.randomUUID()}`;
+  const document = await issueFiscalInvoice({
+    tenantId: input.tenantId,
+    locationId: input.locationId,
+    orderId: advanceKey,
+    totalAmountMinor: input.amountMinor,
+    items: [
+      {
+        name: 'Avans',
+        taxLabel: input.taxLabel,
+        totalAmountMinor: input.amountMinor,
+        unitPriceMinor: input.amountMinor,
+        quantity: 1,
+      },
+    ],
+    payments: [{ amountMinor: input.amountMinor, paymentType: input.paymentType }],
+    transactionType: 'Sale',
+    invoiceType: 'Advance',
+    cashier: input.cashier,
+  });
+  return { document, advanceKey };
+}

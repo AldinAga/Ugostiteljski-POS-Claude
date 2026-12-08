@@ -52,41 +52,91 @@ const NOT_ISSUED_MESSAGE = 'Fiskalni račun nije izdat. Izdajte ga ručno.';
 const CALL_FAILED_UNKNOWN_MESSAGE =
   'Ne znamo da li je fiskalni račun izdat, jer veza sa fiskalnim servisom nije uspela. Uplata je evidentirana. Proverite da li je račun izdat pre nego što ga izdate ručno.';
 
+/**
+ * Which till flow produced the document. Only the wording (and whether 'required' mode may
+ * block) depends on it; the `kind` union is shared so every screen reacts the same way.
+ */
+export type FiscalAction = 'sale' | 'refund' | 'copy' | 'advance';
+
+const ACTION_MESSAGES: Record<
+  Exclude<FiscalAction, 'sale'>,
+  { success: string; retryLater: string; notIssued: string; unknown: string }
+> = {
+  refund: {
+    success: 'Storno račun izdat.',
+    // "Do not refund again": the storno is registered and the worker issues it, so the cashier
+    // must not read a pending storno as a failed one and start a second.
+    retryLater: 'Storno će biti izdat naknadno. Ne storniraj ponovo.',
+    notIssued: 'Storno nije izdat. Obavestite supervizora.',
+    unknown:
+      'Ne znamo da li je storno izdat, jer veza sa fiskalnim servisom nije uspela. Proverite listu računa pre nego što pokušate ponovo.',
+  },
+  copy: {
+    success: 'Kopija izdata.',
+    retryLater: 'Kopija će biti izdata naknadno.',
+    notIssued: 'Kopija nije izdata.',
+    unknown:
+      'Ne znamo da li je kopija izdata, jer veza sa fiskalnim servisom nije uspela. Proverite listu računa pre nego što pokušate ponovo.',
+  },
+  advance: {
+    success: 'Avansni račun izdat.',
+    retryLater: 'Avans će biti fiskalizovan naknadno.',
+    notIssued: 'Avansni račun nije izdat.',
+    unknown:
+      'Ne znamo da li je avansni račun izdat, jer veza sa fiskalnim servisom nije uspela. Proverite listu računa pre nego što pokušate ponovo.',
+  },
+};
+
+/**
+ * Only a sale closing and an advance (money taken, the customer would hold no receipt) may block
+ * under 'required' mode. A refund or copy has nothing to block: it shows the honest state.
+ */
+function mayBlock(action: FiscalAction): boolean {
+  return action === 'sale' || action === 'advance';
+}
+
 /** Outcome when `issueFiscalInvoice` returned a document (the gateway call itself succeeded). */
 export function resolveFiscalUiOutcome(
   mode: FiscalComplianceMode,
-  document: FiscalDocument
+  document: FiscalDocument,
+  action: FiscalAction = 'sale'
 ): FiscalUiOutcome {
+  const text = action === 'sale' ? null : ACTION_MESSAGES[action];
+
   if (document.status === 'succeeded') {
     return {
       kind: 'success',
-      message: 'Fiskalni račun izdat.',
+      message: text?.success ?? 'Fiskalni račun izdat.',
       invoiceNumber: document.invoice_number,
       verificationUrl: document.verification_url,
       blocked: false,
     };
   }
 
-  if (mode === 'required' && isFiscalGenuinelyFailed(document)) {
+  if (mode === 'required' && mayBlock(action) && isFiscalGenuinelyFailed(document)) {
     return { kind: 'blocked', message: REQUIRED_TERMINAL_MESSAGE, blocked: true };
   }
 
   // optional/disabled mode with a genuine failure: not blocking, but nothing will retry it.
   if (isFiscalGenuinelyFailed(document)) {
-    return { kind: 'not-issued', message: NOT_ISSUED_MESSAGE, blocked: false };
+    return { kind: 'not-issued', message: text?.notIssued ?? NOT_ISSUED_MESSAGE, blocked: false };
   }
 
   // Still retryable (pending / failed_retryable), under any mode -- the worker will retry.
-  return { kind: 'retry-later', message: RETRY_LATER_MESSAGE, blocked: false };
+  return { kind: 'retry-later', message: text?.retryLater ?? RETRY_LATER_MESSAGE, blocked: false };
 }
 
 /** Outcome when the call to `issueFiscalInvoice` itself threw (network/gateway failure). */
-export function resolveFiscalUiOutcomeForError(mode: FiscalComplianceMode): FiscalUiOutcome {
-  if (mode === 'required') {
+export function resolveFiscalUiOutcomeForError(
+  mode: FiscalComplianceMode,
+  action: FiscalAction = 'sale'
+): FiscalUiOutcome {
+  if (mode === 'required' && mayBlock(action)) {
     // We don't know whether the gateway will retry this on its own (the call to the gateway
     // itself failed), so under REQUIRED mode we can't assume it's safe -- block rather than
     // silently auto-continuing.
     return { kind: 'blocked', message: REQUIRED_CALL_FAILED_MESSAGE, blocked: true };
   }
-  return { kind: 'unknown', message: CALL_FAILED_UNKNOWN_MESSAGE, blocked: false };
+  const text = action === 'sale' ? null : ACTION_MESSAGES[action];
+  return { kind: 'unknown', message: text?.unknown ?? CALL_FAILED_UNKNOWN_MESSAGE, blocked: false };
 }
