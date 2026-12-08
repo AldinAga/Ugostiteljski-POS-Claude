@@ -270,6 +270,8 @@ CREATE TABLE IF NOT EXISTS fiscal_documents (
 
 CREATE INDEX IF NOT EXISTS idx_fiscal_documents_status ON fiscal_documents(status);
 CREATE INDEX IF NOT EXISTS idx_fiscal_documents_order ON fiscal_documents(order_id);
+-- v24: the till's recent-documents read (newest first per tenant + location) stays an index range scan.
+CREATE INDEX IF NOT EXISTS idx_fiscal_documents_scope_created ON fiscal_documents(tenant_id, location_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_fiscal_documents_next_attempt ON fiscal_documents(next_attempt_at);
 
 -- Idempotent original issuance per (order, transaction_type): a retried request for the

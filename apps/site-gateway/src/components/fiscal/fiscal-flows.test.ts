@@ -727,6 +727,27 @@ describe('fiscal till flows (gateway)', () => {
     });
   });
 
+  describe('migration to v24 (recent-documents index)', () => {
+    it('creates the (tenant, location, created_at) index on an existing v23 database', () => {
+      const db = new Database(':memory:');
+      runMigrations(db);
+      db.exec('DROP INDEX idx_fiscal_documents_scope_created');
+      db.exec('DELETE FROM schema_version');
+      db.prepare('INSERT INTO schema_version (version) VALUES (23)').run();
+
+      runMigrations(db);
+
+      const index = db
+        .prepare("SELECT sql FROM sqlite_master WHERE name = 'idx_fiscal_documents_scope_created'")
+        .get() as { sql: string } | undefined;
+      expect(index?.sql).toContain('tenant_id, location_id, created_at');
+      expect(
+        (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
+      ).toBe(24);
+      db.close();
+    });
+  });
+
   describe('migration to v23', () => {
     it('adds the employee columns and lets a failed Refund stop holding the unique slot', () => {
       const db = new Database(':memory:');
