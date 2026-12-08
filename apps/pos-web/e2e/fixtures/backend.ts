@@ -96,6 +96,8 @@ export interface BackendScenario {
   fiscalComplianceMode: FiscalComplianceMode;
   /** POST /fiscal/invoices outcome. */
   fiscalIssuance: FiscalIssuance;
+  /** POST /fiscal/invoices/:id/(refund|copy) outcome (till flows, spec 2026-12-08 section 3). */
+  tillFlow: FiscalIssuance;
   /** GET /printers — 'none' makes printReceipt() throw, exercising the print-unavailable line. */
   printer: 'available' | 'none';
   /**
@@ -117,6 +119,7 @@ const DEFAULT_SCENARIO: BackendScenario = {
   gatewayRejectsDevice: false,
   fiscalComplianceMode: 'optional',
   fiscalIssuance: 'succeeded',
+  tillFlow: 'succeeded',
   printer: 'available',
   createOrderDelayMs: 0,
   cashSession: 'open',
@@ -405,6 +408,10 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
   let loginSeq = 0;
   // The last employee assertion cloud-api handed out; the gateway's void routes accept only it.
   let issuedAssertion: string | null = null;
+  // Till-flow gateway state: id of the Refund that stornoed the order's receipt, and the
+  // advances issued so far by key.
+  let refundedBy: string | null = null;
+  const advances = new Map<string, ReturnType<typeof fiscalDocument>>();
 
   /**
    * Contract: apps/site-gateway/src/core/employee-assertion.ts. Both void routes need an
@@ -651,6 +658,12 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
               ]
             : [];
         await json(route, 200, { items, total: items.length, page: 1, pageSize: 50, pageCount: 1 });
+        return;
+      }
+
+      // Contract: payment.controller.ts::createCashMovement -> 201 with the movement row.
+      if (method === 'POST' && path === `/payments/cash-sessions/${CASH_SESSION_ID}/movements`) {
+        await json(route, 201, { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01' });
         return;
       }
 
@@ -904,7 +917,70 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           return;
         }
         const document = fiscalDocument(order?.id ?? 'unknown', scenario);
+        const advanceBody = invoice as { invoiceType?: string; orderId?: string } | null;
+        if (advanceBody?.invoiceType === 'Advance' && advanceBody.orderId) {
+          const advance = {
+            ...document,
+            order_id: advanceBody.orderId,
+            invoice_type: 'Advance',
+            total_amount_minor: invoice?.totalAmountMinor ?? 0,
+          };
+          advances.set(advanceBody.orderId, advance);
+          await json(route, scenario.fiscalIssuance === 'succeeded' ? 201 : 202, {
+            document: advance,
+          });
+          return;
+        }
         await json(route, scenario.fiscalIssuance === 'succeeded' ? 201 : 202, { document });
+        return;
+      }
+
+      // Contract (spec 2026-12-08 section 3): GET /fiscal/invoices?orderId= -> { documents },
+      // each row the gateway row plus refundedBy. An advance key lists the advance itself.
+      if (method === 'GET' && path === '/fiscal/invoices') {
+        const orderId = url.searchParams.get('orderId') ?? '';
+        const advance = advances.get(orderId);
+        const documents = advance
+          ? [{ ...advance, refundedBy }]
+          : orderId === order?.id
+            ? [
+                {
+                  ...fiscalDocument(orderId, { ...scenario, fiscalIssuance: 'succeeded' }),
+                  total_amount_minor: 12000,
+                  refundedBy,
+                },
+              ]
+            : [];
+        await json(route, 200, { documents });
+        return;
+      }
+
+      // Contract: POST /fiscal/invoices/:id/refund|copy -> { document } (201 / 202).
+      const till = /^\/fiscal\/invoices\/([^/]+)\/(refund|copy)$/.exec(path);
+      if (method === 'POST' && till) {
+        if (scenario.tillFlow === 'gateway-unreachable') {
+          await route.abort('connectionrefused');
+          return;
+        }
+        const succeeded = scenario.tillFlow === 'succeeded';
+        const document = {
+          ...fiscalDocument(order?.id ?? 'unknown', {
+            ...scenario,
+            fiscalIssuance: scenario.tillFlow,
+          }),
+          id:
+            till[2] === 'refund'
+              ? 'ffffffff-ffff-4fff-8fff-ffffffffff02'
+              : 'ffffffff-ffff-4fff-8fff-ffffffffff03',
+          invoice_type: till[2] === 'copy' ? 'Copy' : 'Normal',
+          transaction_type: till[2] === 'refund' ? 'Refund' : 'Sale',
+          invoice_number: succeeded ? 'ABCD1234-ABCD1234-43' : null,
+          referent_document_number: 'ABCD1234-ABCD1234-42',
+        };
+        if (till[2] === 'refund' && scenario.tillFlow !== 'failed_terminal') {
+          refundedBy = document.id;
+        }
+        await json(route, succeeded ? 201 : 202, { document });
         return;
       }
 

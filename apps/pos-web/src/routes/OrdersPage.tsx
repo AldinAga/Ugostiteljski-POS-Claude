@@ -5,6 +5,8 @@ import { DemoChip } from '@/components/DemoChip';
 import { ProductImage } from '@/components/ProductImage';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
 import { canVoidItem } from '@/utils/itemVoidPermission';
+import { FiscalPanel } from '@/features/fiscal/FiscalPanel';
+import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
 import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
 import { prepAreaOf, type SelectedModifier } from '@/utils/modifierSelection';
@@ -35,6 +37,7 @@ export function OrdersPage() {
     isSending,
     error: cartError,
     orderId,
+    locationId,
     billChoices,
     chooseBill,
     addProduct,
@@ -45,6 +48,11 @@ export function OrdersPage() {
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [pendingProduct, setPendingProduct] = useState<Product | null>(null);
+  const [fiscalOpen, setFiscalOpen] = useState(false);
+  // The panel offers nothing without at least one of its permissions, so neither does the button.
+  const showFiscal = Object.values(FISCAL_PERMISSIONS).some((key) =>
+    hasPermission(user?.permissions, key)
+  );
 
   // Deliberately NOT gated on `!loaded && !catalogLoading` in the dependency array: `loaded`
   // stays false forever on a failed fetch, and catalogLoading flips back to false once that
@@ -156,6 +164,11 @@ export function OrdersPage() {
           >
             Ekran za gosta
           </TouchButton>
+          {showFiscal && (
+            <TouchButton variant="secondary" size="sm" onClick={() => setFiscalOpen(true)}>
+              Fiskalni računi
+            </TouchButton>
+          )}
           <TouchButton variant="secondary" size="sm" onClick={() => void logout()}>
             Odjava
           </TouchButton>
@@ -376,6 +389,17 @@ export function OrdersPage() {
           </div>
         </aside>
       </div>
+
+      {fiscalOpen && showFiscal && (
+        <FiscalPanel
+          orderId={orderId}
+          locationId={locationId}
+          currency={currency}
+          employeeId={user?.id}
+          permissions={user?.permissions}
+          onClose={() => setFiscalOpen(false)}
+        />
+      )}
 
       {pendingProduct &&
         (pendingProduct.modifierGroups?.length ? (
