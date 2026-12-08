@@ -743,7 +743,7 @@ describe('fiscal till flows (gateway)', () => {
       expect(index?.sql).toContain('tenant_id, location_id, created_at');
       expect(
         (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
-      ).toBe(24);
+      ).toBe(25);
       db.close();
     });
   });
@@ -803,6 +803,7 @@ describe('fiscal till flows (gateway)', () => {
         total_amount_minor: 10000,
         referent_document_number: null,
         last_error: 'Bad tax label',
+        payments: [{ paymentType: 'Cash', amountMinor: 10000 }],
       });
       // A failed document is not a created one.
       expect(
@@ -856,6 +857,90 @@ describe('fiscal till flows (gateway)', () => {
       await failing.tick();
       await failing.tick();
       expect(failedEvents()).toHaveLength(1);
+    });
+  });
+
+  describe('tender (payment types) on the document', () => {
+    const MIXED = [
+      { amountMinor: 4000, paymentType: 'Cash' },
+      { amountMinor: 6000, paymentType: 'Card' },
+    ];
+    const asWire = (p: typeof MIXED) =>
+      p.map((x) => ({ paymentType: x.paymentType, amountMinor: x.amountMinor }));
+    const list = async (url: string) =>
+      (await h.app.inject({ method: 'GET', url, headers: h.headers })).json().documents as Array<{
+        id: string;
+        payments: unknown;
+      }>;
+    const outbox = (type: string) =>
+      h.db.prepare('SELECT payload FROM outbox WHERE event_type = ?').all(type) as Array<{
+        payload: string;
+      }>;
+
+    it('lists the tender of a cash sale in both the order list and the recent list', async () => {
+      const doc = await sale('order-t1');
+      const expected = [{ paymentType: 'Cash', amountMinor: 10000 }];
+      const byOrder = await list('/fiscal/invoices?orderId=order-t1');
+      expect(byOrder.find((d) => d.id === doc.id)?.payments).toEqual(expected);
+      const recent = await list('/fiscal/invoices');
+      expect(recent.find((d) => d.id === doc.id)?.payments).toEqual(expected);
+    });
+
+    it('keeps a split tender as sent, and the storno and the copy inherit the original tender', async () => {
+      const original = (await issue(saleBody('order-t2', { payments: MIXED }))).json().document;
+      const refund = (await post(`/fiscal/invoices/${original.id}/refund`)).json().document;
+      const copy = (await post(`/fiscal/invoices/${original.id}/copy`)).json().document;
+      const docs = await list('/fiscal/invoices?orderId=order-t2');
+      for (const id of [original.id, refund.id, copy.id]) {
+        expect(docs.find((d) => d.id === id)?.payments).toEqual(asWire(MIXED));
+      }
+    });
+
+    it('a row from before v25 reads as unknown tender (null), never guessed as cash', async () => {
+      const doc = await sale('order-t3');
+      h.db.prepare('UPDATE fiscal_documents SET payments = NULL WHERE id = ?').run(doc.id);
+      expect((await list('/fiscal/invoices')).find((d) => d.id === doc.id)?.payments).toBeNull();
+    });
+
+    it('fiscal.document.created and .failed carry the tender as a list', async () => {
+      const created = (await issue(saleBody('order-t4', { payments: MIXED }))).json().document;
+      const createdEvent = JSON.parse(outbox('fiscal.document.created')[0].payload);
+      expect(createdEvent.id).toBe(created.id);
+      expect(createdEvent.payments).toEqual(asWire(MIXED));
+
+      h.failures.push(new FiscalProviderError('Bad tax label', false, 'BAD_REQUEST', 400));
+      await issue(saleBody('order-t5', { payments: MIXED }));
+      const failedEvent = JSON.parse(outbox('fiscal.document.failed')[0].payload);
+      expect(failedEvent.payments).toEqual(asWire(MIXED));
+    });
+  });
+
+  describe('migration to v25 (tender column)', () => {
+    it('adds payments to an existing v24 database, existing rows stay unknown (NULL)', () => {
+      const db = new Database(':memory:');
+      runMigrations(db);
+      db.exec('ALTER TABLE fiscal_documents DROP COLUMN payments');
+      db.exec('DELETE FROM schema_version');
+      db.prepare('INSERT INTO schema_version (version) VALUES (24)').run();
+      db.prepare(
+        `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type, total_amount_minor, status, request_payload)
+         VALUES ('old-1', 't', 'l', 'o', 'Normal', 'Sale', 100, 'succeeded', '{"payments":[{"amountMinor":100,"paymentType":"Card"}]}')`
+      ).run();
+
+      runMigrations(db);
+
+      const columns = (
+        db.prepare('PRAGMA table_info(fiscal_documents)').all() as Array<{ name: string }>
+      ).map((c) => c.name);
+      expect(columns).toContain('payments');
+      expect(db.prepare("SELECT payments FROM fiscal_documents WHERE id = 'old-1'").get()).toEqual({
+        payments: null,
+      });
+      expect(
+        (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
+      ).toBe(25);
+      expect(() => runMigrations(db)).not.toThrow();
+      db.close();
     });
   });
 });

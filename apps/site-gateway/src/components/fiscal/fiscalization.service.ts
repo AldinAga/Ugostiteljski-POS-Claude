@@ -67,8 +67,33 @@ export interface FiscalDocumentRow {
   next_attempt_at: string | null;
   /** JSON PersistedRequestInput -- see buildInvoiceRequest / schema.sql. Null only for pre-v10 rows. */
   request_payload: string | null;
+  /** JSON [{paymentType, amountMinor}]; null = unknown tender (rows older than schema v25). */
+  payments: string | null;
   created_at: string;
   completed_at: string | null;
+}
+
+/** One tender line as it travels to the till and the cloud. */
+export interface FiscalTender {
+  paymentType: PaymentType;
+  amountMinor: number;
+}
+
+function serializeTender(payments: IssuePaymentInput[]): string {
+  return JSON.stringify(
+    payments.map((p) => ({ paymentType: p.paymentType, amountMinor: p.amountMinor }))
+  );
+}
+
+/** The stored tender, or null when unknown; never a guess. */
+export function parseTender(raw: string | null): FiscalTender[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as FiscalTender[]) : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface IssueInput {
@@ -121,6 +146,8 @@ export interface FiscalDocumentSummary {
   last_error: string | null;
   created_at: string;
   completed_at: string | null;
+  /** How the document was paid; null when unknown (the till must not assume cash). */
+  payments: FiscalTender[] | null;
   refundedBy: string | null;
 }
 
@@ -269,6 +296,7 @@ export class FiscalizationService {
         totalAmountMinor: input.totalAmountMinor,
         referentDocumentNumber: input.referentDocumentNumber ?? null,
         requestPayloadJson,
+        paymentsJson: serializeTender(input.payments),
       });
     } catch {
       const winner = this.findIssued(
@@ -300,6 +328,7 @@ export class FiscalizationService {
     totalAmountMinor: number;
     referentDocumentNumber: string | null;
     requestPayloadJson: string;
+    paymentsJson: string;
     employee?: FiscalEmployee;
   }): void {
     this.db
@@ -307,8 +336,8 @@ export class FiscalizationService {
         `INSERT INTO fiscal_documents (
            id, tenant_id, location_id, order_id, invoice_type, transaction_type,
            total_amount_minor, referent_document_number, request_payload, status, attempt_count,
-           employee_id, employee_assertion
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`
+           employee_id, employee_assertion, payments
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`
       )
       .run(
         row.id,
@@ -321,7 +350,8 @@ export class FiscalizationService {
         row.referentDocumentNumber,
         row.requestPayloadJson,
         row.employee?.employeeId ?? null,
-        row.employee?.assertion ?? null
+        row.employee?.assertion ?? null,
+        row.paymentsJson
       );
   }
 
@@ -369,7 +399,7 @@ export class FiscalizationService {
       .prepare(
         `SELECT d.id, d.order_id, d.invoice_type, d.transaction_type, d.status, d.invoice_number,
                 d.sdc_date_time, d.total_amount_minor, d.referent_document_number, d.last_error,
-                d.created_at, d.completed_at,
+                d.created_at, d.completed_at, d.payments,
                 (SELECT r.id FROM fiscal_documents r
                   WHERE r.tenant_id = d.tenant_id AND r.location_id = d.location_id
                     AND r.transaction_type = 'Refund' AND r.invoice_type != 'Copy'
@@ -381,7 +411,11 @@ export class FiscalizationService {
           ORDER BY d.created_at ${direction}, d.rowid ${direction}
           LIMIT ?`
       )
-      .all(tenantId, locationId, ...rest, limit) as FiscalDocumentSummary[];
+      .all(tenantId, locationId, ...rest, limit)
+      .map((row) => {
+        const r = row as Omit<FiscalDocumentSummary, 'payments'> & { payments: string | null };
+        return { ...r, payments: parseTender(r.payments) };
+      });
   }
 
   /**
@@ -442,6 +476,7 @@ export class FiscalizationService {
           cashier: employee.employeeId,
           referentDocumentDT: original.sdc_date_time ?? undefined,
         }),
+        paymentsJson: serializeTender(stored.payments),
         employee,
       });
     } catch (error) {
@@ -530,9 +565,9 @@ export class FiscalizationService {
         `INSERT INTO fiscal_documents (
            id, tenant_id, location_id, order_id, invoice_type, transaction_type,
            total_amount_minor, referent_document_number, request_payload, status, attempt_count,
-           employee_id, employee_assertion
+           employee_id, employee_assertion, payments
          )
-         SELECT ?, ?, ?, ?, 'Copy', ?, ?, ?, ?, 'pending', 0, ?, ?
+         SELECT ?, ?, ?, ?, 'Copy', ?, ?, ?, ?, 'pending', 0, ?, ?, ?
           WHERE NOT EXISTS (
             SELECT 1 FROM fiscal_documents c
              WHERE c.tenant_id = ? AND c.location_id = ? AND c.invoice_type = 'Copy'
@@ -551,6 +586,7 @@ export class FiscalizationService {
         payloadJson,
         employee.employeeId,
         employee.assertion,
+        serializeTender(stored.payments),
         original.tenant_id,
         original.location_id,
         original.invoice_number,
@@ -923,6 +959,7 @@ export class FiscalizationService {
           total_amount_minor: doc.total_amount_minor,
           referent_document_number: doc.referent_document_number,
           last_error: doc.last_error,
+          payments: parseTender(doc.payments),
         })
       );
   }
@@ -945,6 +982,8 @@ export class FiscalizationService {
           ...fresh,
           order_id: realOrderId(fresh.order_id),
           order_key: fresh.order_id,
+          // A list, not the stored JSON text; null when the tender is unknown.
+          payments: parseTender(fresh.payments),
         })
       );
   }

@@ -264,6 +264,10 @@ CREATE TABLE IF NOT EXISTS fiscal_documents (
   -- is kept so the cloud can verify it again, like voids). NULL for sales and older rows.
   employee_id TEXT,
   employee_assertion TEXT,
+  -- v25: JSON [{paymentType, amountMinor}], the tender the document was issued with (a storno and
+  -- a copy inherit the original's). NULL = unknown (rows older than v25 are NOT backfilled from
+  -- request_payload: the till treats NULL as "do not assume cash").
+  payments TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT
 );
