@@ -34,6 +34,17 @@ vi.mock('@/hooks', () => ({
   useUploadProductImage: mutation,
 }));
 
+vi.mock('@/hooks/useModifiers', () => ({
+  useModifierGroups: () => ({ isLoading: false, isError: false, data: [] }),
+  useSyncProductModifierGroups: mutation,
+  useCreateModifierGroup: mutation,
+  useUpdateModifierGroup: mutation,
+  useDeleteModifierGroup: mutation,
+  useAddModifier: mutation,
+  useUpdateModifier: mutation,
+  useDeleteModifier: mutation,
+}));
+
 import CatalogPage from '../page';
 
 describe('CatalogPage pristupačnost', () => {

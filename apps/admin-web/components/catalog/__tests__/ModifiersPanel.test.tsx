@@ -1,0 +1,80 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const { updateFn, deleteGroupFn, createFn } = vi.hoisted(() => ({
+  updateFn: vi.fn(() => Promise.resolve()),
+  deleteGroupFn: vi.fn(() => Promise.resolve()),
+  createFn: vi.fn(() => Promise.resolve()),
+}));
+
+const GROUP = {
+  id: 'g1',
+  code: 'pecenost',
+  name: 'Pečenost',
+  minSelect: 0,
+  maxSelect: 1,
+  isRequired: false,
+  displayOrder: 0,
+  isActive: true,
+  modifiers: [],
+};
+
+vi.mock('@/components/PermissionGate', () => ({ usePermission: () => true }));
+vi.mock('@/hooks/useModifiers', () => {
+  const m = (fn: () => Promise<unknown>) => () => ({ mutateAsync: fn, isPending: false });
+  const noop = m(() => Promise.resolve());
+  return {
+    useModifierGroups: () => ({ isLoading: false, isError: false, data: [GROUP] }),
+    useCreateModifierGroup: m(createFn),
+    useUpdateModifierGroup: m(updateFn),
+    useDeleteModifierGroup: m(deleteGroupFn),
+    useAddModifier: noop,
+    useUpdateModifier: noop,
+    useDeleteModifier: noop,
+  };
+});
+
+import { ModifiersPanel } from '../ModifiersPanel';
+
+describe('ModifiersPanel', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('Sakrij šalje PATCH isActive:false bez potvrde i bez brisanja', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    render(<ModifiersPanel />);
+    fireEvent.click(screen.getByRole('button', { name: /^Sakrij/ }));
+    await waitFor(() =>
+      expect(updateFn).toHaveBeenCalledWith({ id: 'g1', data: { isActive: false } })
+    );
+    expect(deleteGroupFn).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('Trajno obriši traži potvrdu; odbijanje ne briše', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<ModifiersPanel />);
+    fireEvent.click(screen.getByRole('button', { name: /Trajno obriši/ }));
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(deleteGroupFn).not.toHaveBeenCalled();
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: /Trajno obriši/ }));
+    await waitFor(() => expect(deleteGroupFn).toHaveBeenCalledWith('g1'));
+  });
+
+  it('min > max prikazuje grešku i ne šalje zahtev', () => {
+    render(<ModifiersPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Nova grupa' }));
+    const form = screen.getByRole('form', { name: 'Nova grupa modifikatora' });
+    const set = (label: RegExp, v: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value: v } });
+    set(/Naziv grupe/, 'Dodaci');
+    set(/Šifra/, 'dodaci');
+    set(/Najmanje/, '3');
+    set(/Najviše/, '2');
+    fireEvent.submit(form);
+    expect(screen.getByRole('alert').textContent).toMatch(/ne može biti veći/);
+    expect(createFn).not.toHaveBeenCalled();
+  });
+});

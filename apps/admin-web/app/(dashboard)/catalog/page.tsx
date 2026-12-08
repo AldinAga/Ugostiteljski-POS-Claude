@@ -42,6 +42,10 @@ import type {
 } from '@/types';
 
 import { formatMinorMoney } from '@/lib/money';
+import { ModifiersPanel } from '@/components/catalog/ModifiersPanel';
+import { useModifierGroups, useSyncProductModifierGroups } from '@/hooks/useModifiers';
+import { diffGroupIds, modifierErrorMessage } from '@/lib/modifiers';
+import type { ProductModifierGroupRef } from '@/types/modifiers';
 
 const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 dark:focus-visible:ring-primary-300 dark:focus-visible:ring-offset-gray-900';
@@ -472,6 +476,8 @@ export default function CatalogPage() {
         )}
       </section>
 
+      <ModifiersPanel />
+
       {editingCategory && (
         <CategoryFormModal
           category={editingCategory === 'new' ? null : editingCategory}
@@ -808,6 +814,17 @@ function ProductFormModal({
   const [uploading, setUploading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(product?.imageUrl ?? null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const groupsQuery = useModifierGroups();
+  const syncGroups = useSyncProductModifierGroups();
+  const currentGroupIds = useMemo(
+    () =>
+      (
+        (product as (Product & { modifierGroups?: ProductModifierGroupRef[] }) | null)
+          ?.modifierGroups ?? []
+      ).map((g) => g.id),
+    [product]
+  );
+  const [groupIds, setGroupIds] = useState<string[]>(currentGroupIds);
 
   const priceDisplay = useMemo(
     () => (product ? minorToDisplay(product.basePriceMinor) : ''),
@@ -868,6 +885,7 @@ function ProductFormModal({
 
     setSaving(true);
     try {
+      let productId = product?.id;
       if (product) {
         await onUpdate(product.id, {
           name,
@@ -888,6 +906,7 @@ function ProductFormModal({
           tags,
           kitchenStation: kitchenStation || undefined,
         })) as { id: string } | undefined;
+        productId = created?.id;
         const file = fileInputRef.current?.files?.[0];
         if (created?.id && file) {
           try {
@@ -897,6 +916,19 @@ function ProductFormModal({
               err instanceof Error
                 ? `Proizvod je kreiran, ali upload slike nije uspeo: ${err.message}`
                 : 'Proizvod je kreiran, ali upload slike nije uspeo.'
+            );
+            return;
+          }
+        }
+      }
+      if (productId) {
+        const { add, remove } = diffGroupIds(currentGroupIds, groupIds);
+        if (add.length || remove.length) {
+          try {
+            await syncGroups.mutateAsync({ productId, add, remove });
+          } catch (err) {
+            setError(
+              `Proizvod je sačuvan, ali grupe modifikatora nisu: ${modifierErrorMessage(err)}`
             );
             return;
           }
@@ -1062,6 +1094,40 @@ function ProductFormModal({
               className={inputClass}
             />
           </div>
+          <fieldset className="sm:col-span-2">
+            <legend className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              Modifikatori (grupe opcija)
+            </legend>
+            {(groupsQuery.data ?? []).filter((g) => g.isActive || groupIds.includes(g.id))
+              .length === 0 && (
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                Još nema grupa. Napravite ih u odeljku Modifikatori.
+              </p>
+            )}
+            {(groupsQuery.data ?? [])
+              .filter((g) => g.isActive || groupIds.includes(g.id))
+              .map((g) => (
+                <label
+                  key={g.id}
+                  className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200"
+                >
+                  <input
+                    type="checkbox"
+                    className="h-5 w-5"
+                    checked={groupIds.includes(g.id)}
+                    onChange={(e) =>
+                      setGroupIds((cur) =>
+                        e.target.checked ? [...cur, g.id] : cur.filter((x) => x !== g.id)
+                      )
+                    }
+                  />
+                  {g.name}
+                  {!g.isActive && (
+                    <span className="text-xs text-amber-700 dark:text-amber-300">(sakrivena)</span>
+                  )}
+                </label>
+              ))}
+          </fieldset>
         </div>
 
         {error && (
