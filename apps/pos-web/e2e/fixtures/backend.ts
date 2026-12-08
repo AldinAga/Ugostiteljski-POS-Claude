@@ -947,7 +947,9 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
             total_amount_minor: 12000,
             refundedBy,
           };
-          const advanceDocs = [...advances.values()].reverse().map((d) => ({ ...d, refundedBy: null }));
+          const advanceDocs = [...advances.values()]
+            .reverse()
+            .map((d) => ({ ...d, refundedBy: null }));
           await json(route, 200, { documents: [...advanceDocs, closed] });
           return;
         }
