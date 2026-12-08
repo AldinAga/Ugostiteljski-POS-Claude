@@ -255,7 +255,11 @@ describe('Refund dialog', () => {
 
   it('success -> success notice, then an explicit cash-out step that posts a refund movement', async () => {
     gateway.post.mockResolvedValue({
-      document: doc({ id: 'r1', invoice_number: 'ST-1', payments: [{ paymentType: 'Cash', amountMinor: 12000 }] }),
+      document: doc({
+        id: 'r1',
+        invoice_number: 'ST-1',
+        payments: [{ paymentType: 'Cash', amountMinor: 12000 }],
+      }),
     });
     cloud.get.mockResolvedValue({ items: [{ id: 'shift-1', status: 'open' }] });
     cloud.post.mockResolvedValue({});
@@ -276,7 +280,9 @@ describe('Refund dialog', () => {
   });
 
   it('a failed cash-out says so and never claims the money moved', async () => {
-    gateway.post.mockResolvedValue({ document: doc({ id: 'r1', payments: [{ paymentType: 'Cash', amountMinor: 12000 }] }) });
+    gateway.post.mockResolvedValue({
+      document: doc({ id: 'r1', payments: [{ paymentType: 'Cash', amountMinor: 12000 }] }),
+    });
     cloud.get.mockResolvedValue({ items: [{ id: 'shift-1', status: 'open' }] });
     cloud.post.mockRejectedValue(new Error('boom'));
     await openRefund();

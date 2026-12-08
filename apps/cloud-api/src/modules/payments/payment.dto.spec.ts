@@ -9,7 +9,10 @@ const base = { type: 'refund', amountMinor: 5000 };
 
 describe('CreateCashMovementDto idempotencyKey', () => {
   it('accepts a key and keeps it', async () => {
-    const out = await pipe.transform({ ...base, idempotencyKey: 'fiscal-refund-cashout:abc' }, meta);
+    const out = await pipe.transform(
+      { ...base, idempotencyKey: 'fiscal-refund-cashout:abc' },
+      meta
+    );
     expect(out.idempotencyKey).toBe('fiscal-refund-cashout:abc');
   });
 

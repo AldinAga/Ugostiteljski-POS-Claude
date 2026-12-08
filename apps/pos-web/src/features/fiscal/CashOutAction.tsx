@@ -134,8 +134,7 @@ export function CashOutAction({
         {kind === 'non-cash'
           ? 'Račun nije plaćen gotovinom.'
           : 'Račun je plaćen na više načina (gotovina i drugo sredstvo).'}{' '}
-        Povraćaj novca se radi van kase (kartica, virman i slično). U kasi ništa nije
-        evidentirano.
+        Povraćaj novca se radi van kase (kartica, virman i slično). U kasi ništa nije evidentirano.
       </div>
     );
   }

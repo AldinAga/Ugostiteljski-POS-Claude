@@ -71,7 +71,9 @@ describe('Cash movements: idempotency key (Postgres)', () => {
         schema.cashSessions,
         eq(schema.cashMovements.cashSessionId, schema.cashSessions.id)
       )
-      .where(and(eq(schema.cashSessions.tenantId, tenantId), eq(schema.cashMovements.type, 'refund')));
+      .where(
+        and(eq(schema.cashSessions.tenantId, tenantId), eq(schema.cashMovements.type, 'refund'))
+      );
   }
 
   it('a repeated request returns the ORIGINAL movement and writes no second row', async () => {
@@ -100,6 +102,9 @@ describe('Cash movements: idempotency key (Postgres)', () => {
     expect(fromB.id).not.toBe(fromA.id);
     expect(await refundRows(a.tenantId)).toHaveLength(1);
     expect(await refundRows(b.tenantId)).toHaveLength(1);
+    // A repeat is answered from its OWN tenant's movement, never from the other tenant's row.
+    expect((await refundOut(a)).id).toBe(fromA.id);
+    expect((await refundOut(b)).id).toBe(fromB.id);
   });
 
   it('a repeat after the shift changed still finds the first payout (no second pay-out)', async () => {

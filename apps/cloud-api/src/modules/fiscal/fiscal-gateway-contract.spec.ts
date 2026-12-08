@@ -161,6 +161,13 @@ describe('gateway -> cloud fiscal event contract', () => {
     const absent = await ingest('fiscal.document.created', legacy);
     expect(absent.mirrored[0].payments).toBeNull();
 
+    // An older gateway sends no payments field but its request payload still carries the tender.
+    const { payments: _explicit, ...older } = gatewayCreated();
+    const fromRequest = await ingest('fiscal.document.created', older);
+    expect(fromRequest.mirrored[0].payments).toEqual([
+      { paymentType: 'Cash', amountMinor: 125000 },
+    ]);
+
     for (const bad of [
       [{ paymentType: 'Cash', amount: 125000 }], // renamed amount field
       [{ paymentType: 'Bitcoin', amountMinor: 125000 }],
