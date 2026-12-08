@@ -222,6 +222,19 @@ export async function listFiscalDocuments(orderId: string): Promise<FiscalDocume
 }
 
 /**
+ * The location's most recent fiscal documents, newest first (the gateway bounds it: default 50,
+ * max 100). The gateway scopes by the paired till's tenant and location, so no ids are sent.
+ * No image, QR or request payload comes back.
+ */
+export async function listRecentFiscalDocuments(limit = 50): Promise<FiscalDocumentListItem[]> {
+  const response = await gatewayClient.get<{ documents: FiscalDocumentListItem[] }>(
+    '/fiscal/invoices',
+    { params: { limit } }
+  );
+  return response.documents;
+}
+
+/**
  * Full storno of document `id`. The gateway builds items, payments and the referent from the
  * stored original, so the till sends only the id plus the acting employee (the gateway also
  * requires the cloud-signed X-Employee-Assertion, which gatewayClient attaches as for voids): a sum mismatch cannot be expressed.

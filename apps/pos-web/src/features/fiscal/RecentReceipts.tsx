@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { TouchButton } from '@/components';
 import {
   getFiscalComplianceMode,
-  listFiscalDocuments,
+  listRecentFiscalDocuments,
   type FiscalComplianceMode,
   type FiscalDocumentListItem,
 } from '@/services/fiscal';
@@ -18,13 +18,11 @@ import {
 } from './fiscalFlow';
 import { RefundDialog } from './RefundDialog';
 
-interface FiscalPanelProps {
-  orderId: string | null;
+interface RecentReceiptsProps {
   locationId: string | null;
   currency: string;
   employeeId: string | undefined;
   permissions: readonly string[] | undefined;
-  onClose(): void;
 }
 
 type Loaded =
@@ -39,36 +37,39 @@ type Active =
   | { kind: 'copy'; document: FiscalDocumentListItem }
   | { kind: 'advance' };
 
-function describe(doc: FiscalDocumentListItem): string {
-  const kind =
-    doc.invoice_type === 'Advance'
-      ? 'Avans'
-      : doc.invoice_type === 'Copy'
-        ? 'Kopija'
-        : doc.transaction_type === 'Refund'
-          ? 'Storno'
-          : 'Račun';
-  const state =
-    doc.status === 'succeeded'
-      ? doc.invoice_number
-      : doc.status === 'failed_terminal'
-        ? 'nije izdat'
-        : 'čeka fiskalizaciju';
-  return `${kind} — ${state}`;
+function kindOf(doc: FiscalDocumentListItem): string {
+  if (doc.invoice_type === 'Advance') {
+    return doc.transaction_type === 'Refund' ? 'Storno avansa' : 'Avans';
+  }
+  if (doc.invoice_type === 'Copy') return 'Kopija';
+  return doc.transaction_type === 'Refund' ? 'Storno' : 'Račun';
 }
 
-/** The "Fiskalni računi" panel: documents of the open bill plus the three till flows. */
-export function FiscalPanel({
-  orderId,
+function stateOf(doc: FiscalDocumentListItem): string {
+  if (doc.status === 'succeeded') return doc.invoice_number ?? '';
+  if (doc.status === 'failed_terminal') return 'nije izdat';
+  return 'čeka fiskalizaciju';
+}
+
+function timeOf(doc: FiscalDocumentListItem): string {
+  const at = doc.sdc_date_time ?? doc.created_at;
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('sr-RS');
+}
+
+/**
+ * Recent fiscal documents of this location (newest first, bounded by the gateway) with the till
+ * flows per row: Kopija, Storno (also of an advance) and "Novi avans". Reads the gateway, so it
+ * works for CLOSED bills, which no longer exist in the till's cart. The advance list comes from
+ * the same read.
+ */
+export function RecentReceipts({
   locationId,
   currency,
   employeeId,
   permissions,
-  onClose,
-}: FiscalPanelProps) {
+}: RecentReceiptsProps) {
   const [documents, setDocuments] = useState<Loaded>({ state: 'loading' });
-  const [advances, setAdvances] = useState<Loaded>({ state: 'ready', documents: [] });
-  const [advanceKeys, setAdvanceKeys] = useState<string[]>([]);
   const [mode, setMode] = useState<FiscalComplianceMode>('required');
   const [active, setActive] = useState<Active>(null);
 
@@ -77,24 +78,12 @@ export function FiscalPanel({
   const canAdvance = hasPermission(permissions, FISCAL_PERMISSIONS.advance);
 
   const load = useCallback(async () => {
-    if (orderId) {
-      try {
-        setDocuments({ state: 'ready', documents: await listFiscalDocuments(orderId) });
-      } catch {
-        setDocuments({ state: 'unavailable' });
-      }
-    } else {
-      setDocuments({ state: 'ready', documents: [] });
+    try {
+      setDocuments({ state: 'ready', documents: await listRecentFiscalDocuments() });
+    } catch {
+      setDocuments({ state: 'unavailable' });
     }
-    if (advanceKeys.length > 0) {
-      try {
-        const lists = await Promise.all(advanceKeys.map((key) => listFiscalDocuments(key)));
-        setAdvances({ state: 'ready', documents: lists.flat() });
-      } catch {
-        setAdvances({ state: 'unavailable' });
-      }
-    }
-  }, [orderId, advanceKeys]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -110,28 +99,18 @@ export function FiscalPanel({
     if (changed) void load();
   }
 
-  function renderRows(list: Loaded) {
-    if (list.state === 'loading') return <p role="status">Učitavanje računa…</p>;
-    if (list.state === 'unavailable') {
-      return (
-        <div className="banner banner--warning" role="alert">
-          Ne znamo stanje računa, jer veza sa fiskalnim servisom nije uspela.
-          <TouchButton variant="secondary" size="sm" onClick={() => void load()}>
-            Pokušaj ponovo
-          </TouchButton>
-        </div>
-      );
-    }
-    if (list.documents.length === 0) return <p className="pos-empty">Nema fiskalnih računa.</p>;
+  function renderRows(list: FiscalDocumentListItem[]) {
     return (
       <ul className="fiscal-doc-list">
-        {list.documents.map((doc) => {
+        {list.map((doc) => {
           const refund = refundEligibility(doc);
           const copy = copyEligibility(doc);
           return (
             <li key={doc.id} className="fiscal-doc-row">
               <span>
-                {describe(doc)} · {formatMinor(doc.total_amount_minor, currency)}
+                {kindOf(doc)} — {stateOf(doc)} · {timeOf(doc)} ·{' '}
+                {formatMinor(doc.total_amount_minor, currency)}
+                {doc.refundedBy && ' · storniran'}
               </span>
               {canCopy && copy.ok && (
                 <TouchButton
@@ -164,32 +143,44 @@ export function FiscalPanel({
     );
   }
 
-  return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Fiskalni računi">
-      <div className="modal-card item-dialog">
-        <div className="item-dialog-head">
-          <h2 className="modal-title">Fiskalni računi</h2>
-        </div>
-        <div className="item-dialog-body">
-          {orderId && renderRows(documents)}
-          {advanceKeys.length > 0 && (
-            <>
-              <h3>Avansi</h3>
-              {renderRows(advances)}
-            </>
-          )}
-          {canAdvance && (
-            <TouchButton variant="primary" size="md" onClick={() => setActive({ kind: 'advance' })}>
-              Novi avans
-            </TouchButton>
-          )}
-        </div>
-        <div className="modal-actions item-dialog-actions">
-          <TouchButton variant="secondary" size="lg" onClick={onClose}>
-            Zatvori
+  function renderBody() {
+    if (documents.state === 'loading') return <p role="status">Učitavanje računa…</p>;
+    if (documents.state === 'unavailable') {
+      return (
+        <div className="banner banner--warning" role="alert">
+          Ne znamo stanje računa, jer veza sa fiskalnim servisom nije uspela.
+          <TouchButton variant="secondary" size="sm" onClick={() => void load()}>
+            Pokušaj ponovo
           </TouchButton>
         </div>
-      </div>
+      );
+    }
+    if (documents.documents.length === 0) {
+      return <p className="pos-empty">Nema nedavnih fiskalnih računa.</p>;
+    }
+    const advances = documents.documents.filter((d) => d.invoice_type === 'Advance');
+    const others = documents.documents.filter((d) => d.invoice_type !== 'Advance');
+    return (
+      <>
+        {others.length > 0 && renderRows(others)}
+        {advances.length > 0 && (
+          <>
+            <h2>Avansi</h2>
+            {renderRows(advances)}
+          </>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <section className="fiscal-recent" aria-label="Nedavni računi">
+      {canAdvance && (
+        <TouchButton variant="primary" size="md" onClick={() => setActive({ kind: 'advance' })}>
+          Novi avans
+        </TouchButton>
+      )}
+      {renderBody()}
 
       {active?.kind === 'refund' && (
         <RefundDialog
@@ -215,10 +206,9 @@ export function FiscalPanel({
           currency={currency}
           locationId={locationId}
           employeeId={employeeId}
-          onIssued={(key) => setAdvanceKeys((keys) => (keys.includes(key) ? keys : [...keys, key]))}
           onClose={() => closeDialog(true)}
         />
       )}
-    </div>
+    </section>
   );
 }

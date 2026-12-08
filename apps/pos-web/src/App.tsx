@@ -13,6 +13,7 @@ import {
   OrdersPage,
   PairingPage,
   PaymentPage,
+  RecentReceiptsPage,
   TablesPage,
 } from '@/routes';
 
@@ -134,6 +135,16 @@ export function App() {
               <PairingGuard>
                 <AuthGuard>
                   <TablesPage />
+                </AuthGuard>
+              </PairingGuard>
+            }
+          />
+          <Route
+            path="/fiscal"
+            element={
+              <PairingGuard>
+                <AuthGuard>
+                  <RecentReceiptsPage />
                 </AuthGuard>
               </PairingGuard>
             }

@@ -12,6 +12,7 @@ import {
   TouchButton,
 } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
+import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
 import { useNow } from '@/hooks';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useGuestRequestsStore, type GuestRequestType } from '@/stores/guestRequests';
@@ -217,6 +218,11 @@ export function TablesPage() {
           >
             QR kodovi
           </TouchButton>
+          {Object.values(FISCAL_PERMISSIONS).some((key) => hasPermission(user?.permissions, key)) && (
+            <TouchButton variant="secondary" size="sm" onClick={() => navigate('/fiscal')}>
+              Nedavni računi
+            </TouchButton>
+          )}
           {canAddDevice(user?.permissions) && (
             <TouchButton variant="secondary" size="sm" onClick={() => setAddDeviceOpen(true)}>
               Uređaji koji čekaju

@@ -1,30 +1,44 @@
 /**
- * Till fiscal flows (spec 2026-12-08 section 3): Storno, Kopija, Avans from the "Fiskalni računi"
- * panel on the orders screen. The gateway side is the fixture's mock of the agreed contract;
- * nothing here proves behaviour against a real PFR.
+ * Till fiscal flows (spec 2026-12-08 section 3): Storno, Kopija, Avans from the "Nedavni računi"
+ * screen, which lists the location's recent fiscal documents (closed bills included). The gateway
+ * side is the fixture's mock of the agreed contract; nothing here proves behaviour against a real PFR.
  */
 import { CASH_SESSION_ID, test, expect, jsonBody } from '../fixtures/backend';
-import { EMPLOYEE_ID, PRODUCT_ESPRESSO } from '../fixtures/seed';
-import { addProduct, loginAndOpenTable, pos } from '../support/pos';
+import { EMPLOYEE_ID } from '../fixtures/seed';
+import { loginAsCashier, pos } from '../support/pos';
 
 const BASE = ['orders.create', 'orders.read', 'orders.add_item', 'payments.view'];
 
 async function openPanel(page: import('@playwright/test').Page) {
   await page.goto('/login');
-  await loginAndOpenTable(page);
-  await addProduct(page, PRODUCT_ESPRESSO.name);
-  await expect(pos.cart(page)).toContainText(`1× ${PRODUCT_ESPRESSO.name}`);
-  await page.getByRole('button', { name: 'Fiskalni računi', exact: true }).click();
-  return page.getByRole('dialog', { name: 'Fiskalni računi' });
+  await loginAsCashier(page);
+  await expect(pos.tablesHeading(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Nedavni računi', exact: true }).click();
+  const screen = page.getByRole('region', { name: 'Nedavni računi' });
+  await expect(screen).toContainText('Račun — ABCD1234-ABCD1234-42');
+  return screen;
 }
 
 test('without the fiscal permissions there is no entry point at all', async ({ page, backend }) => {
   backend.scenario.permissions = BASE;
   await page.goto('/login');
-  await loginAndOpenTable(page);
-  await addProduct(page, PRODUCT_ESPRESSO.name);
-  await expect(pos.cart(page)).toContainText(`1× ${PRODUCT_ESPRESSO.name}`);
-  await expect(page.getByRole('button', { name: 'Fiskalni računi', exact: true })).toHaveCount(0);
+  await loginAsCashier(page);
+  await expect(pos.tablesHeading(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Nedavni računi', exact: true })).toHaveCount(0);
+});
+
+test('an unreachable gateway shows the unknown state, never an empty list', async ({
+  page,
+  backend,
+}) => {
+  backend.scenario.permissions = [...BASE, 'pos.fiscal.copy'];
+  await page.route('**/fiscal/invoices?limit=*', (route) => route.abort('connectionrefused'));
+  await page.goto('/login');
+  await loginAsCashier(page);
+  await page.getByRole('button', { name: 'Nedavni računi', exact: true }).click();
+  const screen = page.getByRole('region', { name: 'Nedavni računi' });
+  await expect(screen).toContainText('Ne znamo stanje računa');
+  await expect(screen).not.toContainText('Nema nedavnih fiskalnih računa.');
 });
 
 test('Storno: confirm, fiscal storno, then the cash-out as its own explicit step', async ({
@@ -64,6 +78,7 @@ test('Storno: confirm, fiscal storno, then the cash-out as its own explicit step
   // After closing, the list re-reads the gateway: the stornoed receipt offers no second storno.
   await dialog.getByRole('button', { name: 'Zatvori', exact: true }).click();
   await expect(panel).toContainText('Račun je već storniran.');
+  await expect(panel).toContainText('storniran');
   await expect(panel.getByRole('button', { name: 'Storno', exact: true })).toHaveCount(0);
 });
 
@@ -139,6 +154,7 @@ test('Avans: issue under its own advance key, listed afterwards, never a real or
   expect(String(advance?.orderId)).toMatch(/^[0-9a-f-]{36}$/); // fresh uuid, never the bill's order id
 
   await dialog.getByRole('button', { name: 'Zatvori', exact: true }).click();
+  // The advance list is the recent-documents read re-fetched on close, not page-load state.
   await expect(panel.getByRole('heading', { name: 'Avansi' })).toBeVisible();
   await expect(panel).toContainText('Avans — ABCD1234-ABCD1234-42');
 });

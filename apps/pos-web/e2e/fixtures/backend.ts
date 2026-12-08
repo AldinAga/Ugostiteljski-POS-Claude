@@ -939,6 +939,18 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       // each row the gateway row plus refundedBy. An advance key lists the advance itself.
       if (method === 'GET' && path === '/fiscal/invoices') {
         const orderId = url.searchParams.get('orderId') ?? '';
+        if (!orderId) {
+          // Recent documents of the location, newest first: advances issued so far, then the
+          // closed bill's receipt (a bill that is no longer open on the till).
+          const closed = {
+            ...fiscalDocument('closed-order', { ...scenario, fiscalIssuance: 'succeeded' }),
+            total_amount_minor: 12000,
+            refundedBy,
+          };
+          const advanceDocs = [...advances.values()].reverse().map((d) => ({ ...d, refundedBy: null }));
+          await json(route, 200, { documents: [...advanceDocs, closed] });
+          return;
+        }
         const advance = advances.get(orderId);
         const documents = advance
           ? [{ ...advance, refundedBy }]

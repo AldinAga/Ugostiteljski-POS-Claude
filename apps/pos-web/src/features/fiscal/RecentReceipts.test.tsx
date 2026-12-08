@@ -7,7 +7,7 @@ const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('@/api/client', () => ({ apiClient: cloud }));
 vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 
-import { FiscalPanel } from './FiscalPanel';
+import { RecentReceipts } from './RecentReceipts';
 import { parseAmountMinor } from './AdvanceDialog';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
 import type { FiscalDocumentListItem } from '@/services/fiscal';
@@ -47,16 +47,14 @@ function doc(overrides: Partial<FiscalDocumentListItem> = {}): FiscalDocumentLis
 let host: HTMLDivElement;
 let root: Root;
 
-async function mount(permissions: string[] | undefined, orderId: string | null = 'order-1') {
+async function mount(permissions: string[] | undefined) {
   await act(async () => {
     root.render(
-      <FiscalPanel
-        orderId={orderId}
+      <RecentReceipts
         locationId="loc-1"
         currency="RSD"
         employeeId="emp-1"
         permissions={permissions}
-        onClose={() => {}}
       />
     );
   });
@@ -105,6 +103,45 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+});
+
+describe('recent receipts list', () => {
+  it('reads the location list (bounded) and shows number, amount and the storniran marker', async () => {
+    gateway.get.mockImplementation(async (url: string) =>
+      url === '/fiscal/profiles'
+        ? { profiles: [], effectiveComplianceMode: 'optional' }
+        : { documents: [doc({ refundedBy: 'r1' }), doc({ id: 'doc-2', invoice_number: 'ABCD-2' })] }
+    );
+    await mount(ALL);
+    expect(gateway.get).toHaveBeenCalledWith('/fiscal/invoices', { params: { limit: 50 } });
+    expect(host.textContent).toContain('ABCD-1');
+    expect(host.textContent).toContain('ABCD-2');
+    expect(host.textContent).toContain('storniran');
+    expect(host.textContent).toMatch(/120,00/);
+  });
+
+  it('an empty answer is an honest empty state, not an error', async () => {
+    gateway.get.mockImplementation(async (url: string) =>
+      url === '/fiscal/profiles'
+        ? { profiles: [], effectiveComplianceMode: 'optional' }
+        : { documents: [] }
+    );
+    await mount(ALL);
+    expect(host.textContent).toContain('Nema nedavnih fiskalnih računa.');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('lists advances from the same read, under their own heading, and offers Storno for a succeeded one', async () => {
+    gateway.get.mockImplementation(async (url: string) =>
+      url === '/fiscal/profiles'
+        ? { profiles: [], effectiveComplianceMode: 'optional' }
+        : { documents: [doc({ id: 'adv-1', invoice_type: 'Advance', invoice_number: 'AV-1' })] }
+    );
+    await mount(ALL);
+    expect(host.textContent).toContain('Avansi');
+    expect(host.textContent).toContain('Avans — AV-1');
+    expect(button('Storno')).toBeDefined();
+  });
 });
 
 describe('permission gating', () => {

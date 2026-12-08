@@ -13,8 +13,6 @@ interface AdvanceDialogProps {
   currency: string;
   locationId: string | null;
   employeeId: string | undefined;
-  /** The advance's own key, so the panel can list it again with its real status. */
-  onIssued(advanceKey: string): void;
   onClose(): void;
 }
 
@@ -36,7 +34,6 @@ export function AdvanceDialog({
   currency,
   locationId,
   employeeId,
-  onIssued,
   onClose,
 }: AdvanceDialogProps) {
   const issue = useSingleFlight();
@@ -54,8 +51,6 @@ export function AdvanceDialog({
     if (amountMinor === null || (attempted && outcome?.kind !== 'unknown')) return;
     await issue.run(async () => {
       setAttempted(true);
-      // Listed even when the outcome is unknown: the panel then shows what the gateway really holds.
-      onIssued(advanceKey);
       try {
         const { document } = await issueAdvance({
           advanceKey,

@@ -12,7 +12,7 @@ vi.mock('@/api/gatewayClient', () => ({
   },
 }));
 
-const { listFiscalDocuments, refundFiscalInvoice, copyFiscalInvoice, issueAdvance } =
+const { listFiscalDocuments, listRecentFiscalDocuments, refundFiscalInvoice, copyFiscalInvoice, issueAdvance } =
   await import('./fiscal');
 
 function doc(overrides: Partial<FiscalDocument> = {}): FiscalDocument {
@@ -53,6 +53,12 @@ describe('till flow calls (contract: spec 2026-12-08 section 3)', () => {
     const docs = await listFiscalDocuments('order-1');
     expect(getMock).toHaveBeenCalledWith('/fiscal/invoices', { params: { orderId: 'order-1' } });
     expect(docs).toEqual([{ id: 'd1', refundedBy: null }]);
+  });
+
+  it('listRecentFiscalDocuments asks for a bounded list and sends no location ids', async () => {
+    getMock.mockResolvedValueOnce({ documents: [] });
+    await listRecentFiscalDocuments();
+    expect(getMock).toHaveBeenCalledWith('/fiscal/invoices', { params: { limit: 50 } });
   });
 
   it('refund and copy post to the document id and send no client-built amounts', async () => {
