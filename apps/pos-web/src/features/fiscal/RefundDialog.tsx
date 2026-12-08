@@ -114,6 +114,7 @@ export function RefundDialog({
               refundId={refundDoc.id}
               refundNumber={refundDoc.invoice_number}
               amountMinor={document.total_amount_minor}
+              tender={refundDoc.payments}
               currency={currency}
               locationId={locationId}
               employeeId={employeeId}

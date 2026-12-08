@@ -189,6 +189,7 @@ export function RecentReceipts({
                   refundId={doc.id}
                   refundNumber={doc.invoice_number}
                   amountMinor={doc.total_amount_minor}
+                  tender={doc.payments}
                   currency={currency}
                   locationId={locationId}
                   employeeId={employeeId}

@@ -48,6 +48,7 @@ const REFUND_ROW = doc({
   transaction_type: 'Refund',
   invoice_number: 'ST-1',
   referent_document_number: 'ABCD-1',
+  payments: [{ paymentType: 'Cash', amountMinor: 12000 }],
 });
 
 let host: HTMLDivElement;
@@ -203,13 +204,13 @@ describe('cash-out of a storno is a persistent, idempotent action on the refund 
     listed = [REFUND_ROW];
   });
 
-  it('offers the payout on a succeeded refund row with a tender choice, and records it once', async () => {
+  it('offers the payout on a succeeded cash refund row, and records it once', async () => {
     await mount();
     expect(host.textContent).toContain('Povraćaj novca nije evidentiran.');
     expect(cloud.post).not.toHaveBeenCalled();
     await act(async () => {
-      button('Gotovina iz kase')!.click();
-      button('Gotovina iz kase')?.click();
+      button('Isplati gotovinu iz kase')!.click();
+      button('Isplati gotovinu iz kase')?.click();
     });
     expect(cloud.post).toHaveBeenCalledTimes(1);
     expect(cloud.post).toHaveBeenCalledWith('/payments/cash-sessions/shift-1/movements', {
@@ -217,16 +218,17 @@ describe('cash-out of a storno is a persistent, idempotent action on the refund 
       amountMinor: 12000,
       employeeId: 'emp-1',
       note: 'Storno računa ST-1 [r1]',
+      idempotencyKey: 'fiscal-refund-cashout:r1',
     });
     expect(host.textContent).toContain('Povraćaj novca evidentiran.');
-    expect(button('Gotovina iz kase')).toBeUndefined();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
   });
 
   it('shows it as recorded (no button) when the open shift already holds a movement for that storno', async () => {
     movements = [{ id: 'm1', type: 'refund', note: 'Storno računa ST-1 [r1]' }];
     await mount();
     expect(host.textContent).toContain('Povraćaj novca evidentiran.');
-    expect(button('Gotovina iz kase')).toBeUndefined();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
   });
 
   it('does not repost after a lost response: the retry re-checks the shift first', async () => {
@@ -236,9 +238,9 @@ describe('cash-out of a storno is a persistent, idempotent action on the refund 
       throw new Error('timeout');
     });
     await mount();
-    await click('Gotovina iz kase');
+    await click('Isplati gotovinu iz kase');
     expect(host.textContent).toContain('Povraćaj novca nije evidentiran');
-    await click('Gotovina iz kase');
+    await click('Isplati gotovinu iz kase');
     expect(cloud.post).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('Povraćaj novca evidentiran.');
   });
@@ -248,48 +250,30 @@ describe('cash-out of a storno is a persistent, idempotent action on the refund 
     cloud.get.mockImplementation(async () => ({ items: [] }));
     await mount();
     expect(host.textContent).toContain('Povraćaj novca evidentiran.');
-    expect(button('Gotovina iz kase')).toBeUndefined();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
     expect(cloud.post).not.toHaveBeenCalled();
-  });
-
-  it('a card choice is remembered: after a reload nothing is offered and nothing is posted', async () => {
-    await mount();
-    await click('Kartica (van kase)');
-    act(() => root.unmount());
-    root = createRoot(host);
-    await mount();
-    expect(host.textContent).toContain('Povraćaj na karticu se radi van kase.');
-    expect(button('Gotovina iz kase')).toBeUndefined();
-    expect(cloud.post).not.toHaveBeenCalled();
-  });
-
-  it('a card refund is done outside the till: nothing is posted, and it says so', async () => {
-    await mount();
-    await click('Kartica (van kase)');
-    expect(cloud.post).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('Povraćaj na karticu se radi van kase.');
   });
 
   it('when the shift cannot be read it says it does not know and offers no payout', async () => {
     movementsFail = true;
     await mount();
     expect(host.textContent).toContain('Ne znamo da li je povraćaj novca evidentiran.');
-    expect(button('Gotovina iz kase')).toBeUndefined();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
     movementsFail = false;
     await click('Proveri ponovo');
-    expect(button('Gotovina iz kase')).toBeDefined();
+    expect(button('Isplati gotovinu iz kase')).toBeDefined();
   });
 
   it('is not offered for a storno that is still pending', async () => {
     listed = [{ ...REFUND_ROW, status: 'pending', invoice_number: null }];
     await mount();
     expect(host.textContent).not.toContain('Povraćaj novca nije evidentiran.');
-    expect(button('Gotovina iz kase')).toBeUndefined();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
   });
 
   it('is hidden without pos.payments.refund', async () => {
     await mount(['pos.fiscal.copy']);
-    expect(button('Gotovina iz kase')).toBeUndefined();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
   });
 });
 

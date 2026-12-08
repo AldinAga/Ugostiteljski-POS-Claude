@@ -12,6 +12,46 @@ export type {
 } from '@platform/fiscal-rs';
 import type { InvoiceType, PaymentType, TransactionType } from '@platform/fiscal-rs';
 
+/** One tender line of a document, in integer minor units (the gateway's own shape). */
+export interface FiscalTender {
+  paymentType: PaymentType;
+  amountMinor: number;
+}
+
+export type TenderKind = 'cash-only' | 'non-cash' | 'mixed' | 'unknown';
+
+/**
+ * How a document was paid, from the `payments` the gateway returns: a parsed list on the list
+ * routes, the stored JSON text on a full-row response. Anything that is not exactly that shape
+ * (older gateway, pre-v25 row, damaged value) is 'unknown', which the till must never read as
+ * cash: only a document that says Cash and nothing else is 'cash-only'.
+ */
+export function tenderKind(value: unknown): TenderKind {
+  let list: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      list = JSON.parse(value);
+    } catch {
+      return 'unknown';
+    }
+  }
+  if (!Array.isArray(list) || list.length === 0) return 'unknown';
+  let cash = 0;
+  for (const line of list as Array<{ paymentType?: unknown; amountMinor?: unknown }>) {
+    if (
+      !line ||
+      typeof line.paymentType !== 'string' ||
+      typeof line.amountMinor !== 'number' ||
+      !Number.isInteger(line.amountMinor)
+    ) {
+      return 'unknown';
+    }
+    if (line.paymentType === 'Cash') cash += 1;
+  }
+  if (cash === list.length) return 'cash-only';
+  return cash === 0 ? 'non-cash' : 'mixed';
+}
+
 export interface FiscalDocument {
   id: string;
   tenant_id: string;
@@ -32,6 +72,8 @@ export interface FiscalDocument {
   attempt_count: number;
   last_error: string | null;
   next_attempt_at: string | null;
+  /** Tender: a list on the list routes, JSON text on a full row, absent/null = unknown. */
+  payments?: FiscalTender[] | string | null;
   created_at: string;
   completed_at: string | null;
 }

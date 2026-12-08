@@ -254,7 +254,9 @@ describe('Refund dialog', () => {
   });
 
   it('success -> success notice, then an explicit cash-out step that posts a refund movement', async () => {
-    gateway.post.mockResolvedValue({ document: doc({ id: 'r1', invoice_number: 'ST-1' }) });
+    gateway.post.mockResolvedValue({
+      document: doc({ id: 'r1', invoice_number: 'ST-1', payments: [{ paymentType: 'Cash', amountMinor: 12000 }] }),
+    });
     cloud.get.mockResolvedValue({ items: [{ id: 'shift-1', status: 'open' }] });
     cloud.post.mockResolvedValue({});
     await openRefund();
@@ -262,23 +264,24 @@ describe('Refund dialog', () => {
     expect(host.querySelector('[data-outcome="success"]')?.textContent).toContain('ST-1');
     // The fiscal storno has NOT moved money by itself.
     expect(cloud.post).not.toHaveBeenCalled();
-    await click('Gotovina iz kase');
+    await click('Isplati gotovinu iz kase');
     expect(cloud.post).toHaveBeenCalledWith('/payments/cash-sessions/shift-1/movements', {
       type: 'refund',
       amountMinor: 12000,
       employeeId: 'emp-1',
       note: 'Storno računa ST-1 [r1]',
+      idempotencyKey: 'fiscal-refund-cashout:r1',
     });
     expect(host.textContent).toContain('Povraćaj novca evidentiran.');
   });
 
   it('a failed cash-out says so and never claims the money moved', async () => {
-    gateway.post.mockResolvedValue({ document: doc({ id: 'r1' }) });
+    gateway.post.mockResolvedValue({ document: doc({ id: 'r1', payments: [{ paymentType: 'Cash', amountMinor: 12000 }] }) });
     cloud.get.mockResolvedValue({ items: [{ id: 'shift-1', status: 'open' }] });
     cloud.post.mockRejectedValue(new Error('boom'));
     await openRefund();
     await click('Storniraj');
-    await click('Gotovina iz kase');
+    await click('Isplati gotovinu iz kase');
     expect(host.textContent).toContain('Povraćaj novca nije evidentiran');
     expect(host.textContent).not.toContain('Povraćaj novca evidentiran.');
   });
@@ -290,7 +293,7 @@ describe('Refund dialog', () => {
     expect(host.querySelector('[data-outcome="retry-later"]')?.textContent).toContain(
       'Ne storniraj ponovo.'
     );
-    expect(button('Gotovina iz kase')).toBeUndefined();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
     expect(button('Storniraj')).toBeUndefined();
   });
 
@@ -301,7 +304,7 @@ describe('Refund dialog', () => {
     expect(host.querySelector('[data-outcome="not-issued"]')?.textContent).toContain(
       'Obavestite supervizora.'
     );
-    expect(button('Gotovina iz kase')).toBeUndefined();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
   });
 
   it('gateway unreachable -> unknown, never "done", and no second tap', async () => {

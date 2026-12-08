@@ -98,6 +98,8 @@ export interface BackendScenario {
   fiscalIssuance: FiscalIssuance;
   /** POST /fiscal/invoices/:id/(refund|copy) outcome (till flows, spec 2026-12-08 section 3). */
   tillFlow: FiscalIssuance;
+  /** How the fiscalized bill was paid: the gateway's payments column (null = a row from before v25). */
+  tender: 'cash' | 'card' | 'mixed' | 'unknown';
   /** GET /printers — 'none' makes printReceipt() throw, exercising the print-unavailable line. */
   printer: 'available' | 'none';
   /**
@@ -120,6 +122,7 @@ const DEFAULT_SCENARIO: BackendScenario = {
   fiscalComplianceMode: 'optional',
   fiscalIssuance: 'succeeded',
   tillFlow: 'succeeded',
+  tender: 'cash',
   printer: 'available',
   createOrderDelayMs: 0,
   cashSession: 'open',
@@ -310,6 +313,23 @@ function orderResponse(order: ServerOrder) {
     localSequence: order.localSequence,
     synced: false,
   };
+}
+
+/** The gateway's payments column as the list routes return it (parsed); null = unknown. */
+function tenderOf(scenario: BackendScenario, totalMinor: number) {
+  switch (scenario.tender) {
+    case 'cash':
+      return [{ paymentType: 'Cash', amountMinor: totalMinor }];
+    case 'card':
+      return [{ paymentType: 'Card', amountMinor: totalMinor }];
+    case 'mixed':
+      return [
+        { paymentType: 'Cash', amountMinor: 5000 },
+        { paymentType: 'Card', amountMinor: totalMinor - 5000 },
+      ];
+    default:
+      return null;
+  }
 }
 
 function fiscalDocument(orderId: string, scenario: BackendScenario) {
@@ -961,6 +981,7 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           const closed = {
             ...fiscalDocument('closed-order', { ...scenario, fiscalIssuance: 'succeeded' }),
             total_amount_minor: 12000,
+            payments: tenderOf(scenario, 12000),
             refundedBy,
           };
           const advanceDocs = [...advances.values()]
@@ -977,6 +998,7 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
                 {
                   ...fiscalDocument(orderId, { ...scenario, fiscalIssuance: 'succeeded' }),
                   total_amount_minor: 12000,
+                  payments: tenderOf(scenario, 12000),
                   refundedBy,
                 },
               ]
@@ -1017,6 +1039,8 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           transaction_type: till[2] === 'refund' ? 'Refund' : 'Sale',
           invoice_number: succeeded ? 'ABCD1234-ABCD1234-43' : null,
           referent_document_number: 'ABCD1234-ABCD1234-42',
+          // A full-row response carries the stored JSON text, as the real gateway does.
+          payments: JSON.stringify(tenderOf(scenario, 12000)),
         };
         if (till[2] === 'refund' && scenario.tillFlow !== 'failed_terminal') {
           refundedBy = document.id;

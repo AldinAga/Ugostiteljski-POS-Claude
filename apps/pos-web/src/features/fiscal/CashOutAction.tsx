@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { TouchButton } from '@/components';
 import { apiClient } from '@/api/client';
 import { resolveOpenCashSession } from '@/features/payment/useOpenCashSession';
+import { tenderKind } from '@/services/fiscal';
 import { extractErrorMessage } from '@/utils/errors';
 import { formatMinor } from '@/utils/money';
 import { useSingleFlight } from './fiscalFlow';
@@ -11,6 +12,8 @@ interface CashOutActionProps {
   refundId: string;
   refundNumber: string | null;
   amountMinor: number;
+  /** How the document was paid, as the gateway returned it (list, JSON text or absent = unknown). */
+  tender: unknown;
   currency: string;
   locationId: string | null;
   employeeId: string | undefined;
@@ -19,8 +22,8 @@ interface CashOutActionProps {
 type State =
   | { kind: 'checking' }
   | { kind: 'recorded' }
-  | { kind: 'card' }
   | { kind: 'needed'; error?: string }
+  | { kind: 'confirming' }
   | { kind: 'unknown'; reason: string };
 
 const ledgerKey = (refundId: string) => `pos.fiscal.cashout.${refundId}`;
@@ -28,26 +31,35 @@ const ledgerKey = (refundId: string) => `pos.fiscal.cashout.${refundId}`;
 /** Marker inside the movement note: how a payout is found again whatever the answer to the POST was. */
 const marker = (refundId: string) => `[${refundId}]`;
 
+/** The cloud's idempotency key for this storno's payout: a repeat returns the first movement. */
+const idempotencyKey = (refundId: string) => `fiscal-refund-cashout:${refundId}`;
+
 /**
  * Step 2 of a storno: the money leaving the drawer, kept apart from the fiscal document.
  *
- * Idempotent without cloud support (cash movements have no idempotency key): the movement note
- * carries the refund document id, and BEFORE every offer and every post the open shift's
- * movements are read and searched for it. A lost POST response therefore cannot turn the retry
- * into a second payout. A local record (this browser) covers the card choice and a shift that
- * is already closed. Limit: only the current open shift is searched.
+ * The payout is offered only when the document itself says it was paid in cash (owner decision
+ * 2026-12-08): the cashier never picks the tender. A card, a mixed or an unknown tender is never
+ * paid from the drawer silently; the one exception is an unknown tender (a document from before
+ * the gateway recorded payment types), which needs an explicit confirmation naming the amount.
  *
- * The list rows carry no tender, so the cashier states it: cash comes from the drawer, a card
- * refund is made outside the till and nothing is booked here.
+ * Idempotent: the POST carries a key derived from the storno document id, which the cloud turns
+ * into "return the first movement" (unique per tenant), so a lost response, a second tap or a
+ * retry after the shift changed cannot pay twice. The note marker and the re-read of the open
+ * shift before every offer and post stay as defence in depth: they also find payouts booked
+ * before keys existed, and show "recorded" without a POST. The re-read only sees the shift that
+ * is open now; the key is what covers the rest.
  */
 export function CashOutAction({
   refundId,
   refundNumber,
   amountMinor,
+  tender,
   currency,
   locationId,
   employeeId,
 }: CashOutActionProps) {
+  const kind = tenderKind(tender);
+  const canPayCash = kind === 'cash-only' || kind === 'unknown';
   const [state, setState] = useState<State>({ kind: 'checking' });
   const flight = useSingleFlight();
 
@@ -65,9 +77,11 @@ export function CashOutAction({
   }, [locationId, refundId]);
 
   const check = useCallback(async () => {
-    const local = localStorage.getItem(ledgerKey(refundId));
-    if (local === 'cash') return setState({ kind: 'recorded' });
-    if (local === 'card') return setState({ kind: 'card' });
+    // A non-cash document never reads the drawer: there is nothing to look for or to offer.
+    if (!canPayCash) return;
+    if (localStorage.getItem(ledgerKey(refundId)) === 'cash') {
+      return setState({ kind: 'recorded' });
+    }
     setState({ kind: 'checking' });
     try {
       const { found } = await inspect();
@@ -80,13 +94,16 @@ export function CashOutAction({
     } catch (error) {
       setState({ kind: 'unknown', reason: extractErrorMessage(error, 'Provera nije uspela.') });
     }
-  }, [inspect, refundId]);
+  }, [inspect, refundId, canPayCash]);
 
   useEffect(() => {
     void check();
   }, [check]);
 
-  async function payOutCash() {
+  async function payOutCash(confirmed: boolean) {
+    // Guarded here as well as in the UI: a card or mixed document can never reach the POST, and
+    // an unknown one only after the explicit confirmation.
+    if (kind === 'unknown' ? !confirmed : kind !== 'cash-only') return;
     await flight.run(async () => {
       try {
         const { sessionId, found } = await inspect();
@@ -96,6 +113,7 @@ export function CashOutAction({
             amountMinor,
             employeeId,
             note: `Storno računa ${refundNumber ?? refundId} ${marker(refundId)}`,
+            idempotencyKey: idempotencyKey(refundId),
           });
         }
         localStorage.setItem(ledgerKey(refundId), 'cash');
@@ -109,12 +127,18 @@ export function CashOutAction({
     });
   }
 
-  function chooseCard() {
-    localStorage.setItem(ledgerKey(refundId), 'card');
-    setState({ kind: 'card' });
-  }
-
   const amount = formatMinor(amountMinor, currency);
+  if (kind === 'non-cash' || kind === 'mixed') {
+    return (
+      <div className="banner banner--info" role="status">
+        {kind === 'non-cash'
+          ? 'Račun nije plaćen gotovinom.'
+          : 'Račun je plaćen na više načina (gotovina i drugo sredstvo).'}{' '}
+        Povraćaj novca se radi van kase (kartica, virman i slično). U kasi ništa nije
+        evidentirano.
+      </div>
+    );
+  }
   switch (state.kind) {
     case 'checking':
       return <p role="status">Provera povraćaja novca…</p>;
@@ -122,12 +146,6 @@ export function CashOutAction({
       return (
         <div className="banner banner--success" role="status">
           Povraćaj novca evidentiran.
-        </div>
-      );
-    case 'card':
-      return (
-        <div className="banner banner--info" role="status">
-          Povraćaj na karticu se radi van kase. U kasi ništa nije evidentirano.
         </div>
       );
     case 'unknown':
@@ -142,18 +160,51 @@ export function CashOutAction({
     case 'needed':
       return (
         <div className="banner banner--warning" role="alert">
-          Povraćaj novca nije evidentiran. Iznos: {amount}. Kako je račun plaćen?
+          Povraćaj novca nije evidentiran. Iznos: {amount}.{' '}
+          {kind === 'unknown'
+            ? 'Ne znamo kako je račun plaćen (stariji račun bez podatka o plaćanju).'
+            : 'Račun je plaćen gotovinom.'}
           {state.error && <div>{state.error}</div>}
+          {kind === 'cash-only' ? (
+            <TouchButton
+              variant="primary"
+              size="sm"
+              disabled={flight.busy}
+              onClick={() => void payOutCash(false)}
+            >
+              Isplati gotovinu iz kase
+            </TouchButton>
+          ) : (
+            <TouchButton
+              variant="secondary"
+              size="sm"
+              disabled={flight.busy}
+              onClick={() => setState({ kind: 'confirming' })}
+            >
+              Plaćeno gotovinom — isplati iz kase…
+            </TouchButton>
+          )}
+        </div>
+      );
+    case 'confirming':
+      return (
+        <div className="banner banner--warning" role="alert">
+          Potvrđujem da je račun plaćen isključivo gotovinom. Iz kase izlazi {amount}.
           <TouchButton
             variant="primary"
             size="sm"
             disabled={flight.busy}
-            onClick={() => void payOutCash()}
+            onClick={() => void payOutCash(true)}
           >
-            Gotovina iz kase
+            Potvrdi isplatu
           </TouchButton>
-          <TouchButton variant="secondary" size="sm" disabled={flight.busy} onClick={chooseCard}>
-            Kartica (van kase)
+          <TouchButton
+            variant="secondary"
+            size="sm"
+            disabled={flight.busy}
+            onClick={() => setState({ kind: 'needed' })}
+          >
+            Odustani
           </TouchButton>
         </div>
       );
