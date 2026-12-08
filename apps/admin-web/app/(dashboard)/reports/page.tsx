@@ -23,6 +23,11 @@ import { apiClient } from '@/api/client';
 import { PERMISSIONS } from '@/lib/permissions';
 import DateField from '@/components/DateField';
 import PermissionGate, { PermissionRequired } from '@/components/PermissionGate';
+import {
+  CashVarianceTrendChart,
+  DailyRevenueChart,
+  MarginTopChart,
+} from '@/components/reports/ReportCharts';
 import { PaymentsByMethodReport } from '@/components/reports/PaymentsByMethodReport';
 import { formatIsoDate, formatMinorAmount, formatShare } from '@/lib/money';
 import { PageHeader } from '@/components/PageHeader';
@@ -271,8 +276,14 @@ function ReportsView() {
 
       <form ref={filtersRef} onSubmit={(event) => event.preventDefault()} className="mb-6 flex flex-wrap items-start gap-3 admin-card p-4">
         <div className="flex flex-col">
-          <label className="mb-1 text-xs text-gray-500 dark:text-gray-400">Lokacija</label>
+          <label
+            htmlFor="reports-location"
+            className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+          >
+            Lokacija
+          </label>
           <select
+            id="reports-location"
             value={effectiveLocationId}
             onChange={(e) => setLocationId(e.target.value)}
             className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
@@ -305,9 +316,20 @@ function ReportsView() {
           Zadnjih 7 dana
         </button>
         {tab === 'cash' && (
-          <div className="flex flex-col">
-            <label className="mb-1 text-xs text-gray-500 dark:text-gray-400">Zaposleni</label>
+          <div
+            role="tabpanel"
+            id="reports-panel-cash"
+            aria-labelledby="reports-tab-cash"
+            className="flex flex-col"
+          >
+            <label
+              htmlFor="reports-employee"
+              className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+            >
+              Zaposleni
+            </label>
             <select
+              id="reports-employee"
               value={employeeId}
               onChange={(e) => setEmployeeId(e.target.value)}
               className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
@@ -323,9 +345,20 @@ function ReportsView() {
           </div>
         )}
         {tab === 'kds' && (
-          <div className="flex flex-col">
-            <label className="mb-1 text-xs text-gray-500 dark:text-gray-400">Stanica</label>
+          <div
+            role="tabpanel"
+            id="reports-panel-kds"
+            aria-labelledby="reports-tab-kds"
+            className="flex flex-col"
+          >
+            <label
+              htmlFor="reports-station"
+              className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+            >
+              Stanica
+            </label>
             <select
+              id="reports-station"
               value={stationId}
               onChange={(e) => setStationId(e.target.value)}
               className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
@@ -341,11 +374,15 @@ function ReportsView() {
         )}
       </form>
 
-      <div className="mb-6 flex flex-wrap gap-2">
+      <div role="tablist" aria-label="Vrste izveštaja" className="mb-6 flex flex-wrap gap-2">
         {ALL_TABS.map(({ key, label }) => (
           <button
             key={key}
             type="button"
+            role="tab"
+            id={`reports-tab-${key}`}
+            aria-selected={tab === key}
+            aria-controls={`reports-panel-${key}`}
             onClick={() => setTab(key)}
             className={`rounded-lg px-3 py-2 text-sm ${
               tab === key
@@ -358,7 +395,11 @@ function ReportsView() {
         ))}
       </div>
 
-      {exportError && <p className="mb-4 text-sm text-red-600">{exportError}</p>}
+      {exportError && (
+        <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
+          {exportError}
+        </p>
+      )}
 
       {!hasLocation && !locationsQuery.isLoading && (
         <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
@@ -367,7 +408,12 @@ function ReportsView() {
       )}
 
       {tab === 'daily' && (
-        <div className="admin-card p-4">
+        <div
+          role="tabpanel"
+          id="reports-panel-daily"
+          aria-labelledby="reports-tab-daily"
+          className="admin-card p-4"
+        >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Dnevna prodaja</h2>
             <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
@@ -375,29 +421,52 @@ function ReportsView() {
                 type="button"
                 disabled={!hasLocation}
                 onClick={() => onExport('daily')}
+                aria-label="Izvezi CSV: Dnevna prodaja"
                 className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
               </button>
             </PermissionGate>
           </div>
+          {hasLocation && !dailyQuery.isLoading && !dailyQuery.isError && (
+            <DailyRevenueChart rows={dailyRows} />
+          )}
           {!hasLocation ? null : dailyQuery.isLoading ? (
-            <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Učitavanje…
+            </p>
           ) : dailyQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati izveštaj.
+            </p>
           ) : dailyRows.length === 0 ? (
-            <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+            <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Nema podataka za odabrani period.
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
-                <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                <caption className="sr-only">Dnevna prodaja po danima</caption>
+                <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                   <tr>
-                    <th className="px-4 py-3">Datum</th>
-                    <th className="px-4 py-3">Broj narudžbi</th>
-                    <th className="px-4 py-3">Bruto prihod</th>
-                    <th className="px-4 py-3">Porez</th>
-                    <th className="px-4 py-3">Popusti</th>
-                    <th className="px-4 py-3">Napojnice</th>
+                    <th scope="col" className="px-4 py-3">
+                      Datum
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Broj narudžbi
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Bruto prihod
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Porez
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Popusti
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Napojnice
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -422,7 +491,12 @@ function ReportsView() {
       )}
 
       {tab === 'by-item' && (
-        <div className="admin-card p-4">
+        <div
+          role="tabpanel"
+          id="reports-panel-by-item"
+          aria-labelledby="reports-tab-by-item"
+          className="admin-card p-4"
+        >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Prodaja po artiklu</h2>
             <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
@@ -430,6 +504,7 @@ function ReportsView() {
                 type="button"
                 disabled={!hasLocation}
                 onClick={() => onExport('by-item')}
+                aria-label="Izvezi CSV: Prodaja po artiklu"
                 className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
@@ -442,19 +517,32 @@ function ReportsView() {
             </p>
           )}
           {!hasLocation ? null : itemQuery.isLoading ? (
-            <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Učitavanje…
+            </p>
           ) : itemQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati izveštaj.
+            </p>
           ) : itemRows.length === 0 ? (
-            <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+            <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Nema podataka za odabrani period.
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
-                <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                <caption className="sr-only">Prodaja po artiklu</caption>
+                <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                   <tr>
-                    <th className="px-4 py-3">Artikl</th>
-                    <th className="px-4 py-3">Prodano kom.</th>
-                    <th className="px-4 py-3">Prihod</th>
+                    <th scope="col" className="px-4 py-3">
+                      Artikl
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Prodano kom.
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Prihod
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -478,7 +566,12 @@ function ReportsView() {
       )}
 
       {tab === 'by-employee' && (
-        <div className="admin-card p-4">
+        <div
+          role="tabpanel"
+          id="reports-panel-by-employee"
+          aria-labelledby="reports-tab-by-employee"
+          className="admin-card p-4"
+        >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Prodaja po zaposleniku</h2>
             <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
@@ -486,6 +579,7 @@ function ReportsView() {
                 type="button"
                 disabled={!hasLocation}
                 onClick={() => onExport('by-employee')}
+                aria-label="Izvezi CSV: Prodaja po zaposleniku"
                 className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
@@ -493,19 +587,32 @@ function ReportsView() {
             </PermissionGate>
           </div>
           {!hasLocation ? null : employeeQuery.isLoading ? (
-            <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Učitavanje…
+            </p>
           ) : employeeQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati izveštaj.
+            </p>
           ) : employeeRows.length === 0 ? (
-            <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+            <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Nema podataka za odabrani period.
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
-                <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                <caption className="sr-only">Prodaja po zaposleniku</caption>
+                <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                   <tr>
-                    <th className="px-4 py-3">Zaposlenik</th>
-                    <th className="px-4 py-3">Broj transakcija</th>
-                    <th className="px-4 py-3">Ukupan iznos</th>
+                    <th scope="col" className="px-4 py-3">
+                      Zaposlenik
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Broj transakcija
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Ukupan iznos
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -529,16 +636,25 @@ function ReportsView() {
       )}
 
       {tab === 'by-method' && (
-        <div className="admin-card p-4">
+        <div
+          role="tabpanel"
+          id="reports-panel-by-method"
+          aria-labelledby="reports-tab-by-method"
+          className="admin-card p-4"
+        >
           <div className="mb-3">
             <h2 className="font-semibold text-gray-900 dark:text-white">
               Naplata po načinu plaćanja
             </h2>
           </div>
           {!hasLocation ? null : paymentsByMethodQuery.isLoading ? (
-            <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Učitavanje…
+            </p>
           ) : paymentsByMethodQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati izveštaj.
+            </p>
           ) : (
             <PaymentsByMethodReport
               rows={paymentsByMethodRows}
@@ -560,6 +676,7 @@ function ReportsView() {
                   type="button"
                   disabled={!hasLocation}
                   onClick={() => onExport('cash-sessions')}
+                  aria-label="Izvezi CSV: Gotovinske sesije"
                   className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
@@ -567,26 +684,53 @@ function ReportsView() {
               </PermissionGate>
             </div>
             {!hasLocation ? null : cashSessionsQuery.isLoading ? (
-              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+              <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Učitavanje…
+              </p>
             ) : cashSessionsQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
             ) : cashSessionRows.length === 0 ? (
-              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+              <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Nema podataka za odabrani period.
+              </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                  <caption className="sr-only">Gotovinske sesije i varijansa</caption>
+                  <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Otvorio</th>
-                      <th className="px-4 py-3">Zatvorio (poslednji unos)</th>
-                      <th className="px-4 py-3">Otvoreno</th>
-                      <th className="px-4 py-3">Zatvoreno</th>
-                      <th className="px-4 py-3">Početni fond</th>
-                      <th className="px-4 py-3">Prebrojano</th>
-                      <th className="px-4 py-3">Očekivano</th>
-                      <th className="px-4 py-3">Varijansa</th>
-                      <th className="px-4 py-3">Stanje</th>
+                      <th scope="col" className="px-4 py-3">
+                        Status
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Otvorio
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Zatvorio (poslednji unos)
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Otvoreno
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Zatvoreno
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Početni fond
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Prebrojano
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Očekivano
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Varijansa
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Stanje
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -615,7 +759,7 @@ function ReportsView() {
                               Varijansa zastarela
                             </span>
                           ) : (
-                            <span className="text-xs text-gray-400">—</span>
+                            <span className="text-xs text-gray-600 dark:text-gray-400">—</span>
                           )}
                         </td>
                       </tr>
@@ -636,27 +780,46 @@ function ReportsView() {
                   type="button"
                   disabled={!hasLocation}
                   onClick={() => onExport('cash-trend')}
+                  aria-label="Izvezi CSV: Dnevni trend varijanse"
                   className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>
               </PermissionGate>
             </div>
+            {hasLocation && !cashTrendQuery.isLoading && !cashTrendQuery.isError && (
+              <CashVarianceTrendChart rows={cashTrendRows} />
+            )}
             {!hasLocation ? null : cashTrendQuery.isLoading ? (
-              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+              <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Učitavanje…
+              </p>
             ) : cashTrendQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
             ) : cashTrendRows.length === 0 ? (
-              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+              <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Nema podataka za odabrani period.
+              </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                  <caption className="sr-only">Dnevni trend gotovinske varijanse</caption>
+                  <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
-                      <th className="px-4 py-3">Datum</th>
-                      <th className="px-4 py-3">Broj sesija</th>
-                      <th className="px-4 py-3">Ukupna varijansa</th>
-                      <th className="px-4 py-3">Prosečna varijansa</th>
+                      <th scope="col" className="px-4 py-3">
+                        Datum
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Broj sesija
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Ukupna varijansa
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Prosečna varijansa
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -688,6 +851,7 @@ function ReportsView() {
                   type="button"
                   disabled={!hasLocation}
                   onClick={() => onExport('kds-performance')}
+                  aria-label="Izvezi CSV: KDS performanse"
                   className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
@@ -698,23 +862,44 @@ function ReportsView() {
               Prosek/medijana meri vreme do spremnosti pojedinačne stavke, ne trajanje celog tiketa.
             </p>
             {!hasLocation ? null : kdsPerformanceQuery.isLoading ? (
-              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+              <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Učitavanje…
+              </p>
             ) : kdsPerformanceQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
             ) : kdsPerformanceRows.length === 0 ? (
-              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+              <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Nema podataka za odabrani period.
+              </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                  <caption className="sr-only">KDS performanse po stanicama</caption>
+                  <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
-                      <th className="px-4 py-3">Stanica</th>
-                      <th className="px-4 py-3">Broj tiketa</th>
-                      <th className="px-4 py-3">Broj stavki</th>
-                      <th className="px-4 py-3">Prosek (stavka)</th>
-                      <th className="px-4 py-3">Medijana (stavka)</th>
-                      <th className="px-4 py-3">P90 (stavka)</th>
-                      <th className="px-4 py-3">P95 (stavka)</th>
+                      <th scope="col" className="px-4 py-3">
+                        Stanica
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Broj tiketa
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Broj stavki
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Prosek (stavka)
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Medijana (stavka)
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        P90 (stavka)
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        P95 (stavka)
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -750,6 +935,7 @@ function ReportsView() {
                   type="button"
                   disabled={!hasLocation}
                   onClick={() => onExport('kds-sla-breach')}
+                  aria-label="Izvezi CSV: SLA prekršaji"
                   className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
@@ -761,20 +947,35 @@ function ReportsView() {
               snapshot-a politike.
             </p>
             {!hasLocation ? null : kdsSlaBreachQuery.isLoading ? (
-              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+              <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Učitavanje…
+              </p>
             ) : kdsSlaBreachQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
             ) : kdsSlaBreachRows.length === 0 ? (
-              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+              <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Nema podataka za odabrani period.
+              </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                  <caption className="sr-only">SLA prekršaji po stanicama</caption>
+                  <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
-                      <th className="px-4 py-3">Stanica</th>
-                      <th className="px-4 py-3">Broj prekršaja</th>
-                      <th className="px-4 py-3">Ukupno stavki</th>
-                      <th className="px-4 py-3">Breach rate</th>
+                      <th scope="col" className="px-4 py-3">
+                        Stanica
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Broj prekršaja
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Ukupno stavki
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Breach rate
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -800,7 +1001,12 @@ function ReportsView() {
       )}
 
       {tab === 'margin' && (
-        <div className="space-y-6">
+        <div
+          role="tabpanel"
+          id="reports-panel-margin"
+          aria-labelledby="reports-tab-margin"
+          className="space-y-6"
+        >
           <div className="admin-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold text-gray-900 dark:text-white">
@@ -816,22 +1022,42 @@ function ReportsView() {
                 {formatMinor(marginQuery.data.coverage.totalRevenueMinor)} prometa).
               </p>
             )}
+            {hasLocation && !marginQuery.isLoading && !marginQuery.isError && (
+              <MarginTopChart rows={marginRows} />
+            )}
             {!hasLocation ? null : marginQuery.isLoading ? (
-              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+              <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Učitavanje…
+              </p>
             ) : marginQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
             ) : marginRows.length === 0 ? (
-              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+              <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Nema podataka za odabrani period.
+              </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                  <caption className="sr-only">Margina po artiklu</caption>
+                  <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
-                      <th className="px-4 py-3">Artikl</th>
-                      <th className="px-4 py-3">Prodano kom.</th>
-                      <th className="px-4 py-3">Prihod</th>
-                      <th className="px-4 py-3">COGS</th>
-                      <th className="px-4 py-3">Margina</th>
+                      <th scope="col" className="px-4 py-3">
+                        Artikl
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Prodano kom.
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Prihod
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        COGS
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Margina
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -848,7 +1074,7 @@ function ReportsView() {
                         <td className="px-4 py-3">
                           {row.cogsMinor === null ? (
                             <span
-                              className="text-xs text-amber-600"
+                              className="text-xs text-amber-700 dark:text-amber-400"
                               title={row.missingIngredients?.join(', ')}
                             >
                               nepoznato ({row.costUnknownReason})
@@ -875,25 +1101,44 @@ function ReportsView() {
               </h2>
             </div>
             {!hasLocation ? null : varianceQuery.isLoading ? (
-              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+              <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+                Učitavanje…
+              </p>
             ) : varianceQuery.isError ? (
-              <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
             ) : varianceRows.length === 0 ? (
-              <p className="py-6 text-center text-gray-500">
+              <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema prijema robe za odabrani period.
               </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                  <caption className="sr-only">Nabavna varijansa po artiklu</caption>
+                  <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
-                      <th className="px-4 py-3">Artikl</th>
-                      <th className="px-4 py-3">Broj prijema</th>
-                      <th className="px-4 py-3">Primljena količina</th>
-                      <th className="px-4 py-3">Standardni trošak</th>
-                      <th className="px-4 py-3">Stvarni trošak</th>
-                      <th className="px-4 py-3">Varijansa (po jed.)</th>
-                      <th className="px-4 py-3">Ukupna varijansa</th>
+                      <th scope="col" className="px-4 py-3">
+                        Artikl
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Broj prijema
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Primljena količina
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Standardni trošak
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Stvarni trošak
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Varijansa (po jed.)
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Ukupna varijansa
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -922,7 +1167,12 @@ function ReportsView() {
       )}
 
       {tab === 'labor' && (
-        <div className="admin-card p-4">
+        <div
+          role="tabpanel"
+          id="reports-panel-labor"
+          aria-labelledby="reports-tab-labor"
+          className="admin-card p-4"
+        >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">
               Rad po zaposlenom (sati, kašnjenje, prekovremeni, trošak)
@@ -938,22 +1188,41 @@ function ReportsView() {
             </p>
           )}
           {laborQuery.isLoading ? (
-            <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            <p role="status" className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Učitavanje…
+            </p>
           ) : laborQuery.isError ? (
-            <p className="py-6 text-center text-red-600">Nije moguće učitati izveštaj.</p>
+            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati izveštaj.
+            </p>
           ) : laborRows.length === 0 ? (
-            <p className="py-6 text-center text-gray-500">Nema zatvorenih smena u periodu.</p>
+            <p className="py-6 text-center text-gray-600 dark:text-gray-400">
+              Nema zatvorenih smena u periodu.
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
-                <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                <caption className="sr-only">Rad po zaposlenom</caption>
+                <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                   <tr>
-                    <th className="px-4 py-3">Zaposlenik</th>
-                    <th className="px-4 py-3">Broj smena</th>
-                    <th className="px-4 py-3">Sati</th>
-                    <th className="px-4 py-3">Kašnjenje (min)</th>
-                    <th className="px-4 py-3">Prekovremeni (min)</th>
-                    <th className="px-4 py-3">Trošak rada</th>
+                    <th scope="col" className="px-4 py-3">
+                      Zaposlenik
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Broj smena
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Sati
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Kašnjenje (min)
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Prekovremeni (min)
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Trošak rada
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -973,7 +1242,9 @@ function ReportsView() {
                       <td className="px-4 py-3">{row.overtimeMinutes.toFixed(0)}</td>
                       <td className="px-4 py-3">
                         {row.laborCostMinor === null ? (
-                          <span className="text-xs text-amber-600">nepoznata satnica</span>
+                          <span className="text-xs text-amber-700 dark:text-amber-400">
+                            nepoznata satnica
+                          </span>
                         ) : (
                           formatMinor(row.laborCostMinor)
                         )}
