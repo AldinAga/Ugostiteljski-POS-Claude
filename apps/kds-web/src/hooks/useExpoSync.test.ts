@@ -1,0 +1,104 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
+import { useExpoSync } from './useExpoSync';
+import { expoApi } from '@/api/endpoints';
+import type { ExpoOrder } from '@/types/kds';
+
+vi.mock('@/api/endpoints', () => ({ expoApi: { get: vi.fn() } }));
+
+const get = vi.mocked(expoApi.get);
+const order = (id: string): ExpoOrder => ({
+  orderId: id,
+  orderNumber: id,
+  status: 'open',
+  tableId: null,
+  tableName: null,
+  areaName: null,
+  stations: [],
+  overallState: 'QUEUED',
+  allReady: false,
+  oldestQueuedAt: '2026-12-08T10:00:00Z',
+  allReadyAt: null,
+});
+
+describe('useExpoSync', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    get.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('fills orders on first fetch', async () => {
+    get.mockResolvedValue({ orders: [order('a')] });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    expect(result.current.loading).toBe(true);
+    await act(async () => {});
+    expect(get).toHaveBeenCalledWith('loc-1');
+    expect(result.current.orders).toEqual([order('a')]);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.lastUpdatedAt).not.toBeNull();
+  });
+
+  it('refreshes after 3000 ms', async () => {
+    get
+      .mockResolvedValueOnce({ orders: [order('a')] })
+      .mockResolvedValueOnce({ orders: [order('b')] });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(result.current.orders).toEqual([order('b')]);
+  });
+
+  it('keeps old orders on failure, sets error, clears it on success', async () => {
+    get
+      .mockResolvedValueOnce({ orders: [order('a')] })
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValueOnce({ orders: [order('c')] });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(result.current.orders).toEqual([order('a')]);
+    expect(result.current.error).toBe('Nema veze sa serverom.');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.orders).toEqual([order('c')]);
+  });
+
+  it('makes no request without a locationId', async () => {
+    const { result } = renderHook(() => useExpoSync(null));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(get).not.toHaveBeenCalled();
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('ignores a response arriving after unmount', async () => {
+    let resolve!: (v: { orders: ExpoOrder[] }) => void;
+    get.mockReturnValue(new Promise((r) => (resolve = r)));
+    const { result, unmount } = renderHook(() => useExpoSync('loc-1'));
+    unmount();
+    await act(async () => resolve({ orders: [order('x')] }));
+    expect(result.current.orders).toEqual([]);
+  });
+
+  it('ignores a stale response after locationId changed', async () => {
+    let resolveOld!: (v: { orders: ExpoOrder[] }) => void;
+    get.mockReturnValueOnce(new Promise((r) => (resolveOld = r)));
+    get.mockResolvedValueOnce({ orders: [order('new')] });
+    const { result, rerender } = renderHook(({ id }) => useExpoSync(id), {
+      initialProps: { id: 'loc-1' },
+    });
+    rerender({ id: 'loc-2' });
+    await act(async () => {});
+    await act(async () => resolveOld({ orders: [order('old')] }));
+    expect(result.current.orders).toEqual([order('new')]);
+  });
+});
