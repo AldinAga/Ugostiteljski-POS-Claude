@@ -9,6 +9,10 @@ overrides:
   '@pos/owner-mobile>@types/react': ~18.2.79
   multer: '>=2.3.0'
   ws: '>=8.21.0'
+  '@platform/fiscal-rs': file:vendor/platform/platform-fiscal-rs-0.1.1.tgz
+  '@platform/licensing': file:vendor/platform/platform-licensing-0.3.0.tgz
+  '@platform/onboarding': file:vendor/platform/platform-onboarding-0.1.0.tgz
+  '@platform/money': file:vendor/platform/platform-money-0.2.1.tgz
 
 importers:
 
@@ -184,8 +188,8 @@ importers:
         specifier: ^1.43.0
         version: 1.43.0
       '@platform/onboarding':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: file:../../vendor/platform/platform-onboarding-0.1.0.tgz
+        version: file:vendor/platform/platform-onboarding-0.1.0.tgz
       '@pos/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -396,8 +400,8 @@ importers:
   apps/guest-web:
     dependencies:
       '@platform/money':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: file:../../vendor/platform/platform-money-0.2.1.tgz
+        version: file:vendor/platform/platform-money-0.2.1.tgz
       axios:
         specifier: ^1.7.2
         version: 1.19.0
@@ -618,11 +622,11 @@ importers:
   apps/pos-web:
     dependencies:
       '@platform/fiscal-rs':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.1.tgz
+        version: file:vendor/platform/platform-fiscal-rs-0.1.1.tgz
       '@platform/money':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: file:../../vendor/platform/platform-money-0.2.1.tgz
+        version: file:vendor/platform/platform-money-0.2.1.tgz
       '@pos/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
@@ -724,14 +728,14 @@ importers:
         specifier: ^11.0.1
         version: 11.3.0
       '@platform/fiscal-rs':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.1.tgz
+        version: file:vendor/platform/platform-fiscal-rs-0.1.1.tgz
       '@platform/licensing':
-        specifier: 0.3.0
-        version: 0.3.0
+        specifier: file:../../vendor/platform/platform-licensing-0.3.0.tgz
+        version: file:vendor/platform/platform-licensing-0.3.0.tgz
       '@platform/onboarding':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: file:../../vendor/platform/platform-onboarding-0.1.0.tgz
+        version: file:vendor/platform/platform-onboarding-0.1.0.tgz
       '@pos/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -850,8 +854,8 @@ importers:
   packages/contracts:
     dependencies:
       '@platform/onboarding':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: file:../../vendor/platform/platform-onboarding-0.1.0.tgz
+        version: file:vendor/platform/platform-onboarding-0.1.0.tgz
     devDependencies:
       '@types/node':
         specifier: ^20.14.10
@@ -2872,7 +2876,7 @@ packages:
 
   '@expo/bunyan@4.0.1':
     resolution: {integrity: sha512-+Lla7nYSiHZirgK+U/uYzsLv/X+HaJienbD5AKX1UQZHYfWaP+9uuQluRB4GrEVWF0GZ7vEVp/jzaOT9k/SQlg==}
-    engines: {'0': node >=0.10.0}
+    engines: {node: '>=0.10.0'}
 
   '@expo/cli@0.18.31':
     resolution: {integrity: sha512-v9llw9fT3Uv+TCM6Xllo54t672CuYtinEQZ2LPJ2EJsCwuTc4Cd2gXQaouuIVD21VoeGQnr5JtJuWbF97sBKzQ==}
@@ -4111,20 +4115,24 @@ packages:
     resolution: {integrity: sha512-SEeaJLb3qBNF/OaXnaR1NmmBbFYk1zC0ZH/52fATcRPLFg/p791YrcyFFy44Bo9sLaGuSuLp5Q6axbb/O+v/RA==}
     engines: {node: ^14.18.0 || >=16.0.0}
 
-  '@platform/fiscal-rs@0.1.1':
-    resolution: {integrity: sha512-ecesBGXUQZCqpljGGqa6un4MTCk3IqpeYRyuAszGuwIdNwXSBfv8cKVhec3pCEMh3E9wtdpvBw67BDeQyyI9cg==}
+  '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.1.tgz':
+    resolution: {integrity: sha512-ecesBGXUQZCqpljGGqa6un4MTCk3IqpeYRyuAszGuwIdNwXSBfv8cKVhec3pCEMh3E9wtdpvBw67BDeQyyI9cg==, tarball: file:vendor/platform/platform-fiscal-rs-0.1.1.tgz}
+    version: 0.1.1
     engines: {node: '>=20'}
 
-  '@platform/licensing@0.3.0':
-    resolution: {integrity: sha512-fKWh523RNzYtqislw9yPtOFNwtrUHtqmSTeKp9HW+Mg2L62aeFVsVsL6Ns7I2I5WGSd3mpqVt1YmuQ/bOfzgNQ==}
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.3.0.tgz':
+    resolution: {integrity: sha512-fKWh523RNzYtqislw9yPtOFNwtrUHtqmSTeKp9HW+Mg2L62aeFVsVsL6Ns7I2I5WGSd3mpqVt1YmuQ/bOfzgNQ==, tarball: file:vendor/platform/platform-licensing-0.3.0.tgz}
+    version: 0.3.0
     engines: {node: '>=20'}
 
-  '@platform/money@0.2.1':
-    resolution: {integrity: sha512-gZMpVuFq9aYBOeGIYZixQZ+w/a/h1U4WQs8/JgfspleC8AjkKqAEB9BkwNBTD26+1HnXG0AwDYrxJwmfKOo8Ow==}
+  '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz':
+    resolution: {integrity: sha512-gZMpVuFq9aYBOeGIYZixQZ+w/a/h1U4WQs8/JgfspleC8AjkKqAEB9BkwNBTD26+1HnXG0AwDYrxJwmfKOo8Ow==, tarball: file:vendor/platform/platform-money-0.2.1.tgz}
+    version: 0.2.1
     engines: {node: '>=20'}
 
-  '@platform/onboarding@0.1.0':
-    resolution: {integrity: sha512-yEeR6OaHdkYqd6/zHUwwqbSDSqMj/Zq2e5J95uK32ZBC1vBYnMcRVt5C5GF1AeAR3OYYwUwiuBuN2iJFuca4sA==}
+  '@platform/onboarding@file:vendor/platform/platform-onboarding-0.1.0.tgz':
+    resolution: {integrity: sha512-yEeR6OaHdkYqd6/zHUwwqbSDSqMj/Zq2e5J95uK32ZBC1vBYnMcRVt5C5GF1AeAR3OYYwUwiuBuN2iJFuca4sA==, tarball: file:vendor/platform/platform-onboarding-0.1.0.tgz}
+    version: 0.1.0
     engines: {node: '>=20'}
 
   '@playwright/test@1.62.1':
@@ -4590,10 +4598,16 @@ packages:
   '@smithy/core@3.33.2':
     resolution: {integrity: sha512-CUGXpnPkVdjUCbix+83sWLW9VFgQOm44MDOx/ihITJMAnOZKvL8YYIc7DR9pP/tZ8CIRvMiON/TucvygqbHO3w==}
     engines: {node: '>=18.0.0'}
+    deprecated: |-
+      Deprecated due to a bug in custom logger data redaction. Upgrade to the latest version. If you used a custom logger with this
+        version, review your logs and rotate any credentials or other secrets. See https://github.com/aws/aws-sdk-js-v3/issues/8393.
 
   '@smithy/core@3.34.1':
     resolution: {integrity: sha512-dLcOUxz8YCv1RZUMKq6GbyUf95pLbrqh34bPvpCZ1+CByFF31BEAFewZjsGCnVsZTKdThNENfGyAgk2TJqVwSw==}
     engines: {node: '>=18.0.0'}
+    deprecated: |-
+      Deprecated due to a bug in custom logger data redaction. Upgrade to the latest version. If you used a custom logger with this
+        version, review your logs and rotate any credentials or other secrets. See https://github.com/aws/aws-sdk-js-v3/issues/8393.
 
   '@smithy/credential-provider-imds@4.5.2':
     resolution: {integrity: sha512-A9uSdn72ozbRUSit0eib0TW7nXuNPlaeM0zcGkJ+nE6tFcSDbnmtwoxbTCFBukVQcszDAyvsd7+rTduPTXpygg==}
@@ -15416,13 +15430,13 @@ snapshots:
 
   '@pkgr/core@0.3.6': {}
 
-  '@platform/fiscal-rs@0.1.1': {}
+  '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.1.tgz': {}
 
-  '@platform/licensing@0.3.0': {}
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.3.0.tgz': {}
 
-  '@platform/money@0.2.1': {}
+  '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz': {}
 
-  '@platform/onboarding@0.1.0': {}
+  '@platform/onboarding@file:vendor/platform/platform-onboarding-0.1.0.tgz': {}
 
   '@playwright/test@1.62.1':
     dependencies:

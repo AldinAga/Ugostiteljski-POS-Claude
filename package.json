@@ -36,7 +36,11 @@
       "@types/react": "18.3.3",
       "@pos/owner-mobile>@types/react": "~18.2.79",
       "multer": ">=2.3.0",
-      "ws": ">=8.21.0"
+      "ws": ">=8.21.0",
+      "@platform/fiscal-rs": "file:vendor/platform/platform-fiscal-rs-0.1.1.tgz",
+      "@platform/licensing": "file:vendor/platform/platform-licensing-0.3.0.tgz",
+      "@platform/onboarding": "file:vendor/platform/platform-onboarding-0.1.0.tgz",
+      "@platform/money": "file:vendor/platform/platform-money-0.2.1.tgz"
     }
   }
 }
