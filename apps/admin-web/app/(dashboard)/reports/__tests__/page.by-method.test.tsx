@@ -90,7 +90,7 @@ describe('Reports page — „Po načinu plaćanja“ tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Izvezi CSV' }));
 
     expect(apiClient.getBlob).not.toHaveBeenCalled();
-    expect(input.validationMessage).toBe('Unesite datum kao 13.11.2026.');
+    expect(input.validationMessage).toMatch(/^Unesite datum kao \d{2}\.\d{2}\.\d{4}\.$/);
     expect(input.getAttribute('aria-invalid')).toBe('true');
   });
 });

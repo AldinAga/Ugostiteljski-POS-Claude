@@ -22,7 +22,13 @@ interface DateFieldProps {
   className?: string;
 }
 
-const FORMAT_ERROR = 'Unesite datum kao 13.11.2026.';
+// The example is today's date run through the same formatter the field displays with,
+// so it can never drift from the accepted format or go stale.
+function formatError(): string {
+  const now = new Date();
+  const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return `Unesite datum kao ${formatSerbianDate(iso)}`;
+}
 const RANGE_ERROR = 'Datum je izvan dozvoljenog opsega.';
 
 export default function DateField({
@@ -49,7 +55,7 @@ export default function DateField({
   const [error, setError] = useState<string | null>(null);
   const parsedText = parseSerbianDate(text);
   const validityError = parsedText === null
-    ? (optional && text.trim() === '' ? '' : FORMAT_ERROR)
+    ? (optional && text.trim() === '' ? '' : formatError())
     : (check(parsedText) ?? '');
 
   useEffect(() => {
@@ -95,7 +101,7 @@ export default function DateField({
     if (text.trim() === '') return;
     const parsed = parseSerbianDate(text);
     if (parsed === null) {
-      setError(FORMAT_ERROR);
+      setError(formatError());
       return;
     }
     const rangeError = check(parsed);

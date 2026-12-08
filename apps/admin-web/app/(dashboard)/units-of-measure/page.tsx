@@ -14,6 +14,12 @@ import { PageHeader } from '@/components/PageHeader';
 import { UNIT_TYPE_LABELS, formatQuantity, unitTypeLabel } from '@/lib/money';
 import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
 
+// The API returns numeric(…, 6) strings ("0.001000"). A number input needs a dot, so
+// formatQuantity (comma, grouping) does not fit; strip only the zeros after the dot.
+function trimTrailingZeros(value: string): string {
+  return /^-?\d+\.\d+$/.test(value) ? value.replace(/\.?0+$/, '') : value;
+}
+
 export default function UnitsOfMeasurePage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
   // Every write on /inventory/units-of-measure is behind
@@ -158,7 +164,9 @@ export default function UnitsOfMeasurePage() {
             type="number"
             step="any"
             defaultValue={
-              editing?.conversionFactorToBase ? String(editing.conversionFactorToBase) : ''
+              editing?.conversionFactorToBase
+                ? trimTrailingZeros(String(editing.conversionFactorToBase))
+                : ''
             }
             placeholder="Faktor konverzije"
             className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"

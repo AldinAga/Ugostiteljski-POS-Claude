@@ -1,9 +1,17 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DateField from '../DateField';
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2027, 2, 5, 12));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function Harness({ onChange, max }: { onChange: (iso: string) => void; max?: string }) {
   const [v, setV] = useState('2026-11-13');
@@ -45,7 +53,8 @@ describe('DateField', () => {
     fireEvent.blur(input);
     expect(onChange).not.toHaveBeenCalled();
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByRole('alert').textContent).toBe('Unesite datum kao 13.11.2026.');
+    // Expectation is a literal for the frozen day, so a hard-coded example fails here.
+    expect(screen.getByRole('alert').textContent).toBe('Unesite datum kao 05.03.2027.');
   });
 
   it('keeps invalid text editable and exposes the error in the existing message slot', () => {

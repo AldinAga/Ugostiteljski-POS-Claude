@@ -46,7 +46,7 @@ it('blocks the order form and retains an invalid date even before blur', () => {
   fireEvent.click(submit);
   expect(createOrder).not.toHaveBeenCalled();
   expect(date.value).toBe('31.02.2026.');
-  expect(screen.getByRole('alert').textContent).toBe('Unesite datum kao 13.11.2026.');
+  expect(screen.getByRole('alert').textContent).toMatch(/^Unesite datum kao \d{2}\.\d{2}\.\d{4}\.$/);
 });
 
 it('submits the order with no delivery date after the optional field is cleared', async () => {
