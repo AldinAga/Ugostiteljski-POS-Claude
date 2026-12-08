@@ -58,7 +58,7 @@ jobs:
   #############################################################################
   setup:
     name: Setup workspace
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 15
     outputs:
       store-cache-hit: ${{ steps.pnpm-store.outputs.cache-hit }}
@@ -101,7 +101,7 @@ jobs:
   #############################################################################
   format:
     name: Format (Prettier)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 10
     needs: [setup]
     steps:
@@ -137,7 +137,7 @@ jobs:
   #############################################################################
   lint:
     name: Lint (ESLint)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 15
     needs: [setup]
     steps:
@@ -203,7 +203,7 @@ jobs:
   #############################################################################
   typecheck:
     name: Typecheck (tsc)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 20
     needs: [setup]
     steps:
@@ -255,7 +255,7 @@ jobs:
   #############################################################################
   unit:
     name: Unit tests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 25
     needs: [setup]
     steps:
@@ -305,7 +305,7 @@ jobs:
   #############################################################################
   contract:
     name: Schema / contract tests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 20
     needs: [setup]
     steps:
@@ -400,29 +400,19 @@ jobs:
   #############################################################################
   migrations:
     name: Migration validation
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ${{ env.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{ env.POSTGRES_DB }}
-        ports:
-          - 5432:5432
-        # The `env` context is not available inside `services.*.options` (GitHub
-        # Actions rejects the whole workflow file with "Unrecognized named-value:
-        # 'env'" at parse time -- confirmed the hard way: this caused every job
-        # to fail to even start). `services.*.env` (above) can reference it;
-        # `options` cannot. POSTGRES_USER is hardcoded to match the literal
-        # workflow-level default (postgres) it always resolves to anyway.
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+    env:
+      # Long-running test server on the NAS (infrastructure/nas/ci-compose.yml); this job
+      # gets its own database on it, created first and dropped last.
+      PGHOST: pos-postgres-test-claude
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      CI_DB: pos_mig_${{ github.run_id }}_${{ github.run_attempt }}
     steps:
+      - name: Create throwaway database
+        run: psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $CI_DB"
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -470,7 +460,7 @@ jobs:
       # `drizzle-kit migrate` is forward-only; there is no down step.
       - name: Apply full migration history to a fresh database
         env:
-          DATABASE_URL: postgresql://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}
+          DATABASE_URL: postgresql://postgres:postgres@pos-postgres-test-claude:5432/pos_mig_${{ github.run_id }}_${{ github.run_attempt }}
         # Apply the full migration history to a fresh DB to prove the migrations
         # are additive and forward-compatible.
         #
@@ -494,12 +484,16 @@ jobs:
         # wanted, it needs its own job and a real CLI entrypoint in that file.
         run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
 
+      - name: Drop throwaway database
+        if: always()
+        run: psql -d postgres -c "DROP DATABASE IF EXISTS $CI_DB WITH (FORCE)"
+
   #############################################################################
   # build - compile all packages
   #############################################################################
   build:
     name: Build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 30
     needs: [setup]
     steps:
@@ -551,43 +545,26 @@ jobs:
     # below replaces the database with in-memory doubles in every spec. Only the
     # real-Postgres tier at the end of this job touches the services.
     name: Service suite (in-memory DB) + real-Postgres tier
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 40
     needs: [build]
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ${{ env.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{ env.POSTGRES_DB }}
-        ports:
-          - 5432:5432
-        # See the migrations job's identical comment: `env` context is not
-        # available inside `services.*.options`.
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    # `env` context is also unavailable when building another value inside a
-    # job-level `env:` block (same restriction as `services.*.options` above).
-    # POSTGRES_USER/PASSWORD/DB are hardcoded here to match the literal
-    # workflow-level defaults they always resolve to.
+    # Postgres and Redis are long-running containers on the NAS
+    # (infrastructure/nas/ci-compose.yml): the runner has no Docker socket and every
+    # throwaway container mails the owner when it stops. This job gets its own database
+    # on the shared server, created first and dropped last. Redis is shared and has no
+    # per-run isolation; the concurrency group above keeps runs of one ref apart.
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ugostiteljski_pos
-      REDIS_URL: redis://localhost:6379
+      PGHOST: pos-postgres-test-claude
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      CI_DB: pos_int_${{ github.run_id }}_${{ github.run_attempt }}
+      DATABASE_URL: postgresql://postgres:postgres@pos-postgres-test-claude:5432/pos_int_${{ github.run_id }}_${{ github.run_attempt }}
+      REDIS_URL: redis://pos-redis-test-claude:6379
       NODE_ENV: test
     steps:
+      - name: Create throwaway database
+        run: psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $CI_DB"
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -644,6 +621,11 @@ jobs:
       - name: Run real-Postgres tier
         run: pnpm --filter @ugostiteljski-pos/cloud-api test:postgres
 
+      - name: Drop throwaway databases
+        if: always()
+        run: |
+          psql -d postgres -c "DROP DATABASE IF EXISTS $CI_DB WITH (FORCE)"
+
   #############################################################################
   # browser - pos-web Playwright suite (real Chromium, real Vite dev server)
   #
@@ -658,7 +640,7 @@ jobs:
   #############################################################################
   browser:
     name: Browser tests (pos-web / Playwright)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 25
     needs: [setup]
     steps:
@@ -742,7 +724,7 @@ jobs:
   #############################################################################
   security:
     name: Security & dependency check
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 20
     needs: [setup]
     steps:
@@ -809,7 +791,7 @@ jobs:
   #############################################################################
   security-advisory:
     name: Security advisory (OSV — informational, does not gate merges)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -833,7 +815,7 @@ jobs:
   #############################################################################
   ci-gate:
     name: CI gate
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     needs:
       - setup
       - format
