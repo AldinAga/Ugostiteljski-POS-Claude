@@ -18,7 +18,9 @@ interface Props {
 
 export function ExpoCard({ order, now }: Props) {
   const title = order.tableName ?? `Narudžba #${order.orderNumber}`;
-  const elapsed = formatElapsedClock((now - new Date(order.oldestQueuedAt).getTime()) / 1000);
+  const queuedAt = Date.parse(order.oldestQueuedAt);
+  // An unparseable timestamp must not render NaN:NaN on a kitchen screen.
+  const elapsed = Number.isFinite(queuedAt) ? formatElapsedClock((now - queuedAt) / 1000) : '--:--';
 
   return (
     <article

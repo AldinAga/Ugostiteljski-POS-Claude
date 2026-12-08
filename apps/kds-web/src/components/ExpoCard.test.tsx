@@ -94,6 +94,21 @@ describe('ExpoCard', () => {
     expect(screen.getByText('02:05')).toBeInTheDocument();
   });
 
+  it('shows --:-- for an invalid timestamp and 00:00 for a future one', () => {
+    const { rerender } = render(
+      <ExpoCard order={makeOrder({ oldestQueuedAt: 'not-a-date' })} now={T0} />
+    );
+    expect(screen.getByText('--:--')).toBeInTheDocument();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+    rerender(
+      <ExpoCard
+        order={makeOrder({ oldestQueuedAt: new Date(T0 + 60_000).toISOString() })}
+        now={T0}
+      />
+    );
+    expect(screen.getByText('00:00')).toBeInTheDocument();
+  });
+
   it('shows table name and area when present', () => {
     render(<ExpoCard order={makeOrder()} now={T0} />);
     expect(screen.getByText('Sto 3')).toBeInTheDocument();

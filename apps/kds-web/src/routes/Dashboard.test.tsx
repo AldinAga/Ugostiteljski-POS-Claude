@@ -45,6 +45,11 @@ describe('kitchen screen station (gateway mode)', () => {
     expect(stations.getAll).not.toHaveBeenCalled();
   });
 
+  it('links to the Expo screen', async () => {
+    renderDashboard();
+    expect(await screen.findByRole('link', { name: 'Expo' })).toHaveAttribute('href', '/expo');
+  });
+
   it('without station shows Izaberite stanicu', async () => {
     renderDashboard();
     expect(await screen.findByRole('heading', { name: 'Izaberite stanicu' })).toBeInTheDocument();

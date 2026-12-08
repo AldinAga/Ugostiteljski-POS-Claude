@@ -4,11 +4,15 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { useExpoSync } from '@/hooks/useExpoSync';
 import { useFullscreen } from '@/hooks/useFullscreen';
 import { useInterval } from '@/hooks/useInterval';
+import type { ExpoOrder } from '@/types/kds';
 import { ExpoCard } from '@/components/ExpoCard';
 import { servedByGateway } from '@/utils/gatewayMode';
 // The top bar is deliberately the same markup and look as the station board's.
 import station from './Station.module.css';
 import styles from './Expo.module.css';
+
+// NaN in a comparator makes the order undefined; an invalid date counts as oldest.
+const queuedMs = (o: ExpoOrder) => Date.parse(o.oldestQueuedAt) || 0;
 
 export function Expo() {
   // Behind the gateway there is no Dashboard to go back to.
@@ -31,9 +35,7 @@ export function Expo() {
   const sorted = useMemo(
     () =>
       [...orders].sort(
-        (a, b) =>
-          Number(b.allReady) - Number(a.allReady) ||
-          new Date(a.oldestQueuedAt).getTime() - new Date(b.oldestQueuedAt).getTime()
+        (a, b) => Number(b.allReady) - Number(a.allReady) || queuedMs(a) - queuedMs(b)
       ),
     [orders]
   );

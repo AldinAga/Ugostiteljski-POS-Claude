@@ -59,6 +59,21 @@ describe('Expo', () => {
     expect(screen.getAllByText('SVE SPREMNO')).toHaveLength(2);
   });
 
+  it('keeps a deterministic order when one timestamp is invalid', () => {
+    setSync({
+      orders: [
+        order('A', { oldestQueuedAt: '2026-12-08T10:05:00Z' }),
+        order('X', { oldestQueuedAt: 'garbage' }),
+        order('B', { oldestQueuedAt: '2026-12-08T10:01:00Z' }),
+        order('R', { oldestQueuedAt: '2026-12-08T10:09:00Z', allReady: true }),
+      ],
+    });
+    renderExpo();
+    const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    // Invalid counts as oldest, so it sits after ready orders but before dated ones.
+    expect(titles).toEqual(['Sto R', 'Sto X', 'Sto B', 'Sto A']);
+  });
+
   it('shows the empty state', () => {
     renderExpo();
     expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();
