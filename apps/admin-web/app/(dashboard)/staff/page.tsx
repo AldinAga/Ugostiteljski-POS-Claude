@@ -196,7 +196,7 @@ function StaffView() {
   return (
     <div>
       <PageHeader
-        title="Zaposlenici"
+        title="Zaposleni"
         actions={
           <button
             type="button"

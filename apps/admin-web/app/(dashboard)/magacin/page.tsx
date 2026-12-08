@@ -53,7 +53,10 @@ export default function MagacinPage() {
 
   return (
     <div>
-      <PageHeader title="Magacin" />
+      <PageHeader
+        title="Magacin"
+        description="Skladišta, dobavljači, sirovine i korekcije zaliha."
+      />
 
       <div className="mb-6 flex flex-wrap gap-2">
         {(
