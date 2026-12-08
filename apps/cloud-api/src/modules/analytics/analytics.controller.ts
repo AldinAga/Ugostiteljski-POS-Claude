@@ -4,11 +4,14 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AnalyticsService } from './analytics.service';
+import { FiscalAnalyticsService } from './fiscal-analytics.service';
 import {
   AnalyticsExportDto,
   AnalyticsKdsStationOptionsDto,
   AnalyticsRangeDto,
   CashAnalyticsRangeDto,
+  FiscalDocumentsQueryDto,
+  FiscalSummaryQueryDto,
   KdsAnalyticsRangeDto,
 } from './analytics.dto';
 
@@ -16,7 +19,46 @@ import {
 @Controller('analytics')
 @RequireModule('analytics')
 export class AnalyticsController {
-  constructor(private readonly analyticsService: AnalyticsService) {}
+  constructor(
+    private readonly analyticsService: AnalyticsService,
+    private readonly fiscalAnalytics: FiscalAnalyticsService
+  ) {}
+
+  @Get('fiscal/documents')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({
+    summary: 'Fiskalni dokumenti sa gateway-a (lista, najnoviji prvi, kursor)',
+  })
+  @ApiResponse({ status: 200, description: 'Strana dokumenata i nextCursor' })
+  async fiscalDocuments(@Query() query: FiscalDocumentsQueryDto, @Req() request: any) {
+    return this.fiscalAnalytics.listDocuments({
+      tenantId: this.tenantOf(request),
+      locationId: query.locationId,
+      from: query.from,
+      to: query.to,
+      invoiceType: query.type,
+      transactionType: query.transactionType,
+      status: query.status,
+      cursor: query.cursor,
+      limit: query.limit,
+    });
+  }
+
+  @Get('fiscal/summary')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({
+    summary: 'Fiskalizacija po danu: brojevi i iznosi po tipu, porez po oznaci, storno, neuspeli',
+  })
+  @ApiResponse({ status: 200, description: 'Dnevni zbirovi fiskalnih dokumenata' })
+  async fiscalSummary(@Query() query: FiscalSummaryQueryDto, @Req() request: any) {
+    const summary = await this.fiscalAnalytics.summary({
+      tenantId: this.tenantOf(request),
+      locationId: query.locationId,
+      from: query.from,
+      to: query.to,
+    });
+    return { locationId: query.locationId, from: query.from, to: query.to, ...summary };
+  }
 
   @Get('sales/daily')
   @RequirePermission('analytics.reports.view')

@@ -9,7 +9,7 @@ import { parseEventTime, SyncService } from './sync.service';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import { OrderItemNotFoundError, OrderNotOpenError } from '../orders/order.service';
-import { SyncEventDto } from './sync.dto';
+import { SyncEventDto, findMalformedPayloadId } from './sync.dto';
 import { PaymentNotFoundError, PaymentOrderMismatchError } from '../payments/payment.service';
 import * as schemaModule from '../../database/schema';
 import * as crypto from 'node:crypto';
@@ -123,6 +123,7 @@ describe('SyncService', () => {
   let orderService: ReturnType<typeof makeOrderService>;
   let paymentService: ReturnType<typeof makePaymentService>;
   let assertions: ReturnType<typeof makeAssertions>;
+  let fiscalMirror: any; // FiscalMirrorService double: { apply: jest.Mock }
   let service: SyncService;
   let managerAssertion: string;
   let waiterAssertion: string;
@@ -163,7 +164,8 @@ describe('SyncService', () => {
     orderService = makeOrderService();
     paymentService = makePaymentService();
     assertions = makeAssertions();
-    service = new SyncService(db, orderService, paymentService, assertions);
+    fiscalMirror = { apply: jest.fn().mockResolvedValue({ result: 'stored' }) };
+    service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
     managerAssertion = (await assertions.issue(AUTHENTICATED_TENANT, MANAGER)).assertion;
     waiterAssertion = (await assertions.issue(AUTHENTICATED_TENANT, WAITER)).assertion;
     foreignAssertion = (await assertions.issue(OTHER_TENANT, FOREIGN_MANAGER)).assertion;
@@ -421,7 +423,7 @@ describe('SyncService', () => {
         .mockResolvedValueOnce({ id: 'client-order-uuid-1', orderNumber: 1 })
         .mockResolvedValueOnce({ id: 'client-order-uuid-1', orderNumber: 1 });
       orderService = makeOrderService({ create: createMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -457,7 +459,7 @@ describe('SyncService', () => {
     it('does not record the inbox row (and lets the error surface for retry) when order creation fails', async () => {
       const createMock = jest.fn().mockRejectedValueOnce(new Error('DB blip'));
       orderService = makeOrderService({ create: createMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, orderEventDto)
@@ -547,7 +549,7 @@ describe('SyncService', () => {
         .fn()
         .mockResolvedValue({ id: 'order-1', items: [{ id: 'client-item-uuid-1' }] });
       orderService = makeOrderService({ addItem: addItemMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -575,7 +577,7 @@ describe('SyncService', () => {
     it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
       const addItemMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
       orderService = makeOrderService({ addItem: addItemMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, itemEventDto)
@@ -628,7 +630,7 @@ describe('SyncService', () => {
     it('is idempotent end-to-end: a redelivery re-applies OrderService.sendItemsToKitchen, which is itself safe to re-run', async () => {
       const sendMock = jest.fn().mockResolvedValue({ id: 'order-1', items: [] });
       orderService = makeOrderService({ sendItemsToKitchen: sendMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -649,7 +651,7 @@ describe('SyncService', () => {
     it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
       const sendMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
       orderService = makeOrderService({ sendItemsToKitchen: sendMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, sentEventDto)
@@ -714,7 +716,7 @@ describe('SyncService', () => {
         .mockResolvedValueOnce({ id: 'client-payment-uuid-1', status: 'captured' })
         .mockResolvedValueOnce({ id: 'client-payment-uuid-1', status: 'captured' });
       paymentService = makePaymentService({ capturePayment: captureMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -745,7 +747,7 @@ describe('SyncService', () => {
     it('does not record the inbox row (and lets the error surface for retry) when payment capture fails', async () => {
       const captureMock = jest.fn().mockRejectedValueOnce(new Error('DB blip'));
       paymentService = makePaymentService({ capturePayment: captureMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, paymentEventDto)
@@ -756,7 +758,7 @@ describe('SyncService', () => {
     it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
       const captureMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
       paymentService = makePaymentService({ capturePayment: captureMock });
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, paymentEventDto)
@@ -808,7 +810,7 @@ describe('SyncService', () => {
     it('delegates to PaymentService.voidPayment under the authenticated tenant, on the sync path pinned to the event order', async () => {
       const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
@@ -830,7 +832,7 @@ describe('SyncService', () => {
     it('refuses an event with no authenticated device instead of falling back to gatewayId', async () => {
       const voidMock = jest.fn();
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, undefined, voidEventDto)
@@ -863,7 +865,7 @@ describe('SyncService', () => {
       async (_label, clientPaymentId) => {
         const voidMock = jest.fn();
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
-        service = new SyncService(db, orderService, paymentService, assertions);
+        service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
         const { writes, auditValues } = mockRejectionTx([{ id: 'row-1' }]);
 
         const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
@@ -895,7 +897,7 @@ describe('SyncService', () => {
     it('a payment of another order is rejected and audited under the authenticated device, not the body gatewayId', async () => {
       const voidMock = jest.fn().mockRejectedValueOnce(new PaymentOrderMismatchError());
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
       const { auditValues } = mockRejectionTx([{ id: 'row-1' }]);
 
       const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
@@ -923,7 +925,7 @@ describe('SyncService', () => {
     it('a redelivered rejected event is a duplicate and writes no second audit row', async () => {
       const voidMock = jest.fn().mockRejectedValueOnce(new PaymentOrderMismatchError());
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
       const { writes, auditValues } = mockRejectionTx([]); // inbox row already there
 
       const result = await service.ingestEvent(
@@ -950,7 +952,7 @@ describe('SyncService', () => {
       async function refused(event: SyncEventDto, reason: string) {
         const voidMock = jest.fn();
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
-        service = new SyncService(db, orderService, paymentService, assertions);
+        service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
         const auditValues = expectAuditOnRefusal();
 
         const attempt = service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, event);
@@ -975,7 +977,7 @@ describe('SyncService', () => {
       it('applies a void whose assertion holds payments.void for the named employee', async () => {
         const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
-        service = new SyncService(db, orderService, paymentService, assertions);
+        service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
         db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
 
         const result = await service.ingestEvent(
@@ -991,7 +993,7 @@ describe('SyncService', () => {
       it('does not persist the bearer assertion in the inbox row (N5)', async () => {
         const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
-        service = new SyncService(db, orderService, paymentService, assertions);
+        service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
         const chain = makeInsertChain([{ id: 'row-1' }]);
         db.insert.mockReturnValueOnce({ values: chain.values });
 
@@ -1071,7 +1073,7 @@ describe('SyncService', () => {
       it('a gateway-format occurredAt (SQLite "YYYY-MM-DD HH:MM:SS", UTC) is read as UTC', async () => {
         const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
-        service = new SyncService(db, orderService, paymentService, assertions);
+        service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
         db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
         const sqliteNow = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
@@ -1139,7 +1141,7 @@ describe('SyncService', () => {
 
       function withVoidItem(voidItem: jest.Mock) {
         orderService = { ...makeOrderService(), voidItem };
-        service = new SyncService(db, orderService, paymentService, assertions);
+        service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
       }
 
       it('delegates to OrderService.voidItem under the authenticated tenant', async () => {
@@ -1335,7 +1337,7 @@ describe('SyncService', () => {
       function withMissingPayment(orderRows: Array<{ id: string }>) {
         const voidMock = jest.fn().mockRejectedValueOnce(new PaymentNotFoundError());
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
-        service = new SyncService(db, orderService, paymentService, assertions);
+        service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
         const where = jest.fn(() => ({ limit: jest.fn().mockResolvedValue(orderRows) }));
         db.select = jest.fn(() => ({ from: jest.fn(() => ({ where })) }));
         return { where };
@@ -1389,12 +1391,193 @@ describe('SyncService', () => {
     it('lets a failed void (capture not synced yet) surface for retry, recording no inbox row', async () => {
       const voidMock = jest.fn().mockRejectedValueOnce(new Error('Plaćanje nije pronađeno'));
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService, assertions);
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, signed(voidEventDto))
       ).rejects.toThrow('Plaćanje nije pronađeno');
       expect(db.insert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('fiscal.document.* (mirror)', () => {
+    const LOCATION = '22222222-2222-4222-8222-222222222222';
+    const fiscalDto = (eventType: string): SyncEventDto => ({
+      eventId: 'outbox-fiscal-1',
+      gatewayId: 'gw-1',
+      aggregateType: 'fiscal_document',
+      aggregateId: 'a'.repeat(32),
+      eventType,
+      occurredAt: '2026-12-08T10:00:01.000Z',
+      payload: {
+        id: 'a'.repeat(32),
+        tenant_id: AUTHENTICATED_TENANT,
+        location_id: LOCATION,
+        request_payload: '{"items":["buyer data"]}',
+        invoice_image_base64: 'IMAGE',
+        // A cloud-signed bearer credential; the gateway sends it snake_case on refund/copy.
+        employee_assertion: 'SECRET.TOKEN',
+      },
+    });
+    const leaks = (v: unknown) => JSON.stringify(v).includes('SECRET.TOKEN');
+
+    it.each(['fiscal.document.created', 'fiscal.document.failed'])(
+      'hands %s to the mirror under the AUTHENTICATED tenant and device location, then records the inbox row',
+      async (eventType) => {
+        const chain = makeInsertChain([{ id: 'row-1' }]);
+        db.insert.mockReturnValueOnce({ values: chain.values });
+        const event = fiscalDto(eventType);
+
+        const result = await service.ingestEvent(
+          AUTHENTICATED_TENANT,
+          AUTHENTICATED_DEVICE,
+          event,
+          LOCATION
+        );
+
+        expect(fiscalMirror.apply).toHaveBeenCalledWith(
+          AUTHENTICATED_TENANT,
+          eventType,
+          event.payload,
+          LOCATION,
+          event.occurredAt
+        );
+        expect(result).toEqual({ status: 'accepted', eventId: event.eventId });
+        expect(chain.values).toHaveBeenCalledWith(
+          expect.objectContaining({ tenantId: AUTHENTICATED_TENANT, eventType })
+        );
+        // the inbox row is a long-lived copy: the bearer must not be in it
+        expect(leaks((chain.values.mock.calls[0] as any[])[0].payload)).toBe(false);
+      }
+    );
+
+    it('a replay still acknowledges as a duplicate (mirror is idempotent, inbox dedups)', async () => {
+      fiscalMirror.apply.mockResolvedValue({ result: 'unchanged' });
+      db.insert.mockReturnValueOnce({ values: makeInsertChain([]).values });
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        fiscalDto('fiscal.document.created')
+      );
+      expect(result.status).toBe('duplicate');
+    });
+
+    it('a document the mirror cannot hold is recorded as rejected and audited, never retried', async () => {
+      fiscalMirror.apply.mockResolvedValue({ result: 'rejected', reason: 'no valid tenant_id' });
+      const writes: string[] = [];
+      const inboxValues: any[] = [];
+      const auditValues = jest.fn(async () => void writes.push('audit'));
+      const tx = {
+        insert: (table: unknown) =>
+          table === schemaModule.auditLogs
+            ? { values: auditValues }
+            : {
+                values: (v: unknown) => (inboxValues.push(v), {
+                  onConflictDoNothing: () => ({
+                    returning: async () => {
+                      writes.push('inbox');
+                      return [{ id: 'row-1' }];
+                    },
+                  }),
+                }),
+              },
+      };
+      db.transaction = jest.fn(async (fn: (t: unknown) => unknown) => fn(tx));
+
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        fiscalDto('fiscal.document.created')
+      );
+
+      expect(result.status).toBe('rejected');
+      expect(writes).toEqual(['inbox', 'audit']);
+      expect(auditValues).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: AUTHENTICATED_TENANT,
+          action: 'sync.event_rejected',
+          metadata: expect.objectContaining({ reason: 'no valid tenant_id' }),
+        })
+      );
+      // The audit row must not become a second copy of the receipt image and the request.
+      const audited = (auditValues.mock.calls[0] as any[])[0].metadata.payload;
+      expect(audited).toMatchObject({ id: 'a'.repeat(32) });
+      expect(audited).not.toHaveProperty('request_payload');
+      expect(audited).not.toHaveProperty('invoice_image_base64');
+      expect(leaks(audited)).toBe(false);
+      expect(leaks(inboxValues)).toBe(false);
+    });
+
+    it('a document of another tenant is a 403 and records nothing', async () => {
+      fiscalMirror.apply.mockResolvedValue({
+        result: 'refused',
+        code: 'SYNC_EVENT_TENANT_MISMATCH',
+        reason: 'document tenant differs',
+      });
+      await expect(
+        service.ingestEvent(
+          AUTHENTICATED_TENANT,
+          AUTHENTICATED_DEVICE,
+          fiscalDto('fiscal.document.created')
+        )
+      ).rejects.toThrow(new ForbiddenException('SYNC_EVENT_TENANT_MISMATCH'));
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('a document of another location is audited and refused with 422', async () => {
+      fiscalMirror.apply.mockResolvedValue({
+        result: 'refused',
+        code: 'SYNC_EVENT_LOCATION_MISMATCH',
+        reason: 'document location differs',
+      });
+      const auditValues = expectAuditOnRefusal();
+      await expect(
+        service.ingestEvent(
+          AUTHENTICATED_TENANT,
+          AUTHENTICATED_DEVICE,
+          fiscalDto('fiscal.document.failed'),
+          LOCATION
+        )
+      ).rejects.toThrow(UnprocessableEntityException);
+      expect(auditValues).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'sync.event_rejected' })
+      );
+      expect(leaks((auditValues.mock.calls[0] as any[])[0])).toBe(false);
+    });
+
+    it('a transient mirror failure surfaces for retry and records no inbox row', async () => {
+      fiscalMirror.apply.mockRejectedValue(new Error('connection reset'));
+      await expect(
+        service.ingestEvent(
+          AUTHENTICATED_TENANT,
+          AUTHENTICATED_DEVICE,
+          fiscalDto('fiscal.document.created')
+        )
+      ).rejects.toThrow('connection reset');
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    describe('payload id validation (400 at the DTO boundary, so the gateway dead-letters)', () => {
+      const check = (eventType: string, payload: Record<string, unknown>) =>
+        findMalformedPayloadId(eventType, 'a'.repeat(32), payload);
+
+      it.each(['fiscal.document.created', 'fiscal.document.failed'])('%s', (t) => {
+        expect(check(t, { location_id: LOCATION })).toBeNull();
+        expect(check(t, { location_id: LOCATION, order_id: null })).toBeNull();
+        // order_id is the REAL order id now; the gateway's 'advance:<id>' key is order_key
+        expect(check(t, { location_id: LOCATION, order_id: 'advance:' + LOCATION })).toBe(
+          'payload.order_id'
+        );
+        expect(check(t, { location_id: LOCATION, employee_id: LOCATION })).toBeNull();
+        expect(check(t, { location_id: LOCATION, employee_id: 'nope' })).toBe(
+          'payload.employee_id'
+        );
+        expect(check(t, { location_id: LOCATION, employee_id: null })).toBeNull();
+        expect(check(t, { location_id: 'nope' })).toBe('payload.location_id');
+        expect(check(t, {})).toBe('payload.location_id');
+        expect(check(t, { location_id: LOCATION, order_id: '' })).toBe('payload.order_id');
+        expect(check(t, { location_id: LOCATION, order_id: 'order-1' })).toBe('payload.order_id');
+      });
     });
   });
 });

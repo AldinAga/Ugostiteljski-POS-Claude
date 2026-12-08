@@ -225,6 +225,16 @@ describe('EmployeeAssertionService', () => {
     ]);
   });
 
+  it('carries the fiscal refund and copy keys, but never advance (the gateway does not gate it)', async () => {
+    rbac.getEffectivePermissions.mockResolvedValue([
+      'pos.payments.refund',
+      'pos.fiscal.copy',
+      'pos.fiscal.advance',
+    ]);
+    const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
+    expect(payload.permissions).toEqual(['pos.payments.refund', 'pos.fiscal.copy']);
+  });
+
   it('carries none when the employee holds neither void permission', async () => {
     rbac.getEffectivePermissions.mockResolvedValue(['orders.create']);
     const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
