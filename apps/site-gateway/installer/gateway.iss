@@ -560,6 +560,25 @@ begin
   ServiceStoppedByUs := ResultCode = 0;
 end;
 
+procedure ExitProcess(ExitCode: Cardinal); external 'ExitProcess@kernel32.dll stdcall';
+
+// Cancelled or failed after PrepareToInstall stopped a running service: bring it back.
+procedure RestartPreviousServiceIfNeeded;
+var
+  ResultCode: Integer;
+begin
+  if ServiceStoppedByUs and not InstallCompleted and (ServiceExePath <> '') then
+  begin
+    ServiceStoppedByUs := False;
+    ResultCode := -1;
+    if Exec(ServiceExePath, 'start', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Log('Restarted the previous gateway service after an unfinished install (code ' +
+        IntToStr(ResultCode) + ').')
+    else
+      Log('Could not restart the previous gateway service (code ' + IntToStr(ResultCode) + ').');
+  end;
+end;
+
 procedure RunConfigure;
 var
   NodePath, ScriptPath, Params, Fallback: String;
@@ -585,9 +604,12 @@ begin
     ConfigureFailureText := ReadInstallerError(Fallback) + #13#10 +
       'Dnevnik instalacije: ' + InstallLogPath;
     Log(ConfigureFailureText);
-    // MsgBox is suppressed under /SILENT; the exception makes Setup exit non-zero in every mode.
     MsgBox(ConfigureFailureText, mbError, MB_OK);
-    RaiseException(ConfigureFailureText);
+    // Measured in Windows Sandbox (2026-12-08): RaiseException here only logged "CurStepChanged raised
+    // an exception" and Setup ended with exit code 0 and no service. Leave explicitly, after bringing
+    // the previous service back, so /VERYSILENT callers see a non-zero code (4 = fatal error during install).
+    RestartPreviousServiceIfNeeded;
+    ExitProcess(4);
   end;
 
   ConfigureFailed := False;
@@ -789,19 +811,8 @@ begin
 end;
 
 procedure DeinitializeSetup;
-var
-  ResultCode: Integer;
 begin
-  // Cancelled or failed after PrepareToInstall stopped a running service: bring it back.
-  if ServiceStoppedByUs and not InstallCompleted and (ServiceExePath <> '') then
-  begin
-    ResultCode := -1;
-    if Exec(ServiceExePath, 'start', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      Log('Restarted the previous gateway service after an unfinished install (code ' +
-        IntToStr(ResultCode) + ').')
-    else
-      Log('Could not restart the previous gateway service (code ' + IntToStr(ResultCode) + ').');
-  end;
+  RestartPreviousServiceIfNeeded;
   if PreflightAddresses <> nil then
     PreflightAddresses.Free;
 end;
@@ -929,7 +940,7 @@ begin
     if not RunUninstallConfigure(FailureText) then
     begin
       MsgBox(FailureText, mbError, MB_OK);
-      RaiseException('Deinstalacija nije završena. Gateway usluga ili pravilo zaštitnog zida nisu uklonjeni.');
+      ExitProcess(1);
     end;
   end
   else if CurUninstallStep = usPostUninstall then
@@ -943,7 +954,7 @@ begin
         'Veza „current“ nije mogla da se ukloni. Instalirane verzije nisu obrisane.' +
         '' + #13#10 + 'Dnevnik: ' + InstallLogPath;
       MsgBox(FailureText, mbError, MB_OK);
-      RaiseException(FailureText);
+      ExitProcess(1);
     end;
 
     if DirExists(InstallsPath) and not DelTree(InstallsPath, True, True, True) then
@@ -952,7 +963,7 @@ begin
         'Instalirane verzije gateway-a nisu mogle da se obrišu.' +
         '' + #13#10 + 'Dnevnik: ' + InstallLogPath;
       MsgBox(FailureText, mbError, MB_OK);
-      RaiseException(FailureText);
+      ExitProcess(1);
     end;
 
     if DeleteDataOnUninstall and DirExists(GatewayRootDir) and
@@ -962,7 +973,7 @@ begin
         'Podaci lokala nisu mogli u potpunosti da se obrišu.' +
         '' + #13#10 + 'Dnevnik: ' + InstallLogPath;
       MsgBox(FailureText, mbError, MB_OK);
-      RaiseException(FailureText);
+      ExitProcess(1);
     end;
   end;
 end;

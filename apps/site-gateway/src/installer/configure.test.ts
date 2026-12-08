@@ -265,6 +265,20 @@ describe('checkAcl', () => {
     expect(checkAcl(userRoot, icaclsListing(userRoot, GOOD_PRINCIPALS))).toBeNull();
   });
 
+  it('accepts the listing Windows 11 really prints, where Administrators appears on two lines', () => {
+    // Captured from Windows Sandbox (Windows 11 Enterprise) after the grant step: the folder-only
+    // ACE (F) and the inheriting ACE (OI)(CI)(F) are separate lines for the same principal.
+    const real = [
+      `${ROOT} BUILTIN\\Administrators:(F)`,
+      '                                        NT AUTHORITY\\LOCAL SERVICE:(OI)(CI)(M)',
+      '                                        BUILTIN\\Administrators:(OI)(CI)(F)',
+      '                                        NT AUTHORITY\\SYSTEM:(OI)(CI)(F)',
+      '',
+      'Successfully processed 1 files; Failed processing 0 files',
+    ].join('\r\n');
+    expect(checkAcl(ROOT, real)).toBeNull();
+  });
+
   it('rejects a fourth entry, a Users group and an empty listing with a Serbian reason', () => {
     for (const principals of [
       [...GOOD_PRINCIPALS, 'BUILTIN\\Users'],

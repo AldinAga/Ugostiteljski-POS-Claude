@@ -248,7 +248,9 @@ export function checkAcl(root: string, icaclsOutput: string): string | null {
     const at = line.toLowerCase().indexOf(root.toLowerCase());
     if (at === 0) line = line.slice(root.length).trim();
     const principal = /^(.+?):\(/.exec(line)?.[1];
-    if (principal) principals.push(principal);
+    // icacls prints one line per ACE, so a principal with two inheritance flags appears twice
+    // (seen on Windows 11: BUILTIN\Administrators listed on two lines).
+    if (principal && !principals.includes(principal)) principals.push(principal);
   }
   const open = principals.some((p) => /\b(everyone|users|authenticated users|creator owner)\b/i.test(p));
   return principals.length === 3 && !open
