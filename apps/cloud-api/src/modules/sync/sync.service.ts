@@ -31,10 +31,16 @@ interface OfflineVoidActor {
  * The payload as stored in the inbox and audit trail: the employee assertion is a bearer
  * statement (valid for hours, usable on any till of the location), so it is not persisted.
  */
+// employeeAssertion (cloud-api's own clients) and employee_assertion (the gateway's snake_case rows).
+const isBearerKey = (k: string) => k.replace(/_/g, '').toLowerCase() === 'employeeassertion';
+// shortcut: top level only; the assertion is never nested in any payload the gateway sends.
 function withoutBearer(payload: SyncEventDto['payload']): SyncEventDto['payload'] {
-  if (!payload || typeof payload !== 'object' || !('employeeAssertion' in payload)) return payload;
-  const { employeeAssertion: _bearer, ...rest } = payload as Record<string, unknown>;
-  return rest as SyncEventDto['payload'];
+  if (!payload || typeof payload !== 'object' || !Object.keys(payload).some(isBearerKey)) {
+    return payload;
+  }
+  return Object.fromEntries(
+    Object.entries(payload).filter(([k]) => !isBearerKey(k))
+  ) as SyncEventDto['payload'];
 }
 
 /**

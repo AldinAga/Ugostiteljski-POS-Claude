@@ -171,6 +171,12 @@ export class FiscalMirrorService {
       .update(schema.fiscalDocuments)
       .set({
         status: 'succeeded',
+        // The failure event may have carried less (or a stale order link); the success event is
+        // the gateway's final word on these.
+        totalAmountMinor: incoming.totalAmountMinor,
+        orderId: incoming.orderId,
+        orderKey: incoming.orderKey,
+        employeeId: incoming.employeeId,
         invoiceNumber: incoming.invoiceNumber,
         referentDocumentNumber: incoming.referentDocumentNumber,
         sdcDateTime: incoming.sdcDateTime,
@@ -256,6 +262,9 @@ export class FiscalMirrorService {
       employeeId = p.employee_id;
     }
 
+    // A failed event has no completed_at (nothing was fiscalized), so its issued_at is the time
+    // the gateway created the document, else the event's own occurredAt; a later success event
+    // replaces it with completed_at.
     const issuedAt =
       parseDate(p.completed_at, 'completed_at') ??
       parseDate(p.created_at, 'created_at') ??

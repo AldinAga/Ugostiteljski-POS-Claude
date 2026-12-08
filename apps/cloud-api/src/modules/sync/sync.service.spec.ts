@@ -1415,8 +1415,11 @@ describe('SyncService', () => {
         location_id: LOCATION,
         request_payload: '{"items":["buyer data"]}',
         invoice_image_base64: 'IMAGE',
+        // A cloud-signed bearer credential; the gateway sends it snake_case on refund/copy.
+        employee_assertion: 'SECRET.TOKEN',
       },
     });
+    const leaks = (v: unknown) => JSON.stringify(v).includes('SECRET.TOKEN');
 
     it.each(['fiscal.document.created', 'fiscal.document.failed'])(
       'hands %s to the mirror under the AUTHENTICATED tenant and device location, then records the inbox row',
@@ -1443,6 +1446,8 @@ describe('SyncService', () => {
         expect(chain.values).toHaveBeenCalledWith(
           expect.objectContaining({ tenantId: AUTHENTICATED_TENANT, eventType })
         );
+        // the inbox row is a long-lived copy: the bearer must not be in it
+        expect(leaks((chain.values.mock.calls[0] as any[])[0].payload)).toBe(false);
       }
     );
 
@@ -1460,13 +1465,14 @@ describe('SyncService', () => {
     it('a document the mirror cannot hold is recorded as rejected and audited, never retried', async () => {
       fiscalMirror.apply.mockResolvedValue({ result: 'rejected', reason: 'no valid tenant_id' });
       const writes: string[] = [];
+      const inboxValues: any[] = [];
       const auditValues = jest.fn(async () => void writes.push('audit'));
       const tx = {
         insert: (table: unknown) =>
           table === schemaModule.auditLogs
             ? { values: auditValues }
             : {
-                values: () => ({
+                values: (v: unknown) => (inboxValues.push(v), {
                   onConflictDoNothing: () => ({
                     returning: async () => {
                       writes.push('inbox');
@@ -1498,6 +1504,8 @@ describe('SyncService', () => {
       expect(audited).toMatchObject({ id: 'a'.repeat(32) });
       expect(audited).not.toHaveProperty('request_payload');
       expect(audited).not.toHaveProperty('invoice_image_base64');
+      expect(leaks(audited)).toBe(false);
+      expect(leaks(inboxValues)).toBe(false);
     });
 
     it('a document of another tenant is a 403 and records nothing', async () => {
@@ -1534,6 +1542,7 @@ describe('SyncService', () => {
       expect(auditValues).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'sync.event_rejected' })
       );
+      expect(leaks((auditValues.mock.calls[0] as any[])[0])).toBe(false);
     });
 
     it('a transient mirror failure surfaces for retry and records no inbox row', async () => {

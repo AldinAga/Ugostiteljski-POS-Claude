@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { FiscalMirrorService } from '../../src/modules/fiscal/fiscal-mirror.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
+import { requireRealConcurrency } from './concurrency-guard';
 
 /**
  * FiscalMirrorService against real SQL. The predicates that matter here (tenant scoping of the
@@ -358,5 +359,109 @@ describe('FiscalMirrorService (real SQL)', () => {
     );
     const [row] = await rows(tenantId, 'b'.repeat(32));
     expect(row).toMatchObject({ transactionType: 'Refund', referentDocumentNumber: 'XYZ-1' });
+  });
+
+  it('a success under another location than the mirrored failure is rejected and changes nothing', async () => {
+    const t = await makeTenant();
+    const le: any = await db.execute(
+      sql`select id from legal_entities where tenant_id = ${t.tenantId} limit 1`
+    );
+    const loc2 = randomUUID();
+    await db.execute(
+      sql`insert into locations (id, tenant_id, legal_entity_id, name, code)
+          values (${loc2}, ${t.tenantId}, ${le.rows[0].id}, 'Drugi', ${'L-' + loc2.slice(0, 8)})`
+    );
+    await service.apply(
+      t.tenantId,
+      'fiscal.document.failed',
+      failed(t.tenantId, t.locationId),
+      t.locationId
+    );
+    const res = await service.apply(
+      t.tenantId,
+      'fiscal.document.created',
+      created(t.tenantId, loc2),
+      loc2
+    );
+    expect(res).toMatchObject({ result: 'rejected' });
+    const [row] = await rows(t.tenantId);
+    expect(row).toMatchObject({
+      status: 'failed_terminal',
+      locationId: t.locationId,
+      invoiceNumber: null,
+    });
+  });
+
+  it('the success upgrade refreshes total, order link and issuer from the success event', async () => {
+    const t = await makeTenant();
+    const order = randomUUID();
+    const employee = randomUUID();
+    await service.apply(
+      t.tenantId,
+      'fiscal.document.failed',
+      failed(t.tenantId, t.locationId, { total_amount_minor: 100 }),
+      t.locationId
+    );
+    await service.apply(
+      t.tenantId,
+      'fiscal.document.created',
+      created(t.tenantId, t.locationId, {
+        total_amount_minor: 555,
+        order_id: order,
+        order_key: order,
+        employee_id: employee,
+      }),
+      t.locationId
+    );
+    const [row] = await rows(t.tenantId);
+    expect(row).toMatchObject({
+      status: 'succeeded',
+      totalAmountMinor: 555,
+      orderId: order,
+      orderKey: order,
+      employeeId: employee,
+    });
+  });
+
+  describe('under real concurrency', () => {
+    beforeAll(() => {
+      requireRealConcurrency();
+    });
+
+    const apply = (t: { tenantId: string; locationId: string }, ev: Record<string, unknown>) =>
+      new FiscalMirrorService(db as any).apply(
+        t.tenantId,
+        'fiscal.document.created',
+        ev,
+        t.locationId
+      );
+
+    it('two deliveries of the same success after a failure: one stores, the other is unchanged', async () => {
+      const t = await makeTenant();
+      await service.apply(
+        t.tenantId,
+        'fiscal.document.failed',
+        failed(t.tenantId, t.locationId),
+        t.locationId
+      );
+      const ev = created(t.tenantId, t.locationId);
+      const results = await Promise.all([apply(t, ev), apply(t, ev)]);
+      expect(results.map((r) => r.result).sort()).toEqual(['stored', 'unchanged']);
+      expect(await rows(t.tenantId)).toHaveLength(1);
+    });
+
+    it('two different success numbers racing after a failure: exactly one wins', async () => {
+      const t = await makeTenant();
+      await service.apply(
+        t.tenantId,
+        'fiscal.document.failed',
+        failed(t.tenantId, t.locationId),
+        t.locationId
+      );
+      const results = await Promise.all(
+        ['N-1', 'N-2'].map((n) => apply(t, created(t.tenantId, t.locationId, { invoice_number: n })))
+      );
+      expect(results.map((r) => r.result).sort()).toEqual(['rejected', 'stored']);
+    });
   });
 });
