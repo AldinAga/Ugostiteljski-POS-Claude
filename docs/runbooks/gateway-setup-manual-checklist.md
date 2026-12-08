@@ -73,3 +73,9 @@ Ako nešto padne, pošalji redni broj, tačan tekst greške i tri fajla iz pripr
 - ADR-0021 paket za ažuriranje nema `node_modules` i `web/`.
 - Docker slika gateway-a je i dalje na Node 20.
 - Build instalera radi samo iz ne-ugnežđenog checkouta; u worktree-u unutar `repo/` pada `TS2688` zbog stranog `@types`.
+
+## Rezultati u Windows Sandbox-u (2026-12-08, Setup.exe iz commita 0555be14, SHA-256 EF2294537EFF4358C39A6CEC2F84BF5724BF3FAF9DA48BBCB2DFD5F796931F33, 33.792.116 B, nepotpisan)
+
+- Potvrđeno: tiha instalacija (izlazni kod 0, oko 2 min), servis WinSW `UgostiteljskiPOS-Gateway` (LocalService, auto start, recovery 5/10/60 s, failureflag), firewall pravilo, ACL, `/live`, oporavak posle ubijenog `node.exe` (novi PID u 20 s), rollback sa lažnim markerom (`current` vraćen na prethodnu verziju, marker obrisan, servis radi), tiha deinstalacija (izlazni kod 0, podaci ostaju).
+- Potvrđeno: namerni kvar (root folder zauzet fajlom) daje izlazni kod 4, servis ne ostaje registrovan, `Program Files` folder je uklonjen.
+- Nije potvrđeno: sadržaj `install-last-error.txt` (skripta ga nije našla na očekivanim putanjama), prava drugi-verzija update preko mreže, lokalizovan Windows (ACL SID provera), potpisan Setup.exe, M13 do M15 osim ovog jednog kvara.
