@@ -1,14 +1,19 @@
 import {
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
+  MaxLength,
+  Min,
   registerDecorator,
   ValidationOptions,
   ValidationArguments,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 
 const BUSINESS_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_RANGE_INCLUSIVE_DAYS = 92;
@@ -264,4 +269,93 @@ export class AnalyticsExportDto extends AnalyticsRangeDto {
   @IsOptional()
   @IsUUID()
   stationId?: string;
+}
+
+function IsRealDate(validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: 'isRealDate',
+      target: object.constructor,
+      propertyName,
+      options: validationOptions,
+      validator: {
+        validate: (v: unknown) =>
+          v === undefined || (typeof v === 'string' && isRealCalendarDate(v)),
+        defaultMessage: () => `${propertyName} mora biti realan kalendarski datum (YYYY-MM-DD)`,
+      },
+    });
+  };
+}
+
+const FISCAL_INVOICE_TYPES = ['Normal', 'Copy', 'Advance', 'Training', 'Proforma'] as const;
+
+/**
+ * GET /analytics/fiscal/documents. `locationId` je filter, ne autorizacija: servis ga proverava
+ * naspram tenanta iz tokena. Datumi su kalendarski dani u vremenskoj zoni lokacije.
+ */
+export class FiscalDocumentsQueryDto {
+  @ApiProperty({ description: 'ID lokacije' })
+  @IsUUID()
+  locationId!: string;
+
+  @ApiPropertyOptional({ description: 'Početni dan (YYYY-MM-DD), uključivo' })
+  @IsOptional()
+  @IsString()
+  @Matches(BUSINESS_DATE_RE, { message: 'from mora biti u formatu YYYY-MM-DD' })
+  @IsRealDate()
+  from?: string;
+
+  @ApiPropertyOptional({ description: 'Krajnji dan (YYYY-MM-DD), uključivo' })
+  @IsOptional()
+  @IsString()
+  @Matches(BUSINESS_DATE_RE, { message: 'to mora biti u formatu YYYY-MM-DD' })
+  @IsRealDate()
+  to?: string;
+
+  @ApiPropertyOptional({ enum: FISCAL_INVOICE_TYPES })
+  @IsOptional()
+  @IsIn(FISCAL_INVOICE_TYPES)
+  type?: string;
+
+  @ApiPropertyOptional({ enum: ['Sale', 'Refund'] })
+  @IsOptional()
+  @IsIn(['Sale', 'Refund'])
+  transactionType?: string;
+
+  @ApiPropertyOptional({ enum: ['succeeded', 'failed_terminal'] })
+  @IsOptional()
+  @IsIn(['succeeded', 'failed_terminal'])
+  status?: string;
+
+  @ApiPropertyOptional({ description: 'nextCursor iz prethodnog odgovora' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  cursor?: string;
+
+  @ApiPropertyOptional({ description: '1-200, podrazumevano 50' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+/** GET /analytics/fiscal/summary: opseg je obavezan i ograničen kao kod cash/KDS izveštaja. */
+export class FiscalSummaryQueryDto {
+  @ApiProperty({ description: 'ID lokacije' })
+  @IsUUID()
+  locationId!: string;
+
+  @ApiProperty({ description: 'Početni dan (YYYY-MM-DD), uključivo' })
+  @IsString()
+  @Matches(BUSINESS_DATE_RE, { message: 'from mora biti u formatu YYYY-MM-DD' })
+  from!: string;
+
+  @ApiProperty({ description: 'Krajnji dan (YYYY-MM-DD), uključivo' })
+  @IsString()
+  @Matches(BUSINESS_DATE_RE, { message: 'to mora biti u formatu YYYY-MM-DD' })
+  @ValidRequiredRange()
+  to!: string;
 }
