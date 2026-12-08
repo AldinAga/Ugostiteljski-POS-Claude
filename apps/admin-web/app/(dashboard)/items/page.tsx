@@ -84,7 +84,8 @@ export default function ItemsPage() {
   return (
     <div>
       <PageHeader
-        title="Zalihe artikala"
+        title="Artikli"
+        description="Katalog artikala i njihove osnovne podatke."
         actions={
           canCreate && (
             <button

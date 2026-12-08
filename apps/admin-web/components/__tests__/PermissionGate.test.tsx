@@ -131,16 +131,16 @@ describe('PermissionRequired', () => {
 });
 
 describe('visibleNavigation', () => {
-  it('hides Zaposlenici without tenancy.users.manage', () => {
+  it('hides Zaposleni without tenancy.users.manage', () => {
     const names = visibleNavigation([]).map((item) => item.name);
-    expect(names).not.toContain('Zaposlenici');
+    expect(names).not.toContain('Zaposleni');
     expect(names).not.toContain('Izveštaji');
     expect(names).not.toContain('Postavke');
   });
 
-  it('shows Zaposlenici with tenancy.users.manage', () => {
+  it('shows Zaposleni with tenancy.users.manage', () => {
     const names = visibleNavigation([PERMISSIONS.TENANCY_USERS_MANAGE]).map((item) => item.name);
-    expect(names).toContain('Zaposlenici');
+    expect(names).toContain('Zaposleni');
     expect(names).not.toContain('Izveštaji');
   });
 

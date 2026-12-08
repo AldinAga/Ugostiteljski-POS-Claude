@@ -79,7 +79,7 @@ export const navigation: readonly NavItem[] = [
   { name: 'Magacin', href: '/magacin', icon: Boxes, anyOf: [STOCK] },
   { name: 'Raspored stolova', href: '/tables', icon: Armchair, anyOf: [PERMISSIONS.VENUE_VIEW] },
   { name: 'Nabava', href: '/procurement', icon: ShoppingCart, anyOf: [STOCK] },
-  { name: 'Zaposlenici', href: '/staff', icon: Users, anyOf: [PERMISSIONS.TENANCY_USERS_MANAGE] },
+  { name: 'Zaposleni', href: '/staff', icon: Users, anyOf: [PERMISSIONS.TENANCY_USERS_MANAGE] },
   {
     name: 'Izveštaji',
     href: '/reports',
