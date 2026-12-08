@@ -28,6 +28,7 @@ import {
   NotificationFeedItem,
   NotificationSeverity,
   NotificationStatus,
+  isEmptyDailySummary,
   isUnacknowledged,
   occurrenceLabel,
   severityLabel,
@@ -107,7 +108,7 @@ export function AlertsScreen() {
     errorMessage: 'Nije moguće učitati obaveštenja.',
   });
 
-  const items = useMemo(() => sortAlerts(feed.data ?? []), [feed.data]);
+  const items = useMemo(() => sortAlerts((feed.data ?? []).filter((i) => !isEmptyDailySummary(i))), [feed.data]);
   const summary = useMemo(() => summarizeAlerts(items), [items]);
 
   const onAcknowledge = useCallback(async (item: NotificationFeedItem) => {

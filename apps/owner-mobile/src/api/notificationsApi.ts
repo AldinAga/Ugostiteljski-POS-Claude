@@ -128,6 +128,18 @@ export function isUnacknowledged(item: NotificationFeedItem): boolean {
   return item.deliveryStatus !== 'delivered';
 }
 
+/**
+ * A daily summary of a day with no orders and no revenue tells the owner
+ * nothing and, because summaries never recover, piles up as "active" rows that
+ * bury real alerts. Rows raised before the payload carried the numbers are kept.
+ */
+export function isEmptyDailySummary(item: NotificationFeedItem): boolean {
+  if (item.eventType !== "sales.daily_summary" || !item.payload) return false;
+  const p = item.payload;
+  const revenue = p.revenueMinor ?? p.revenue;
+  return p.orders === 0 && revenue === 0;
+}
+
 export interface AlertSummary {
   total: number;
   active: number;
