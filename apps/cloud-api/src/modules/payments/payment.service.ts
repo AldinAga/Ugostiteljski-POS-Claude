@@ -706,24 +706,62 @@ export class PaymentService {
        * a closed session and stamp every ordinary close as stale.
        */
       partOfClose?: boolean;
+      /**
+       * Optional client key (migration 0053), unique per tenant. The insert is the claim: a
+       * repeat returns the ORIGINAL movement and writes nothing, so a retried or double-tapped
+       * cash-out cannot pay twice. A repeat that disagrees on type or amount is a bug in the
+       * caller and is refused (409), never answered with a lookalike.
+       */
+      idempotencyKey?: string;
     },
     db: any = this.db
   ) {
     const run = async (tx: any) => {
       const session = await this.ensureCashSession(data.cashSessionId, tx, data.tenantId);
-      const [movement] = await tx
-        .insert(schema.cashMovements)
-        .values({
-          id: crypto.randomUUID(),
-          cashSessionId: data.cashSessionId,
-          type: data.type as any,
-          amountMinor: data.amountMinor,
-          paymentId: data.paymentId,
-          employeeId: data.employeeId,
-          note: data.note,
-          createdAt: new Date(),
-        })
-        .returning();
+      const row = {
+        id: crypto.randomUUID(),
+        cashSessionId: data.cashSessionId,
+        type: data.type as any,
+        amountMinor: data.amountMinor,
+        paymentId: data.paymentId,
+        employeeId: data.employeeId,
+        note: data.note,
+        createdAt: new Date(),
+      };
+      let movement: any;
+      if (data.idempotencyKey) {
+        const claimed = await tx
+          .insert(schema.cashMovements)
+          .values({ ...row, tenantId: data.tenantId, idempotencyKey: data.idempotencyKey })
+          .onConflictDoNothing({
+            target: [schema.cashMovements.tenantId, schema.cashMovements.idempotencyKey],
+          })
+          .returning();
+        if (claimed.length === 0) {
+          const [original] = await tx
+            .select()
+            .from(schema.cashMovements)
+            .where(
+              and(
+                eq(schema.cashMovements.tenantId, data.tenantId),
+                eq(schema.cashMovements.idempotencyKey, data.idempotencyKey)
+              )
+            )
+            .limit(1);
+          if (!original) throw new Error('cash movement idempotency conflict without a row');
+          if (original.type !== data.type || original.amountMinor !== data.amountMinor) {
+            throw new ConflictException({
+              code: 'IDEMPOTENCY_KEY_REUSED',
+              message: 'Isti ključ je već upotrebljen za drugo kretanje kase.',
+            });
+          }
+          // A replay changes nothing, including the closed-session stale stamp below.
+          return original;
+        }
+        movement = claimed[0];
+      } else {
+        [movement] = await tx.insert(schema.cashMovements).values(row).returning();
+      }
 
       if (session.status !== 'open' && !data.partOfClose) {
         await tx

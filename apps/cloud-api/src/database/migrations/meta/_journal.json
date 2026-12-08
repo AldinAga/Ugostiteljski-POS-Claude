@@ -372,6 +372,13 @@
       "when": 1790000000000,
       "tag": "0052_fiscal_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1790100000000,
+      "tag": "0053_cash_movement_idempotency",
+      "breakpoints": true
     }
   ]
 }

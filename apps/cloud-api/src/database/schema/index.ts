@@ -1022,10 +1022,18 @@ export const cashMovements = pgTable(
     paymentId: uuid('payment_id').references(() => payments.id, { onDelete: 'set null' }),
     employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
     note: text('note'),
+    // Set together or not at all (CHECK in migration 0053): the key a client may send so a repeat
+    // returns this movement instead of writing a second one. tenant_id exists only to scope it.
+    tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
+    idempotencyKey: varchar('idempotency_key', { length: 100 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     sessionIdx: index('cash_movements_session_idx').on(table.cashSessionId, table.createdAt),
+    idempotencyIdx: uniqueIndex('cash_movements_tenant_idempotency_key_idx').on(
+      table.tenantId,
+      table.idempotencyKey
+    ),
   })
 );
 

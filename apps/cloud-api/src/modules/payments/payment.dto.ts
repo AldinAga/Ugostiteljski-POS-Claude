@@ -198,6 +198,16 @@ export class CreateCashMovementDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Ključ idempotentnosti (jedinstven po tenant-u): ponovljen zahtev vraća prvo kretanje.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  idempotencyKey?: string;
 }
 
 export class ApplyDiscountDto {
