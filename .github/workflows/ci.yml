@@ -492,7 +492,9 @@ jobs:
         # runMigrations() with no top-level call, so `tsx src/database/migrate.ts`
         # exits 0 having migrated nothing. If site-gateway schema validation is
         # wanted, it needs its own job and a real CLI entrypoint in that file.
-        run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
+        # The boot-time runner the images use: `drizzle-kit migrate` exits 1 with no diagnostics on
+        # this project (see infrastructure/docker/migrate.js). It reads DATABASE_URL.
+        run: NODE_PATH="$PWD/apps/cloud-api/node_modules" MIGRATIONS_DIR="$PWD/apps/cloud-api/src/database/migrations" node infrastructure/docker/migrate.js
 
   #############################################################################
   # build - compile all packages
@@ -634,7 +636,9 @@ jobs:
       # DATABASE_URL is already set at this job's env: level (above), reused
       # here without redeclaring it.
       - name: Migrate database for analytics Postgres tests
-        run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
+        # The boot-time runner the images use: `drizzle-kit migrate` exits 1 with no diagnostics on
+        # this project (see infrastructure/docker/migrate.js). It reads DATABASE_URL.
+        run: NODE_PATH="$PWD/apps/cloud-api/node_modules" MIGRATIONS_DIR="$PWD/apps/cloud-api/src/database/migrations" node infrastructure/docker/migrate.js
 
       # Runs every spec under test/postgres/, not only the analytics one — the
       # tier's jest config matches the directory. tier-liveness.postgres.spec.ts
