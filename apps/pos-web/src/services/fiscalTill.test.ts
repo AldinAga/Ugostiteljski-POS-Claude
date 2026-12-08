@@ -12,8 +12,13 @@ vi.mock('@/api/gatewayClient', () => ({
   },
 }));
 
-const { listFiscalDocuments, listRecentFiscalDocuments, refundFiscalInvoice, copyFiscalInvoice, issueAdvance } =
-  await import('./fiscal');
+const {
+  listFiscalDocuments,
+  listRecentFiscalDocuments,
+  refundFiscalInvoice,
+  copyFiscalInvoice,
+  issueAdvance,
+} = await import('./fiscal');
 
 function doc(overrides: Partial<FiscalDocument> = {}): FiscalDocument {
   return {
@@ -172,10 +177,23 @@ describe('till flow outcomes: wording follows the action, kinds stay honest', ()
     }
   });
 
-  it('advance in required mode keeps the blocked state (no receipt-less advance)', () => {
+  it('a call that threw is unknown in EVERY mode for refund, copy and advance, with no sale wording', () => {
+    for (const mode of ['required', 'optional', 'disabled'] as const) {
+      for (const action of ['refund', 'copy', 'advance'] as const) {
+        const outcome = resolveFiscalUiOutcomeForError(mode, action);
+        expect(outcome.kind).toBe('unknown');
+        expect(outcome.message).not.toContain('Uplata je evidentirana');
+      }
+    }
+    expect(resolveFiscalUiOutcomeForError('required', 'sale').kind).toBe('blocked');
+  });
+
+  it('advance in required mode keeps the blocked state for a terminal document (no receipt-less advance)', () => {
     expect(
       resolveFiscalUiOutcome('required', doc({ status: 'failed_terminal' }), 'advance').kind
     ).toBe('blocked');
-    expect(resolveFiscalUiOutcomeForError('required', 'advance').kind).toBe('blocked');
+    expect(
+      resolveFiscalUiOutcome('required', doc({ status: 'failed_terminal' }), 'advance').message
+    ).not.toContain('Uplata je evidentirana');
   });
 });

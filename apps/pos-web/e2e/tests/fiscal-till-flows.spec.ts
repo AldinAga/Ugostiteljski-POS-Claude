@@ -67,7 +67,7 @@ test('Storno: confirm, fiscal storno, then the cash-out as its own explicit step
   // The gateway refuses a storno without the cloud-signed assertion, as for voids.
   expect(refund.headers['x-employee-assertion']).toBeTruthy();
 
-  await dialog.getByRole('button', { name: 'Evidentiraj povraćaj novca' }).click();
+  await dialog.getByRole('button', { name: 'Gotovina iz kase' }).click();
   await expect(dialog).toContainText('Povraćaj novca evidentiran.');
   const [movement] = backend.matching(
     'POST',
@@ -92,7 +92,7 @@ test('Storno with the gateway unreachable says unknown, never done', async ({ pa
 
   await expect(dialog.getByRole('alert')).toContainText('Ne znamo da li je storno izdat');
   await expect(dialog).not.toContainText('Storno račun izdat.');
-  await expect(dialog.getByRole('button', { name: 'Evidentiraj povraćaj novca' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Gotovina iz kase' })).toHaveCount(0);
 });
 
 test('Storno that the gateway only registered is pending, with no cash-out and no second storno', async ({
@@ -108,7 +108,7 @@ test('Storno that the gateway only registered is pending, with no cash-out and n
 
   await expect(dialog.getByRole('alert')).toContainText('Ne storniraj ponovo.');
   await expect(dialog.getByRole('button', { name: 'Storniraj', exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Evidentiraj povraćaj novca' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Gotovina iz kase' })).toHaveCount(0);
 });
 
 test('Kopija: confirm, issue once, success', async ({ page, backend }) => {

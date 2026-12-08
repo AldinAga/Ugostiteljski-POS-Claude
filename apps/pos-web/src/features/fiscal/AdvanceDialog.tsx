@@ -5,6 +5,7 @@ import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalC
 import { config } from '@/utils/config';
 import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
+import { DialogShell } from './DialogShell';
 import { outcomeFromError, useSingleFlight } from './fiscalFlow';
 import { OutcomeNotice } from './OutcomeNotice';
 
@@ -13,7 +14,16 @@ interface AdvanceDialogProps {
   currency: string;
   locationId: string | null;
   employeeId: string | undefined;
-  onClose(): void;
+  /** Set when an earlier attempt ended unknown: the SAME key and amount are re-sent. */
+  initial?: AdvanceDraft;
+  /** A draft is returned only while the outcome is unknown; null once it is definitive. */
+  onClose(unresolved: AdvanceDraft | null): void;
+}
+
+export interface AdvanceDraft {
+  key: string;
+  amountText: string;
+  paymentType: PaymentType;
 }
 
 /** "1200" or "1.200,50" or "1200,5" (whole dinars + optional 1-2 decimals) -> minor units, else null. */
@@ -34,21 +44,27 @@ export function AdvanceDialog({
   currency,
   locationId,
   employeeId,
+  initial,
   onClose,
 }: AdvanceDialogProps) {
   const issue = useSingleFlight();
-  const [amountText, setAmountText] = useState('');
-  const [paymentType, setPaymentType] = useState<PaymentType>('Cash');
+  const [amountText, setAmountText] = useState(initial?.amountText ?? '');
+  const [paymentType, setPaymentType] = useState<PaymentType>(initial?.paymentType ?? 'Cash');
   const [confirming, setConfirming] = useState(false);
   const [outcome, setOutcome] = useState<FiscalUiOutcome | null>(null);
   const [attempted, setAttempted] = useState(false);
-  // One key per dialog: a retry after an unknown outcome reuses it, so it cannot become a second advance.
-  const [advanceKey] = useState(() => crypto.randomUUID());
+  // The key outlives the dialog while the outcome is unknown (the parent keeps it), so a retry --
+  // also after closing and reopening -- cannot become a second advance.
+  const [advanceKey] = useState(() => initial?.key ?? crypto.randomUUID());
+  const resuming = !!initial && !attempted;
 
   const amountMinor = parseAmountMinor(amountText);
+  const close = () =>
+    onClose(outcome?.kind === 'unknown' ? { key: advanceKey, amountText, paymentType } : null);
 
   async function handleIssue() {
     if (amountMinor === null || (attempted && outcome?.kind !== 'unknown')) return;
+    if (!employeeId) return;
     await issue.run(async () => {
       setAttempted(true);
       try {
@@ -69,13 +85,20 @@ export function AdvanceDialog({
   }
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Novi avans">
+    <DialogShell label="Novi avans" onEscape={issue.busy ? undefined : close}>
       <div className="modal-card item-dialog">
         <div className="item-dialog-head">
           <h2 className="modal-title">Novi avans</h2>
         </div>
         <div className="item-dialog-body">
-          {!attempted && !confirming && (
+          {resuming && (
+            <div className="banner banner--warning" role="alert">
+              Prethodni pokušaj nije potvrđen — moguće da je avans već izdat. Osvežite listu ili
+              pokušajte ponovo: šalje se isti zahtev (iznos{' '}
+              {formatMinor(amountMinor ?? 0, currency)}).
+            </div>
+          )}
+          {!attempted && !confirming && !resuming && (
             <>
               <label>
                 Iznos avansa
@@ -114,10 +137,10 @@ export function AdvanceDialog({
           {outcome && <OutcomeNotice outcome={outcome} />}
         </div>
         <div className="modal-actions item-dialog-actions">
-          <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={onClose}>
+          <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={close}>
             {attempted ? 'Zatvori' : 'Odustani'}
           </TouchButton>
-          {!attempted && !confirming && (
+          {!attempted && !confirming && !resuming && (
             <TouchButton
               variant="primary"
               size="lg"
@@ -127,18 +150,18 @@ export function AdvanceDialog({
               Dalje
             </TouchButton>
           )}
-          {((!attempted && confirming) || outcome?.kind === 'unknown') && (
+          {((!attempted && confirming) || resuming || outcome?.kind === 'unknown') && (
             <TouchButton
               variant="primary"
               size="lg"
               disabled={issue.busy}
               onClick={() => void handleIssue()}
             >
-              {outcome?.kind === 'unknown' ? 'Pokušaj ponovo' : 'Izdaj avans'}
+              {resuming || outcome?.kind === 'unknown' ? 'Pokušaj ponovo' : 'Izdaj avans'}
             </TouchButton>
           )}
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }

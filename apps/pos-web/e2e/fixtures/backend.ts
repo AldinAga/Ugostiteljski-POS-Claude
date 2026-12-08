@@ -399,6 +399,7 @@ const PUBLIC_CLOUD_PATHS = new Set(['/employees/verify-pin']);
 
 async function installBackend(page: Page, backend: Backend, scenario: BackendScenario) {
   let order: ServerOrder | null = null;
+  const movementNotes: string[] = [];
   let itemSeq = 0;
   let orderSeq = 0;
   // The cookie session. The real browser holds an HttpOnly cookie that JS never sees; the page
@@ -663,7 +664,22 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
 
       // Contract: payment.controller.ts::createCashMovement -> 201 with the movement row.
       if (method === 'POST' && path === `/payments/cash-sessions/${CASH_SESSION_ID}/movements`) {
+        const posted = parseBody(route) as { note?: string } | null;
+        if (posted?.note) movementNotes.push(posted.note);
         await json(route, 201, { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01' });
+        return;
+      }
+
+      // The till re-reads the shift's movements before offering or posting a storno payout.
+      if (method === 'GET' && path === `/payments/cash-sessions/${CASH_SESSION_ID}/movements`) {
+        const items = movementNotes.map((note, i) => ({ id: `m${i}`, type: 'refund', note }));
+        await json(route, 200, {
+          items,
+          total: items.length,
+          page: 1,
+          pageSize: 200,
+          pageCount: 1,
+        });
         return;
       }
 

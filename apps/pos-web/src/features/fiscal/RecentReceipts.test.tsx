@@ -86,6 +86,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   cloud.get.mockReset();
   cloud.post.mockReset();
   gateway.get.mockReset();
@@ -261,12 +262,12 @@ describe('Refund dialog', () => {
     expect(host.querySelector('[data-outcome="success"]')?.textContent).toContain('ST-1');
     // The fiscal storno has NOT moved money by itself.
     expect(cloud.post).not.toHaveBeenCalled();
-    await click('Evidentiraj povraćaj novca');
+    await click('Gotovina iz kase');
     expect(cloud.post).toHaveBeenCalledWith('/payments/cash-sessions/shift-1/movements', {
       type: 'refund',
       amountMinor: 12000,
       employeeId: 'emp-1',
-      note: 'Storno računa ABCD-1',
+      note: 'Storno računa ST-1 [r1]',
     });
     expect(host.textContent).toContain('Povraćaj novca evidentiran.');
   });
@@ -277,7 +278,7 @@ describe('Refund dialog', () => {
     cloud.post.mockRejectedValue(new Error('boom'));
     await openRefund();
     await click('Storniraj');
-    await click('Evidentiraj povraćaj novca');
+    await click('Gotovina iz kase');
     expect(host.textContent).toContain('Povraćaj novca nije evidentiran');
     expect(host.textContent).not.toContain('Povraćaj novca evidentiran.');
   });
@@ -289,7 +290,7 @@ describe('Refund dialog', () => {
     expect(host.querySelector('[data-outcome="retry-later"]')?.textContent).toContain(
       'Ne storniraj ponovo.'
     );
-    expect(button('Evidentiraj povraćaj novca')).toBeUndefined();
+    expect(button('Gotovina iz kase')).toBeUndefined();
     expect(button('Storniraj')).toBeUndefined();
   });
 
@@ -300,7 +301,7 @@ describe('Refund dialog', () => {
     expect(host.querySelector('[data-outcome="not-issued"]')?.textContent).toContain(
       'Obavestite supervizora.'
     );
-    expect(button('Evidentiraj povraćaj novca')).toBeUndefined();
+    expect(button('Gotovina iz kase')).toBeUndefined();
   });
 
   it('gateway unreachable -> unknown, never "done", and no second tap', async () => {
@@ -466,7 +467,7 @@ describe('Advance dialog', () => {
     expect(gateway.post.mock.calls[1][1].orderId).toBe(gateway.post.mock.calls[0][1].orderId);
   });
 
-  it('required mode + terminal failure keeps the blocked (error) state for an advance', async () => {
+  it('required mode + terminal advance keeps a blocked state with advance wording, never the sale text', async () => {
     gateway.get.mockImplementation(async (url: string) =>
       url === '/fiscal/profiles'
         ? { profiles: [], effectiveComplianceMode: 'required' }
@@ -480,6 +481,8 @@ describe('Advance dialog', () => {
     await typeAmount('100');
     await click('Dalje');
     await click('Izdaj avans');
-    expect(host.querySelector('[data-outcome="blocked"]')).not.toBeNull();
+    expect(host.querySelector('[data-outcome="blocked"]')?.textContent).not.toContain(
+      'Uplata je evidentirana'
+    );
   });
 });

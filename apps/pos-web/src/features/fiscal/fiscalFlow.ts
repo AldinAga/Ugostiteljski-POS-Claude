@@ -107,3 +107,41 @@ export function outcomeFromError(
   }
   return resolveFiscalUiOutcomeForError(mode, action);
 }
+
+/**
+ * "Proveri listu" after an unknown copy/storno: re-read the list and say whether a matching
+ * document now exists. It cannot prove absence (the gateway may still be retrying), so the
+ * not-found text does not claim nothing was issued.
+ */
+export function useListCheck(
+  document: FiscalDocumentListItem,
+  kind: 'copy' | 'refund',
+  loadList: () => Promise<FiscalDocumentListItem[] | null>
+) {
+  const flight = useSingleFlight();
+  const [result, setResult] = useState<string | null>(null);
+  const noun = kind === 'copy' ? 'Kopija' : 'Storno';
+  async function check() {
+    await flight.run(async () => {
+      const list = await loadList();
+      if (!list) {
+        setResult('Lista se ne može učitati. Pokušajte ponovo.');
+        return;
+      }
+      const found = list.some((d) =>
+        kind === 'copy'
+          ? d.invoice_type === 'Copy' && d.referent_document_number === document.invoice_number
+          : d.id === document.id
+            ? !!d.refundedBy
+            : d.transaction_type === 'Refund' &&
+              d.referent_document_number === document.invoice_number
+      );
+      setResult(
+        found
+          ? `${noun} je ${kind === 'copy' ? 'pronađena' : 'pronađen'} u listi.`
+          : `${noun} nije ${kind === 'copy' ? 'pronađena' : 'pronađen'} u listi.`
+      );
+    });
+  }
+  return { busy: flight.busy, result, check };
+}

@@ -87,6 +87,10 @@ const ACTION_MESSAGES: Record<
   },
 };
 
+// The sale wording says the payment is recorded; that is false for an advance, so it has its own.
+const ADVANCE_REQUIRED_TERMINAL_MESSAGE =
+  'Avansni račun NIJE fiskalizovan, a fiskalni izlaz je OBAVEZAN za ovu lokaciju. Obavestite supervizora pre nego što primite novac.';
+
 /**
  * Only a sale closing and an advance (money taken, the customer would hold no receipt) may block
  * under 'required' mode. A refund or copy has nothing to block: it shows the honest state.
@@ -114,7 +118,11 @@ export function resolveFiscalUiOutcome(
   }
 
   if (mode === 'required' && mayBlock(action) && isFiscalGenuinelyFailed(document)) {
-    return { kind: 'blocked', message: REQUIRED_TERMINAL_MESSAGE, blocked: true };
+    return {
+      kind: 'blocked',
+      message: action === 'advance' ? ADVANCE_REQUIRED_TERMINAL_MESSAGE : REQUIRED_TERMINAL_MESSAGE,
+      blocked: true,
+    };
   }
 
   // optional/disabled mode with a genuine failure: not blocking, but nothing will retry it.
@@ -131,7 +139,10 @@ export function resolveFiscalUiOutcomeForError(
   mode: FiscalComplianceMode,
   action: FiscalAction = 'sale'
 ): FiscalUiOutcome {
-  if (mode === 'required' && mayBlock(action)) {
+  // Only closing a sale blocks on a call that threw. For refund, copy and advance the answer is
+  // 'unknown' in EVERY mode: it must offer a retry (an advance retry reuses its key, so it cannot
+  // duplicate), and the sale wording ("Uplata je evidentirana") would be false for them.
+  if (mode === 'required' && action === 'sale') {
     // We don't know whether the gateway will retry this on its own (the call to the gateway
     // itself failed), so under REQUIRED mode we can't assume it's safe -- block rather than
     // silently auto-continuing.

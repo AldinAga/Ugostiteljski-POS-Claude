@@ -1,16 +1,16 @@
 import { useState } from 'react';
 import { TouchButton } from '@/components';
-import { apiClient } from '@/api/client';
-import { resolveOpenCashSession } from '@/features/payment/useOpenCashSession';
 import {
   refundFiscalInvoice,
   type FiscalComplianceMode,
+  type FiscalDocument,
   type FiscalDocumentListItem,
 } from '@/services/fiscal';
 import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
-import { extractErrorMessage } from '@/utils/errors';
 import { formatMinor } from '@/utils/money';
-import { outcomeFromError, refundEligibility, useSingleFlight } from './fiscalFlow';
+import { CashOutAction } from './CashOutAction';
+import { DialogShell } from './DialogShell';
+import { outcomeFromError, refundEligibility, useListCheck, useSingleFlight } from './fiscalFlow';
 import { OutcomeNotice } from './OutcomeNotice';
 
 interface RefundDialogProps {
@@ -19,16 +19,19 @@ interface RefundDialogProps {
   currency: string;
   locationId: string | null;
   employeeId: string | undefined;
-  /** `changed`: a storno was attempted, so the caller must re-read the document list. */
-  onClose(changed: boolean): void;
+  /** An earlier attempt on this document ended unknown: it may already exist. */
+  warnPossiblyIssued: boolean;
+  /** Re-reads the list (also refreshing the screen); null when the gateway cannot be asked. */
+  loadList(): Promise<FiscalDocumentListItem[] | null>;
+  /** `changed`: a storno was attempted (re-read the list); `unknown`: its outcome is not known. */
+  onClose(changed: boolean, unknown: boolean): void;
 }
-
-type CashOut = { state: 'idle' } | { state: 'done' } | { state: 'failed'; message: string };
 
 /**
  * Storno (full refund) of one fiscal document. The fiscal storno and the money going out of the
  * till are TWO explicit steps (owner decision): the fiscal document never claims money moved,
- * and a failed storno never implies a payout.
+ * and a failed storno never implies a payout. Step 2 lives in CashOutAction, which is also
+ * offered later on the storno's row in the list.
  */
 export function RefundDialog({
   document,
@@ -36,13 +39,15 @@ export function RefundDialog({
   currency,
   locationId,
   employeeId,
+  warnPossiblyIssued,
+  loadList,
   onClose,
 }: RefundDialogProps) {
   const storno = useSingleFlight();
-  const payout = useSingleFlight();
   const [outcome, setOutcome] = useState<FiscalUiOutcome | null>(null);
+  const [refundDoc, setRefundDoc] = useState<FiscalDocument | null>(null);
   const [attempted, setAttempted] = useState(false);
-  const [cashOut, setCashOut] = useState<CashOut>({ state: 'idle' });
+  const listCheck = useListCheck(document, 'refund', loadList);
 
   // Re-checked here, not only where the button is drawn: a stale list must not offer a second storno.
   const eligibility = refundEligibility(document);
@@ -50,60 +55,35 @@ export function RefundDialog({
   const when = document.sdc_date_time
     ? new Date(document.sdc_date_time).toLocaleString('sr-RS')
     : '';
+  const unknown = outcome?.kind === 'unknown';
+  const close = () => onClose(attempted, unknown);
 
   async function handleRefund() {
     if (!eligibility.ok || attempted || !employeeId) return;
     await storno.run(async () => {
       setAttempted(true);
       try {
-        setOutcome(
-          resolveFiscalUiOutcome(
-            mode,
-            await refundFiscalInvoice(document.id, employeeId ?? ''),
-            'refund'
-          )
-        );
+        const result = await refundFiscalInvoice(document.id, employeeId);
+        setRefundDoc(result);
+        setOutcome(resolveFiscalUiOutcome(mode, result, 'refund'));
       } catch (error) {
         setOutcome(outcomeFromError(error, mode, 'refund'));
       }
     });
   }
 
-  async function handleCashOut() {
-    if (!locationId) return;
-    await payout.run(async () => {
-      try {
-        const session = await resolveOpenCashSession(locationId);
-        if (session.status !== 'open') {
-          setCashOut({
-            state: 'failed',
-            message: 'Nema poznate otvorene smene — povraćaj novca nije evidentiran.',
-          });
-          return;
-        }
-        await apiClient.post(`/payments/cash-sessions/${session.id}/movements`, {
-          type: 'refund',
-          amountMinor: document.total_amount_minor,
-          employeeId,
-          note: `Storno računa ${document.invoice_number ?? document.id}`,
-        });
-        setCashOut({ state: 'done' });
-      } catch (error) {
-        setCashOut({
-          state: 'failed',
-          message: `Povraćaj novca nije evidentiran: ${extractErrorMessage(error)}`,
-        });
-      }
-    });
-  }
-
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Storno računa">
+    <DialogShell label="Storno računa" onEscape={storno.busy ? undefined : close}>
       <div className="modal-card item-dialog">
         <div className="item-dialog-head">
           <h2 className="modal-title">Storno računa</h2>
         </div>
         <div className="item-dialog-body">
+          {warnPossiblyIssued && !attempted && (
+            <div className="banner banner--warning" role="alert">
+              Moguće da je storno već izdat — osvežite listu.
+            </div>
+          )}
           {!eligibility.ok ? (
             <div className="banner banner--warning" role="alert">
               {eligibility.reason ?? 'Za ovaj dokument storno nije moguć.'}
@@ -116,37 +96,32 @@ export function RefundDialog({
           )}
           {storno.busy && <p role="status">Fiskalizacija storna…</p>}
           {outcome && <OutcomeNotice outcome={outcome} />}
-          {outcome?.kind === 'success' && cashOut.state !== 'done' && (
+          {unknown && (
             <div>
-              <p>Evidentirajte povraćaj novca: {amount}.</p>
               <TouchButton
-                variant="primary"
-                size="lg"
-                disabled={payout.busy}
-                onClick={() => void handleCashOut()}
+                variant="secondary"
+                size="md"
+                disabled={listCheck.busy}
+                onClick={() => void listCheck.check()}
               >
-                {payout.busy ? 'Evidentiranje…' : 'Evidentiraj povraćaj novca'}
+                Proveri listu
               </TouchButton>
+              {listCheck.result && <p role="status">{listCheck.result}</p>}
             </div>
           )}
-          {cashOut.state === 'done' && (
-            <div className="banner banner--success" role="status">
-              Povraćaj novca evidentiran.
-            </div>
-          )}
-          {cashOut.state === 'failed' && (
-            <div className="banner banner--error" role="alert">
-              {cashOut.message}
-            </div>
+          {outcome?.kind === 'success' && refundDoc && (
+            <CashOutAction
+              refundId={refundDoc.id}
+              refundNumber={refundDoc.invoice_number}
+              amountMinor={document.total_amount_minor}
+              currency={currency}
+              locationId={locationId}
+              employeeId={employeeId}
+            />
           )}
         </div>
         <div className="modal-actions item-dialog-actions">
-          <TouchButton
-            variant="secondary"
-            size="lg"
-            disabled={storno.busy || payout.busy}
-            onClick={() => onClose(attempted)}
-          >
+          <TouchButton variant="secondary" size="lg" disabled={storno.busy} onClick={close}>
             {attempted ? 'Zatvori' : 'Odustani'}
           </TouchButton>
           {eligibility.ok && !attempted && (
@@ -161,6 +136,6 @@ export function RefundDialog({
           )}
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }

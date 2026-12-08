@@ -8,7 +8,8 @@ import {
 } from '@/services/fiscal';
 import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
-import { AdvanceDialog } from './AdvanceDialog';
+import { AdvanceDialog, type AdvanceDraft } from './AdvanceDialog';
+import { CashOutAction } from './CashOutAction';
 import { CopyDialog } from './CopyDialog';
 import {
   FISCAL_PERMISSIONS,
@@ -72,16 +73,23 @@ export function RecentReceipts({
   const [documents, setDocuments] = useState<Loaded>({ state: 'loading' });
   const [mode, setMode] = useState<FiscalComplianceMode>('required');
   const [active, setActive] = useState<Active>(null);
+  // Attempts whose outcome is unknown, kept across close/reopen so the cashier is warned instead of
+  // tapping again into a possible duplicate. In memory only: a reload re-reads the list anyway.
+  const [unknownKeys, setUnknownKeys] = useState<ReadonlySet<string>>(new Set());
+  const [advanceDraft, setAdvanceDraft] = useState<AdvanceDraft | null>(null);
 
   const canRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund);
   const canCopy = hasPermission(permissions, FISCAL_PERMISSIONS.copy);
   const canAdvance = hasPermission(permissions, FISCAL_PERMISSIONS.advance);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<FiscalDocumentListItem[] | null> => {
     try {
-      setDocuments({ state: 'ready', documents: await listRecentFiscalDocuments() });
+      const list = await listRecentFiscalDocuments();
+      setDocuments({ state: 'ready', documents: list });
+      return list;
     } catch {
       setDocuments({ state: 'unavailable' });
+      return null;
     }
   }, []);
 
@@ -91,12 +99,31 @@ export function RecentReceipts({
 
   useEffect(() => {
     if (!locationId) return;
-    void getFiscalComplianceMode(getActiveTenantId(), locationId).then(setMode);
+    // Fail closed: if the lookup itself throws, behave as 'required' (the strictest wording).
+    getFiscalComplianceMode(getActiveTenantId(), locationId)
+      .then(setMode)
+      .catch(() => setMode('required'));
   }, [locationId]);
 
-  function closeDialog(changed: boolean) {
+  function closeDialog(changed: boolean, unknown = false) {
+    const closing = active;
     setActive(null);
+    if (closing && closing.kind !== 'advance') {
+      const key = `${closing.kind}:${closing.document.id}`;
+      setUnknownKeys((prev) => {
+        const next = new Set(prev);
+        if (unknown) next.add(key);
+        else if (changed) next.delete(key);
+        return next;
+      });
+    }
     if (changed) void load();
+  }
+
+  function closeAdvance(unresolved: AdvanceDraft | null) {
+    setActive(null);
+    setAdvanceDraft(unresolved);
+    void load();
   }
 
   function renderRows(list: FiscalDocumentListItem[]) {
@@ -105,6 +132,21 @@ export function RecentReceipts({
         {list.map((doc) => {
           const refund = refundEligibility(doc);
           const copy = copyEligibility(doc);
+          const refundNoteId = `fiscal-note-refund-${doc.id}`;
+          const copyNoteId = `fiscal-note-copy-${doc.id}`;
+          const showRefundNote = canRefund && !refund.ok && !!refund.reason;
+          const showCopyNote = canCopy && !copy.ok && !!copy.reason;
+          // A button is described by the reasons shown beside it, so a screen reader hears why
+          // the sibling action is missing.
+          const describedBy =
+            [showRefundNote && refundNoteId, showCopyNote && copyNoteId]
+              .filter(Boolean)
+              .join(' ') || undefined;
+          const cashOut =
+            canRefund &&
+            doc.transaction_type === 'Refund' &&
+            doc.invoice_type !== 'Copy' &&
+            doc.status === 'succeeded';
           return (
             <li key={doc.id} className="fiscal-doc-row">
               <span>
@@ -116,6 +158,7 @@ export function RecentReceipts({
                 <TouchButton
                   variant="secondary"
                   size="sm"
+                  aria-describedby={describedBy}
                   onClick={() => setActive({ kind: 'copy', document: doc })}
                 >
                   Kopija
@@ -125,16 +168,31 @@ export function RecentReceipts({
                 <TouchButton
                   variant="danger"
                   size="sm"
+                  aria-describedby={describedBy}
                   onClick={() => setActive({ kind: 'refund', document: doc })}
                 >
                   Storno
                 </TouchButton>
               )}
-              {canRefund && !refund.ok && refund.reason && (
-                <span className="fiscal-doc-note">{refund.reason}</span>
+              {showRefundNote && (
+                <span className="fiscal-doc-note" id={refundNoteId}>
+                  {refund.ok ? '' : refund.reason}
+                </span>
               )}
-              {canCopy && !copy.ok && copy.reason && (
-                <span className="fiscal-doc-note">{copy.reason}</span>
+              {showCopyNote && (
+                <span className="fiscal-doc-note" id={copyNoteId}>
+                  {copy.ok ? '' : copy.reason}
+                </span>
+              )}
+              {cashOut && (
+                <CashOutAction
+                  refundId={doc.id}
+                  refundNumber={doc.invoice_number}
+                  amountMinor={doc.total_amount_minor}
+                  currency={currency}
+                  locationId={locationId}
+                  employeeId={employeeId}
+                />
               )}
             </li>
           );
@@ -189,6 +247,8 @@ export function RecentReceipts({
           currency={currency}
           locationId={locationId}
           employeeId={employeeId}
+          warnPossiblyIssued={unknownKeys.has(`refund:${active.document.id}`)}
+          loadList={load}
           onClose={closeDialog}
         />
       )}
@@ -197,6 +257,8 @@ export function RecentReceipts({
           document={active.document}
           mode={mode}
           employeeId={employeeId}
+          warnPossiblyIssued={unknownKeys.has(`copy:${active.document.id}`)}
+          loadList={load}
           onClose={closeDialog}
         />
       )}
@@ -206,7 +268,8 @@ export function RecentReceipts({
           currency={currency}
           locationId={locationId}
           employeeId={employeeId}
-          onClose={() => closeDialog(true)}
+          initial={advanceDraft ?? undefined}
+          onClose={closeAdvance}
         />
       )}
     </section>
