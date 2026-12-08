@@ -34,7 +34,7 @@ npm run dev           # development with hot reload (tsx watch)
 
 ```bash
 npm run build
-npm start             # node dist/main.js
+npm start             # node dist/boot.js
 ```
 
 ## Configuration

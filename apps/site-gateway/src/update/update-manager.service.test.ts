@@ -33,6 +33,7 @@ async function writeVersionedBundle(dir: string, version: string): Promise<void>
   await fs.mkdir(path.join(dir, 'web', 'pos'), { recursive: true });
   await fs.mkdir(path.join(dir, 'web', 'kds'), { recursive: true });
   await fs.writeFile(path.join(dir, 'dist', 'main.js'), '');
+  await fs.writeFile(path.join(dir, 'dist', 'boot.js'), '');
   await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ version }));
 }
 

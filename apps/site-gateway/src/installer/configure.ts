@@ -183,7 +183,7 @@ export function renderWinswXml({ app, root }: { app: string; root: string }): st
     `  <name>${e('Ugostiteljski POS Gateway')}</name>`,
     `  <description>${e('Lokalni gateway za kasu i kuhinju (Ugostiteljski POS).')}</description>`,
     `  <executable>${e(win.join(app, 'node', 'node.exe'))}</executable>`,
-    `  <arguments>${e(`"${win.join(root, 'current', 'dist', 'main.js')}"`)}</arguments>`,
+    `  <arguments>${e(`"${win.join(root, 'current', 'dist', 'boot.js')}"`)}</arguments>`,
     `  <workingdirectory>${e(root)}</workingdirectory>`,
     `  <logpath>${e(win.join(root, 'logs'))}</logpath>`,
     '  <log mode="roll-by-size">',

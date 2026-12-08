@@ -56,14 +56,15 @@ export const clearPendingUpdate = (layout: InstallLayout) =>
 /**
  * Puts `current` back on `from`. The marker is dropped BEFORE asking for the restart, and also when
  * the rollback itself fails, so a failed rollback cannot turn into an endless restart loop: the
- * gateway stays up on the new version and the reason is in the log.
+ * gateway stays up on the new version and the reason is in the log. Returns whether a restart was
+ * requested.
  */
-async function rollBack(
+export async function rollBack(
   layout: InstallLayout,
   marker: PendingUpdate,
   reason: string,
   opts: { logger: Logger; restart: () => void }
-): Promise<void> {
+): Promise<boolean> {
   const { logger, restart } = opts;
   try {
     await rollbackTo(layout, marker.from);
@@ -73,7 +74,7 @@ async function rollBack(
       'Update nije uspeo, a vraćanje na prethodnu verziju takođe nije; ostaje nova verzija'
     );
     await clearPendingUpdate(layout);
-    return;
+    return false;
   }
   await clearPendingUpdate(layout);
   logger.error(
@@ -81,6 +82,7 @@ async function rollBack(
     'Update nije uspeo; vraćena je prethodna verzija'
   );
   restart();
+  return true;
 }
 
 /**

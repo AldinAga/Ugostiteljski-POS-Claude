@@ -121,12 +121,12 @@ describe('mergeEnv', () => {
 });
 
 describe('renderWinswXml', () => {
-  it('renderWinswXml escapes a path with spaces and & and points at current\\dist\\main.js', () => {
+  it('renderWinswXml escapes a path with spaces and & and points at current\\dist\\boot.js',() => {
     const xml = renderWinswXml({ app: 'C:\\Program Files\\A & B', root: 'D:\\Gate <x> & y' });
     expect(xml).toContain(`<id>${SERVICE_NAME}</id>`);
     expect(xml).toContain('<executable>C:\\Program Files\\A &amp; B\\node\\node.exe</executable>');
     expect(xml).toContain(
-      '<arguments>&quot;D:\\Gate &lt;x&gt; &amp; y\\current\\dist\\main.js&quot;</arguments>'
+      '<arguments>&quot;D:\\Gate &lt;x&gt; &amp; y\\current\\dist\\boot.js&quot;</arguments>'
     );
     expect(xml).toContain('<workingdirectory>D:\\Gate &lt;x&gt; &amp; y</workingdirectory>');
     expect(xml).toContain('<logpath>D:\\Gate &lt;x&gt; &amp; y\\logs</logpath>');

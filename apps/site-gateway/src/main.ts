@@ -56,7 +56,12 @@ import {
   RESTART_EXIT_CODE,
   trackConnections,
 } from './core/shutdown.js';
-import { beginPendingBoot, checkLocalReady, finishPendingBoot } from './update/pending-update.js';
+import {
+  beginPendingBoot,
+  checkLocalReady,
+  finishPendingBoot,
+  type PendingUpdate,
+} from './update/pending-update.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -74,7 +79,11 @@ import {
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 
-async function bootstrap() {
+/**
+ * `pending` comes from boot.ts, which already counted this boot; undefined means it did not (no
+ * install layout known there), and then the boot is counted here.
+ */
+export async function bootstrap(pending?: PendingUpdate | null) {
   // ADR-0022 secrets wiring (site-gateway side — cloud-api is the reference
   // implementation, this follows the same four-step pattern unchanged). Must
   // run BEFORE loadConfig(), same constraint as cloud-api's resolveRequiredSecrets:
@@ -105,10 +114,13 @@ async function bootstrap() {
   // An update that restarted us is judged here. The boot is counted before anything else can
   // crash, and a new version that keeps failing is rolled back instead of crash-looping.
   const installsRoot = config.UPDATE_INSTALLS_ROOT ?? defaultInstallsRoot(config.dataDir);
-  const pendingUpdate = await beginPendingBoot(
-    { installsRoot },
-    { logger, restart: () => process.exit(RESTART_EXIT_CODE) }
-  );
+  const pendingUpdate =
+    pending !== undefined
+      ? pending
+      : await beginPendingBoot(
+          { installsRoot },
+          { logger, restart: () => process.exit(RESTART_EXIT_CODE) }
+        );
 
   const db = createDatabase(config.database);
   logger.info('Database connected');
@@ -551,7 +563,3 @@ async function bootstrap() {
   }
 }
 
-bootstrap().catch((err) => {
-  console.error('Failed to start gateway:', err);
-  process.exit(1);
-});

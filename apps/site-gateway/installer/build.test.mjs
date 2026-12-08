@@ -112,6 +112,7 @@ describe('verifyStage', () => {
     mkdirSync(app);
     const problems = verifyStage(app);
     for (const file of [
+      'dist/boot.js',
       'dist/main.js',
       'dist/database/schema.sql',
       'dist/installer/configure.js',

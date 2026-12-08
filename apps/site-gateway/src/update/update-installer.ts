@@ -147,7 +147,7 @@ export async function backupCurrentInstall(layout: InstallLayout): Promise<strin
 }
 
 /** What a bundle must hold to run as `current`; a zip missing any of these boots into a crash loop. */
-const REQUIRED_BUNDLE_PATHS = ['dist/main.js', 'node_modules', 'package.json', 'web/pos', 'web/kds'];
+const REQUIRED_BUNDLE_PATHS = ['dist/boot.js', 'dist/main.js','node_modules', 'package.json', 'web/pos', 'web/kds'];
 
 /**
  * ADR-0021 step 7: extract (copy, in this environment — the "download+

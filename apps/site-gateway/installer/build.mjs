@@ -30,6 +30,7 @@ const SERVICE_EXE = 'UgostiteljskiPOS-Gateway.exe';
 export const REQUIRED_STAGE_FILES = [
   'package.json',
   'installer-defaults.json',
+  'dist/boot.js',
   'dist/main.js',
   'dist/database/schema.sql',
   'dist/installer/configure.js',
