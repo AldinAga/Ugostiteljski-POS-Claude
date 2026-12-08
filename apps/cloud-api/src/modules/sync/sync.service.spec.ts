@@ -1560,7 +1560,9 @@ describe('SyncService', () => {
           'payload.order_id'
         );
         expect(check(t, { location_id: LOCATION, employee_id: LOCATION })).toBeNull();
-        expect(check(t, { location_id: LOCATION, employee_id: 'nope' })).toBe('payload.employee_id');
+        expect(check(t, { location_id: LOCATION, employee_id: 'nope' })).toBe(
+          'payload.employee_id'
+        );
         expect(check(t, { location_id: LOCATION, employee_id: null })).toBeNull();
         expect(check(t, { location_id: 'nope' })).toBe('payload.location_id');
         expect(check(t, {})).toBe('payload.location_id');

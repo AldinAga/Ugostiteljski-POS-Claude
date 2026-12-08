@@ -84,7 +84,10 @@ describe('FiscalMirrorService: events refused before any query', () => {
     ['an unparseable sdc_date_time', { sdc_date_time: 'yesterday-ish' }],
     ['no usable timestamp at all', { completed_at: null, created_at: null }],
     ['a non-uuid order id', { order_id: 'order-1' }],
-    ['a gateway-keyed order id (order_key is the place for that)', { order_id: 'advance:' + 'a'.repeat(8) }],
+    [
+      'a gateway-keyed order id (order_key is the place for that)',
+      { order_id: 'advance:' + 'a'.repeat(8) },
+    ],
     ['a non-uuid employee id', { employee_id: 'emp-1' }],
   ])('rejects %s', async (_name, o) => {
     const res = await apply(created(o as Record<string, unknown>));
