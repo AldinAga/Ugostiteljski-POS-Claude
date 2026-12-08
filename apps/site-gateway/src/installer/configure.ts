@@ -14,12 +14,14 @@ import {
   appendFileSync,
   existsSync,
   promises as fsp,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -142,14 +144,30 @@ interface EnvWriteOps {
   rm: (file: string, opts: { force: boolean }) => Promise<void>;
 }
 
+/** Writes and fsyncs before close, so the rename below can never publish a file that is still only in cache. */
+async function writeFileDurable(file: string, data: string, encoding: 'utf8'): Promise<void> {
+  const handle = await fsp.open(file, 'wx');
+  try {
+    await handle.writeFile(data, encoding);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Temp file + rename: a failed write can never truncate the owner's existing `.env`. */
 export async function writeEnvAtomic(
   envPath: string,
   text: string,
   ops: Partial<EnvWriteOps> = {}
 ): Promise<void> {
-  const { writeFile, rename, rm } = { ...(fsp as unknown as EnvWriteOps), ...ops };
-  const tmp = `${envPath}.tmp`;
+  const { writeFile, rename, rm } = {
+    ...(fsp as unknown as EnvWriteOps),
+    writeFile: writeFileDurable,
+    ...ops,
+  };
+  // Unique and exclusive ('wx'): a pre-planted `.env.tmp` link is never written through.
+  const tmp = `${envPath}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     await writeFile(tmp, text, 'utf8');
     await rename(tmp, envPath);
@@ -238,8 +256,8 @@ function serviceExe(app: string): string {
 /**
  * After `icacls <root>` the folder must be reachable by SYSTEM, Administrators and LocalService
  * only. Counts the entries instead of matching names: the names are localized, the count is not.
- * shortcut: names are only checked against an English deny list (Everyone, Users, ...); add a
- * SID-based listing if a localized "Users" group ever slips through.
+ * The English deny list below is only a second net; the language-independent allow-list over SIDs
+ * is `checkAclSddl`, run on `icacls /save` output.
  */
 export function checkAcl(root: string, icaclsOutput: string): string | null {
   const principals: string[] = [];
@@ -258,9 +276,60 @@ export function checkAcl(root: string, icaclsOutput: string): string | null {
     : `Prava pristupa nad folderom ${root} nisu ograničena na SYSTEM, Administratore i LocalService (nađeno: ${principals.join(', ') || 'ništa'}).`;
 }
 
+// SDDL trustees (alias and full SID) of the only three principals allowed on the folder.
+const ALLOWED_TRUSTEES = new Map([
+  ['SY', SYSTEM_SID],
+  [SYSTEM_SID, SYSTEM_SID],
+  ['BA', ADMINISTRATORS_SID],
+  [ADMINISTRATORS_SID, ADMINISTRATORS_SID],
+  ['LS', LOCAL_SERVICE_SID],
+  [LOCAL_SERVICE_SID, LOCAL_SERVICE_SID],
+]);
+
+/**
+ * Language-independent ACL check on the text `icacls <root> /save <file>` writes (path line, then
+ * the DACL as SDDL with SIDs): every ACE must name SYSTEM, Administrators or LocalService, and all
+ * three must be present. A localized "Everyone"/"Users" is an unknown SID here, so it is refused.
+ */
+export function checkAclSddl(root: string, saved: string): string | null {
+  const dacl = saved.split(/\r?\n/).find((l) => /^﻿?D:[A-Z]*\(/.test(l.trim()));
+  const trustees = [...(dacl ?? '').matchAll(/\(([^()]*)\)/g)].map(
+    (m) => m[1]!.split(';')[5]?.toUpperCase() ?? ''
+  );
+  // icacls /save may or may not carry the owner; when it does, only SYSTEM/Administrators pass.
+  const owner = /(?:^|\r?\n)﻿?O:([^:\r\n]*?)(?:G:|D:|S:|$|\r?\n)/.exec(saved)?.[1]?.toUpperCase();
+  if (owner !== undefined && !['SY', 'BA', SYSTEM_SID, ADMINISTRATORS_SID].includes(owner)) {
+    return `Vlasnik foldera ${root} nije SYSTEM ni Administratori (${owner}).`;
+  }
+  const found = new Set<string>();
+  const foreign: string[] = [];
+  for (const t of trustees) {
+    const sid = ALLOWED_TRUSTEES.get(t);
+    if (sid) found.add(sid);
+    else foreign.push(t || '?');
+  }
+  return foreign.length === 0 && found.size === 3
+    ? null
+    : `Prava pristupa nad folderom ${root} nisu ograničena na SYSTEM, Administratore i LocalService (SID-ovi: ${trustees.join(', ') || 'ništa'}).`;
+}
+
+/** `icacls /save` writes UTF-16LE; fall back to UTF-8 so a differently encoded file is still read. */
+function readSavedAcl(file: string): string {
+  const buf = readFileSync(file);
+  return buf.includes(0) ? buf.toString('utf16le') : buf.toString('utf8');
+}
+
 /** First step of an install: secrets written afterwards are never world-readable. */
 export function aclSteps({ root }: { root: string }): Step[] {
   return [
+    {
+      // A folder pre-created by someone else keeps that owner through /grant, and an owner can
+      // always rewrite the ACL; take ownership first (exit 0 is the proof, /save has no owner).
+      label: 'Preuzimanje vlasništva nad folderom podataka',
+      file: 'icacls',
+      args: [root, '/setowner', `*${ADMINISTRATORS_SID}`],
+      okExitCodes: [0],
+    },
     {
       // DPAPI LocalMachine scope means the ACL is the real protection of cloud-link.json.
       label: 'Podešavanje prava pristupa nad folderom podataka',
@@ -281,6 +350,13 @@ export function aclSteps({ root }: { root: string }): Step[] {
       args: [root],
       okExitCodes: [0],
       check: (r) => checkAcl(root, r.stdout),
+    },
+    {
+      label: 'Provera prava pristupa po SID-ovima',
+      file: 'icacls',
+      args: [root, '/save', win.join(root, 'logs', 'acl-check.txt')],
+      okExitCodes: [0],
+      check: () => checkAclSddl(root, readSavedAcl(win.join(root, 'logs', 'acl-check.txt'))),
     },
   ];
 }
@@ -351,6 +427,9 @@ export function serviceSteps({ app }: { app: string }): Step[] {
         'protocol=TCP',
         `localport=${GATEWAY_PORT}`,
         'profile=private',
+        // Tablets and the kitchen screen sit in the same subnet; nothing routed gets in.
+        'remoteip=LocalSubnet',
+        `program=${win.join(app, 'node', 'node.exe')}`,
       ],
       okExitCodes: [0],
     },
@@ -567,6 +646,25 @@ export function rootProblem(root: string): string | null {
   return null;
 }
 
+/**
+ * Root, its parent and the folders the installer writes into must be real directories: a link
+ * planted there by a lower-privileged user would send admin writes (log, ACL, .env) elsewhere.
+ * `current` is deliberately not listed; it is our own junction.
+ */
+export function reparseProblem(root: string, lstat: typeof lstatSync = lstatSync): string | null {
+  const dirs = [path.dirname(root), root, ...['logs', 'installs', 'data'].map((n) => path.join(root, n))];
+  for (const dir of dirs) {
+    let isLink = false;
+    try {
+      isLink = lstat(dir).isSymbolicLink(); // junctions report true too
+    } catch {
+      continue; // absent: created later, by us
+    }
+    if (isLink) return `Folder ${dir} je veza (junction ili symlink); instalacija se prekida iz bezbednosnih razloga.`;
+  }
+  return null;
+}
+
 function appProblem(app: string, fileExists: (file: string) => boolean): string | null {
   if (!/^[A-Za-z]:[\\/]/.test(app) || app.split(/[\\/]/).includes('..')) {
     return `--app mora biti apsolutna putanja sa oznakom diska: „${app}”.`;
@@ -610,6 +708,11 @@ export async function main(
   const badRoot = rootProblem(root);
   if (badRoot) {
     process.stderr.write(`${badRoot}\n`);
+    return 1;
+  }
+  const linked = reparseProblem(root);
+  if (linked) {
+    process.stderr.write(`${linked}\n`);
     return 1;
   }
   const logs = path.join(root, 'logs');

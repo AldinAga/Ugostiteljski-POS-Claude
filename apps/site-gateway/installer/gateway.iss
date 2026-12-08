@@ -56,6 +56,10 @@ Source: "{#StageDir}\preflight\components\lan-urls.js"; DestName: "preflight-lan
 Source: "{#StageDir}\node\*"; DestDir: "{app}\node"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\service\*"; DestDir: "{app}\service"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "stalna-adresa.html"; DestDir: "{app}\uputstvo"; Flags: ignoreversion
+; Admin-run copy of configure.js (it imports siblings under dist\ and needs package.json for "type": "module").
+; The data root is writable by LocalService (self-update writes installs\), so admin must never execute from there.
+Source: "{#StageDir}\app\dist\*"; DestDir: "{app}\installer\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\app\package.json"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "{#StageDir}\app\*"; DestDir: "{commonappdata}\{#GatewayRoot}\installs\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Code]
@@ -587,7 +591,7 @@ begin
   ResultCode := -1;
   ConfigureFailed := True;
   NodePath := ExpandConstant('{app}\node\node.exe');
-  ScriptPath := GatewayRootDir + '\installs\{#AppVersion}\dist\installer\configure.js';
+  ScriptPath := ExpandConstant('{app}\installer\dist\installer\configure.js');
   Params := QuoteArg(ScriptPath) +
     ' --app ' + QuoteArg(ExpandConstant('{app}')) +
     ' --root ' + QuoteArg(GatewayRootDir) +
@@ -817,86 +821,10 @@ begin
     PreflightAddresses.Free;
 end;
 
-// After a failed first install {root}\current may not exist; fall back to the newest installs\<version>.
-// Compares dotted versions per numeric segment (0.10.0 > 0.9.0). A non-numeric or missing segment counts as 0.
-// Names that compare equal numerically (e.g. 1.0 and 1.0.0) fall back to a text compare so the result is deterministic.
-function CompareVersions(A, B: String): Integer;
-var
-  PA, PB, VA, VB: Integer;
-  SA, SB: String;
-begin
-  Result := 0;
-  SA := A;
-  SB := B;
-  while (SA <> '') or (SB <> '') do
-  begin
-    PA := Pos('.', SA);
-    if PA > 0 then
-    begin
-      VA := StrToIntDef(Copy(SA, 1, PA - 1), 0);
-      Delete(SA, 1, PA);
-    end
-    else
-    begin
-      VA := StrToIntDef(SA, 0);
-      SA := '';
-    end;
-    PB := Pos('.', SB);
-    if PB > 0 then
-    begin
-      VB := StrToIntDef(Copy(SB, 1, PB - 1), 0);
-      Delete(SB, 1, PB);
-    end
-    else
-    begin
-      VB := StrToIntDef(SB, 0);
-      SB := '';
-    end;
-    if VA <> VB then
-    begin
-      if VA > VB then
-        Result := 1
-      else
-        Result := -1;
-      exit;
-    end;
-  end;
-  Result := CompareText(A, B);
-  if Result > 0 then
-    Result := 1
-  else if Result < 0 then
-    Result := -1;
-end;
-
+// Uninstall runs the Program Files copy of configure.js, never anything under the LocalService-writable data root.
 function FindUninstallConfigureScript: String;
-var
-  FindRec: TFindRec;
-  InstallsDir, Best: String;
 begin
-  Result := GatewayRootDir + '\current\dist\installer\configure.js';
-  if FileExists(Result) then
-    exit;
-
-  InstallsDir := GatewayRootDir + '\installs';
-  Best := '';
-  if FindFirst(InstallsDir + '\*', FindRec) then
-  try
-    repeat
-      if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
-        (FindRec.Name <> '.') and (FindRec.Name <> '..') and
-        FileExists(InstallsDir + '\' + FindRec.Name + '\dist\installer\configure.js') and
-        ((Best = '') or (CompareVersions(FindRec.Name, Best) > 0)) then
-        Best := FindRec.Name;
-    until not FindNext(FindRec);
-  finally
-    FindClose(FindRec);
-  end;
-
-  if Best <> '' then
-  begin
-    Result := InstallsDir + '\' + Best + '\dist\installer\configure.js';
-    Log('current is missing; uninstalling with ' + Result);
-  end;
+  Result := ExpandConstant('{app}\installer\dist\installer\configure.js');
 end;
 
 function RunUninstallConfigure(var FailureText: String): Boolean;
