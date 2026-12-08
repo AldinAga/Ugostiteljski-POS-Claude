@@ -136,14 +136,14 @@ describe('GET /analytics/fiscal/* (e2e)', () => {
     expect(Reflect.getMetadata(MODULE_KEY, AnalyticsController)).toBe('analytics');
   });
 
-  it('passes the AUTHENTICATED tenant to the list, whatever the query says', async () => {
+  it('passes the AUTHENTICATED tenant to the list; a tenant in the query is refused', async () => {
     const res = await get(
       app,
       `${docs}&type=Normal&limit=10&tenantId=${OTHER_TENANT}`,
       tokens.reports
     );
-    // tenantId is not a whitelisted query field, so the request is refused outright
-    expect(res.status).toBe(400);
+    // TenancyGuard refuses a tenant in the query that is not the token's tenant
+    expect(res.status).toBe(403);
     expect(fiscal.listDocuments).not.toHaveBeenCalled();
 
     const ok = await get(app, `${docs}&type=Normal&limit=10`, tokens.reports);
