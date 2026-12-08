@@ -618,8 +618,8 @@ importers:
   apps/pos-web:
     dependencies:
       '@platform/fiscal-rs':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
       '@platform/money':
         specifier: 0.2.1
         version: 0.2.1
@@ -724,8 +724,8 @@ importers:
         specifier: ^11.0.1
         version: 11.3.0
       '@platform/fiscal-rs':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
       '@platform/licensing':
         specifier: 0.3.0
         version: 0.3.0
@@ -4111,8 +4111,8 @@ packages:
     resolution: {integrity: sha512-SEeaJLb3qBNF/OaXnaR1NmmBbFYk1zC0ZH/52fATcRPLFg/p791YrcyFFy44Bo9sLaGuSuLp5Q6axbb/O+v/RA==}
     engines: {node: ^14.18.0 || >=16.0.0}
 
-  '@platform/fiscal-rs@0.1.1':
-    resolution: {integrity: sha512-ecesBGXUQZCqpljGGqa6un4MTCk3IqpeYRyuAszGuwIdNwXSBfv8cKVhec3pCEMh3E9wtdpvBw67BDeQyyI9cg==}
+  '@platform/fiscal-rs@0.1.2':
+    resolution: {integrity: sha512-5xZtcWJ4StZsGpEQVzuz6Yda5FqCeActEU/pakQLW5YoxEFOf8yjoX4f2LIaajJn9R+zxYkgvpYbWe090HmaYg==}
     engines: {node: '>=20'}
 
   '@platform/licensing@0.3.0':
@@ -15416,7 +15416,7 @@ snapshots:
 
   '@pkgr/core@0.3.6': {}
 
-  '@platform/fiscal-rs@0.1.1': {}
+  '@platform/fiscal-rs@0.1.2': {}
 
   '@platform/licensing@0.3.0': {}
 
