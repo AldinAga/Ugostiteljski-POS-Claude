@@ -13,6 +13,7 @@ import {
 import { useAuthStore } from '@/stores/auth-store';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { OnboardingStepKey } from '@/types';
 
 const STEP_TITLES: Record<OnboardingStepKey, string> = {
@@ -495,10 +496,10 @@ export default function PrvoPokretanjePage() {
   if (!canManage) {
     return (
       <div className="admin-card p-6">
-        <h1 className="text-xl font-bold admin-heading">Prvo pokretanje</h1>
-        <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-          Prvo pokretanje može da obavi vlasnik lokala.
-        </p>
+        <PageHeader
+          title="Prvo pokretanje"
+          description="Prvo pokretanje može da obavi vlasnik lokala."
+        />
       </div>
     );
   }
@@ -526,12 +527,10 @@ export default function PrvoPokretanjePage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold admin-heading">Prvo pokretanje</h1>
-        <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Nekoliko koraka do prve porudžbine. Napredak se čuva, pa možete nastaviti kad god želite.
-        </p>
-      </div>
+      <PageHeader
+        title="Prvo pokretanje"
+        description="Nekoliko koraka do prve porudžbine. Napredak se čuva, pa možete nastaviti kad god želite."
+      />
 
       <ol className="mb-6 grid grid-cols-3 gap-2 sm:grid-cols-6" aria-label="Koraci">
         {progress.steps.map((s) => (

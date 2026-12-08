@@ -31,6 +31,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type {
   Category,
   CreateCategoryDto,
@@ -210,14 +211,10 @@ export default function CatalogPage() {
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold admin-heading">Katalog</h1>
-          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Kategorije i proizvodi menija — dodajte vrste jela/pića i njihove slike.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Katalog"
+        description="Kategorije i proizvodi menija — dodajte vrste jela/pića i njihove slike."
+      />
 
       {!canManage && (
         <p className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">

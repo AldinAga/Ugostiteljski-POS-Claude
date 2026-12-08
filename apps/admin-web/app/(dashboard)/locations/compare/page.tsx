@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { useOwnerDashboard } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { OwnerLocationMetrics } from '@/types';
 
 type SortKey = 'revenue' | 'orderCount' | 'averageTicket' | 'revenueChangePct';
@@ -75,17 +76,15 @@ export default function LocationsComparePage() {
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold admin-heading">Poređenje lokacija</h1>
-          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Promet, broj narudžbina i prosječan račun po lokaciji, danas naspram juče.
-          </p>
-        </div>
-        <Link href="/locations" className="text-sm text-primary-600 hover:underline">
-          Nazad na lokacije
-        </Link>
-      </div>
+      <PageHeader
+        title="Poređenje lokacija"
+        description="Promet, broj narudžbina i prosječan račun po lokaciji, danas naspram juče."
+        actions={
+          <Link href="/locations" className="text-sm text-primary-600 hover:underline">
+            Nazad na lokacije
+          </Link>
+        }
+      />
 
       {!canView ? (
         <div className="admin-card p-6 text-center text-gray-500 dark:text-gray-400">
@@ -104,9 +103,7 @@ export default function LocationsComparePage() {
         <div className="admin-card flex flex-col items-center gap-2 p-10 text-center text-gray-500 dark:text-gray-400">
           <Store className="h-8 w-8" strokeWidth={1.5} />
           <p className="font-medium text-gray-700 dark:text-gray-300">Samo jedna lokacija</p>
-          <p className="text-sm">
-            Poređenje ima smisla tek kad tenant ima dve ili više lokacija.
-          </p>
+          <p className="text-sm">Poređenje ima smisla tek kad tenant ima dve ili više lokacija.</p>
         </div>
       ) : (
         <div className="overflow-x-auto admin-card">

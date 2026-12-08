@@ -33,6 +33,7 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { copyText, selectElementText } from '@/lib/clipboard';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import { QrCode } from '@/components/QrCode';
 import { PendingDevices } from './PendingDevices';
 import type { DevicePairingCode, DeviceSummary, GatewayCandidate } from '@/types';
@@ -362,10 +363,10 @@ export default function ConnectRestaurantPage() {
   if (!canManage) {
     return (
       <div className="admin-card p-6">
-        <h1 className="text-xl font-bold admin-heading">Povezivanje restorana</h1>
-        <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-          Za povezivanje restorana potrebna je dozvola za upravljanje postavkama.
-        </p>
+        <PageHeader
+          title="Povezivanje restorana"
+          description="Za povezivanje restorana potrebna je dozvola za upravljanje postavkama."
+        />
       </div>
     );
   }
@@ -374,13 +375,10 @@ export default function ConnectRestaurantPage() {
   const startPage = `${origin}/uredjaj`;
   return (
     <div className="mx-auto max-w-3xl">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold admin-heading">Povezivanje restorana</h1>
-        <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Povežite lokalni server (gateway) u restoranu sa oblakom, pa na njega kase i kuhinju.
-          Traje par minuta.
-        </p>
-      </div>
+      <PageHeader
+        title="Povezivanje restorana"
+        description="Povežite lokalni server (gateway) u restoranu sa oblakom, pa na njega kase i kuhinju. Traje par minuta."
+      />
 
       <ol className="mb-6 grid grid-cols-3 gap-2" aria-label="Koraci">
         {STEPS.map((s, i) => {
