@@ -218,7 +218,9 @@ export function TablesPage() {
           >
             QR kodovi
           </TouchButton>
-          {Object.values(FISCAL_PERMISSIONS).some((key) => hasPermission(user?.permissions, key)) && (
+          {Object.values(FISCAL_PERMISSIONS).some((key) =>
+            hasPermission(user?.permissions, key)
+          ) && (
             <TouchButton variant="secondary" size="sm" onClick={() => navigate('/fiscal')}>
               Nedavni računi
             </TouchButton>

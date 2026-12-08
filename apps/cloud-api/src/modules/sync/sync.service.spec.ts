@@ -1472,14 +1472,17 @@ describe('SyncService', () => {
           table === schemaModule.auditLogs
             ? { values: auditValues }
             : {
-                values: (v: unknown) => (inboxValues.push(v), {
-                  onConflictDoNothing: () => ({
-                    returning: async () => {
-                      writes.push('inbox');
-                      return [{ id: 'row-1' }];
-                    },
-                  }),
-                }),
+                values: (v: unknown) => (
+                  inboxValues.push(v),
+                  {
+                    onConflictDoNothing: () => ({
+                      returning: async () => {
+                        writes.push('inbox');
+                        return [{ id: 'row-1' }];
+                      },
+                    }),
+                  }
+                ),
               },
       };
       db.transaction = jest.fn(async (fn: (t: unknown) => unknown) => fn(tx));

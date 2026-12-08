@@ -258,10 +258,13 @@ describe('FiscalAnalyticsService (real SQL)', () => {
       const a = await makeTenant();
       const b = await makeTenant();
       await doc(a, { issuedAt: '2026-12-01T10:00:00Z', total: 500 });
-      await doc({ tenantId: b.tenantId, locationId: a.locationId }, {
-        issuedAt: '2026-12-01T11:00:00Z',
-        total: 99999,
-      });
+      await doc(
+        { tenantId: b.tenantId, locationId: a.locationId },
+        {
+          issuedAt: '2026-12-01T11:00:00Z',
+          total: 99999,
+        }
+      );
       const res = await service.summary({
         tenantId: a.tenantId,
         locationId: a.locationId,

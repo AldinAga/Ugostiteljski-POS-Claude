@@ -459,7 +459,9 @@ describe('FiscalMirrorService (real SQL)', () => {
         t.locationId
       );
       const results = await Promise.all(
-        ['N-1', 'N-2'].map((n) => apply(t, created(t.tenantId, t.locationId, { invoice_number: n })))
+        ['N-1', 'N-2'].map((n) =>
+          apply(t, created(t.tenantId, t.locationId, { invoice_number: n }))
+        )
       );
       expect(results.map((r) => r.result).sort()).toEqual(['rejected', 'stored']);
     });
