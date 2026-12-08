@@ -165,9 +165,10 @@ export default function LocationsPage() {
       />
 
       <div className="mb-4">
-        <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+        <label className="flex min-h-[40px] items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
           <input
             type="checkbox"
+            className="h-4 w-4 focus-visible:ring-2 focus-visible:ring-primary-600"
             checked={activeOnly}
             onChange={(e) => setActiveOnly(e.target.checked)}
           />
@@ -176,7 +177,7 @@ export default function LocationsPage() {
       </div>
 
       {error && (
-        <p role="alert" className="mb-4 text-sm text-red-600">
+        <p role="alert" className="mb-4 text-sm text-red-700 dark:text-red-400">
           {error}
         </p>
       )}
@@ -188,7 +189,7 @@ export default function LocationsPage() {
           aria-label={editing ? 'Uredi lokaciju' : 'Nova lokacija'}
         >
           <div className="flex flex-col">
-            <label htmlFor="name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="name" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Naziv
             </label>
             <input
@@ -196,11 +197,11 @@ export default function LocationsPage() {
               name="name"
               defaultValue={editing?.name ?? ''}
               required
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="code" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="code" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Kod
             </label>
             <input
@@ -208,18 +209,18 @@ export default function LocationsPage() {
               name="code"
               defaultValue={editing?.code ?? ''}
               required
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="type" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="type" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Tip
             </label>
             <select
               id="type"
               name="type"
               defaultValue={editing?.type ?? 'restaurant'}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             >
               {LOCATION_TYPES.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -233,7 +234,7 @@ export default function LocationsPage() {
             <div className="flex flex-col">
               <label
                 htmlFor="legalEntityId"
-                className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                className="mb-1 text-xs text-gray-600 dark:text-gray-400"
               >
                 Pravni subjekt
               </label>
@@ -242,7 +243,7 @@ export default function LocationsPage() {
                 name="legalEntityId"
                 required
                 defaultValue={legalEntities.find((entity) => entity.isDefault)?.id ?? ''}
-                className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
               >
                 <option value="">Odaberite pravni subjekt</option>
                 {legalEntities.map((entity) => (
@@ -253,14 +254,14 @@ export default function LocationsPage() {
                 ))}
               </select>
               {legalEntitiesQuery.isError && (
-                <span className="mt-1 text-xs text-red-600">
+                <span role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
                   Nije moguće učitati pravne subjekte.
                 </span>
               )}
               {!legalEntitiesQuery.isLoading &&
                 !legalEntitiesQuery.isError &&
                 legalEntities.length === 0 && (
-                  <span className="mt-1 text-xs text-gray-500">
+                  <span className="mt-1 text-xs text-gray-600 dark:text-gray-400">
                     Nema pravnih subjekata — lokaciju nije moguće kreirati bez njega.
                   </span>
                 )}
@@ -268,62 +269,62 @@ export default function LocationsPage() {
           )}
 
           <div className="flex flex-col">
-            <label htmlFor="street" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="street" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Ulica i broj
             </label>
             <input
               id="street"
               name="street"
               defaultValue={(editing?.address?.street as string) ?? ''}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="city" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="city" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Grad
             </label>
             <input
               id="city"
               name="city"
               defaultValue={(editing?.address?.city as string) ?? ''}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="postalCode" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="postalCode" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Poštanski broj
             </label>
             <input
               id="postalCode"
               name="postalCode"
               defaultValue={(editing?.address?.postalCode as string) ?? ''}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="country" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="country" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Država
             </label>
             <input
               id="country"
               name="country"
               defaultValue={(editing?.address?.country as string) ?? ''}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="timezone" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="timezone" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Vremenska zona
             </label>
             <input
               id="timezone"
               name="timezone"
               defaultValue={editing?.timezone ?? 'Europe/Belgrade'}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="currency" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="currency" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Valuta
             </label>
             <input
@@ -331,7 +332,7 @@ export default function LocationsPage() {
               name="currency"
               maxLength={3}
               defaultValue={editing?.currency ?? 'RSD'}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
 
@@ -345,22 +346,22 @@ export default function LocationsPage() {
 
       <div className="overflow-x-auto admin-card">
         {locationsQuery.isLoading ? (
-          <p role="status" className="p-6 text-center text-gray-500">
+          <p role="status" className="p-6 text-center text-gray-600 dark:text-gray-400">
             Učitavanje…
           </p>
         ) : locationsQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-600">
+          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
             Nije moguće učitati lokacije
             {locationsQuery.error instanceof Error ? `: ${locationsQuery.error.message}` : '.'}
           </p>
         ) : locations.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">
+          <p className="p-6 text-center text-gray-600 dark:text-gray-400">
             {canManage ? 'Nema lokacija. Dodajte prvu lokaciju.' : 'Nema lokacija.'}
           </p>
         ) : (
           <table className="min-w-full text-left text-sm">
             <caption className="sr-only">Popis lokacija</caption>
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-400">
               <tr>
                 <th scope="col" className="px-4 py-3">
                   Naziv
@@ -406,7 +407,7 @@ export default function LocationsPage() {
                       <div className="flex justify-end gap-3">
                         <button
                           type="button"
-                          className="text-primary-600 hover:underline"
+                          className="min-h-[40px] rounded px-1 text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
                           onClick={() => {
                             setEditing(location);
                             setError(null);
@@ -417,7 +418,7 @@ export default function LocationsPage() {
                         </button>
                         <button
                           type="button"
-                          className="text-red-600 hover:underline"
+                          className="min-h-[40px] rounded px-1 text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-red-400"
                           onClick={() => onToggleActive(location)}
                         >
                           {location.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
