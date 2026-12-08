@@ -74,8 +74,16 @@ const PAYLOAD_ID_RULES: Record<string, IdRule[]> = {
   ],
   // The gateway's fiscal_documents row is snake_case. Its own id is a 32-hex PFR RequestId, not
   // a uuid, so it is not listed; both events carry the same two ids.
-  'fiscal.document.created': [{ field: 'location_id' }, { field: 'order_id', optional: true }],
-  'fiscal.document.failed': [{ field: 'location_id' }, { field: 'order_id', optional: true }],
+  'fiscal.document.created': [
+    { field: 'location_id' },
+    { field: 'order_id', optional: true },
+    { field: 'employee_id', optional: true },
+  ],
+  'fiscal.document.failed': [
+    { field: 'location_id' },
+    { field: 'order_id', optional: true },
+    { field: 'employee_id', optional: true },
+  ],
 };
 
 const isUuid = (value: unknown): boolean => typeof value === 'string' && SYNC_UUID_RE.test(value);
@@ -101,10 +109,6 @@ export function findMalformedPayloadId(
     if (value === undefined || value === null) {
       if (rule.optional) continue;
       return `payload.${rule.field}`;
-    }
-    // The gateway files an Advance's order as 'advance:<uuid>'.
-    if (eventType?.toString().startsWith('fiscal.document.') && rule.field === 'order_id') {
-      if (typeof value === 'string') value = value.replace(/^advance:/, '');
     }
     if (rule.list) {
       if (!Array.isArray(value)) return `payload.${rule.field}`;

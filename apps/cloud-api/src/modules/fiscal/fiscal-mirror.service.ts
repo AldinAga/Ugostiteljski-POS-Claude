@@ -239,13 +239,21 @@ export class FiscalMirrorService {
     if (typeof total !== 'number' || !Number.isInteger(total) || total < 0 || total > INT4_MAX) {
       throw new Error('total_amount_minor is not a non-negative integer of minor units');
     }
+    // The REAL order id (an Advance shares it with the order's Normal Sale; the gateway's own
+    // 'advance:<id>' key is kept apart in order_key).
     let orderId: string | null = null;
     if (p.order_id !== undefined && p.order_id !== null) {
-      // The gateway files an Advance under 'advance:<uuid>' so it cannot collide with the real
-      // order's Normal Sale; the uuid is the advance's own key.
-      const raw = typeof p.order_id === 'string' ? p.order_id.replace(/^advance:/, '') : null;
-      if (raw === null || !SYNC_UUID_RE.test(raw)) throw new Error('order_id is not a UUID');
-      orderId = raw;
+      if (typeof p.order_id !== 'string' || !SYNC_UUID_RE.test(p.order_id)) {
+        throw new Error('order_id is not a UUID');
+      }
+      orderId = p.order_id;
+    }
+    let employeeId: string | null = null;
+    if (p.employee_id !== undefined && p.employee_id !== null) {
+      if (typeof p.employee_id !== 'string' || !SYNC_UUID_RE.test(p.employee_id)) {
+        throw new Error('employee_id is not a UUID');
+      }
+      employeeId = p.employee_id;
     }
 
     const issuedAt =
@@ -259,6 +267,8 @@ export class FiscalMirrorService {
       locationId,
       gatewayDocumentId: id,
       orderId,
+      orderKey: optString(p.order_key, 'order_key', 100),
+      employeeId,
       invoiceType: p.invoice_type,
       transactionType: p.transaction_type,
       totalAmountMinor: total,

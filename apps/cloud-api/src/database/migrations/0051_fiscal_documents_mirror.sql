@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS "fiscal_documents" (
   "location_id" uuid NOT NULL REFERENCES "locations"("id"),
   "gateway_document_id" varchar(64) NOT NULL,
   "order_id" uuid,
+  "order_key" varchar(100),
+  "employee_id" uuid,
   "invoice_type" varchar(16) NOT NULL,
   "transaction_type" varchar(8) NOT NULL,
   "status" varchar(20) NOT NULL,

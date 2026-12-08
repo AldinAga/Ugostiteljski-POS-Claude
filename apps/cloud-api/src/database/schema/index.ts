@@ -3319,6 +3319,12 @@ export const fiscalDocuments = pgTable(
     gatewayDocumentId: varchar('gateway_document_id', { length: 64 }).notNull(),
     // No FK: an offline order may sync after its fiscal document.
     orderId: uuid('order_id'),
+    // The gateway's own key for the order: 'advance:<id>' for an Advance (which shares the real
+    // order_id with the order's Normal Sale but must not collide with it), else the order id.
+    orderKey: varchar('order_key', { length: 100 }),
+    // Who issued a Refund/Copy (the gateway's signed employee assertion); null for a sale.
+    // No FK: informational, and the employee may be deactivated or removed later.
+    employeeId: uuid('employee_id'),
     invoiceType: varchar('invoice_type', { length: 16 }).notNull(),
     transactionType: varchar('transaction_type', { length: 8 }).notNull(),
     status: varchar('status', { length: 20 }).notNull(),

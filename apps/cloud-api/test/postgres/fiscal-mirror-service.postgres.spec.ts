@@ -301,22 +301,30 @@ describe('FiscalMirrorService (real SQL)', () => {
     expect(rowA).toMatchObject({ status: 'failed_terminal', invoiceNumber: null });
   });
 
-  it('an Advance keyed advance:<uuid> is stored under its uuid, failed or not', async () => {
+  it('an Advance keeps the real order id and its gateway key apart, with the issuing employee', async () => {
     const { tenantId, locationId } = await makeTenant();
     const advId = randomUUID();
+    const employeeId = randomUUID();
     await service.apply(
       tenantId,
       'fiscal.document.created',
       created(tenantId, locationId, {
         id: 'c'.repeat(32),
         invoice_type: 'Advance',
-        order_id: 'advance:' + advId,
+        order_id: advId,
+        order_key: 'advance:' + advId,
+        employee_id: employeeId,
         invoice_number: 'ADV-1',
       }),
       locationId
     );
     const [row] = await rows(tenantId, 'c'.repeat(32));
-    expect(row).toMatchObject({ invoiceType: 'Advance', orderId: advId });
+    expect(row).toMatchObject({
+      invoiceType: 'Advance',
+      orderId: advId,
+      orderKey: 'advance:' + advId,
+      employeeId,
+    });
   });
 
   it('a failed Refund keeps its referent', async () => {
