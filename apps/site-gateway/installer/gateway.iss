@@ -617,26 +617,15 @@ end;
 
 procedure UpdateFinishedPage;
 begin
-  if ConfigureFailed then
-  begin
-    WizardForm.FinishedHeadingLabel.Caption := 'Instalacija nije završena';
-    WizardForm.FinishedLabel.Caption := ConfigureFailureText;
-    WizardForm.FinishedLabel.Font.Color := clRed;
-    FinishAddressLabel.Visible := False;
-    StickerButton.Visible := False;
-    AdminButton.Visible := False;
-  end
-  else
-  begin
-    WizardForm.FinishedHeadingLabel.Caption := 'Gateway je spreman';
-    WizardForm.FinishedLabel.Caption :=
-      'Gateway radi kao Windows usluga i automatski se pokreće sa računarom.';
-    WizardForm.FinishedLabel.Font.Color := clWindowText;
-    FinishAddressLabel.Caption := 'Adresa za kase i kuhinju: ' + FirstAddress;
-    FinishAddressLabel.Visible := True;
-    StickerButton.Visible := True;
-    AdminButton.Visible := True;
-  end;
+  // A configure failure raises in RunConfigure and aborts Setup, so this page only ever shows success.
+  WizardForm.FinishedHeadingLabel.Caption := 'Gateway je spreman';
+  WizardForm.FinishedLabel.Caption :=
+    'Gateway radi kao Windows usluga i automatski se pokreće sa računarom.';
+  WizardForm.FinishedLabel.Font.Color := clWindowText;
+  FinishAddressLabel.Caption := 'Adresa za kase i kuhinju: ' + FirstAddress;
+  FinishAddressLabel.Visible := True;
+  StickerButton.Visible := True;
+  AdminButton.Visible := True;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -818,7 +807,56 @@ begin
 end;
 
 // After a failed first install {root}\current may not exist; fall back to the newest installs\<version>.
-// shortcut: newest = highest version folder name by text compare, fine while versions stay same-width.
+// Compares dotted versions per numeric segment (0.10.0 > 0.9.0). A non-numeric or missing segment counts as 0.
+// Names that compare equal numerically (e.g. 1.0 and 1.0.0) fall back to a text compare so the result is deterministic.
+function CompareVersions(A, B: String): Integer;
+var
+  PA, PB, VA, VB: Integer;
+  SA, SB: String;
+begin
+  Result := 0;
+  SA := A;
+  SB := B;
+  while (SA <> '') or (SB <> '') do
+  begin
+    PA := Pos('.', SA);
+    if PA > 0 then
+    begin
+      VA := StrToIntDef(Copy(SA, 1, PA - 1), 0);
+      Delete(SA, 1, PA);
+    end
+    else
+    begin
+      VA := StrToIntDef(SA, 0);
+      SA := '';
+    end;
+    PB := Pos('.', SB);
+    if PB > 0 then
+    begin
+      VB := StrToIntDef(Copy(SB, 1, PB - 1), 0);
+      Delete(SB, 1, PB);
+    end
+    else
+    begin
+      VB := StrToIntDef(SB, 0);
+      SB := '';
+    end;
+    if VA <> VB then
+    begin
+      if VA > VB then
+        Result := 1
+      else
+        Result := -1;
+      exit;
+    end;
+  end;
+  Result := CompareText(A, B);
+  if Result > 0 then
+    Result := 1
+  else if Result < 0 then
+    Result := -1;
+end;
+
 function FindUninstallConfigureScript: String;
 var
   FindRec: TFindRec;
@@ -836,7 +874,7 @@ begin
       if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
         (FindRec.Name <> '.') and (FindRec.Name <> '..') and
         FileExists(InstallsDir + '\' + FindRec.Name + '\dist\installer\configure.js') and
-        (CompareText(FindRec.Name, Best) > 0) then
+        ((Best = '') or (CompareVersions(FindRec.Name, Best) > 0)) then
         Best := FindRec.Name;
     until not FindNext(FindRec);
   finally
