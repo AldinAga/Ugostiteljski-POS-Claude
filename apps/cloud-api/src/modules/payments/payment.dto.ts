@@ -7,12 +7,13 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreatePaymentMethodDto {
@@ -203,10 +204,16 @@ export class CreateCashMovementDto {
     description:
       'Ključ idempotentnosti (jedinstven po tenant-u): ponovljen zahtev vraća prvo kretanje.',
   })
+  // Trimmed first, so "  " is empty and a key with stray spaces is the same key. The charset is
+  // what the till sends (`fiscal-refund-cashout:<uuid>`); 100 is the column width (varchar(100)).
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsOptional()
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
+  @Matches(/^[A-Za-z0-9_:.-]+$/, {
+    message: 'idempotencyKey sme da sadrži samo slova, cifre i - _ : .',
+  })
   idempotencyKey?: string;
 }
 
