@@ -1,5 +1,6 @@
 import type { DashboardStats } from '../types';
 import type { LocationMetrics } from '../api/dashboardApi';
+import type { SalesByItemRow } from '../api/analyticsApi';
 import { formatMinorExact } from './index';
 
 export type DeltaTone = 'positive' | 'negative' | 'neutral';
@@ -65,6 +66,89 @@ export function cashCardSplit(
     cardValue: formatMinorExact(Math.round(card * 100)),
     cardShare: sum > 0 ? card / sum : 0,
   };
+}
+
+/**
+ * Average bill in major units (the dashboard API's unit). One location uses
+ * its own server-computed averageTicket; all locations derive it from the
+ * totals. Zero orders gives 0, never NaN/Infinity. null = nothing to show.
+ */
+export function averageBill(
+  stats: DashboardStats | null,
+  byLocation: LocationMetrics[] | undefined,
+  scope: 'all' | string
+): number | null {
+  if (!stats) return null;
+  if (scope !== 'all') {
+    const loc = byLocation?.find((l) => l.locationId === scope);
+    return loc && Number.isFinite(loc.averageTicket) ? loc.averageTicket : null;
+  }
+  return stats.ordersToday > 0 ? stats.totalRevenue / stats.ordersToday : 0;
+}
+
+/** „x / y“ for occupied tables; null when the venue has no tables (total 0). */
+export function occupiedTables(stats: DashboardStats | null): string | null {
+  const t = stats?.activeTables;
+  if (!t || !(t.total > 0)) return null;
+  return `${t.active} / ${t.total}`;
+}
+
+export interface TopItem {
+  key: string;
+  name: string;
+  quantity: number;
+  revenueMinor: number;
+}
+
+/**
+ * Merges per-location sales-by-item rows by product (productId, or the name
+ * when the id is null), then returns the best sellers by revenue. Ties fall
+ * back to quantity, then name, so the order is stable between refreshes.
+ */
+export function topItems(rowSets: SalesByItemRow[][], limit = 5): TopItem[] {
+  const merged = new Map<string, TopItem>();
+  for (const row of rowSets.flat()) {
+    const key = row.productId ?? `name:${row.productName}`;
+    const cur = merged.get(key);
+    if (cur) {
+      cur.quantity += row.quantitySold;
+      cur.revenueMinor += row.revenueMinor;
+    } else {
+      merged.set(key, {
+        key,
+        name: row.productName,
+        quantity: row.quantitySold,
+        revenueMinor: row.revenueMinor,
+      });
+    }
+  }
+  return [...merged.values()]
+    .sort(
+      (a, b) =>
+        b.revenueMinor - a.revenueMinor || b.quantity - a.quantity || a.name.localeCompare(b.name)
+    )
+    .slice(0, limit);
+}
+
+export interface LocationRow {
+  id: string;
+  name: string;
+  revenue: string;
+  change: string;
+  tone: DeltaTone;
+}
+
+export function locationRows(
+  byLocation: LocationMetrics[] | undefined,
+  formatMoney: (n: number) => string
+): LocationRow[] {
+  return (byLocation ?? []).map((l) => ({
+    id: l.locationId,
+    name: l.locationName,
+    revenue: formatMoney(l.revenue),
+    change: l.revenueChangePct,
+    tone: deltaTone(l.revenueChangePct),
+  }));
 }
 
 export function scopedStatCards(
