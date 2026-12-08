@@ -72,7 +72,8 @@ describe('FiscalMirrorService (real SQL)', () => {
       invoice_type: 'Normal',
       transaction_type: 'Sale',
       total_amount_minor: 120000,
-      status: 'failed_terminal',
+      // the gateway's real failed payload has no status field
+      referent_document_number: null,
       last_error: 'PFR: invalid tax label',
       created_at: '2026-12-08T09:59:59.000Z',
       ...o,
@@ -298,6 +299,40 @@ describe('FiscalMirrorService (real SQL)', () => {
     expect(rowB).toMatchObject({ status: 'succeeded', invoiceNumber: 'B-OK', lastError: null });
     const [rowA] = await rows(a.tenantId);
     expect(rowA).toMatchObject({ status: 'failed_terminal', invoiceNumber: null });
+  });
+
+  it('an Advance keyed advance:<uuid> is stored under its uuid, failed or not', async () => {
+    const { tenantId, locationId } = await makeTenant();
+    const advId = randomUUID();
+    await service.apply(
+      tenantId,
+      'fiscal.document.created',
+      created(tenantId, locationId, {
+        id: 'c'.repeat(32),
+        invoice_type: 'Advance',
+        order_id: 'advance:' + advId,
+        invoice_number: 'ADV-1',
+      }),
+      locationId
+    );
+    const [row] = await rows(tenantId, 'c'.repeat(32));
+    expect(row).toMatchObject({ invoiceType: 'Advance', orderId: advId });
+  });
+
+  it('a failed Refund keeps its referent', async () => {
+    const { tenantId, locationId } = await makeTenant();
+    await service.apply(
+      tenantId,
+      'fiscal.document.failed',
+      failed(tenantId, locationId, {
+        id: 'd'.repeat(32),
+        transaction_type: 'Refund',
+        referent_document_number: 'XYZ-1',
+      }),
+      locationId
+    );
+    const [row] = await rows(tenantId, 'd'.repeat(32));
+    expect(row).toMatchObject({ status: 'failed_terminal', referentDocumentNumber: 'XYZ-1' });
   });
 
   it('a Refund keeps its referent and is stored as Refund', async () => {

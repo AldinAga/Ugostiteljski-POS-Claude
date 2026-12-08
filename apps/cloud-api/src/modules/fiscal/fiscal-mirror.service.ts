@@ -241,10 +241,11 @@ export class FiscalMirrorService {
     }
     let orderId: string | null = null;
     if (p.order_id !== undefined && p.order_id !== null) {
-      if (typeof p.order_id !== 'string' || !SYNC_UUID_RE.test(p.order_id)) {
-        throw new Error('order_id is not a UUID');
-      }
-      orderId = p.order_id;
+      // The gateway files an Advance under 'advance:<uuid>' so it cannot collide with the real
+      // order's Normal Sale; the uuid is the advance's own key.
+      const raw = typeof p.order_id === 'string' ? p.order_id.replace(/^advance:/, '') : null;
+      if (raw === null || !SYNC_UUID_RE.test(raw)) throw new Error('order_id is not a UUID');
+      orderId = raw;
     }
 
     const issuedAt =
@@ -269,6 +270,11 @@ export class FiscalMirrorService {
         ...base,
         status: 'failed_terminal',
         lastError: optString(p.last_error, 'last_error', 10_000) ?? 'unknown failure',
+        referentDocumentNumber: optString(
+          p.referent_document_number,
+          'referent_document_number',
+          100
+        ),
         // The failure carries no PFR facts; any request detail below is best-effort context.
         ...this.requestDetails(p.request_payload),
       };

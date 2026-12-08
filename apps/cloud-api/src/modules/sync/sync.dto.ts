@@ -102,6 +102,10 @@ export function findMalformedPayloadId(
       if (rule.optional) continue;
       return `payload.${rule.field}`;
     }
+    // The gateway files an Advance's order as 'advance:<uuid>'.
+    if (eventType?.toString().startsWith('fiscal.document.') && rule.field === 'order_id') {
+      if (typeof value === 'string') value = value.replace(/^advance:/, '');
+    }
     if (rule.list) {
       if (!Array.isArray(value)) return `payload.${rule.field}`;
       const bad = value.findIndex((v) => !isUuid(v));

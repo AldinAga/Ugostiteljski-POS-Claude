@@ -1555,6 +1555,10 @@ describe('SyncService', () => {
       it.each(['fiscal.document.created', 'fiscal.document.failed'])('%s', (t) => {
         expect(check(t, { location_id: LOCATION })).toBeNull();
         expect(check(t, { location_id: LOCATION, order_id: null })).toBeNull();
+        expect(check(t, { location_id: LOCATION, order_id: 'advance:' + LOCATION })).toBeNull();
+        expect(check(t, { location_id: LOCATION, order_id: 'advance:nope' })).toBe(
+          'payload.order_id'
+        );
         expect(check(t, { location_id: 'nope' })).toBe('payload.location_id');
         expect(check(t, {})).toBe('payload.location_id');
         expect(check(t, { location_id: LOCATION, order_id: '' })).toBe('payload.order_id');
