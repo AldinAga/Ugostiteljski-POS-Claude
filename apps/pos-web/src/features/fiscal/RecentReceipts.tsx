@@ -1,0 +1,277 @@
+import { useCallback, useEffect, useState } from 'react';
+import { TouchButton } from '@/components';
+import {
+  getFiscalComplianceMode,
+  listRecentFiscalDocuments,
+  type FiscalComplianceMode,
+  type FiscalDocumentListItem,
+} from '@/services/fiscal';
+import { formatMinor } from '@/utils/money';
+import { getActiveTenantId } from '@/utils/tenant';
+import { AdvanceDialog, type AdvanceDraft } from './AdvanceDialog';
+import { CashOutAction } from './CashOutAction';
+import { CopyDialog } from './CopyDialog';
+import {
+  FISCAL_PERMISSIONS,
+  copyEligibility,
+  hasPermission,
+  refundEligibility,
+} from './fiscalFlow';
+import { RefundDialog } from './RefundDialog';
+
+interface RecentReceiptsProps {
+  locationId: string | null;
+  currency: string;
+  employeeId: string | undefined;
+  permissions: readonly string[] | undefined;
+}
+
+type Loaded =
+  | { state: 'loading' }
+  | { state: 'ready'; documents: FiscalDocumentListItem[] }
+  // The gateway could not be asked: say so, never show an empty list as "no documents".
+  | { state: 'unavailable' };
+
+type Active =
+  | null
+  | { kind: 'refund'; document: FiscalDocumentListItem }
+  | { kind: 'copy'; document: FiscalDocumentListItem }
+  | { kind: 'advance' };
+
+function kindOf(doc: FiscalDocumentListItem): string {
+  if (doc.invoice_type === 'Advance') {
+    return doc.transaction_type === 'Refund' ? 'Storno avansa' : 'Avans';
+  }
+  if (doc.invoice_type === 'Copy') return 'Kopija';
+  return doc.transaction_type === 'Refund' ? 'Storno' : 'Račun';
+}
+
+function stateOf(doc: FiscalDocumentListItem): string {
+  if (doc.status === 'succeeded') return doc.invoice_number ?? '';
+  if (doc.status === 'failed_terminal') return 'nije izdat';
+  return 'čeka fiskalizaciju';
+}
+
+function timeOf(doc: FiscalDocumentListItem): string {
+  const at = doc.sdc_date_time ?? doc.created_at;
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('sr-RS');
+}
+
+/**
+ * Recent fiscal documents of this location (newest first, bounded by the gateway) with the till
+ * flows per row: Kopija, Storno (also of an advance) and "Novi avans". Reads the gateway, so it
+ * works for CLOSED bills, which no longer exist in the till's cart. The advance list comes from
+ * the same read.
+ */
+export function RecentReceipts({
+  locationId,
+  currency,
+  employeeId,
+  permissions,
+}: RecentReceiptsProps) {
+  const [documents, setDocuments] = useState<Loaded>({ state: 'loading' });
+  const [mode, setMode] = useState<FiscalComplianceMode>('required');
+  const [active, setActive] = useState<Active>(null);
+  // Attempts whose outcome is unknown, kept across close/reopen so the cashier is warned instead of
+  // tapping again into a possible duplicate. In memory only: a reload re-reads the list anyway.
+  const [unknownKeys, setUnknownKeys] = useState<ReadonlySet<string>>(new Set());
+  const [advanceDraft, setAdvanceDraft] = useState<AdvanceDraft | null>(null);
+
+  const canRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund);
+  const canCopy = hasPermission(permissions, FISCAL_PERMISSIONS.copy);
+  const canAdvance = hasPermission(permissions, FISCAL_PERMISSIONS.advance);
+
+  const load = useCallback(async (): Promise<FiscalDocumentListItem[] | null> => {
+    try {
+      const list = await listRecentFiscalDocuments();
+      setDocuments({ state: 'ready', documents: list });
+      return list;
+    } catch {
+      setDocuments({ state: 'unavailable' });
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!locationId) return;
+    // Fail closed: if the lookup itself throws, behave as 'required' (the strictest wording).
+    getFiscalComplianceMode(getActiveTenantId(), locationId)
+      .then(setMode)
+      .catch(() => setMode('required'));
+  }, [locationId]);
+
+  function closeDialog(changed: boolean, unknown = false) {
+    const closing = active;
+    setActive(null);
+    if (closing && closing.kind !== 'advance') {
+      const key = `${closing.kind}:${closing.document.id}`;
+      setUnknownKeys((prev) => {
+        const next = new Set(prev);
+        if (unknown) next.add(key);
+        else if (changed) next.delete(key);
+        return next;
+      });
+    }
+    if (changed) void load();
+  }
+
+  function closeAdvance(unresolved: AdvanceDraft | null) {
+    setActive(null);
+    setAdvanceDraft(unresolved);
+    void load();
+  }
+
+  function renderRows(list: FiscalDocumentListItem[]) {
+    return (
+      <ul className="fiscal-doc-list">
+        {list.map((doc) => {
+          const refund = refundEligibility(doc);
+          const copy = copyEligibility(doc);
+          const refundNoteId = `fiscal-note-refund-${doc.id}`;
+          const copyNoteId = `fiscal-note-copy-${doc.id}`;
+          const showRefundNote = canRefund && !refund.ok && !!refund.reason;
+          const showCopyNote = canCopy && !copy.ok && !!copy.reason;
+          // A button is described by the reasons shown beside it, so a screen reader hears why
+          // the sibling action is missing.
+          const describedBy =
+            [showRefundNote && refundNoteId, showCopyNote && copyNoteId]
+              .filter(Boolean)
+              .join(' ') || undefined;
+          const cashOut =
+            canRefund &&
+            doc.transaction_type === 'Refund' &&
+            doc.invoice_type !== 'Copy' &&
+            doc.status === 'succeeded';
+          return (
+            <li key={doc.id} className="fiscal-doc-row">
+              <span>
+                {kindOf(doc)} — {stateOf(doc)} · {timeOf(doc)} ·{' '}
+                {formatMinor(doc.total_amount_minor, currency)}
+                {doc.refundedBy && ' · storniran'}
+              </span>
+              {canCopy && copy.ok && (
+                <TouchButton
+                  variant="secondary"
+                  size="sm"
+                  aria-describedby={describedBy}
+                  onClick={() => setActive({ kind: 'copy', document: doc })}
+                >
+                  Kopija
+                </TouchButton>
+              )}
+              {canRefund && refund.ok && (
+                <TouchButton
+                  variant="danger"
+                  size="sm"
+                  aria-describedby={describedBy}
+                  onClick={() => setActive({ kind: 'refund', document: doc })}
+                >
+                  Storno
+                </TouchButton>
+              )}
+              {showRefundNote && (
+                <span className="fiscal-doc-note" id={refundNoteId}>
+                  {refund.ok ? '' : refund.reason}
+                </span>
+              )}
+              {showCopyNote && (
+                <span className="fiscal-doc-note" id={copyNoteId}>
+                  {copy.ok ? '' : copy.reason}
+                </span>
+              )}
+              {cashOut && (
+                <CashOutAction
+                  refundId={doc.id}
+                  refundNumber={doc.invoice_number}
+                  amountMinor={doc.total_amount_minor}
+                  currency={currency}
+                  locationId={locationId}
+                  employeeId={employeeId}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  function renderBody() {
+    if (documents.state === 'loading') return <p role="status">Učitavanje računa…</p>;
+    if (documents.state === 'unavailable') {
+      return (
+        <div className="banner banner--warning" role="alert">
+          Ne znamo stanje računa, jer veza sa fiskalnim servisom nije uspela.
+          <TouchButton variant="secondary" size="sm" onClick={() => void load()}>
+            Pokušaj ponovo
+          </TouchButton>
+        </div>
+      );
+    }
+    if (documents.documents.length === 0) {
+      return <p className="pos-empty">Nema nedavnih fiskalnih računa.</p>;
+    }
+    const advances = documents.documents.filter((d) => d.invoice_type === 'Advance');
+    const others = documents.documents.filter((d) => d.invoice_type !== 'Advance');
+    return (
+      <>
+        {others.length > 0 && renderRows(others)}
+        {advances.length > 0 && (
+          <>
+            <h2>Avansi</h2>
+            {renderRows(advances)}
+          </>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <section className="fiscal-recent" aria-label="Nedavni računi">
+      {canAdvance && (
+        <TouchButton variant="primary" size="md" onClick={() => setActive({ kind: 'advance' })}>
+          Novi avans
+        </TouchButton>
+      )}
+      {renderBody()}
+
+      {active?.kind === 'refund' && (
+        <RefundDialog
+          document={active.document}
+          mode={mode}
+          currency={currency}
+          locationId={locationId}
+          employeeId={employeeId}
+          warnPossiblyIssued={unknownKeys.has(`refund:${active.document.id}`)}
+          loadList={load}
+          onClose={closeDialog}
+        />
+      )}
+      {active?.kind === 'copy' && (
+        <CopyDialog
+          document={active.document}
+          mode={mode}
+          employeeId={employeeId}
+          warnPossiblyIssued={unknownKeys.has(`copy:${active.document.id}`)}
+          loadList={load}
+          onClose={closeDialog}
+        />
+      )}
+      {active?.kind === 'advance' && (
+        <AdvanceDialog
+          mode={mode}
+          currency={currency}
+          locationId={locationId}
+          employeeId={employeeId}
+          initial={advanceDraft ?? undefined}
+          onClose={closeAdvance}
+        />
+      )}
+    </section>
+  );
+}
