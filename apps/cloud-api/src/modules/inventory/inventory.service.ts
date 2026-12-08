@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
@@ -1394,11 +1394,24 @@ export class InventoryService {
           and(
             eq(schema.purchaseOrders.id, id),
             eq(schema.purchaseOrders.tenantId, tenantId),
-            eq(schema.purchaseOrders.status, 'submitted')
+            // 'confirmed' exists in the enum but no code path ever sets it, so it is
+            // not receivable here. The row lock makes a concurrent receipt wait and
+            // re-evaluate this predicate and the line quantities after the first commits.
+            inArray(schema.purchaseOrders.status, ['submitted', 'partially_received'])
           )
-        );
+        )
+        .for('update');
       if (!order) {
-        throw new NotFoundException('Purchase order not found or not submitted');
+        const [existing] = await tx
+          .select({ status: schema.purchaseOrders.status })
+          .from(schema.purchaseOrders)
+          .where(
+            and(eq(schema.purchaseOrders.id, id), eq(schema.purchaseOrders.tenantId, tenantId))
+          );
+        if (!existing) throw new NotFoundException('Purchase order not found');
+        throw new ConflictException(
+          `Purchase order cannot be received in status '${existing.status}' (only submitted or partially received)`
+        );
       }
       await this.ensureWarehouse(tx, data.warehouseId, tenantId);
 
