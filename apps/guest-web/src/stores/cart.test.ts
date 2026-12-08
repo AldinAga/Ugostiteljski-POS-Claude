@@ -65,6 +65,17 @@ describe('guest cart submit', () => {
     });
   });
 
+  it('adds items when crypto.randomUUID is missing (plain http)', () => {
+    vi.stubGlobal('crypto', {});
+    try {
+      useCartStore.setState({ items: [] });
+      useCartStore.getState().addProduct({ id: 'p', name: 'Kafa', basePriceMinor: 1 } as never);
+      expect(useCartStore.getState().items[0].id).toMatch(/^[0-9a-f-]{36}$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('falls back to a generic Serbian message for an error without a server message', async () => {
     post.mockRejectedValueOnce(new Error('Network Error'));
     await useCartStore.getState().submitOrder();
