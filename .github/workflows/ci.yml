@@ -60,8 +60,6 @@ jobs:
     name: Setup workspace
     runs-on: [self-hosted, nas]
     timeout-minutes: 15
-    outputs:
-      store-cache-hit: ${{ steps.pnpm-store.outputs.cache-hit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -75,7 +73,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
 
       - name: Install dependencies (frozen)
         run: pnpm install --frozen-lockfile
@@ -83,18 +80,6 @@ jobs:
           # Allow build scripts for native deps (better-sqlite3 etc.) during install.
           CI: true
 
-      # Upload the store so all dependent jobs can hydrate the cache in parallel
-      # instead of each running pnpm install from scratch.
-      - name: Cache pnpm store
-        id: pnpm-store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.pnpm-store
-            node_modules
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
   #############################################################################
   # format - Prettier
@@ -107,14 +92,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -153,14 +130,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -220,14 +189,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
-
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
@@ -272,14 +233,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
-
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
@@ -321,14 +274,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -426,14 +371,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
-
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
@@ -482,7 +419,9 @@ jobs:
         # runMigrations() with no top-level call, so `tsx src/database/migrate.ts`
         # exits 0 having migrated nothing. If site-gateway schema validation is
         # wanted, it needs its own job and a real CLI entrypoint in that file.
-        run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
+        # The boot-time runner the images use: `drizzle-kit migrate` exits 1 with no diagnostics on
+        # this project (see infrastructure/docker/migrate.js). It reads DATABASE_URL.
+        run: NODE_PATH="$PWD/apps/cloud-api/node_modules" MIGRATIONS_DIR="$PWD/apps/cloud-api/src/database/migrations" node infrastructure/docker/migrate.js
 
       - name: Drop throwaway database
         if: always()
@@ -509,14 +448,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -578,14 +509,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
-
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
@@ -611,7 +534,9 @@ jobs:
       # DATABASE_URL is already set at this job's env: level (above), reused
       # here without redeclaring it.
       - name: Migrate database for analytics Postgres tests
-        run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
+        # The boot-time runner the images use: `drizzle-kit migrate` exits 1 with no diagnostics on
+        # this project (see infrastructure/docker/migrate.js). It reads DATABASE_URL.
+        run: NODE_PATH="$PWD/apps/cloud-api/node_modules" MIGRATIONS_DIR="$PWD/apps/cloud-api/src/database/migrations" node infrastructure/docker/migrate.js
 
       # Runs every spec under test/postgres/, not only the analytics one — the
       # tier's jest config matches the directory. tier-liveness.postgres.spec.ts
@@ -656,14 +581,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -740,14 +657,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
