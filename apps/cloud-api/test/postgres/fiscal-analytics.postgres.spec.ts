@@ -251,6 +251,28 @@ describe('FiscalAnalyticsService (real SQL)', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('the tenant predicate holds on its own: a foreign-tenant row on this location is not counted', async () => {
+      // The location predicate alone would imply tenant scope only while no row is ever stamped
+      // with a tenant that does not own its location. Prove the tenant predicate is not riding
+      // on that assumption (defence in depth: the FK does not tie the two together).
+      const a = await makeTenant();
+      const b = await makeTenant();
+      await doc(a, { issuedAt: '2026-12-01T10:00:00Z', total: 500 });
+      await doc({ tenantId: b.tenantId, locationId: a.locationId }, {
+        issuedAt: '2026-12-01T11:00:00Z',
+        total: 99999,
+      });
+      const res = await service.summary({
+        tenantId: a.tenantId,
+        locationId: a.locationId,
+        from: '2026-12-01',
+        to: '2026-12-01',
+      });
+      expect(res.rows.reduce((s, r) => s + r.totalMinor, 0)).toBe(500);
+      const list = await service.listDocuments({ tenantId: a.tenantId, locationId: a.locationId });
+      expect(list.rows).toHaveLength(1);
+    });
+
     it('survives a tax item whose amount is not a number', async () => {
       const t = await makeTenant();
       await doc(t, {
