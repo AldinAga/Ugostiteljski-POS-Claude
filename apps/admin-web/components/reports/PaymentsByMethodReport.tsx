@@ -75,7 +75,7 @@ export function PaymentsByMethodReport({
 }) {
   if (rows.length === 0) {
     return (
-      <p className="py-6 text-center text-gray-500 dark:text-gray-400">
+      <p className="py-6 text-center text-gray-600 dark:text-gray-400">
         Nema naplata za odabrani period.
       </p>
     );
@@ -116,12 +116,21 @@ export function PaymentsByMethodReport({
 
       <div className="overflow-x-auto">
         <table className="min-w-full text-left text-sm">
-          <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+          <caption className="sr-only">Naplata po načinu plaćanja</caption>
+          <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
             <tr>
-              <th className="px-4 py-3">Način plaćanja</th>
-              <th className="px-4 py-3 text-right">Broj naplata</th>
-              <th className="px-4 py-3 text-right">Iznos</th>
-              <th className="px-4 py-3">Udio</th>
+              <th scope="col" className="px-4 py-3">
+                Način plaćanja
+              </th>
+              <th scope="col" className="px-4 py-3 text-right">
+                Broj naplata
+              </th>
+              <th scope="col" className="px-4 py-3 text-right">
+                Iznos
+              </th>
+              <th scope="col" className="px-4 py-3">
+                Udio
+              </th>
             </tr>
           </thead>
           <tbody>
