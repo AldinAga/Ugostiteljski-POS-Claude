@@ -66,15 +66,17 @@ describe('UpdateManagerService', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  function makeManifest(bundleBytes: Buffer): UpdateManifest {
-    const payload: UpdateManifestPayload = {
+  function makeManifest(bundleBytes: Buffer, overrides: Record<string, unknown> = {}): UpdateManifest {
+    const payload = {
       version: '2.0.0',
       channel: 'pilot',
       bundleUrl: 'https://updates.example.com/pilot/site-gateway/2.0.0/bundle.zip',
       bundleSha256: crypto.createHash('sha256').update(bundleBytes).digest('hex'),
+      bundleBytes: bundleBytes.length,
       publishedAt: new Date().toISOString(),
       keyId: 'test-key',
-    };
+      ...overrides,
+    } as UpdateManifestPayload;
     return { ...payload, signature: signManifestPayload(payload, keyPair.privateKey) };
   }
 
@@ -85,7 +87,7 @@ describe('UpdateManagerService', () => {
   };
 
   /** v1 installed; v2 downloaded and verified, ready for the manager to install. */
-  async function setupV1AndV2(bundleV2Complete = true) {
+  async function setupV1AndV2(bundleV2Complete = true, manifestOverrides: Record<string, unknown> = {}) {
     const bundleV1 = path.join(root, 'staging-1.0.0');
     await writeVersionedBundle(bundleV1, '1.0.0');
     await installVersion(layout, '1.0.0', bundleV1);
@@ -94,14 +96,43 @@ describe('UpdateManagerService', () => {
     await writeVersionedBundle(bundleV2, '2.0.0');
     if (!bundleV2Complete) await fs.rm(path.join(bundleV2, 'web'), { recursive: true });
     const bundleBytes = Buffer.from('bundle v2 bytes');
-    const manifest = makeManifest(bundleBytes);
+    const manifest = makeManifest(bundleBytes, manifestOverrides);
+    const calls = { download: 0, extract: 0 };
     return {
+      calls,
+      bundleV2,
       manifestFetcher: { async fetchManifest() { return manifest; } } as ManifestFetcher,
       bundleDownloader: {
-        async downloadAndExtract() {
-          return { bundleDir: bundleV2, bundleBytes };
+        async download() {
+          calls.download += 1;
+          return bundleBytes;
+        },
+        async extract() {
+          calls.extract += 1;
+          return bundleV2;
         },
       } as BundleDownloader,
+    };
+  }
+
+  function managerFor(seams: Awaited<ReturnType<typeof setupV1AndV2>>) {
+    const reporter = new NoopOutcomeReporter();
+    const controller = new NoopServiceController();
+    return {
+      reporter,
+      controller,
+      manager: new UpdateManagerService({
+        currentVersion: '1.0.0',
+        installLayout: layout,
+        infoProvider: newerInfo,
+        manifestFetcher: seams.manifestFetcher,
+        bundleDownloader: seams.bundleDownloader,
+        trustedPublicKey: keyPair.publicKey,
+        preconditionGate: new AllowGate(),
+        serviceController: controller,
+        outcomeReporter: reporter,
+        freeBytes: async () => 10 * 1024 * 1024,
+      }),
     };
   }
 
@@ -122,8 +153,11 @@ describe('UpdateManagerService', () => {
         },
       },
       bundleDownloader: {
-        async downloadAndExtract() {
+        async download(): Promise<Buffer> {
           throw new Error('should not be called: gate must short-circuit before download');
+        },
+        async extract(): Promise<string> {
+          throw new Error('should not be called');
         },
       },
       trustedPublicKey: keyPair.publicKey,
@@ -229,8 +263,11 @@ describe('UpdateManagerService', () => {
       infoProvider: newerInfo,
       manifestFetcher: seams.manifestFetcher,
       bundleDownloader: {
-        async downloadAndExtract() {
+        async download(): Promise<Buffer> {
           throw new Error('should not be called: signature check happens before download');
+        },
+        async extract(): Promise<string> {
+          throw new Error('should not be called');
         },
       },
       trustedPublicKey: wrongKeyPair.publicKey, // wrong key on purpose
@@ -250,6 +287,94 @@ describe('UpdateManagerService', () => {
     expect(await getCurrentVersion(layout)).toBe('1.0.0');
   });
 
+  it.each([
+    ['a manifest version other than the offered one', { version: '1.5.0' }, /does not match the offered version/],
+    ['an unsafe version string', { version: '2.0.0/../../x' }, /not a safe version/],
+    ['a version containing ..', { version: '2..0' }, /not a safe version/],
+    ['a manifest without bundleBytes', { bundleBytes: undefined }, /bundleBytes is missing/],
+    ['a zero bundleBytes', { bundleBytes: 0 }, /bundleBytes is missing or outside/],
+    ['a negative bundleBytes', { bundleBytes: -5 }, /bundleBytes is missing or outside/],
+    ['an absurd bundleBytes', { bundleBytes: 1e12 }, /bundleBytes is missing or outside/],
+    ['a plain http bundleUrl', { bundleUrl: 'http://updates.example.com/b.zip' }, /bundleUrl mora biti https/],
+  ])('rejects a signed manifest with %s before downloading anything', async (_n, overrides, reason) => {
+    const seams = await setupV1AndV2(true, overrides);
+    const { manager, reporter, controller } = managerFor(seams);
+
+    const outcome = await manager.checkForUpdate();
+
+    expect(outcome).toMatchObject({ status: 'failed', rolledBack: false, reason: expect.stringMatching(reason) });
+    expect(reporter.reported).toEqual([outcome]);
+    expect(seams.calls).toEqual({ download: 0, extract: 0 });
+    expect(await getCurrentVersion(layout)).toBe('1.0.0');
+    expect(controller.restartCount).toBe(0);
+  });
+
+  it('allows plain http for a localhost bundleUrl (dev)', async () => {
+    const seams = await setupV1AndV2(true, { bundleUrl: 'http://localhost:9000/b.zip' });
+    const { manager } = managerFor(seams);
+    expect(await manager.checkForUpdate()).toEqual({ status: 'restarting', version: '2.0.0' });
+  });
+
+  it('checks the zip hash BEFORE unpacking: a bad hash never reaches extract', async () => {
+    const seams = await setupV1AndV2(true, { bundleSha256: 'a'.repeat(64) });
+    const { manager } = managerFor(seams);
+
+    const outcome = await manager.checkForUpdate();
+
+    expect(outcome).toMatchObject({ status: 'failed', reason: 'bundle checksum mismatch' });
+    expect(seams.calls).toEqual({ download: 1, extract: 0 });
+  });
+
+  it('fails when the downloaded size differs from the signed bundleBytes', async () => {
+    const seams = await setupV1AndV2(true, { bundleBytes: 3 });
+    // A downloader that ignores the bound and returns more than was signed.
+    const { manager } = managerFor(seams);
+
+    const outcome = await manager.checkForUpdate();
+
+    expect(outcome).toMatchObject({ status: 'failed', reason: expect.stringMatching(/does not match manifest bundleBytes/) });
+    expect(seams.calls.extract).toBe(0);
+  });
+
+  it('turns a refused download into a readable failed outcome, not a throw', async () => {
+    const seams = await setupV1AndV2();
+    seams.bundleDownloader.download = async () => {
+      throw new Error('Content-Length 99 does not match');
+    };
+    const { manager } = managerFor(seams);
+
+    expect(await manager.checkForUpdate()).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/bundle download rejected: Content-Length 99/),
+    });
+  });
+
+  it('reports a failed unpack honestly', async () => {
+    const seams = await setupV1AndV2();
+    seams.bundleDownloader.extract = async () => {
+      throw new Error('zip has too many entries');
+    };
+    const { manager } = managerFor(seams);
+
+    expect(await manager.checkForUpdate()).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/cannot be unpacked: zip has too many entries/),
+    });
+    expect(await getCurrentVersion(layout)).toBe('1.0.0');
+  });
+
+  it('deletes the unpacked staging folder after a successful install', async () => {
+    const ok = await setupV1AndV2();
+    await managerFor(ok).manager.checkForUpdate();
+    await expect(fs.stat(ok.bundleV2)).rejects.toThrow();
+  });
+
+  it('deletes the unpacked staging folder when the install fails', async () => {
+    const bad = await setupV1AndV2(false);
+    await expect(managerFor(bad).manager.checkForUpdate()).rejects.toThrow(/incomplete/);
+    await expect(fs.stat(bad.bundleV2)).rejects.toThrow();
+  });
+
   it('reports up_to_date when the latest version is not newer than current', async () => {
     const manager = new UpdateManagerService({
       currentVersion: '1.0.0',
@@ -265,7 +390,10 @@ describe('UpdateManagerService', () => {
         },
       },
       bundleDownloader: {
-        async downloadAndExtract() {
+        async download(): Promise<Buffer> {
+          throw new Error('should not be called');
+        },
+        async extract(): Promise<string> {
           throw new Error('should not be called');
         },
       },

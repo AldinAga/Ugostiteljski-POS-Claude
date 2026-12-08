@@ -1,5 +1,5 @@
 import type { UpdateChannel, UpdateManifest } from './update-manifest.js';
-import { verifyManifestSignature, verifyBundleChecksum } from './update-manifest.js';
+import { verifyManifestWithKeys, parseTrustedKeys, verifyBundleChecksum } from './update-manifest.js';
 import type { InstallLayout, ServiceController } from './update-installer.js';
 import { backupCurrentInstall, getCurrentVersion, installVersion } from './update-installer.js';
 import { clearPendingUpdate, writePendingUpdate } from './pending-update.js';
@@ -30,9 +30,39 @@ export interface ManifestFetcher {
   fetchManifest(manifestUrl: string): Promise<UpdateManifest>;
 }
 
-/** Downloads bundle.zip (already-extracted-to-a-directory result). */
+/**
+ * Two separate steps on purpose: the caller hashes the downloaded bytes BEFORE anything is
+ * unpacked, so an unverified zip never touches the disk as files.
+ */
 export interface BundleDownloader {
-  downloadAndExtract(bundleUrl: string): Promise<{ bundleDir: string; bundleBytes: Buffer }>;
+  /** Must throw unless the body is exactly expectedBytes long (Content-Length and real bytes). */
+  download(bundleUrl: string, expectedBytes: number): Promise<Buffer>;
+  /** Unpacks into a fresh private directory; the caller deletes it when done. */
+  extract(bundleBytes: Buffer): Promise<string>;
+}
+
+/** Hard ceiling for manifest.bundleBytes; a signed manifest cannot talk the gateway into more. */
+export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
+/** Ceiling for the sum of declared unpacked sizes (zip-bomb guard). */
+export const MAX_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024;
+export const MAX_BUNDLE_ENTRIES = 50000;
+
+const SAFE_VERSION = /^[0-9A-Za-z][0-9A-Za-z._-]*$/;
+export function isSafeVersion(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= 64 && SAFE_VERSION.test(v) && !v.includes('..');
+}
+
+/** https only; plain http is allowed for a local dev server. Throws with a readable reason. */
+export function assertSecureUrl(raw: string, what: string): void {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error(`${what}: neispravan URL`);
+  }
+  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+  if (u.protocol === 'https:' || (u.protocol === 'http:' && local)) return;
+  throw new Error(`${what} mora biti https (http je dozvoljen samo za localhost): ${u.protocol}//${u.host}`);
 }
 
 /**
@@ -164,30 +194,55 @@ export class UpdateManagerService {
     const manifest = await this.deps.manifestFetcher.fetchManifest(info.manifestUrl);
 
     // Step 3
-    if (!verifyManifestSignature(manifest, this.deps.trustedPublicKey)) {
-      const outcome: UpdateOutcome = {
-        status: 'failed',
-        version: manifest.version,
-        reason: 'manifest signature verification failed',
-        rolledBack: false,
-      };
-      await this.deps.outcomeReporter.reportOutcome(outcome);
-      return outcome;
+    const verdict = verifyManifestWithKeys(manifest, parseTrustedKeys(this.deps.trustedPublicKey));
+    if (!verdict.ok) return this.fail(manifest.version, verdict.reason);
+
+    // The signature only proves the publisher said it; it must also be the update we asked for.
+    // A signed older manifest replayed under a newer name is a downgrade.
+    if (!isSafeVersion(manifest.version)) {
+      return this.fail(String(manifest.version), 'manifest version is not a safe version string');
+    }
+    if (manifest.version !== info.latestVersion) {
+      return this.fail(
+        manifest.version,
+        `manifest version ${manifest.version} does not match the offered version ${info.latestVersion}`
+      );
+    }
+    // manifest.version === info.latestVersion, and latestVersion was checked newer than the
+    // current one at the top, so "manifest is newer" already holds here.
+    const bundleBytesDeclared = (manifest as UpdateManifest & { bundleBytes?: unknown }).bundleBytes;
+    if (
+      typeof bundleBytesDeclared !== 'number' ||
+      !Number.isSafeInteger(bundleBytesDeclared) ||
+      bundleBytesDeclared <= 0 ||
+      bundleBytesDeclared > MAX_BUNDLE_BYTES
+    ) {
+      return this.fail(
+        manifest.version,
+        `manifest bundleBytes is missing or outside 1..${MAX_BUNDLE_BYTES}`
+      );
+    }
+    try {
+      assertSecureUrl(manifest.bundleUrl, 'bundleUrl');
+    } catch (err) {
+      return this.fail(manifest.version, (err as Error).message);
     }
 
-    // Step 4
-    const { bundleDir, bundleBytes } = await this.deps.bundleDownloader.downloadAndExtract(
-      manifest.bundleUrl
-    );
+    // Step 4: size-bounded download, hash the zip bytes, and only then unpack anything.
+    let bundleBytes: Buffer;
+    try {
+      bundleBytes = await this.deps.bundleDownloader.download(manifest.bundleUrl, bundleBytesDeclared);
+    } catch (err) {
+      return this.fail(manifest.version, `bundle download rejected: ${(err as Error).message}`);
+    }
+    if (bundleBytes.length !== bundleBytesDeclared) {
+      return this.fail(
+        manifest.version,
+        `bundle size ${bundleBytes.length} does not match manifest bundleBytes ${bundleBytesDeclared}`
+      );
+    }
     if (!verifyBundleChecksum(bundleBytes, manifest)) {
-      const outcome: UpdateOutcome = {
-        status: 'failed',
-        version: manifest.version,
-        reason: 'bundle checksum mismatch',
-        rolledBack: false,
-      };
-      await this.deps.outcomeReporter.reportOutcome(outcome);
-      return outcome;
+      return this.fail(manifest.version, 'bundle checksum mismatch');
     }
 
     // Step 6, disk: a failed measurement defers the update too, it is never skipped silently.
@@ -203,18 +258,36 @@ export class UpdateManagerService {
       return this.skip(`Slobodan prostor se ne može izmeriti, update se odlaže: ${String(err)}`);
     }
 
-    // Re-check preconditions right before mutating the install (Step 6).
-    const gate = await this.deps.preconditionGate.canProceed();
-    if (!gate.allowed) {
-      const outcome: UpdateOutcome = {
-        status: 'skipped',
-        reason: gate.reason ?? 'precondition gate refused',
-      };
-      await this.deps.outcomeReporter.reportOutcome(outcome);
-      return outcome;
-    }
+    let bundleDir: string | undefined;
+    try {
+      try {
+        bundleDir = await this.deps.bundleDownloader.extract(bundleBytes);
+      } catch (err) {
+        return this.fail(manifest.version, `bundle cannot be unpacked: ${(err as Error).message}`);
+      }
 
-    return this.installAndVerify(manifest, bundleDir);
+      // Re-check preconditions right before mutating the install (Step 6).
+      const gate = await this.deps.preconditionGate.canProceed();
+      if (!gate.allowed) {
+        const outcome: UpdateOutcome = {
+          status: 'skipped',
+          reason: gate.reason ?? 'precondition gate refused',
+        };
+        await this.deps.outcomeReporter.reportOutcome(outcome);
+        return outcome;
+      }
+
+      return await this.installAndVerify(manifest, bundleDir);
+    } finally {
+      // installVersion copied what it needed; the unpacked staging copy is never kept.
+      if (bundleDir) await fs.rm(bundleDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  private async fail(version: string, reason: string): Promise<UpdateOutcome> {
+    const outcome: UpdateOutcome = { status: 'failed', version, reason, rolledBack: false };
+    await this.deps.outcomeReporter.reportOutcome(outcome);
+    return outcome;
   }
 
   private async skip(reason: string): Promise<UpdateOutcome> {
