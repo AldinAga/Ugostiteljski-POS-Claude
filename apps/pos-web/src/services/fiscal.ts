@@ -24,9 +24,11 @@ export type TenderKind = 'cash-only' | 'non-cash' | 'mixed' | 'unknown';
  * How a document was paid, from the `payments` the gateway returns: a parsed list on the list
  * routes, the stored JSON text on a full-row response. Anything that is not exactly that shape
  * (older gateway, pre-v25 row, damaged value) is 'unknown', which the till must never read as
- * cash: only a document that says Cash and nothing else is 'cash-only'.
+ * cash: only a document that says Cash and nothing else is 'cash-only', and only when its Cash
+ * lines add up to the document total (integer minor units). A list that disagrees with the total is
+ * inconsistent data, and cash is never paid out on it.
  */
-export function tenderKind(value: unknown): TenderKind {
+export function tenderKind(value: unknown, totalMinor: number): TenderKind {
   let list: unknown = value;
   if (typeof value === 'string') {
     try {
@@ -37,6 +39,7 @@ export function tenderKind(value: unknown): TenderKind {
   }
   if (!Array.isArray(list) || list.length === 0) return 'unknown';
   let cash = 0;
+  let cashMinor = 0;
   for (const line of list as Array<{ paymentType?: unknown; amountMinor?: unknown }>) {
     if (
       !line ||
@@ -46,9 +49,14 @@ export function tenderKind(value: unknown): TenderKind {
     ) {
       return 'unknown';
     }
-    if (line.paymentType === 'Cash') cash += 1;
+    if (line.paymentType === 'Cash') {
+      cash += 1;
+      cashMinor += line.amountMinor;
+    }
   }
-  if (cash === list.length) return 'cash-only';
+  if (cash === list.length) {
+    return Number.isInteger(totalMinor) && cashMinor === totalMinor ? 'cash-only' : 'unknown';
+  }
   return cash === 0 ? 'non-cash' : 'mixed';
 }
 

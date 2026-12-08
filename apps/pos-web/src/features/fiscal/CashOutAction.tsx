@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { TouchButton } from '@/components';
 import { apiClient } from '@/api/client';
 import { resolveOpenCashSession } from '@/features/payment/useOpenCashSession';
-import { tenderKind } from '@/services/fiscal';
+import { tenderKind, type TenderKind } from '@/services/fiscal';
 import { extractErrorMessage } from '@/utils/errors';
 import { formatMinor } from '@/utils/money';
 import { useSingleFlight } from './fiscalFlow';
@@ -35,6 +35,22 @@ const marker = (refundId: string) => `[${refundId}]`;
 const idempotencyKey = (refundId: string) => `fiscal-refund-cashout:${refundId}`;
 
 /**
+ * Guarded here as well as in the UI: a card or mixed document can never reach the POST, and an
+ * unknown one only after the explicit confirmation. `run` is the whole payout; it is not called
+ * when the guard refuses. Exported so the guard can be tested without a way to render the
+ * buttons that the UI itself never shows for such a document.
+ */
+export async function payOutCash(
+  kind: TenderKind,
+  confirmed: boolean,
+  run: () => Promise<void>
+): Promise<boolean> {
+  if (kind === 'unknown' ? !confirmed : kind !== 'cash-only') return false;
+  await run();
+  return true;
+}
+
+/**
  * Step 2 of a storno: the money leaving the drawer, kept apart from the fiscal document.
  *
  * The payout is offered only when the document itself says it was paid in cash (owner decision
@@ -43,11 +59,12 @@ const idempotencyKey = (refundId: string) => `fiscal-refund-cashout:${refundId}`
  * the gateway recorded payment types), which needs an explicit confirmation naming the amount.
  *
  * Idempotent: the POST carries a key derived from the storno document id, which the cloud turns
- * into "return the first movement" (unique per tenant), so a lost response, a second tap or a
- * retry after the shift changed cannot pay twice. The note marker and the re-read of the open
- * shift before every offer and post stay as defence in depth: they also find payouts booked
- * before keys existed, and show "recorded" without a POST. The re-read only sees the shift that
- * is open now; the key is what covers the rest.
+ * into "return the first movement" (unique per tenant), so a lost response or a second tap cannot
+ * pay twice. The same key on another shift is refused (409) rather than answered with the first
+ * movement, so after a shift change the payout shows as not recorded with the cloud's reason and
+ * never as a second payment. The note marker and the re-read of the open shift before every
+ * offer and post stay as defence in depth: they also find payouts booked before keys existed,
+ * and show "recorded" without a POST.
  */
 export function CashOutAction({
   refundId,
@@ -58,7 +75,7 @@ export function CashOutAction({
   locationId,
   employeeId,
 }: CashOutActionProps) {
-  const kind = tenderKind(tender);
+  const kind = tenderKind(tender, amountMinor);
   const canPayCash = kind === 'cash-only' || kind === 'unknown';
   const [state, setState] = useState<State>({ kind: 'checking' });
   const flight = useSingleFlight();
@@ -100,31 +117,30 @@ export function CashOutAction({
     void check();
   }, [check]);
 
-  async function payOutCash(confirmed: boolean) {
-    // Guarded here as well as in the UI: a card or mixed document can never reach the POST, and
-    // an unknown one only after the explicit confirmation.
-    if (kind === 'unknown' ? !confirmed : kind !== 'cash-only') return;
-    await flight.run(async () => {
-      try {
-        const { sessionId, found } = await inspect();
-        if (!found) {
-          await apiClient.post(`/payments/cash-sessions/${sessionId}/movements`, {
-            type: 'refund',
-            amountMinor,
-            employeeId,
-            note: `Storno računa ${refundNumber ?? refundId} ${marker(refundId)}`,
-            idempotencyKey: idempotencyKey(refundId),
+  async function payOut(confirmed: boolean) {
+    await payOutCash(kind, confirmed, () =>
+      flight.run(async () => {
+        try {
+          const { sessionId, found } = await inspect();
+          if (!found) {
+            await apiClient.post(`/payments/cash-sessions/${sessionId}/movements`, {
+              type: 'refund',
+              amountMinor,
+              employeeId,
+              note: `Storno računa ${refundNumber ?? refundId} ${marker(refundId)}`,
+              idempotencyKey: idempotencyKey(refundId),
+            });
+          }
+          localStorage.setItem(ledgerKey(refundId), 'cash');
+          setState({ kind: 'recorded' });
+        } catch (error) {
+          setState({
+            kind: 'needed',
+            error: `Povraćaj novca nije evidentiran: ${extractErrorMessage(error)}`,
           });
         }
-        localStorage.setItem(ledgerKey(refundId), 'cash');
-        setState({ kind: 'recorded' });
-      } catch (error) {
-        setState({
-          kind: 'needed',
-          error: `Povraćaj novca nije evidentiran: ${extractErrorMessage(error)}`,
-        });
-      }
-    });
+      })
+    );
   }
 
   const amount = formatMinor(amountMinor, currency);
@@ -169,7 +185,7 @@ export function CashOutAction({
               variant="primary"
               size="sm"
               disabled={flight.busy}
-              onClick={() => void payOutCash(false)}
+              onClick={() => void payOut(false)}
             >
               Isplati gotovinu iz kase
             </TouchButton>
@@ -193,7 +209,7 @@ export function CashOutAction({
             variant="primary"
             size="sm"
             disabled={flight.busy}
-            onClick={() => void payOutCash(true)}
+            onClick={() => void payOut(true)}
           >
             Potvrdi isplatu
           </TouchButton>

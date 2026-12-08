@@ -8,6 +8,7 @@ vi.mock('@/api/client', () => ({ apiClient: cloud }));
 vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 
 import { RecentReceipts } from './RecentReceipts';
+import { payOutCash } from './CashOutAction';
 import { __resetComplianceModeCacheForTests, tenderKind } from '@/services/fiscal';
 import type { FiscalDocumentListItem } from '@/services/fiscal';
 
@@ -100,13 +101,65 @@ afterEach(() => {
 
 describe('tenderKind', () => {
   it('classifies the wire forms, and anything it cannot read as unknown', () => {
-    expect(tenderKind(CASH)).toBe('cash-only');
-    expect(tenderKind(JSON.stringify(CASH))).toBe('cash-only');
-    expect(tenderKind(CARD)).toBe('non-cash');
-    expect(tenderKind(MIXED)).toBe('mixed');
+    expect(tenderKind(CASH, 12000)).toBe('cash-only');
+    expect(tenderKind(JSON.stringify(CASH), 12000)).toBe('cash-only');
+    expect(tenderKind(CARD, 12000)).toBe('non-cash');
+    expect(tenderKind(MIXED, 12000)).toBe('mixed');
     for (const unreadable of [null, undefined, [], 'not json', [{ paymentType: 'Cash' }], 5]) {
-      expect(tenderKind(unreadable)).toBe('unknown');
+      expect(tenderKind(unreadable, 12000)).toBe('unknown');
     }
+  });
+
+  it('cash-only needs the Cash lines to add up to the document total, else unknown', () => {
+    const split = [
+      { paymentType: 'Cash', amountMinor: 5000 },
+      { paymentType: 'Cash', amountMinor: 7000 },
+    ];
+    expect(tenderKind(split, 12000)).toBe('cash-only');
+    expect(tenderKind(CASH, 12001)).toBe('unknown');
+    expect(tenderKind(CASH, 11999)).toBe('unknown');
+    expect(tenderKind(split, 7000)).toBe('unknown');
+    expect(tenderKind(JSON.stringify(CASH), 5000)).toBe('unknown');
+    expect(tenderKind(CASH, Number.NaN)).toBe('unknown');
+    expect(tenderKind(CASH, 120.5)).toBe('unknown');
+  });
+});
+
+describe('payOutCash guard', () => {
+  it('refuses card, mixed and unknown-without-confirmation: the payout never runs', async () => {
+    for (const [kind, confirmed] of [
+      ['non-cash', false],
+      ['non-cash', true],
+      ['mixed', false],
+      ['mixed', true],
+      ['unknown', false],
+    ] as const) {
+      const run = vi.fn(async () => {});
+      expect(await payOutCash(kind, confirmed, run)).toBe(false);
+      expect(run).not.toHaveBeenCalled();
+    }
+  });
+
+  it('allows cash-only, and unknown only once confirmed', async () => {
+    for (const [kind, confirmed] of [
+      ['cash-only', false],
+      ['cash-only', true],
+      ['unknown', true],
+    ] as const) {
+      const run = vi.fn(async () => {});
+      expect(await payOutCash(kind, confirmed, run)).toBe(true);
+      expect(run).toHaveBeenCalledTimes(1);
+    }
+  });
+});
+
+describe('a cash-only list that disagrees with the total is treated as unknown', () => {
+  it('offers no one-tap payout and posts nothing', async () => {
+    listed = [refundRow([{ paymentType: 'Cash', amountMinor: 11000 }])];
+    await mount();
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
+    expect(host.textContent).toContain('Ne znamo kako je račun plaćen');
+    expect(cloud.post).not.toHaveBeenCalled();
   });
 });
 
