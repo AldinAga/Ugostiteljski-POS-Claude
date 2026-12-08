@@ -3,7 +3,6 @@
 import { FormEvent, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import {
-  useSetTenantModuleEnabled,
   useTenant,
   useUpdateTenant,
   useLocations,
@@ -19,35 +18,14 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { ModuleTogglesSection } from './ModulesSection';
 import type { DeliverySettings, WebhookEndpoint } from '@/types';
 
-/**
- * Modules a tenant's own admin is allowed to switch off locally, i.e. every
- * entry in the module registry (packages/module-registry/src/registry.ts) with
- * `tenant_toggle_allowed: true`. The registry is not a dependency of this app,
- * so the list is mirrored here; `tenancy`, `modules`, `subscription`,
- * `fiscalization` and `audit` are deliberately absent because the registry
- * forbids tenant-level toggling of those.
- */
-const TENANT_TOGGLEABLE_MODULES: { key: string; name: string; warning?: string }[] = [
-  {
-    key: 'identity',
-    name: 'Identitet i pristup',
-    warning: 'Gašenjem ovog modula onemogućuje se prijava zaposlenika (uključujući vašu).',
-  },
-  { key: 'devices', name: 'Uređaji' },
-  { key: 'catalog', name: 'Meni i katalog' },
-  { key: 'orders', name: 'Narudžbe' },
-  { key: 'payments', name: 'Plaćanja' },
-  { key: 'cash', name: 'Blagajna' },
-  { key: 'receipts', name: 'Računi' },
-  { key: 'production', name: 'Kuhinjska priprema' },
-  { key: 'inventory', name: 'Zalihe' },
-  { key: 'procurement', name: 'Nabava' },
-  { key: 'analytics', name: 'Analitika i izveštaji' },
-  { key: 'notifications', name: 'Obaveštenja' },
-  { key: 'delivery', name: 'Dostava (Wolt/Glovo)' },
-];
+const MODULE_COPY = {
+  intro:
+    'Ovde možete dobrovoljno isključiti modul koji vaš paket omogućava. Ova postavka nikada ne može nadjačati ograničenja paketa ni odluku Centralnog admina. Server još ne vraća trenutno stanje modula ni status pretplate, pa se stanje prikazuje tek posle promene u ovoj sesiji.',
+  errorFallback: 'Promena modula nije uspela.',
+};
 
 export default function SettingsPage() {
   const canManageSettings = usePermission(PERMISSIONS.SETTINGS_MANAGE);
@@ -69,7 +47,7 @@ export default function SettingsPage() {
       <TenantProfileSection canEdit={canManageSettings} />
       <BrandingSection canEdit={canManageSettings} />
       {canManageModules ? (
-        <ModuleTogglesSection />
+        <ModuleTogglesSection copy={MODULE_COPY} />
       ) : (
         <section className="mt-6 admin-card p-6">
           <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Moduli</h2>
@@ -360,93 +338,6 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
           Za izmenu brendiranja potrebno je ovlaštenje <code>settings.manage</code>.
         </p>
       )}
-    </section>
-  );
-}
-
-/**
- * PATCH /modules/:moduleKey (LOCAL TENANT DISABLE tier).
- *
- * cloud-api ships no GET for `tenant_module_settings`, so the current on/off
- * state of each module cannot be read back — this section therefore presents
- * two explicit actions per module instead of a checkbox that would have to
- * guess (and display) a state it does not know.
- */
-function ModuleTogglesSection() {
-  const setModuleEnabled = useSetTenantModuleEnabled();
-  const [error, setError] = useState<string | null>(null);
-  const [lastChange, setLastChange] = useState<string | null>(null);
-  const [pendingKey, setPendingKey] = useState<string | null>(null);
-
-  async function apply(moduleKey: string, name: string, enabled: boolean, warning?: string) {
-    const question = enabled
-      ? `Ponovno uključiti modul "${name}" za celu organizaciju?`
-      : `Isključiti modul "${name}" za celu organizaciju?${warning ? `\n\n${warning}` : ''}`;
-    if (!confirm(question)) return;
-
-    setError(null);
-    setLastChange(null);
-    setPendingKey(moduleKey);
-    try {
-      await setModuleEnabled.mutateAsync({ moduleKey, data: { enabled, reason: 'admin-web' } });
-      setLastChange(`Modul "${name}" je ${enabled ? 'uključen' : 'isključen'}.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Promena modula nije uspela.');
-    } finally {
-      setPendingKey(null);
-    }
-  }
-
-  return (
-    <section className="mt-6 admin-card p-6" aria-label="Moduli">
-      <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Moduli</h2>
-      <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-        Ovde možete dobrovoljno isključiti modul koji vaš paket omogućava. Ova postavka nikada ne
-        može nadjačati ograničenja paketa ni odluku Centralnog admina. Trenutno stanje nije
-        prikazano jer ga server ne izlaže putem API-ja.
-      </p>
-
-      {error && (
-        <p role="alert" className="mb-3 text-sm text-red-600">
-          {error}
-        </p>
-      )}
-      {lastChange && (
-        <p role="status" className="mb-3 text-sm text-green-600">
-          {lastChange}
-        </p>
-      )}
-
-      <ul className="divide-y divide-gray-100 dark:divide-gray-700" role="list">
-        {TENANT_TOGGLEABLE_MODULES.map((module) => (
-          <li key={module.key} className="flex flex-wrap items-center justify-between gap-3 py-3">
-            <div>
-              <p className="text-sm font-medium text-gray-900 dark:text-white">{module.name}</p>
-              <p className="text-xs text-gray-500 dark:text-gray-400">{module.key}</p>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={pendingKey === module.key}
-                onClick={() => apply(module.key, module.name, true)}
-                className="rounded border border-gray-300 px-3 py-1.5 text-sm text-primary-600 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 dark:border-gray-600"
-                aria-label={`Uključi modul ${module.name}`}
-              >
-                Uključi
-              </button>
-              <button
-                type="button"
-                disabled={pendingKey === module.key}
-                onClick={() => apply(module.key, module.name, false, module.warning)}
-                className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-600 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                aria-label={`Isključi modul ${module.name}`}
-              >
-                Isključi
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }
