@@ -159,7 +159,9 @@ export default function DashboardSidebar({
       onMobileClose();
       return;
     }
-    closeRef.current?.focus();
+    // The drawer is still `visibility: hidden` in the frame it opens (its visibility transition
+    // starts at 0%), and a hidden element refuses focus, so wait one frame.
+    const focusFrame = requestAnimationFrame(() => closeRef.current?.focus());
 
     // Everything in the shell except the drawer and its backdrop is unreachable.
     // `inert` is the real mechanism; aria-hidden is the screen-reader fallback
@@ -211,6 +213,7 @@ export default function DashboardSidebar({
     mq?.addEventListener('change', onBreakpoint);
 
     return () => {
+      cancelAnimationFrame(focusFrame);
       document.removeEventListener('keydown', onKey);
       mq?.removeEventListener('change', onBreakpoint);
       document.body.style.overflow = prevOverflow;
@@ -268,7 +271,8 @@ export default function DashboardSidebar({
                   <UtensilsCrossed className="h-5 w-5" strokeWidth={2.25} />
                 </span>
               )}
-              <span className="truncate font-bold text-lg admin-heading" title="Upravljanje lokalom">
+              {/* 15px: at 18px the name needed 167px of the 149px left beside the logo and the toggle. */}
+              <span className="truncate font-bold text-[15px] admin-heading" title="Upravljanje lokalom">
                 Upravljanje lokalom
               </span>
             </Link>

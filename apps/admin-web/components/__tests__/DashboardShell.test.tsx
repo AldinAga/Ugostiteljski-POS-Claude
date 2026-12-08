@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Footer from '../Footer';
 
 let mockPathname = '/';
@@ -34,13 +34,16 @@ describe('DashboardShell mobile drawer', () => {
     expect(document.getElementById('dashboard-sidebar')!.className).toContain('-translate-x-full');
   });
 
-  it('opens via the hamburger, moves focus in, locks body scroll', () => {
+  it('opens via the hamburger, moves focus in, locks body scroll', async () => {
     render(<DashboardShell>x</DashboardShell>);
     const trigger = hamburger();
     fireEvent.click(trigger);
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByTestId('sidebar-backdrop')).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Zatvori meni' }));
+    // Focus moves on the next animation frame, once the drawer is visible.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Zatvori meni' })),
+    );
     expect(document.body.style.overflow).toBe('hidden');
   });
 
