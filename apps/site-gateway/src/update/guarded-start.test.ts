@@ -64,7 +64,7 @@ describe('guardedStart: rollback that does not depend on the application importi
     await writePendingUpdate(layout, marker({ bootCount: 0 }));
     const start = vi.fn().mockResolvedValue(undefined);
     await guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: async () => start });
-    expect(start).toHaveBeenCalledWith(expect.objectContaining({ bootCount: 1 }));
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ bootCount: 1 }), root);
     expect(restart).not.toHaveBeenCalled();
     expect(await getCurrentVersion(layout)).toBe('2.0.0');
   });
@@ -81,16 +81,50 @@ describe('guardedStart: rollback that does not depend on the application importi
   it('no known install root: main starts with undefined, so it counts the boot itself', async () => {
     const start = vi.fn().mockResolvedValue(undefined);
     await guardedStart({ installsRoot: null, logger: logger(), restart, loadMain: async () => start });
-    expect(start).toHaveBeenCalledWith(undefined);
+    expect(start).toHaveBeenCalledWith(undefined, null);
   });
 
-  it('rollback itself failing rethrows the import error instead of looping', async () => {
-    await writePendingUpdate(layout, marker({ from: '0.0.9' }));
+  it('rollback itself failing rethrows the import error and keeps the marker, until the boots run out', async () => {
+    await fs.rm(path.join(root, 'installs', '1.0.0'), { recursive: true });
+    await writePendingUpdate(layout, marker({ from: '1.0.0' }));
+    const log = logger();
     await expect(
-      guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: brokenImport })
+      guardedStart({ installsRoot: root, logger: log, restart, loadMain: brokenImport })
     ).rejects.toThrow('fastify');
     expect(restart).not.toHaveBeenCalled();
+    expect((await readPendingUpdate(layout))?.bootCount).toBe(1);
+    expect(log.error).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: expect.stringContaining('fastify') }),
+      expect.stringContaining('marker ostaje')
+    );
+    // Every further boot is counted too; the one past the limit gives up for good.
+    for (const n of [2, 3]) {
+      await expect(
+        guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: brokenImport })
+      ).rejects.toThrow('fastify');
+      expect((await readPendingUpdate(layout))?.bootCount).toBe(n);
+    }
+    await guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: brokenImport }).catch(() => {});
     expect(await readPendingUpdate(layout)).toBeNull();
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('passes the resolved installs root on to main', async () => {
+    const start = vi.fn().mockResolvedValue(undefined);
+    await guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: async () => start });
+    expect(start).toHaveBeenCalledWith(null, root);
+  });
+
+  it('a missing current is pointed back before anything starts, and leftovers are removed', async () => {
+    await writePendingUpdate(layout, marker({ bootCount: 0 }));
+    await fs.rm(path.join(root, 'current'), { recursive: true, force: true });
+    await fs.mkdir(path.join(root, 'installs', '3.0.0.tmp'));
+    await fs.mkdir(path.join(root, 'current.new'));
+    const start = vi.fn().mockResolvedValue(undefined);
+    await guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: async () => start });
+    expect(await getCurrentVersion(layout)).toBe('1.0.0');
+    expect(await fs.readdir(path.join(root, 'installs'))).not.toContain('3.0.0.tmp');
+    await expect(fs.lstat(path.join(root, 'current.new'))).rejects.toThrow();
   });
 
   it('resolveInstallsRoot reads the env var, then the .env next to the working directory', async () => {

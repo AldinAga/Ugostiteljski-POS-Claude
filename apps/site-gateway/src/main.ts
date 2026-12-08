@@ -83,7 +83,10 @@ import cors from '@fastify/cors';
  * `pending` comes from boot.ts, which already counted this boot; undefined means it did not (no
  * install layout known there), and then the boot is counted here.
  */
-export async function bootstrap(pending?: PendingUpdate | null) {
+export async function bootstrap(
+  pending?: PendingUpdate | null,
+  guardInstallsRoot?: string | null
+) {
   // ADR-0022 secrets wiring (site-gateway side — cloud-api is the reference
   // implementation, this follows the same four-step pattern unchanged). Must
   // run BEFORE loadConfig(), same constraint as cloud-api's resolveRequiredSecrets:
@@ -113,7 +116,7 @@ export async function bootstrap(pending?: PendingUpdate | null) {
 
   // An update that restarted us is judged here. The boot is counted before anything else can
   // crash, and a new version that keeps failing is rolled back instead of crash-looping.
-  const installsRoot = config.UPDATE_INSTALLS_ROOT ?? defaultInstallsRoot(config.dataDir);
+  const installsRoot = guardInstallsRoot ?? config.UPDATE_INSTALLS_ROOT ?? defaultInstallsRoot(config.dataDir);
   const pendingUpdate =
     pending !== undefined
       ? pending
@@ -557,7 +560,7 @@ export async function bootstrap(pending?: PendingUpdate | null) {
     // In the background: the readiness poll may run for minutes and must not hold up bootstrap.
     finishPendingBoot({ installsRoot }, pendingUpdate, {
       logger,
-      checkReady: () => checkLocalReady(config.PORT),
+      checkReady: () => checkLocalReady(config.PORT, fetch, config.HOST),
       restart: () => void shutdown('update-rollback', RESTART_EXIT_CODE),
     }).catch((err) => logger.error({ err }, 'Provera novog update-a nije mogla da se završi'));
   }

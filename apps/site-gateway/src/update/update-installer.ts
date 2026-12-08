@@ -49,7 +49,8 @@ function currentLinkPath(layout: InstallLayout): string {
 
 async function pathExists(p: string): Promise<boolean> {
   try {
-    await fs.access(p);
+    // stat, not access: on Windows access succeeds on a junction whose target is gone.
+    await fs.stat(p);
     return true;
   } catch {
     return false;
@@ -89,18 +90,30 @@ export async function pointCurrentAt(layout: InstallLayout, version: string): Pr
   // lstat, not access: access follows the link, so a dangling `current` (its version folder was
   // deleted) looked absent, was never removed, and the rename below then failed with EEXIST.
   const old = await fs.lstat(link).catch(() => null);
-  const oldTarget = old?.isSymbolicLink() ? await fs.readlink(link) : null;
+  // The old link is renamed aside instead of deleted: a power cut between the two renames leaves
+  // `current.old` (repairInstallLayout restores from installs/), not a `current` that is gone with
+  // nothing to say what it was. shortcut: the two renames are still not one atomic step; Windows has
+  // no atomic replace for a junction.
+  const aside = `${link}.old`;
   try {
-    if (old) await fs.rm(link, { recursive: true, force: true });
+    await fs.rm(aside, { recursive: true, force: true });
+    if (old) await fs.rename(link, aside);
     await fs.rename(staged, link);
   } catch (err) {
     await fs.rm(staged, { recursive: true, force: true }).catch(() => {});
-    // Best effort: put the previous link back; the original error is the one that matters.
-    if (oldTarget !== null && !(await fs.lstat(link).catch(() => null))) {
-      await fs.symlink(oldTarget, link, symlinkType).catch(() => {});
+    if (old && !(await fs.lstat(link).catch(() => null))) {
+      await fs.rename(aside, link).catch(() => {});
     }
     throw err;
   }
+  await fs.rm(aside, { recursive: true, force: true }).catch(() => {});
+}
+
+const SAFE_VERSION = /^[0-9A-Za-z][0-9A-Za-z._-]*$/;
+
+/** A version becomes a folder name under installs/, so nothing that could climb out of it. */
+export function isSafeVersion(v: unknown): v is string {
+  return typeof v === 'string' && SAFE_VERSION.test(v) && !v.includes('..');
 }
 
 /**
@@ -147,7 +160,67 @@ export async function backupCurrentInstall(layout: InstallLayout): Promise<strin
 }
 
 /** What a bundle must hold to run as `current`; a zip missing any of these boots into a crash loop. */
-const REQUIRED_BUNDLE_PATHS = ['dist/boot.js', 'dist/main.js','node_modules', 'package.json', 'web/pos', 'web/kds'];
+export const REQUIRED_BUNDLE_PATHS = [
+  'dist/boot.js',
+  'dist/main.js',
+  'node_modules',
+  'package.json',
+  'web/pos',
+  'web/kds',
+];
+
+async function missingBundlePaths(dir: string): Promise<string[]> {
+  const missing: string[] = [];
+  for (const rel of REQUIRED_BUNDLE_PATHS) {
+    if (!(await pathExists(path.join(dir, rel)))) missing.push(rel);
+  }
+  return missing;
+}
+
+/** Complete installed versions, newest first (by folder mtime, like pruning), minus `exclude`. */
+async function listValidVersions(layout: InstallLayout, exclude: string[] = []): Promise<string[]> {
+  const installsDir = path.join(layout.installsRoot, 'installs');
+  const entries = await fs.readdir(installsDir, { withFileTypes: true }).catch(() => []);
+  const found: { name: string; mtime: number }[] = [];
+  for (const e of entries) {
+    if (!e.isDirectory() || !isSafeVersion(e.name) || e.name.endsWith('.tmp')) continue;
+    if (exclude.includes(e.name)) continue;
+    const dir = path.join(installsDir, e.name);
+    if ((await missingBundlePaths(dir)).length > 0) continue;
+    found.push({ name: e.name, mtime: (await fs.stat(dir)).mtimeMs });
+  }
+  return found.sort((a, b) => b.mtime - a.mtime).map((f) => f.name);
+}
+
+/**
+ * Run at start-up, before anything else: puts `current` on `preferred` (or else the newest complete
+ * version) when it is missing or dangling, and removes what an interrupted install left behind
+ * (installs/*.tmp, current.new, current.old). Returns the version it repointed to, if any.
+ */
+export async function repairInstallLayout(
+  layout: InstallLayout,
+  preferred?: string
+): Promise<string | null> {
+  const link = currentLinkPath(layout);
+  let repointed: string | null = null;
+  if (!(await pathExists(link))) {
+    const valid = await listValidVersions(layout);
+    const target = preferred && valid.includes(preferred) ? preferred : valid[0];
+    if (target) {
+      await pointCurrentAt(layout, target);
+      repointed = target;
+    }
+  }
+  if (await pathExists(link)) {
+    await fs.rm(`${link}.old`, { recursive: true, force: true });
+  }
+  await fs.rm(`${link}.new`, { recursive: true, force: true });
+  const installsDir = path.join(layout.installsRoot, 'installs');
+  for (const e of await fs.readdir(installsDir).catch(() => [] as string[])) {
+    if (e.endsWith('.tmp')) await fs.rm(path.join(installsDir, e), { recursive: true, force: true });
+  }
+  return repointed;
+}
 
 /**
  * ADR-0021 step 7: extract (copy, in this environment — the "download+
@@ -161,12 +234,15 @@ export async function installVersion(
   version: string,
   bundleDir: string
 ): Promise<void> {
-  const missing: string[] = [];
-  for (const rel of REQUIRED_BUNDLE_PATHS) {
-    if (!(await pathExists(path.join(bundleDir, rel)))) missing.push(rel);
-  }
+  if (!isSafeVersion(version)) throw new Error(`Refusing unsafe version name: ${version}`);
+  const missing = await missingBundlePaths(bundleDir);
   if (missing.length > 0) {
     throw new Error(`Bundle ${version} is incomplete, missing: ${missing.join(', ')}`);
+  }
+  // The folder below would be deleted and replaced: never the version that is running (it is also
+  // `from` of a pending update, which a rollback has to return to).
+  if ((await getCurrentVersion(layout).catch(() => null)) === version) {
+    throw new Error(`Version ${version} is the one currently running; refusing to overwrite it`);
   }
 
   const dest = versionDir(layout, version);
@@ -189,14 +265,31 @@ export async function installVersion(
  * a rollback with nothing to roll back to is a bug in the caller, not a
  * silently-ignored condition.
  */
-export async function rollbackTo(layout: InstallLayout, previousVersion: string): Promise<void> {
-  const dir = versionDir(layout, previousVersion);
-  if (!(await pathExists(dir))) {
-    throw new Error(
-      `Cannot roll back: installs/${previousVersion} does not exist under ${layout.installsRoot}`
-    );
+export async function rollbackTo(
+  layout: InstallLayout,
+  previousVersion: string,
+  opts: { fallbackExcluding?: string[] } = {}
+): Promise<string> {
+  let target = previousVersion;
+  if (!isSafeVersion(previousVersion)) {
+    throw new Error(`Cannot roll back: unsafe version name ${previousVersion}`);
   }
-  await pointCurrentAt(layout, previousVersion);
+  const dir = versionDir(layout, previousVersion);
+  const exists = await pathExists(dir);
+  const missing = exists ? await missingBundlePaths(dir) : [];
+  if (!exists || missing.length > 0) {
+    const why = exists
+      ? `installs/${previousVersion} is incomplete, missing: ${missing.join(', ')}`
+      : `installs/${previousVersion} does not exist under ${layout.installsRoot}`;
+    // Opt-in: the next newest complete version, so a damaged `from` still leaves a way back.
+    const next = opts.fallbackExcluding
+      ? (await listValidVersions(layout, [...opts.fallbackExcluding, previousVersion]))[0]
+      : undefined;
+    if (!next) throw new Error(`Cannot roll back: ${why}`);
+    target = next;
+  }
+  await pointCurrentAt(layout, target);
+  return target;
 }
 
 /**
@@ -210,7 +303,8 @@ export async function pruneOldBackups(layout: InstallLayout, keep: number): Prom
 
   const currentVersion = await getCurrentVersion(layout);
   const entries = await fs.readdir(installsDir, { withFileTypes: true });
-  const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  // *.tmp is a copy in progress, not a version.
+  const dirs = entries.filter((e) => e.isDirectory() && !e.name.endsWith('.tmp')).map((e) => e.name);
 
   const withMtime = await Promise.all(
     dirs.map(async (name) => ({

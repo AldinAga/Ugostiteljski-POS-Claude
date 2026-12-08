@@ -1,8 +1,8 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { Logger } from '../core/logger.js';
-import { beginPendingBoot, rollBack, type PendingUpdate } from './pending-update.js';
-import type { InstallLayout } from './update-installer.js';
+import { beginPendingBoot, readPendingUpdate, rollBack, type PendingUpdate } from './pending-update.js';
+import { repairInstallLayout, type InstallLayout } from './update-installer.js';
 
 /**
  * Runs before the application is imported, so a new version that cannot even load its modules
@@ -10,7 +10,11 @@ import type { InstallLayout } from './update-installer.js';
  * imports (pending-update, update-installer, installer/configure, core/shutdown) must stay on
  * node built-ins only: anything heavier would fail the same way and take the rollback with it.
  */
-export type StartMain = (pending: PendingUpdate | null | undefined) => Promise<void>;
+/** installsRoot is the one boot resolved, so main does not resolve its own (config) and disagree. */
+export type StartMain = (
+  pending: PendingUpdate | null | undefined,
+  installsRoot: string | null
+) => Promise<void>;
 
 /**
  * Where the update marker lives, without the config module. The installer writes
@@ -46,6 +50,17 @@ export async function guardedStart(opts: {
     opts.restart();
   };
 
+  if (layout) {
+    // `current` gone or dangling (an install cut off mid-swap) and leftovers of that install.
+    // shortcut: this only helps when something other than the service path (current/dist/boot.js) started us (that
+    // path does not exist in that state); the service wrapper has to cover the rest.
+    const hint = await readPendingUpdate(layout).then((m) => m?.from, () => undefined);
+    await repairInstallLayout(layout, hint).then(
+      (to) => to && logger.error({ to }, 'current nije postojao; usmeren je na raniju verziju'),
+      (err) => logger.error({ err }, 'Provera instalacionog rasporeda nije uspela')
+    );
+  }
+
   // undefined = "not counted here", so main falls back to counting the boot itself.
   const pending = layout ? await beginPendingBoot(layout, { logger, restart }) : undefined;
   if (restarted) return;
@@ -57,8 +72,10 @@ export async function guardedStart(opts: {
     // No marker: an ordinary crash, left visible as before. With one, the new version is the cause.
     if (!layout || !pending) throw err;
     const reason = `nova verzija se nije mogla učitati: ${err instanceof Error ? err.message : String(err)}`;
-    if (await rollBack(layout, pending, reason, { logger, restart })) return;
+    // The marker stays when the rollback fails, so the next start tries again; the boot count it
+    // already carries is what ends that.
+    if (await rollBack(layout, pending, reason, { logger, restart, keepMarkerOnFailure: true })) return;
     throw err;
   }
-  await startMain(pending);
+  await startMain(pending, installsRoot);
 }

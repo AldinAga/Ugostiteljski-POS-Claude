@@ -7,6 +7,8 @@ import {
   getCurrentVersion,
   installVersion,
   pruneOldBackups,
+  REQUIRED_BUNDLE_PATHS,
+  repairInstallLayout,
   rollbackTo,
   NoopServiceController,
   ExitServiceController,
@@ -130,6 +132,72 @@ describe('update-installer', () => {
     expect(await getCurrentVersion(layout)).toBeNull();
     const installs = await fs.readdir(path.join(root, 'installs')).catch(() => []);
     expect(installs).toEqual([]);
+  });
+
+  it.each(REQUIRED_BUNDLE_PATHS)('refuses a bundle missing only %s', async (rel) => {
+    const bundle = path.join(root, 'staging-2.0.0');
+    await writeVersionedBundle(bundle, '2.0.0');
+    await fs.rm(path.join(bundle, ...rel.split('/')), { recursive: true });
+
+    await expect(installVersion(layout, '2.0.0', bundle)).rejects.toThrow(
+      `incomplete, missing: ${rel}`
+    );
+  });
+
+  it('refuses to overwrite the running version and unsafe names', async () => {
+    const bundle = path.join(root, 'staging-1.0.0');
+    await writeVersionedBundle(bundle, '1.0.0');
+    await installVersion(layout, '1.0.0', bundle);
+    await expect(installVersion(layout, '1.0.0', bundle)).rejects.toThrow(/currently running/);
+    expect(await fs.readFile(path.join(root, 'current', 'marker.txt'), 'utf-8')).toBe(
+      'this is version 1.0.0'
+    );
+    await expect(installVersion(layout, '..', bundle)).rejects.toThrow(/unsafe/);
+    await expect(installVersion(layout, 'a/../../b', bundle)).rejects.toThrow(/unsafe/);
+  });
+
+  it('rollbackTo refuses an incomplete version, and falls back only when asked to', async () => {
+    for (const v of ['1.0.0', '1.1.0', '1.2.0']) {
+      const bundle = path.join(root, `staging-${v}`);
+      await writeVersionedBundle(bundle, v);
+      await installVersion(layout, v, bundle);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await fs.rm(path.join(root, 'installs', '1.1.0', 'node_modules'), { recursive: true });
+    await expect(rollbackTo(layout, '1.1.0')).rejects.toThrow(/incomplete, missing: node_modules/);
+    expect(await getCurrentVersion(layout)).toBe('1.2.0');
+    expect(await rollbackTo(layout, '1.1.0', { fallbackExcluding: ['1.2.0'] })).toBe('1.0.0');
+    expect(await getCurrentVersion(layout)).toBe('1.0.0');
+  });
+
+  it('pruning ignores *.tmp, and repair removes the leftovers of an interrupted install', async () => {
+    for (const v of ['1.0.0', '1.1.0']) {
+      const bundle = path.join(root, `staging-${v}`);
+      await writeVersionedBundle(bundle, v);
+      await installVersion(layout, v, bundle);
+    }
+    await fs.mkdir(path.join(root, 'installs', '1.2.0.tmp'));
+    expect(await pruneOldBackups(layout, 1)).not.toContain('1.2.0.tmp');
+    expect(await fs.readdir(path.join(root, 'installs'))).toContain('1.2.0.tmp');
+
+    await fs.mkdir(path.join(root, 'current.new'));
+    await repairInstallLayout(layout);
+    expect(await fs.readdir(path.join(root, 'installs'))).not.toContain('1.2.0.tmp');
+    await expect(fs.lstat(path.join(root, 'current.new'))).rejects.toThrow();
+    expect(await getCurrentVersion(layout)).toBe('1.1.0');
+  });
+
+  it('repair with a dangling current picks the preferred complete version, else the newest', async () => {
+    for (const v of ['1.0.0', '1.1.0', '1.2.0']) {
+      const bundle = path.join(root, `staging-${v}`);
+      await writeVersionedBundle(bundle, v);
+      await installVersion(layout, v, bundle);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await fs.rm(path.join(root, 'installs', '1.2.0'), { recursive: true });
+    expect(await repairInstallLayout(layout, '1.0.0')).toBe('1.0.0');
+    await fs.rm(path.join(root, 'installs', '1.0.0'), { recursive: true });
+    expect(await repairInstallLayout(layout, '1.0.0')).toBe('1.1.0');
   });
 
   it('ExitServiceController restarts by shutting down with the restart exit code', async () => {
