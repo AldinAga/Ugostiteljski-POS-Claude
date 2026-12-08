@@ -40,6 +40,7 @@ import { LicenceModule } from './modules/licence/licence.module';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { IdempotencyInterceptor } from './common/idempotency/idempotency.interceptor';
 import { MetricsModule } from './modules/metrics/metrics.module';
+import { UpdatesModule } from './modules/updates/updates.module';
 import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
 import {
   CsrfInterceptor,
@@ -110,6 +111,7 @@ import { TerminalAwareThrottlerGuard } from './common/guards/terminal-aware-thro
     IdempotencyModule,
     PlatformModule,
     MetricsModule,
+    UpdatesModule,
   ],
   providers: [
     // Global error filter

@@ -67,7 +67,7 @@ Ako nešto padne, pošalji redni broj, tačan tekst greške i tri fajla iz pripr
 
 ## Poznate rupe (nisu deo ove provere)
 
-- Putanje kvara prve instalacije (servis registrovan pa greška, ponovni pokušaj, deinstalacija nedovršene instalacije, kod izlaza tihe instalacije) nisu pokrivene redovima M1–M12. Za njih postoje M13–M15, koji traže posebnu negativnu probu i do sada nisu rađeni.
+- Putanje kvara prve instalacije (servis registrovan pa greška, ponovni pokušaj, deinstalacija nedovršene instalacije, kod izlaza tihe instalacije) nisu pokrivene redovima M1–M12. Za njih postoje M13–M15, koji traže posebnu negativnu probu (u Sandbox-u 2026-12-08 pokrenut je jedan namerni kvar, vidi rezultate). M16 pokriva rollback ažuriranja, ne prvu instalaciju.
 - Ažuriranje iz oblaka restartuje servis izlazom 75 i proverava novu verziju posle restarta (M6 i M16 to proveravaju). Ne postoji još potpisivanje manifesta ni ruta `/updates` u cloud-api-ju, pa ceo tok od objave do uređaja nije proban.
 - Nova verzija koja pukne već pri učitavanju ne stiže do rollback logike i ostaje u petlji restarta; od toga štite samo provera uvoza i smoke test u build-u.
 - ADR-0021 paket za ažuriranje nema `node_modules` i `web/`.

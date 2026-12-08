@@ -18,7 +18,7 @@
 # ═══════════════════════════════════════════════════════════════════════════
 
 # ─── Base Stage: pnpm toolchain, pinned to the version in package.json ─────
-FROM node:20-alpine AS base
+FROM node:24-alpine AS base
 RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -90,7 +90,7 @@ ENV VITE_START_PAGE_URL=$VITE_START_PAGE_URL
 RUN pnpm --filter "@pos/pos-web..." --filter "@pos/kds-web..." run build
 
 # ─── Production Stage ────────────────────────────────────────────────────
-FROM node:20-alpine AS production
+FROM node:24-alpine AS production
 
 # Security: non-root user
 RUN addgroup -g 1001 -S ugpos && \

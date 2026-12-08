@@ -357,6 +357,10 @@ credential opens again). Only Da deletes the whole ProgramData folder.
 
 ### Manual owner checklist
 
+The full, current list (M1–M16, with a result column) is
+`docs/runbooks/gateway-setup-manual-checklist.md`. The table below is an older
+short copy that stops at M12 and does not include M13–M16.
+
 None of the wizard's behaviour is covered by an automated test. The unit tests
 cover the pre-flight checks, `configure.js` (argv, `.env` merge, WinSW XML) and
 the build helpers; ISCC compiling the script is the only check of
@@ -385,13 +389,17 @@ real, elevated install before a release:
 
 ### Known gaps
 
-- **The updater cannot restart this service.** `NodeWindowsServiceController`
-  (`src/update/update-installer.ts`) imports the devDependency `node-windows`,
-  which the `--prod` deploy drops. It also expects node-windows' helper folder,
-  uses the service name `ugostiteljski-pos-site-gateway` (`main.ts`), would
-  NET STOP its own process, and LocalService cannot control services. Planned
-  fix: after a version swap, exit with code 75 and let Windows recovery restart
-  the service.
+- **Update restart and rollback (unit-tested only).** The updater no longer uses
+  `node-windows`. After swapping `current` it exits with code 75 and the WinSW
+  recovery actions restart the service, which starts `current\dist\boot.js`
+  (`src/update/guarded-start.ts`). Before the swap it writes
+  `data\update-pending.json` (`from`, `to`, `bootCount`, `deadline`). `boot.js`
+  counts every start in it and rolls `current` back to `from` (and exits 75
+  again) after 3 starts, when `main.js` cannot be loaded, or when
+  `/health/ready` is not up before the 5 minute deadline. Success deletes the
+  marker, rewrites `UPDATE_CURRENT_VERSION` in `.env` and prunes old versions.
+  Not yet run through a real Windows service: see M16 in
+  `docs/runbooks/gateway-setup-manual-checklist.md`.
 - Nothing signs update manifests yet, and the cloud-api route that serves
   `/updates/...` does not exist. Both are owner decisions (who holds the Ed25519
   private key, key rotation by `keyId`).

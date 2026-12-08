@@ -131,8 +131,12 @@ junction `current` na aktivnu verziju (raspored koji koristi ADR-0021 updater).
 Servis se zove `UgostiteljskiPOS-Gateway`, radi kao `NT AUTHORITY\LocalService`,
 startuje automatski i Windows ga ponovo pokreće posle pada (5 s, 10 s, 60 s;
 posle povezivanja sa oblakom gateway izlazi sa kodom 75 radi učitavanja
-identiteta). Ponovno pokretanje, WinSW i kod 75 još nisu proveravani na pravom
-računaru (M5, M6 u `docs/runbooks/gateway-setup-manual-checklist.md`).
+identiteta). Servis pokreće `current\dist\boot.js`; update se završava izlazom
+75, a ako se nova verzija ne podigne (3 starta, neuspelo učitavanje ili
+`/health/ready` posle 5 min), `boot.js` po markeru `data\update-pending.json`
+vraća `current` na prethodnu verziju (ADR-0021, odeljak "Izmenjeno"). Ponovno
+pokretanje, WinSW, kod 75 i rollback još nisu proveravani na pravom računaru
+(M5, M6, M16 u `docs/runbooks/gateway-setup-manual-checklist.md`).
 Instalirani gateway sluša na portu 13100; firewall pravilo
 `UgostiteljskiPOS Gateway (TCP 13100)` dozvoljava dolazni TCP 13100 samo na
 privatnom mrežnom profilu. Deinstalacija podrazumevano čuva `data\` i `.env`.
