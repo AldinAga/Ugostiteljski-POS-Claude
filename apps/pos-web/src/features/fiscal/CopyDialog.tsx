@@ -12,6 +12,7 @@ import { OutcomeNotice } from './OutcomeNotice';
 interface CopyDialogProps {
   document: FiscalDocumentListItem;
   mode: FiscalComplianceMode;
+  employeeId: string | undefined;
   onClose(changed: boolean): void;
 }
 
@@ -20,18 +21,24 @@ interface CopyDialogProps {
  * after the first attempt: a second tap after a lost response would create a duplicate (the
  * gateway also dedupes identical copies within a short window, but the till must not rely on it).
  */
-export function CopyDialog({ document, mode, onClose }: CopyDialogProps) {
+export function CopyDialog({ document, mode, employeeId, onClose }: CopyDialogProps) {
   const copy = useSingleFlight();
   const [outcome, setOutcome] = useState<FiscalUiOutcome | null>(null);
   const [attempted, setAttempted] = useState(false);
   const eligibility = copyEligibility(document);
 
   async function handleCopy() {
-    if (!eligibility.ok || attempted) return;
+    if (!eligibility.ok || attempted || !employeeId) return;
     await copy.run(async () => {
       setAttempted(true);
       try {
-        setOutcome(resolveFiscalUiOutcome(mode, await copyFiscalInvoice(document.id), 'copy'));
+        setOutcome(
+          resolveFiscalUiOutcome(
+            mode,
+            await copyFiscalInvoice(document.id, employeeId ?? ''),
+            'copy'
+          )
+        );
       } catch (error) {
         setOutcome(outcomeFromError(error, mode, 'copy'));
       }

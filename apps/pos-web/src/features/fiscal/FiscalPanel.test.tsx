@@ -207,7 +207,9 @@ describe('Refund dialog', () => {
       button('Storniraj')!.click();
     });
     expect(gateway.post).toHaveBeenCalledTimes(1);
-    expect(gateway.post).toHaveBeenCalledWith('/fiscal/invoices/doc-1/refund', {});
+    expect(gateway.post).toHaveBeenCalledWith('/fiscal/invoices/doc-1/refund', {
+      employeeId: 'emp-1',
+    });
     expect(host.textContent).toContain('Fiskalizacija storna…');
     await act(async () => pending.resolve({ document: doc({ id: 'r1' }) }));
     expect(host.textContent).toContain('Storno račun izdat.');
@@ -275,6 +277,33 @@ describe('Refund dialog', () => {
     expect(button('Storniraj')).toBeUndefined();
   });
 
+  it('a 409 ALREADY_REFUNDED refusal is not-issued, never success', async () => {
+    gateway.post.mockRejectedValue({
+      response: {
+        status: 409,
+        data: { error: 'Račun je već storniran.', code: 'ALREADY_REFUNDED' },
+      },
+      isAxiosError: true,
+    });
+    await openRefund();
+    await click('Storniraj');
+    expect(host.querySelector('[data-outcome="not-issued"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('Storno račun izdat.');
+  });
+
+  it('a first-call terminal failure answered with a code is not-issued, never retry-later', async () => {
+    gateway.post.mockRejectedValue({
+      response: { status: 502, data: { error: 'PFR je odbio storno.', code: 'REFUND_FAILED' } },
+      isAxiosError: true,
+    });
+    await openRefund();
+    await click('Storniraj');
+    expect(host.querySelector('[data-outcome="not-issued"]')?.textContent).toContain(
+      'PFR je odbio storno.'
+    );
+    expect(host.textContent).not.toContain('naknadno');
+  });
+
   it('a 409 refusal from the gateway is reported as not issued with its reason', async () => {
     gateway.post.mockRejectedValue({
       response: { status: 409, data: { message: 'Račun je već storniran' } },
@@ -300,7 +329,9 @@ describe('Copy dialog', () => {
       button('Izdaj kopiju')!.click();
     });
     expect(gateway.post).toHaveBeenCalledTimes(1);
-    expect(gateway.post).toHaveBeenCalledWith('/fiscal/invoices/doc-1/copy', {});
+    expect(gateway.post).toHaveBeenCalledWith('/fiscal/invoices/doc-1/copy', {
+      employeeId: 'emp-1',
+    });
     await act(async () => pending.resolve({ document: doc({ id: 'c1', invoice_type: 'Copy' }) }));
     expect(host.textContent).toContain('Kopija izdata.');
     expect(button('Izdaj kopiju')).toBeUndefined();
@@ -375,7 +406,7 @@ describe('Advance dialog', () => {
       transactionType: 'Sale',
       totalAmountMinor: 500000,
     });
-    expect(body.orderId).toMatch(/^advance:/);
+    expect(body.orderId).toMatch(/^[0-9a-f-]{36}$/);
     await act(async () =>
       pending.resolve({
         document: doc({ id: 'a1', invoice_type: 'Advance', order_id: body.orderId }),

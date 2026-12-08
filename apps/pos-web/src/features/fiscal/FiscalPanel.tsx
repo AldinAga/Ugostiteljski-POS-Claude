@@ -202,7 +202,12 @@ export function FiscalPanel({
         />
       )}
       {active?.kind === 'copy' && (
-        <CopyDialog document={active.document} mode={mode} onClose={closeDialog} />
+        <CopyDialog
+          document={active.document}
+          mode={mode}
+          employeeId={employeeId}
+          onClose={closeDialog}
+        />
       )}
       {active?.kind === 'advance' && (
         <AdvanceDialog

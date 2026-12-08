@@ -4,7 +4,7 @@
  * nothing here proves behaviour against a real PFR.
  */
 import { CASH_SESSION_ID, test, expect, jsonBody } from '../fixtures/backend';
-import { PRODUCT_ESPRESSO } from '../fixtures/seed';
+import { EMPLOYEE_ID, PRODUCT_ESPRESSO } from '../fixtures/seed';
 import { addProduct, loginAndOpenTable, pos } from '../support/pos';
 
 const BASE = ['orders.create', 'orders.read', 'orders.add_item', 'payments.view'];
@@ -49,7 +49,9 @@ test('Storno: confirm, fiscal storno, then the cash-out as its own explicit step
     'POST',
     '/fiscal/invoices/ffffffff-ffff-4fff-8fff-ffffffffff01/refund'
   );
-  expect(refund.body).toEqual({});
+  expect(refund.body).toEqual({ employeeId: EMPLOYEE_ID });
+  // The gateway refuses a storno without the cloud-signed assertion, as for voids.
+  expect(refund.headers['x-employee-assertion']).toBeTruthy();
 
   await dialog.getByRole('button', { name: 'Evidentiraj povraćaj novca' }).click();
   await expect(dialog).toContainText('Povraćaj novca evidentiran.');
@@ -134,7 +136,7 @@ test('Avans: issue under its own advance key, listed afterwards, never a real or
     totalAmountMinor: 500000,
     payments: [{ amountMinor: 500000, paymentType: 'Cash' }],
   });
-  expect(String(advance?.orderId)).toMatch(/^advance:/);
+  expect(String(advance?.orderId)).toMatch(/^[0-9a-f-]{36}$/); // fresh uuid, never the bill's order id
 
   await dialog.getByRole('button', { name: 'Zatvori', exact: true }).click();
   await expect(panel.getByRole('heading', { name: 'Avansi' })).toBeVisible();

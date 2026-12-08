@@ -72,6 +72,13 @@ export function useSingleFlight() {
   return { busy, run };
 }
 
+/** The gateway's refusal text: its bodies are `{ error, code }` (cloud-api uses `message`). */
+function gatewayReason(error: unknown): string {
+  const data = (error as { response?: { data?: { error?: unknown } } } | null)?.response?.data;
+  if (typeof data?.error === 'string' && data.error) return data.error;
+  return extractErrorMessage(error, 'fiskalni servis je odbio zahtev.');
+}
+
 /**
  * Outcome for a failed gateway call. A 4xx means the gateway ANSWERED and refused (ineligible,
  * not found): nothing was issued, so say so with its reason. Anything else (no response, 5xx,
@@ -82,11 +89,19 @@ export function outcomeFromError(
   mode: FiscalComplianceMode,
   action: FiscalAction
 ): FiscalUiOutcome {
-  const status = (error as { response?: { status?: number } } | null)?.response?.status;
-  if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+  const response = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)
+    ?.response;
+  const status = response?.status;
+  // A coded body means the gateway ANSWERED with a verdict (refused, or failed on the first call):
+  // nothing will be issued later, so it is never 'retry-later' and never 'unknown'.
+  const coded = typeof response?.data?.code === 'string' && status !== undefined && status >= 400;
+  if (
+    coded ||
+    (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429)
+  ) {
     return {
       kind: 'not-issued',
-      message: `Nije izdato: ${extractErrorMessage(error, 'fiskalni servis je odbio zahtev.')}`,
+      message: `Nije izdato: ${gatewayReason(error)}`,
       blocked: false,
     };
   }

@@ -192,11 +192,23 @@ export async function issueFiscalInvoice(input: IssueFiscalInvoiceInput): Promis
 }
 
 /**
- * A fiscal document as the till list route returns it: the gateway row plus `refundedBy`, the id
- * of a succeeded Refund that references it (null when none). That field is what makes
- * "already refunded" visible without the till knowing any numbers.
+ * A fiscal document as the till list route returns it: the gateway row WITHOUT the bulky fields
+ * (image, QR, signature, tax items, request payload), plus `refundedBy`, the id of a succeeded
+ * Refund that references it (null when none). That makes "already refunded" visible without the
+ * till knowing any numbers.
  */
-export interface FiscalDocumentListItem extends FiscalDocument {
+type ListOmitted =
+  | 'qr_code_base64'
+  | 'signature'
+  | 'tax_items'
+  | 'invoice_image_base64'
+  | 'verification_url'
+  | 'tenant_id'
+  | 'location_id'
+  | 'attempt_count'
+  | 'next_attempt_at';
+export interface FiscalDocumentListItem
+  extends Omit<FiscalDocument, ListOmitted>, Partial<Pick<FiscalDocument, ListOmitted>> {
   refundedBy: string | null;
 }
 
@@ -211,22 +223,23 @@ export async function listFiscalDocuments(orderId: string): Promise<FiscalDocume
 
 /**
  * Full storno of document `id`. The gateway builds items, payments and the referent from the
- * stored original, so the till sends only the id: a sum mismatch cannot be expressed.
+ * stored original, so the till sends only the id plus the acting employee (the gateway also
+ * requires the cloud-signed X-Employee-Assertion, which gatewayClient attaches as for voids): a sum mismatch cannot be expressed.
  * 201 = succeeded, 202 = accepted and retried in the background (same as issuance).
  */
-export async function refundFiscalInvoice(id: string): Promise<FiscalDocument> {
+export async function refundFiscalInvoice(id: string, employeeId: string): Promise<FiscalDocument> {
   const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(
     `/fiscal/invoices/${encodeURIComponent(id)}/refund`,
-    {}
+    { employeeId }
   );
   return response.document;
 }
 
 /** Copy (Kopija) of document `id`; same gateway-built shape as refund. */
-export async function copyFiscalInvoice(id: string): Promise<FiscalDocument> {
+export async function copyFiscalInvoice(id: string, employeeId: string): Promise<FiscalDocument> {
   const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(
     `/fiscal/invoices/${encodeURIComponent(id)}/copy`,
-    {}
+    { employeeId }
   );
   return response.document;
 }
@@ -240,7 +253,7 @@ export interface IssueAdvanceInput {
   taxLabel: string;
   cashier?: string;
   /**
-   * Caller-chosen `advance:<uuid>` key. Passing the same key again is a retry the gateway's
+   * Caller-chosen fresh uuid (the gateway namespaces it as advance:<uuid>). The same id again is a retry the gateway's
    * once-per-order index answers with the same document, so an unknown outcome can be retried safely.
    */
   advanceKey?: string;
@@ -251,7 +264,7 @@ export interface IssueAdvanceInput {
  *
  * It must NOT use a real order id: the gateway's once-per-order unique index would make a later
  * Normal Sale for that order return the advance instead of issuing (a silent fake success).
- * Every advance gets its own `advance:<uuid>` key, which also lists it again later.
+ * Every advance gets its own fresh uuid, which also lists it again later (GET ?orderId=<uuid>).
  */
 export async function issueAdvance(
   input: IssueAdvanceInput
@@ -259,7 +272,7 @@ export async function issueAdvance(
   if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
     throw new Error('Iznos avansa mora biti ceo broj veći od nule (minor jedinice).');
   }
-  const advanceKey = input.advanceKey ?? `advance:${crypto.randomUUID()}`;
+  const advanceKey = input.advanceKey ?? crypto.randomUUID();
   const document = await issueFiscalInvoice({
     tenantId: input.tenantId,
     locationId: input.locationId,

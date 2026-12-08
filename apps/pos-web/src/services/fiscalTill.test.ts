@@ -57,13 +57,17 @@ describe('till flow calls (contract: spec 2026-12-08 section 3)', () => {
 
   it('refund and copy post to the document id and send no client-built amounts', async () => {
     postMock.mockResolvedValue({ document: { id: 'r1' } });
-    await expect(refundFiscalInvoice('doc 1')).resolves.toEqual({ id: 'r1' });
-    expect(postMock).toHaveBeenLastCalledWith('/fiscal/invoices/doc%201/refund', {});
-    await copyFiscalInvoice('doc-1');
-    expect(postMock).toHaveBeenLastCalledWith('/fiscal/invoices/doc-1/copy', {});
+    await expect(refundFiscalInvoice('doc 1', 'emp-1')).resolves.toEqual({ id: 'r1' });
+    expect(postMock).toHaveBeenLastCalledWith('/fiscal/invoices/doc%201/refund', {
+      employeeId: 'emp-1',
+    });
+    await copyFiscalInvoice('doc-1', 'emp-1');
+    expect(postMock).toHaveBeenLastCalledWith('/fiscal/invoices/doc-1/copy', {
+      employeeId: 'emp-1',
+    });
   });
 
-  it('issueAdvance sends an Advance Sale under its own advance key, never a real order id', async () => {
+  it('issueAdvance sends an Advance Sale under a fresh id, never the bill order id', async () => {
     postMock.mockResolvedValueOnce({ document: { id: 'a1' } });
     const { document, advanceKey } = await issueAdvance({
       tenantId: 't',
@@ -74,7 +78,7 @@ describe('till flow calls (contract: spec 2026-12-08 section 3)', () => {
       cashier: 'e1',
     });
     expect(document).toEqual({ id: 'a1' });
-    expect(advanceKey).toMatch(/^advance:[0-9a-f-]{36}$/);
+    expect(advanceKey).toMatch(/^[0-9a-f-]{36}$/);
     const [url, body] = postMock.mock.calls[0];
     expect(url).toBe('/fiscal/invoices');
     expect(body).toMatchObject({

@@ -52,11 +52,17 @@ export function RefundDialog({
     : '';
 
   async function handleRefund() {
-    if (!eligibility.ok || attempted) return;
+    if (!eligibility.ok || attempted || !employeeId) return;
     await storno.run(async () => {
       setAttempted(true);
       try {
-        setOutcome(resolveFiscalUiOutcome(mode, await refundFiscalInvoice(document.id), 'refund'));
+        setOutcome(
+          resolveFiscalUiOutcome(
+            mode,
+            await refundFiscalInvoice(document.id, employeeId ?? ''),
+            'refund'
+          )
+        );
       } catch (error) {
         setOutcome(outcomeFromError(error, mode, 'refund'));
       }

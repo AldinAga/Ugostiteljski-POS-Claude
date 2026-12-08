@@ -958,6 +958,17 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       // Contract: POST /fiscal/invoices/:id/refund|copy -> { document } (201 / 202).
       const till = /^\/fiscal\/invoices\/([^/]+)\/(refund|copy)$/.exec(path);
       if (method === 'POST' && till) {
+        // Like the void routes: no cloud-signed assertion naming the employee, no storno or copy.
+        if (
+          !headers['x-employee-assertion'] ||
+          headers['x-employee-assertion'] !== issuedAssertion
+        ) {
+          await json(route, 403, {
+            code: 'EMPLOYEE_REQUIRED',
+            error: 'Prijava zaposlenog je obavezna.',
+          });
+          return;
+        }
         if (scenario.tillFlow === 'gateway-unreachable') {
           await route.abort('connectionrefused');
           return;

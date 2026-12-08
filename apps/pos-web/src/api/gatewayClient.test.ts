@@ -59,6 +59,25 @@ describe('withDeviceAuthHeaders — employee assertion', () => {
     }
   );
 
+  it.each(['/fiscal/invoices/d-1/refund', '/fiscal/invoices/d-1/copy'])(
+    'sends it on the fiscal till route %s',
+    (url) => {
+      setEmployeeAssertion('signed-assertion-1');
+      expect(withDeviceAuthHeaders(requestConfig(url)).headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe(
+        'signed-assertion-1'
+      );
+    }
+  );
+
+  it('does not send it on plain fiscal issuance or listing', () => {
+    setEmployeeAssertion('signed-assertion-1');
+    for (const url of ['/fiscal/invoices', '/fiscal/invoices/d-1']) {
+      expect(
+        withDeviceAuthHeaders(requestConfig(url)).headers.get(EMPLOYEE_ASSERTION_HEADER)
+      ).toBeFalsy();
+    }
+  });
+
   it('sends it on the item void route too', () => {
     setEmployeeAssertion('signed-assertion-1');
     const result = withDeviceAuthHeaders(requestConfig('/orders/o-1/items/i-1/void'));

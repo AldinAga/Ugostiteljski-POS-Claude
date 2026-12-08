@@ -46,7 +46,7 @@ export function AdvanceDialog({
   const [outcome, setOutcome] = useState<FiscalUiOutcome | null>(null);
   const [attempted, setAttempted] = useState(false);
   // One key per dialog: a retry after an unknown outcome reuses it, so it cannot become a second advance.
-  const [advanceKey] = useState(() => `advance:${crypto.randomUUID()}`);
+  const [advanceKey] = useState(() => crypto.randomUUID());
 
   const amountMinor = parseAmountMinor(amountText);
 
