@@ -3,10 +3,10 @@
 Automatski testovi pokrivaju skripte (`configure`, `preflight`, `build`), ali ne i sam čarobnjak, servis, zaštitni zid ni dozvole. Ove stvari proverava samo čovek na pravom računaru.
 
 **Šta se proverava:** `UgostiteljskiPOS-Gateway-Setup.exe`, verzija 0.1.0, nepotpisan.
-**Gde je:** `D:\Claude\Ugostiteljski POS\dist-installer\UgostiteljskiPOS-Gateway-Setup.exe` (33.781.961 bajt, oko 32 MB), sklopljen iz commit-a `3a72265`.
-**SHA-256:** `d9087ece246e74048684f56c50dbf748b0044e48fe8ad12eaf429878e8fc1e60`
+**Gde je:** `D:\Claude\Ugostiteljski POS\dist-installer\UgostiteljskiPOS-Gateway-Setup.exe` (33.781.026 bajta, oko 32 MB), sklopljen iz commit-a `d92fabf` (posle prvog pokretanja u Windows Sandbox-u).
+**SHA-256:** `533a89b46ec583190ed051bc17b6b8f48e0236e0671d73da223d78791ab819e2`
 
-Pored njega u istom folderu su `bundle-0.1.0.zip` (17.021.010 bajtova, SHA-256 `ef3b2a8ae37093e5915634b86eaf2acf1da8e74dbbce19ec73b6f04c8ab55fa5`) i `manifest.unsigned.json`. Paket za ažuriranje je NEPOTPISAN i ne koristi se dok ne postoji potpisivanje.
+Pored njega u istom folderu su `bundle-0.1.0.zip` (17.021.115 bajtova, SHA-256 `293d88045d8cab62e6e3bdc812be37ab169ca99df25193bbdec44c8527e2e16c`) i `manifest.unsigned.json`. Paket za ažuriranje je NEPOTPISAN i ne koristi se dok ne postoji potpisivanje.
 (`Get-FileHash <putanja> -Algorithm SHA256` mora da vrati istu vrednost pre prvog pokretanja.)
 **Ciljna adresa u buildu:** NAS (cloud-api `http://192.168.1.199:13000`, admin-web `http://192.168.1.199:13001`). Računar za test mora da vidi NAS.
 
