@@ -1,6 +1,17 @@
-import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+
+// A real manifest is a couple of KiB; the cap keeps a stray or hostile file out of memory.
+export const MAX_MANIFEST_BYTES = 64 * 1024;
+/** manifest.json is unparseable: most likely a release is writing it right now, so the client should retry. */
+export class ManifestBusyException extends ServiceUnavailableException {}
 
 const CHANNELS = ['internal', 'pilot', 'stable'] as const;
 // Version and file name come from the URL and end up in a filesystem path: whitelist, no separators, no "..".
@@ -32,6 +43,8 @@ interface Manifest {
 
 @Injectable()
 export class GatewayUpdatesService {
+  private readonly log = new Logger(GatewayUpdatesService.name);
+
   private dir(channel: string, version: string): string {
     const root = process.env.UPDATES_DIR?.trim();
     if (!root) {
@@ -47,18 +60,26 @@ export class GatewayUpdatesService {
     const file = path.join(this.dir(channel, version), 'manifest.json');
     let raw: string;
     try {
+      const st = await fs.stat(file);
+      if (st.size > MAX_MANIFEST_BYTES) {
+        this.log.error(`manifest ${file} je prevelik (${st.size} B)`);
+        throw new InternalServerErrorException('manifest.json je prevelik.');
+      }
       raw = await fs.readFile(file, 'utf8');
     } catch (err) {
+      if (err instanceof InternalServerErrorException) throw err;
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         throw new NotFoundException(`Verzija ${version} (${channel}) nije objavljena: manifest.json ne postoji.`);
       }
-      throw new InternalServerErrorException(`Manifest se ne može pročitati: ${String(err)}`);
+      // The raw error carries the absolute server path: log it, never send it.
+      this.log.error(`čitanje ${file} nije uspelo: ${String(err)}`);
+      throw new InternalServerErrorException('Manifest se ne može pročitati.');
     }
     let m: Partial<Manifest>;
     try {
       m = JSON.parse(raw);
     } catch {
-      throw new InternalServerErrorException('manifest.json nije ispravan JSON.');
+      throw new ManifestBusyException('manifest.json trenutno nije čitljiv (moguće da se objavljuje); pokušajte ponovo.');
     }
     const strs = ['version', 'channel', 'bundleUrl', 'bundleSha256', 'publishedAt'] as const;
     if (!m || typeof m !== 'object' || strs.some((k) => typeof m[k] !== 'string')) {
@@ -93,10 +114,17 @@ export class GatewayUpdatesService {
     }
     if (named !== file) throw new NotFoundException('Paket ne postoji.');
     const full = path.join(this.dir(channel, version), file);
+    let st;
     try {
-      return { path: full, bytes: (await fs.stat(full)).size };
+      st = await fs.stat(full);
     } catch {
       throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
     }
+    if (!st.isFile()) throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
+    if (typeof m.bundleBytes === 'number' && m.bundleBytes !== st.size) {
+      this.log.error(`${full}: ${st.size} B na disku, manifest kaže ${m.bundleBytes} B`);
+      throw new InternalServerErrorException('Veličina paketa ne odgovara manifestu.');
+    }
+    return { path: full, bytes: st.size };
   }
 }

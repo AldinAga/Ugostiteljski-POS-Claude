@@ -2,7 +2,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { InternalServerErrorException, NotFoundException } from '@nestjs/common';
-import { GatewayUpdatesService } from './gateway-updates.service';
+import { GatewayUpdatesController } from './gateway-updates.controller';
+import { GatewayUpdatesService, ManifestBusyException } from './gateway-updates.service';
 
 const signed = {
   version: '1.2.0',
@@ -60,9 +61,61 @@ describe('GatewayUpdatesService', () => {
     await expect(svc.manifest('stable', '1.2.0')).rejects.toThrow(/nije potpisan/);
   });
 
-  it('errors (500, not success) on invalid JSON', async () => {
+  it('503 (retryable) on unparseable JSON, 500 on structurally invalid JSON', async () => {
     put(null, '{ not json');
-    await expect(svc.manifest('stable', '1.2.0')).rejects.toBeInstanceOf(InternalServerErrorException);
+    await expect(svc.manifest('stable', '1.2.0')).rejects.toBeInstanceOf(ManifestBusyException);
+    put({ version: '1.2.0' });
+    const e = await svc.manifest('stable', '1.2.0').catch((x) => x);
+    expect(e).toBeInstanceOf(InternalServerErrorException);
+    expect(e).not.toBeInstanceOf(ManifestBusyException);
+  });
+
+  it('refuses a manifest over 64 KiB with 500 without reading it', async () => {
+    put(null, JSON.stringify({ ...signed, pad: 'x'.repeat(70 * 1024) }));
+    await expect(svc.manifest('stable', '1.2.0')).rejects.toThrow(/prevelik/);
+  });
+
+  it('does not leak the server path when manifest.json cannot be read', async () => {
+    mkdirSync(path.join(rel(), 'manifest.json'), { recursive: true }); // a directory: readFile -> EISDIR
+    const e = await svc.manifest('stable', '1.2.0').catch((x) => x);
+    expect(e).toBeInstanceOf(InternalServerErrorException);
+    expect(e.message).toBe('Manifest se ne može pročitati.');
+    expect(JSON.stringify(e.getResponse())).not.toContain(dir);
+  });
+
+  it('bundlePath: 404 when the bundle is not a regular file', async () => {
+    put(signed);
+    mkdirSync(path.join(rel(), 'bundle-1.2.0.zip'));
+    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('bundlePath: 500 when the size on disk differs from bundleBytes', async () => {
+    put(signed);
+    writeFileSync(path.join(rel(), 'bundle-1.2.0.zip'), 'zip!!!');
+    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toThrow(/ne odgovara manifestu/);
+  });
+
+  it('bundlePath: size is not checked when the manifest has no bundleBytes', async () => {
+    const { bundleBytes: _b, ...noBytes } = signed;
+    put(noBytes);
+    writeFileSync(path.join(rel(), 'bundle-1.2.0.zip'), 'zip!!!');
+    expect((await svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).bytes).toBe(6);
+  });
+
+  it('controller: Retry-After on 503, attachment + no-store on the bundle', async () => {
+    const ctl = new GatewayUpdatesController(svc);
+    const res = { setHeader: jest.fn() };
+    put(null, '{ not json');
+    await expect(ctl.manifest('stable', '1.2.0', res as never)).rejects.toBeInstanceOf(ManifestBusyException);
+    expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '5');
+
+    put(signed);
+    writeFileSync(path.join(rel(), 'bundle-1.2.0.zip'), 'zip!');
+    const f = await ctl.bundle('stable', '1.2.0', 'bundle-1.2.0.zip');
+    expect(f.getHeaders().disposition).toBe('attachment; filename="bundle-1.2.0.zip"');
+    for await (const _c of f.getStream()) void _c; // drain so the file is closed before cleanup
+    const headers = Reflect.getMetadata('__headers__', GatewayUpdatesController.prototype.bundle);
+    expect(headers).toEqual([{ name: 'Cache-Control', value: 'no-store' }]);
   });
 
   it('500 when the manifest disagrees with its path', async () => {

@@ -76,6 +76,19 @@ The gateway ships a set of accepted public keys, `{ keyId: publicKeyB64 }`, bake
 3. The owner copies `bundle-<version>.zip` and `manifest.json` into `${UPDATES_DIR}/gateway/` on the
    cloud-api host (the manifest last, so a half-copied release is never advertised).
 
+Release and serving rules that cloud-api relies on:
+
+- The release writes `manifest.json` to a temporary file in the same directory and then renames it.
+  A rename is atomic; a plain overwrite can be read half-written. If it is read half-written anyway,
+  cloud-api answers 503 with `Retry-After: 5` (not 500) and the gateway retries. A manifest over
+  64 KiB is refused with 500.
+- The bundle is served with `Content-Disposition: attachment` and `Cache-Control: no-store`. Its size on
+  disk must equal `bundleBytes` in the manifest, otherwise cloud-api answers 500 and logs both sizes.
+- `TRUST_PROXY_HOPS` must match the real number of proxies in front of cloud-api. The manifest and
+  bundle routes are public and throttled per client IP (30 and 10 requests per minute). With the value
+  too low, every site behind the proxy shares one IP and one site's polling throttles the others.
+  With it too high, a client can forge its IP through `X-Forwarded-For` and sidestep the throttle.
+
 The signing script does not exist yet. It belongs in `installer/` next to `build.mjs`, and it is the
 only code that touches the private key.
 
