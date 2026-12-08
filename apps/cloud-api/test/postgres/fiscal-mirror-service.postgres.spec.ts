@@ -55,7 +55,7 @@ describe('FiscalMirrorService (real SQL)', () => {
       last_error: null,
       request_payload: JSON.stringify({
         cashier: 'Jelena',
-        payments: [{ amount: 120000, paymentType: 'Cash' }],
+        payments: [{ amountMinor: 120000, paymentType: 'Cash' }],
         items: [{ name: 'Secret item' }],
       }),
       created_at: '2026-12-08T09:59:59.000Z',
@@ -122,7 +122,7 @@ describe('FiscalMirrorService (real SQL)', () => {
       totalAmountMinor: 120000,
       invoiceNumber: 'XYZ-1',
       cashier: 'Jelena',
-      payments: [{ amount: 120000, paymentType: 'Cash' }],
+      payments: [{ amountMinor: 120000, paymentType: 'Cash' }],
       taxItems: [{ label: 'A', categoryName: 'PDV', rate: 20, amount: 20000 }],
     });
     expect(row.issuedAt.toISOString()).toBe('2026-12-08T10:00:01.000Z');

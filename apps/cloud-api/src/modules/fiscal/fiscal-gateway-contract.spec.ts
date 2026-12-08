@@ -45,14 +45,16 @@ const gatewayCreated = (over: Record<string, unknown> = {}) => ({
   attempt_count: 1,
   last_error: null,
   next_attempt_at: null,
-  request_payload: '{"cashier":"Marko","payments":[{"amount":125000,"paymentType":"Cash"}]}',
+  request_payload: '{"cashier":"Marko","payments":[{"amountMinor":125000,"paymentType":"Cash"}]}',
+  // enqueueOutboxEvent parses the stored tender into a list (null when unknown).
+  payments: [{ paymentType: 'Cash', amountMinor: 125000 }],
   created_at: '2026-12-08 09:59:59',
   completed_at: '2026-12-08 10:00:00',
   employee_assertion: BEARER,
   ...over,
 });
 
-/** enqueueFailedEvent: nine fields, no status, no image, no request payload. */
+/** enqueueFailedEvent: ten fields, no status, no image, no request payload. */
 const gatewayFailed = (over: Record<string, unknown> = {}) => ({
   id: DOC_ID,
   tenant_id: TENANT,
@@ -63,6 +65,10 @@ const gatewayFailed = (over: Record<string, unknown> = {}) => ({
   total_amount_minor: 5000,
   referent_document_number: 'ABCD1234-EFGH5678-41',
   last_error: 'PFR refused: referent document unknown',
+  payments: [
+    { paymentType: 'Cash', amountMinor: 2000 },
+    { paymentType: 'Card', amountMinor: 3000 },
+  ],
   employee_assertion: BEARER,
   ...over,
 });
@@ -125,6 +131,7 @@ describe('gateway -> cloud fiscal event contract', () => {
       cashier: 'Marko',
     });
     expect(mirrored[0].taxItems).toEqual([{ label: 'A', amount: 1000 }]);
+    expect(mirrored[0].payments).toEqual([{ paymentType: 'Cash', amountMinor: 125000 }]);
     expect(JSON.stringify([mirrored, inbox])).not.toContain(BEARER);
     expect(inbox[0].payload).not.toHaveProperty('employee_assertion');
   });
@@ -142,7 +149,29 @@ describe('gateway -> cloud fiscal event contract', () => {
       referentDocumentNumber: 'ABCD1234-EFGH5678-41',
       lastError: 'PFR refused: referent document unknown',
     });
+    expect(mirrored[0].payments).toEqual([
+      { paymentType: 'Cash', amountMinor: 2000 },
+      { paymentType: 'Card', amountMinor: 3000 },
+    ]);
     expect(JSON.stringify([mirrored, inbox])).not.toContain(BEARER);
+  });
+
+  it('an unknown tender is stored as null, and a malformed one is never stored as given', async () => {
+    const { payments: _p, request_payload: _r, ...legacy } = gatewayCreated();
+    const absent = await ingest('fiscal.document.created', legacy);
+    expect(absent.mirrored[0].payments).toBeNull();
+
+    for (const bad of [
+      [{ paymentType: 'Cash', amount: 125000 }], // renamed amount field
+      [{ paymentType: 'Bitcoin', amountMinor: 125000 }],
+      [{ paymentType: 'Cash', amountMinor: 12.5 }],
+      [],
+      'Cash',
+    ]) {
+      const got = await ingest('fiscal.document.created', gatewayCreated({ payments: bad }));
+      expect(got.result.status).toBe('accepted');
+      expect(got.mirrored[0].payments).toBeNull();
+    }
   });
 
   it('a renamed gateway field is not silently accepted (mutation control)', async () => {

@@ -21,7 +21,33 @@ export const FISCAL_EVENT_TYPES = ['fiscal.document.created', 'fiscal.document.f
 
 const INVOICE_TYPES = ['Normal', 'Copy', 'Advance', 'Training', 'Proforma'];
 const TRANSACTION_TYPES = ['Sale', 'Refund'];
+const PAYMENT_TYPES = ['Cash', 'Card', 'WireTransfer', 'Check', 'Voucher', 'Other'];
 const INT4_MAX = 2_147_483_647;
+
+/**
+ * The tender list, or null when absent or malformed. null means "unknown", which the till reads
+ * as "do not assume cash": a list that does not match the gateway's exact shape is never stored
+ * half-understood (a renamed amount key would otherwise look like a real, empty-valued tender).
+ */
+function normalizeTender(value: unknown): { paymentType: string; amountMinor: number }[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const out: { paymentType: string; amountMinor: number }[] = [];
+  for (const line of value) {
+    const l = line as { paymentType?: unknown; amountMinor?: unknown } | null;
+    if (
+      !l ||
+      typeof l.paymentType !== 'string' ||
+      !PAYMENT_TYPES.includes(l.paymentType) ||
+      typeof l.amountMinor !== 'number' ||
+      !Number.isInteger(l.amountMinor) ||
+      l.amountMinor < 0
+    ) {
+      return null;
+    }
+    out.push({ paymentType: l.paymentType, amountMinor: l.amountMinor });
+  }
+  return out;
+}
 
 type Parsed = typeof schema.fiscalDocuments.$inferInsert;
 const rejected = (reason: string): FiscalMirrorResult => ({ result: 'rejected', reason });
@@ -295,7 +321,7 @@ export class FiscalMirrorService {
           100
         ),
         // The failure carries no PFR facts; any request detail below is best-effort context.
-        ...this.requestDetails(p.request_payload),
+        ...this.requestDetails(p.request_payload, p.payments),
       };
     }
 
@@ -327,25 +353,33 @@ export class FiscalMirrorService {
       sdcDateTime: parseDate(p.sdc_date_time, 'sdc_date_time'),
       verificationUrl: optString(p.verification_url, 'verification_url', 4000),
       taxItems,
-      ...this.requestDetails(p.request_payload),
+      ...this.requestDetails(p.request_payload, p.payments),
     };
   }
 
   /**
-   * Tender types and cashier from the gateway's request. Best-effort on purpose: the items and
-   * buyer data in it are never mirrored, and a request the gateway stored oddly must not stop
-   * a fiscal number from being recorded.
+   * Tender types and cashier. The tender is the gateway's explicit `payments` field when the
+   * event has one (a malformed one is unknown, not patched up from elsewhere), else the list
+   * inside its request payload (an older gateway); either way it must match the gateway's shape
+   * or it is stored as unknown. Best-effort on purpose: the items and
+   * buyer data in the request are never mirrored, and a request the gateway stored oddly must
+   * not stop a fiscal number from being recorded.
    */
-  private requestDetails(raw: unknown): { payments: unknown; cashier: string | null } {
+  private requestDetails(
+    raw: unknown,
+    explicitPayments: unknown
+  ): { payments: unknown; cashier: string | null } {
+    const hasExplicit = explicitPayments !== undefined;
+    const explicit = normalizeTender(explicitPayments);
     try {
       const req = parseJson(raw) as { payments?: unknown; cashier?: unknown } | null;
-      if (!req || typeof req !== 'object') return { payments: null, cashier: null };
+      if (!req || typeof req !== 'object') return { payments: explicit, cashier: null };
       return {
-        payments: Array.isArray(req.payments) ? req.payments : null,
+        payments: hasExplicit ? explicit : normalizeTender(req.payments),
         cashier: typeof req.cashier === 'string' ? req.cashier.slice(0, 100) : null,
       };
     } catch {
-      return { payments: null, cashier: null };
+      return { payments: explicit, cashier: null };
     }
   }
 }
