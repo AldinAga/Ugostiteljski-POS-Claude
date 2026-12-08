@@ -83,6 +83,49 @@ export function verifyManifestSignature(manifest: UpdateManifest, publicKeyB64: 
   }
 }
 
+/** Trusted public keys by keyId; the legacy single-key form is stored under LEGACY_ANY_KEY_ID. */
+export type TrustedKeySet = ReadonlyMap<string, string>;
+export const LEGACY_ANY_KEY_ID = '*';
+
+/**
+ * Parse the UPDATE_TRUSTED_PUBLIC_KEY value. Rotation form: "keyId:base64Spki" entries separated
+ * by commas or whitespace (base64 never contains ':'). A bare base64 key (the pre-rotation form)
+ * is kept working as a single key that does not bind keyId; migrate it to "keyId:key" to get the
+ * keyId check. Entries that are not a valid Ed25519 SPKI key are dropped, never trusted.
+ */
+export function parseTrustedKeys(raw: string | undefined): TrustedKeySet {
+  const keys = new Map<string, string>();
+  for (const entry of (raw ?? '').split(/[\s,]+/).filter(Boolean)) {
+    const sep = entry.indexOf(':');
+    const keyId = sep === -1 ? LEGACY_ANY_KEY_ID : entry.slice(0, sep);
+    const keyB64 = sep === -1 ? entry : entry.slice(sep + 1);
+    try {
+      const k = crypto.createPublicKey({ key: Buffer.from(keyB64, 'base64'), format: 'der', type: 'spki' });
+      if (keyId && k.asymmetricKeyType === 'ed25519') keys.set(keyId, keyB64);
+    } catch {
+      /* invalid key: not trusted */
+    }
+  }
+  return keys;
+}
+
+export type ManifestVerdict = { ok: true } | { ok: false; reason: string };
+
+/** Pick the key named by manifest.keyId and verify the signature; every failure carries a reason. */
+export function verifyManifestWithKeys(manifest: UpdateManifest, keys: TrustedKeySet): ManifestVerdict {
+  if (keys.size === 0) return { ok: false, reason: 'no trusted update public key configured' };
+  if (typeof manifest.keyId !== 'string' || manifest.keyId.length === 0) {
+    return { ok: false, reason: 'manifest signature rejected: manifest has no keyId' };
+  }
+  const key = keys.get(manifest.keyId) ?? keys.get(LEGACY_ANY_KEY_ID);
+  if (!key) {
+    return { ok: false, reason: `manifest signature rejected: unknown keyId "${manifest.keyId}"` };
+  }
+  return verifyManifestSignature(manifest, key)
+    ? { ok: true }
+    : { ok: false, reason: 'manifest signature verification failed' };
+}
+
 /**
  * Sign a manifest payload with a base64 PKCS8 Ed25519 private key. Only used
  * by tests and by the release pipeline's own signing step (not by the
