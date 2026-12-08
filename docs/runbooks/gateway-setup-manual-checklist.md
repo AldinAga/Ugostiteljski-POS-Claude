@@ -1,4 +1,4 @@
-# Gateway Setup.exe: ručna provera na čistom Windowsu (M1–M15)
+# Gateway Setup.exe: ručna provera na čistom Windowsu (M1–M16)
 
 Automatski testovi pokrivaju skripte (`configure`, `preflight`, `build`), ali ne i sam čarobnjak, servis, zaštitni zid ni dozvole. Ove stvari proverava samo čovek na pravom računaru.
 
@@ -46,7 +46,11 @@ Upiši ✓ ili ✗ i kratku belešku u poslednju kolonu.
 | M14  | Instaliraj stariju verziju, pa pokreni novu i prekini je (Cancel ili ubij Setup) tek pošto je stari servis zaustavljen                                                                        | Servis `UgostiteljskiPOS-Gateway` ponovo radi (`sc.exe query` u cmd daje `RUNNING`) i `current` i dalje pokazuje na staru verziju                                                                |          |
 | M15  | Posle neuspele prve instalacije (M13) pokreni deinstalaciju sa `unins000.exe`                                                                                                                 | Servis i firewall pravilo ne postoje (`sc.exe query` daje 1060, `Get-NetFirewallRule` ne nalazi pravilo); nema ostataka u Program Files                                                          |          |
 
+| M16  | Posle M10 (dve verzije u `installs\`, `current` na novoj): kao administrator napravi `C:\ProgramData\UgostiteljskiPOS\Gateway\data\update-pending.json` sa `{"from":"0.1.0","to":"0.1.1","bootCount":3,"deadline":0}` (stare i nove verzije iz M10), pa u cmd pokreni `sc.exe stop UgostiteljskiPOS-Gateway` i zatim `sc.exe start UgostiteljskiPOS-Gateway` | U roku od 30 s `current` pokazuje na `installs\0.1.0` (rollback), servis je `RUNNING` (izlaz 75 ga je ponovo podigao), `update-pending.json` više ne postoji, a u `logs\` piše razlog rollbacka |          |
+
 M12 se ne radi dok nemamo sertifikat. Do tada ostaje otvoren.
+
+M6 je ujedno prva provera izlaza 75: posle povezivanja servis mora sam da se podigne bez ručnog starta. Ako se ne podigne, ažuriranje iz oblaka ne može da radi, jer koristi isti izlaz.
 
 Naredbe za M3c (PowerShell):
 
@@ -62,7 +66,8 @@ Ako nešto padne, pošalji redni broj, tačan tekst greške i tri fajla iz pripr
 ## Poznate rupe (nisu deo ove provere)
 
 - Putanje kvara prve instalacije (servis registrovan pa greška, ponovni pokušaj, deinstalacija nedovršene instalacije, kod izlaza tihe instalacije) nisu pokrivene redovima M1–M12. Za njih postoje M13–M15, koji traže posebnu negativnu probu i do sada nisu rađeni.
-- Ažuriranje iz oblaka (`NodeWindowsServiceController`) ne može da restartuje ovaj servis.
+- Ažuriranje iz oblaka restartuje servis izlazom 75 i proverava novu verziju posle restarta (M6 i M16 to proveravaju). Ne postoji još potpisivanje manifesta ni ruta `/updates` u cloud-api-ju, pa ceo tok od objave do uređaja nije proban.
+- Nova verzija koja pukne već pri učitavanju ne stiže do rollback logike i ostaje u petlji restarta; od toga štite samo provera uvoza i smoke test u build-u.
 - ADR-0021 paket za ažuriranje nema `node_modules` i `web/`.
 - Docker slika gateway-a je i dalje na Node 20.
 - Build instalera radi samo iz ne-ugnežđenog checkouta; u worktree-u unutar `repo/` pada `TS2688` zbog stranog `@types`.
