@@ -47,11 +47,14 @@ export function Expo() {
     <div className={station.page}>
       <header className={station.topBar}>
         <div className={station.topLeft}>
-          {!gateway && (
-            <Link to="/dashboard" className={station.backLink} aria-label="Nazad na stanice">
-              ←
-            </Link>
-          )}
+          {/* Always shown: a gateway wall screen has no browser back button. */}
+          <Link
+            to="/dashboard"
+            className={station.backLink}
+            aria-label={gateway ? undefined : 'Nazad na stanice'}
+          >
+            {gateway ? '← Nazad' : '←'}
+          </Link>
           <h1 className={station.stationTitle}>Expo</h1>
           <span
             className={`${station.status} ${

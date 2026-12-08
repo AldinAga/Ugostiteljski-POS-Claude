@@ -100,6 +100,16 @@ describe('Expo', () => {
     expect(screen.getByText('Nije podešena lokacija')).toBeInTheDocument();
   });
 
+  it('keeps a Nazad link to the dashboard on a gateway screen', () => {
+    vi.stubEnv('VITE_SERVED_BY_GATEWAY', '1');
+    try {
+      renderExpo();
+      expect(screen.getByRole('link', { name: /Nazad/ })).toHaveAttribute('href', '/dashboard');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('shows a back link to the dashboard outside the gateway', () => {
     renderExpo();
     expect(screen.getByLabelText('Nazad na stanice')).toHaveAttribute('href', '/dashboard');

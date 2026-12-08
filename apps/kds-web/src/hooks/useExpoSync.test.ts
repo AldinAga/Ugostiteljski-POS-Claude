@@ -71,6 +71,37 @@ describe('useExpoSync', () => {
     expect(result.current.orders).toEqual([order('c')]);
   });
 
+  it('skips a tick while a request is pending, then fetches again', async () => {
+    let resolve!: (v: { orders: ExpoOrder[] }) => void;
+    get.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    get.mockResolvedValue({ orders: [order('n')] });
+    renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => resolve({ orders: [order('a')] }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the cloud-unreachable message for a 503, the fallback for a plain error', async () => {
+    get.mockRejectedValueOnce({ response: { status: 503, data: { code: 'X' } } });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {});
+    expect(result.current.error).toBe(
+      'Nema veze sa oblakom. Porudžbine se prikazuju čim se internet vrati.'
+    );
+    get.mockRejectedValueOnce(new Error('boom'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(result.current.error).toBe('Nema veze sa serverom.');
+  });
+
   it('makes no request without a locationId', async () => {
     const { result } = renderHook(() => useExpoSync(null));
     await act(async () => {
