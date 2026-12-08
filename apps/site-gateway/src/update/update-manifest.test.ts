@@ -24,6 +24,7 @@ function buildManifest(privateKeyB64: string, overrides: Partial<UpdateManifestP
     channel: 'pilot',
     bundleUrl: 'https://updates.example.com/pilot/site-gateway/1.2.3/bundle.zip',
     bundleSha256: 'a'.repeat(64),
+    bundleBytes: 1024,
     publishedAt: '2026-09-21T00:00:00.000Z',
     keyId: 'key-2026-09',
     ...overrides,

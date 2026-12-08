@@ -115,7 +115,7 @@ describe('UpdateManagerService', () => {
     };
   }
 
-  function managerFor(seams: Awaited<ReturnType<typeof setupV1AndV2>>) {
+  function managerFor(seams: Awaited<ReturnType<typeof setupV1AndV2>>, free = 10 * 1024 * 1024) {
     const reporter = new NoopOutcomeReporter();
     const controller = new NoopServiceController();
     return {
@@ -131,7 +131,7 @@ describe('UpdateManagerService', () => {
         preconditionGate: new AllowGate(),
         serviceController: controller,
         outcomeReporter: reporter,
-        freeBytes: async () => 10 * 1024 * 1024,
+        freeBytes: async () => free,
       }),
     };
   }
@@ -251,6 +251,19 @@ describe('UpdateManagerService', () => {
     expect(await getCurrentVersion(layout)).toBe('1.0.0');
     expect(await readPendingUpdate(layout)).toBeNull();
     expect(controller.restartCount).toBe(0);
+  });
+
+  it('pins the disk gate at exactly 3x the bundle: 3x-1 defers, 3x proceeds', async () => {
+    // The test bundle is 15 B, so the threshold is 45 B; factor 2 or 4 moves it and fails one side.
+    const run = async (free: number) => {
+      const seams = await setupV1AndV2();
+      const { manager } = managerFor(seams, free);
+      return manager.checkForUpdate();
+    };
+    expect(await run(44)).toMatchObject({ status: 'skipped', reason: expect.stringMatching(/44 B slobodno, potrebno 45 B/) });
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.mkdir(root, { recursive: true });
+    expect(await run(45)).toEqual({ status: 'restarting', version: '2.0.0' });
   });
 
   it('rejects an update whose manifest signature does not verify, without touching the install', async () => {

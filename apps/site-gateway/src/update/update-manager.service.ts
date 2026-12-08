@@ -210,7 +210,7 @@ export class UpdateManagerService {
     }
     // manifest.version === info.latestVersion, and latestVersion was checked newer than the
     // current one at the top, so "manifest is newer" already holds here.
-    const bundleBytesDeclared = (manifest as UpdateManifest & { bundleBytes?: unknown }).bundleBytes;
+    const bundleBytesDeclared = manifest.bundleBytes;
     if (
       typeof bundleBytesDeclared !== 'number' ||
       !Number.isSafeInteger(bundleBytesDeclared) ||

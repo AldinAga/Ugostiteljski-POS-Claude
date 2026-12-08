@@ -24,6 +24,8 @@ export interface UpdateManifest {
   channel: UpdateChannel;
   bundleUrl: string;
   bundleSha256: string;
+  /** Exact bundle size; signed with the rest, so the downloader can hard-cap the transfer. */
+  bundleBytes: number;
   publishedAt: string;
   /** Identifies which baked-in public key to verify against (ADR-0019 rotation). */
   keyId: string;

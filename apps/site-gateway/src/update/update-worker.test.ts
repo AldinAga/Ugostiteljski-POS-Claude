@@ -125,6 +125,7 @@ describe('UpdateWorker', () => {
       channel: 'stable' as const,
       bundleUrl: 'https://cloud.example/bundle.zip',
       bundleSha256: 'x'.repeat(64),
+      bundleBytes: 1024,
       publishedAt: new Date().toISOString(),
       keyId: 'key-1',
     };
