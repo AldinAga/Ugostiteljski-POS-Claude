@@ -1,13 +1,14 @@
 import type { UpdateChannel, UpdateManifest } from './update-manifest.js';
 import { verifyManifestSignature, verifyBundleChecksum } from './update-manifest.js';
 import type { InstallLayout, ServiceController } from './update-installer.js';
-import {
-  backupCurrentInstall,
-  getCurrentVersion,
-  installVersion,
-  pruneOldBackups,
-  rollbackTo,
-} from './update-installer.js';
+import { backupCurrentInstall, getCurrentVersion, installVersion } from './update-installer.js';
+import { clearPendingUpdate, writePendingUpdate } from './pending-update.js';
+import { promises as fs } from 'node:fs';
+
+/** How long the restarted gateway gets to answer /health/ready before the update counts as failed. */
+const READY_WINDOW_MS = 5 * 60 * 1000;
+/** Free space needed, as a multiple of the downloaded bundle: the extracted copy plus the backup. */
+const FREE_SPACE_FACTOR = 3;
 
 /**
  * ADR-0021 step 1: "what's latest for my channel" lookup. The real
@@ -56,15 +57,11 @@ export interface PreconditionGate {
   canProceed(): Promise<{ allowed: boolean; reason?: string }>;
 }
 
-/** Post-install health check — ADR-0021 step 8, reuses /health/ready. */
-export interface HealthChecker {
-  checkReady(): Promise<boolean>;
-}
-
 export type UpdateOutcome =
   | { status: 'up_to_date' }
   | { status: 'skipped'; reason: string }
-  | { status: 'succeeded'; version: string }
+  // Installed and a restart was requested; whether it came up is decided after the restart.
+  | { status: 'restarting'; version: string }
   | { status: 'failed'; version: string; reason: string; rolledBack: boolean };
 
 /** ADR-0021 step 10: report the outcome to the central API (ACK pattern). */
@@ -110,10 +107,15 @@ export interface UpdateManagerDeps {
   trustedPublicKey: string;
   preconditionGate: PreconditionGate;
   serviceController: ServiceController;
-  healthChecker: HealthChecker;
   outcomeReporter: OutcomeReporter;
   clock?: Clock;
-  keepBackups?: number;
+  /** Free bytes on the installs volume; injectable for tests. */
+  freeBytes?: (dir: string) => Promise<number>;
+}
+
+async function statfsFreeBytes(dir: string): Promise<number> {
+  const s = await fs.statfs(dir);
+  return s.bavail * s.bsize;
 }
 
 /**
@@ -125,11 +127,9 @@ export interface UpdateManagerDeps {
  */
 export class UpdateManagerService {
   private readonly clock: Clock;
-  private readonly keepBackups: number;
 
   constructor(private readonly deps: UpdateManagerDeps) {
     this.clock = deps.clock ?? new SystemClock();
-    this.keepBackups = deps.keepBackups ?? 5;
   }
 
   /**
@@ -190,6 +190,19 @@ export class UpdateManagerService {
       return outcome;
     }
 
+    // Step 6, disk: a failed measurement defers the update too, it is never skipped silently.
+    const needed = bundleBytes.length * FREE_SPACE_FACTOR;
+    try {
+      const free = await (this.deps.freeBytes ?? statfsFreeBytes)(this.deps.installLayout.installsRoot);
+      if (free < needed) {
+        return this.skip(
+          `Nedovoljno slobodnog prostora: ${free} B slobodno, potrebno ${needed} B (${FREE_SPACE_FACTOR}x paket)`
+        );
+      }
+    } catch (err) {
+      return this.skip(`Slobodan prostor se ne može izmeriti, update se odlaže: ${String(err)}`);
+    }
+
     // Re-check preconditions right before mutating the install (Step 6).
     const gate = await this.deps.preconditionGate.canProceed();
     if (!gate.allowed) {
@@ -204,6 +217,12 @@ export class UpdateManagerService {
     return this.installAndVerify(manifest, bundleDir);
   }
 
+  private async skip(reason: string): Promise<UpdateOutcome> {
+    const outcome: UpdateOutcome = { status: 'skipped', reason };
+    await this.deps.outcomeReporter.reportOutcome(outcome);
+    return outcome;
+  }
+
   private async installAndVerify(
     manifest: UpdateManifest,
     bundleDir: string
@@ -213,35 +232,36 @@ export class UpdateManagerService {
       (await backupCurrentInstall(this.deps.installLayout)) ??
       (await getCurrentVersion(this.deps.installLayout));
 
-    // Step 7
-    await installVersion(this.deps.installLayout, manifest.version, bundleDir);
-    await this.deps.serviceController.restart();
-
-    // Step 8
-    const healthy = await this.deps.healthChecker.checkReady();
-
-    if (healthy) {
-      // Step 9 (SUCCESS)
-      await pruneOldBackups(this.deps.installLayout, this.keepBackups);
-      const outcome: UpdateOutcome = { status: 'succeeded', version: manifest.version };
+    // Steps 8-9 (readiness check, prune, rollback) run in the NEW process after the restart:
+    // pending-update.ts, driven by the marker written here before `current` moves.
+    if (!previousVersion) {
+      const outcome: UpdateOutcome = {
+        status: 'failed',
+        version: manifest.version,
+        reason: 'no current version to roll back to',
+        rolledBack: false,
+      };
       await this.deps.outcomeReporter.reportOutcome(outcome);
       return outcome;
     }
+    await writePendingUpdate(this.deps.installLayout, {
+      from: previousVersion,
+      to: manifest.version,
+      bootCount: 0,
+      deadline: Date.now() + READY_WINDOW_MS,
+    });
 
-    // Step 9 (FAIL -> automatic rollback)
-    let rolledBack = false;
-    if (previousVersion) {
-      await rollbackTo(this.deps.installLayout, previousVersion);
-      await this.deps.serviceController.restart();
-      rolledBack = await this.deps.healthChecker.checkReady();
+    // Step 7
+    try {
+      await installVersion(this.deps.installLayout, manifest.version, bundleDir);
+    } catch (err) {
+      // Nothing moved, so there is nothing for the next boot to verify.
+      await clearPendingUpdate(this.deps.installLayout);
+      throw err;
     }
+    await this.deps.serviceController.restart();
 
-    const outcome: UpdateOutcome = {
-      status: 'failed',
-      version: manifest.version,
-      reason: 'post-install health check failed',
-      rolledBack,
-    };
+    const outcome: UpdateOutcome = { status: 'restarting', version: manifest.version };
     await this.deps.outcomeReporter.reportOutcome(outcome);
     return outcome;
   }

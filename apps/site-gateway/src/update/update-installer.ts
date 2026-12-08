@@ -1,11 +1,10 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { RESTART_EXIT_CODE } from '../core/shutdown.js';
 
 /**
  * Injectable seam for the one non-filesystem side effect of an install:
- * restarting the node-windows service (ADR-0021 step 7/9). The real
- * implementation wraps the same `node-windows` `Service` API already used by
- * formerly `scripts/install-service.js` (removed; `.stop()` / `.start()` events); tests use
+ * restarting the service (ADR-0021 step 7/9); tests use
  * `NoopServiceController` so the filesystem logic can be proven without a
  * real Windows service host (ADR-0021's "Negative consequences" note: CI
  * can unit-test manifest/signature/rollback logic without a Windows runner).
@@ -24,43 +23,14 @@ export class NoopServiceController implements ServiceController {
 }
 
 /**
- * Real controller: same node-windows `Service` object shape used by
- * formerly scripts/install-service.js (removed; name/description/script), driven via its
- * stop -> start event pair (node-windows has no atomic "restart" event, so
- * we chain the two, matching the pattern the existing install script's
- * `svc.on('install', ...) -> svc.start()` already establishes).
+ * Restarts by exiting with RESTART_EXIT_CODE: the service recovery actions (failureflag 1) bring
+ * the host back on `current`. Stopping the service from inside it could never reach a "start" step.
  */
-export class NodeWindowsServiceController implements ServiceController {
-  constructor(
-    private readonly serviceName: string,
-    private readonly scriptPath: string
-  ) {}
+export class ExitServiceController implements ServiceController {
+  constructor(private readonly shutdown: (signal: string, code?: number) => unknown) {}
 
   async restart(): Promise<void> {
-    // Lazy require: node-windows is a devDependency here (as it was for
-    // the removed scripts/install-service.js) and is only ever exercised on a real Windows
-    // service host, never in unit tests. See ./node-windows.d.ts for why
-    // this is an ambient `declare module` rather than a typed import.
-    const { Service } = await import('node-windows');
-    const svc = new Service({
-      name: this.serviceName,
-      script: this.scriptPath,
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      const onError = (err: unknown) => reject(err instanceof Error ? err : new Error(String(err)));
-      svc.once('error', onError);
-      svc.once('stop', () => {
-        svc.removeListener('error', onError);
-        svc.once('error', onError);
-        svc.once('start', () => {
-          svc.removeListener('error', onError);
-          resolve();
-        });
-        svc.start();
-      });
-      svc.stop();
-    });
+    void this.shutdown('update', RESTART_EXIT_CODE);
   }
 }
 
@@ -176,19 +146,40 @@ export async function backupCurrentInstall(layout: InstallLayout): Promise<strin
   return version;
 }
 
+/** What a bundle must hold to run as `current`; a zip missing any of these boots into a crash loop. */
+const REQUIRED_BUNDLE_PATHS = ['dist/main.js', 'node_modules', 'package.json', 'web/pos', 'web/kds'];
+
 /**
  * ADR-0021 step 7: extract (copy, in this environment — the "download+
  * unzip" step is out of this module's scope; callers hand us an already
  * extracted bundle directory) to `installs/{version}/` and swap `current`.
+ * The copy is built under a temporary name and renamed, so a half-copied folder never carries a
+ * real version name (rollback and pruning trust those names).
  */
 export async function installVersion(
   layout: InstallLayout,
   version: string,
   bundleDir: string
 ): Promise<void> {
+  const missing: string[] = [];
+  for (const rel of REQUIRED_BUNDLE_PATHS) {
+    if (!(await pathExists(path.join(bundleDir, rel)))) missing.push(rel);
+  }
+  if (missing.length > 0) {
+    throw new Error(`Bundle ${version} is incomplete, missing: ${missing.join(', ')}`);
+  }
+
   const dest = versionDir(layout, version);
-  await fs.rm(dest, { recursive: true, force: true });
-  await copyDir(bundleDir, dest);
+  const tmp = `${dest}.tmp`;
+  try {
+    await fs.rm(tmp, { recursive: true, force: true });
+    await copyDir(bundleDir, tmp);
+    await fs.rm(dest, { recursive: true, force: true });
+    await fs.rename(tmp, dest);
+  } catch (err) {
+    await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
   await pointCurrentAt(layout, version);
 }
 

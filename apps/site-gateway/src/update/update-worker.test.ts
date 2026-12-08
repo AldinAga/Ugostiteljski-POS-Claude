@@ -67,6 +67,7 @@ describe('UpdateWorker', () => {
         currentVersion: '1.0.0',
         intervalMs: 1000,
         db: makeFakeDb(),
+        shutdown: vi.fn(),
       },
       fetchFn as any
     );
@@ -101,6 +102,7 @@ describe('UpdateWorker', () => {
         installsRoot: '/tmp/does-not-matter-for-this-test',
         currentVersion: '1.0.0',
         db: makeFakeDb(),
+        shutdown: vi.fn(),
       },
       fetchFn as any
     );
@@ -155,6 +157,7 @@ describe('UpdateWorker', () => {
         installsRoot: '/tmp/does-not-matter-for-this-test',
         currentVersion: '1.0.0',
         db: makeFakeDb(),
+        shutdown: vi.fn(),
       },
       fetchFn as any
     );

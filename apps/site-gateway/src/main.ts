@@ -50,7 +50,13 @@ import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
 import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
 import { WsTicketStore, registerWsTicketRoute } from './core/ws-ticket.js';
 import { registerDeviceSelfRoute } from './core/device-self.js';
-import { createShutdown, requestCloudLinkRestart, trackConnections } from './core/shutdown.js';
+import {
+  createShutdown,
+  requestCloudLinkRestart,
+  RESTART_EXIT_CODE,
+  trackConnections,
+} from './core/shutdown.js';
+import { beginPendingBoot, checkLocalReady, finishPendingBoot } from './update/pending-update.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -95,6 +101,14 @@ async function bootstrap() {
   if (linkResult.protectNote) logger.info(linkResult.protectNote);
 
   logger.info({ config: { port: config.PORT, host: config.HOST } }, 'Starting site gateway');
+
+  // An update that restarted us is judged here. The boot is counted before anything else can
+  // crash, and a new version that keeps failing is rolled back instead of crash-looping.
+  const installsRoot = config.UPDATE_INSTALLS_ROOT ?? defaultInstallsRoot(config.dataDir);
+  const pendingUpdate = await beginPendingBoot(
+    { installsRoot },
+    { logger, restart: () => process.exit(RESTART_EXIT_CODE) }
+  );
 
   const db = createDatabase(config.database);
   logger.info('Database connected');
@@ -408,12 +422,13 @@ async function bootstrap() {
           credential: config.DEVICE_CREDENTIAL,
           updateChannelEndpointUrl: config.updateChannelEndpointUrl,
           trustedPublicKey: config.UPDATE_TRUSTED_PUBLIC_KEY,
-          installsRoot: config.UPDATE_INSTALLS_ROOT ?? defaultInstallsRoot(config.dataDir),
-          currentVersion: config.UPDATE_CURRENT_VERSION ?? '0.0.0',
+          installsRoot,
+          // .env still names the old version until the new one proves itself, and the worker
+          // would offer the update it just installed again.
+          currentVersion: pendingUpdate?.to ?? config.UPDATE_CURRENT_VERSION ?? '0.0.0',
           intervalMs: config.UPDATE_CHECK_INTERVAL_MS,
           requestTimeoutMs: config.UPDATE_REQUEST_TIMEOUT_MS,
-          serviceName: 'ugostiteljski-pos-site-gateway',
-          serviceScriptPath: process.argv[1],
+          shutdown: (signal, code) => shutdown(signal, code),
           db,
         })
       : null;
@@ -525,6 +540,15 @@ async function bootstrap() {
 
   await gateway.listen({ port: config.PORT, host: config.HOST });
   logger.info(`Site gateway running on http://${config.HOST}:${config.PORT}`);
+
+  if (pendingUpdate) {
+    // In the background: the readiness poll may run for minutes and must not hold up bootstrap.
+    finishPendingBoot({ installsRoot }, pendingUpdate, {
+      logger,
+      checkReady: () => checkLocalReady(config.PORT),
+      restart: () => void shutdown('update-rollback', RESTART_EXIT_CODE),
+    }).catch((err) => logger.error({ err }, 'Provera novog update-a nije mogla da se završi'));
+  }
 }
 
 bootstrap().catch((err) => {

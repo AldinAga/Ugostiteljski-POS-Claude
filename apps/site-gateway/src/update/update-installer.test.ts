@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -9,11 +9,17 @@ import {
   pruneOldBackups,
   rollbackTo,
   NoopServiceController,
+  ExitServiceController,
   type InstallLayout,
 } from './update-installer.js';
+import { RESTART_EXIT_CODE } from '../core/shutdown.js';
 
 async function writeVersionedBundle(dir: string, version: string): Promise<void> {
-  await fs.mkdir(dir, { recursive: true });
+  await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+  await fs.mkdir(path.join(dir, 'node_modules'), { recursive: true });
+  await fs.mkdir(path.join(dir, 'web', 'pos'), { recursive: true });
+  await fs.mkdir(path.join(dir, 'web', 'kds'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'dist', 'main.js'), '');
   await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ version }));
   await fs.writeFile(path.join(dir, 'marker.txt'), `this is version ${version}`);
 }
@@ -110,5 +116,24 @@ describe('update-installer', () => {
     await controller.restart();
     await controller.restart();
     expect(controller.restartCount).toBe(2);
+  });
+
+  it('refuses a bundle with missing parts and leaves no folder under the version name', async () => {
+    const bundle = path.join(root, 'staging-2.0.0');
+    await writeVersionedBundle(bundle, '2.0.0');
+    await fs.rm(path.join(bundle, 'web', 'kds'), { recursive: true });
+    await fs.rm(path.join(bundle, 'node_modules'), { recursive: true });
+
+    await expect(installVersion(layout, '2.0.0', bundle)).rejects.toThrow(/node_modules.*web.kds/s);
+
+    expect(await getCurrentVersion(layout)).toBeNull();
+    const installs = await fs.readdir(path.join(root, 'installs')).catch(() => []);
+    expect(installs).toEqual([]);
+  });
+
+  it('ExitServiceController restarts by shutting down with the restart exit code', async () => {
+    const shutdown = vi.fn();
+    await new ExitServiceController(shutdown).restart();
+    expect(shutdown).toHaveBeenCalledWith('update', RESTART_EXIT_CODE);
   });
 });

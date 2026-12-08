@@ -13,8 +13,8 @@ import type {
   UpdateOutcome,
 } from './update-manager.service.js';
 import { UpdateManagerService, type PreconditionGate } from './update-manager.service.js';
-import type { InstallLayout, ServiceController } from './update-installer.js';
-import { NodeWindowsServiceController, NoopServiceController } from './update-installer.js';
+import type { InstallLayout } from './update-installer.js';
+import { ExitServiceController } from './update-installer.js';
 import type { UpdateChannel, UpdateManifest } from './update-manifest.js';
 import { ReconciliationPreconditionGate } from './reconciliation-precondition-gate.js';
 import type Database from 'better-sqlite3';
@@ -43,8 +43,8 @@ export interface UpdateWorkerConfig {
   currentVersion: string;
   intervalMs?: number;
   requestTimeoutMs?: number;
-  serviceName?: string;
-  serviceScriptPath?: string;
+  /** The gateway's shutdown; an update restarts by shutting down with RESTART_EXIT_CODE. */
+  shutdown: (signal: string, code?: number) => unknown;
   /** Backs the real ReconciliationPreconditionGate (step 6) — the same handle main.ts's
    *  other components already share, not a second connection to the same file. */
   db: Database.Database;
@@ -165,8 +165,9 @@ class LoggingOutcomeReporter implements OutcomeReporter {
   async reportOutcome(outcome: UpdateOutcome): Promise<void> {
     if (outcome.status === 'failed') {
       this.logger.error({ outcome }, 'Update failed');
-    } else if (outcome.status === 'succeeded') {
-      this.logger.info({ outcome }, 'Update succeeded');
+    } else if (outcome.status === 'restarting') {
+      // Not "succeeded": the restarted gateway reports that itself (pending-update.ts).
+      this.logger.info({ outcome }, 'Update installed; restarting to verify it');
     } else {
       this.logger.debug({ outcome }, 'Update check result');
     }
@@ -191,11 +192,6 @@ export class UpdateWorker {
     };
 
     const installLayout: InstallLayout = { installsRoot: config.installsRoot };
-    const serviceController: ServiceController =
-      process.platform === 'win32' && config.serviceName && config.serviceScriptPath
-        ? new NodeWindowsServiceController(config.serviceName, config.serviceScriptPath)
-        : new NoopServiceController();
-
     this.manager = new UpdateManagerService({
       currentVersion: config.currentVersion,
       installLayout,
@@ -215,19 +211,7 @@ export class UpdateWorker {
         config.installsRoot,
         config.minFreeBytesForUpdate
       ) as PreconditionGate,
-      serviceController,
-      healthChecker: {
-        checkReady: async () => {
-          try {
-            const res = await fetchFn(`http://127.0.0.1:${process.env.PORT ?? 3100}/health/ready`, {
-              signal: AbortSignal.timeout(10000),
-            });
-            return res.ok;
-          } catch {
-            return false;
-          }
-        },
-      },
+      serviceController: new ExitServiceController(config.shutdown),
       outcomeReporter: new LoggingOutcomeReporter(logger),
     });
   }
