@@ -260,6 +260,10 @@ CREATE TABLE IF NOT EXISTS fiscal_documents (
   -- can rebuild a faithful PFR request instead of fabricating one. Submitting a fabricated
   -- item breakdown or payment type to the tax authority is not an acceptable fallback.
   request_payload TEXT,
+  -- v23: who performed a storno/copy at the till (verified employee assertion; the raw assertion
+  -- is kept so the cloud can verify it again, like voids). NULL for sales and older rows.
+  employee_id TEXT,
+  employee_assertion TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT
 );
@@ -274,7 +278,8 @@ CREATE INDEX IF NOT EXISTS idx_fiscal_documents_next_attempt ON fiscal_documents
 -- exempt from this constraint.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_fiscal_documents_original_unique
   ON fiscal_documents(tenant_id, location_id, order_id, transaction_type)
-  WHERE invoice_type != 'Copy';
+  WHERE invoice_type != 'Copy'
+    AND NOT (transaction_type = 'Refund' AND status = 'failed_terminal');
 
 -- Full audit trail of every attempt made against the PFR API for a fiscal document,
 -- including failed ones -- required because fiscal issuance is a legal act and every

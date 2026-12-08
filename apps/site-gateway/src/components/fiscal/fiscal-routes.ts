@@ -2,6 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
+import {
+  requireEmployeePermission,
+  type EmployeeAssertionVerifier,
+} from '../../core/employee-assertion.js';
 import type { FiscalizationService } from './fiscalization.service.js';
 import {
   checkInvoiceInput,
@@ -34,7 +38,8 @@ import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } 
 export function registerFiscalRoutes(
   gateway: FastifyInstance,
   fiscalService: FiscalizationService,
-  logger: Logger
+  logger: Logger,
+  employeeAuth: EmployeeAssertionVerifier
 ): void {
   gateway.post(
     '/fiscal/invoices',
@@ -136,6 +141,29 @@ export function registerFiscalRoutes(
         });
       }
 
+      // Refund and Copy are built by the gateway from the stored original, behind an employee
+      // assertion. Issuing them here would let a device with only its credential storno a sale
+      // with amounts of its choosing, around pos.payments.refund / pos.fiscal.copy.
+      if (body.transactionType === 'Refund') {
+        return reply.status(409).send({
+          error: 'Storno se izdaje samo preko /fiscal/invoices/:id/refund.',
+          code: 'USE_REFUND_ROUTE',
+        });
+      }
+      if (body.invoiceType === 'Copy') {
+        return reply.status(409).send({
+          error: 'Kopija se izdaje samo preko /fiscal/invoices/:id/copy.',
+          code: 'USE_COPY_ROUTE',
+        });
+      }
+      // advance: is the gateway's own key namespace for Advances (see orderKeyFor).
+      if (body.invoiceType !== 'Advance' && body.orderId.startsWith('advance:')) {
+        return reply.status(400).send({
+          error: 'Identifikator porudžbine ne sme počinjati sa "advance:".',
+          code: 'ORDER_ID_RESERVED',
+        });
+      }
+
       try {
         const document = await fiscalService.issue({
           tenantId: scope.tenantId,
@@ -217,12 +245,22 @@ export function registerFiscalRoutes(
       async (request, reply) => {
         const scope = resolveTenantScope(request, reply, {});
         if (!scope) return reply;
+        // The device is not the employee: a cloud-signed assertion holding the permission is
+        // required, as for voids. The recorded employee is the asserted one.
+        const employee = requireEmployeePermission(
+          request,
+          reply,
+          employeeAuth,
+          action === 'refund' ? 'pos.payments.refund' : 'pos.fiscal.copy'
+        );
+        if (!employee) return reply;
+        const acting = { employeeId: employee.employeeId, assertion: employee.assertion };
         const { id } = request.params as { id: string };
         try {
           const result =
             action === 'refund'
-              ? await fiscalService.refund(scope, id)
-              : await fiscalService.copy(scope, id);
+              ? await fiscalService.refund(scope, id, acting)
+              : await fiscalService.copy(scope, id, acting);
           if (result.kind === 'not_found') {
             return reply.status(404).send({ error: 'Fiscal document not found' });
           }
@@ -231,6 +269,17 @@ export function registerFiscalRoutes(
               error: result.message,
               code: result.code,
               ...(result.refundedBy ? { refundedBy: result.refundedBy } : {}),
+            });
+          }
+          // A document that already failed for good is not "accepted": say so, with the reason.
+          if (result.document.status === 'failed_terminal') {
+            return reply.status(422).send({
+              error:
+                action === 'refund'
+                  ? 'Storno nije izdat. Obavestite supervizora.'
+                  : 'Kopija nije izdata. Obavestite supervizora.',
+              code: action === 'refund' ? 'REFUND_FAILED' : 'COPY_FAILED',
+              document: result.document,
             });
           }
           const status = result.document.status === 'succeeded' ? 201 : 202;

@@ -8,6 +8,12 @@ import {
   registerDeviceAuth,
   sha256Hex,
 } from '../../core/device-auth.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
+import {
+  makeAssertion,
+  makeKeyPair,
+  type TestKeyPair,
+} from '../../test-support/employee-assertion.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
 import { FiscalizationService } from './fiscalization.service.js';
 import {
@@ -33,7 +39,11 @@ interface Harness {
   db: Database.Database;
   app: FastifyInstance;
   service: FiscalizationService;
+  /** Device credentials only: no employee. */
   headers: Record<string, string>;
+  /** Device plus an assertion holding pos.payments.refund and pos.fiscal.copy (employee emp-1). */
+  emp: Record<string, string>;
+  keys: TestKeyPair;
   /** Every request the fake PFR was asked to sign, in order. */
   requests: FiscalInvoiceRequest[];
   /** Next provider calls fail with this (consumed one per call); empty = succeed. */
@@ -62,9 +72,22 @@ function makeHarness(): Harness {
   db.pragma('foreign_keys = ON');
   runMigrations(db);
   const logger = makeLogger();
+  const keys = makeKeyPair();
+  const withEmployee = (device: Record<string, string>, tenant: string) => ({
+    ...device,
+    'x-employee-assertion': makeAssertion(keys, {
+      tenant_id: tenant,
+      employee_id: 'emp-1',
+      permissions: ['pos.payments.refund', 'pos.fiscal.copy'],
+    }),
+  });
   const headers = addDevice(db, 'dev-main', TENANT, LOCATION);
-  const other = addDevice(db, 'dev-other-tenant', 'tenant-other', LOCATION);
-  const otherLocation = addDevice(db, 'dev-other-loc', TENANT, 'loc-other');
+  const emp = withEmployee(headers, TENANT);
+  const other = withEmployee(
+    addDevice(db, 'dev-other-tenant', 'tenant-other', LOCATION),
+    'tenant-other'
+  );
+  const otherLocation = withEmployee(addDevice(db, 'dev-other-loc', TENANT, 'loc-other'), TENANT);
 
   const requests: FiscalInvoiceRequest[] = [];
   const failures: FiscalProviderError[] = [];
@@ -92,8 +115,14 @@ function makeHarness(): Harness {
   const service = new FiscalizationService(db, logger, { provider });
   const app = Fastify();
   registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-  registerFiscalRoutes(app, service, logger);
-  return { db, app, service, headers, requests, failures, gate, other, otherLocation };
+  const verifier = new EmployeeAssertionVerifier({
+    publicKey: keys.publicKey,
+    now: () => new Date(),
+    logger,
+    observeIssuedAt: () => {},
+  });
+  registerFiscalRoutes(app, service, logger, verifier);
+  return { db, app, service, headers, emp, keys, requests, failures, gate, other, otherLocation };
 }
 
 function saleBody(orderId: string, extra: Record<string, unknown> = {}) {
@@ -127,7 +156,7 @@ describe('fiscal till flows (gateway)', () => {
   async function issue(body: Record<string, unknown>, headers = h.headers) {
     return h.app.inject({ method: 'POST', url: '/fiscal/invoices', headers, payload: body });
   }
-  async function post(url: string, headers = h.headers) {
+  async function post(url: string, headers = h.emp) {
     return h.app.inject({ method: 'POST', url, headers });
   }
   function count(where = '1=1'): number {
@@ -260,17 +289,42 @@ describe('fiscal till flows (gateway)', () => {
       expect(count(`transaction_type = 'Refund'`)).toBe(1);
     });
 
-    it('a terminally failed Refund is reported as REFUND_FAILED, never as success or a silent retry', async () => {
+    it('a Refund that fails terminally is a 422 REFUND_FAILED with the reason, never 2xx', async () => {
       const original = await sale();
       h.failures.push(new FiscalProviderError('Bad tax label', false, 'BAD_REQUEST', 400));
       const first = await post(`/fiscal/invoices/${original.id}/refund`);
+
+      expect(first.statusCode).toBe(422);
+      expect(first.json().code).toBe('REFUND_FAILED');
       expect(first.json().document.status).toBe('failed_terminal');
+      expect(first.json().document.last_error).toBe('Bad tax label');
+    });
+
+    it('a terminally failed Refund does not burn the slot: the next tap issues a new storno', async () => {
+      const original = await sale();
+      h.failures.push(new FiscalProviderError('Bad tax label', false, 'BAD_REQUEST', 400));
+      const first = await post(`/fiscal/invoices/${original.id}/refund`);
 
       const again = await post(`/fiscal/invoices/${original.id}/refund`);
 
-      expect(again.statusCode).toBe(409);
-      expect(again.json().code).toBe('REFUND_FAILED');
-      expect(count(`transaction_type = 'Refund'`)).toBe(1);
+      expect(again.statusCode).toBe(201);
+      expect(again.json().document.id).not.toBe(first.json().document.id);
+      expect(count(`transaction_type = 'Refund'`)).toBe(2);
+      // ...and once one succeeded, a third is refused again.
+      expect((await post(`/fiscal/invoices/${original.id}/refund`)).json().code).toBe(
+        'ALREADY_REFUNDED'
+      );
+    });
+
+    it('refuses with 409 FISCAL_PROFILE_NOT_CONFIGURED before creating any document', async () => {
+      const original = await sale();
+      h.db.prepare('DELETE FROM fiscal_profiles WHERE tenant_id = ?').run(TENANT);
+
+      const res = await post(`/fiscal/invoices/${original.id}/refund`);
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('FISCAL_PROFILE_NOT_CONFIGURED');
+      expect(count(`transaction_type = 'Refund'`)).toBe(0);
     });
 
     it('refuses a document that was never fiscalized (409 NOT_FISCALIZED) and creates nothing', async () => {
@@ -347,6 +401,24 @@ describe('fiscal till flows (gateway)', () => {
       expect(h.requests.length).toBe(callsBefore);
     });
 
+    it('a still-retrying Copy is a duplicate whatever its age', async () => {
+      const original = await sale();
+      h.failures.push(new FiscalProviderError('PFR unreachable', true, 'NETWORK_ERROR'));
+      const first = await post(`/fiscal/invoices/${original.id}/copy`);
+      expect(first.statusCode).toBe(202);
+      h.db
+        .prepare(
+          `UPDATE fiscal_documents SET created_at = datetime('now', '-31 seconds') WHERE invoice_type = 'Copy'`
+        )
+        .run();
+
+      const second = await post(`/fiscal/invoices/${original.id}/copy`);
+
+      expect(second.statusCode).toBe(202);
+      expect(second.json().document.id).toBe(first.json().document.id);
+      expect(count(`invoice_type = 'Copy'`)).toBe(1);
+    });
+
     it('issues a new Copy once the previous one is older than the window', async () => {
       const original = await sale();
       await post(`/fiscal/invoices/${original.id}/copy`);
@@ -366,6 +438,8 @@ describe('fiscal till flows (gateway)', () => {
       const original = await sale();
       h.failures.push(new FiscalProviderError('Bad', false, 'BAD_REQUEST', 400));
       const failed = await post(`/fiscal/invoices/${original.id}/copy`);
+      expect(failed.statusCode).toBe(422);
+      expect(failed.json().code).toBe('COPY_FAILED');
       expect(failed.json().document.status).toBe('failed_terminal');
 
       const next = await post(`/fiscal/invoices/${original.id}/copy`);
@@ -441,6 +515,202 @@ describe('fiscal till flows (gateway)', () => {
         })
       ).json().documents as Array<{ invoice_type: string }>;
       expect(docs.map((d) => d.invoice_type).sort()).toEqual(['Advance', 'Normal']);
+    });
+  });
+
+  describe('who may refund or copy (employee assertion)', () => {
+    it('refuses refund and copy without an employee assertion (403 EMPLOYEE_REQUIRED), creating nothing', async () => {
+      const original = await sale();
+      const callsBefore = h.requests.length;
+      for (const action of ['refund', 'copy']) {
+        const res = await post(`/fiscal/invoices/${original.id}/${action}`, h.headers);
+        expect(res.statusCode).toBe(403);
+        expect(res.json().code).toBe('EMPLOYEE_REQUIRED');
+      }
+      expect(count()).toBe(1);
+      expect(h.requests.length).toBe(callsBefore);
+    });
+
+    it('refund needs pos.payments.refund and copy needs pos.fiscal.copy (403 PERMISSION_DENIED)', async () => {
+      const original = await sale();
+      const only = (permissions: string[]) => ({
+        ...h.headers,
+        'x-employee-assertion': makeAssertion(h.keys, {
+          tenant_id: TENANT,
+          employee_id: 'emp-2',
+          permissions,
+        }),
+      });
+      const copyOnly = await post(
+        `/fiscal/invoices/${original.id}/refund`,
+        only(['pos.fiscal.copy'])
+      );
+      const refundOnly = await post(
+        `/fiscal/invoices/${original.id}/copy`,
+        only(['pos.payments.refund'])
+      );
+      expect(copyOnly.statusCode).toBe(403);
+      expect(copyOnly.json().code).toBe('PERMISSION_DENIED');
+      expect(refundOnly.statusCode).toBe(403);
+      expect(refundOnly.json().code).toBe('PERMISSION_DENIED');
+      expect(count()).toBe(1);
+    });
+
+    it('records the asserted employee on the document, as its cashier and in the created event', async () => {
+      const original = await sale();
+      const refund = (await post(`/fiscal/invoices/${original.id}/refund`)).json().document;
+
+      expect(refund.employee_id).toBe('emp-1');
+      expect(refund.employee_assertion).toBeTruthy();
+      const stored = h.db
+        .prepare('SELECT request_payload FROM fiscal_documents WHERE id = ?')
+        .get(refund.id) as { request_payload: string };
+      expect(JSON.parse(stored.request_payload).cashier).toBe('emp-1');
+      const event = h.db
+        .prepare(
+          `SELECT payload FROM outbox WHERE event_type = 'fiscal.document.created' AND aggregate_id = ?`
+        )
+        .get(refund.id) as { payload: string };
+      expect(JSON.parse(event.payload).employee_id).toBe('emp-1');
+      expect(JSON.parse(event.payload).employee_assertion).toBe(refund.employee_assertion);
+    });
+
+    it('the generic route no longer issues a Refund or a Copy from client-supplied amounts', async () => {
+      const original = await sale();
+      const refund = await issue(
+        saleBody('order-1', {
+          transactionType: 'Refund',
+          referentDocumentNumber: original.invoice_number,
+        })
+      );
+      const copy = await issue(
+        saleBody('order-1', {
+          invoiceType: 'Copy',
+          referentDocumentNumber: original.invoice_number,
+        })
+      );
+      expect(refund.statusCode).toBe(409);
+      expect(refund.json().code).toBe('USE_REFUND_ROUTE');
+      expect(copy.statusCode).toBe(409);
+      expect(copy.json().code).toBe('USE_COPY_ROUTE');
+      expect(count()).toBe(1);
+    });
+  });
+
+  describe('order keys and Advance edge cases', () => {
+    it('refuses a client orderId in the reserved advance: namespace unless it is an Advance (400)', async () => {
+      const res = await issue(saleBody('advance:order-1'));
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('ORDER_ID_RESERVED');
+      expect(count()).toBe(0);
+    });
+
+    it('keeps the REAL order id in outbox events and adds order_key for the stored key', async () => {
+      const advance = (await issue(saleBody('order-77', { invoiceType: 'Advance' }))).json()
+        .document;
+      expect(advance.order_id).toBe('advance:order-77');
+      const event = h.db
+        .prepare(
+          `SELECT payload FROM outbox WHERE aggregate_id = ? AND event_type = 'fiscal.document.created'`
+        )
+        .get(advance.id) as { payload: string };
+      const payload = JSON.parse(event.payload);
+      expect(payload.order_id).toBe('order-77');
+      expect(payload.order_key).toBe('advance:order-77');
+
+      h.failures.push(new FiscalProviderError('Bad', false, 'BAD_REQUEST', 400));
+      const failed = (await issue(saleBody('order-78', { invoiceType: 'Advance' }))).json()
+        .document;
+      const failedEvent = h.db
+        .prepare(
+          `SELECT payload FROM outbox WHERE aggregate_id = ? AND event_type = 'fiscal.document.failed'`
+        )
+        .get(failed.id) as { payload: string };
+      expect(JSON.parse(failedEvent.payload).order_id).toBe('order-78');
+    });
+
+    it('finds an Advance stored under the raw order id before the namespace existed', async () => {
+      h.db
+        .prepare(
+          `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+             total_amount_minor, invoice_number, status, attempt_count)
+           VALUES ('legacyadv', ?, ?, 'adv-old', 'Advance', 'Sale', 10000, 'OLD-1', 'succeeded', 1)`
+        )
+        .run(TENANT, LOCATION);
+      const callsBefore = h.requests.length;
+
+      const again = await issue(saleBody('adv-old', { invoiceType: 'Advance' }));
+
+      expect(again.json().document.id).toBe('legacyadv');
+      expect(h.requests.length).toBe(callsBefore);
+      const docs = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/fiscal/invoices?orderId=adv-old',
+          headers: h.headers,
+        })
+      ).json().documents as Array<{ id: string }>;
+      expect(docs.map((d) => d.id)).toEqual(['legacyadv']);
+    });
+  });
+
+  describe('succeed() never overwrites a settled row', () => {
+    const result = {
+      invoiceNumber: 'LATE-1',
+      verificationUrl: null,
+      qrCodeBase64: null,
+      signature: 'x',
+      taxItems: [],
+      invoiceImageBase64: null,
+      sdcDateTime: '2026-12-08T11:00:00.0000000+01:00',
+      totalAmount: 0,
+    };
+
+    it('leaves a failed_terminal document failed', async () => {
+      h.failures.push(new FiscalProviderError('Bad', false, 'BAD_REQUEST', 400));
+      const doc = (await issue(saleBody('order-s1'))).json().document;
+
+      (h.service as any).succeed(doc.id, result);
+
+      expect(h.service.getById(doc.id)?.status).toBe('failed_terminal');
+      expect(h.service.getById(doc.id)?.invoice_number).toBeNull();
+    });
+
+    it('leaves a succeeded document with its original invoice number', async () => {
+      const doc = await sale('order-s2');
+
+      (h.service as any).succeed(doc.id, result);
+
+      expect(h.service.getById(doc.id)?.invoice_number).toBe(doc.invoice_number);
+    });
+  });
+
+  describe('migration to v23', () => {
+    it('adds the employee columns and lets a failed Refund stop holding the unique slot', () => {
+      const db = new Database(':memory:');
+      runMigrations(db);
+      db.exec('DROP INDEX idx_fiscal_documents_original_unique');
+      db.exec(
+        `CREATE UNIQUE INDEX idx_fiscal_documents_original_unique ON fiscal_documents(tenant_id, location_id, order_id, transaction_type) WHERE invoice_type != 'Copy'`
+      );
+      db.exec('ALTER TABLE fiscal_documents DROP COLUMN employee_id');
+      db.exec('ALTER TABLE fiscal_documents DROP COLUMN employee_assertion');
+      db.exec('DELETE FROM schema_version');
+      db.prepare('INSERT INTO schema_version (version) VALUES (22)').run();
+
+      runMigrations(db);
+
+      const columns = (
+        db.prepare('PRAGMA table_info(fiscal_documents)').all() as Array<{ name: string }>
+      ).map((c) => c.name);
+      expect(columns).toEqual(expect.arrayContaining(['employee_id', 'employee_assertion']));
+      const index = db
+        .prepare(
+          "SELECT sql FROM sqlite_master WHERE name = 'idx_fiscal_documents_original_unique'"
+        )
+        .get() as { sql: string };
+      expect(index.sql).toContain('failed_terminal');
+      db.close();
     });
   });
 
