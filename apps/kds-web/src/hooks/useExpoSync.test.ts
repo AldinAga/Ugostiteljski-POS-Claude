@@ -80,13 +80,47 @@ describe('useExpoSync', () => {
     expect(result.current.loading).toBe(false);
   });
 
-  it('ignores a response arriving after unmount', async () => {
+  it('ignores a response that resolves after locationId became null', async () => {
     let resolve!: (v: { orders: ExpoOrder[] }) => void;
     get.mockReturnValue(new Promise((r) => (resolve = r)));
-    const { result, unmount } = renderHook(() => useExpoSync('loc-1'));
-    unmount();
+    const { result, rerender } = renderHook(({ id }) => useExpoSync(id), {
+      initialProps: { id: 'loc-1' as string | null },
+    });
+    rerender({ id: null });
     await act(async () => resolve({ orders: [order('x')] }));
     expect(result.current.orders).toEqual([]);
+    expect(result.current.lastUpdatedAt).toBeNull();
+    expect(result.current.error).toBeNull();
+  });
+
+  it('does not throw when a response resolves after unmount (smoke only)', async () => {
+    let resolve!: (v: { orders: ExpoOrder[] }) => void;
+    get.mockReturnValue(new Promise((r) => (resolve = r)));
+    const { unmount } = renderHook(() => useExpoSync('loc-1'));
+    unmount();
+    await act(async () => resolve({ orders: [order('x')] }));
+  });
+
+  it('first failed poll sets error, leaves orders empty and loading false', async () => {
+    get.mockRejectedValue(new Error('down'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {});
+    expect(result.current.error).toBe('Nema veze sa serverom.');
+    expect(result.current.orders).toEqual([]);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('keeps lastUpdatedAt after a failed later poll', async () => {
+    get.mockResolvedValueOnce({ orders: [order('a')] }).mockRejectedValueOnce(new Error('down'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {});
+    const t = result.current.lastUpdatedAt;
+    expect(t).not.toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(result.current.error).not.toBeNull();
+    expect(result.current.lastUpdatedAt).toBe(t);
   });
 
   it('ignores a stale response after locationId changed', async () => {
