@@ -37,13 +37,13 @@ vi.mock('next/link', () => ({
   ),
 }));
 vi.mock('@/components/TurnstileWidget', () => ({
-  default: ({
+  default: function TurnstileWidgetMock({
     onToken,
     onEnabled,
   }: {
     onToken: (t: string | null) => void;
     onEnabled?: (enabled: boolean) => void;
-  }) => {
+  }) {
     useEffect(() => {
       widget.mounts += 1;
       widget.emit = onToken;
