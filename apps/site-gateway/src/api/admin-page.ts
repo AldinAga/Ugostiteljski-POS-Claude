@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { GATEWAY_TOKENS_CSS, SETUP_HTML, SETUP_JS, renderChooserHtml } from './setup-page.js';
 import { BACK_TO_TOP_CSS, BACK_TO_TOP_HTML, BACK_TO_TOP_JS } from './back-to-top.js';
+import { registerFontRoutes } from './fonts.js';
 
 /**
  * Local service page for linking this gateway to the cloud (the code from admin-web's
@@ -617,6 +618,8 @@ export function registerAdminPage(gateway: FastifyInstance, options: AdminPageOp
       .header('cache-control', 'no-store')
       .send(BACK_TO_TOP_JS);
   });
+
+  registerFontRoutes(gateway);
 
   gateway.get('/admin/app.js', async (_request, reply) => {
     return reply

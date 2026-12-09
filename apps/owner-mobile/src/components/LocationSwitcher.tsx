@@ -8,7 +8,7 @@ import { useLocationScope } from '../stores/LocationScopeContext';
 const ALL_LABEL = 'Sve lokacije';
 
 /** Chip + bottom sheet. Changing it re-scopes every screen, not just this one. */
-export function LocationSwitcher() {
+export function LocationSwitcher({ reportLocationName }: { reportLocationName?: string }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { scope, setScope, locations } = useLocationScope();
@@ -17,8 +17,9 @@ export function LocationSwitcher() {
   // A single-site tenant has nothing to switch between.
   if (locations.length < 2) return null;
 
-  const current =
-    scope === 'all' ? ALL_LABEL : (locations.find((l) => l.id === scope)?.name ?? ALL_LABEL);
+  const current = reportLocationName ?? (
+    scope === 'all' ? ALL_LABEL : (locations.find((l) => l.id === scope)?.name ?? ALL_LABEL)
+  );
   const options = [{ id: 'all', name: ALL_LABEL }, ...locations];
 
   return (
@@ -64,6 +65,11 @@ export function LocationSwitcher() {
           >
             Izaberite lokaciju
           </Text>
+          {reportLocationName !== undefined && (
+            <Text style={{ color: theme.colors.textSecondary }}>
+              Izveštaj se prikazuje za jednu lokaciju ({reportLocationName}).
+            </Text>
+          )}
           <FlatList
             data={options}
             keyExtractor={(o) => o.id}

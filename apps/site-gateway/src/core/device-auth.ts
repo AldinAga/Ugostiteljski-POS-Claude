@@ -299,6 +299,10 @@ const EXEMPT_ROUTES = new Set<string>([
   'GET /setup.js',
   // The shared "Nazad na vrh" script of the three pages above: static, no data and no secret.
   'GET /to-top.js',
+  // The Geist font files of the same pages (api/fonts.ts): two exact, fixed routes serving two
+  // public woff2 files. No path parameter, no directory serving.
+  'GET /fonts/geist-latin-wght-normal.woff2',
+  'GET /fonts/geist-latin-ext-wght-normal.woff2',
   // What the setup page needs to say who this gateway belongs to. By design it carries only
   // names, the licence yes/no and a 4-character fingerprint: no ids, no credential. RESIDUAL RISK,
   // accepted: a guest on the LAN can read the restaurant's name.

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useDailySalesReport,
@@ -138,6 +138,7 @@ function ReportsView() {
   // prepiše opseg koji je korisnik namerno izabrao.
   const [isAutomaticRange, setIsAutomaticRange] = useState(true);
   const [exportError, setExportError] = useState<string | null>(null);
+  const filtersRef = useRef<HTMLFormElement>(null);
 
   const enabled = Boolean(tenantId);
   const locationsQuery = useLocations(tenantId, undefined, { enabled });
@@ -245,7 +246,7 @@ function ReportsView() {
   const analyticsStations = analyticsStationsQuery.data ?? [];
 
   async function onExport(report: AnalyticsReportType) {
-    if (!hasLocation || !rangeReady) return;
+    if (!hasLocation || !rangeReady || !filtersRef.current?.reportValidity()) return;
     setExportError(null);
     const exportParams =
       report === 'cash-sessions' || report === 'cash-trend'
@@ -273,7 +274,7 @@ function ReportsView() {
     <div>
       <PageHeader title="Izveštaji" />
 
-      <div className="mb-6 flex flex-wrap items-end gap-3 admin-card p-4">
+      <form ref={filtersRef} onSubmit={(event) => event.preventDefault()} className="mb-6 flex flex-wrap items-start gap-3 admin-card p-4">
         <div className="flex flex-col">
           <label
             htmlFor="reports-location"
@@ -310,7 +311,7 @@ function ReportsView() {
         <button
           type="button"
           onClick={resetToAutomaticRange}
-          className="rounded border px-3 py-2 text-sm dark:border-gray-600"
+          className="mt-5 rounded border px-3 py-2 text-sm dark:border-gray-600"
         >
           Zadnjih 7 dana
         </button>
@@ -371,7 +372,7 @@ function ReportsView() {
             </select>
           </div>
         )}
-      </div>
+      </form>
 
       <div role="tablist" aria-label="Vrste izveštaja" className="mb-6 flex flex-wrap gap-2">
         {ALL_TABS.map(({ key, label }) => (

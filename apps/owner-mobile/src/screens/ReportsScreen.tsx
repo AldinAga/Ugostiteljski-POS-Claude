@@ -7,6 +7,7 @@ import { FilterChips, ChipOption } from '../components/FilterChips';
 import { StatCard } from '../components/StatCard';
 import { useResource } from '../hooks/useResource';
 import { useLocationScope } from '../stores/LocationScopeContext';
+import { resolveReportLocation } from '../utils/locationScope';
 import { LocationSwitcher } from '../components/LocationSwitcher';
 import { usePersistedState } from '../hooks/usePersistedState';
 import {
@@ -66,10 +67,8 @@ export function ReportsScreen() {
   const { scope, locations, locationsLoading, locationsError, reloadLocations } =
     useLocationScope();
 
-  // The analytics endpoints require a locationId, so "Sve lokacije" falls back
-  // to the first location (captioned below) rather than an empty screen — the
-  // same fallback admin-web's Reports page makes.
-  const effectiveLocationId = scope === 'all' ? (locations[0]?.id ?? '') : scope;
+  const reportLocation = resolveReportLocation(scope, locations);
+  const effectiveLocationId = reportLocation?.id ?? '';
   const hasLocation = Boolean(effectiveLocationId);
 
   const range = useMemo(() => {
@@ -138,13 +137,8 @@ export function ReportsScreen() {
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.filters}>
         <View style={styles.switcher}>
-          <LocationSwitcher />
+          <LocationSwitcher reportLocationName={reportLocation?.name} />
         </View>
-        {scope === 'all' && locations.length > 1 ? (
-          <Text style={[styles.rangeText, { color: theme.colors.textSecondary }]}>
-            Izveštaj za: {locations[0]?.name}
-          </Text>
-        ) : null}
         <FilterChips groupLabel="Izveštaj" options={TAB_OPTIONS} selected={tab} onSelect={setTab} />
         <FilterChips
           groupLabel="Period"

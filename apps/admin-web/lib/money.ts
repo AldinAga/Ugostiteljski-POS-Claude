@@ -56,6 +56,19 @@ export function paymentMethodLabel(methodType: string): string {
   return METHOD_LABELS[methodType] ?? methodType;
 }
 
+export const UNIT_TYPE_LABELS: Record<string, string> = {
+  weight: 'Težina',
+  volume: 'Zapremina',
+  count: 'Komadi',
+  length: 'Dužina',
+  other: 'Ostalo',
+};
+
+/** Unknown unit types are shown by their raw key, never hidden or guessed at. */
+export function unitTypeLabel(type: string): string {
+  return Object.hasOwn(UNIT_TYPE_LABELS, type) ? UNIT_TYPE_LABELS[type] : type;
+}
+
 /** Percentage 0..100; a zero total (closed day) is 0, not NaN. */
 export function shareOfTotal(part: number, total: number): number {
   if (!(total > 0)) return 0;
