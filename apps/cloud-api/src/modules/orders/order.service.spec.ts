@@ -311,6 +311,27 @@ describe('OrderService', () => {
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
+    it('refuses a client-supplied item id that already belongs to another order (409, no replay)', async () => {
+      const tx = makeTx();
+      tx.select = makeSelect((table: any) =>
+        table === schema.orders
+          ? [tx.orderRow]
+          : table === schema.orderItems
+            ? [{ id: 'client-item-1', orderId: 'someone-elses-order' }]
+            : []
+      );
+      db = makeDb(tx);
+      service = new OrderService(db);
+
+      await expect(
+        service.addItem(
+          'order-1',
+          { id: 'client-item-1', productName: 'Pizza', quantity: 1, unitPriceMinor: 500 },
+          { tenantId: 't1', priceSource: 'caller' }
+        )
+      ).rejects.toThrow(ConflictException);
+    });
+
     it('is idempotent on a client-supplied id (Phase 2 offline slice 2): a redelivered add-item with an id that already exists is a no-op, even if the order has since closed', async () => {
       const tx = makeTx();
       tx.orderRow.status = 'closed'; // simulates the order having moved on since the first delivery
@@ -318,7 +339,7 @@ describe('OrderService', () => {
         table === schema.orders
           ? [tx.orderRow]
           : table === schema.orderItems
-            ? [{ id: 'client-item-1' }]
+            ? [{ id: 'client-item-1', orderId: 'order-1' }]
             : []
       );
       db = makeDb(tx);
@@ -341,7 +362,7 @@ describe('OrderService', () => {
       // existing state read back via getOrderDetail (the mock's fixed orderItems fixture),
       // not a fresh insert.
       expect(tx.insert).not.toHaveBeenCalledWith(schema.orderItems);
-      expect(result.items).toEqual([{ id: 'client-item-1', modifiers: [] }]);
+      expect(result.items).toEqual([{ id: 'client-item-1', orderId: 'order-1', modifiers: [] }]);
     });
 
     it('falls back to the product catalog kitchenStation when the caller never sends one -- no client (pos-web, guest-web) actually does', async () => {

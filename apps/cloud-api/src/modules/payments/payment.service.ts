@@ -200,6 +200,20 @@ export class PaymentService {
     // plaćanja za lokaciju drugog tenanta).
     await this.assertLocationBelongsToTenant(this.db, data.locationId, data.tenantId);
     const order = await this.ensureOrder(data.orderId, data.tenantId);
+    if (data.paymentMethodId) {
+      // paymentMethodId comes from the body: verify the owner before writing it.
+      const [method] = await this.db
+        .select({ id: schema.paymentMethods.id })
+        .from(schema.paymentMethods)
+        .where(
+          and(
+            eq(schema.paymentMethods.id, data.paymentMethodId),
+            eq(schema.paymentMethods.tenantId, data.tenantId)
+          )
+        )
+        .limit(1);
+      if (!method) throw new BadRequestException('Način plaćanja ne pripada ovom tenantu');
+    }
     const now = new Date();
 
     const paymentId = await this.db.transaction(async (tx: any) => {

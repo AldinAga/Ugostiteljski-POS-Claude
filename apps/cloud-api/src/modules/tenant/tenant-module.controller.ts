@@ -1,9 +1,22 @@
-import { Body, Controller, Param, Patch, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Patch,
+  Query,
+  Req,
+} from '@nestjs/common';
+import { getModule } from '@pos/module-registry';
+import type { ModuleKey } from '@pos/module-registry';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { TenantModuleService } from './tenant-module.service';
 import { SetTenantModuleLocalDisableDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AuditAction } from '../audit/audit.decorator';
 
 /**
  * `/modules/:moduleKey` — the tenant's OWN admin voluntarily disabling (or
@@ -22,7 +35,42 @@ import { RequireModule } from '../../common/guards/module.decorator';
 export class TenantModuleController {
   constructor(private readonly tenantModuleService: TenantModuleService) {}
 
+  private tenantOf(request: { tenantId?: string }): string {
+    if (!request?.tenantId) throw new BadRequestException('Nedostaje tenant u zahtevu.');
+    return request.tenantId;
+  }
+
+  // Same permission as the PATCH: no read-only module key exists, and the audit rows carry
+  // before/after payloads. A dedicated tenancy.modules.view would need a seed + role migration.
+  @Get()
+  @RequirePermission('tenancy.modules.manage')
+  @ApiOperation({ summary: 'Effective state of every module for this tenant (settings screen)' })
+  async list(@Req() request: any) {
+    return {
+      data: await this.tenantModuleService.listModules(this.tenantOf(request), request.licence),
+    };
+  }
+
+  @Get(':moduleKey/audit')
+  @RequirePermission('tenancy.modules.manage')
+  @ApiOperation({ summary: 'Audit trail of changes to one module for this tenant' })
+  async audit(
+    @Param('moduleKey') moduleKey: string,
+    @Req() request: any,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string
+  ) {
+    if (!getModule(moduleKey)) throw new NotFoundException('Nepoznat modul.');
+    const lim = Math.min(Math.max(parseInt(limit ?? '', 10) || 50, 1), 200);
+    const off = Math.max(parseInt(offset ?? '', 10) || 0, 0);
+    return this.tenantModuleService.listAudit(this.tenantOf(request), moduleKey as ModuleKey, {
+      limit: lim,
+      offset: off,
+    });
+  }
+
   @Patch(':moduleKey')
+  @AuditAction('modules.local_toggle', 'modules')
   @RequirePermission('tenancy.modules.manage')
   @ApiOperation({
     summary:
