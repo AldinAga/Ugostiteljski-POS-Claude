@@ -39,6 +39,7 @@
 ### Task 1: cloud-api — `POST /auth/login/discover`
 
 **Files:**
+
 - Create: `apps/cloud-api/src/modules/auth/login-discovery.service.ts`
 - Create: `apps/cloud-api/src/modules/auth/login-discovery.controller.ts`
 - Create: `apps/cloud-api/src/modules/auth/login-discovery.spec.ts`
@@ -46,6 +47,7 @@
 - Modify: `apps/cloud-api/src/modules/auth/auth.module.ts` (register controller + provider)
 
 **Interfaces:**
+
 - Produces: `POST /api/v1/auth/login/discover` body `{ email: string; password: string; turnstileToken?: string }` → `200 { tenants: { tenantId: string; tenantName: string }[] }` or `401 { message: 'Invalid email or password' }`.
 - Produces: `selectVerifiedTenants(candidates, password, verify, dummyHash): Promise<DiscoveredTenant[]>`.
 
@@ -55,10 +57,7 @@
 
 ```ts
 import { UnauthorizedException } from '@nestjs/common';
-import {
-  LoginCandidate,
-  selectVerifiedTenants,
-} from './login-discovery.service';
+import { LoginCandidate, selectVerifiedTenants } from './login-discovery.service';
 import { LoginDiscoveryController } from './login-discovery.controller';
 
 const cand = (tenantId: string, tenantName: string, passwordHash: string): LoginCandidate => ({
@@ -79,7 +78,11 @@ beforeEach(() => {
 describe('selectVerifiedTenants', () => {
   it('returns only tenants whose hash verifies, sorted by name', async () => {
     const out = await selectVerifiedTenants(
-      [cand('t2', 'Zlatna ribica', 'ok:pw'), cand('t1', 'Avlija', 'ok:pw'), cand('t3', 'Kafana', 'ok:other')],
+      [
+        cand('t2', 'Zlatna ribica', 'ok:pw'),
+        cand('t1', 'Avlija', 'ok:pw'),
+        cand('t3', 'Kafana', 'ok:other'),
+      ],
       'pw',
       verify,
       dummy
@@ -113,10 +116,14 @@ describe('LoginDiscoveryController', () => {
 
   async function callWith(candidates: LoginCandidate[], password: string) {
     const discovery: any = {
-      discover: (_email: string, pw: string) => selectVerifiedTenants(candidates, pw, verify, dummy),
+      discover: (_email: string, pw: string) =>
+        selectVerifiedTenants(candidates, pw, verify, dummy),
     };
     const controller = new LoginDiscoveryController(discovery, turnstile);
-    return controller.discover({ email: 'marko@demo.rs', password } as any, { ip: '1.1.1.1' } as any);
+    return controller.discover(
+      { email: 'marko@demo.rs', password } as any,
+      { ip: '1.1.1.1' } as any
+    );
   }
 
   it('rejects a wrong password identically whether the email exists in 0 or 3 tenants', async () => {
@@ -375,6 +382,7 @@ git commit -m "Let owner-mobile discover its tenant from email and password" -m 
 ### Task 2: cloud-api — owner recipients, `guest.request_created`, catalog entries
 
 **Files:**
+
 - Create: `apps/cloud-api/src/modules/notifications/owner-recipients.service.ts`
 - Create: `apps/cloud-api/src/modules/notifications/owner-recipients.spec.ts`
 - Modify: `apps/cloud-api/src/modules/notifications/notification-rule-engine.service.ts` (append 2 catalog entries to `DEFAULT_RULE_CATALOG`)
@@ -384,6 +392,7 @@ git commit -m "Let owner-mobile discover its tenant from email and password" -m 
 - Modify: `apps/cloud-api/src/modules/guest-requests/guest-requests.service.spec.ts` (append describe)
 
 **Interfaces:**
+
 - Produces: `OwnerRecipientsService.resolve(tenantId: string): Promise<string[]>` (active employees holding a system `owner`/`admin` role).
 - Produces: `isOwnerRoleName(name: string, isSystem: boolean): boolean`.
 - Produces: `GuestRequestsService.notifyCreated(tenantId: string, request: GuestRequestView): Promise<void>`.
@@ -411,10 +420,16 @@ describe('isOwnerRoleName', () => {
 describe('owner-mobile catalog entries', () => {
   const byType = (t: string) => DEFAULT_RULE_CATALOG.find((r) => r.eventType === t);
   it('guest.request_created pushes with no cooldown (dedup is per request id)', () => {
-    expect(byType('guest.request_created')).toMatchObject({ channels: ['in_app', 'push'], cooldownSeconds: 0 });
+    expect(byType('guest.request_created')).toMatchObject({
+      channels: ['in_app', 'push'],
+      cooldownSeconds: 0,
+    });
   });
   it('sales.daily_summary pushes at most once per ~day per dedup key', () => {
-    expect(byType('sales.daily_summary')).toMatchObject({ channels: ['in_app', 'push'], cooldownSeconds: 72000 });
+    expect(byType('sales.daily_summary')).toMatchObject({
+      channels: ['in_app', 'push'],
+      cooldownSeconds: 72000,
+    });
   });
 });
 ```
@@ -425,18 +440,35 @@ Append to `apps/cloud-api/src/modules/guest-requests/guest-requests.service.spec
 describe('GuestRequestsService guest.request_created', () => {
   const events: any = { emitCreated: jest.fn(), emitAcknowledged: jest.fn() };
   const view: any = {
-    id: 'req-1', locationId: 'loc-1', tableId: 'table-1', tableLabel: 'Sto 5',
-    type: 'call_waiter', status: 'open', createdAt: new Date(), acknowledgedAt: null, acknowledgedBy: null,
+    id: 'req-1',
+    locationId: 'loc-1',
+    tableId: 'table-1',
+    tableLabel: 'Sto 5',
+    type: 'call_waiter',
+    status: 'open',
+    createdAt: new Date(),
+    acknowledgedAt: null,
+    acknowledgedBy: null,
   };
 
   function dbFor(insertResult: unknown[], existing: unknown[] = []) {
-    const tableRow = { number: 5, name: null, tableActive: true, areaActive: true, locationId: 'loc-1' };
+    const tableRow = {
+      number: 5,
+      name: null,
+      tableActive: true,
+      areaActive: true,
+      locationId: 'loc-1',
+    };
     const chain: any = {
-      select: jest.fn(() => chain), from: jest.fn(() => chain), innerJoin: jest.fn(() => chain),
+      select: jest.fn(() => chain),
+      from: jest.fn(() => chain),
+      innerJoin: jest.fn(() => chain),
       where: jest.fn(() => chain),
       limit: jest.fn().mockResolvedValueOnce([tableRow]).mockResolvedValueOnce(existing),
-      insert: jest.fn(() => chain), values: jest.fn(() => chain),
-      onConflictDoNothing: jest.fn(() => chain), returning: jest.fn().mockResolvedValue(insertResult),
+      insert: jest.fn(() => chain),
+      values: jest.fn(() => chain),
+      onConflictDoNothing: jest.fn(() => chain),
+      returning: jest.fn().mockResolvedValue(insertResult),
     };
     return chain;
   }
@@ -460,7 +492,10 @@ describe('GuestRequestsService guest.request_created', () => {
   it('does not fall back to every employee when the tenant has no owner', async () => {
     const notifications: any = { raiseEvent: jest.fn() };
     const owners: any = { resolve: jest.fn().mockResolvedValue([]) };
-    await new GuestRequestsService(dbFor([]), events, notifications, owners).notifyCreated('tenant-1', view);
+    await new GuestRequestsService(dbFor([]), events, notifications, owners).notifyCreated(
+      'tenant-1',
+      view
+    );
     expect(notifications.raiseEvent).not.toHaveBeenCalled();
   });
 
@@ -468,24 +503,43 @@ describe('GuestRequestsService guest.request_created', () => {
     const notifications: any = { raiseEvent: jest.fn().mockRejectedValue(new Error('redis down')) };
     const owners: any = { resolve: jest.fn().mockResolvedValue(['emp-owner']) };
     await expect(
-      new GuestRequestsService(dbFor([]), events, notifications, owners).notifyCreated('tenant-1', view)
+      new GuestRequestsService(dbFor([]), events, notifications, owners).notifyCreated(
+        'tenant-1',
+        view
+      )
     ).resolves.toBeUndefined();
   });
 
   it('notifies on a fresh insert but not when an open request already existed', async () => {
     const owners: any = { resolve: jest.fn().mockResolvedValue(['emp-owner']) };
-    const inserted = { id: 'req-9', tenantId: 'tenant-1', locationId: 'loc-1', tableId: 'table-1', type: 'call_waiter', status: 'open', createdAt: new Date() };
+    const inserted = {
+      id: 'req-9',
+      tenantId: 'tenant-1',
+      locationId: 'loc-1',
+      tableId: 'table-1',
+      type: 'call_waiter',
+      status: 'open',
+      createdAt: new Date(),
+    };
 
     const n1: any = { raiseEvent: jest.fn().mockResolvedValue({}) };
     const s1 = new GuestRequestsService(dbFor([inserted]), events, n1, owners);
-    const r1 = await s1.createForTable({ tenantId: 'tenant-1', tableId: 'table-1', type: 'call_waiter' });
+    const r1 = await s1.createForTable({
+      tenantId: 'tenant-1',
+      tableId: 'table-1',
+      type: 'call_waiter',
+    });
     await new Promise((r) => setImmediate(r));
     expect(r1.created).toBe(true);
     expect(n1.raiseEvent).toHaveBeenCalledTimes(1);
 
     const n2: any = { raiseEvent: jest.fn().mockResolvedValue({}) };
     const s2 = new GuestRequestsService(dbFor([], [inserted]), events, n2, owners);
-    const r2 = await s2.createForTable({ tenantId: 'tenant-1', tableId: 'table-1', type: 'call_waiter' });
+    const r2 = await s2.createForTable({
+      tenantId: 'tenant-1',
+      tableId: 'table-1',
+      type: 'call_waiter',
+    });
     await new Promise((r) => setImmediate(r));
     expect(r2.created).toBe(false);
     expect(n2.raiseEvent).not.toHaveBeenCalled();
@@ -546,7 +600,9 @@ export class OwnerRecipientsService {
         )
       );
     return [
-      ...new Set(rows.filter((r) => isOwnerRoleName(r.roleName, r.isSystem)).map((r) => r.employeeId)),
+      ...new Set(
+        rows.filter((r) => isOwnerRoleName(r.roleName, r.isSystem)).map((r) => r.employeeId)
+      ),
     ];
   }
 }
@@ -584,6 +640,7 @@ Append inside `DEFAULT_RULE_CATALOG` (before its closing `];`) in `notification-
 `guest-requests.module.ts`: add `import { NotificationsModule } from '../notifications/notifications.module';` and `imports: [NotificationsModule],`; change the comment above `@Module` to: `// Imports only NotificationsModule (which imports nothing of ours): KdsModule imports THIS module for the events service, so the dependency still runs one way.`
 
 `guest-requests.service.ts` changes:
+
 1. Imports: `Logger, Optional` added to the `@nestjs/common` import; add
    `import { NotificationsService } from '../notifications/notifications.service';` and
    `import { OwnerRecipientsService } from '../notifications/owner-recipients.service';`.
@@ -605,9 +662,9 @@ Append inside `DEFAULT_RULE_CATALOG` (before its closing `];`) in `notification-
 3. In `createForTable`, after `this.events.emitCreated({ tenantId: input.tenantId, request });` add:
 
 ```ts
-        // Fire-and-forget: the guest's tap must not wait on (or fail with) the
-        // owner push. notifyCreated swallows and logs its own errors.
-        void this.notifyCreated(input.tenantId, request);
+// Fire-and-forget: the guest's tap must not wait on (or fail with) the
+// owner push. notifyCreated swallows and logs its own errors.
+void this.notifyCreated(input.tenantId, request);
 ```
 
 4. New method (after `createForTable`):
@@ -660,6 +717,7 @@ git commit -m "Push new guest requests to owners" -m "Owner-mobile needs a push 
 ### Task 3: Daily revenue summary — cloud-api internal route + cloud-worker job
 
 **Files:**
+
 - Create: `apps/cloud-api/src/modules/owner/daily-summary.ts` (pure helpers)
 - Create: `apps/cloud-api/src/modules/owner/owner-digest.service.ts`
 - Create: `apps/cloud-api/src/modules/owner/internal-jobs.controller.ts`
@@ -673,6 +731,7 @@ git commit -m "Push new guest requests to owners" -m "Owner-mobile needs a push 
 - Modify: `infrastructure/docker/docker-compose.yml`, `infrastructure/docker/.env.example`
 
 **Interfaces:**
+
 - Consumes: `OwnerRecipientsService.resolve`, `NotificationsService.raiseEvent`, event type `sales.daily_summary` (Task 2); `OwnerService.getDashboardStatsForRestaurant(tenantId, locationId): Promise<{ totalRevenue: number; ordersToday: number; ... }>` (existing, revenue in major units).
 - Produces: `POST /api/v1/internal/jobs/daily-summary` header `x-internal-job-token` → `200 { raised: number; skipped: number }` | `401` | `503`.
 - Produces: `localClock(now: Date, timeZone: string): { hour: number; date: string } | null`, `isDailySummaryDue(now, tz): string | null` (returns local date when due).
@@ -690,18 +749,24 @@ import { InternalJobsController } from './internal-jobs.controller';
 describe('isDailySummaryDue', () => {
   it('is due during 23:00-23:59 Belgrade time and returns the local date', () => {
     // 2026-09-28 21:30Z = 23:30 CEST
-    expect(isDailySummaryDue(new Date('2026-09-28T21:30:00Z'), 'Europe/Belgrade')).toBe('2026-09-28');
+    expect(isDailySummaryDue(new Date('2026-09-28T21:30:00Z'), 'Europe/Belgrade')).toBe(
+      '2026-09-28'
+    );
     expect(isDailySummaryDue(new Date('2026-09-28T20:59:00Z'), 'Europe/Belgrade')).toBeNull();
     expect(isDailySummaryDue(new Date('2026-09-28T22:00:00Z'), 'Europe/Belgrade')).toBeNull();
   });
 
   it('uses the location timezone including DST', () => {
     // New York: 23:10 EST on 2026-11-02 (after DST end) = 04:10Z next day
-    expect(isDailySummaryDue(new Date('2026-11-03T04:10:00Z'), 'America/New_York')).toBe('2026-11-02');
+    expect(isDailySummaryDue(new Date('2026-11-03T04:10:00Z'), 'America/New_York')).toBe(
+      '2026-11-02'
+    );
     // Same UTC instant in Belgrade is 05:10 -> not due
     expect(isDailySummaryDue(new Date('2026-11-03T04:10:00Z'), 'Europe/Belgrade')).toBeNull();
     // Belgrade winter (CET, UTC+1): 23:05 local = 22:05Z
-    expect(isDailySummaryDue(new Date('2026-12-01T22:05:00Z'), 'Europe/Belgrade')).toBe('2026-12-01');
+    expect(isDailySummaryDue(new Date('2026-12-01T22:05:00Z'), 'Europe/Belgrade')).toBe(
+      '2026-12-01'
+    );
   });
 
   it('returns null for an invalid timezone instead of throwing', () => {
@@ -745,25 +810,37 @@ import { runDailySummary } from './daily-summary.js';
 
 describe('runDailySummary', () => {
   it('fails loudly (unrecoverable) when not configured - never a silent success', async () => {
-    await expect(runDailySummary({ apiUrl: '', token: 'x' })).rejects.toBeInstanceOf(UnrecoverableError);
-    await expect(runDailySummary({ apiUrl: 'http://cloud-api:3000', token: '' })).rejects.toBeInstanceOf(
+    await expect(runDailySummary({ apiUrl: '', token: 'x' })).rejects.toBeInstanceOf(
       UnrecoverableError
     );
+    await expect(
+      runDailySummary({ apiUrl: 'http://cloud-api:3000', token: '' })
+    ).rejects.toBeInstanceOf(UnrecoverableError);
   });
 
   it('posts to the internal route with the token header and returns the counts', async () => {
-    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ raised: 3, skipped: 0 }), { status: 200 }));
-    const out = await runDailySummary({ apiUrl: 'http://cloud-api:3000', token: 't0k' }, fetchImpl as any);
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify({ raised: 3, skipped: 0 }), { status: 200 })
+    );
+    const out = await runDailySummary(
+      { apiUrl: 'http://cloud-api:3000', token: 't0k' },
+      fetchImpl as any
+    );
     expect(out).toEqual({ raised: 3, skipped: 0 });
     expect(fetchImpl).toHaveBeenCalledWith(
       'http://cloud-api:3000/api/v1/internal/jobs/daily-summary',
-      expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ 'x-internal-job-token': 't0k' }) })
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'x-internal-job-token': 't0k' }),
+      })
     );
   });
 
   it('throws (retryable) on a non-2xx answer', async () => {
     const fetchImpl = vi.fn(async () => new Response('nope', { status: 503 }));
-    await expect(runDailySummary({ apiUrl: 'http://x', token: 't' }, fetchImpl as any)).rejects.toThrow(/503/);
+    await expect(
+      runDailySummary({ apiUrl: 'http://x', token: 't' }, fetchImpl as any)
+    ).rejects.toThrow(/503/);
   });
 });
 ```
@@ -874,7 +951,9 @@ export class OwnerDigestService {
         timezone: schema.locations.timezone,
       })
       .from(schema.locations)
-      .where(and(inArray(schema.locations.tenantId, tenantIds), eq(schema.locations.isActive, true)));
+      .where(
+        and(inArray(schema.locations.tenantId, tenantIds), eq(schema.locations.isActive, true))
+      );
 
     let raised = 0;
     let skipped = 0;
@@ -895,7 +974,9 @@ export class OwnerDigestService {
           continue;
         }
         const stats = await this.ownerService.getDashboardStatsForRestaurant(loc.tenantId, loc.id);
-        const revenue = new Intl.NumberFormat('sr-RS', { maximumFractionDigits: 0 }).format(stats.totalRevenue);
+        const revenue = new Intl.NumberFormat('sr-RS', { maximumFractionDigits: 0 }).format(
+          stats.totalRevenue
+        );
         await this.notifications.raiseEvent({
           tenantId: loc.tenantId,
           eventType: 'sales.daily_summary',
@@ -1025,11 +1106,14 @@ export async function runDailySummary(
       `daily summary not configured: ${!cfg.apiUrl ? 'CLOUD_API_INTERNAL_URL' : 'INTERNAL_JOB_TOKEN'} is empty`
     );
   }
-  const res = await fetchImpl(`${cfg.apiUrl.replace(/\/$/, '')}/api/v1/internal/jobs/daily-summary`, {
-    method: 'POST',
-    headers: { 'x-internal-job-token': cfg.token, 'content-type': 'application/json' },
-    signal: AbortSignal.timeout(60_000),
-  });
+  const res = await fetchImpl(
+    `${cfg.apiUrl.replace(/\/$/, '')}/api/v1/internal/jobs/daily-summary`,
+    {
+      method: 'POST',
+      headers: { 'x-internal-job-token': cfg.token, 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(60_000),
+    }
+  );
   if (!res.ok) {
     throw new Error(`daily summary trigger failed: HTTP ${res.status}`);
   }
@@ -1052,57 +1136,67 @@ export class DailySummaryWorker extends JobProcessor<DailySummaryPayload, DailyS
   readonly queueName = QUEUE_NAMES.DAILY_SUMMARY;
   readonly jobType = JOB_TYPES.DAILY_SUMMARY;
 
-  async process(_payload: DailySummaryPayload, _metadata: JobMetadata): Promise<DailySummaryResult> {
+  async process(
+    _payload: DailySummaryPayload,
+    _metadata: JobMetadata
+  ): Promise<DailySummaryResult> {
     return runDailySummary(internalJobsConfig);
   }
 }
 ```
 
 In `apps/cloud-worker/src/workers/index.ts`:
+
 - import `import { DailySummaryWorker, type DailySummaryPayload } from './DailySummaryWorker.js';` and `export * from './DailySummaryWorker.js';`
 - after `crashReportPruneQueue`: `const dailySummaryQueue = createQueue<JobData<DailySummaryPayload>>(QUEUE_NAMES.DAILY_SUMMARY);`, add it to `queues` and `byName` (`[QUEUE_NAMES.DAILY_SUMMARY]: dailySummaryQueue`).
 - worker: `const dailySummaryWorker = createWorker(QUEUE_NAMES.DAILY_SUMMARY, new DailySummaryWorker());`, add to `workers`.
 - after the crash-report prune `try/catch`, before `return`:
 
 ```ts
-  // Every 15 minutes; OwnerDigestService decides per location whether it is
-  // that location's 23:00 hour. Awaited for the same reason as the prune
-  // schedule: a failed registration must crash-loop, not silently disable it.
-  const dailySummaryJob: JobData<DailySummaryPayload> = {
-    type: JOB_TYPES.DAILY_SUMMARY,
-    payload: {},
-    metadata: createJobMetadata(),
-  };
-  try {
-    await dailySummaryQueue.add(JOB_TYPES.DAILY_SUMMARY, dailySummaryJob, {
-      repeat: { pattern: '*/15 * * * *' },
-      jobId: 'owner-daily-summary',
-    });
-  } catch (error) {
-    logger.error({ error }, 'Failed to register the owner daily-summary schedule');
-    throw error;
-  }
+// Every 15 minutes; OwnerDigestService decides per location whether it is
+// that location's 23:00 hour. Awaited for the same reason as the prune
+// schedule: a failed registration must crash-loop, not silently disable it.
+const dailySummaryJob: JobData<DailySummaryPayload> = {
+  type: JOB_TYPES.DAILY_SUMMARY,
+  payload: {},
+  metadata: createJobMetadata(),
+};
+try {
+  await dailySummaryQueue.add(JOB_TYPES.DAILY_SUMMARY, dailySummaryJob, {
+    repeat: { pattern: '*/15 * * * *' },
+    jobId: 'owner-daily-summary',
+  });
+} catch (error) {
+  logger.error({ error }, 'Failed to register the owner daily-summary schedule');
+  throw error;
+}
 ```
 
 `infrastructure/docker/docker-compose.yml`: in `cloud-api.environment` add
+
 ```yaml
-      # Shared secret for cloud-worker -> cloud-api scheduled triggers
-      # (POST /internal/jobs/*). Empty = those routes answer 503.
-      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
+# Shared secret for cloud-worker -> cloud-api scheduled triggers
+# (POST /internal/jobs/*). Empty = those routes answer 503.
+INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
 ```
+
 and in `cloud-worker.environment`:
+
 ```yaml
-      # Daily owner summary trigger. Empty values make the job fail loudly
-      # (UnrecoverableError) rather than report a run that did nothing.
-      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
-      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
+# Daily owner summary trigger. Empty values make the job fail loudly
+# (UnrecoverableError) rather than report a run that did nothing.
+CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
 ```
+
 `infrastructure/docker/.env.example`: append
+
 ```
 # Shared secret for cloud-worker -> cloud-api scheduled jobs (owner daily summary).
 # Generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 INTERNAL_JOB_TOKEN=
 ```
+
 and in your local `infrastructure/docker/.env` set a generated value (the file is gitignored; do not commit it).
 
 - [ ] **Step 5: Run tests**
@@ -1126,11 +1220,13 @@ git commit -m "Send owners a daily revenue summary at 23:00 location time" -m "c
 ### Task 4: cloud-api — `GET /owner/live`
 
 **Files:**
+
 - Create: `apps/cloud-api/src/modules/owner/owner-live.service.ts`
 - Create: `apps/cloud-api/src/modules/owner/owner-live.spec.ts`
 - Modify: `apps/cloud-api/src/modules/owner/owner.controller.ts`, `owner.dto.ts`, `owner.module.ts`
 
 **Interfaces:**
+
 - Produces: `GET /api/v1/owner/live?locationId=<uuid?>` → `OwnerLiveView = { generatedAt: string; locations: { locationId: string; locationName: string; openTables: number; openGuestRequests: number }[]; totals: { openTables: number; openGuestRequests: number } }`.
 - Produces: `summarizeLive(locations, tableCounts, requestCounts, generatedAt): OwnerLiveView`.
 
@@ -1143,9 +1239,15 @@ import { OwnerLiveService, summarizeLive } from './owner-live.service';
 describe('summarizeLive', () => {
   it('fills zero for locations with nothing open and totals the rest', () => {
     const out = summarizeLive(
-      [{ id: 'a', name: 'Centar' }, { id: 'b', name: 'Novi Beograd' }],
+      [
+        { id: 'a', name: 'Centar' },
+        { id: 'b', name: 'Novi Beograd' },
+      ],
       [{ locationId: 'a', n: 3 }],
-      [{ locationId: 'a', n: 1 }, { locationId: 'b', n: 2 }],
+      [
+        { locationId: 'a', n: 1 },
+        { locationId: 'b', n: 2 },
+      ],
       '2026-09-28T10:00:00.000Z'
     );
     expect(out.locations).toEqual([
@@ -1163,7 +1265,9 @@ describe('summarizeLive', () => {
 
 describe('OwnerLiveService.getLive', () => {
   it('404s a locationId that is not one of the caller tenant locations', async () => {
-    const locationService: any = { findByTenant: jest.fn().mockResolvedValue([{ id: 'a', name: 'A' }]) };
+    const locationService: any = {
+      findByTenant: jest.fn().mockResolvedValue([{ id: 'a', name: 'A' }]),
+    };
     const service = new OwnerLiveService({} as any, locationService);
     await expect(service.getLive('tenant-1', 'b')).rejects.toBeInstanceOf(NotFoundException);
   });
@@ -1280,6 +1384,7 @@ export class OwnerLiveQueryDto {
   locationId?: string;
 }
 ```
+
 (add `IsOptional, IsUUID` / `ApiPropertyOptional` imports if absent).
 
 `owner.controller.ts`: inject `private readonly ownerLive: OwnerLiveService` as a second constructor param and add:
@@ -1311,6 +1416,7 @@ git commit -m "Add GET /owner/live for occupied tables and open guest requests" 
 ### Task 5: owner-mobile — build config, dependency cleanup, fake UI removal
 
 **Files:**
+
 - Delete: `apps/owner-mobile/app.json`; Create: `apps/owner-mobile/app.config.ts`
 - Create: `apps/owner-mobile/eas.json`
 - Create: `apps/owner-mobile/src/buildConfig.test.ts`
@@ -1319,6 +1425,7 @@ git commit -m "Add GET /owner/live for occupied tables and open guest requests" 
 - Modify: `apps/owner-mobile/src/api/dashboardApi.ts`, `restaurantsApi.ts`, `authApi.ts` (comment only here)
 
 **Interfaces:**
+
 - Produces: `app.config.ts` default export `(ctx) => ExpoConfig`; env `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_EAS_PROJECT_ID`.
 - Produces: `SettingsScreen` without biometrics/push-switch/language; a `PushStatusRow` slot filled in Task 7.
 
@@ -1481,6 +1588,7 @@ EXPO_PUBLIC_API_URL=http://localhost:13000/api/v1
 # push registration will then report "EAS projectId nije podesen".
 EXPO_PUBLIC_EAS_PROJECT_ID=
 ```
+
 (remove `EXPO_PUBLIC_DEFAULT_TENANT_ID`, `EXPO_PUSH_TOKEN`, `FCM_SENDER_ID`, feature flags that nothing reads.)
 
 `ProfileScreen.tsx`: delete `showComingSoon`, the `menuItems` array and the whole `menuCard` `<View>` that maps it; remove the now-unused `Ionicons` import only if nothing else in the file uses it (check with `Grep "Ionicons" ProfileScreen.tsx`). Replace `{user?.email || 'email@example.com'}` with `{user?.email ?? ''}`. Keep the logout button.
@@ -1488,19 +1596,17 @@ EXPO_PUBLIC_EAS_PROJECT_ID=
 `SettingsScreen.tsx`: delete the `Obavestenja`, `Bezbednost` and `Jezik` sections, the `notificationsEnabled`/`biometricsEnabled`/`language` state, `showComingSoon`, and the `Switch`… keep the `Switch` import (theme toggle). Insert in place of the Obavestenja section:
 
 ```tsx
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
-            Obavestenja
-          </Text>
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-            ]}
-          >
-            <PushStatusRow />
-          </View>
-        </View>
+<View style={styles.section}>
+  <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Obavestenja</Text>
+  <View
+    style={[
+      styles.card,
+      { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+    ]}
+  >
+    <PushStatusRow />
+  </View>
+</View>
 ```
 
 and for now create `src/components/PushStatusRow.tsx`:
@@ -1565,7 +1671,12 @@ export interface OwnerDashboardResponse {
 /** Mirrors OwnerLiveView (GET /owner/live). */
 export interface OwnerLiveResponse {
   generatedAt: string;
-  locations: Array<{ locationId: string; locationName: string; openTables: number; openGuestRequests: number }>;
+  locations: Array<{
+    locationId: string;
+    locationName: string;
+    openTables: number;
+    openGuestRequests: number;
+  }>;
   totals: { openTables: number; openGuestRequests: number };
 }
 
@@ -1602,6 +1713,7 @@ git commit -m "Give owner-mobile a real build config and drop fake UI" -m "eas b
 ### Task 6: owner-mobile — API error classes, entitlement-aware screens, tenant discovery login
 
 **Files:**
+
 - Create: `apps/owner-mobile/src/api/apiErrors.ts`, `apiErrors.test.ts`
 - Modify: `apps/owner-mobile/src/utils/resourceRun.ts`, `resourceRun.test.ts` (append), `src/hooks/useResource.ts`
 - Modify: `apps/owner-mobile/src/components/ScreenState.tsx` (add `NotEntitledState`), `components/index.ts`
@@ -1611,6 +1723,7 @@ git commit -m "Give owner-mobile a real build config and drop fake UI" -m "eas b
 - Modify: every data screen's not-entitled branch: `DashboardScreen`, `ReportsScreen`, `AlertsScreen`, `InventoryScreen`, `RestaurantsScreen`
 
 **Interfaces:**
+
 - Produces: `type ApiErrorKind = 'not_entitled' | 'forbidden' | 'unauthorized' | 'offline' | 'server' | 'unknown'`; `classifyApiError(err: unknown): ApiErrorKind`.
 - Produces: `useResource` result gains `notEntitled: boolean`; `ResourceSink` gains optional `setNotEntitled?(v: boolean)`.
 - Produces: `authApi.discoverTenants({email,password}): Promise<DiscoveredTenant[]>`; `authApi.login({email,password,tenantId})` (tenantId now required).
@@ -1632,14 +1745,25 @@ const httpErr = (status: number, message: unknown) => ({
 
 describe('classifyApiError', () => {
   it('classifies plan, dependency and override 403s as not_entitled but a permission 403 as forbidden', () => {
-    expect(classifyApiError(httpErr(403, "Module 'analytics' is not entitled for this tenant"))).toBe('not_entitled');
     expect(
-      classifyApiError(httpErr(403, "Module 'inventory' requires dependency 'catalog', which is not entitled for this tenant"))
+      classifyApiError(httpErr(403, "Module 'analytics' is not entitled for this tenant"))
     ).toBe('not_entitled');
-    expect(classifyApiError(httpErr(403, "Module 'inventory' is disabled for this tenant by central override"))).toBe(
-      'not_entitled'
+    expect(
+      classifyApiError(
+        httpErr(
+          403,
+          "Module 'inventory' requires dependency 'catalog', which is not entitled for this tenant"
+        )
+      )
+    ).toBe('not_entitled');
+    expect(
+      classifyApiError(
+        httpErr(403, "Module 'inventory' is disabled for this tenant by central override")
+      )
+    ).toBe('not_entitled');
+    expect(classifyApiError(httpErr(403, 'Missing permission: owner.dashboard.view'))).toBe(
+      'forbidden'
     );
-    expect(classifyApiError(httpErr(403, 'Missing permission: owner.dashboard.view'))).toBe('forbidden');
     expect(classifyApiError(httpErr(403, ['array', 'message']))).toBe('forbidden');
   });
 
@@ -1659,7 +1783,7 @@ Append to `src/utils/resourceRun.test.ts` (reuse the file's existing imports of 
 describe('runResource not-entitled', () => {
   it('does not serve a cached snapshot or an error for a plan 403', async () => {
     const calls: Record<string, unknown[]> = {};
-    const rec = (k: string) => (v: unknown) => ((calls[k] ??= []).push(v));
+    const rec = (k: string) => (v: unknown) => (calls[k] ??= []).push(v);
     const gate = new CommitGate();
     await runResource({
       key: 'ne:test',
@@ -1667,11 +1791,21 @@ describe('runResource not-entitled', () => {
       gate,
       errorMessage: 'x',
       load: async () => {
-        throw { isAxiosError: true, response: { status: 403, data: { message: "Module 'analytics' is not entitled for this tenant" } } };
+        throw {
+          isAxiosError: true,
+          response: {
+            status: 403,
+            data: { message: "Module 'analytics' is not entitled for this tenant" },
+          },
+        };
       },
       sink: {
-        setData: rec('data'), setLastUpdatedAt: rec('at'), setError: rec('error'),
-        setOffline: rec('offline'), setLoading: rec('loading'), setRefreshing: rec('refreshing'),
+        setData: rec('data'),
+        setLastUpdatedAt: rec('at'),
+        setError: rec('error'),
+        setOffline: rec('offline'),
+        setLoading: rec('loading'),
+        setRefreshing: rec('refreshing'),
         setNotEntitled: rec('notEntitled'),
       },
     });
@@ -1691,7 +1825,10 @@ describe('authApi.discoverTenants', () => {
     await expect(authApi.discoverTenants({ email: 'a@b.rs', password: 'pw' })).resolves.toEqual([
       { tenantId: 't1', tenantName: 'Avlija' },
     ]);
-    expect(postMock).toHaveBeenCalledWith('/auth/login/discover', { email: 'a@b.rs', password: 'pw' });
+    expect(postMock).toHaveBeenCalledWith('/auth/login/discover', {
+      email: 'a@b.rs',
+      password: 'pw',
+    });
   });
 });
 ```
@@ -1707,7 +1844,8 @@ and add `'/auth/login/discover'` and `'/owner/live'` to the route list in `src/a
 ```ts
 import { isOfflineError } from '../utils/freshness';
 
-export type ApiErrorKind = 'not_entitled' | 'forbidden' | 'unauthorized' | 'offline' | 'server' | 'unknown';
+export type ApiErrorKind =
+  'not_entitled' | 'forbidden' | 'unauthorized' | 'offline' | 'server' | 'unknown';
 
 /**
  * ModuleGuard's three 403 texts (apps/cloud-api/src/common/guards/module.guard.ts).
@@ -1723,13 +1861,18 @@ const NOT_ENTITLED = [
 
 export function classifyApiError(err: unknown): ApiErrorKind {
   if (!err || typeof err !== 'object') return 'unknown';
-  const e = err as { isAxiosError?: boolean; response?: { status?: number; data?: { message?: unknown } } };
+  const e = err as {
+    isAxiosError?: boolean;
+    response?: { status?: number; data?: { message?: unknown } };
+  };
   const status = e.response?.status;
   if (status === undefined) return e.isAxiosError && isOfflineError(err) ? 'offline' : 'unknown';
   if (status === 401) return 'unauthorized';
   if (status === 403) {
     const msg = e.response?.data?.message;
-    return typeof msg === 'string' && NOT_ENTITLED.some((re) => re.test(msg)) ? 'not_entitled' : 'forbidden';
+    return typeof msg === 'string' && NOT_ENTITLED.some((re) => re.test(msg))
+      ? 'not_entitled'
+      : 'forbidden';
   }
   if (status >= 500) return 'server';
   return 'unknown';
@@ -1741,15 +1884,15 @@ export function classifyApiError(err: unknown): ApiErrorKind {
 `resourceRun.ts`: add `setNotEntitled?(value: boolean): void;` to `ResourceSink`; import `import { classifyApiError } from '../api/apiErrors';`; in the success branch add `sink.setNotEntitled?.(false);` after `sink.setOffline(false);`; at the top of the `catch` after the `canCommit` check insert:
 
 ```ts
-    if (classifyApiError(err) === 'not_entitled') {
-      // A plan limit is not a transient failure: showing yesterday's snapshot
-      // would present data the tenant is no longer entitled to as merely stale.
-      sink.setNotEntitled?.(true);
-      sink.setOffline(false);
-      sink.setData(null);
-      sink.setError(null);
-      return;
-    }
+if (classifyApiError(err) === 'not_entitled') {
+  // A plan limit is not a transient failure: showing yesterday's snapshot
+  // would present data the tenant is no longer entitled to as merely stale.
+  sink.setNotEntitled?.(true);
+  sink.setOffline(false);
+  sink.setData(null);
+  sink.setError(null);
+  return;
+}
 ```
 
 `useResource.ts`: add `notEntitled: boolean;` to `UseResourceResult`, `const [notEntitled, setNotEntitled] = useState(false);`, pass `setNotEntitled` in the sink object, and return `notEntitled`.
@@ -1777,12 +1920,15 @@ export function NotEntitledState({ feature, plan }: NotEntitledStateProps) {
 and export it from `components/index.ts`.
 
 Each data screen: right after its `LoadingState` early return, add the gate. Dashboard:
+
 ```tsx
-  if (dashboard.notEntitled) return <NotEntitledState feature="Pregled poslovanja" plan="Starter" />;
+if (dashboard.notEntitled) return <NotEntitledState feature="Pregled poslovanja" plan="Starter" />;
 ```
+
 Reports: `feature="Izvestaji" plan="Starter"`; Alerts: `feature="Upozorenja" plan="Starter"`; Inventory: `feature="Zalihe" plan="Pro"`; Restaurants: `feature="Pregled restorana" plan="Starter"` — each using that screen's own `useResource` result variable (read each file first to get its name).
 
 `authApi.ts`:
+
 - delete `TenantNotConfiguredError` and the `config` import;
 - `LoginInput.tenantId` becomes required `tenantId: string;` and `login` uses `input.tenantId` directly;
 - add:
@@ -1821,57 +1967,57 @@ interface AuthContextType extends AuthState {
 ```
 
 ```tsx
-  // Held only between discover and the picker's choice; cleared on every exit.
-  const pendingRef = useRef<{ email: string; password: string } | null>(null);
+// Held only between discover and the picker's choice; cleared on every exit.
+const pendingRef = useRef<{ email: string; password: string } | null>(null);
 
-  const finishLogin = useCallback(
-    async (email: string, password: string, tenantId: string) => {
-      const { tokens, user } = await authApi.login({ email, password, tenantId });
-      await persistSession(tokens, user);
-    },
-    [persistSession]
-  );
+const finishLogin = useCallback(
+  async (email: string, password: string, tenantId: string) => {
+    const { tokens, user } = await authApi.login({ email, password, tenantId });
+    await persistSession(tokens, user);
+  },
+  [persistSession]
+);
 
-  const login = useCallback(
-    async (email: string, password: string) => {
-      setState((prev) => ({ ...prev, isLoading: true, sessionExpired: false }));
-      try {
-        const tenants = await authApi.discoverTenants({ email, password });
-        if (tenants.length === 1) {
-          await finishLogin(email, password, tenants[0].tenantId);
-          return;
-        }
-        pendingRef.current = { email, password };
-        setState((prev) => ({ ...prev, isLoading: false }));
-        return { pickTenant: tenants };
-      } catch (error) {
-        setState((prev) => ({ ...prev, isLoading: false }));
-        throw error;
+const login = useCallback(
+  async (email: string, password: string) => {
+    setState((prev) => ({ ...prev, isLoading: true, sessionExpired: false }));
+    try {
+      const tenants = await authApi.discoverTenants({ email, password });
+      if (tenants.length === 1) {
+        await finishLogin(email, password, tenants[0].tenantId);
+        return;
       }
-    },
-    [finishLogin]
-  );
+      pendingRef.current = { email, password };
+      setState((prev) => ({ ...prev, isLoading: false }));
+      return { pickTenant: tenants };
+    } catch (error) {
+      setState((prev) => ({ ...prev, isLoading: false }));
+      throw error;
+    }
+  },
+  [finishLogin]
+);
 
-  const loginToTenant = useCallback(
-    async (tenantId: string) => {
-      const pending = pendingRef.current;
-      if (!pending) throw new Error('Prijava je istekla, pokusajte ponovo.');
-      setState((prev) => ({ ...prev, isLoading: true }));
-      try {
-        await finishLogin(pending.email, pending.password, tenantId);
-      } catch (error) {
-        setState((prev) => ({ ...prev, isLoading: false }));
-        throw error;
-      } finally {
-        pendingRef.current = null;
-      }
-    },
-    [finishLogin]
-  );
+const loginToTenant = useCallback(
+  async (tenantId: string) => {
+    const pending = pendingRef.current;
+    if (!pending) throw new Error('Prijava je istekla, pokusajte ponovo.');
+    setState((prev) => ({ ...prev, isLoading: true }));
+    try {
+      await finishLogin(pending.email, pending.password, tenantId);
+    } catch (error) {
+      setState((prev) => ({ ...prev, isLoading: false }));
+      throw error;
+    } finally {
+      pendingRef.current = null;
+    }
+  },
+  [finishLogin]
+);
 
-  const cancelTenantPick = useCallback(() => {
-    pendingRef.current = null;
-  }, []);
+const cancelTenantPick = useCallback(() => {
+  pendingRef.current = null;
+}, []);
 ```
 
 Remove the old `login` implementation; add `loginToTenant, cancelTenantPick` to the provider value; import `DiscoveredTenant` from `'../api/authApi'`.
@@ -1882,7 +2028,14 @@ Remove the old `login` implementation; add `loginToTenant, cancelTenantPick` to 
 
 ```tsx
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, ActivityIndicator } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  FlatList,
+  ActivityIndicator,
+} from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../stores/ThemeContext';
 import { useAuth } from '../stores/AuthContext';
@@ -1921,7 +2074,10 @@ export function TenantPickerScreen({ route, navigation }: Props) {
         contentContainerStyle={styles.list}
         renderItem={({ item }) => (
           <TouchableOpacity
-            style={[styles.row, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+            style={[
+              styles.row,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
             onPress={() => void choose(item.tenantId)}
             disabled={busy !== null}
             accessibilityRole="button"
@@ -1954,7 +2110,15 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 14, marginTop: 6, marginBottom: 16 },
   error: { marginBottom: 12 },
   list: { gap: 12 },
-  row: { minHeight: 56, borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  row: {
+    minHeight: 56,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   rowText: { fontSize: 16, fontWeight: '500' },
   back: { alignItems: 'center', padding: 16, minHeight: 44 },
 });
@@ -1965,10 +2129,10 @@ const styles = StyleSheet.create({
 `LoginScreen.tsx`: in the submit handler replace `await login(email, password)` with:
 
 ```tsx
-      const result = await login(email.trim(), password);
-      if (result && 'pickTenant' in result) {
-        navigation.navigate('TenantPicker', { tenants: result.pickTenant });
-      }
+const result = await login(email.trim(), password);
+if (result && 'pickTenant' in result) {
+  navigation.navigate('TenantPicker', { tenants: result.pickTenant });
+}
 ```
 
 and remove the `TenantNotConfiguredError` branch from its catch (a 401 keeps the existing "Pogresan email ili lozinka" message; `classifyApiError(err) === 'offline'` → "Nema internet konekcije"). Ensure the screen has `navigation` typed as `NativeStackNavigationProp<AuthStackParamList>` (read the file first; it navigates to ForgotPassword already).
@@ -1989,6 +2153,7 @@ git commit -m "Log owners in without a baked-in tenant and show plan limits hone
 ### Task 7: owner-mobile — push registration lifecycle
 
 **Files:**
+
 - Create: `apps/owner-mobile/src/push/pushRegistration.ts`, `pushRegistration.test.ts`
 - Create: `apps/owner-mobile/src/push/expoPushDeps.ts` (native adapter)
 - Create: `apps/owner-mobile/src/stores/PushStatusContext.tsx`
@@ -1996,6 +2161,7 @@ git commit -m "Log owners in without a baked-in tenant and show plan limits hone
 - Modify: `src/constants/index.ts` (`PUSH_TOKEN_ID` key), `src/stores/AuthContext.tsx`, `src/App.tsx`, `src/components/PushStatusRow.tsx`, `src/screens/SettingsScreen.tsx`
 
 **Interfaces:**
+
 - Consumes: `classifyApiError` (Task 6); `POST/DELETE /notifications/push-tokens` (existing).
 - Produces: `type PushStatus = { state: 'registered' } | { state: 'denied' } | { state: 'not_entitled' } | { state: 'unavailable'; reason: string } | { state: 'error'; reason: string }`.
 - Produces: `registerPush(deps: PushDeps): Promise<PushStatus>`, `unregisterPush(deps: PushDeps): Promise<void>`, `pushStatusLabel(s: PushStatus): string`.
@@ -2030,7 +2196,10 @@ describe('registerPush', () => {
   it('registers and stores the server token id', async () => {
     const d = deps();
     await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
-    expect(d.postToken).toHaveBeenCalledWith({ token: 'ExponentPushToken[abc]', platform: 'android' });
+    expect(d.postToken).toHaveBeenCalledWith({
+      token: 'ExponentPushToken[abc]',
+      platform: 'android',
+    });
     expect(d.store.get('id')).toBe('tok-1');
   });
 
@@ -2042,16 +2211,24 @@ describe('registerPush', () => {
 
   it('reports unavailable without a projectId and never asks Expo for a token', async () => {
     const d = deps({ projectId: undefined });
-    await expect(registerPush(d)).resolves.toEqual({ state: 'unavailable', reason: 'EAS projectId nije podesen' });
+    await expect(registerPush(d)).resolves.toEqual({
+      state: 'unavailable',
+      reason: 'EAS projectId nije podesen',
+    });
     expect(d.getExpoToken).not.toHaveBeenCalled();
   });
 
   it('reports unavailable on web/simulator', async () => {
-    await expect(registerPush(deps({ isDevice: false }))).resolves.toMatchObject({ state: 'unavailable' });
+    await expect(registerPush(deps({ isDevice: false }))).resolves.toMatchObject({
+      state: 'unavailable',
+    });
   });
 
   it('reports denied when the user refuses', async () => {
-    const d = deps({ getPermission: vi.fn(async () => 'undetermined' as const), requestPermission: vi.fn(async () => 'denied' as const) });
+    const d = deps({
+      getPermission: vi.fn(async () => 'undetermined' as const),
+      requestPermission: vi.fn(async () => 'denied' as const),
+    });
     await expect(registerPush(d)).resolves.toEqual({ state: 'denied' });
     expect(d.postToken).not.toHaveBeenCalled();
   });
@@ -2059,7 +2236,13 @@ describe('registerPush', () => {
   it('reports not_entitled on a plan 403 and stores nothing', async () => {
     const d = deps({
       postToken: vi.fn(async () => {
-        throw { isAxiosError: true, response: { status: 403, data: { message: "Module 'notifications' is not entitled for this tenant" } } };
+        throw {
+          isAxiosError: true,
+          response: {
+            status: 403,
+            data: { message: "Module 'notifications' is not entitled for this tenant" },
+          },
+        };
       }),
     });
     await expect(registerPush(d)).resolves.toEqual({ state: 'not_entitled' });
@@ -2077,7 +2260,11 @@ describe('unregisterPush', () => {
   });
 
   it('still forgets the id when the server delete fails (logout must not be blocked)', async () => {
-    const d = deps({ deleteToken: vi.fn(async () => { throw new Error('offline'); }) });
+    const d = deps({
+      deleteToken: vi.fn(async () => {
+        throw new Error('offline');
+      }),
+    });
     d.store.set('id', 'tok-1');
     await expect(unregisterPush(d)).resolves.toBeUndefined();
     expect(d.store.size).toBe(0);
@@ -2149,7 +2336,10 @@ export async function registerPush(d: PushDeps): Promise<PushStatus> {
     return { state: 'registered' };
   } catch (err) {
     if (classifyApiError(err) === 'not_entitled') return { state: 'not_entitled' };
-    return { state: 'error', reason: err instanceof Error ? err.message : 'registracija nije uspela' };
+    return {
+      state: 'error',
+      reason: err instanceof Error ? err.message : 'registracija nije uspela',
+    };
   }
 }
 
@@ -2204,16 +2394,26 @@ function toPermission(p: Notifications.NotificationPermissionsStatus): Permissio
 
 // Web has no SecureStore; push is never registered there anyway.
 const store = {
-  set: (v: string) => (Platform.OS === 'web' ? Promise.resolve() : SecureStore.setItemAsync(STORAGE_KEYS.PUSH_TOKEN_ID, v)),
-  get: () => (Platform.OS === 'web' ? Promise.resolve(null) : SecureStore.getItemAsync(STORAGE_KEYS.PUSH_TOKEN_ID)),
-  del: () => (Platform.OS === 'web' ? Promise.resolve() : SecureStore.deleteItemAsync(STORAGE_KEYS.PUSH_TOKEN_ID)),
+  set: (v: string) =>
+    Platform.OS === 'web'
+      ? Promise.resolve()
+      : SecureStore.setItemAsync(STORAGE_KEYS.PUSH_TOKEN_ID, v),
+  get: () =>
+    Platform.OS === 'web'
+      ? Promise.resolve(null)
+      : SecureStore.getItemAsync(STORAGE_KEYS.PUSH_TOKEN_ID),
+  del: () =>
+    Platform.OS === 'web'
+      ? Promise.resolve()
+      : SecureStore.deleteItemAsync(STORAGE_KEYS.PUSH_TOKEN_ID),
 };
 
 export function expoPushDeps(): PushDeps {
   return {
     isDevice: Constants.isDevice === true,
     platform: Platform.OS,
-    projectId: (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId,
+    projectId: (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas
+      ?.projectId,
     getPermission: async () => toPermission(await Notifications.getPermissionsAsync()),
     requestPermission: async () => toPermission(await Notifications.requestPermissionsAsync()),
     getExpoToken: async (projectId) => {
@@ -2228,7 +2428,9 @@ export function expoPushDeps(): PushDeps {
     },
     postToken: (body) => apiClient.post<{ id: string }>('/notifications/push-tokens', body),
     deleteToken: async (id) => {
-      await apiClient.delete<void>(`/notifications/push-tokens/${encodeURIComponent(id)}`, { timeout: 2000 });
+      await apiClient.delete<void>(`/notifications/push-tokens/${encodeURIComponent(id)}`, {
+        timeout: 2000,
+      });
     },
     saveTokenId: store.set,
     readTokenId: store.get,
@@ -2247,10 +2449,12 @@ Before using `{ id }`, `Read` `apps/cloud-api/src/modules/notifications/notifica
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 import type { PushStatus } from '../push/pushRegistration';
 
-const Ctx = createContext<{ status: PushStatus | null; setStatus: (s: PushStatus | null) => void }>({
-  status: null,
-  setStatus: () => undefined,
-});
+const Ctx = createContext<{ status: PushStatus | null; setStatus: (s: PushStatus | null) => void }>(
+  {
+    status: null,
+    setStatus: () => undefined,
+  }
+);
 
 export function PushStatusProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<PushStatus | null>(null);
@@ -2263,6 +2467,7 @@ export const usePushStatus = () => useContext(Ctx);
 `App.tsx`: wrap `AuthProvider` with `PushStatusProvider` (outermost of the two, so AuthContext can use it); set `Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowAlert: true, shouldPlaySound: true, shouldSetBadge: true }) })` once at module scope in `App.tsx` (moved from the deleted hook).
 
 `AuthContext.tsx`:
+
 - `const { setStatus } = usePushStatus();`
 - at the end of `persistSession` (after `setState(...)`): `void registerPush(expoPushDeps()).then(setStatus);`
 - in `logout`, before `await clearSession();`: `await unregisterPush(expoPushDeps()); setStatus(null);`
@@ -2288,6 +2493,7 @@ git commit -m "Register the owner's push token on login and remove it on logout"
 ### Task 8: owner-mobile — global location scope, Smene i kasa, live dashboard
 
 **Files:**
+
 - Create: `apps/owner-mobile/src/utils/locationScope.ts`, `locationScope.test.ts`
 - Create: `apps/owner-mobile/src/api/cashApi.ts`, `cashApi.test.ts`
 - Create: `apps/owner-mobile/src/stores/LocationScopeContext.tsx`
@@ -2297,6 +2503,7 @@ git commit -m "Register the owner's push token on login and remove it on logout"
 - Modify: `src/screens/DashboardScreen.tsx`, `ReportsScreen.tsx`, `InventoryScreen.tsx`, `AlertsScreen.tsx`
 
 **Interfaces:**
+
 - Consumes: `dashboardApi.getLive`, `OwnerDashboardResponse.byLocation` (Task 5); `useResource().notEntitled`, `NotEntitledState` (Task 6).
 - Produces: `resolveScope(stored: string, locationIds: string[]): 'all' | string`; `GLOBAL_LOCATION_KEY = 'global.location'`.
 - Produces: `useLocationScope(): { scope: 'all' | string; setScope(s): void; locations: {id: string; name: string}[]; locationIdsInScope: string[] }`.
@@ -2345,10 +2552,28 @@ describe('varianceTone', () => {
 describe('mergeSessions', () => {
   it('lists open sessions first, then closed by closedAt desc', () => {
     const out = mergeSessions(
-      [{ id: 'o1', locationId: 'a', status: 'open', openedAt: '2026-09-28T08:00:00Z', closedAt: null } as any],
       [
-        { sessionId: 'c1', locationId: 'a', status: 'closed', closedAt: '2026-09-27T20:00:00Z' } as any,
-        { sessionId: 'c2', locationId: 'b', status: 'closed', closedAt: '2026-09-28T01:00:00Z' } as any,
+        {
+          id: 'o1',
+          locationId: 'a',
+          status: 'open',
+          openedAt: '2026-09-28T08:00:00Z',
+          closedAt: null,
+        } as any,
+      ],
+      [
+        {
+          sessionId: 'c1',
+          locationId: 'a',
+          status: 'closed',
+          closedAt: '2026-09-27T20:00:00Z',
+        } as any,
+        {
+          sessionId: 'c2',
+          locationId: 'b',
+          status: 'closed',
+          closedAt: '2026-09-28T01:00:00Z',
+        } as any,
       ]
     );
     expect(out.map((r) => r.id)).toEqual(['o1', 'c2', 'c1']);
@@ -2357,7 +2582,10 @@ describe('mergeSessions', () => {
 
 describe('lastNDays', () => {
   it('returns an inclusive YYYY-MM-DD range ending today (local)', () => {
-    expect(lastNDays(7, new Date(2026, 8, 28, 12))).toEqual({ from: '2026-09-22', to: '2026-09-28' });
+    expect(lastNDays(7, new Date(2026, 8, 28, 12))).toEqual({
+      from: '2026-09-22',
+      to: '2026-09-28',
+    });
   });
 });
 ```
@@ -2427,12 +2655,17 @@ export interface CashSessionRow {
   reconciliationStaleAt: string | null;
 }
 
-export function varianceTone(minor: number | null | undefined): 'short' | 'over' | 'exact' | 'unknown' {
+export function varianceTone(
+  minor: number | null | undefined
+): 'short' | 'over' | 'exact' | 'unknown' {
   if (minor === null || minor === undefined) return 'unknown';
   return minor < 0 ? 'short' : minor > 0 ? 'over' : 'exact';
 }
 
-export function mergeSessions(open: OpenCashSession[], closed: ClosedCashSession[]): CashSessionRow[] {
+export function mergeSessions(
+  open: OpenCashSession[],
+  closed: ClosedCashSession[]
+): CashSessionRow[] {
   const openRows: CashSessionRow[] = open.map((s) => ({
     id: s.id,
     locationId: s.locationId,
@@ -2478,9 +2711,16 @@ export const cashApi = {
       '/payments/cash-sessions',
       { params: { locationId, status: 'open', pageSize: 50 } }
     );
-    return (res.items ?? res.data ?? []).map((s) => ({ ...s, locationId: s.locationId ?? locationId }));
+    return (res.items ?? res.data ?? []).map((s) => ({
+      ...s,
+      locationId: s.locationId ?? locationId,
+    }));
   },
-  listClosed: async (locationId: string, from: string, to: string): Promise<ClosedCashSession[]> => {
+  listClosed: async (
+    locationId: string,
+    from: string,
+    to: string
+  ): Promise<ClosedCashSession[]> => {
     const res = await apiClient.get<{ rows: ClosedCashSession[] }>('/analytics/cash/sessions', {
       params: { locationId, from, to },
     });
@@ -2523,7 +2763,11 @@ export function useLocations() {
     const rows = Array.isArray(res) ? res : res.items;
     return rows.map((l) => ({ id: l.id, name: l.name }));
   }, []);
-  return useResource<LocationOption[]>({ key: 'locations', load, errorMessage: 'Nije moguce ucitati listu lokacija.' });
+  return useResource<LocationOption[]>({
+    key: 'locations',
+    load,
+    errorMessage: 'Nije moguce ucitati listu lokacija.',
+  });
 }
 ```
 
@@ -2591,24 +2835,36 @@ export function LocationSwitcher() {
   const { theme } = useTheme();
   const { scope, setScope, locations } = useLocationScope();
   const [open, setOpen] = useState(false);
-  const current = scope === 'all' ? 'Sve lokacije' : locations.find((l) => l.id === scope)?.name ?? 'Sve lokacije';
+  const current =
+    scope === 'all'
+      ? 'Sve lokacije'
+      : (locations.find((l) => l.id === scope)?.name ?? 'Sve lokacije');
   const options = [{ id: 'all', name: 'Sve lokacije' }, ...locations];
 
   return (
     <>
       <TouchableOpacity
         onPress={() => setOpen(true)}
-        style={[styles.chip, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+        style={[
+          styles.chip,
+          { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+        ]}
         accessibilityRole="button"
         accessibilityLabel={`Lokacija: ${current}`}
         accessibilityHint="Otvara izbor lokacije za sve ekrane"
       >
         <Ionicons name="location-outline" size={16} color={theme.colors.primary} />
-        <Text style={[styles.chipText, { color: theme.colors.text }]} numberOfLines={1}>{current}</Text>
+        <Text style={[styles.chipText, { color: theme.colors.text }]} numberOfLines={1}>
+          {current}
+        </Text>
         <Ionicons name="chevron-down" size={16} color={theme.colors.textSecondary} />
       </TouchableOpacity>
       <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)} accessibilityLabel="Zatvori izbor lokacije" />
+        <Pressable
+          style={styles.backdrop}
+          onPress={() => setOpen(false)}
+          accessibilityLabel="Zatvori izbor lokacije"
+        />
         <View style={[styles.sheet, { backgroundColor: theme.colors.background }]}>
           <Text style={[styles.sheetTitle, { color: theme.colors.text }]}>Izaberite lokaciju</Text>
           <FlatList
@@ -2628,7 +2884,9 @@ export function LocationSwitcher() {
                   accessibilityLabel={item.name}
                 >
                   <Text style={{ color: theme.colors.text, fontSize: 16 }}>{item.name}</Text>
-                  {selected ? <Ionicons name="checkmark" size={20} color={theme.colors.primary} /> : null}
+                  {selected ? (
+                    <Ionicons name="checkmark" size={20} color={theme.colors.primary} />
+                  ) : null}
                 </TouchableOpacity>
               );
             }}
@@ -2640,12 +2898,34 @@ export function LocationSwitcher() {
 }
 
 const styles = StyleSheet.create({
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, maxWidth: 240, alignSelf: 'flex-start' },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    minHeight: 36,
+    maxWidth: 240,
+    alignSelf: 'flex-start',
+  },
   chipText: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { maxHeight: '60%', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, gap: 8 },
+  sheet: {
+    maxHeight: '60%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 16,
+    gap: 8,
+  },
   sheetTitle: { fontSize: 18, fontWeight: '700', marginBottom: 8 },
-  option: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth },
+  option: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
 });
 ```
 
@@ -2705,7 +2985,10 @@ export function CashSessionsScreen() {
       })
     );
     return {
-      rows: mergeSessions(perLocation.flatMap((p) => p.open), perLocation.flatMap((p) => p.closed)),
+      rows: mergeSessions(
+        perLocation.flatMap((p) => p.open),
+        perLocation.flatMap((p) => p.closed)
+      ),
       failed: [...new Set(failed)],
       historyNotEntitled,
     };
@@ -2721,7 +3004,13 @@ export function CashSessionsScreen() {
 
   const toneColor = (row: CashSessionRow) => {
     const t = varianceTone(row.varianceMinor);
-    return t === 'short' ? theme.colors.error : t === 'over' ? theme.colors.warning : t === 'exact' ? theme.colors.success : theme.colors.textSecondary;
+    return t === 'short'
+      ? theme.colors.error
+      : t === 'over'
+        ? theme.colors.warning
+        : t === 'exact'
+          ? theme.colors.success
+          : theme.colors.textSecondary;
   };
   const toneLabel = (row: CashSessionRow) => {
     const t = varianceTone(row.varianceMinor);
@@ -2729,7 +3018,8 @@ export function CashSessionsScreen() {
   };
 
   if (res.loading && !res.data) return <LoadingState />;
-  if (res.error && !res.data) return <ErrorState message={res.error} onRetry={() => void res.reload()} />;
+  if (res.error && !res.data)
+    return <ErrorState message={res.error} onRetry={() => void res.reload()} />;
 
   const data = res.data;
   return (
@@ -2740,7 +3030,8 @@ export function CashSessionsScreen() {
       <DataFreshnessBar lastUpdatedAt={res.lastUpdatedAt} offline={res.offline} />
       {data?.historyNotEntitled ? (
         <Text style={[styles.note, { color: theme.colors.textSecondary }]}>
-          Istorija zatvorenih kasa nije u vasem paketu (Starter i vise). Prikazane su samo otvorene kase.
+          Istorija zatvorenih kasa nije u vasem paketu (Starter i vise). Prikazane su samo otvorene
+          kase.
         </Text>
       ) : null}
       {data?.failed.length ? (
@@ -2752,12 +3043,32 @@ export function CashSessionsScreen() {
         data={data?.rows ?? []}
         keyExtractor={(r) => r.id}
         contentContainerStyle={styles.list}
-        refreshControl={<RefreshControl refreshing={res.refreshing} onRefresh={() => void res.refresh()} tintColor={theme.colors.primary} />}
-        ListEmptyComponent={<EmptyState icon="cash-outline" title="Nema kasa" description="U poslednjih 7 dana nema otvorenih ni zatvorenih kasa." />}
+        refreshControl={
+          <RefreshControl
+            refreshing={res.refreshing}
+            onRefresh={() => void res.refresh()}
+            tintColor={theme.colors.primary}
+          />
+        }
+        ListEmptyComponent={
+          <EmptyState
+            icon="cash-outline"
+            title="Nema kasa"
+            description="U poslednjih 7 dana nema otvorenih ni zatvorenih kasa."
+          />
+        }
         renderItem={({ item }) => (
           <TouchableOpacity
-            style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
-            onPress={() => navigation.navigate('CashSessionDetail', { row: item, locationName: nameOf(item.locationId) })}
+            style={[
+              styles.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+            onPress={() =>
+              navigation.navigate('CashSessionDetail', {
+                row: item,
+                locationName: nameOf(item.locationId),
+              })
+            }
             accessibilityRole="button"
             accessibilityLabel={
               item.open
@@ -2766,8 +3077,15 @@ export function CashSessionsScreen() {
             }
           >
             <View style={styles.rowTop}>
-              <Text style={[styles.loc, { color: theme.colors.text }]}>{nameOf(item.locationId)}</Text>
-              <Text style={[styles.badge, { color: item.open ? theme.colors.primary : theme.colors.textSecondary }]}>
+              <Text style={[styles.loc, { color: theme.colors.text }]}>
+                {nameOf(item.locationId)}
+              </Text>
+              <Text
+                style={[
+                  styles.badge,
+                  { color: item.open ? theme.colors.primary : theme.colors.textSecondary },
+                ]}
+              >
                 {item.open ? 'Otvorena' : 'Zatvorena'}
               </Text>
             </View>
@@ -2778,7 +3096,8 @@ export function CashSessionsScreen() {
             ) : (
               <>
                 <Text style={{ color: theme.colors.textSecondary }}>
-                  Ocekivano {formatMinor(item.expectedCashMinor)} · Prebrojano {formatMinor(item.closingCountMinor)}
+                  Ocekivano {formatMinor(item.expectedCashMinor)} · Prebrojano{' '}
+                  {formatMinor(item.closingCountMinor)}
                 </Text>
                 <Text style={[styles.variance, { color: toneColor(item) }]}>
                   {toneLabel(item)} {item.varianceMinor && item.varianceMinor > 0 ? '+' : ''}
@@ -2833,11 +3152,20 @@ export function CashSessionDetailScreen({ route }: Props) {
   const { row, locationName } = route.params;
   const load = useCallback(async () => {
     const res = await cashApi.movements(row.id);
-    return ((res.items ?? res.data ?? []) as Movement[]);
+    return (res.items ?? res.data ?? []) as Movement[];
   }, [row.id]);
-  const movements = useResource<Movement[]>({ key: `cash:movements:${row.id}`, load, errorMessage: 'Kretanja nisu ucitana.' });
+  const movements = useResource<Movement[]>({
+    key: `cash:movements:${row.id}`,
+    load,
+    errorMessage: 'Kretanja nisu ucitana.',
+  });
   const tone = varianceTone(row.varianceMinor);
-  const color = tone === 'short' ? theme.colors.error : tone === 'over' ? theme.colors.warning : theme.colors.success;
+  const color =
+    tone === 'short'
+      ? theme.colors.error
+      : tone === 'over'
+        ? theme.colors.warning
+        : theme.colors.success;
 
   const Line = ({ k, v, c }: { k: string; v: string; c?: string }) => (
     <View style={styles.line} accessible accessibilityLabel={`${k}: ${v}`}>
@@ -2847,7 +3175,10 @@ export function CashSessionDetailScreen({ route }: Props) {
   );
 
   return (
-    <ScrollView style={{ backgroundColor: theme.colors.background }} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={{ backgroundColor: theme.colors.background }}
+      contentContainerStyle={styles.content}
+    >
       <Text style={[styles.title, { color: theme.colors.text }]}>{locationName}</Text>
       <Line k="Status" v={row.open ? 'Otvorena' : 'Zatvorena'} />
       <Line k="Otvorena" v={row.openedAt ? new Date(row.openedAt).toLocaleString('sr-RS') : '-'} />
@@ -2871,9 +3202,15 @@ export function CashSessionDetailScreen({ route }: Props) {
         </Text>
       ) : null}
       <Text style={[styles.section, { color: theme.colors.text }]}>Kretanja</Text>
-      {movements.error ? <Text style={{ color: theme.colors.error }}>{movements.error}</Text> : null}
+      {movements.error ? (
+        <Text style={{ color: theme.colors.error }}>{movements.error}</Text>
+      ) : null}
       {(movements.data ?? []).map((m) => (
-        <Line key={m.id} k={`${m.type} · ${new Date(m.createdAt).toLocaleTimeString('sr-RS')}`} v={formatMinor(m.amountMinor)} />
+        <Line
+          key={m.id}
+          k={`${m.type} · ${new Date(m.createdAt).toLocaleTimeString('sr-RS')}`}
+          v={formatMinor(m.amountMinor)}
+        />
       ))}
     </ScrollView>
   );
@@ -2882,7 +3219,12 @@ export function CashSessionDetailScreen({ route }: Props) {
 const styles = StyleSheet.create({
   content: { padding: 16, gap: 10, paddingBottom: 48 },
   title: { fontSize: 20, fontWeight: '700', marginBottom: 6 },
-  line: { flexDirection: 'row', justifyContent: 'space-between', minHeight: 32, alignItems: 'center' },
+  line: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    minHeight: 32,
+    alignItems: 'center',
+  },
   section: { fontSize: 16, fontWeight: '700', marginTop: 16 },
 });
 ```
@@ -2890,24 +3232,38 @@ const styles = StyleSheet.create({
 (Before finalising `Movement`, `Grep "cashMovements = pgTable" -A 20` in the schema and use its real amount/type/note column names.)
 
 `MainNavigator.tsx`: add
+
 ```tsx
       <Stack.Screen name="CashSessions" component={CashSessionsScreen} options={{ title: 'Smene i kasa', headerBackTitle: 'Nazad' }} />
       <Stack.Screen name="CashSessionDetail" component={CashSessionDetailScreen} options={{ title: 'Kasa', headerBackTitle: 'Nazad' }} />
 ```
+
 and export both screens from `screens/index.ts`.
 
 `DashboardScreen.tsx`:
+
 - `const { scope } = useLocationScope();`
 - add quick action first in `quickActions`: `{ label: 'Smene i kasa', hint: 'Otvara otvorene i zatvorene kase', icon: 'cash-outline', color: theme.colors.primary, onPress: () => navigation.navigate('CashSessions') }`.
 - live resource:
+
 ```tsx
-  const loadLive = useCallback(() => dashboardApi.getLive(scope === 'all' ? undefined : scope), [scope]);
-  const live = useResource({ key: `owner:live:${scope}`, load: loadLive, errorMessage: 'Uzivo podaci nisu ucitani.', refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS });
+const loadLive = useCallback(
+  () => dashboardApi.getLive(scope === 'all' ? undefined : scope),
+  [scope]
+);
+const live = useResource({
+  key: `owner:live:${scope}`,
+  load: loadLive,
+  errorMessage: 'Uzivo podaci nisu ucitani.',
+  refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS,
+});
 ```
+
 - scoped stats: when `scope !== 'all'`, derive from `dashboard.data?.byLocation.find((l) => l.locationId === scope)`: revenue card value `formatCurrency(loc.revenue)`, change `loc.revenueChangePct`; orders card `String(loc.orderCount)`, change `''`; drop the rating card for a single location (the API has no per-location rating) and drop "Aktivni stolovi" everywhere (replaced by the live tile).
 - render `<LocationSwitcher />` under the welcome header, and after the stats grid a "Uzivo" section with two `StatCard`s: `label="Zauzeti stolovi" value={String(live.data?.totals.openTables ?? '–')}` and `label="Zahtevi gostiju" value={String(live.data?.totals.openGuestRequests ?? '–')}` (both `change=""`). With `scope !== 'all'` the endpoint already returns one location, so `totals` is that location.
 
 `ReportsScreen.tsx` / `AlertsScreen.tsx` / `InventoryScreen.tsx`: remove the per-screen location `FilterChips` / `usePersistedState('<screen>.location', ...)` and read `useLocationScope()` instead:
+
 - Reports: `const locationId = scope === 'all' ? locations[0]?.id : scope;` (keep the existing first-location fallback because `/analytics/*` requires one; render `<LocationSwitcher />` and, when `scope === 'all'`, a caption `Izvestaj za: {locations[0]?.name}`).
 - Alerts: when `scope !== 'all'` pass it as the existing `locationId` filter param; else none.
 - Inventory: filter the warehouse list to `w.locationId === scope` when `scope !== 'all'` (confirm the `Warehouse` type carries `locationId` in `inventoryApi.ts`; if not, add it from `/inventory/warehouses`'s real response after `Read`ing the inventory controller's warehouses handler).
@@ -2930,11 +3286,13 @@ git commit -m "Add Smene i kasa, a global location switcher and live dashboard c
 ### Task 9: `owner-mobile-web` compose service, Playwright capture, full stack verification
 
 **Files:**
+
 - Create: `infrastructure/docker/Dockerfile.owner-mobile-web`
 - Modify: `infrastructure/docker/docker-compose.yml`, `infrastructure/docker/.env.example`
 - Create: `D:\Claude\Ugostiteljski POS\materijali\src\snimanje-owner-mobile.cjs` (outside the repo; not committed)
 
 **Interfaces:**
+
 - Consumes: everything above; `nginx-spa.conf` `/api/backend/` proxy.
 - Produces: `http://localhost:13006` serving the web export; screenshots in `D:/Claude/Ugostiteljski POS/materijali/screenshots/owner-mobile-*.png`.
 
@@ -2985,23 +3343,23 @@ CMD ["nginx", "-g", "daemon off;"]
 - [ ] **Step 2: Compose + env** — add to `docker-compose.yml` after `guest-web`:
 
 ```yaml
-  # ─── owner-mobile-web (Expo web export, LOCAL VERIFICATION ONLY) ────────
-  # The product is a native app (EAS). This service exists so owner-mobile can
-  # be exercised end to end against the local stack at phone size. Bearer
-  # auth, no proxy identity - same trust shape as the native app.
-  owner-mobile-web:
-    build:
-      context: ../..
-      dockerfile: infrastructure/docker/Dockerfile.owner-mobile-web
-    container_name: ugpos-owner-mobile-web
-    restart: unless-stopped
-    depends_on:
-      cloud-api:
-        condition: service_healthy
-    ports:
-      - '${OWNER_MOBILE_WEB_PORT:-13006}:80'
-    networks:
-      - ugpos-net
+# ─── owner-mobile-web (Expo web export, LOCAL VERIFICATION ONLY) ────────
+# The product is a native app (EAS). This service exists so owner-mobile can
+# be exercised end to end against the local stack at phone size. Bearer
+# auth, no proxy identity - same trust shape as the native app.
+owner-mobile-web:
+  build:
+    context: ../..
+    dockerfile: infrastructure/docker/Dockerfile.owner-mobile-web
+  container_name: ugpos-owner-mobile-web
+  restart: unless-stopped
+  depends_on:
+    cloud-api:
+      condition: service_healthy
+  ports:
+    - '${OWNER_MOBILE_WEB_PORT:-13006}:80'
+  networks:
+    - ugpos-net
 ```
 
 `.env.example`: add `OWNER_MOBILE_WEB_PORT=13006` next to `GUEST_WEB_PORT`; in local `.env` add the same line plus `INTERNAL_JOB_TOKEN=<generated>` (Task 3).
@@ -3014,6 +3372,7 @@ docker compose --env-file .env build cloud-api cloud-worker owner-mobile-web
 docker compose --env-file .env up -d
 docker compose --env-file .env ps
 ```
+
 Expected: `ugpos-owner-mobile-web` healthy; `curl -s -o /dev/null -w "%{http_code}" http://localhost:13006/` → `200`; `curl -s -X POST http://localhost:13006/api/backend/auth/login/discover -H "content-type: application/json" -d "{\"email\":\"nobody@x.rs\",\"password\":\"x\"}"` → `401` with `Invalid email or password`.
 
 - [ ] **Step 4: Capture script** — `D:\Claude\Ugostiteljski POS\materijali\src\snimanje-owner-mobile.cjs`:
@@ -3024,18 +3383,28 @@ Expected: `ugpos-owner-mobile-web` healthy; `curl -s -o /dev/null -w "%{http_cod
 // it is never copied into this file.
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require(require.resolve('@playwright/test', {
-  paths: ['D:/Claude/Ugostiteljski POS/repo/apps/pos-web'],
-}));
+const { chromium } = require(
+  require.resolve('@playwright/test', {
+    paths: ['D:/Claude/Ugostiteljski POS/repo/apps/pos-web'],
+  })
+);
 
 const OUT = 'D:/Claude/Ugostiteljski POS/materijali/screenshots';
 const APP = 'http://localhost:13006';
 fs.mkdirSync(OUT, { recursive: true });
 
-const seed = fs.readFileSync('D:/Claude/Ugostiteljski POS/repo/apps/cloud-api/src/database/seed.ts', 'utf8');
-const m = seed.match(/DEMO_EMPLOYEE_PASSWORD\s*=\s*['"]([^'"]+)['"]/)
-  || fs.readFileSync('D:/Claude/Ugostiteljski POS/repo/apps/cloud-api/src/database/seed-credentials.ts', 'utf8')
-       .match(/DEMO_EMPLOYEE_PASSWORD\s*=\s*['"]([^'"]+)['"]/);
+const seed = fs.readFileSync(
+  'D:/Claude/Ugostiteljski POS/repo/apps/cloud-api/src/database/seed.ts',
+  'utf8'
+);
+const m =
+  seed.match(/DEMO_EMPLOYEE_PASSWORD\s*=\s*['"]([^'"]+)['"]/) ||
+  fs
+    .readFileSync(
+      'D:/Claude/Ugostiteljski POS/repo/apps/cloud-api/src/database/seed-credentials.ts',
+      'utf8'
+    )
+    .match(/DEMO_EMPLOYEE_PASSWORD\s*=\s*['"]([^'"]+)['"]/);
 if (!m) throw new Error('DEMO_EMPLOYEE_PASSWORD not found in seed files');
 const PASSWORD = m[1];
 const EMAIL = 'marko@demo.rs';
@@ -3058,15 +3427,25 @@ async function shot(page, name, wait = 1200) {
       locale: 'sr-RS',
     });
     const page = await ctx.newPage();
-    page.on('console', (msg) => { if (msg.type() === 'error') console.log('console error:', msg.text()); });
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') console.log('console error:', msg.text());
+    });
     await page.goto(APP);
     await shot(page, `login-${scheme}`);
     await page.getByLabel(/email/i).fill(EMAIL);
     await page.getByLabel(/lozink/i).fill(PASSWORD);
     await page.getByRole('button', { name: /prijav/i }).click();
-    if (await page.getByText('Izaberite objekat').isVisible({ timeout: 4000 }).catch(() => false)) {
+    if (
+      await page
+        .getByText('Izaberite objekat')
+        .isVisible({ timeout: 4000 })
+        .catch(() => false)
+    ) {
       await shot(page, `tenant-picker-${scheme}`);
-      await page.getByRole('button', { name: /Prijava u/ }).first().click();
+      await page
+        .getByRole('button', { name: /Prijava u/ })
+        .first()
+        .click();
     }
     await page.getByText(/Dobrodosli/).waitFor({ timeout: 15000 });
     await shot(page, `dashboard-all-${scheme}`, 2500);
@@ -3083,12 +3462,18 @@ async function shot(page, name, wait = 1200) {
       await page.goBack();
     }
     await page.goto(APP);
-    await page.getByText(/Podesavanja/).last().click();
+    await page
+      .getByText(/Podesavanja/)
+      .last()
+      .click();
     await shot(page, `settings-${scheme}`);
     await ctx.close();
   }
   await browser.close();
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
 ```
 
 Run: `node "D:/Claude/Ugostiteljski POS/materijali/src/snimanje-owner-mobile.cjs"`
@@ -3105,12 +3490,15 @@ docker compose --env-file .env exec cloud-api wget -qO- --header "x-internal-job
 docker compose --env-file .env exec cloud-api wget -qO- --header "x-internal-job-token: wrong" --post-data '' http://localhost:3000/api/v1/internal/jobs/daily-summary; echo "exit=$?"
 docker compose --env-file .env logs cloud-worker --since 20m | grep -i "daily" | tail -5
 ```
+
 Expected: first call `{"raised":N,"skipped":M}` (N = locations currently in their 23:00 hour, often 0 — that is correct); wrong token → non-zero exit (401). Worker log shows the repeatable job completing every 15 min.
 
 Guest request push: create one through guest-web (13005, scan flow as in `dokaz-guest-qr.cjs`), then:
+
 ```bash
 docker compose --env-file .env exec postgres psql -U postgres -d ugostiteljski_pos -c "select ne.event_type, nd.channel, nd.status, left(nd.error,60) from notification_deliveries nd join notification_events ne on ne.id = nd.notification_event_id where ne.event_type in ('guest.request_created','sales.daily_summary') order by nd.created_at desc limit 10;"
 ```
+
 Expected: `guest.request_created` rows only for the owner employee; `push` rows end `failed` with the Noop provider's reason when Expo push is unconfigured (honest), `in_app` rows `delivered`/`sent`. No row left `queued`. (Confirm the exact column names with `\d notification_deliveries` first.)
 
 - [ ] **Step 6: Full suites**
@@ -3122,6 +3510,7 @@ cd ../cloud-worker && npx vitest run
 cd ../owner-mobile && npx vitest run && npx tsc --noEmit && npx eslint src/ --ext .ts,.tsx
 cd ../.. && pnpm exec prettier --write "apps/owner-mobile/**/*.{ts,tsx,json}" "apps/cloud-api/src/modules/{auth,owner,notifications,guest-requests}/**/*.ts" "apps/cloud-worker/src/**/*.ts" docs/superpowers
 ```
+
 Expected: all green; prettier makes no semantic changes (commit its formatting in this task).
 
 - [ ] **Step 7: Commit**

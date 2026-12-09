@@ -11,7 +11,8 @@ describe('user-facing copy avoids administrator wording', () => {
   it('PermissionGate sends the user to the venue owner', () => {
     const source = read('components/PermissionGate.tsx');
     expect(source).not.toMatch(/administrator/i);
-    expect(source).toContain('vlasniku lokala');
+    // Prettier may wrap JSX text anywhere, so compare with whitespace collapsed.
+    expect(source.replace(/\s+/g, ' ')).toContain('vlasniku lokala');
   });
 
   it('settings module copy is ekavian and avoids Croatian words', () => {

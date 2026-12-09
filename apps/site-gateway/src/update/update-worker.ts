@@ -105,7 +105,10 @@ class HttpUpdateInfoProvider implements UpdateInfoProvider {
     // this path MUST stay in agreement; a follow-up that adds a real release-manifest feed should
     // have cloud-api return the manifest URL directly instead of this derivation.
     // Values from the response end up in a URL path: refuse anything that is not a plain version.
-    if (!isSafeVersion(body.latestVersion) || !['internal', 'pilot', 'stable'].includes(body.channel)) {
+    if (
+      !isSafeVersion(body.latestVersion) ||
+      !['internal', 'pilot', 'stable'].includes(body.channel)
+    ) {
       throw new Error('update-channel endpoint returned an unsafe channel or version');
     }
     const base = new URL(this.endpointUrl);
@@ -155,10 +158,13 @@ class HttpBundleDownloader implements BundleDownloader {
     if (!response.ok) {
       throw new Error(`bundle download returned ${response.status} for ${bundleUrl}`);
     }
-    if (typeof response.url === 'string' && response.url) assertSecureUrl(response.url, 'bundle redirect');
+    if (typeof response.url === 'string' && response.url)
+      assertSecureUrl(response.url, 'bundle redirect');
     const declared = response.headers?.get?.('content-length');
     if (declared != null && Number(declared) !== expectedBytes) {
-      throw new Error(`Content-Length ${declared} does not match manifest bundleBytes ${expectedBytes}`);
+      throw new Error(
+        `Content-Length ${declared} does not match manifest bundleBytes ${expectedBytes}`
+      );
     }
     // Count while reading so a lying or endless body stops at the signed size, not at OOM.
     const chunks: Buffer[] = [];
@@ -166,7 +172,8 @@ class HttpBundleDownloader implements BundleDownloader {
     if (response.body) {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         total += chunk.length;
-        if (total > expectedBytes) throw new Error(`bundle body exceeds manifest bundleBytes ${expectedBytes}`);
+        if (total > expectedBytes)
+          throw new Error(`bundle body exceeds manifest bundleBytes ${expectedBytes}`);
         chunks.push(Buffer.from(chunk));
       }
     } else {
@@ -335,5 +342,4 @@ export function defaultInstallsRoot(dataDir: string): string {
 // Re-exported so main.ts doesn't need a second import line for the crypto
 // check used at wiring time (see main.ts's "no public key configured" guard).
 export const hasTrustedPublicKey = (key: string | undefined): key is string =>
-  typeof key === 'string' &&
-  parseTrustedKeys(key).size > 0;
+  typeof key === 'string' && parseTrustedKeys(key).size > 0;

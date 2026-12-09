@@ -11,7 +11,11 @@ import {
   type InstallLayout,
 } from './update-installer.js';
 import { readPendingUpdate } from './pending-update.js';
-import { signManifestPayload, type UpdateManifest, type UpdateManifestPayload } from './update-manifest.js';
+import {
+  signManifestPayload,
+  type UpdateManifest,
+  type UpdateManifestPayload,
+} from './update-manifest.js';
 import type {
   BundleDownloader,
   ManifestFetcher,
@@ -66,7 +70,10 @@ describe('UpdateManagerService', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  function makeManifest(bundleBytes: Buffer, overrides: Record<string, unknown> = {}): UpdateManifest {
+  function makeManifest(
+    bundleBytes: Buffer,
+    overrides: Record<string, unknown> = {}
+  ): UpdateManifest {
     const payload = {
       version: '2.0.0',
       channel: 'pilot',
@@ -87,7 +94,10 @@ describe('UpdateManagerService', () => {
   };
 
   /** v1 installed; v2 downloaded and verified, ready for the manager to install. */
-  async function setupV1AndV2(bundleV2Complete = true, manifestOverrides: Record<string, unknown> = {}) {
+  async function setupV1AndV2(
+    bundleV2Complete = true,
+    manifestOverrides: Record<string, unknown> = {}
+  ) {
     const bundleV1 = path.join(root, 'staging-1.0.0');
     await writeVersionedBundle(bundleV1, '1.0.0');
     await installVersion(layout, '1.0.0', bundleV1);
@@ -101,7 +111,11 @@ describe('UpdateManagerService', () => {
     return {
       calls,
       bundleV2,
-      manifestFetcher: { async fetchManifest() { return manifest; } } as ManifestFetcher,
+      manifestFetcher: {
+        async fetchManifest() {
+          return manifest;
+        },
+      } as ManifestFetcher,
       bundleDownloader: {
         async download() {
           calls.download += 1;
@@ -196,7 +210,11 @@ describe('UpdateManagerService', () => {
     expect(outcome).toEqual({ status: 'restarting', version: '2.0.0' });
     expect(await getCurrentVersion(layout)).toBe('2.0.0');
     expect(controller.restartCount).toBe(1);
-    expect(await readPendingUpdate(layout)).toMatchObject({ from: '1.0.0', to: '2.0.0', bootCount: 0 });
+    expect(await readPendingUpdate(layout)).toMatchObject({
+      from: '1.0.0',
+      to: '2.0.0',
+      bootCount: 0,
+    });
   });
 
   it('drops the marker and keeps the old version when the bundle cannot be installed', async () => {
@@ -260,7 +278,10 @@ describe('UpdateManagerService', () => {
       const { manager } = managerFor(seams, free);
       return manager.checkForUpdate();
     };
-    expect(await run(44)).toMatchObject({ status: 'skipped', reason: expect.stringMatching(/44 B slobodno, potrebno 45 B/) });
+    expect(await run(44)).toMatchObject({
+      status: 'skipped',
+      reason: expect.stringMatching(/44 B slobodno, potrebno 45 B/),
+    });
     await fs.rm(root, { recursive: true, force: true });
     await fs.mkdir(root, { recursive: true });
     expect(await run(45)).toEqual({ status: 'restarting', version: '2.0.0' });
@@ -301,26 +322,41 @@ describe('UpdateManagerService', () => {
   });
 
   it.each([
-    ['a manifest version other than the offered one', { version: '1.5.0' }, /does not match the offered version/],
+    [
+      'a manifest version other than the offered one',
+      { version: '1.5.0' },
+      /does not match the offered version/,
+    ],
     ['an unsafe version string', { version: '2.0.0/../../x' }, /not a safe version/],
     ['a version containing ..', { version: '2..0' }, /not a safe version/],
     ['a manifest without bundleBytes', { bundleBytes: undefined }, /bundleBytes is missing/],
     ['a zero bundleBytes', { bundleBytes: 0 }, /bundleBytes is missing or outside/],
     ['a negative bundleBytes', { bundleBytes: -5 }, /bundleBytes is missing or outside/],
     ['an absurd bundleBytes', { bundleBytes: 1e12 }, /bundleBytes is missing or outside/],
-    ['a plain http bundleUrl', { bundleUrl: 'http://updates.example.com/b.zip' }, /bundleUrl mora biti https/],
-  ])('rejects a signed manifest with %s before downloading anything', async (_n, overrides, reason) => {
-    const seams = await setupV1AndV2(true, overrides);
-    const { manager, reporter, controller } = managerFor(seams);
+    [
+      'a plain http bundleUrl',
+      { bundleUrl: 'http://updates.example.com/b.zip' },
+      /bundleUrl mora biti https/,
+    ],
+  ])(
+    'rejects a signed manifest with %s before downloading anything',
+    async (_n, overrides, reason) => {
+      const seams = await setupV1AndV2(true, overrides);
+      const { manager, reporter, controller } = managerFor(seams);
 
-    const outcome = await manager.checkForUpdate();
+      const outcome = await manager.checkForUpdate();
 
-    expect(outcome).toMatchObject({ status: 'failed', rolledBack: false, reason: expect.stringMatching(reason) });
-    expect(reporter.reported).toEqual([outcome]);
-    expect(seams.calls).toEqual({ download: 0, extract: 0 });
-    expect(await getCurrentVersion(layout)).toBe('1.0.0');
-    expect(controller.restartCount).toBe(0);
-  });
+      expect(outcome).toMatchObject({
+        status: 'failed',
+        rolledBack: false,
+        reason: expect.stringMatching(reason),
+      });
+      expect(reporter.reported).toEqual([outcome]);
+      expect(seams.calls).toEqual({ download: 0, extract: 0 });
+      expect(await getCurrentVersion(layout)).toBe('1.0.0');
+      expect(controller.restartCount).toBe(0);
+    }
+  );
 
   it('allows plain http for a localhost bundleUrl (dev)', async () => {
     const seams = await setupV1AndV2(true, { bundleUrl: 'http://localhost:9000/b.zip' });
@@ -345,7 +381,10 @@ describe('UpdateManagerService', () => {
 
     const outcome = await manager.checkForUpdate();
 
-    expect(outcome).toMatchObject({ status: 'failed', reason: expect.stringMatching(/does not match manifest bundleBytes/) });
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/does not match manifest bundleBytes/),
+    });
     expect(seams.calls.extract).toBe(0);
   });
 
@@ -394,7 +433,11 @@ describe('UpdateManagerService', () => {
       installLayout: layout,
       infoProvider: {
         async fetchLatestVersionInfo() {
-          return { channel: 'stable', latestVersion: '1.0.0', manifestUrl: 'https://x/manifest.json' };
+          return {
+            channel: 'stable',
+            latestVersion: '1.0.0',
+            manifestUrl: 'https://x/manifest.json',
+          };
         },
       },
       manifestFetcher: {

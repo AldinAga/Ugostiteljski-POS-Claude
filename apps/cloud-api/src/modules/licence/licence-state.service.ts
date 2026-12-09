@@ -48,9 +48,7 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
   }
 
   const modules = new Set<string>(
-    Array.isArray(row.modules)
-      ? row.modules.filter((m): m is string => typeof m === 'string')
-      : []
+    Array.isArray(row.modules) ? row.modules.filter((m): m is string => typeof m === 'string') : []
   );
   const limits: Record<string, number | null> = {};
   if (row.limits && typeof row.limits === 'object') {

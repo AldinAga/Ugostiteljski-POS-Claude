@@ -319,7 +319,6 @@ export function useApprovalRequest(deviceType: 'pos' | 'kds'): ApprovalRequest {
       if (timer !== undefined) clearTimeout(timer);
     };
     // navigate is stable; deviceType is fixed per app. The effect restarts on retry().
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt, deviceType]);
 
   const retry = useCallback(() => {

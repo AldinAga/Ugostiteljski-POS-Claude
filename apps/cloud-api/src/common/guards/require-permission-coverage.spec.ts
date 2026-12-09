@@ -126,7 +126,7 @@ const MODULES_DIR = path.resolve(__dirname, '../../modules');
 
 function allControllers(): ControllerClass[] {
   return listControllerFiles(MODULES_DIR).flatMap((file) => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const exported = require(file) as Record<string, unknown>;
     return Object.values(exported).filter(
       (v): v is ControllerClass =>

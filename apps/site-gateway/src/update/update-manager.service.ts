@@ -1,5 +1,9 @@
 import type { UpdateChannel, UpdateManifest } from './update-manifest.js';
-import { verifyManifestWithKeys, parseTrustedKeys, verifyBundleChecksum } from './update-manifest.js';
+import {
+  verifyManifestWithKeys,
+  parseTrustedKeys,
+  verifyBundleChecksum,
+} from './update-manifest.js';
 import type { InstallLayout, ServiceController } from './update-installer.js';
 import { backupCurrentInstall, getCurrentVersion, installVersion } from './update-installer.js';
 import { clearPendingUpdate, writePendingUpdate } from './pending-update.js';
@@ -62,7 +66,9 @@ export function assertSecureUrl(raw: string, what: string): void {
   }
   const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
   if (u.protocol === 'https:' || (u.protocol === 'http:' && local)) return;
-  throw new Error(`${what} mora biti https (http je dozvoljen samo za localhost): ${u.protocol}//${u.host}`);
+  throw new Error(
+    `${what} mora biti https (http je dozvoljen samo za localhost): ${u.protocol}//${u.host}`
+  );
 }
 
 /**
@@ -231,7 +237,10 @@ export class UpdateManagerService {
     // Step 4: size-bounded download, hash the zip bytes, and only then unpack anything.
     let bundleBytes: Buffer;
     try {
-      bundleBytes = await this.deps.bundleDownloader.download(manifest.bundleUrl, bundleBytesDeclared);
+      bundleBytes = await this.deps.bundleDownloader.download(
+        manifest.bundleUrl,
+        bundleBytesDeclared
+      );
     } catch (err) {
       return this.fail(manifest.version, `bundle download rejected: ${(err as Error).message}`);
     }
@@ -248,7 +257,9 @@ export class UpdateManagerService {
     // Step 6, disk: a failed measurement defers the update too, it is never skipped silently.
     const needed = bundleBytes.length * FREE_SPACE_FACTOR;
     try {
-      const free = await (this.deps.freeBytes ?? statfsFreeBytes)(this.deps.installLayout.installsRoot);
+      const free = await (this.deps.freeBytes ?? statfsFreeBytes)(
+        this.deps.installLayout.installsRoot
+      );
       if (free < needed) {
         return this.skip(
           `Nedovoljno slobodnog prostora: ${free} B slobodno, potrebno ${needed} B (${FREE_SPACE_FACTOR}x paket)`

@@ -10,7 +10,7 @@ type ReportLocation = { id: string; name: string };
 /** Analytics requires one location, so the request and switcher share the same fallback. */
 export function resolveReportLocation(
   scope: string,
-  locations: readonly ReportLocation[],
+  locations: readonly ReportLocation[]
 ): ReportLocation | undefined {
   return (scope === 'all' ? undefined : locations.find((loc) => loc.id === scope)) ?? locations[0];
 }

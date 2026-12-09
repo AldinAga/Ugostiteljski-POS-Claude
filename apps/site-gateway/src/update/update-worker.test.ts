@@ -240,7 +240,10 @@ describe('UpdateWorker bundle handling', () => {
     } as UpdateManifest;
     const fetchFn = vi
       .fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ channel: 'stable', latestVersion: '1.1.0' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ channel: 'stable', latestVersion: '1.1.0' }),
+      })
       .mockResolvedValueOnce({ ok: true, json: async () => manifest })
       .mockResolvedValueOnce(bundle);
     const worker = new UpdateWorker(
@@ -283,7 +286,9 @@ describe('UpdateWorker bundle handling', () => {
     expect(await worker.tickOnce()).toBeUndefined();
     expect(fetchFn).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ err: expect.objectContaining({ message: expect.stringMatching(/https/) }) }),
+      expect.objectContaining({
+        err: expect.objectContaining({ message: expect.stringMatching(/https/) }),
+      }),
       expect.any(String)
     );
   });
@@ -312,7 +317,11 @@ describe('UpdateWorker bundle handling', () => {
 
   it('rejects a Content-Length that differs from the signed bundleBytes, unpacking nothing', async () => {
     const zip = zipOf({ 'a.txt': 'hi' });
-    const { outcome } = await tick(bundleResponse(zip, { contentLength: String(zip.length + 1) }), {}, zip);
+    const { outcome } = await tick(
+      bundleResponse(zip, { contentLength: String(zip.length + 1) }),
+      {},
+      zip
+    );
     expect(outcome).toMatchObject({
       status: 'failed',
       reason: expect.stringMatching(/Content-Length .* does not match manifest bundleBytes/),
@@ -324,14 +333,24 @@ describe('UpdateWorker bundle handling', () => {
     const zip = zipOf({ 'a.txt': 'hi' });
     const longer = Buffer.concat([zip, Buffer.alloc(50)]);
     const { outcome } = await tick(bundleResponse(longer, { contentLength: null }), {}, zip);
-    expect(outcome).toMatchObject({ status: 'failed', reason: expect.stringMatching(/exceeds manifest bundleBytes/) });
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/exceeds manifest bundleBytes/),
+    });
     expect(await stagingEntries()).toEqual([]);
   });
 
   it('rejects a body shorter than the signed bundleBytes', async () => {
     const zip = zipOf({ 'a.txt': 'hi there' });
-    const { outcome } = await tick(bundleResponse(zip.subarray(0, 10), { contentLength: null }), {}, zip);
-    expect(outcome).toMatchObject({ status: 'failed', reason: expect.stringMatching(/bundle body is 10 B/) });
+    const { outcome } = await tick(
+      bundleResponse(zip.subarray(0, 10), { contentLength: null }),
+      {},
+      zip
+    );
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/bundle body is 10 B/),
+    });
   });
 
   it('refuses a zip entry that escapes the staging folder and cleans up', async () => {
@@ -350,7 +369,10 @@ describe('UpdateWorker bundle handling', () => {
     const zip = zipOf({ 'readme.txt': 'not a real bundle' });
     // Fresh root: no current install to roll back to, so the manager stops after unpacking.
     const { outcome } = await tick(bundleResponse(zip), {}, zip);
-    expect(outcome).toMatchObject({ status: 'failed', reason: 'no current version to roll back to' });
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: 'no current version to roll back to',
+    });
     expect(await stagingEntries()).toEqual([]);
   });
 });

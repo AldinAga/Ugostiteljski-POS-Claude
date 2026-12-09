@@ -102,7 +102,11 @@ export function parseTrustedKeys(raw: string | undefined): TrustedKeySet {
     const keyId = sep === -1 ? LEGACY_ANY_KEY_ID : entry.slice(0, sep);
     const keyB64 = sep === -1 ? entry : entry.slice(sep + 1);
     try {
-      const k = crypto.createPublicKey({ key: Buffer.from(keyB64, 'base64'), format: 'der', type: 'spki' });
+      const k = crypto.createPublicKey({
+        key: Buffer.from(keyB64, 'base64'),
+        format: 'der',
+        type: 'spki',
+      });
       if (keyId && k.asymmetricKeyType === 'ed25519') keys.set(keyId, keyB64);
     } catch {
       /* invalid key: not trusted */
@@ -114,7 +118,10 @@ export function parseTrustedKeys(raw: string | undefined): TrustedKeySet {
 export type ManifestVerdict = { ok: true } | { ok: false; reason: string };
 
 /** Pick the key named by manifest.keyId and verify the signature; every failure carries a reason. */
-export function verifyManifestWithKeys(manifest: UpdateManifest, keys: TrustedKeySet): ManifestVerdict {
+export function verifyManifestWithKeys(
+  manifest: UpdateManifest,
+  keys: TrustedKeySet
+): ManifestVerdict {
   if (keys.size === 0) return { ok: false, reason: 'no trusted update public key configured' };
   if (typeof manifest.keyId !== 'string' || manifest.keyId.length === 0) {
     return { ok: false, reason: 'manifest signature rejected: manifest has no keyId' };

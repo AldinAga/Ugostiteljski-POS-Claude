@@ -24,10 +24,12 @@ reports → reset → show again, on the Docker stack, with screenshots.
 ## 3. Design
 
 ### 3.1 Data model
+
 - Migration: `tenants.is_demo boolean not null default false`, `tenants.demo_seeded_at timestamptz null`,
   `tenants.demo_seed_version int null`. Hand-written, house style, journal entry.
 
 ### 3.2 Scenario generator (`DemoScenarioService`, cloud-api)
+
 - Pure, deterministic builder: `buildScenario(now, rngSeed)` → plain data (menu, areas/tables,
   employees + PINs, orders with items/modifiers/notes, payments, cash sessions, production tickets,
   guest requests, inventory levels/movements). Times are offsets from `now` in the location's
@@ -42,6 +44,7 @@ reports → reset → show again, on the Docker stack, with screenshots.
 - Writer: inserts the scenario for one tenant id inside one transaction.
 
 ### 3.3 Endpoints (central admin only, existing central-admin auth)
+
 - `POST /central/demo-tenants` { name? } → creates tenant (`is_demo=true`), location, legal
   entity/fiscal mock profile, subscription on the top plan, then writes the scenario. Returns
   tenant id, name, owner e-mail and demo PINs (shown only in central admin).
@@ -55,20 +58,24 @@ reports → reset → show again, on the Docker stack, with screenshots.
   pairing are preserved; only business data is regenerated) so the demo till keeps working.
 
 ### 3.4 DEMO marker in apps
+
 - Session/bootstrap responses include `tenant.isDemo`; pos-web, kds-web, admin-web and guest-web
   show a small „DEMO" chip in the header (tokens, not dismissible). Absent for real tenants.
 
 ### 3.5 Central admin UI
+
 - „Demo restorani" page: list (name, last reset, links to POS/admin login), buttons „Napravi demo
   restoran", „Resetuj" (confirm dialog), „Obriši" (confirm, typed name). Credentials appear once in
   a copyable panel after create/reset.
 
 ## 4. Error handling
+
 - Reset on a non-demo tenant → 409, nothing touched (checked under the row lock).
 - Generator failure → transaction rolls back; the demo stays in its previous state.
 - Long reset (> a few seconds) → UI shows progress state; endpoint is synchronous.
 
 ## 5. Testing
+
 - Generator: deterministic for a fixed seed; every order total equals the pricing code's result;
   counts per category/time band as specified.
 - Postgres tier: two tenants (real + demo) with rows in every tenant-owned table → reset demo →
@@ -80,5 +87,6 @@ reports → reset → show again, on the Docker stack, with screenshots.
   after reset).
 
 ## 6. Out of scope
+
 Scheduled nightly reset, self-service demo signup, demo data in languages other than Serbian,
 multi-location demo.

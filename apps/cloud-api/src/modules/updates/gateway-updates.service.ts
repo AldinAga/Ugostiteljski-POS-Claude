@@ -69,7 +69,9 @@ export class GatewayUpdatesService {
     } catch (err) {
       if (err instanceof InternalServerErrorException) throw err;
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new NotFoundException(`Verzija ${version} (${channel}) nije objavljena: manifest.json ne postoji.`);
+        throw new NotFoundException(
+          `Verzija ${version} (${channel}) nije objavljena: manifest.json ne postoji.`
+        );
       }
       // The raw error carries the absolute server path: log it, never send it.
       this.log.error(`čitanje ${file} nije uspelo: ${String(err)}`);
@@ -79,17 +81,28 @@ export class GatewayUpdatesService {
     try {
       m = JSON.parse(raw);
     } catch {
-      throw new ManifestBusyException('manifest.json trenutno nije čitljiv (moguće da se objavljuje); pokušajte ponovo.');
+      throw new ManifestBusyException(
+        'manifest.json trenutno nije čitljiv (moguće da se objavljuje); pokušajte ponovo.'
+      );
     }
     const strs = ['version', 'channel', 'bundleUrl', 'bundleSha256', 'publishedAt'] as const;
     if (!m || typeof m !== 'object' || strs.some((k) => typeof m[k] !== 'string')) {
       throw new InternalServerErrorException('manifest.json nema obavezna polja.');
     }
     if (m.version !== version || m.channel !== channel) {
-      throw new InternalServerErrorException('manifest.json ne odgovara putanji (verzija ili kanal).');
+      throw new InternalServerErrorException(
+        'manifest.json ne odgovara putanji (verzija ili kanal).'
+      );
     }
-    if (typeof m.signature !== 'string' || !m.signature || typeof m.keyId !== 'string' || !m.keyId) {
-      throw new NotFoundException('Manifest nije potpisan; ne objavljuje se (gateway bi ga odbio).');
+    if (
+      typeof m.signature !== 'string' ||
+      !m.signature ||
+      typeof m.keyId !== 'string' ||
+      !m.keyId
+    ) {
+      throw new NotFoundException(
+        'Manifest nije potpisan; ne objavljuje se (gateway bi ga odbio).'
+      );
     }
     return m as Manifest;
   }
@@ -103,7 +116,11 @@ export class GatewayUpdatesService {
   }
 
   /** Only the bundle the signed manifest's bundleUrl names can be fetched. */
-  async bundlePath(channel: string, version: string, file: string): Promise<{ path: string; bytes: number }> {
+  async bundlePath(
+    channel: string,
+    version: string,
+    file: string
+  ): Promise<{ path: string; bytes: number }> {
     if (!isSafeBundleFile(file)) throw new NotFoundException('Paket ne postoji.');
     const m = await this.loadManifest(channel, version);
     let named: string;
@@ -130,7 +147,8 @@ export class GatewayUpdatesService {
       if (err instanceof NotFoundException) throw err;
       throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
     }
-    if (!st.isFile()) throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
+    if (!st.isFile())
+      throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
     if (typeof m.bundleBytes === 'number' && m.bundleBytes !== st.size) {
       this.log.error(`${full}: ${st.size} B na disku, manifest kaže ${m.bundleBytes} B`);
       throw new InternalServerErrorException('Veličina paketa ne odgovara manifestu.');

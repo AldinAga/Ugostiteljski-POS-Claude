@@ -27,17 +27,17 @@ Screen-by-screen, what it shows and which endpoint it calls — every endpoint
 below was grep-verified against the live `@Controller`/`@Get`/`@Post`/`@Patch`
 decorators in `apps/cloud-api/src/modules/**`, not assumed from comments:
 
-| Screen | Shows | Endpoint(s) called | Verified in cloud-api |
-|---|---|---|---|
-| **LoginScreen** | Email/password form, tenant-misconfiguration error path | `POST /auth/login` | `auth.controller.ts:67` — confirmed, bearer-only, `LoginDto{tenantId,email,password}` |
-| **ForgotPasswordScreen** | Deliberately non-functional notice ("not yet available") | none (submit path removed) | Correct: no `/auth/password-reset/*` route exists anywhere in `auth.controller.ts` |
-| **DashboardScreen** | Revenue/orders/tables/rating stat cards, quick actions, recent activity, 30s auto-refresh | `GET /owner/dashboard` | `owner.controller.ts:23` — confirmed |
-| **ReportsScreen** | Daily / by-item / by-employee sales tabs, date-range + location filters | `GET /analytics/sales/daily`, `/analytics/sales/by-item`, `/analytics/sales/by-employee` (each `?locationId&from&to`) | `analytics.controller.ts:21,38,95` — confirmed. `locationId` really is `@IsUUID()`-required per the code comments; the screen's first-location fallback is a legitimate workaround, matching admin-web |
-| **AlertsScreen** | Notification/alert feed with status/severity/location filters, ack action, occurrence dedup counter, recovered state | `GET /notifications` (paged envelope), `PATCH /notifications/:deliveryId/ack` | `notifications.controller.ts:21,48` — confirmed |
-| **InventoryScreen** | Reorder-report (items below stock minimum), warehouse filter | `GET /inventory/reorder-report`, `GET /inventory/warehouses` (both `?tenantId&warehouseId`) | `inventory.controller.ts:753,135` — confirmed. Correctly documented quirk: this controller takes `tenantId` as an explicit **query param**, not from the `TenancyGuard`-derived `request.tenantId` the other controllers use — the client code (`withTenant()` in `inventoryApi.ts`) does inject it |
-| **RestaurantsScreen** | List of restaurants/locations, search, status badges, today's revenue | `GET /restaurants` (falls back to mock data in `__DEV__` on failure) | `restaurants.controller.ts` (`apps/cloud-api/src/modules/owner/restaurants.controller.ts:21`) — confirmed |
-| **SettingsScreen** | Theme toggle, notification/biometric toggles (local-only, not wired to any backend), language (stub), link to Profile, app version | none | N/A — these toggles do not persist server-side or gate any real feature (see §5) |
-| **ProfileScreen** | User avatar/initials, name/email/role, menu (all items are "coming soon" alerts), logout | none directly (uses AuthContext) | N/A |
+| Screen                   | Shows                                                                                                                              | Endpoint(s) called                                                                                                    | Verified in cloud-api                                                                                                                                                                                                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **LoginScreen**          | Email/password form, tenant-misconfiguration error path                                                                            | `POST /auth/login`                                                                                                    | `auth.controller.ts:67` — confirmed, bearer-only, `LoginDto{tenantId,email,password}`                                                                                                                                                                                                               |
+| **ForgotPasswordScreen** | Deliberately non-functional notice ("not yet available")                                                                           | none (submit path removed)                                                                                            | Correct: no `/auth/password-reset/*` route exists anywhere in `auth.controller.ts`                                                                                                                                                                                                                  |
+| **DashboardScreen**      | Revenue/orders/tables/rating stat cards, quick actions, recent activity, 30s auto-refresh                                          | `GET /owner/dashboard`                                                                                                | `owner.controller.ts:23` — confirmed                                                                                                                                                                                                                                                                |
+| **ReportsScreen**        | Daily / by-item / by-employee sales tabs, date-range + location filters                                                            | `GET /analytics/sales/daily`, `/analytics/sales/by-item`, `/analytics/sales/by-employee` (each `?locationId&from&to`) | `analytics.controller.ts:21,38,95` — confirmed. `locationId` really is `@IsUUID()`-required per the code comments; the screen's first-location fallback is a legitimate workaround, matching admin-web                                                                                              |
+| **AlertsScreen**         | Notification/alert feed with status/severity/location filters, ack action, occurrence dedup counter, recovered state               | `GET /notifications` (paged envelope), `PATCH /notifications/:deliveryId/ack`                                         | `notifications.controller.ts:21,48` — confirmed                                                                                                                                                                                                                                                     |
+| **InventoryScreen**      | Reorder-report (items below stock minimum), warehouse filter                                                                       | `GET /inventory/reorder-report`, `GET /inventory/warehouses` (both `?tenantId&warehouseId`)                           | `inventory.controller.ts:753,135` — confirmed. Correctly documented quirk: this controller takes `tenantId` as an explicit **query param**, not from the `TenancyGuard`-derived `request.tenantId` the other controllers use — the client code (`withTenant()` in `inventoryApi.ts`) does inject it |
+| **RestaurantsScreen**    | List of restaurants/locations, search, status badges, today's revenue                                                              | `GET /restaurants` (falls back to mock data in `__DEV__` on failure)                                                  | `restaurants.controller.ts` (`apps/cloud-api/src/modules/owner/restaurants.controller.ts:21`) — confirmed                                                                                                                                                                                           |
+| **SettingsScreen**       | Theme toggle, notification/biometric toggles (local-only, not wired to any backend), language (stub), link to Profile, app version | none                                                                                                                  | N/A — these toggles do not persist server-side or gate any real feature (see §5)                                                                                                                                                                                                                    |
+| **ProfileScreen**        | User avatar/initials, name/email/role, menu (all items are "coming soon" alerts), logout                                           | none directly (uses AuthContext)                                                                                      | N/A                                                                                                                                                                                                                                                                                                 |
 
 **Response-shape match:** Every API wrapper file (`analyticsApi.ts`,
 `inventoryApi.ts`, `notificationsApi.ts`, `authApi.ts`) carries an explicit,
@@ -49,6 +49,7 @@ codebase's mobile client is unusually well-documented against its backend
 contract — better than most first-party admin panels.
 
 **Two pre-existing, deliberate gaps found in the API layer (not bugs):**
+
 - `dashboardApi.ts` and `restaurantsApi.ts` still contain `__DEV__`-only
   mock-data fallbacks left over from early scaffolding (`getMockDashboard()`,
   `MOCK_RESTAURANTS`). They only trigger when the real call throws AND
@@ -65,8 +66,8 @@ contract — better than most first-party admin panels.
   id comes from a single build-time value (`EXPO_PUBLIC_DEFAULT_TENANT_ID` or
   `app.json`'s `expo.extra.defaultTenantId`, currently **empty string** in
   `app.json:44** — see §4 config gaps). One tenant per install; there is no
-  tenant-picker UI and no tenant-discovery endpoint, matching the same
-  constraint `pos-web` already lives with.
+tenant-picker UI and no tenant-discovery endpoint, matching the same
+constraint `pos-web` already lives with.
 - **Token storage:** `expo-secure-store` (`SecureStore.getItemAsync` /
   `setItemAsync` / `deleteItemAsync`) via `useSecureStorage()`, with a
   `localStorage` fallback only for `Platform.OS === 'web'`. Stores
@@ -86,7 +87,7 @@ contract — better than most first-party admin panels.
   a single entry point for future server-side revocation). One real gap: the
   comment in `authApi.ts` says cloud-api "exposes no POST /auth/logout" —
   **this is now stale**. `auth.controller.ts:162` does have a `POST
-  /auth/logout`, added since that comment was written. However it is a
+/auth/logout`, added since that comment was written. However it is a
   **cookie-session** logout (`SessionCookieService`, CSRF-checked,
   `@SkipAuth`/`@SkipTenancy`) built for the cookie-based web/admin login flow,
   not the bearer-token mobile flow — so the mobile app genuinely still has no
@@ -181,20 +182,20 @@ actually exercises contract assumptions against literal route strings.
 
 ## 5. Gaps vs. a 2026 owner app
 
-| Capability | Status |
-|---|---|
-| Live revenue today | Partial — Dashboard shows `totalRevenue`/`ordersToday` with 30s polling (not push/websocket), Restaurants list shows per-location today revenue |
-| Sales by hour/category | Missing hour-of-day; by-item and by-employee exist, by-category does not (cloud-api's `analytics.controller.ts` also has no by-category route, so this is a backend gap too, not just a client omission) |
-| Open tables/orders | Dashboard shows an aggregate `activeTables.active/total` count only; no per-table or per-order drill-down anywhere in this app (that detail exists in the POS/KDS surfaces, deliberately not mirrored here per `InventoryScreen`'s own doc comment about scope) |
-| Shifts / cash sessions | Missing entirely — `analytics.controller.ts` exposes `GET /analytics/cash/sessions` and `/analytics/cash/trend` server-side, but owner-mobile calls neither |
-| Low stock alerts | Present — `InventoryScreen` (reorder report) + `AlertsScreen` surfaces `inventory.negative_stock`/`out_of_stock`/`low_stock` events, using matching urgency thresholds by design |
-| Guest requests | Missing — no concept of it anywhere in this app (guest-facing flows live elsewhere in the monorepo) |
-| Discount approvals | Missing — no approval workflow surfaced; `ReportsScreen` shows historical discount totals only, read-only |
-| Push notifications | Wired end-to-end in code but **dead** — hook exists, route is correct, but nothing calls it (see §4) |
-| Multi-location switcher | Partial — filter chips exist per-screen (Reports/Alerts/Inventory each independently let you pick a location/warehouse), but there is no global "current location" concept/switcher in the header or Dashboard; Dashboard itself has no location filter at all (always all-tenant aggregate) |
-| Dark mode | Present — `ThemeContext` + `THEME_CONFIG`, persisted to SecureStore, toggle in Settings, `userInterfaceStyle: automatic` in `app.json` |
-| Offline caching | Present and comparatively sophisticated — `useResource`/`snapshotCache`/`resourceRun`/`freshness` give every data screen a durable last-known-good snapshot, an explicit "Podaci kasne"/offline freshness bar, and a foreground-only polling refresh. This is a genuine strength relative to most owner apps at this stage |
-| Biometrics | **UI-only stub** — `SettingsScreen` has a "Biometrijska prijava" switch (`biometricsEnabled` local `useState`, never persisted, never wired to `expo-local-authentication` or any gate on app resume). No such package is even a dependency. This is a labelled toggle that does nothing — worse than simply absent, because it implies a working feature |
+| Capability              | Status                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Live revenue today      | Partial — Dashboard shows `totalRevenue`/`ordersToday` with 30s polling (not push/websocket), Restaurants list shows per-location today revenue                                                                                                                                                                                                           |
+| Sales by hour/category  | Missing hour-of-day; by-item and by-employee exist, by-category does not (cloud-api's `analytics.controller.ts` also has no by-category route, so this is a backend gap too, not just a client omission)                                                                                                                                                  |
+| Open tables/orders      | Dashboard shows an aggregate `activeTables.active/total` count only; no per-table or per-order drill-down anywhere in this app (that detail exists in the POS/KDS surfaces, deliberately not mirrored here per `InventoryScreen`'s own doc comment about scope)                                                                                           |
+| Shifts / cash sessions  | Missing entirely — `analytics.controller.ts` exposes `GET /analytics/cash/sessions` and `/analytics/cash/trend` server-side, but owner-mobile calls neither                                                                                                                                                                                               |
+| Low stock alerts        | Present — `InventoryScreen` (reorder report) + `AlertsScreen` surfaces `inventory.negative_stock`/`out_of_stock`/`low_stock` events, using matching urgency thresholds by design                                                                                                                                                                          |
+| Guest requests          | Missing — no concept of it anywhere in this app (guest-facing flows live elsewhere in the monorepo)                                                                                                                                                                                                                                                       |
+| Discount approvals      | Missing — no approval workflow surfaced; `ReportsScreen` shows historical discount totals only, read-only                                                                                                                                                                                                                                                 |
+| Push notifications      | Wired end-to-end in code but **dead** — hook exists, route is correct, but nothing calls it (see §4)                                                                                                                                                                                                                                                      |
+| Multi-location switcher | Partial — filter chips exist per-screen (Reports/Alerts/Inventory each independently let you pick a location/warehouse), but there is no global "current location" concept/switcher in the header or Dashboard; Dashboard itself has no location filter at all (always all-tenant aggregate)                                                              |
+| Dark mode               | Present — `ThemeContext` + `THEME_CONFIG`, persisted to SecureStore, toggle in Settings, `userInterfaceStyle: automatic` in `app.json`                                                                                                                                                                                                                    |
+| Offline caching         | Present and comparatively sophisticated — `useResource`/`snapshotCache`/`resourceRun`/`freshness` give every data screen a durable last-known-good snapshot, an explicit "Podaci kasne"/offline freshness bar, and a foreground-only polling refresh. This is a genuine strength relative to most owner apps at this stage                                |
+| Biometrics              | **UI-only stub** — `SettingsScreen` has a "Biometrijska prijava" switch (`biometricsEnabled` local `useState`, never persisted, never wired to `expo-local-authentication` or any gate on app resume). No such package is even a dependency. This is a labelled toggle that does nothing — worse than simply absent, because it implies a working feature |
 
 Other stubs found the same way (toggle/menu item exists, action is a
 "coming soon" alert, not wired to anything): Settings' push-notification
@@ -239,6 +240,7 @@ local boolean), Settings' language picker, and 4 of 5 Profile menu items
 ## 7. Recommended roadmap
 
 **Phase 0 — Fix what's already 90% built (S, low risk)**
+
 - Wire `usePushNotifications()` into `App.tsx`/`AuthContext` so push
   registration actually fires after login. All server-side and hook code
   already exists and is correct; this is purely a "nobody calls the hook"
@@ -256,6 +258,7 @@ local boolean), Settings' language picker, and 4 of 5 Profile menu items
 - Decide on `@ugostiteljski/ui-mobile`: adopt it or drop the dependency. (S)
 
 **Phase 1 — Close real functional gaps (M)**
+
 - Add a real global location/tenant switcher on Dashboard (today it's
   always an all-location aggregate, while every other screen has its own
   independent location filter) — needed before "multi-location" can be
@@ -268,6 +271,7 @@ local boolean), Settings' language picker, and 4 of 5 Profile menu items
   to intentionally-documented dev fixtures if kept for demo purposes. (S)
 
 **Phase 2 — Stack currency (M/L, plan around a release lull)**
+
 - Upgrade Expo 51 → 54 (staged, one major at a time), re-verify
   `expo-notifications` permission APIs (the existing `as any` casts in
   `usePushNotifications.ts` are a signal of exactly this kind of drift),
@@ -282,6 +286,7 @@ local boolean), Settings' language picker, and 4 of 5 Profile menu items
   current majors.
 
 **Phase 3 — New capabilities for a 2026 bar (L, needs product input)**
+
 - Sales-by-hour and sales-by-category views (needs new cloud-api analytics
   endpoints — not just a client change).
 - Open-table/order drill-down (deliberately out of scope today per

@@ -13,18 +13,18 @@ and nothing lets a table pay part by card, part in cash, or split the bill betwe
 
 ## 2. Facts this design builds on (read 2026-09-29, master `ea69c1e`)
 
-| Area | Fact |
-| --- | --- |
-| Cloud capture | `PaymentService.capturePayment` (payment.service.ts:90-223) already accepts any number of payments per order, idempotent on client `id`, inserts `payments` + `payment_allocations`, writes a `sale` cash movement only when `methodType === 'cash'` AND `cashSessionId` is set. |
-| Cloud close | `applyPaidToOrder` (:818) increments `paid_minor` atomically but decides "close" from a value it READ before the UPDATE (`projectedPaidMinor`), has no overpayment guard, and its final `UPDATE orders ... WHERE id = ?` is not tenant-scoped. Close sets table `available` and runs `inventory.consumeForOrder` in the same tx. |
-| Schema | `payment_status` enum already has `voided`; `payments.voided_at` exists; `cash_movement_type` has `refund` (subtracted by `expectedCash` via `CASH_OUT_TYPES`). **No cloud column/enum change is needed.** |
-| Gateway | SQLite `SCHEMA_VERSION = 12` (migrate.ts). `local_payments` has no status/void columns; `local_orders` has no closed marker. `recordPayment` (local-order.service.ts:440) writes row + `order.payment_recorded.offline` outbox in one tx, idempotent on id. |
-| Sync | `SyncService.applyOrderPaymentRecordedOffline` (sync.service.ts:364) delegates to `capturePayment`, passing `methodType` through; unknown event types are inbox-only. |
-| Fiscal | Gateway `PaymentType = 'Cash' \| 'Card' \| ...`; `FiscalizationService.issue` persists the caller's `payments[]` verbatim; `POST /fiscal/invoices` does NOT check that the payments sum to `totalAmountMinor`. |
-| RBAC | Fail-closed (`require-permission-coverage.spec.ts`); a new route needs `@RequirePermission`. `payments.void` does not exist yet; catalog keys reach existing tenants only through a migration (0032 house style: register key + grant to roles in both `role_permissions` and `roles.permissions` jsonb). Cashier role holds `payments.create`/`payments.view`. |
-| Plans | `payments` module is in every plan; `/analytics/*` and `/owner/*` carry `@RequireModule('analytics')` (Starter+). |
-| Migrations | Latest cloud migration `0034_explicit_plan_modules` (journal idx 34, `when` 1788200000000) → next is `0035`. |
-| Cash sessions | pos-web never sends `cashSessionId` (grep: zero hits in `apps/pos-web/src`), so POS sales do not create `sale` movements today. Out of scope to fix here; the session summary below therefore finds card sales by time window, not by `cash_session_id`. |
+| Area          | Fact                                                                                                                                                                                                                                                                                                                                                            |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloud capture | `PaymentService.capturePayment` (payment.service.ts:90-223) already accepts any number of payments per order, idempotent on client `id`, inserts `payments` + `payment_allocations`, writes a `sale` cash movement only when `methodType === 'cash'` AND `cashSessionId` is set.                                                                                |
+| Cloud close   | `applyPaidToOrder` (:818) increments `paid_minor` atomically but decides "close" from a value it READ before the UPDATE (`projectedPaidMinor`), has no overpayment guard, and its final `UPDATE orders ... WHERE id = ?` is not tenant-scoped. Close sets table `available` and runs `inventory.consumeForOrder` in the same tx.                                |
+| Schema        | `payment_status` enum already has `voided`; `payments.voided_at` exists; `cash_movement_type` has `refund` (subtracted by `expectedCash` via `CASH_OUT_TYPES`). **No cloud column/enum change is needed.**                                                                                                                                                      |
+| Gateway       | SQLite `SCHEMA_VERSION = 12` (migrate.ts). `local_payments` has no status/void columns; `local_orders` has no closed marker. `recordPayment` (local-order.service.ts:440) writes row + `order.payment_recorded.offline` outbox in one tx, idempotent on id.                                                                                                     |
+| Sync          | `SyncService.applyOrderPaymentRecordedOffline` (sync.service.ts:364) delegates to `capturePayment`, passing `methodType` through; unknown event types are inbox-only.                                                                                                                                                                                           |
+| Fiscal        | Gateway `PaymentType = 'Cash' \| 'Card' \| ...`; `FiscalizationService.issue` persists the caller's `payments[]` verbatim; `POST /fiscal/invoices` does NOT check that the payments sum to `totalAmountMinor`.                                                                                                                                                  |
+| RBAC          | Fail-closed (`require-permission-coverage.spec.ts`); a new route needs `@RequirePermission`. `payments.void` does not exist yet; catalog keys reach existing tenants only through a migration (0032 house style: register key + grant to roles in both `role_permissions` and `roles.permissions` jsonb). Cashier role holds `payments.create`/`payments.view`. |
+| Plans         | `payments` module is in every plan; `/analytics/*` and `/owner/*` carry `@RequireModule('analytics')` (Starter+).                                                                                                                                                                                                                                               |
+| Migrations    | Latest cloud migration `0034_explicit_plan_modules` (journal idx 34, `when` 1788200000000) → next is `0035`.                                                                                                                                                                                                                                                    |
+| Cash sessions | pos-web never sends `cashSessionId` (grep: zero hits in `apps/pos-web/src`), so POS sales do not create `sale` movements today. Out of scope to fix here; the session summary below therefore finds card sales by time window, not by `cash_session_id`.                                                                                                        |
 
 ## 3. Behaviour
 
@@ -39,10 +39,10 @@ and nothing lets a table pay part by card, part in cash, or split the bill betwe
   - Method segmented control: **Gotovina | Kartica**.
   - Amount mode chips: **Ceo ostatak**, **Podeli na N** (stepper 2-10; shows „Deo 1/3 · 33,34“ and
     suggests the next share after each payment), **Drugi iznos** (NumericKeypad).
-  - Cash: keypad for *Primljeno*; shows *Kusur*. The booked amount is
+  - Cash: keypad for _Primljeno_; shows _Kusur_. The booked amount is
     `min(tendered, share)`; change is never booked as a payment.
   - Card: primary button **Plaćeno na terminalu** (the bank terminal is independent and not
-    integrated), optional *poslednje 4 cifre* and *autorizacioni kod*, stored in `reference`
+    integrated), optional _poslednje 4 cifre_ and _autorizacioni kod_, stored in `reference`
     as `kartica;last4=1234;auth=AB12CD` (≤150 chars, cloud column limit).
 - When the gateway reports `remainingMinor === 0` the order closes: fiscal receipt, print,
   auto-continue — exactly the existing post-payment flow. Until then the table stays occupied
@@ -72,7 +72,7 @@ payment, so a guest who pays a custom amount re-balances the rest automatically.
   tx. Voiding an already-voided payment is an idempotent 200.
 - `GET /orders/:id/payments` → `{ totalMinor, paidMinor, remainingMinor, closed, payments[] }`.
 - SQLite v13: `local_payments.status TEXT NOT NULL DEFAULT 'captured'`, `local_payments.voided_at
-  TEXT`, `local_payments.void_reason TEXT`, `local_orders.closed_at TEXT`.
+TEXT`, `local_payments.void_reason TEXT`, `local_orders.closed_at TEXT`.
 - Order total on the gateway = `SUM(local_order_items.line_total_minor)`, the same figure
   `toOrderResponse` already returns to the POS.
 

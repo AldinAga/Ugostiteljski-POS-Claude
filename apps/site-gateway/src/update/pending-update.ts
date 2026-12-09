@@ -78,7 +78,10 @@ export async function readPendingUpdate(
   return m as PendingUpdate;
 }
 
-export async function writePendingUpdate(layout: InstallLayout, marker: PendingUpdate): Promise<void> {
+export async function writePendingUpdate(
+  layout: InstallLayout,
+  marker: PendingUpdate
+): Promise<void> {
   await fs.mkdir(path.dirname(markerPath(layout)), { recursive: true });
   // Same temp + rename as .env: a torn marker would read as "no update pending" at the worst time.
   await writeEnvAtomic(markerPath(layout), JSON.stringify(marker));
@@ -143,7 +146,10 @@ async function recoverFromCorruptMarker(
   opts: { logger: Logger; restart: () => void }
 ): Promise<null> {
   const { logger } = opts;
-  logger.error({ err }, 'update-pending.json je oštećen; pokušava se vraćanje na prethodnu verziju');
+  logger.error(
+    { err },
+    'update-pending.json je oštećen; pokušava se vraćanje na prethodnu verziju'
+  );
   try {
     const current = await getCurrentVersion(layout).catch(() => null);
     // rollbackTo with a name that cannot exist makes it choose the newest complete version itself.
@@ -180,7 +186,10 @@ export async function beginPendingBoot(
     if (err instanceof CorruptMarkerError) return recoverFromCorruptMarker(layout, err, opts);
     // Locked or unreadable for another reason: deleting or rolling back on a guess could undo a
     // good update, so the marker stays and this boot is simply not counted.
-    opts.logger.error({ err }, 'update-pending.json se ne može pročitati; ostaje, boot se ne broji');
+    opts.logger.error(
+      { err },
+      'update-pending.json se ne može pročitati; ostaje, boot se ne broji'
+    );
     return null;
   }
   if (!marker) return null;

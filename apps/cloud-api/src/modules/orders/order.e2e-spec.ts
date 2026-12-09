@@ -129,7 +129,6 @@ function evalRaw(row: Row, node: any): any {
     else return undefined;
   }
   if (!/^[\s\d+\-*()<>=.]*$/.test(expr)) return undefined;
-  // eslint-disable-next-line no-new-func
   return Function(`return (${expr.replace(/<>/g, '!==').replace(/(?<![<>!=])=(?!=)/g, '===')});`)();
 }
 

@@ -736,7 +736,9 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
 
       const cross = await httpCall(app, 'GET', `${BASE}/products/${B_PRODUCT}`);
       expect(cross.status).toBe(404);
-      expect(JSON.stringify(cross.body)).not.toContain('900');
+      // Look for the cost field, not the bare digits: the error body carries a millisecond timestamp
+      // that ends in .900Z one run in a thousand.
+      expect(JSON.stringify(cross.body)).not.toContain('defaultCostMinor');
     });
 
     it('PATCH/DELETE victim id → 404 and the victim row is unchanged', async () => {

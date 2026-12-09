@@ -8,7 +8,10 @@ const stylesheet = readFileSync(new URL('./index.css', import.meta.url), 'utf8')
 function palette(selector: string) {
   const body = stylesheet.split(`${selector} {`)[1]?.split('}')[0] ?? '';
   return Object.fromEntries(
-    Array.from(body.matchAll(/(--color-[\w-]+): #([a-f0-9]{6});/g), ([, token, color]) => [token, color]),
+    Array.from(body.matchAll(/(--color-[\w-]+): #([a-f0-9]{6});/g), ([, token, color]) => [
+      token,
+      color,
+    ])
   );
 }
 
@@ -31,7 +34,11 @@ it('keeps warning text readable on the amber fill and hover fill in both themes'
   const light = { ...dark, ...palette('.light') };
   expect(dark['--color-warning-fill']).toBe(dark['--color-warning']);
   for (const colors of [dark, light]) {
-    expect(contrast(colors['--color-on-warning'], colors['--color-warning-fill'])).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(colors['--color-on-warning'], colors['--color-warning-fill-hover'])).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrast(colors['--color-on-warning'], colors['--color-warning-fill'])
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrast(colors['--color-on-warning'], colors['--color-warning-fill-hover'])
+    ).toBeGreaterThanOrEqual(4.5);
   }
 });

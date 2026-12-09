@@ -34,6 +34,8 @@ module.exports = {
   },
   rules: {
     '@typescript-eslint/no-explicit-any': 'off',
+    // Plugin v8 (hoisted for this root config) crashes under ESLint 8 on this rule (allowShortCircuit); off until the packages move to ESLint 9.
+    '@typescript-eslint/no-unused-expressions': 'off',
     '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
   },
   ignorePatterns: ['dist/', 'node_modules/', '.next/', 'coverage/'],

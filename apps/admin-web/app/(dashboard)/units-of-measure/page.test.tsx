@@ -10,10 +10,18 @@ vi.mock('@/stores/auth-store', () => ({
 }));
 vi.mock('@/components/PermissionGate', () => ({ usePermission: () => true }));
 vi.mock('@/hooks', () => ({
-  useUnitsOfMeasure: () => ({ data: [{
-    id: 'unit', code: 'sqm', name: 'Kvadratni metar', abbreviation: 'm²',
-    type: 'area', conversionFactorToBase: '0.001000',
-  }] }),
+  useUnitsOfMeasure: () => ({
+    data: [
+      {
+        id: 'unit',
+        code: 'sqm',
+        name: 'Kvadratni metar',
+        abbreviation: 'm²',
+        type: 'area',
+        conversionFactorToBase: '0.001000',
+      },
+    ],
+  }),
   useCreateUnitOfMeasure: () => ({}),
   useUpdateUnitOfMeasure: () => ({ mutateAsync: update }),
   useDeleteUnitOfMeasure: () => ({}),
@@ -25,7 +33,11 @@ it('offers the five supported unit types and defaults to count for creation', ()
   const type = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Tip' });
   expect(type.value).toBe('count');
   expect(Array.from(type.options, (option) => option.value)).toEqual([
-    'weight', 'volume', 'count', 'length', 'other',
+    'weight',
+    'volume',
+    'count',
+    'length',
+    'other',
   ]);
 });
 
@@ -40,7 +52,8 @@ it('formats the factor and preserves an unfamiliar type when editing a unit', as
   expect(screen.getByText('Tip: area')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Spremi izmene' }));
   expect(update).toHaveBeenCalledWith({
-    id: 'unit', tenantId: 'tenant',
+    id: 'unit',
+    tenantId: 'tenant',
     data: { name: 'Kvadratni metar', abbreviation: 'm²', conversionFactorToBase: 0.001 },
   });
   await screen.findByRole('button', { name: 'Nova jedinica mere' });

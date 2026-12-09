@@ -1,7 +1,12 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { Logger } from '../core/logger.js';
-import { beginPendingBoot, readPendingUpdate, rollBack, type PendingUpdate } from './pending-update.js';
+import {
+  beginPendingBoot,
+  readPendingUpdate,
+  rollBack,
+  type PendingUpdate,
+} from './pending-update.js';
 import { repairInstallLayout, type InstallLayout } from './update-installer.js';
 
 /**
@@ -54,7 +59,10 @@ export async function guardedStart(opts: {
     // `current` gone or dangling (an install cut off mid-swap) and leftovers of that install.
     // shortcut: this only helps when something other than the service path (current/dist/boot.js) started us (that
     // path does not exist in that state); the service wrapper has to cover the rest.
-    const hint = await readPendingUpdate(layout).then((m) => m?.from, () => undefined);
+    const hint = await readPendingUpdate(layout).then(
+      (m) => m?.from,
+      () => undefined
+    );
     await repairInstallLayout(layout, hint).then(
       (to) => to && logger.error({ to }, 'current nije postojao; usmeren je na raniju verziju'),
       (err) => logger.error({ err }, 'Provera instalacionog rasporeda nije uspela')
@@ -74,7 +82,8 @@ export async function guardedStart(opts: {
     const reason = `nova verzija se nije mogla učitati: ${err instanceof Error ? err.message : String(err)}`;
     // The marker stays when the rollback fails, so the next start tries again; the boot count it
     // already carries is what ends that.
-    if (await rollBack(layout, pending, reason, { logger, restart, keepMarkerOnFailure: true })) return;
+    if (await rollBack(layout, pending, reason, { logger, restart, keepMarkerOnFailure: true }))
+      return;
     throw err;
   }
   await startMain(pending, installsRoot);

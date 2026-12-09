@@ -11,6 +11,7 @@ const TILL_PATH = '/kasa/';
  * here, so the client refuses anything else too instead of trusting the response. Returns the
  * address of the till on the gateway, or null when there is nothing safe to show.
  */
+// eslint-disable-next-line react-refresh/only-export-components -- pure helper, imported by tests and sibling modules
 export function gatewayTillUrl(origin: string | null | undefined): string | null {
   if (!origin) return null;
   try {

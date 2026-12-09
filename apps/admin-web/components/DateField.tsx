@@ -54,9 +54,12 @@ export default function DateField({
   const [text, setText] = useState(formatSerbianDate(value ?? defaultValue));
   const [error, setError] = useState<string | null>(null);
   const parsedText = parseSerbianDate(text);
-  const validityError = parsedText === null
-    ? (optional && text.trim() === '' ? '' : formatError())
-    : (check(parsedText) ?? '');
+  const validityError =
+    parsedText === null
+      ? optional && text.trim() === ''
+        ? ''
+        : formatError()
+      : (check(parsedText) ?? '');
 
   useEffect(() => {
     // The visible input must block submission even when Enter skips blur.
@@ -174,7 +177,11 @@ export default function DateField({
         {name && <input type="hidden" name={name} value={iso} />}
       </div>
       {/* Keep room for validation so the next row and adjacent inputs stay put. */}
-      <p id={errorId} role={error ? 'alert' : undefined} className="min-h-5 pt-1 text-xs text-red-600">
+      <p
+        id={errorId}
+        role={error ? 'alert' : undefined}
+        className="min-h-5 pt-1 text-xs text-red-600"
+      >
         {error}
       </p>
     </div>

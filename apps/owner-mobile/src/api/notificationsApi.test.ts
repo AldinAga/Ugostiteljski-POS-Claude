@@ -220,16 +220,16 @@ describe('sortAlerts', () => {
   });
 });
 
-describe("isEmptyDailySummary", () => {
+describe('isEmptyDailySummary', () => {
   const summary = (payload: Record<string, unknown> | null) =>
-    makeItem({ eventType: "sales.daily_summary", severity: "info", payload });
+    makeItem({ eventType: 'sales.daily_summary', severity: 'info', payload });
 
-  it("flags a day with no orders and no revenue, in either payload shape", () => {
+  it('flags a day with no orders and no revenue, in either payload shape', () => {
     expect(isEmptyDailySummary(summary({ orders: 0, revenueMinor: 0 }))).toBe(true);
     expect(isEmptyDailySummary(summary({ orders: 0, revenue: 0 }))).toBe(true);
   });
 
-  it("keeps summaries with sales, summaries without numbers and other events", () => {
+  it('keeps summaries with sales, summaries without numbers and other events', () => {
     expect(isEmptyDailySummary(summary({ orders: 3, revenueMinor: 150000 }))).toBe(false);
     expect(isEmptyDailySummary(summary({ orders: 0, revenueMinor: 500 }))).toBe(false);
     expect(isEmptyDailySummary(summary(null))).toBe(false);

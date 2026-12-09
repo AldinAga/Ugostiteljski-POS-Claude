@@ -87,13 +87,17 @@ describe('GatewayUpdatesService', () => {
   it('bundlePath: 404 when the bundle is not a regular file', async () => {
     put(signed);
     mkdirSync(path.join(rel(), 'bundle-1.2.0.zip'));
-    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(
+      NotFoundException
+    );
   });
 
   it('bundlePath: 500 when the size on disk differs from bundleBytes', async () => {
     put(signed);
     writeFileSync(path.join(rel(), 'bundle-1.2.0.zip'), 'zip!!!');
-    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toThrow(/ne odgovara manifestu/);
+    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toThrow(
+      /ne odgovara manifestu/
+    );
   });
 
   it('bundlePath: size is not checked when the manifest has no bundleBytes', async () => {
@@ -107,7 +111,9 @@ describe('GatewayUpdatesService', () => {
     const ctl = new GatewayUpdatesController(svc);
     const res = { setHeader: jest.fn() };
     put(null, '{ not json');
-    await expect(ctl.manifest('stable', '1.2.0', res as never)).rejects.toBeInstanceOf(ManifestBusyException);
+    await expect(ctl.manifest('stable', '1.2.0', res as never)).rejects.toBeInstanceOf(
+      ManifestBusyException
+    );
     expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '5');
 
     put(signed);
@@ -143,7 +149,9 @@ describe('GatewayUpdatesService', () => {
       if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
       throw err;
     }
-    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(
+      NotFoundException
+    );
   });
 
   it('bundlePath: refuses a file whose real path is outside the release folder (no symlink privilege needed)', async () => {
@@ -154,9 +162,13 @@ describe('GatewayUpdatesService', () => {
     const real = fsp.realpath.bind(fsp);
     const spy = jest
       .spyOn(fsp, 'realpath')
-      .mockImplementation(async (p) => (String(p).endsWith('bundle-1.2.0.zip') ? outside : real(p)) as never);
+      .mockImplementation(
+        async (p) => (String(p).endsWith('bundle-1.2.0.zip') ? outside : real(p)) as never
+      );
     try {
-      await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     } finally {
       spy.mockRestore();
     }
@@ -176,9 +188,15 @@ describe('GatewayUpdatesService', () => {
     put(signed);
     writeFileSync(path.join(rel(), 'bundle-1.2.0.zip'), 'zip!');
     writeFileSync(path.join(rel(), 'other.zip'), 'x');
-    await expect(svc.bundlePath('stable', '1.2.0', '../manifest.json')).rejects.toBeInstanceOf(NotFoundException);
-    await expect(svc.bundlePath('stable', '1.2.0', '..%2Fx.zip')).rejects.toBeInstanceOf(NotFoundException);
-    await expect(svc.bundlePath('stable', '1.2.0', 'other.zip')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.bundlePath('stable', '1.2.0', '../manifest.json')).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+    await expect(svc.bundlePath('stable', '1.2.0', '..%2Fx.zip')).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+    await expect(svc.bundlePath('stable', '1.2.0', 'other.zip')).rejects.toBeInstanceOf(
+      NotFoundException
+    );
     expect((await svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).bytes).toBe(4);
   });
 });
