@@ -33,8 +33,8 @@ describe('announceGuestRequestBatch', () => {
 
     expect(playChime).toHaveBeenCalledTimes(1);
     expect(addGuestRequestToast).toHaveBeenCalledTimes(3);
-    expect((addGuestRequestToast as any).mock.calls[0][0]).toEqual(req('a'));
-    expect((addGuestRequestToast as any).mock.calls[2][0]).toEqual(req('c'));
+    expect(vi.mocked(addGuestRequestToast).mock.calls[0][0]).toEqual(req('a'));
+    expect(vi.mocked(addGuestRequestToast).mock.calls[2][0]).toEqual(req('c'));
   });
 
   it('does not chime when the batch is empty', () => {

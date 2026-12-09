@@ -71,7 +71,8 @@ export const useGuestRequestsStore = create<GuestRequestsState>((set, get) => ({
   },
 
   receiveAcknowledged: (id) => {
-    const { [id]: _removed, ...open } = get().open;
+    const open = { ...get().open };
+    delete open[id];
     set({ open, closed: { ...get().closed, [id]: true } });
   },
 
