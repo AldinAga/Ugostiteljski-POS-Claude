@@ -328,6 +328,34 @@ describe('FiscalMirrorService (real SQL)', () => {
     });
   });
 
+  it('a Refund keeps who approved it, and a later success event fills it in on a failed row', async () => {
+    const { tenantId, locationId } = await makeTenant();
+    const approver = randomUUID();
+    const id = 'd'.repeat(32);
+    await service.apply(
+      tenantId,
+      'fiscal.document.failed',
+      created(tenantId, locationId, { id, transaction_type: 'Refund', last_error: 'pfr down' }),
+      locationId
+    );
+    expect((await rows(tenantId, id))[0].approvedByEmployeeId).toBeNull();
+    await service.apply(
+      tenantId,
+      'fiscal.document.created',
+      created(tenantId, locationId, {
+        id,
+        transaction_type: 'Refund',
+        invoice_number: 'R-1',
+        approved_by_employee_id: approver,
+      }),
+      locationId
+    );
+    expect((await rows(tenantId, id))[0]).toMatchObject({
+      status: 'succeeded',
+      approvedByEmployeeId: approver,
+    });
+  });
+
   it('a failed Refund keeps its referent', async () => {
     const { tenantId, locationId } = await makeTenant();
     await service.apply(

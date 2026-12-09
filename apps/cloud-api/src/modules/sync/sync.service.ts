@@ -32,7 +32,9 @@ interface OfflineVoidActor {
  * statement (valid for hours, usable on any till of the location), so it is not persisted.
  */
 // employeeAssertion (cloud-api's own clients) and employee_assertion (the gateway's snake_case rows).
-const isBearerKey = (k: string) => k.replace(/_/g, '').toLowerCase() === 'employeeassertion';
+// approval_assertion: the supervisor approval of a storno, a bearer token of the same kind.
+const BEARER_KEYS = ['employeeassertion', 'approvalassertion'];
+const isBearerKey = (k: string) => BEARER_KEYS.includes(k.replace(/_/g, '').toLowerCase());
 // shortcut: top level only; the assertion is never nested in any payload the gateway sends.
 function withoutBearer(payload: SyncEventDto['payload']): SyncEventDto['payload'] {
   if (!payload || typeof payload !== 'object' || !Object.keys(payload).some(isBearerKey)) {
@@ -317,7 +319,7 @@ export class SyncService {
     const outcome = await this.fiscalMirror.apply(
       tenantId,
       dto.eventType,
-      dto.payload,
+      this.withVerifiedApproval(tenantId, dto.payload),
       deviceLocationId,
       dto.occurredAt
     );
@@ -332,6 +334,43 @@ export class SyncService {
       await this.refuseEvent(tenantId, deviceId, dto, outcome.code, outcome.reason);
     }
     return {};
+  }
+
+  /**
+   * A storno event names its approver (`approved_by_employee_id`) next to the raw approval token.
+   * The approver is mirrored only when the token verifies for exactly that approver and the
+   * document's employee as requester; anything else mirrors the document WITHOUT an approver,
+   * because the fiscal fact is the gateway's and must not be lost over an audit field. The raw
+   * token never goes on to the mirror.
+   */
+  private withVerifiedApproval(
+    tenantId: string,
+    payload: SyncEventDto['payload']
+  ): SyncEventDto['payload'] {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+    const {
+      approval_assertion: token,
+      approved_by_employee_id: approver,
+      ...rest
+    } = payload as Record<string, unknown>;
+    if (approver === undefined || approver === null) return rest;
+    const verdict =
+      typeof approver === 'string' &&
+      typeof token === 'string' &&
+      typeof rest.employee_id === 'string'
+        ? this.assertions.verifyApproval(token, {
+            tenantId,
+            approverId: approver,
+            requesterId: rest.employee_id,
+          })
+        : ({ ok: false, reason: 'MISSING_FIELDS' } as const);
+    if (!verdict.ok) {
+      this.logger.warn(
+        `Fiscal event mirrored without its approver: approval not verified (${verdict.reason})`
+      );
+      return { ...rest, approved_by_employee_id: null };
+    }
+    return { ...rest, approved_by_employee_id: approver };
   }
 
   /**

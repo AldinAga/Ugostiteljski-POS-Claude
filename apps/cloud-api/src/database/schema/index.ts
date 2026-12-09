@@ -3338,6 +3338,9 @@ export const fiscalDocuments = pgTable(
     // Who issued a Refund/Copy (the gateway's signed employee assertion); null for a sale.
     // No FK: informational, and the employee may be deactivated or removed later.
     employeeId: uuid('employee_id'),
+    // Who approved a Refund with a supervisor PIN (the gateway's verified approval token); null when
+    // none was needed. No FK, for the same reason as employeeId.
+    approvedByEmployeeId: uuid('approved_by_employee_id'),
     invoiceType: varchar('invoice_type', { length: 16 }).notNull(),
     transactionType: varchar('transaction_type', { length: 8 }).notNull(),
     status: varchar('status', { length: 20 }).notNull(),
