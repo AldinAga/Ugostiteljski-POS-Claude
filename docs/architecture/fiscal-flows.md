@@ -186,8 +186,40 @@ any of the three keys. Source: `apps/pos-web/src/features/fiscal/` and
 Errors of a refund, copy or advance call without a coded gateway answer are always "unknown".
 Coded gateway refusals (409, 422, 403) are always "not issued".
 
-## 6. What is not here
+## 6. Supervisor approval of a storno
 
-Supervisor PIN on Storno is not implemented: no verify-only endpoint exists, and a PIN field the
-gateway ignores would be a fake control. Storno is gated by the `pos.payments.refund` key in the
-signed employee assertion only. Details and the other limits are in the runbook.
+Design: `docs/superpowers/specs/2026-12-08-storno-supervisor-pin-design.md` (section 6 holds the
+owner's decisions, which override its recommendations).
+
+- A storno of a document whose total EXCEEDS the location's threshold needs a supervisor. Default
+  threshold 0, so until the owner sets one every storno needs it. A total equal to the threshold
+  does not. Stored on the gateway's fiscal profile (`storno_approval_threshold_minor`, schema v26),
+  set with `POST /fiscal/profiles { stornoApprovalThresholdMinor }` (omitted on an update keeps
+  the stored value), read by the till from `GET /fiscal/profiles` (`stornoApprovalThresholdMinor`,
+  absent on an older gateway). No admin-web field yet.
+- Supervisor = a PIN whose employee holds `pos.payments.refund.approve` (migration 0054 grants it
+  to every role holding `settings.manage`; owner and admin bypass RBAC). A supervisor MAY approve
+  their own storno.
+- Flow: the till sends the PIN to `POST /auth/approval-assertion { pin, documentId }` (cloud, as the
+  logged-in cashier on a paired POS till; needs `pos.payments.refund`). No session is opened. The
+  PIN spends the same per-terminal failure budget as PIN login and the kitchen manager PIN, and only
+  a PIN that matches AND holds the permission counts as a success. The answer is a token signed
+  with the employee-assertion key under its own prefix (`pos.approval_assertion.v1`), valid two
+  minutes, bound to the stornoed document and the cashier. The till sends it as
+  `X-Approval-Assertion` on the refund route only and clears it after the call.
+- Gateway: after the cashier's assertion and before anything is issued it verifies the token
+  (signature, tenant, document, requester equals the asserted employee, expiry) and claims its
+  nonce (single use, in memory). Missing: `403 APPROVAL_REQUIRED`; any other failure:
+  `403 APPROVAL_INVALID`. A document outside the device's scope is still 404, and a location with
+  no fiscal profile still answers `FISCAL_PROFILE_NOT_CONFIGURED`.
+- Recorded: `fiscal_documents.approved_by_employee_id` and `approval_assertion` on the gateway
+  (the raw token is stripped from the cloud's audit copy), `fiscal_documents.approved_by_employee_id`
+  in the cloud mirror (only after the cloud verified the token again; otherwise the document is
+  mirrored without an approver), and cloud audit rows `fiscal.refund.approval.issued` /
+  `fiscal.refund.approval.refused` (never the PIN).
+- Offline: no cloud, no approval, no storno above the threshold. The till says so and offers no bypass.
+- Not covered: payment and item voids, copy and advance.
+
+## 7. What is not here
+
+Voids and the admin-web setting for the threshold. The other limits are in the runbook.
