@@ -80,7 +80,7 @@ export async function publishManifest(deps: PublishDeps): Promise<number> {
 
 async function main(): Promise<number> {
   // package.json sits two levels above both src/scripts and dist/scripts.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { version } = require('../../package.json') as { version: string };
   return publishManifest({
     env: process.env,

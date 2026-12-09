@@ -206,7 +206,6 @@ export class OwnerService {
 
   async getOwnerDashboard(tenantId: string): Promise<OwnerDashboardView> {
     const locations = await this.locationService.findByTenant(tenantId);
-    const locationIds = locations.map((l: any) => l.id);
 
     const [{ stats, byLocation }, restaurants, recentActivity] = await Promise.all([
       this.computeDashboardStats(
