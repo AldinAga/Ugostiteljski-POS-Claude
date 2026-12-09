@@ -815,6 +815,9 @@ jobs:
   #############################################################################
   security-advisory:
     name: Security advisory (OSV — informational, does not gate merges)
+    # Informational: a finding keeps this job red but must not turn the whole run red, because
+    # infrastructure/nas/deploy.sh gates on the run's conclusion for the deployed SHA.
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
