@@ -93,7 +93,7 @@ describe('guest request store', () => {
   });
 
   it('an expired guest token (401) clears the session so the re-scan screen shows', async () => {
-    useSessionStore.getState().setSession({ accessToken: 'x' } as any);
+    useSessionStore.getState().setSession({ accessToken: 'x' } as never);
     post.mockRejectedValueOnce(httpError(401));
     await useGuestRequestStore.getState().send('call_waiter');
     expect(useSessionStore.getState().session).toBeNull();
