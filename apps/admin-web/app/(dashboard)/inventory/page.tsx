@@ -70,7 +70,7 @@ export default function InventoryDashboardPage() {
   const unitsQuery = useUnitsOfMeasure(tenantId, { enabled });
   const units = unitsQuery.data ?? [];
 
-  const items = stockLevelsQuery.data ?? [];
+  const items = useMemo(() => stockLevelsQuery.data ?? [], [stockLevelsQuery.data]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
