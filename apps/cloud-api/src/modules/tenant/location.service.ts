@@ -1,4 +1,4 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc } from 'drizzle-orm';
 
@@ -33,6 +33,23 @@ export class LocationService {
     },
     tenantId: string
   ) {
+    // legalEntityId comes from the request body; it must belong to the caller's
+    // tenant. Not-found (not Forbidden) so a foreign id is indistinguishable
+    // from a nonexistent one. `update` takes no legalEntityId, so only create.
+    const [legalEntity] = await this.db
+      .select({ id: schema.legalEntities.id })
+      .from(schema.legalEntities)
+      .where(
+        and(
+          eq(schema.legalEntities.id, data.legalEntityId),
+          eq(schema.legalEntities.tenantId, tenantId)
+        )
+      )
+      .limit(1);
+    if (!legalEntity) {
+      throw new NotFoundException(`Legal entity ${data.legalEntityId} not found`);
+    }
+
     const [location] = await this.db
       .insert(schema.locations)
       .values({

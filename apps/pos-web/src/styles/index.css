@@ -86,14 +86,14 @@
   --color-success-fill: #167c3c;
   --color-success-fill-hover: #12662f;
   --color-warning: #ffb547;
-  --color-warning-fill: #f59e0b;
-  --color-warning-fill-hover: #d97706;
+  --color-warning-fill: #ffb547;
+  --color-warning-fill-hover: #f0a02e;
   --color-danger: #ff6b6b;
   --color-danger-fill: #c62828;
   --color-danger-fill-hover: #a92222;
   /*
-   * Warning is the one fill light enough that white fails on it (2.16:1),
-   * so its text goes dark instead — 8.66:1. Every other fill takes white.
+   * Warning is the one fill light enough that white fails on it (1.76:1),
+   * so its text goes dark instead — 10.59:1 (8.66:1 on the hover fill). Every other fill takes white.
    */
   --color-on-warning: #12121c;
 
@@ -181,8 +181,8 @@
   /*
    * The bright tier exists to be legible on a DARK background, so on white
    * it inverts: here the deep fill doubles as the text colour and the
-   * bright value would wash out. The fills themselves are unchanged — they
-   * already carry white text at >= 5:1, on either theme.
+   * bright value would wash out. Both themes share the fills and their
+   * foreground tokens, including the dark text on the warning fill.
    */
   --color-accent: #9a5b00;
   --color-info: #1f6fc4;

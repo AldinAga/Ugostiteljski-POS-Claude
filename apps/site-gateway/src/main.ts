@@ -311,7 +311,7 @@ export async function bootstrap(
   });
 
   registerPrintRoutes(gateway, printQueue, logger);
-  registerFiscalRoutes(gateway, fiscalService, logger);
+  registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier);
   registerOrderRoutes(gateway, localOrderService, logger, employeeVerifier, cloudOrders);
   registerMetricsRoutes(gateway, metricsService);
 

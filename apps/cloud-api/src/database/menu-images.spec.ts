@@ -96,4 +96,12 @@ describe('demo menu images', () => {
     expect(seedSource).toContain('DEMO_TENANT_SLUG');
     expect(DEMO_TENANT_SLUG).toBe('demo');
   });
+
+  it.each([
+    ['HOT', 'Topli napici'],
+    ['COLD', 'Hladni napici'],
+  ])('uses the Serbian category name for %s in both demo menus', (code, name) => {
+    expect(DEMO_CATALOG_CATEGORIES.find((category) => category.code === code)?.name).toBe(name);
+    expect(DEMO_CATEGORIES.find((category) => category.code === code)?.name).toBe(name);
+  });
 });

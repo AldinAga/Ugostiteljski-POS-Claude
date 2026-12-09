@@ -1,5 +1,5 @@
 import pino from 'pino';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CrashReportPruneWorker } from './CrashReportPruneWorker.js';
 import { FakeCrashReportPruneStore } from '../retention/crash-report-prune.store.js';
 import type { JobMetadata } from '../types/jobs.js';
@@ -26,6 +26,18 @@ function old(daysBeforeCutoff: number): Date {
 }
 
 describe('CrashReportPruneWorker', () => {
+  // The worker computes its cutoff from Date.now(). NOW and CUTOFF above are
+  // fixed dates, so without pinning the clock the 'fresh' row aged past the
+  // 90-day window as the calendar moved on and was pruned (the suite went red
+  // ~2026-12-02 with no code change).
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('deletes every row past the cutoff, looping across batches until a short batch', async () => {
     const store = new FakeCrashReportPruneStore();
     // 3 rows past the cutoff, batch size 2 -> two deleteBatch calls
@@ -46,6 +58,7 @@ describe('CrashReportPruneWorker', () => {
 
     const result = await worker.process({}, metadata());
 
+    expect(result.cutoff).toBe(CUTOFF.toISOString());
     expect(result.deleted).toBe(3);
     expect(result.skipped).toBe(false);
     expect(store.rows.size).toBe(1);

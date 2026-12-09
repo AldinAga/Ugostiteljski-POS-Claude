@@ -98,6 +98,17 @@ export async function fillEveryTenantTable(
     eventType: 'test',
     payload: {},
   });
+  await db.insert(schema.fiscalDocuments).values({
+    tenantId,
+    locationId,
+    gatewayDocumentId: u(),
+    invoiceType: 'Normal',
+    transactionType: 'Sale',
+    status: 'succeeded',
+    totalAmountMinor: 1000,
+    invoiceNumber: `FX-${u().slice(0, 8)}`,
+    issuedAt: now,
+  });
   await db.insert(schema.discounts).values({ tenantId, name: 'Popust', orderId: order.id });
   await db.insert(schema.shiftRosterEntries).values({
     tenantId,

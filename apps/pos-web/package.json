@@ -22,7 +22,7 @@
     "@pos/api-client": "workspace:*",
     "@pos/contracts": "workspace:*",
     "@pos/logging": "workspace:*",
-    "@platform/fiscal-rs": "0.1.1",
+    "@platform/fiscal-rs": "0.1.2",
     "@platform/money": "0.2.1",
     "@pos/ui-web": "workspace:*",
     "axios": "^1.7.2",

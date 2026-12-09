@@ -107,6 +107,7 @@ COPY --from=build /out/package.json ./
 # tsc does not copy non-TS assets; runMigrations() reads schema.sql next to
 # dist/database/migrate.js at boot.
 COPY --from=build /app/apps/site-gateway/src/database/schema.sql ./dist/database/schema.sql
+COPY --from=build /app/apps/site-gateway/src/assets/fonts/ ./dist/assets/fonts/
 
 # Web apps served at /kasa/ and /kuhinja/ (api/app-hosting.ts).
 COPY --from=build /app/apps/pos-web/dist ./web/pos

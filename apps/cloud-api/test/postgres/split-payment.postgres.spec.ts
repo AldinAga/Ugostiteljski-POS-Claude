@@ -379,7 +379,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
   describe('offline voids verify the signed employee assertion on sync (real queries)', () => {
     async function voidSetup() {
       const { tenantId, locationId, orderId, cashSessionId } = await seed();
-      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const sync = new SyncService(
+        db,
+        new OrderService(db),
+        payments,
+        assertionService(),
+        {} as any
+      );
       const deviceId = crypto.randomUUID();
       const paymentId = crypto.randomUUID();
       await sync.ingestEvent(
@@ -566,7 +572,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
   describe('C1: a synced void that arrives after the cloud closed the order', () => {
     it('out of order through SyncService: captures close the order, then the void reverses it and the order stays closed', async () => {
       const { tenantId, locationId, orderId, cashSessionId } = await seed();
-      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const sync = new SyncService(
+        db,
+        new OrderService(db),
+        payments,
+        assertionService(),
+        {} as any
+      );
       const manager = await signedEmployee(tenantId, ['payments.void']);
       // The authenticated device (SyncDeviceAuthGuard); the envelope's gatewayId is 'gw-test'.
       const deviceId = crypto.randomUUID();
@@ -1020,7 +1032,8 @@ describe('Split payment (PaymentService) on Postgres', () => {
         db,
         new OrderService(db, undefined, inventory),
         new PaymentService(db, undefined, inventory),
-        assertionService()
+        assertionService(),
+        {} as any
       );
       const deviceId = crypto.randomUUID();
       const voidEvent = syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
@@ -1078,7 +1091,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
     // dead-lettered). A 404 here was retried forever at the head of the order's queue.
     it('a void of an item the cloud never got, on an order it has, is refused 422 and audited', async () => {
       const s = await seedWithItemAndTable();
-      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const sync = new SyncService(
+        db,
+        new OrderService(db),
+        payments,
+        assertionService(),
+        {} as any
+      );
       const manager = await signedEmployee(s.tenantId, ['orders.cancel_sent_item']);
       const deviceId = crypto.randomUUID();
       const event = syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
@@ -1101,7 +1120,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
 
     it('a void whose ORDER has not arrived yet still fails 404 for retry and records nothing', async () => {
       const s = await seedWithItemAndTable();
-      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const sync = new SyncService(
+        db,
+        new OrderService(db),
+        payments,
+        assertionService(),
+        {} as any
+      );
       const manager = await signedEmployee(s.tenantId, ['orders.cancel_sent_item']);
       const event = syncEvent(s.tenantId, crypto.randomUUID(), 'order.item_voided.offline', {
         clientItemId: crypto.randomUUID(),
@@ -1117,7 +1142,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
     it('an item of ANOTHER tenant is not "found" through a forged order id (still 404)', async () => {
       const victim = await seedWithItemAndTable();
       const attacker = await seed();
-      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const sync = new SyncService(
+        db,
+        new OrderService(db),
+        payments,
+        assertionService(),
+        {} as any
+      );
       const manager = await signedEmployee(attacker.tenantId, ['orders.cancel_sent_item']);
 
       await expect(
@@ -1139,7 +1170,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
 
     it('a payment void whose capture never arrived, on an order the cloud has, is refused 422', async () => {
       const s = await seed();
-      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const sync = new SyncService(
+        db,
+        new OrderService(db),
+        payments,
+        assertionService(),
+        {} as any
+      );
       const manager = await signedEmployee(s.tenantId, ['payments.void']);
       const event = syncEvent(s.tenantId, s.orderId, 'order.payment_voided.offline', {
         clientPaymentId: crypto.randomUUID(),
@@ -1156,7 +1193,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
     it('a payment void whose ORDER has not arrived (or is another tenant’s) still fails 404', async () => {
       const s = await seed();
       const other = await seed();
-      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const sync = new SyncService(
+        db,
+        new OrderService(db),
+        payments,
+        assertionService(),
+        {} as any
+      );
       const manager = await signedEmployee(s.tenantId, ['payments.void']);
       for (const orderId of [crypto.randomUUID(), other.orderId]) {
         await expect(
@@ -1175,7 +1218,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
     it('a void for an item of an order the cloud already closed is rejected and audited, item untouched', async () => {
       const s = await seedWithItemAndTable();
       await payments.capturePayment({ ...s, amountMinor: 10000 });
-      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const sync = new SyncService(
+        db,
+        new OrderService(db),
+        payments,
+        assertionService(),
+        {} as any
+      );
       const deviceId = crypto.randomUUID();
       const event = syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
         clientItemId: s.itemIds[1],

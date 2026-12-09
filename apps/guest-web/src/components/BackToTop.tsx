@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 
-// Dugme "Nazad na vrh": pojavljuje se tek kad gost proskrola prvi ekran, vraca na vrh stranice.
-// Montira se jednom u App.tsx, pa postoji na svakoj ruti.
+/**
+ * Mount once in App so guests can return to the top from any route.
+ *
+ * @author Ald1n <https://ald1n.com>
+ */
 export function BackToTop() {
   const [visible, setVisible] = useState(false);
 

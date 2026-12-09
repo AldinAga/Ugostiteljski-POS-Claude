@@ -59,6 +59,10 @@ export default function ProcurementPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [receiving, setReceiving] = useState<PurchaseOrder | null>(null);
   const [receiveError, setReceiveError] = useState<string | null>(null);
+  const [orderFormVersion, setOrderFormVersion] = useState(0);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [receiving, setReceiving] = useState<PurchaseOrder | null>(null);
+  const [receiveError, setReceiveError] = useState<string | null>(null);
   const [lines, setLines] = useState<CreatePurchaseOrderLineDto[]>([
     { inventoryProductId: '', quantity: 1, unitCostMinor: 0 },
   ]);
@@ -94,8 +98,9 @@ export default function ProcurementPage() {
 
   async function onCreateOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const orderForm = event.currentTarget;
     setError(null);
-    const form = new FormData(event.currentTarget);
+    const form = new FormData(orderForm);
     const validLines = lines.filter((line) => line.inventoryProductId && line.quantity > 0);
     if (validLines.length === 0) {
       setError('Dodajte barem jednu stavku.');
@@ -114,7 +119,9 @@ export default function ProcurementPage() {
         })),
       });
       setLines([{ inventoryProductId: '', quantity: 1, unitCostMinor: 0 }]);
-      event.currentTarget.reset();
+      orderForm.reset();
+      // Reset the date's React state together with the native form controls.
+      setOrderFormVersion((version) => version + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kreiranje naloga nije uspelo.');
     }
@@ -191,7 +198,7 @@ export default function ProcurementPage() {
           {canCreatePo && (
             <form onSubmit={onCreateOrder} className="space-y-3 admin-card p-6">
               <h2 className="font-semibold text-gray-900 dark:text-white">Nova narudžbenica</h2>
-              <div className="grid gap-3 md:grid-cols-3">
+              <div className="grid gap-3 md:grid-cols-3 md:items-end md:[&>select]:mb-5">
                 <select
                   name="supplierId"
                   className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
@@ -214,7 +221,15 @@ export default function ProcurementPage() {
                     </option>
                   ))}
                 </select>
-                <DateField name="expectedDeliveryDate" aria-label="Očekivana isporuka" optional />
+                <div className="flex flex-col">
+                  <label
+                    htmlFor="po-expected-delivery"
+                    className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    Očekivana isporuka
+                  </label>
+                  <DateField key={orderFormVersion} id="po-expected-delivery" name="expectedDeliveryDate" optional />
+                </div>
               </div>
               {lines.map((line, index) => (
                 <div key={index} className="grid gap-3 md:grid-cols-3">

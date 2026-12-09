@@ -78,6 +78,9 @@ backend() {
   # tsc does not copy non-TS assets; runMigrations() reads schema.sql next to
   # dist/database/migrate.js at boot.
   cp apps/site-gateway/src/database/schema.sql "$STAGE/api/app/site-gateway/dist/database/schema.sql"
+  # Copy the font assets explicitly so deploy's package-file filter cannot drop them.
+  mkdir -p "$STAGE/api/app/site-gateway/dist/assets/fonts"
+  cp -a "apps/site-gateway/src/assets/fonts/." "$STAGE/api/app/site-gateway/dist/assets/fonts/"
 
   # The till and the kitchen screen as the gateway serves them at /kasa/ and /kuhinja/
   # (infrastructure/docker/Dockerfile.site-gateway does the same). VITE_SERVED_BY_GATEWAY=1 sets

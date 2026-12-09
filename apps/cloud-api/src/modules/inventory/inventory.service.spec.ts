@@ -28,6 +28,7 @@ const mockDatabase = () => {
     select: jest.fn(),
     from: jest.fn(() => mock),
     where: jest.fn(() => mock),
+    for: jest.fn(() => mock),
     and: jest.fn(() => mock),
     or: jest.fn(() => mock),
     orderBy: jest.fn(() => mock),
@@ -347,7 +348,9 @@ describe('InventoryService', () => {
       mockDb.__queryResult = [
         { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
       ];
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...adjustmentData }]);
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-123', ...adjustmentData }])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       await service['recordAdjustment'](adjustmentData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
@@ -379,7 +382,9 @@ describe('InventoryService', () => {
       mockDb.__queryResult = [
         { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
       ];
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-125', ...adjustmentData }]);
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-125', ...adjustmentData }])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       await service['recordAdjustment'](adjustmentData);
 
       expect(mockDb.values).toHaveBeenCalledWith(
@@ -402,7 +407,9 @@ describe('InventoryService', () => {
       mockDb.__queryResult = [
         { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
       ];
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-124', ...wastageData }]);
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-124', ...wastageData }])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       await service['recordWastage'](wastageData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
@@ -433,10 +440,12 @@ describe('InventoryService', () => {
       mockDb.__queryResult = [
         { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
       ];
-      mockDb.returning.mockResolvedValueOnce([
-        { id: 'mov-126', type: 'transfer_out' },
-        { id: 'mov-127', type: 'transfer_in' },
-      ]);
+      mockDb.returning
+        .mockResolvedValueOnce([
+          { id: 'mov-126', type: 'transfer_out' },
+          { id: 'mov-127', type: 'transfer_in' },
+        ])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       const result = await service['recordTransfer'](transferData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
@@ -762,6 +771,43 @@ describe('InventoryService', () => {
         });
       });
 
+      it('accepts a partially_received order (second receipt) and locks the row', async () => {
+        const lines = [
+          {
+            id: 'line-1',
+            inventoryProductId: null,
+            quantity: '10',
+            receivedQuantity: '10',
+            unitCostMinor: 100,
+          },
+        ];
+        const queue: any[][] = [[{ ...ORDER_ROW, status: 'partially_received' }], lines, lines];
+        mockDb.then = (f: any, r: any) => Promise.resolve(queue.shift() ?? lines).then(f, r);
+        mockDb.returning.mockResolvedValue([{ ...ORDER_ROW, status: 'received' }]);
+
+        await service['receivePurchaseOrder'](PO, TENANT, {
+          warehouseId: WAREHOUSE,
+          receivedByLine: { 'line-1': 6 },
+        });
+
+        expect(mockDb.for).toHaveBeenCalledWith('update');
+        // Predicate evaluation is proven against real SQL in po-receive-partial.postgres.spec.ts.
+      });
+
+      it.each(['received', 'cancelled', 'draft'])(
+        'rejects receipt of a %s order with a clear Conflict',
+        async (status) => {
+          const queue: any[][] = [[], [{ status }]];
+          mockDb.then = (f: any, r: any) => Promise.resolve(queue.shift() ?? []).then(f, r);
+          await expect(
+            service['receivePurchaseOrder'](PO, TENANT, {
+              warehouseId: WAREHOUSE,
+              receivedByLine: { 'line-1': 1 },
+            })
+          ).rejects.toThrow(/cannot be received in status/);
+        }
+      );
+
       it('does not let a notification-pipeline failure break the receipt that already committed', async () => {
         primeReceive([
           {
@@ -823,7 +869,9 @@ describe('InventoryService', () => {
         inventoryProductId: 'product-123',
       };
 
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...params }]);
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-123', ...params }])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       const result = await service['inventoryMovements'](params.tenantId, {
         inventoryProductId: params.inventoryProductId,
       });
@@ -837,9 +885,11 @@ describe('InventoryService', () => {
 
   describe('postStockCount', () => {
     it("should apply each counted line's variance as a quantity_on_hand delta and record a count_correction movement", async () => {
-      mockDb.returning.mockResolvedValueOnce([
-        { id: 'count-1', tenantId: 'tenant-123', warehouseId: 'warehouse-123', status: 'posted' },
-      ]);
+      mockDb.returning
+        .mockResolvedValueOnce([
+          { id: 'count-1', tenantId: 'tenant-123', warehouseId: 'warehouse-123', status: 'posted' },
+        ])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       mockDb.__queryResult = [
         {
           id: 'line-1',
