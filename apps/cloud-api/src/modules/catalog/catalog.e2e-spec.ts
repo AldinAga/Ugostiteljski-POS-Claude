@@ -89,6 +89,9 @@ function collectConstraints(cond: any): Constraint[] {
         col = jsColumnName(chunk);
       } else if (isParamChunk(chunk)) {
         values.push(chunk.value);
+      } else if (Array.isArray(chunk)) {
+        // inArray(col, ids) puts its Params in a plain array chunk.
+        for (const p of chunk) if (isParamChunk(p)) values.push(p.value);
       } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
         walk(chunk);
       }
@@ -98,8 +101,7 @@ function collectConstraints(cond: any): Constraint[] {
 }
 
 function matchRow(row: Row, c: Constraint): boolean {
-  const actual = row[c.col];
-  return c.values.length > 0 && c.values[0] === actual;
+  return c.values.length > 0 && c.values.includes(row[c.col]);
 }
 
 const PG_UNIQUE_VIOLATION = '23505';
@@ -143,10 +145,13 @@ function createStore() {
 
   const projectRows = (rows: Row[], projection?: any): Row[] => {
     if (!projection) return rows;
-    return rows.map(() => {
+    return rows.map((row) => {
       const out: Row = {};
       for (const [k, v] of Object.entries(projection)) {
-        if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
+        if (isColumnChunk(v)) {
+          // A selected column reads the row; the foreign-id checks select { id }.
+          out[k] = row[jsColumnName(v)];
+        } else if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
           const text = (v as any).queryChunks
             .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
             .join(' ');

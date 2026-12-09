@@ -134,6 +134,9 @@ function collectConstraints(cond: any): Constraint[] {
         col = jsColumnName(chunk);
       } else if (isParamChunk(chunk)) {
         values.push(chunk.value);
+      } else if (Array.isArray(chunk)) {
+        // inArray(col, ids) puts its Params in a plain array chunk.
+        for (const p of chunk) if (isParamChunk(p)) values.push(p.value);
       } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
         walk(chunk);
       }
@@ -143,7 +146,7 @@ function collectConstraints(cond: any): Constraint[] {
 }
 
 function matchRow(row: Row, c: Constraint): boolean {
-  return c.values.length > 0 && c.values[0] === row[c.col];
+  return c.values.length > 0 && c.values.includes(row[c.col]);
 }
 
 function isSqlObject(v: any): boolean {
@@ -250,6 +253,8 @@ function createStore() {
       return q;
     };
     q.orderBy = () => q;
+    // Row locks are meaningless against an in-memory array; receivePurchaseOrder asks for one.
+    q.for = () => q;
     q.groupBy = () => q;
     return q;
   };

@@ -370,6 +370,12 @@ function createStore() {
 
 function seedStore(store: any): void {
   store._seed(schema.locations, [{ id: LOCATION, tenantId: TENANT, code: 'LOC1' }]);
+  // OrderService.create refuses an employeeId that is not this tenant's (tenant audit, e1f8dd4a),
+  // so the fixture needs real employee rows instead of bare ids.
+  store._seed(schema.employees, [
+    { id: EMPLOYEE, tenantId: TENANT },
+    { id: MANAGER, tenantId: TENANT },
+  ]);
   store._seed(schema.areas, [{ id: AREA, locationId: LOCATION, name: 'Sala' }]);
   store._seed(schema.tables, [{ id: TABLE, areaId: AREA, number: 1, status: 'available' }]);
   store._seed(schema.products, [
