@@ -354,16 +354,26 @@ export class SyncService {
       ...rest
     } = payload as Record<string, unknown>;
     if (approver === undefined || approver === null) return rest;
-    const verdict =
+    let verdict: { ok: true } | { ok: false; reason: string } = {
+      ok: false,
+      reason: 'MISSING_FIELDS',
+    };
+    if (
       typeof approver === 'string' &&
       typeof token === 'string' &&
       typeof rest.employee_id === 'string'
-        ? this.assertions.verifyApproval(token, {
-            tenantId,
-            approverId: approver,
-            requesterId: rest.employee_id,
-          })
-        : ({ ok: false, reason: 'MISSING_FIELDS' } as const);
+    ) {
+      try {
+        verdict = this.assertions.verifyApproval(token, {
+          tenantId,
+          approverId: approver,
+          requesterId: rest.employee_id,
+        });
+      } catch {
+        // No signing key configured (503): the audit field is lost, the fiscal fact is not.
+        verdict = { ok: false, reason: 'VERIFIER_UNAVAILABLE' };
+      }
+    }
     if (!verdict.ok) {
       this.logger.warn(
         `Fiscal event mirrored without its approver: approval not verified (${verdict.reason})`

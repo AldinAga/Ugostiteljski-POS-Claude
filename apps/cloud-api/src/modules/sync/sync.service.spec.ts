@@ -1653,6 +1653,22 @@ describe('SyncService', () => {
       expect(sentToMirror().approved_by_employee_id).toBeNull();
     });
 
+    it('still mirrors the document, without an approver, when the verifier itself throws', async () => {
+      const approval = await approvalFor(MANAGER, WAITER);
+      jest.spyOn(assertions, 'verifyApproval').mockImplementation(() => {
+        throw new Error('no signing key');
+      });
+      await ingest(
+        event({
+          employee_id: WAITER,
+          approved_by_employee_id: MANAGER,
+          approval_assertion: approval,
+        })
+      );
+      expect(fiscalMirror.apply).toHaveBeenCalledTimes(1);
+      expect(sentToMirror().approved_by_employee_id).toBeNull();
+    });
+
     it('leaves an event with no approver alone', async () => {
       await ingest(event({ employee_id: WAITER }));
       expect(sentToMirror().approved_by_employee_id ?? null).toBeNull();
