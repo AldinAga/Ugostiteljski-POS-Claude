@@ -297,15 +297,6 @@ export function MenuPage() {
                         {item.modifiers.map((m) => m.name).join(', ')}
                       </span>
                     )}
-                    <input
-                      className="guest-cart-item-note"
-                      type="text"
-                      maxLength={200}
-                      placeholder="Napomena (opciono)"
-                      aria-label={`Napomena za ${item.productName}`}
-                      value={item.note}
-                      onChange={(e) => setNote(item.id, e.target.value)}
-                    />
                   </span>
                   <div className="guest-cart-item-controls">
                     <button
@@ -329,6 +320,16 @@ export function MenuPage() {
                   <span className="guest-cart-item-price">
                     {formatMinor(item.quantity * item.unitPriceMinor, currency)}
                   </span>
+                  {/* Own full-width row: inside the name column it was squeezed to a few characters. */}
+                  <input
+                    className="guest-cart-item-note"
+                    type="text"
+                    maxLength={200}
+                    placeholder="Napomena (opciono)"
+                    aria-label={`Napomena za ${item.productName}`}
+                    value={item.note}
+                    onChange={(e) => setNote(item.id, e.target.value)}
+                  />
                 </div>
               ))}
             </div>

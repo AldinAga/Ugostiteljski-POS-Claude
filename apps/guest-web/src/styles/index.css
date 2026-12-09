@@ -807,12 +807,14 @@ button {
 
 .guest-cart-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-md);
 }
 
 .guest-cart-item-name {
   flex: 1;
+  min-width: 0;
   font-size: var(--font-size-md);
   font-weight: 600;
 }
@@ -1124,7 +1126,7 @@ button {
   font-size: var(--font-size-md);
 }
 .guest-cart-item-note {
-  margin-top: var(--spacing-xs);
+  flex: 1 0 100%;
   min-height: 40px;
   font-size: var(--font-size-sm);
   font-weight: 400;
