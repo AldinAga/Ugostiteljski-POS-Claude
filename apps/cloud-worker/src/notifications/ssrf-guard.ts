@@ -11,21 +11,54 @@ export function isBlockedAddress(ip: string): boolean {
   const v = ip.replace(/^\[|\]$/g, '').toLowerCase();
   if (isIP(v) === 4) return isBlockedV4(v);
   if (isIP(v) !== 6) return true; // unparseable: fail closed
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
-  if (mapped?.[1]) return isBlockedV4(mapped[1]);
-  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v);
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1]!, 16);
-    const lo = parseInt(mappedHex[2]!, 16);
-    return isBlockedV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  const bytes = parseIPv6(v);
+  if (!bytes) return true; // unparseable: fail closed
+  const v4 = (o: number) => `${bytes[o]}.${bytes[o + 1]}.${bytes[o + 2]}.${bytes[o + 3]}`;
+  const zeros = (from: number, to: number) => bytes.slice(from, to).every((x) => x === 0);
+  // ::/96 (also :: and ::1) and ::ffff:0:0/96 (mapped): the embedded IPv4 decides.
+  if (zeros(0, 12)) return isBlockedV4(v4(12));
+  if (zeros(0, 10) && bytes[10] === 255 && bytes[11] === 255) return isBlockedV4(v4(12));
+  // ::ffff:0:0:0/96 SIIT-translated: same idea as mapped, with the ffff in the other half.
+  if (zeros(0, 8) && bytes[8] === 255 && bytes[9] === 255 && zeros(10, 12)) {
+    return isBlockedV4(v4(12));
   }
-  if (v === '::' || v === '::1') return true;
-  const first = parseInt(v.split(':')[0] || '0', 16);
+  if (bytes[0] === 0 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b) {
+    // 64:ff9b::/96 NAT64 carries an IPv4 that decides; 64:ff9b:1::/48 is local-use
+    // translation space with no public meaning, so it is refused outright.
+    return zeros(4, 12) ? isBlockedV4(v4(12)) : true;
+  }
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) return isBlockedV4(v4(2)); // 6to4 2002::/16
+  const first = (bytes[0]! << 8) | bytes[1]!;
   return (
     (first & 0xfe00) === 0xfc00 || // fc00::/7 ULA
     (first & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+    (first & 0xffc0) === 0xfec0 || // fec0::/10 deprecated site-local
     (first & 0xff00) === 0xff00 // ff00::/8 multicast
   );
+}
+
+/** Expands an IPv6 literal (incl. a trailing dotted IPv4) to 16 bytes, or null if malformed. */
+function parseIPv6(v: string): number[] | null {
+  let s = v;
+  const tail = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (tail) {
+    const [p, q, r, t] = tail.slice(1).map(Number) as [number, number, number, number];
+    s = s.slice(0, tail.index) + ((p << 8) | q).toString(16) + ':' + ((r << 8) | t).toString(16);
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const rest = halves[1] ? halves[1].split(':') : [];
+  const fill = 8 - head.length - rest.length;
+  if (halves.length === 1 ? head.length !== 8 : fill < 1) return null; // '::' stands for >= 1 group
+  const groups = [...head, ...Array<string>(halves.length === 2 ? fill : 0).fill('0'), ...rest];
+  const bytes: number[] = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    const n = parseInt(g, 16);
+    bytes.push(n >> 8, n & 255);
+  }
+  return bytes.length === 16 ? bytes : null;
 }
 
 function isBlockedV4(ip: string): boolean {
@@ -61,6 +94,7 @@ export async function checkOutboundUrl(
     return 'Webhook URL is not a valid URL';
   }
   if (url.protocol !== 'https:') return 'Webhook URL must use https';
+  if (url.username || url.password) return 'Webhook URL must not contain credentials';
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (isIP(host)) {
     return isBlockedAddress(host) ? 'Webhook host is a private or internal address' : null;
@@ -142,6 +176,7 @@ export function createPinnedFetch(lookup: LookupAll = defaultLookup): typeof fet
   return (async (input: unknown, init: RequestInit = {}) => {
     const url = new URL(String(input));
     if (url.protocol !== 'https:') throw new Error('Pinned fetch requires https');
+    if (url.username || url.password) throw new Error('Pinned fetch refuses URL credentials');
     // Node never calls `lookup` for an IP literal, so the connect-time hook cannot see it.
     const literal = url.hostname.replace(/^\[|\]$/g, '');
     if (isIP(literal) && isBlockedAddress(literal)) {

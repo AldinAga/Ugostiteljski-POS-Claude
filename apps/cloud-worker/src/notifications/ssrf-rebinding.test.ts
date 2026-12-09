@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HttpWebhookProvider } from './http-webhook.provider.js';
 import {
+  checkOutboundUrl,
   createPinnedFetch,
   createPinnedLookup,
   describeNetworkError,
+  isBlockedAddress,
   type LookupAll,
 } from './ssrf-guard.js';
 
@@ -54,5 +56,50 @@ describe('pinned lookup callback shape', () => {
   it('refuses when any of the answers is internal', async () => {
     const [err] = await call(vi.fn().mockResolvedValue([...PUBLIC, ...LOOPBACK]), { all: true });
     expect((err as { code: string }).code).toBe('ESSRFBLOCKED');
+  });
+});
+
+describe('isBlockedAddress embedded IPv4 ranges', () => {
+  it.each([
+    ['::ffff:10.0.0.1', true],
+    ['::ffff:a00:1', true],
+    ['0:0:0:0:0:ffff:7f00:1', true],
+    ['::ffff:93.184.216.34', false],
+    ['::127.0.0.1', true],
+    ['::7f00:1', true],
+    ['64:ff9b::a00:1', true],
+    ['64:ff9b::10.0.0.1', true],
+    ['64:ff9b::5db8:d822', false],
+    ['64:ff9b:1::1', true],
+    ['64:ff9b:1:ffff::5db8:d822', true],
+    ['2002:7f00:1::1', true],
+    ['2002:a00:1::', true],
+    ['::ffff:0:a00:1', true],
+    ['::ffff:0:5db8:d822', false],
+    ['fec0::1', true],
+    ['::1:2:3:4:5:6:7:8', true],
+    ['2002:5db8:d822::1', false],
+    ['2606:4700::1111', false],
+    ['[::1]', true],
+    ['not-an-ip', true],
+  ])('%s blocked=%s', (ip, blocked) => {
+    expect(isBlockedAddress(ip)).toBe(blocked);
+  });
+});
+
+describe('URL credentials', () => {
+  it('checkOutboundUrl refuses userinfo', async () => {
+    const lookup: LookupAll = vi.fn().mockResolvedValue(PUBLIC);
+    expect(await checkOutboundUrl('https://user:pass@hooks.example.com/x', lookup)).toMatch(
+      /credentials/
+    );
+    expect(await checkOutboundUrl('https://hooks.example.com/x', lookup)).toBeNull();
+  });
+
+  it('the pinned fetch refuses userinfo before connecting', async () => {
+    const pinned = createPinnedFetch(vi.fn());
+    await expect(pinned('https://u:p@hooks.example.com/x', { method: 'POST' })).rejects.toThrow(
+      /credentials/
+    );
   });
 });
