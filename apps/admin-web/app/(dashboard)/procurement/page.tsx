@@ -60,9 +60,6 @@ export default function ProcurementPage() {
   const [receiving, setReceiving] = useState<PurchaseOrder | null>(null);
   const [receiveError, setReceiveError] = useState<string | null>(null);
   const [orderFormVersion, setOrderFormVersion] = useState(0);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [receiving, setReceiving] = useState<PurchaseOrder | null>(null);
-  const [receiveError, setReceiveError] = useState<string | null>(null);
   const [lines, setLines] = useState<CreatePurchaseOrderLineDto[]>([
     { inventoryProductId: '', quantity: 1, unitCostMinor: 0 },
   ]);
