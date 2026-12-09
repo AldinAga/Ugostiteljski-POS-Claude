@@ -28,6 +28,7 @@ const mockDatabase = () => {
     select: jest.fn(),
     from: jest.fn(() => mock),
     where: jest.fn(() => mock),
+    for: jest.fn(() => mock),
     and: jest.fn(() => mock),
     or: jest.fn(() => mock),
     orderBy: jest.fn(() => mock),
@@ -769,6 +770,43 @@ describe('InventoryService', () => {
           recovered: true,
         });
       });
+
+      it('accepts a partially_received order (second receipt) and locks the row', async () => {
+        const lines = [
+          {
+            id: 'line-1',
+            inventoryProductId: null,
+            quantity: '10',
+            receivedQuantity: '10',
+            unitCostMinor: 100,
+          },
+        ];
+        const queue: any[][] = [[{ ...ORDER_ROW, status: 'partially_received' }], lines, lines];
+        mockDb.then = (f: any, r: any) => Promise.resolve(queue.shift() ?? lines).then(f, r);
+        mockDb.returning.mockResolvedValue([{ ...ORDER_ROW, status: 'received' }]);
+
+        await service['receivePurchaseOrder'](PO, TENANT, {
+          warehouseId: WAREHOUSE,
+          receivedByLine: { 'line-1': 6 },
+        });
+
+        expect(mockDb.for).toHaveBeenCalledWith('update');
+        // Predicate evaluation is proven against real SQL in po-receive-partial.postgres.spec.ts.
+      });
+
+      it.each(['received', 'cancelled', 'draft'])(
+        'rejects receipt of a %s order with a clear Conflict',
+        async (status) => {
+          const queue: any[][] = [[], [{ status }]];
+          mockDb.then = (f: any, r: any) => Promise.resolve(queue.shift() ?? []).then(f, r);
+          await expect(
+            service['receivePurchaseOrder'](PO, TENANT, {
+              warehouseId: WAREHOUSE,
+              receivedByLine: { 'line-1': 1 },
+            })
+          ).rejects.toThrow(/cannot be received in status/);
+        }
+      );
 
       it('does not let a notification-pipeline failure break the receipt that already committed', async () => {
         primeReceive([
