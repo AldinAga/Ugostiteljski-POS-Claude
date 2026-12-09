@@ -20,7 +20,7 @@ import {
 } from 'node:fs';
 import { builtinModules, createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import AdmZip from 'adm-zip';
 
@@ -389,13 +389,14 @@ export function versionAtLeast(actual, minimum) {
 }
 
 /** ISCC flags (the .iss path is appended by the caller). Signing only when a command is given. */
+// stageDir is a Windows path (Inno Setup runs only there); win32 keeps the unit test valid on a Linux runner.
 export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signCommand }) {
   const args = [
     `/DAppVersion=${version}`,
     `/DCloudApiUrl=${cloudApiUrl}`,
     `/DAdminWebUrl=${adminWebUrl}`,
     `/DStageDir=${stageDir}`,
-    `/O${dirname(stageDir)}`,
+    `/O${win32.dirname(stageDir)}`,
   ];
   if (signCommand) args.push(`/Sugpos=${signCommand}`, '/DSignToolName=ugpos');
   return args;

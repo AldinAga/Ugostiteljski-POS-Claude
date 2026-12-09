@@ -294,12 +294,14 @@ const ALLOWED_TRUSTEES = new Map([
  * three must be present. A localized "Everyone"/"Users" is an unknown SID here, so it is refused.
  */
 export function checkAclSddl(root: string, saved: string): string | null {
-  const dacl = saved.split(/\r?\n/).find((l) => /^﻿?D:[A-Z]*\(/.test(l.trim()));
+  const dacl = saved.split(/\r?\n/).find((l) => /^\uFEFF?D:[A-Z]*\(/.test(l.trim()));
   const trustees = [...(dacl ?? '').matchAll(/\(([^()]*)\)/g)].map(
     (m) => m[1]!.split(';')[5]?.toUpperCase() ?? ''
   );
   // icacls /save may or may not carry the owner; when it does, only SYSTEM/Administrators pass.
-  const owner = /(?:^|\r?\n)﻿?O:([^:\r\n]*?)(?:G:|D:|S:|$|\r?\n)/.exec(saved)?.[1]?.toUpperCase();
+  const owner = /(?:^|\r?\n)\uFEFF?O:([^:\r\n]*?)(?:G:|D:|S:|$|\r?\n)/
+    .exec(saved)?.[1]
+    ?.toUpperCase();
   if (owner !== undefined && !['SY', 'BA', SYSTEM_SID, ADMINISTRATORS_SID].includes(owner)) {
     return `Vlasnik foldera ${root} nije SYSTEM ni Administratori (${owner}).`;
   }
@@ -659,9 +661,9 @@ export function rootProblem(root: string): string | null {
  */
 export function reparseProblem(root: string, lstat: typeof lstatSync = lstatSync): string | null {
   const dirs = [
-    path.dirname(root),
+    path.win32.dirname(root),
     root,
-    ...['logs', 'installs', 'data'].map((n) => path.join(root, n)),
+    ...['logs', 'installs', 'data'].map((n) => path.win32.join(root, n)),
   ];
   for (const dir of dirs) {
     let isLink = false;

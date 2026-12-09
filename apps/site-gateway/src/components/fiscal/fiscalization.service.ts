@@ -35,6 +35,7 @@ import type {
   FiscalProfileRow,
   InvoiceType,
   TransactionType,
+  PaymentType,
 } from './types.js';
 import { FiscalProviderError } from './types.js';
 import { MockFiscalizationProvider } from './mock-provider.js';

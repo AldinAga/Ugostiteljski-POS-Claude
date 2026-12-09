@@ -27,6 +27,7 @@ export interface AdvanceDraft {
 }
 
 /** "1200" or "1.200,50" or "1200,5" (whole dinars + optional 1-2 decimals) -> minor units, else null. */
+// eslint-disable-next-line react-refresh/only-export-components -- pure helper, imported by tests and sibling modules
 export function parseAmountMinor(text: string): number | null {
   const cleaned = text.trim().replace(/\./g, '').replace(',', '.');
   if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
