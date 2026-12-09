@@ -1031,7 +1031,7 @@ describe('fiscal till flows (gateway)', () => {
     });
 
     it.each([
-      ['another document', (id: string) => approval('some-other-doc')],
+      ['another document', (_id: string) => approval('some-other-doc')],
       ['another cashier', (id: string) => approval(id, { requester_id: 'emp-2' })],
       ['another tenant', (id: string) => approval(id, { tenant_id: 'tenant-other' })],
       [
