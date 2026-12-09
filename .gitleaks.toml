@@ -9,7 +9,7 @@ description = "Fake secrets used as fixtures in redaction and crash-reporter tes
 paths = [
   '''apps/admin-web/lib/__tests__/crash-reporter\.test\.ts''',
   '''apps/(kds-web|pos-web|owner-mobile)/src/utils/crashReporter\.test\.ts''',
-  '''apps/cloud-api/src/common/logging/(pino-logger|redaction)\.spec\.ts''',
+  '''apps/cloud-api/src/common/logging/(pino-logger\.service|redaction)\.spec\.ts''',
   '''apps/cloud-api/src/modules/telemetry/(route-template\.spec|telemetry\.e2e-spec)\.ts''',
   '''apps/site-gateway/src/core/shutdown\.test\.ts''',
 ]
