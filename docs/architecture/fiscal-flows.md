@@ -91,11 +91,12 @@ The cloud only puts a key into an assertion if it is listed in `GATEWAY_ENFORCED
 (`apps/cloud-api/src/modules/auth/employee-assertion.service.ts`), which now holds
 `pos.payments.refund` and `pos.fiscal.copy` next to the older void keys.
 
-| Key                   | Gates                                                   | Held by default                                                                                                                                                         |
-| --------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pos.payments.refund` | Storno (gateway checks the assertion)                   | Owner and admin only (they bypass RBAC). No seeded role has it.                                                                                                         |
-| `pos.fiscal.copy`     | Copy (gateway checks the assertion)                     | Migration 0052 grants it to every role that already holds `payments.create`, in both `role_permissions` and the `roles.permissions` blob. The demo cashier role has it. |
-| `pos.fiscal.advance`  | Advance (till hides the button; gateway does not check) | Nobody by default; owner and admin bypass RBAC.                                                                                                                         |
+| Key                           | Gates                                                             | Held by default                                                                                                                                                         |
+| ----------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pos.payments.refund`         | Storno (gateway checks the assertion)                             | Owner and admin only (they bypass RBAC). No seeded role has it.                                                                                                         |
+| `pos.payments.refund.approve` | Supervisor approval of a storno (cloud checks the PIN, section 6) | Migration 0054 grants it to every role holding `settings.manage`; owner and admin bypass RBAC.                                                                          |
+| `pos.fiscal.copy`             | Copy (gateway checks the assertion)                               | Migration 0052 grants it to every role that already holds `payments.create`, in both `role_permissions` and the `roles.permissions` blob. The demo cashier role has it. |
+| `pos.fiscal.advance`          | Advance (till hides the button; gateway does not check)           | Nobody by default; owner and admin bypass RBAC.                                                                                                                         |
 
 Migration 0052 adds the catalog rows for `pos.fiscal.copy` and `pos.fiscal.advance`;
 `pos.payments.refund` was already in the catalog. See the runbook for granting keys to a role.
