@@ -1,4 +1,5 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 
 export type LookupAll = (host: string) => Promise<Array<{ address: string; family: number }>>;
@@ -46,8 +47,8 @@ function isBlockedV4(ip: string): boolean {
 /**
  * Returns a human-readable refusal reason, or null if the URL may be fetched.
  * Never includes the URL (it may carry a token) — only the host class.
- * shortcut: fetch re-resolves DNS itself, so a rebind between this check and the
- * connect is still possible; closing it needs an undici dispatcher with a pinned lookup.
+ * This is the early, readable refusal. The check that closes DNS rebinding is
+ * createPinnedFetch: it validates the address the socket actually connects to.
  */
 export async function checkOutboundUrl(
   rawUrl: string,
@@ -91,4 +92,66 @@ export function describeNetworkError(error: unknown): string {
   const code = e?.code ?? e?.cause?.code;
   const name = e?.name ?? 'Error';
   return code ? `${name} ${code}` : name;
+}
+
+/**
+ * fetch-compatible POST for webhook delivery that cannot be DNS-rebound.
+ *
+ * checkOutboundUrl resolves the host once and plain fetch resolves it again, so a
+ * name that answers public first and 127.0.0.1 second passes the check and then
+ * connects internally. Here the socket's own lookup does the validation, and the
+ * address it returns is the address it connects to — there is no second resolution.
+ * shortcut: handles only what the webhook provider sends (string body, headers
+ * object, abort signal, no redirects); widen it before reusing it for anything else.
+ */
+export function createPinnedFetch(lookup: LookupAll = defaultLookup): typeof fetch {
+  return (async (input: unknown, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    if (url.protocol !== 'https:') throw new Error('Pinned fetch requires https');
+    // Node never calls `lookup` for an IP literal, so the connect-time hook cannot see it.
+    const literal = url.hostname.replace(/^\[|\]$/g, '');
+    if (isIP(literal) && isBlockedAddress(literal)) {
+      throw Object.assign(new Error('blocked address'), { code: 'ESSRFBLOCKED' });
+    }
+    return new Promise<Response>((resolve, reject) => {
+      const req = httpsRequest(
+        url,
+        {
+          method: init.method ?? 'POST',
+          headers: init.headers as Record<string, string>,
+          signal: init.signal ?? undefined,
+          lookup: (name, _opts, cb) => {
+            const resolveAll = isIP(name)
+              ? Promise.resolve([{ address: name, family: isIP(name) }])
+              : lookup(name);
+            resolveAll.then(
+              (addrs) => {
+                const bad = addrs.length === 0 || addrs.some((a) => isBlockedAddress(a.address));
+                if (bad) {
+                  const err = Object.assign(new Error('blocked address'), { code: 'ESSRFBLOCKED' });
+                  cb(err as NodeJS.ErrnoException, '', 0);
+                } else {
+                  cb(null, addrs[0]!.address, addrs[0]!.family);
+                }
+              },
+              (e) => cb(e as NodeJS.ErrnoException, '', 0)
+            );
+          },
+        } as Parameters<typeof httpsRequest>[1],
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => {
+            const status = res.statusCode ?? 0;
+            const noBody = status === 204 || status === 205 || status === 304;
+            resolve(new Response(noBody ? null : Buffer.concat(chunks), { status }));
+          });
+          res.on('error', reject);
+        }
+      );
+      req.on('error', reject);
+      if (init.body != null) req.write(init.body as string);
+      req.end();
+    });
+  }) as typeof fetch;
 }
