@@ -1,0 +1,85 @@
+# HTTPS za cloud-api na pos.ald1n.com (Caddy, automatski Let's Encrypt).
+# Plan i objašnjenja: docs/superpowers/plans/2026-12-09-https-pos-ald1n-com.md
+#
+# Caddy radi u host mrežnom režimu na visokim portovima (DSM drži 80/443):
+#   spolja 80  -> ruter -> NAS:18080 (HTTP-01 izazov + preusmerenje na https)
+#   spolja 443 -> ruter -> NAS:18443 (TLS)
+# Upstream je objavljeni port cloud-api kontejnera na samom NAS-u (127.0.0.1:13000).
+
+{
+	# Admin API ostaje na unix soketu da `caddy reload` radi bez novog kontejnera i bez porta 2019.
+	admin unix//tmp/caddy-admin.sock
+
+	http_port 18080
+	https_port 18443
+
+	# Ugrađeno preusmerenje bi vodilo na https://host:18443 (spoljni port je 443), pa ga isključujemo
+	# i ispod pišemo svoje.
+	auto_https disable_redirects
+
+	email {$ACME_EMAIL}
+	# Prvo pokretanje: ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory (bez limita).
+	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+}
+
+# Port 80 spolja: ACME HTTP-01 Caddy rešava pre ovog bloka, sve ostalo ide na https.
+http://pos.ald1n.com:18080 {
+	redir https://pos.ald1n.com{uri} permanent
+}
+
+# Samo za healthcheck kontejnera (Docker zove 127.0.0.1, ne dolazi spolja).
+http://127.0.0.1:18080 {
+	respond "ok" 200
+}
+
+pos.ald1n.com {
+	encode zstd gzip
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		# HSTS se uključuje TEK posle provere, vidi plan, odeljak 9. Bez includeSubDomains:
+		# na ald1n.com rade i drugi sajtovi.
+		# Strict-Transport-Security "max-age=300"
+	}
+
+	request_body {
+		max_size 25MB
+	}
+
+	log {
+		output stdout
+		format json
+	}
+
+	# Pored cloud-api rute /updates/... ovde se prepisuje na /api/v1/updates/... jer cloud-api ima
+	# globalni prefiks api/v1 (main.ts), a gateway gradi URL manifesta kao {origin}/updates/...
+	# (update-worker.ts). Ako se rutiranje u cloud-api ispravi pa /updates radi na korenu, OVAJ
+	# rewrite treba ukloniti.
+	handle /updates/* {
+		rewrite * /api/v1{uri}
+		reverse_proxy 127.0.0.1:13000
+	}
+
+	handle /api/v1/* {
+		reverse_proxy 127.0.0.1:13000 {
+			health_uri /api/v1/health/live
+			health_interval 30s
+		}
+	}
+
+	# KDS WebSocket; Caddy sam prosleđuje Upgrade.
+	handle /ws/* {
+		reverse_proxy 127.0.0.1:13000
+	}
+
+	# Javni fajlovi (logo restorana) koje cloud-api vraća kao ${PUBLIC_BASE_URL}/uploads/...
+	handle /uploads/* {
+		reverse_proxy 127.0.0.1:13000
+	}
+
+	# Sve ostalo (Swagger /api/docs, admin ruta, skeneri) ne stiže do cloud-api.
+	handle {
+		respond "Not found" 404
+	}
+}
