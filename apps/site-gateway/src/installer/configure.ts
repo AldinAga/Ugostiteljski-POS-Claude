@@ -661,9 +661,9 @@ export function rootProblem(root: string): string | null {
  */
 export function reparseProblem(root: string, lstat: typeof lstatSync = lstatSync): string | null {
   const dirs = [
-    path.dirname(root),
+    path.win32.dirname(root),
     root,
-    ...['logs', 'installs', 'data'].map((n) => path.join(root, n)),
+    ...['logs', 'installs', 'data'].map((n) => path.win32.join(root, n)),
   ];
   for (const dir of dirs) {
     let isLink = false;

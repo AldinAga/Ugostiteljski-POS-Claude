@@ -40,6 +40,7 @@ const idempotencyKey = (refundId: string) => `fiscal-refund-cashout:${refundId}`
  * when the guard refuses. Exported so the guard can be tested without a way to render the
  * buttons that the UI itself never shows for such a document.
  */
+// eslint-disable-next-line react-refresh/only-export-components -- pure helper, imported by tests and sibling modules
 export async function payOutCash(
   kind: TenderKind,
   confirmed: boolean,
