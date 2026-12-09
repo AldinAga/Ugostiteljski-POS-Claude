@@ -4,6 +4,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { LocationService } from '../tenant/location.service';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { RestaurantListQuery, RevenueSeriesQuery } from './owner.types';
+import { formatMinorExact } from '../../common/money';
 
 export interface RestaurantListItemView {
   id: string;
@@ -483,7 +484,7 @@ export class OwnerService {
         id: `payment-${row.id}`,
         type: 'payment',
         title: 'Uplata primljena',
-        description: `${locationName} - ${this.minorToMajor(row.amountMinor)} RSD`,
+        description: `${locationName} - ${formatMinorExact(row.amountMinor)}`,
         timestamp: this.toIso(row.capturedAt),
         restaurantId: row.locationId,
       });
@@ -494,7 +495,7 @@ export class OwnerService {
         id: `order-${row.id}`,
         type: 'order',
         title: `Nova porudžbina #${row.orderNumber}`,
-        description: `${locationName} - ${this.minorToMajor(row.totalMinor)} RSD`,
+        description: `${locationName} - ${formatMinorExact(row.totalMinor)}`,
         timestamp: this.toIso(row.openedAt),
         restaurantId: row.locationId,
       });

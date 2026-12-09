@@ -3,13 +3,17 @@ import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import type { Product } from '@/stores/catalog';
+import { modifierDeltaMinor, type CartModifier } from '@/utils/modifierSelection';
 
 export interface GuestCartItem {
   id: string;
   productId: string;
   productName: string;
   quantity: number;
+  /** Base price plus modifier deltas; display only, cloud-api reprices from the catalog. */
   unitPriceMinor: number;
+  modifiers: CartModifier[];
+  note: string;
 }
 
 interface OrderCreateResponse {
@@ -22,7 +26,8 @@ interface CartState {
   error: string | null;
   lastOrderId: string | null;
 
-  addProduct: (product: Product) => void;
+  addProduct: (product: Product, options?: { modifiers?: CartModifier[]; note?: string }) => void;
+  setNote: (itemId: string, note: string) => void;
   changeQuantity: (itemId: string, delta: number) => void;
   clearError: () => void;
   submitOrder: () => Promise<void>;
@@ -30,7 +35,8 @@ interface CartState {
 }
 
 function localId(): string {
-  return crypto.randomUUID();
+  // crypto.randomUUID exists only in secure contexts; over plain http (staging) it is undefined.
+  return newIdempotencyKey();
 }
 
 /** cloud-api error body: Nest's `{ message }` (a string, or a list from validation). */
@@ -50,9 +56,22 @@ export const useCartStore = create<CartState>((set, get) => ({
   // merged by productId so the cart reads as "2x Espresso," not two separate 1x lines, the
   // way a guest ordering on their own phone expects (unlike the staff POS, which asks for an
   // exact quantity up front via QuantityModal).
-  addProduct: (product) => {
+  addProduct: (product, options) => {
+    const modifiers = options?.modifiers ?? [];
+    const note = (options?.note ?? '').trim();
+    const keyOf = (mods: CartModifier[]) =>
+      mods
+        .map((m) => m.modifierId)
+        .sort()
+        .join(',');
     set((state) => {
-      const existing = state.items.find((item) => item.productId === product.id);
+      // Same product with the same choices and note merges; anything else is its own line.
+      const existing = state.items.find(
+        (item) =>
+          item.productId === product.id &&
+          item.note === note &&
+          keyOf(item.modifiers) === keyOf(modifiers)
+      );
       if (existing) {
         return {
           items: state.items.map((item) =>
@@ -68,11 +87,21 @@ export const useCartStore = create<CartState>((set, get) => ({
             productId: product.id,
             productName: product.name,
             quantity: 1,
-            unitPriceMinor: product.basePriceMinor,
+            unitPriceMinor: product.basePriceMinor + modifierDeltaMinor(modifiers),
+            modifiers,
+            note,
           },
         ],
       };
     });
+  },
+
+  setNote: (itemId, note) => {
+    set((state) => ({
+      items: state.items.map((item) =>
+        item.id === itemId ? { ...item, note: note.slice(0, 200) } : item
+      ),
+    }));
   },
 
   changeQuantity: (itemId, delta) => {
@@ -122,6 +151,8 @@ export const useCartStore = create<CartState>((set, get) => ({
           productName: item.productName,
           quantity: item.quantity,
           unitPriceMinor: item.unitPriceMinor,
+          modifiers: item.modifiers.map((m) => ({ ...m, quantity: 1 })),
+          ...(item.note.trim() ? { note: item.note.trim() } : {}),
           employeeId: session.employeeId,
         });
       }

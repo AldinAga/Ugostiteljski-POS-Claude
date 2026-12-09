@@ -10,6 +10,23 @@ export interface Category {
   isActive: boolean;
 }
 
+/** A product's modifier group as sent by GET /catalog/products. */
+export interface ProductModifierGroup {
+  id: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  isRequired: boolean;
+  displayOrder: number;
+  modifiers: Array<{
+    id: string;
+    name: string;
+    priceDeltaMinor: number;
+    isDefault: boolean;
+    displayOrder: number;
+  }>;
+}
+
 export interface Product {
   id: string;
   categoryId: string | null;
@@ -19,6 +36,7 @@ export interface Product {
   isActive: boolean;
   displayOrder: number;
   imageUrl?: string | null;
+  modifierGroups?: ProductModifierGroup[];
 }
 
 interface ProductsPage {

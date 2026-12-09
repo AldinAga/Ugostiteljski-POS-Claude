@@ -3,12 +3,25 @@ import {
   accountWord,
   formatCurrency,
   formatDate,
+  formatIsoDay,
   formatMinor,
   formatMinorExact,
   formatNumber,
   formatQuantity,
   formatTime,
 } from './index';
+
+describe('formatIsoDay', () => {
+  it('turns a business date into Serbian day format without timezone shift', () => {
+    expect(formatIsoDay('2026-11-17')).toBe('17.11.2026.');
+    expect(formatIsoDay('2026-01-01T23:59:59Z')).toBe('01.01.2026.');
+  });
+
+  it('leaves non-ISO input untouched', () => {
+    expect(formatIsoDay('')).toBe('');
+    expect(formatIsoDay('danas')).toBe('danas');
+  });
+});
 
 describe('money formatting (Serbian conventions, no Intl)', () => {
   it('formats minor units with para and thousands separators', () => {
@@ -19,11 +32,14 @@ describe('money formatting (Serbian conventions, no Intl)', () => {
     expect(formatMinorExact(null)).toBe('0,00 RSD');
   });
 
-  it('formats whole dinars', () => {
-    expect(formatCurrency(0)).toBe('0 RSD');
-    expect(formatCurrency(19850)).toBe('19.850 RSD');
-    expect(formatMinor(1985000)).toBe('19.850 RSD');
-    expect(formatMinor(-115000)).toBe('-1.150 RSD');
+  it('uses one format for major and minor units: 1.000,00 RSD', () => {
+    expect(formatCurrency(0)).toBe('0,00 RSD');
+    expect(formatCurrency(1000)).toBe('1.000,00 RSD');
+    expect(formatCurrency(19850.5)).toBe('19.850,50 RSD');
+    expect(formatMinor(100000)).toBe('1.000,00 RSD');
+    expect(formatMinor(1985000)).toBe('19.850,00 RSD');
+    expect(formatMinor(-115000)).toBe('-1.150,00 RSD');
+    expect(formatMinor(null)).toBe('0,00 RSD');
   });
 
   it('formats plain numbers and trims quantity zeros', () => {

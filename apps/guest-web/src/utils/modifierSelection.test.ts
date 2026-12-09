@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import type { ProductModifierGroup } from '@/stores/catalog';
+import {
+  defaultSelection,
+  selectedModifiers,
+  toggleModifier,
+  unmetGroupIds,
+} from './modifierSelection';
+
+const mod = (id: string, d = 0, isDefault = false) => ({
+  id,
+  name: id,
+  priceDeltaMinor: d,
+  isDefault,
+  displayOrder: 0,
+});
+const milk: ProductModifierGroup = {
+  id: 'milk',
+  name: 'Mleko',
+  minSelect: 1,
+  maxSelect: 1,
+  isRequired: true,
+  displayOrder: 1,
+  modifiers: [mod('cow'), mod('oat', 50)],
+};
+const extras: ProductModifierGroup = {
+  id: 'extras',
+  name: 'Dodaci',
+  minSelect: 0,
+  maxSelect: 2,
+  isRequired: false,
+  displayOrder: 2,
+  modifiers: [mod('a', 10), mod('b', 20), mod('c', 30)],
+};
+
+describe('modifierSelection', () => {
+  it('pre-selects a required single group and leaves optional ones empty', () => {
+    expect(defaultSelection([milk, extras])).toEqual({ milk: ['cow'], extras: [] });
+  });
+  it('a required single group cannot be cleared, only swapped', () => {
+    const s = toggleModifier(defaultSelection([milk]), milk, 'cow');
+    expect(s.milk).toEqual(['cow']);
+    expect(toggleModifier(s, milk, 'oat').milk).toEqual(['oat']);
+  });
+  it('multi-select stops at maxSelect', () => {
+    let s = defaultSelection([extras]);
+    s = toggleModifier(toggleModifier(toggleModifier(s, extras, 'a'), extras, 'b'), extras, 'c');
+    expect(s.extras).toEqual(['a', 'b']);
+  });
+  it('reports a required group with nothing chosen', () => {
+    expect(unmetGroupIds([milk], { milk: [] })).toEqual(['milk']);
+    expect(unmetGroupIds([milk], { milk: ['cow'] })).toEqual([]);
+  });
+  it('collects chosen modifiers with their group ids', () => {
+    expect(selectedModifiers([milk], { milk: ['oat'] })).toEqual([
+      { modifierId: 'oat', groupId: 'milk', name: 'oat', priceDeltaMinor: 50 },
+    ]);
+  });
+});

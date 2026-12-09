@@ -28,6 +28,7 @@ import {
   NotificationFeedItem,
   NotificationSeverity,
   NotificationStatus,
+  isEmptyDailySummary,
   isUnacknowledged,
   occurrenceLabel,
   severityLabel,
@@ -107,7 +108,7 @@ export function AlertsScreen() {
     errorMessage: 'Nije moguće učitati obaveštenja.',
   });
 
-  const items = useMemo(() => sortAlerts(feed.data ?? []), [feed.data]);
+  const items = useMemo(() => sortAlerts((feed.data ?? []).filter((i) => !isEmptyDailySummary(i))), [feed.data]);
   const summary = useMemo(() => summarizeAlerts(items), [items]);
 
   const onAcknowledge = useCallback(async (item: NotificationFeedItem) => {
@@ -155,7 +156,9 @@ export function AlertsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.filters}>
-        <LocationSwitcher />
+        <View style={styles.switcher}>
+          <LocationSwitcher />
+        </View>
         <FilterChips
           groupLabel="Status"
           options={STATUS_OPTIONS}
@@ -318,6 +321,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  switcher: { paddingHorizontal: 16 },
   filters: {
     paddingTop: 12,
     gap: 4,

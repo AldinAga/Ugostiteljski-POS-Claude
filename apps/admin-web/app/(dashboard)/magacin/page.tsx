@@ -22,6 +22,8 @@ import {
 } from '@/hooks';
 import type { InventoryProduct, Supplier, Warehouse } from '@/types';
 import { PERMISSIONS } from '@/lib/permissions';
+import { formatMinorAmount, formatQuantity } from '@/lib/money';
+import { PageHeader } from '@/components/PageHeader';
 import { useAnyPermission, usePermission } from '@/components/PermissionGate';
 
 const WAREHOUSE_TYPES: Record<string, string> = {
@@ -51,7 +53,10 @@ export default function MagacinPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">Magacin</h1>
+      <PageHeader
+        title="Magacin"
+        description="Skladišta, dobavljači, sirovine i korekcije zaliha."
+      />
 
       <div className="mb-6 flex flex-wrap gap-2">
         {(
@@ -138,7 +143,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Čuvanje skladišta nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje skladišta nije uspelo.');
     }
   }
 
@@ -150,7 +155,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
         data: { isActive: !warehouse.isActive },
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Izmjena statusa nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Izmena statusa nije uspela.');
     }
   }
 
@@ -215,7 +220,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
           </select>
           <div className="md:col-span-2">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmjene' : 'Kreiraj skladište'}
+              {editing ? 'Spremi izmene' : 'Kreiraj skladište'}
             </button>
           </div>
         </form>
@@ -361,7 +366,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Čuvanje dobavljača nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje dobavljača nije uspelo.');
     }
   }
 
@@ -373,7 +378,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
         data: { isActive: !supplier.isActive },
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Izmjena statusa nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Izmena statusa nije uspela.');
     }
   }
 
@@ -462,7 +467,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
           </label>
           <div className="md:col-span-3">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmjene' : 'Kreiraj dobavljača'}
+              {editing ? 'Spremi izmene' : 'Kreiraj dobavljača'}
             </button>
           </div>
         </form>
@@ -592,7 +597,7 @@ function ProductsTab({
     const isTracked = form.get('isTracked') !== 'off';
 
     if (!editing && (!name || !unitOfMeasureId)) {
-      setError('Naziv i jedinica mjere su obavezni.');
+      setError('Naziv i jedinica mere su obavezni.');
       return;
     }
 
@@ -634,7 +639,7 @@ function ProductsTab({
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Čuvanje artikla nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje artikla nije uspelo.');
     }
   }
 
@@ -661,7 +666,7 @@ function ProductsTab({
       });
       setBalanceFor(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unos početnog stanja nije uspio.');
+      setError(err instanceof Error ? err.message : 'Unos početnog stanja nije uspeo.');
     }
   }
 
@@ -718,7 +723,7 @@ function ProductsTab({
             required
             className={inputClass}
           >
-            <option value="">Jedinica mjere</option>
+            <option value="">Jedinica mere</option>
             {units.map((unit) => (
               <option key={unit.id} value={unit.id}>
                 {unit.name} ({unit.abbreviation})
@@ -777,7 +782,7 @@ function ProductsTab({
           </div>
           <div className="md:col-span-3">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmjene' : 'Kreiraj artikal'}
+              {editing ? 'Spremi izmene' : 'Kreiraj artikal'}
             </button>
           </div>
         </form>
@@ -811,8 +816,8 @@ function ProductsTab({
                       units.find((u) => u.id === product.unitOfMeasureId)?.abbreviation ??
                       '—'}
                   </td>
-                  <td className="px-4 py-3">{(product.purchasePriceMinor / 100).toFixed(2)}</td>
-                  <td className="px-4 py-3">{product.reorderLevel ?? '—'}</td>
+                  <td className="px-4 py-3">{formatMinorAmount(product.purchasePriceMinor)}</td>
+                  <td className="px-4 py-3">{formatQuantity(product.reorderLevel)}</td>
                   <td className="px-4 py-3">
                     <span
                       className={
@@ -967,7 +972,7 @@ function MovementsTab({
       });
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Korekcija nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Korekcija nije uspela.');
     }
   }
 
@@ -987,7 +992,7 @@ function MovementsTab({
       await recordWastage.mutateAsync({ inventoryProductId, warehouseId, quantityWasted, reason });
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Otpis nije uspio.');
+      setError(err instanceof Error ? err.message : 'Otpis nije uspeo.');
     }
   }
 
@@ -1016,7 +1021,7 @@ function MovementsTab({
       });
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Transfer nije uspio.');
+      setError(err instanceof Error ? err.message : 'Transfer nije uspeo.');
     }
   }
 
@@ -1169,7 +1174,9 @@ function MovementsTab({
             <tbody>
               {movements.map((movement) => (
                 <tr key={movement.id} className="border-b border-gray-100 dark:border-gray-700">
-                  <td className="py-2">{new Date(movement.occurredAt).toLocaleString('sr-RS')}</td>
+                  <td className="py-2">
+                    {new Date(movement.occurredAt).toLocaleString('sr-Latn-RS')}
+                  </td>
                   <td>{MOVEMENT_TYPE_LABELS[movement.type] ?? movement.type}</td>
                   <td>{productName(movement.inventoryProductId)}</td>
                   <td>
@@ -1177,7 +1184,7 @@ function MovementsTab({
                       ? `${warehouseName(movement.fromWarehouseId)} → ${warehouseName(movement.toWarehouseId)}`
                       : warehouseName(movement.warehouseId)}
                   </td>
-                  <td>{movement.quantity}</td>
+                  <td>{formatQuantity(movement.quantity)}</td>
                   <td>{movement.note ?? movement.batchRef ?? '—'}</td>
                 </tr>
               ))}

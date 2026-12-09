@@ -69,7 +69,7 @@ async function submitPin(input: HTMLElement, pin: string) {
   });
 }
 
-describe('Zaposlenici: Postavi PIN', () => {
+describe('Zaposleni: Postavi PIN', () => {
   beforeEach(() => {
     setPin.mockReset();
     setPin.mockResolvedValue({ updated: true });

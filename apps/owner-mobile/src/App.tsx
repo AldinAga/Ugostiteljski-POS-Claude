@@ -16,9 +16,13 @@ import { DeepLinkHandler } from './components/DeepLinkHandler';
 import { THEME_CONFIG } from './constants';
 import { hydrateSnapshots } from './utils/snapshotCache';
 import { hydratePreferences } from './utils/preferences';
+import { FONT_FAMILY, installWebFonts } from './utils/webFonts';
 
 // Prevent splash screen from auto-hiding
 SplashScreen.preventAutoHideAsync();
+
+// Geist on web (react-native-web would otherwise fall back to the system font).
+installWebFonts();
 
 // Show alerts that arrive while the app is open, too. Module scope: set once,
 // before any notification can be delivered.
@@ -86,10 +90,10 @@ function AppContent() {
           notification: theme.colors.error,
         },
         fonts: {
-          regular: { fontFamily: 'System', fontWeight: '400' },
-          medium: { fontFamily: 'System', fontWeight: '500' },
-          bold: { fontFamily: 'System', fontWeight: '700' },
-          heavy: { fontFamily: 'System', fontWeight: '900' },
+          regular: { fontFamily: FONT_FAMILY, fontWeight: '400' },
+          medium: { fontFamily: FONT_FAMILY, fontWeight: '500' },
+          bold: { fontFamily: FONT_FAMILY, fontWeight: '700' },
+          heavy: { fontFamily: FONT_FAMILY, fontWeight: '900' },
         },
       }}
     >

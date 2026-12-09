@@ -303,6 +303,8 @@ const EXEMPT_ROUTES = new Set<string>([
   // from the cloud link: the route is given only the address and hostname, nothing else.
   'GET /nalepnica',
   'GET /nalepnica.js',
+  // The shared "Nazad na vrh" script of the three pages above: static, no data and no secret.
+  'GET /to-top.js',
   // What the setup page needs to say who this gateway belongs to. By design it carries only
   // names, the licence yes/no and a 4-character fingerprint: no ids, no credential. RESIDUAL RISK,
   // accepted: a guest on the LAN can read the restaurant's name.

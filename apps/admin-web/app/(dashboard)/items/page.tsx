@@ -10,6 +10,8 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { formatMinorAmount, formatQuantity } from '@/lib/money';
+import { PageHeader } from '@/components/PageHeader';
 import type { InventoryProduct } from '@/types';
 
 function formatMinor(minor: number) {
@@ -47,7 +49,7 @@ export default function ItemsPage() {
     const name = String(form.get('name') ?? '').trim();
     const unitOfMeasureId = String(form.get('unitOfMeasureId') ?? '');
     if (!name || !unitOfMeasureId) {
-      setError('Naziv i jedinica mjere su obavezni.');
+      setError('Naziv i jedinica mere su obavezni.');
       return;
     }
 
@@ -75,27 +77,30 @@ export default function ItemsPage() {
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
     }
   }
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold admin-heading">Zalihe artikala</h1>
-        {canCreate && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setShowForm((open) => !open);
-            }}
-            className="btn-primary"
-          >
-            {showForm ? 'Zatvori' : 'Novi artikl'}
-          </button>
-        )}
-      </div>
+      <PageHeader
+        title="Artikli"
+        description="Katalog artikala i njihove osnovne podatke."
+        actions={
+          canCreate && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setShowForm((open) => !open);
+              }}
+              className="btn-primary"
+            >
+              {showForm ? 'Zatvori' : 'Novi artikl'}
+            </button>
+          )
+        }
+      />
 
       <div className="mb-4">
         <input
@@ -121,7 +126,7 @@ export default function ItemsPage() {
             required
             className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
           >
-            <option value="">Jedinica mjere</option>
+            <option value="">Jedinica mere</option>
             {units.map((unit) => (
               <option key={unit.id} value={unit.id}>
                 {unit.name} ({unit.abbreviation})
@@ -159,7 +164,7 @@ export default function ItemsPage() {
             type="number"
             step="0.01"
             defaultValue={editing ? formatMinor(editing.purchasePriceMinor) : ''}
-            placeholder="Nabavna cijena"
+            placeholder="Nabavna cena"
             className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
           />
           <input
@@ -183,7 +188,7 @@ export default function ItemsPage() {
           {error && <p className="text-sm text-red-600 md:col-span-2">{error}</p>}
           <div className="md:col-span-2">
             <button type="submit" className="btn-primary">
-              {editing ? 'Spremi izmjene' : 'Kreiraj artikl'}
+              {editing ? 'Spremi izmene' : 'Kreiraj artikl'}
             </button>
           </div>
         </form>
@@ -223,8 +228,8 @@ export default function ItemsPage() {
                       product.unitOfMeasure?.abbreviation ??
                       '—'}
                   </td>
-                  <td className="px-4 py-3">{formatMinor(product.purchasePriceMinor)}</td>
-                  <td className="px-4 py-3">{product.reorderLevel ?? '—'}</td>
+                  <td className="px-4 py-3">{formatMinorAmount(product.purchasePriceMinor)}</td>
+                  <td className="px-4 py-3">{formatQuantity(product.reorderLevel)}</td>
                   <td className="px-4 py-3">{product.isActive ? 'Aktivan' : 'Neaktivan'}</td>
                   <td className="px-4 py-3 text-right">
                     {canUpdate && (

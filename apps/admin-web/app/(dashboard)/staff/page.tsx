@@ -16,6 +16,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { PermissionRequired, usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { Employee } from '@/types';
 
 function fullName(employee: Employee) {
@@ -144,7 +145,7 @@ function StaffView() {
           ? pinErrorMessage(err, '')
           : err instanceof Error
             ? err.message
-            : 'Spremanje zaposlenika nije uspjelo.'
+            : 'Spremanje zaposlenika nije uspelo.'
       );
     }
   }
@@ -188,22 +189,24 @@ function StaffView() {
         await updateEmployee.mutateAsync({ id: employee.id, data: { isActive: true } });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Promjena statusa nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Promena statusa nije uspela.');
     }
   }
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold admin-heading">Zaposlenici</h1>
-        <button
-          type="button"
-          onClick={() => (showForm ? setShowForm(false) : openCreate())}
-          className="btn-primary"
-        >
-          {showForm ? 'Zatvori' : 'Novi zaposlenik'}
-        </button>
-      </div>
+      <PageHeader
+        title="Zaposleni"
+        actions={
+          <button
+            type="button"
+            onClick={() => (showForm ? setShowForm(false) : openCreate())}
+            className="btn-primary"
+          >
+            {showForm ? 'Zatvori' : 'Novi zaposlenik'}
+          </button>
+        }
+      />
 
       <div className="mb-4">
         <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
@@ -372,7 +375,7 @@ function StaffView() {
 
           <div className="md:col-span-2">
             <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Spremanje…' : editing ? 'Spremi izmjene' : 'Kreiraj zaposlenika'}
+              {saving ? 'Spremanje…' : editing ? 'Spremi izmene' : 'Kreiraj zaposlenika'}
             </button>
           </div>
         </form>
@@ -505,7 +508,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
       }
       await assignedQuery.refetch();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Promjena uloge nije uspjela.');
+      setError(err instanceof Error ? err.message : 'Promena uloge nije uspela.');
     }
   }
 
@@ -560,7 +563,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
                       : 'border-gray-300 text-primary-600 dark:border-gray-600'
                   }`}
                 >
-                  {isAssigned ? 'Ukloni' : 'Dodijeli'}
+                  {isAssigned ? 'Ukloni' : 'Dodeli'}
                 </button>
               </li>
             );

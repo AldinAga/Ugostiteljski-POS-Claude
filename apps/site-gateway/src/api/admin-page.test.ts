@@ -529,8 +529,10 @@ describe('GET / when the gateway is linked: the start page chooser', () => {
     expect(res.body).toMatch(/<a [^>]*href="\/kuhinja\/pairing"[^>]*>\s*Kuhinjski ekran\s*<\/a>/);
     expect(res.body).not.toContain('id="kod"');
     expect(res.body).not.toContain('<input');
-    // No script at all: the page keeps helmet's script-src 'self' and adds nothing inline.
-    expect(res.body).not.toContain('<script');
+    // Only the same-origin back-to-top script: the page keeps helmet's script-src 'self' and adds
+    // nothing inline.
+    expect(res.body).not.toMatch(/<script(?![^>]*\bsrc=)/);
+    expect(res.body.match(/<script[^>]*src="([^"]*)"/g)).toEqual(['<script src="/to-top.js"']);
     expect(res.body).toContain('Povezan sa: Kafana Test — Centar');
   });
 
@@ -551,22 +553,83 @@ describe('GET / when the gateway is linked: the start page chooser', () => {
     const admin = await setup.inject({ method: 'GET', url: '/admin' });
     await setup.close();
     expect(page.body).not.toMatch(/#3b82f6/i);
-    expect(admin.statusCode === 200 ? admin.body : '').not.toMatch(/#3b82f6/i);
+    expect(page.statusCode).toBe(200);
+    expect(admin.statusCode).toBe(200);
+    expect(admin.body).not.toMatch(/#3b82f6/i);
     expect(admin.body).not.toMatch(/#2563eb|#1d4ed8|#c026d3/i);
   });
 
-  it('the diagnostic page has a "Nazad na vrh" button that the page script shows after one screen', async () => {
+  it('setup, chooser and /admin each have the "Nazad na vrh" button and its shared script', async () => {
+    const linked = Fastify();
+    registerAdminPage(linked, { isLinked: () => true });
+    const chooser = await linked.inject({ method: 'GET', url: '/' });
+    await linked.close();
     const app = Fastify();
     registerAdminPage(app);
-    const page = (await app.inject({ method: 'GET', url: '/admin' })).body;
-    const js = (await app.inject({ method: 'GET', url: '/admin/app.js' })).body;
+    const pages = {
+      setup: await app.inject({ method: 'GET', url: '/' }),
+      chooser,
+      admin: await app.inject({ method: 'GET', url: '/admin' }),
+    };
+    const js = await app.inject({ method: 'GET', url: '/to-top.js' });
     await app.close();
-    expect(page).toMatch(/<button id="to-top"[^>]*aria-label="Nazad na vrh"/);
-    expect(page).toContain('safe-area-inset-bottom');
-    expect(page).toContain('prefers-reduced-motion');
-    expect(page).not.toMatch(/<script>/);
-    expect(js).toContain('window.innerHeight');
-    expect(js).toContain("reduceMotion.matches ? 'auto' : 'smooth'");
+    expect(js.statusCode).toBe(200);
+    for (const [name, res] of Object.entries(pages)) {
+      expect(res.statusCode, name).toBe(200);
+      // The arrow is hidden from assistive tech, so the accessible name is just the label.
+      expect(res.body, name).toContain(
+        '<button id="to-top" class="to-top" type="button" aria-label="Nazad na vrh"><span aria-hidden="true">↑</span> Nazad na vrh</button>'
+      );
+      expect(res.body, name).toContain('<script src="/to-top.js"></script>');
+      expect(res.body, name).toContain('max(1rem, env(safe-area-inset-bottom))');
+      expect(res.body, name).toMatch(/bottom: 1rem;\s*right: max/);
+      expect(res.body, name).toContain('prefers-reduced-motion');
+      expect(res.body, name).toContain('.to-top:focus-visible');
+    }
+  });
+
+  it('the back-to-top script shows the button after one screen and honours reduced motion', async () => {
+    const app = Fastify();
+    registerAdminPage(app);
+    const js = (await app.inject({ method: 'GET', url: '/to-top.js' })).body;
+    await app.close();
+
+    function run(reduced: boolean) {
+      const classes = new Set<string>();
+      const handlers: Record<string, () => void> = {};
+      const toTop = {
+        classList: {
+          toggle: (c: string, on: boolean) => void (on ? classes.add(c) : classes.delete(c)),
+        },
+        addEventListener: (type: string, fn: () => void) => void (handlers[type] = fn),
+      };
+      const scrolls: Array<{ top: number; behavior: string }> = [];
+      const win = {
+        scrollY: 0,
+        innerHeight: 800,
+        matchMedia: () => ({ matches: reduced }),
+        addEventListener: (type: string, fn: () => void) => void (handlers['win:' + type] = fn),
+        scrollTo: (o: { top: number; behavior: string }) => void scrolls.push(o),
+      };
+      const doc = { getElementById: (id: string) => (id === 'to-top' ? toTop : null) };
+      new Function('window', 'document', js)(win, doc);
+      return { classes, handlers, scrolls, win };
+    }
+
+    const a = run(false);
+    expect(a.classes.has('show')).toBe(false);
+    a.win.scrollY = 800; // exactly one screen: not yet
+    a.handlers['win:scroll']();
+    expect(a.classes.has('show')).toBe(false);
+    a.win.scrollY = 801;
+    a.handlers['win:scroll']();
+    expect(a.classes.has('show')).toBe(true);
+    a.handlers.click();
+    expect(a.scrolls).toEqual([{ top: 0, behavior: 'smooth' }]);
+
+    const b = run(true);
+    b.handlers.click();
+    expect(b.scrolls).toEqual([{ top: 0, behavior: 'auto' }]);
   });
 
   it('says just "Povezan" when the names are not known', async () => {

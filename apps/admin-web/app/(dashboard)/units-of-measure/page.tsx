@@ -10,6 +10,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import { PageHeader } from '@/components/PageHeader';
 import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
 
 export default function UnitsOfMeasurePage() {
@@ -68,36 +69,38 @@ export default function UnitsOfMeasurePage() {
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje jedinice mjere nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Spremanje jedinice mere nije uspelo.');
     }
   }
 
   async function onDelete(id: string) {
-    if (!confirm('Obrisati jedinicu mjere?')) return;
+    if (!confirm('Obrisati jedinicu mere?')) return;
     try {
       await deleteUnit.mutateAsync({ id, tenantId });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Brisanje jedinice mjere nije uspjelo.');
+      setError(err instanceof Error ? err.message : 'Brisanje jedinice mere nije uspelo.');
     }
   }
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold admin-heading">Jedinice mjere</h1>
-        {canManage && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setShowForm((open) => !open);
-            }}
-            className="btn-primary"
-          >
-            {showForm ? 'Zatvori' : 'Nova jedinica mjere'}
-          </button>
-        )}
-      </div>
+      <PageHeader
+        title="Jedinice mere"
+        actions={
+          canManage && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setShowForm((open) => !open);
+              }}
+              className="btn-primary"
+            >
+              {showForm ? 'Zatvori' : 'Nova jedinica mere'}
+            </button>
+          )
+        }
+      />
 
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
@@ -133,7 +136,7 @@ export default function UnitsOfMeasurePage() {
           <input
             name="baseUnitId"
             defaultValue={editing?.baseUnitId ?? ''}
-            placeholder="Bazna jedinica mjere (ID)"
+            placeholder="Bazna jedinica mere (ID)"
             className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
           />
           <input
@@ -148,7 +151,7 @@ export default function UnitsOfMeasurePage() {
           />
           <div className="md:col-span-2">
             <button type="submit" className="btn-primary">
-              {editing ? 'Spremi izmjene' : 'Kreiraj jedinicu mjere'}
+              {editing ? 'Spremi izmene' : 'Kreiraj jedinicu mere'}
             </button>
           </div>
         </form>
@@ -158,7 +161,7 @@ export default function UnitsOfMeasurePage() {
         {unitsQuery.isLoading ? (
           <p className="p-6 text-center text-gray-500">Učitavanje…</p>
         ) : units.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">Nema jedinica mjere. Kreirajte prvu.</p>
+          <p className="p-6 text-center text-gray-500">Nema jedinica mere. Kreirajte prvu.</p>
         ) : (
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">

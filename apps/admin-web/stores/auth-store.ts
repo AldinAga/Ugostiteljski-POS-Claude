@@ -214,8 +214,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     } catch (error) {
       logoutError =
         error instanceof Error
-          ? `Odjava sa servera nije uspjela: ${error.message}`
-          : 'Odjava sa servera nije uspjela.';
+          ? `Odjava sa servera nije uspela: ${error.message}`
+          : 'Odjava sa servera nije uspela.';
     }
     markSessionUnauthenticated();
     set({

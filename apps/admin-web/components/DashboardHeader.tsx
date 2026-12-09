@@ -1,26 +1,47 @@
 'use client';
 
-import { useState } from 'react';
+import type { Ref } from 'react';
 import { Bell, Menu, Moon, Search, Sun } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/hooks/useTheme';
 import { DemoChip } from './DemoChip';
 
-export default function DashboardHeader() {
+export interface DashboardHeaderProps {
+  /** Mobile drawer state, owned by DashboardShell. */
+  menuOpen: boolean;
+  onMenuClick: () => void;
+  menuButtonRef?: Ref<HTMLButtonElement>;
+  /** Desktop sidebar is the 64px rail, so the header's left offset shrinks to match. */
+  railCollapsed: boolean;
+}
+
+export default function DashboardHeader({
+  menuOpen,
+  onMenuClick,
+  menuButtonRef,
+  railCollapsed,
+}: DashboardHeaderProps) {
   const { user } = useAuthStore();
   // `theme` is null until mount (see useTheme): the button then renders the
   // icon for the action it performs, not for the current theme.
   const { theme, toggleTheme } = useTheme();
-  const [, setSidebarOpen] = useState(false);
 
   return (
-    <header className="glass-panel fixed top-0 right-0 h-16 border-b z-30 flex items-center justify-between px-4">
+    <header
+      className={`glass-panel fixed top-0 right-0 left-0 ${
+        railCollapsed ? 'lg:left-16' : 'lg:left-64'
+      } h-16 border-b z-30 flex items-center justify-between px-4`}
+    >
       <div className="flex items-center gap-4">
         <DemoChip />
         <button
-          onClick={() => setSidebarOpen(true)}
-          className="lg:hidden p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800"
+          type="button"
+          ref={menuButtonRef}
+          onClick={onMenuClick}
+          className="lg:hidden p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
           aria-label="Otvori meni"
+          aria-expanded={menuOpen}
+          aria-controls="dashboard-sidebar"
         >
           <Menu className="w-6 h-6 text-gray-600 dark:text-gray-300" />
         </button>
@@ -42,7 +63,7 @@ export default function DashboardHeader() {
         <button
           onClick={toggleTheme}
           className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-          aria-label={theme === 'dark' ? 'Svjetli način rada' : 'Tamni način rada'}
+          aria-label={theme === 'dark' ? 'Svetli režim' : 'Tamni režim'}
         >
           {theme !== 'dark' ? (
             <Moon className="w-5 h-5 text-gray-600 dark:text-gray-300" />
@@ -54,7 +75,7 @@ export default function DashboardHeader() {
         {/* Notifications placeholder */}
         <button
           className="relative p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-          aria-label="Obavijesti"
+          aria-label="Obaveštenja"
         >
           <Bell className="w-5 h-5 text-gray-600 dark:text-gray-300" />
         </button>

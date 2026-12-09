@@ -42,6 +42,15 @@ Required, all of them:
 
 Read `0017_kds_sla_alert_marker.sql` before writing; match it.
 
+**Do not widen an enum `CHECK` a second time with DROP + ADD CONSTRAINT.** That pattern is
+idempotent for itself but not for its predecessor: once rows hold the newer value, re-applying
+the earlier, narrower `CHECK` (the Postgres tier applies every hand-written migration a second
+time) validates existing rows and fails. This already happened between `0047` and `0048`. Prefer
+recording the new state in nullable columns (`ADD COLUMN IF NOT EXISTS` with an inline `CHECK`),
+or add the constraint `NOT VALID` in the first widening. Before calling such a migration done,
+run the whole Postgres tier, not only the touched spec: the failure appears only when other
+specs have written rows first.
+
 ### 3. Append the journal entry — this is the step that gets forgotten
 
 `meta/_journal.json`, at the end of `entries`:

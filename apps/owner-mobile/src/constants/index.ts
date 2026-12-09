@@ -51,7 +51,7 @@ export const THEME_CONFIG = {
       raised: '#EFEBE3',
       text: '#16171A',
       textSecondary: '#5D636B',
-      textMuted: '#636970',
+      textMuted: '#6B665D', // warm grey, 5.2:1 on surface/background
       error: '#C63333',
       onError: '#FFFFFF',
       success: '#0D7A49',
@@ -84,7 +84,7 @@ export const THEME_CONFIG = {
       raised: '#1E232B',
       text: '#F4F1EA',
       textSecondary: '#B4BAC3',
-      textMuted: '#8A929D',
+      textMuted: '#9A9588', // warm grey, 5.3:1 on raised, 6.1:1 on the tab bar surface
       error: '#FF6B6B',
       onError: '#1A0606',
       success: '#3DD68C',

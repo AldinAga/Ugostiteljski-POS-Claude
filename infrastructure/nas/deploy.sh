@@ -21,12 +21,46 @@ ROOT=/volume1/ci/pos
 
 cd "$(git rev-parse --show-toplevel)"
 SHA="$(git rev-parse --short "$REF")"
+FULL_SHA="$(git rev-parse --verify "$REF^{commit}")"
+
+# CI gate: the GitHub Actions run "CI" for exactly this commit must have concluded success.
+# ci.yml only runs by hand (Actions tab, or `gh workflow run CI --ref <branch>`), and the commit
+# must be pushed first. SKIP_CI_GATE=1 deploys anyway, loudly; use it only for a deliberate
+# hotfix, never to get past a red run.
+GH_REPO="${GH_REPO:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"
+if [ "${SKIP_CI_GATE:-0}" = 1 ]; then
+  echo "==> WARNING: CI gate skipped (SKIP_CI_GATE=1) for $SHA" >&2
+elif [ "${DRY_RUN:-0}" = 1 ]; then
+  echo "==> dry run: would require a green CI run for $FULL_SHA in $GH_REPO"
+else
+  echo "==> $SHA: GitHub Actions run for this exact commit ($GH_REPO)"
+  GREEN_URL="$(gh run list -R "$GH_REPO" --workflow CI --commit "$FULL_SHA" --json conclusion,status,url --limit 20 \
+    --jq '[.[] | select(.status == "completed" and .conclusion == "success")][0].url // empty')" \
+    || { echo "could not ask GitHub for the CI runs of $SHA (gh installed and logged in?)" >&2; exit 1; }
+  if [ -z "$GREEN_URL" ]; then
+    echo "No green CI run for $FULL_SHA in $GH_REPO. Push the commit, start CI" >&2
+    echo "(gh workflow run CI --ref <branch> -R $GH_REPO), wait for it to pass, then deploy again." >&2
+    exit 1
+  fi
+  echo "   green: $GREEN_URL"
+fi
 
 if [ "${DRY_RUN:-0}" = 1 ]; then
   nas() { printf 'NAS> %s\n' "$*"; cat >/dev/null; }
 else
   nas() { ssh -i "$KEY" -o BatchMode=yes -o LogLevel=ERROR "$NAS" "$@"; }
 fi
+
+# One deploy at a time: two of them wipe each other's $ROOT/src in the middle of a build and both
+# fail, leaving staging half updated (2026-11-23). mkdir is atomic, so it is the lock. A lock older
+# than two hours belongs to a deploy that died without cleaning up, and is cleared first.
+LOCK="$ROOT/deploy.lock"
+if ! nas "mkdir -p $ROOT; find $LOCK -maxdepth 0 -mmin +120 -exec rmdir {} + 2>/dev/null; mkdir $LOCK" </dev/null; then
+  echo "another deploy is running on $NAS_HOST (lock $LOCK, see error above). Wait for it to finish." >&2
+  echo "If none is running: ssh -i \"$KEY\" $NAS rmdir $LOCK" >&2
+  exit 1
+fi
+trap 'nas "rmdir $LOCK" </dev/null' EXIT
 
 echo "==> $SHA: shipping source to $NAS_HOST:$ROOT/src"
 # Synology SFTP is chrooted, so scp to an absolute path fails; tar over ssh.

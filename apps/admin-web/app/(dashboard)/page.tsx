@@ -3,11 +3,15 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/stores/auth-store';
-import { useDailySalesReport, useEmployees, useLocations } from '@/hooks';
+import { useDailySalesReport, useEmployees, useItemSalesReport, useLocations } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import type { DailySalesReportRow } from '@/types';
+import { Sparkline } from '@/components/charts/Sparkline';
+import { BarChart } from '@/components/charts/BarChart';
 import FirstRunCard from '@/components/FirstRunCard';
+import { PageHeader } from '@/components/PageHeader';
+import { formatIsoDate, formatMinorMoney } from '@/lib/money';
 
 function toIsoDate(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -21,7 +25,7 @@ function last7Days() {
 }
 
 function formatMoney(minor: number, currency: string) {
-  return `${(minor / 100).toFixed(2)} ${currency}`;
+  return formatMinorMoney(minor, currency);
 }
 
 export default function DashboardPage() {
@@ -51,6 +55,15 @@ export default function DashboardPage() {
     { enabled: canViewReports && Boolean(tenantId) && Boolean(effectiveLocationId) }
   );
 
+  const itemsQuery = useItemSalesReport(
+    tenantId,
+    { locationId: effectiveLocationId, from: range.from, to: range.to },
+    { enabled: canViewReports && Boolean(tenantId) && Boolean(effectiveLocationId) }
+  );
+  const topItems = [...(itemsQuery.data?.rows ?? [])]
+    .sort((a, b) => b.revenueMinor - a.revenueMinor)
+    .slice(0, 5);
+
   // GET /employees is behind tenancy.users.manage — don't even issue the
   // request without it, or the headcount tile just renders a 403.
   const employeesQuery = useEmployees({ activeOnly: true }, { enabled: canManageUsers });
@@ -58,6 +71,16 @@ export default function DashboardPage() {
   const rows: DailySalesReportRow[] = salesQuery.data?.rows ?? [];
   const today = toIsoDate(new Date());
   const todayRow = rows.find((row) => row.businessDate === today);
+
+  // Days without orders are absent from the report; they are real zeros, not gaps.
+  const trend = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (6 - i));
+    const iso = toIsoDate(d);
+    const minor = rows.find((row) => row.businessDate === iso)?.grossRevenueMinor ?? 0;
+    return { label: formatIsoDate(iso), value: minor, display: formatMoney(minor, currency) };
+  });
+  const hasSales = rows.some((row) => row.grossRevenueMinor > 0);
 
   const salesUnavailable = !canViewReports
     ? 'Nemate ovlaštenje analytics.reports.view'
@@ -69,9 +92,7 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold admin-heading">
-        Dobrodošli, {user?.name || 'Korisnik'}!
-      </h1>
+      <PageHeader title={`Dobrodošli, ${user?.name || 'Korisnik'}!`} />
 
       <FirstRunCard />
 
@@ -80,8 +101,8 @@ export default function DashboardPage() {
           role="alert"
           className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
         >
-          Ovlaštenja nije bilo moguće učitati ({permissionsError}). Dio sučelja je sakriven dok se
-          ne osvježe.
+          Ovlaštenja nije bilo moguće učitati ({permissionsError}). Deo sučelja je sakriven dok se
+          ne osveže.
         </p>
       )}
 
@@ -114,14 +135,14 @@ export default function DashboardPage() {
           loading={salesQuery.isLoading}
           unavailable={salesUnavailable}
           value={formatMoney(todayRow?.grossRevenueMinor ?? 0, currency)}
-          hint={`Poslovni dan ${today}`}
+          hint={`Poslovni dan ${formatIsoDate(today)}`}
         />
         <StatCard
           title="Narudžbe danas"
           loading={salesQuery.isLoading}
           unavailable={salesUnavailable}
           value={String(todayRow?.orderCount ?? 0)}
-          hint={`Poslovni dan ${today}`}
+          hint={`Poslovni dan ${formatIsoDate(today)}`}
         />
         <StatCard
           title="Aktivne lokacije"
@@ -144,6 +165,50 @@ export default function DashboardPage() {
         />
       </div>
 
+      {canViewReports && effectiveLocationId && !salesQuery.isLoading && !salesQuery.isError && (
+        <div className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <section className="admin-card p-6" aria-label="Trend prodaje">
+            <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
+              Trend prodaje (7 dana)
+            </h2>
+            {hasSales ? (
+              <Sparkline points={trend} ariaLabel="Bruto prihod po danima" />
+            ) : (
+              <p className="py-6 text-center text-gray-500 dark:text-gray-400">
+                Još nema prodaje za prikaz trenda.
+              </p>
+            )}
+          </section>
+          <section className="admin-card p-6" aria-label="Najprodavaniji artikli">
+            <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
+              Najprodavaniji artikli
+            </h2>
+            {itemsQuery.isLoading ? (
+              <p role="status" className="py-6 text-center text-gray-500">
+                Učitavanje…
+              </p>
+            ) : itemsQuery.isError ? (
+              <p role="alert" className="py-6 text-center text-red-600">
+                Nije moguće učitati artikle.
+              </p>
+            ) : topItems.length === 0 ? (
+              <p className="py-6 text-center text-gray-500 dark:text-gray-400">
+                Nema prodatih artikala u zadnjih 7 dana.
+              </p>
+            ) : (
+              <BarChart
+                ariaLabel="Prihod po artiklu"
+                items={topItems.map((item) => ({
+                  label: item.productName,
+                  value: item.revenueMinor,
+                  display: formatMoney(item.revenueMinor, currency),
+                }))}
+              />
+            )}
+          </section>
+        </div>
+      )}
+
       <section className="admin-card p-6" aria-label="Prodaja zadnjih 7 dana">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
@@ -151,7 +216,7 @@ export default function DashboardPage() {
           </h2>
           {canViewReports && (
             <Link href="/reports" className="text-sm text-primary-600 hover:underline">
-              Svi izvještaji
+              Svi izveštaji
             </Link>
           )}
         </div>
@@ -179,7 +244,7 @@ export default function DashboardPage() {
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <caption className="sr-only">
-                Dnevna prodaja od {range.from} do {range.to}
+                Dnevna prodaja od {formatIsoDate(range.from)} do {formatIsoDate(range.to)}
               </caption>
               <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
                 <tr>
@@ -203,7 +268,7 @@ export default function DashboardPage() {
                     key={row.businessDate}
                     className="border-b border-gray-100 dark:border-gray-700"
                   >
-                    <td className="px-4 py-3">{row.businessDate}</td>
+                    <td className="px-4 py-3">{formatIsoDate(row.businessDate)}</td>
                     <td className="px-4 py-3">{row.orderCount}</td>
                     <td className="px-4 py-3">{formatMoney(row.grossRevenueMinor, currency)}</td>
                     <td className="px-4 py-3">{formatMoney(row.discountMinor, currency)}</td>

@@ -37,7 +37,18 @@ function Line({ k, v, color }: { k: string; v: string; color?: string }) {
   return (
     <View style={styles.line} accessible accessibilityLabel={`${k}: ${v}`}>
       <Text style={{ color: theme.colors.textSecondary, flexShrink: 1 }}>{k}</Text>
-      <Text style={{ color: color ?? theme.colors.text, fontWeight: '600' }}>{v}</Text>
+      {/* The label shrinks/wraps; the value never does (amounts stay on one line). */}
+      <Text
+        numberOfLines={1}
+        style={{
+          color: color ?? theme.colors.text,
+          fontWeight: '600',
+          flexShrink: 0,
+          fontVariant: ['tabular-nums'],
+        }}
+      >
+        {v}
+      </Text>
     </View>
   );
 }

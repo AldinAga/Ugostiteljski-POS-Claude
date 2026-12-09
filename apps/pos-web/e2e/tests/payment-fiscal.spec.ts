@@ -151,7 +151,7 @@ test.describe('Cash checkout', () => {
 });
 
 test.describe('Fiscal compliance mode: optional (fail open)', () => {
-  test('a failed issuance shows a retry-later notice and auto-continues', async ({
+  test('a terminal failure says no invoice was issued and auto-continues', async ({
     page,
     backend,
   }) => {
@@ -163,7 +163,7 @@ test.describe('Fiscal compliance mode: optional (fail open)', () => {
     await tapDigits(page, TOTAL_MINOR_DIGITS);
     await pos.payCash(page).click();
 
-    await expect(pos.fiscalBanner(page)).toHaveText('Fiskalni račun će biti izdat naknadno.');
+    await expect(pos.fiscalBanner(page)).toHaveText('Fiskalni račun nije izdat. Izdajte ga ručno.');
     // No blocking controls anywhere.
     await expect(pos.retryFiscal(page)).toHaveCount(0);
     await expect(pos.supervisorOverride(page)).toHaveCount(0);

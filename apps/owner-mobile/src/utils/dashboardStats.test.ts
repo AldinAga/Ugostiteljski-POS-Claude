@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { cashCardSplit, deltaTone, scopedStatCards } from './dashboardStats';
+import {
+  averageBill,
+  cashCardSplit,
+  deltaTone,
+  locationRows,
+  occupiedTables,
+  scopedStatCards,
+  topItems,
+} from './dashboardStats';
 import type { DashboardStats } from '../types';
 
 const stats: DashboardStats = {
@@ -71,6 +79,78 @@ describe('cashCardSplit', () => {
   it('shows zeros and an empty bar on a day without payments instead of NaN', () => {
     const split = cashCardSplit({ ...stats, cashRevenue: 0, cardRevenue: 0 }, 'all');
     expect(split).toMatchObject({ cashValue: '0,00 RSD', cardValue: '0,00 RSD', cardShare: 0 });
+  });
+});
+
+describe('averageBill', () => {
+  it('divides total revenue by orders for all locations', () => {
+    expect(averageBill(stats, byLocation, 'all')).toBe(100);
+  });
+
+  it('is 0, not NaN/Infinity, with zero orders', () => {
+    expect(averageBill({ ...stats, ordersToday: 0 }, byLocation, 'all')).toBe(0);
+    expect(averageBill({ ...stats, ordersToday: 0, totalRevenue: 0 }, byLocation, 'all')).toBe(0);
+  });
+
+  it('uses the selected location’s averageTicket, null when it has no row', () => {
+    expect(averageBill(stats, [{ ...byLocation[0], averageTicket: 77 }], 'a')).toBe(77);
+    expect(averageBill(stats, byLocation, 'zzz')).toBeNull();
+    expect(averageBill(null, byLocation, 'all')).toBeNull();
+  });
+});
+
+describe('occupiedTables', () => {
+  it('formats active / total', () => {
+    expect(occupiedTables(stats)).toBe('1 / 5');
+  });
+
+  it('is null when there are no tables, so the caller falls back to the live tile', () => {
+    expect(occupiedTables({ ...stats, activeTables: { active: 0, total: 0 } })).toBeNull();
+    expect(occupiedTables(null)).toBeNull();
+  });
+});
+
+describe('topItems', () => {
+  const row = (productId: string | null, productName: string, q: number, r: number) => ({
+    productId,
+    productName,
+    quantitySold: q,
+    revenueMinor: r,
+  });
+
+  it('is empty for no rows', () => {
+    expect(topItems([])).toEqual([]);
+    expect(topItems([[]])).toEqual([]);
+  });
+
+  it('sorts by revenue desc and keeps only the top 5', () => {
+    const rows = Array.from({ length: 7 }, (_, i) => row(`p${i}`, `P${i}`, 1, (i + 1) * 100));
+    const top = topItems([rows]);
+    expect(top).toHaveLength(5);
+    expect(top.map((t) => t.key)).toEqual(['p6', 'p5', 'p4', 'p3', 'p2']);
+  });
+
+  it('breaks revenue ties by quantity, then name', () => {
+    const top = topItems([[row('b', 'B', 1, 100), row('a', 'A', 1, 100), row('c', 'C', 5, 100)]]);
+    expect(top.map((t) => t.key)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('merges the same product across locations', () => {
+    const top = topItems([
+      [row('p', 'Pivo', 2, 400), row('q', 'Sok', 1, 500)],
+      [row('p', 'Pivo', 3, 600), row(null, 'Kafa', 1, 100), row(null, 'Kafa', 1, 100)],
+    ]);
+    expect(top[0]).toMatchObject({ key: 'p', quantity: 5, revenueMinor: 1000 });
+    expect(top.find((t) => t.name === 'Kafa')).toMatchObject({ quantity: 2, revenueMinor: 200 });
+  });
+});
+
+describe('locationRows', () => {
+  it('maps name, formatted revenue and delta tone', () => {
+    expect(locationRows(byLocation, money)).toEqual([
+      { id: 'a', name: 'A', revenue: '300 RSD', change: '-10%', tone: 'negative' },
+    ]);
+    expect(locationRows(undefined, money)).toEqual([]);
   });
 });
 

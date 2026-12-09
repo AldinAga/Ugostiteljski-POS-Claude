@@ -19,7 +19,12 @@ export type FiscalUiOutcome =
       verificationUrl: string | null;
       blocked: false;
     }
+  // retry-later: the gateway worker will still issue it. not-issued: terminal, nothing retries it.
+  // unknown: the till->gateway call failed, so the till cannot tell whether a document exists.
+  // PaymentPage renders all three the same (warning, not blocking, auto-continue).
   | { kind: 'retry-later'; message: string; blocked: false }
+  | { kind: 'not-issued'; message: string; blocked: false }
+  | { kind: 'unknown'; message: string; blocked: false }
   | { kind: 'blocked'; message: string; blocked: true };
 
 /** A fiscal document is only "genuinely failed" (won't fix itself via background retry) once
@@ -37,8 +42,15 @@ const REQUIRED_CALL_FAILED_MESSAGE =
 
 const RETRY_LATER_MESSAGE = 'Fiskalni račun će biti izdat naknadno.';
 
-const CALL_FAILED_RETRY_LATER_MESSAGE =
-  'Fiskalizacija trenutno nije uspela, biće ponovljena automatski. Uplata je uspešno evidentirana.';
+// A terminal document is never retried by the worker, so under optional/disabled mode the till
+// must not promise a later invoice (see RETRY_LATER_MESSAGE, which is only true while it retries).
+const NOT_ISSUED_MESSAGE = 'Fiskalni račun nije izdat. Izdajte ga ručno.';
+
+// Nothing retries the till->gateway call. If the request landed before the failure (timeout,
+// 5xx) the gateway already holds a pending document its worker will issue, so a manual issue
+// could duplicate it; if it never landed, nothing will issue it. Hence: unknown, check first.
+const CALL_FAILED_UNKNOWN_MESSAGE =
+  'Ne znamo da li je fiskalni račun izdat, jer veza sa fiskalnim servisom nije uspela. Uplata je evidentirana. Proverite da li je račun izdat pre nego što ga izdate ručno.';
 
 /** Outcome when `issueFiscalInvoice` returned a document (the gateway call itself succeeded). */
 export function resolveFiscalUiOutcome(
@@ -59,8 +71,12 @@ export function resolveFiscalUiOutcome(
     return { kind: 'blocked', message: REQUIRED_TERMINAL_MESSAGE, blocked: true };
   }
 
-  // optional/disabled mode, or still retryable (pending / failed_retryable) even under
-  // required mode -- today's existing best-effort behavior, unchanged.
+  // optional/disabled mode with a genuine failure: not blocking, but nothing will retry it.
+  if (isFiscalGenuinelyFailed(document)) {
+    return { kind: 'not-issued', message: NOT_ISSUED_MESSAGE, blocked: false };
+  }
+
+  // Still retryable (pending / failed_retryable), under any mode -- the worker will retry.
   return { kind: 'retry-later', message: RETRY_LATER_MESSAGE, blocked: false };
 }
 
@@ -72,5 +88,5 @@ export function resolveFiscalUiOutcomeForError(mode: FiscalComplianceMode): Fisc
     // silently auto-continuing.
     return { kind: 'blocked', message: REQUIRED_CALL_FAILED_MESSAGE, blocked: true };
   }
-  return { kind: 'retry-later', message: CALL_FAILED_RETRY_LATER_MESSAGE, blocked: false };
+  return { kind: 'unknown', message: CALL_FAILED_UNKNOWN_MESSAGE, blocked: false };
 }

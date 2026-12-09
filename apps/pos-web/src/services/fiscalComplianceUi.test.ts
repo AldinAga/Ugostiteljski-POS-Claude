@@ -38,12 +38,35 @@ describe('resolveFiscalUiOutcome — required vs optional mode must diverge on g
     expect(outcome.blocked).toBe(true);
   });
 
-  it("optional mode + failed_terminal: does NOT block, stays best-effort (today's behavior)", () => {
+  it('optional mode + failed_terminal: does NOT block, reports the invoice as not issued', () => {
     const document = makeDocument({ status: 'failed_terminal' });
     const outcome = resolveFiscalUiOutcome('optional', document);
 
-    expect(outcome.kind).toBe('retry-later');
+    expect(outcome.kind).toBe('not-issued');
     expect(outcome.blocked).toBe(false);
+  });
+
+  it.each(['optional', 'disabled'] as const)(
+    '%s mode + failed_terminal: says plainly that no invoice was issued, never "naknadno"',
+    (mode) => {
+      const outcome = resolveFiscalUiOutcome(mode, makeDocument({ status: 'failed_terminal' }));
+
+      // Nothing retries a terminal document, so promising a later invoice would be untrue.
+      expect(outcome).toMatchObject({
+        kind: 'not-issued',
+        blocked: false,
+        message: 'Fiskalni račun nije izdat. Izdajte ga ručno.',
+      });
+    }
+  );
+
+  it('optional mode + failed_retryable keeps the "naknadno" message -- the worker will retry it', () => {
+    const outcome = resolveFiscalUiOutcome(
+      'optional',
+      makeDocument({ status: 'failed_retryable' })
+    );
+
+    expect(outcome.message).toBe('Fiskalni račun će biti izdat naknadno.');
   });
 
   it('disabled mode + failed_terminal: does NOT block either', () => {
@@ -91,12 +114,27 @@ describe('resolveFiscalUiOutcomeForError — required vs optional mode must dive
     expect(outcome.blocked).toBe(true);
   });
 
-  it('optional mode: does not block, same auto-continue banner as before', () => {
+  it('optional mode: does not block, reports the outcome as unknown', () => {
     const outcome = resolveFiscalUiOutcomeForError('optional');
 
-    expect(outcome.kind).toBe('retry-later');
+    expect(outcome.kind).toBe('unknown');
     expect(outcome.blocked).toBe(false);
   });
+
+  it.each(['optional', 'disabled'] as const)(
+    '%s mode: says the outcome is unknown and to check first, never that it will be retried automatically',
+    (mode) => {
+      const outcome = resolveFiscalUiOutcomeForError(mode);
+
+      // The till->gateway call is not retried by anything. If the request landed before the
+      // failure the gateway worker may still issue it (so a manual issue could duplicate it);
+      // if it never landed nothing will. The cashier must be told to check, not to wait.
+      expect(outcome.message).toBe(
+        'Ne znamo da li je fiskalni račun izdat, jer veza sa fiskalnim servisom nije uspela. Uplata je evidentirana. Proverite da li je račun izdat pre nego što ga izdate ručno.'
+      );
+      expect(outcome.message).not.toMatch(/automatski|ponovljena/);
+    }
+  );
 
   it('disabled mode: does not block', () => {
     const outcome = resolveFiscalUiOutcomeForError('disabled');

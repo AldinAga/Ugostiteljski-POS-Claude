@@ -121,7 +121,9 @@ export function InventoryScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.filters}>
-        <LocationSwitcher />
+        <View style={styles.switcher}>
+          <LocationSwitcher />
+        </View>
         {warehouseOptions.length > 1 ? (
           <FilterChips
             groupLabel="Magacin"
@@ -230,6 +232,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  switcher: { paddingHorizontal: 16 },
   filters: {
     paddingTop: 12,
     paddingBottom: 4,

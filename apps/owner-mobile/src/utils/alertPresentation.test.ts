@@ -44,7 +44,7 @@ describe('alertBody', () => {
       body: 'Promet 2026-09-28: 12345 RSD, 3 porudžbina',
       payload: { revenue: 12345, orders: 3 },
     });
-    expect(body).toBe('Promet: 12.345 RSD · 3 porudžbine');
+    expect(body).toBe('Promet: 12.345,00 RSD · 3 porudžbine');
   });
 
   it('prefers revenueMinor (integer minor units) over the legacy major-unit revenue field', () => {
@@ -55,7 +55,7 @@ describe('alertBody', () => {
       // be used when it is present.
       payload: { revenue: 999, revenueMinor: 1234500, orders: 3 },
     });
-    expect(body).toBe('Promet: 12.345 RSD · 3 porudžbine');
+    expect(body).toBe('Promet: 12.345,00 RSD · 3 porudžbine');
   });
 
   it('keeps the server body when the payload lacks the numbers', () => {

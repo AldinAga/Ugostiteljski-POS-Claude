@@ -31,6 +31,15 @@ infrastructure/nas/deploy.sh master     # deploy another ref
 DRY_RUN=1 infrastructure/nas/deploy.sh  # print the NAS commands, run nothing
 ```
 
+**CI gate.** `deploy.sh` refuses a commit that has no green GitHub Actions run "CI" (`gh` must be
+logged in; the commit must be pushed; `ci.yml` is manual, start it with
+`gh workflow run CI --ref <branch>`). `SKIP_CI_GATE=1` bypasses it with a warning, for a deliberate
+hotfix only.
+
+**Backup.** Before the new cloud-api starts (it migrates on start), `backup-db.sh` writes a
+`pg_dump` to `/volume1/ci/pos/backup/<sha>.sql.gz` (3 newest kept). A failed or incomplete dump
+stops the deploy. Restore: `gunzip -c <file> | docker exec -i pos-postgres-claude sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`.
+
 A first deploy takes roughly half an hour on the NAS (HDD, i5-8500); later ones
 reuse the pnpm store.
 

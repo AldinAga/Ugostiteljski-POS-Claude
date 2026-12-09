@@ -17,6 +17,7 @@
  * inline scripts. It is embedded in a template literal: no backticks, template placeholders or
  * backslashes in it.
  */
+import { BACK_TO_TOP_CSS, BACK_TO_TOP_HTML } from './back-to-top.js';
 
 /**
  * Design tokens shared by every page the gateway renders (setup, chooser, /admin), the same
@@ -97,7 +98,7 @@ const SETUP_CSS = `${GATEWAY_TOKENS_CSS}
   details.manual[open] summary { margin-bottom: .75rem; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } button:active:not(:disabled) { transform: none; }
     .claim-code.pending { animation: none; } details.manual summary::after { transition: none; } }
-`;
+${BACK_TO_TOP_CSS}`;
 
 export const SETUP_HTML = `<!doctype html>
 <html lang="sr">
@@ -129,6 +130,7 @@ ${SETUP_CSS}</style>
     <p id="msg" class="msg" role="status"></p>
   </div>
 </main>
+${BACK_TO_TOP_HTML}
 <script src="/setup.js"></script>
 </body>
 </html>
@@ -189,6 +191,7 @@ export function renderChooserHtml(
     <footer>${footer}</footer>
   </div>
 </main>
+${BACK_TO_TOP_HTML}
 </body>
 </html>
 `;

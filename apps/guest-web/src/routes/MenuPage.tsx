@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CategoryIcon, DemoChip, GuestRequestBar, Logo } from '@/components';
+import { CategoryIcon, DemoChip, GuestRequestBar, ItemOptionsSheet, Logo } from '@/components';
+import { sortedGroups, type CartModifier } from '@/utils/modifierSelection';
 import { useSessionStore } from '@/stores/session';
 import { useCatalogStore, type Category, type Product } from '@/stores/catalog';
 import { useCartStore } from '@/stores/cart';
@@ -53,6 +54,7 @@ export function MenuPage() {
     error: cartError,
     lastOrderId,
     addProduct,
+    setNote,
     changeQuantity,
     clearError,
     submitOrder,
@@ -60,6 +62,8 @@ export function MenuPage() {
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  // Product whose options sheet is open (only products that have modifier groups).
+  const [optionsProduct, setOptionsProduct] = useState<Product | null>(null);
   // Transient "just happened" flags, cleared on a timer -- not cart state, so they don't
   // belong in the store. bumpedProductId re-plays the add-button's squash animation even if
   // the same product is tapped twice in a row (a plain CSS class toggle wouldn't re-trigger
@@ -124,8 +128,8 @@ export function MenuPage() {
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const currency = session?.currency ?? 'RSD';
 
-  function handleAdd(product: Product) {
-    addProduct(product);
+  function handleAdd(product: Product, options?: { modifiers?: CartModifier[]; note?: string }) {
+    addProduct(product, options);
     setBumpedProductId(product.id);
     setCartBump(true);
     if (bumpTimer.current) clearTimeout(bumpTimer.current);
@@ -207,7 +211,8 @@ export function MenuPage() {
         {catalogLoading && !loaded && <p className="guest-empty">Učitavanje menija…</p>}
         {visibleProducts.map((product) => {
           const category = product.categoryId ? categoriesById.get(product.categoryId) : null;
-          const cartItem = itemsByProductId.get(product.id);
+          const hasOptions = sortedGroups(product.modifierGroups).length > 0;
+          const cartItem = hasOptions ? undefined : itemsByProductId.get(product.id);
           return (
             <div key={product.id} className="product-card">
               <div className="product-card-image-wrap">
@@ -241,7 +246,7 @@ export function MenuPage() {
                   <button
                     type="button"
                     className={`product-card-add${bumpedProductId === product.id ? ' product-card-add--bump' : ''}`}
-                    onClick={() => handleAdd(product)}
+                    onClick={() => (hasOptions ? setOptionsProduct(product) : handleAdd(product))}
                     aria-label={`Dodaj ${product.name}`}
                   >
                     <PlusIcon />
@@ -285,7 +290,23 @@ export function MenuPage() {
             <div className="guest-cart-items">
               {items.map((item) => (
                 <div key={item.id} className="guest-cart-item">
-                  <span className="guest-cart-item-name">{item.productName}</span>
+                  <span className="guest-cart-item-name">
+                    {item.productName}
+                    {item.modifiers.length > 0 && (
+                      <span className="guest-cart-item-mods">
+                        {item.modifiers.map((m) => m.name).join(', ')}
+                      </span>
+                    )}
+                    <input
+                      className="guest-cart-item-note"
+                      type="text"
+                      maxLength={200}
+                      placeholder="Napomena (opciono)"
+                      aria-label={`Napomena za ${item.productName}`}
+                      value={item.note}
+                      onChange={(e) => setNote(item.id, e.target.value)}
+                    />
+                  </span>
                   <div className="guest-cart-item-controls">
                     <button
                       type="button"
@@ -324,6 +345,17 @@ export function MenuPage() {
             </button>
           </div>
         </>
+      )}
+      {optionsProduct && (
+        <ItemOptionsSheet
+          product={optionsProduct}
+          currency={currency}
+          onClose={() => setOptionsProduct(null)}
+          onAdd={(modifiers, note) => {
+            handleAdd(optionsProduct, { modifiers, note });
+            setOptionsProduct(null);
+          }}
+        />
       )}
       <GuestRequestBar />
     </div>
