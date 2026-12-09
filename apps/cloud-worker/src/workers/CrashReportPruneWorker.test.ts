@@ -1,5 +1,5 @@
 import pino from 'pino';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CrashReportPruneWorker } from './CrashReportPruneWorker.js';
 import { FakeCrashReportPruneStore } from '../retention/crash-report-prune.store.js';
 import type { JobMetadata } from '../types/jobs.js';
@@ -26,6 +26,15 @@ function old(daysBeforeCutoff: number): Date {
 }
 
 describe('CrashReportPruneWorker', () => {
+  // The worker computes its cutoff from Date.now(); pin only Date to NOW so the
+  // fixtures stay on the right side of the cutoff whenever the suite runs.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('deletes every row past the cutoff, looping across batches until a short batch', async () => {
     const store = new FakeCrashReportPruneStore();
     // 3 rows past the cutoff, batch size 2 -> two deleteBatch calls
