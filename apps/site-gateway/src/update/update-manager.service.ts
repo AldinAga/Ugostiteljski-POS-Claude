@@ -1,13 +1,14 @@
 import type { UpdateChannel, UpdateManifest } from './update-manifest.js';
-import { verifyManifestSignature, verifyBundleChecksum } from './update-manifest.js';
+import { verifyManifestWithKeys, parseTrustedKeys, verifyBundleChecksum } from './update-manifest.js';
 import type { InstallLayout, ServiceController } from './update-installer.js';
-import {
-  backupCurrentInstall,
-  getCurrentVersion,
-  installVersion,
-  pruneOldBackups,
-  rollbackTo,
-} from './update-installer.js';
+import { backupCurrentInstall, getCurrentVersion, installVersion } from './update-installer.js';
+import { clearPendingUpdate, writePendingUpdate } from './pending-update.js';
+import { promises as fs } from 'node:fs';
+
+/** How long the restarted gateway gets to answer /health/ready before the update counts as failed. */
+const READY_WINDOW_MS = 5 * 60 * 1000;
+/** Free space needed, as a multiple of the downloaded bundle: the extracted copy plus the backup. */
+const FREE_SPACE_FACTOR = 3;
 
 /**
  * ADR-0021 step 1: "what's latest for my channel" lookup. The real
@@ -29,9 +30,39 @@ export interface ManifestFetcher {
   fetchManifest(manifestUrl: string): Promise<UpdateManifest>;
 }
 
-/** Downloads bundle.zip (already-extracted-to-a-directory result). */
+/**
+ * Two separate steps on purpose: the caller hashes the downloaded bytes BEFORE anything is
+ * unpacked, so an unverified zip never touches the disk as files.
+ */
 export interface BundleDownloader {
-  downloadAndExtract(bundleUrl: string): Promise<{ bundleDir: string; bundleBytes: Buffer }>;
+  /** Must throw unless the body is exactly expectedBytes long (Content-Length and real bytes). */
+  download(bundleUrl: string, expectedBytes: number): Promise<Buffer>;
+  /** Unpacks into a fresh private directory; the caller deletes it when done. */
+  extract(bundleBytes: Buffer): Promise<string>;
+}
+
+/** Hard ceiling for manifest.bundleBytes; a signed manifest cannot talk the gateway into more. */
+export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
+/** Ceiling for the sum of declared unpacked sizes (zip-bomb guard). */
+export const MAX_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024;
+export const MAX_BUNDLE_ENTRIES = 50000;
+
+const SAFE_VERSION = /^[0-9A-Za-z][0-9A-Za-z._-]*$/;
+export function isSafeVersion(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= 64 && SAFE_VERSION.test(v) && !v.includes('..');
+}
+
+/** https only; plain http is allowed for a local dev server. Throws with a readable reason. */
+export function assertSecureUrl(raw: string, what: string): void {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error(`${what}: neispravan URL`);
+  }
+  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+  if (u.protocol === 'https:' || (u.protocol === 'http:' && local)) return;
+  throw new Error(`${what} mora biti https (http je dozvoljen samo za localhost): ${u.protocol}//${u.host}`);
 }
 
 /**
@@ -56,15 +87,11 @@ export interface PreconditionGate {
   canProceed(): Promise<{ allowed: boolean; reason?: string }>;
 }
 
-/** Post-install health check — ADR-0021 step 8, reuses /health/ready. */
-export interface HealthChecker {
-  checkReady(): Promise<boolean>;
-}
-
 export type UpdateOutcome =
   | { status: 'up_to_date' }
   | { status: 'skipped'; reason: string }
-  | { status: 'succeeded'; version: string }
+  // Installed and a restart was requested; whether it came up is decided after the restart.
+  | { status: 'restarting'; version: string }
   | { status: 'failed'; version: string; reason: string; rolledBack: boolean };
 
 /** ADR-0021 step 10: report the outcome to the central API (ACK pattern). */
@@ -110,10 +137,15 @@ export interface UpdateManagerDeps {
   trustedPublicKey: string;
   preconditionGate: PreconditionGate;
   serviceController: ServiceController;
-  healthChecker: HealthChecker;
   outcomeReporter: OutcomeReporter;
   clock?: Clock;
-  keepBackups?: number;
+  /** Free bytes on the installs volume; injectable for tests. */
+  freeBytes?: (dir: string) => Promise<number>;
+}
+
+async function statfsFreeBytes(dir: string): Promise<number> {
+  const s = await fs.statfs(dir);
+  return s.bavail * s.bsize;
 }
 
 /**
@@ -125,11 +157,9 @@ export interface UpdateManagerDeps {
  */
 export class UpdateManagerService {
   private readonly clock: Clock;
-  private readonly keepBackups: number;
 
   constructor(private readonly deps: UpdateManagerDeps) {
     this.clock = deps.clock ?? new SystemClock();
-    this.keepBackups = deps.keepBackups ?? 5;
   }
 
   /**
@@ -164,44 +194,106 @@ export class UpdateManagerService {
     const manifest = await this.deps.manifestFetcher.fetchManifest(info.manifestUrl);
 
     // Step 3
-    if (!verifyManifestSignature(manifest, this.deps.trustedPublicKey)) {
-      const outcome: UpdateOutcome = {
-        status: 'failed',
-        version: manifest.version,
-        reason: 'manifest signature verification failed',
-        rolledBack: false,
-      };
-      await this.deps.outcomeReporter.reportOutcome(outcome);
-      return outcome;
+    const verdict = verifyManifestWithKeys(manifest, parseTrustedKeys(this.deps.trustedPublicKey));
+    if (!verdict.ok) return this.fail(manifest.version, verdict.reason);
+
+    // The signature only proves the publisher said it; it must also be the update we asked for.
+    // A signed older manifest replayed under a newer name is a downgrade.
+    if (!isSafeVersion(manifest.version)) {
+      return this.fail(String(manifest.version), 'manifest version is not a safe version string');
+    }
+    if (manifest.version !== info.latestVersion) {
+      return this.fail(
+        manifest.version,
+        `manifest version ${manifest.version} does not match the offered version ${info.latestVersion}`
+      );
+    }
+    // manifest.version === info.latestVersion, and latestVersion was checked newer than the
+    // current one at the top, so "manifest is newer" already holds here.
+    const bundleBytesDeclared = manifest.bundleBytes;
+    if (
+      typeof bundleBytesDeclared !== 'number' ||
+      !Number.isSafeInteger(bundleBytesDeclared) ||
+      bundleBytesDeclared <= 0 ||
+      bundleBytesDeclared > MAX_BUNDLE_BYTES
+    ) {
+      return this.fail(
+        manifest.version,
+        `manifest bundleBytes is missing or outside 1..${MAX_BUNDLE_BYTES}`
+      );
+    }
+    try {
+      assertSecureUrl(manifest.bundleUrl, 'bundleUrl');
+    } catch (err) {
+      return this.fail(manifest.version, (err as Error).message);
     }
 
-    // Step 4
-    const { bundleDir, bundleBytes } = await this.deps.bundleDownloader.downloadAndExtract(
-      manifest.bundleUrl
-    );
+    // Step 4: size-bounded download, hash the zip bytes, and only then unpack anything.
+    let bundleBytes: Buffer;
+    try {
+      bundleBytes = await this.deps.bundleDownloader.download(manifest.bundleUrl, bundleBytesDeclared);
+    } catch (err) {
+      return this.fail(manifest.version, `bundle download rejected: ${(err as Error).message}`);
+    }
+    if (bundleBytes.length !== bundleBytesDeclared) {
+      return this.fail(
+        manifest.version,
+        `bundle size ${bundleBytes.length} does not match manifest bundleBytes ${bundleBytesDeclared}`
+      );
+    }
     if (!verifyBundleChecksum(bundleBytes, manifest)) {
-      const outcome: UpdateOutcome = {
-        status: 'failed',
-        version: manifest.version,
-        reason: 'bundle checksum mismatch',
-        rolledBack: false,
-      };
-      await this.deps.outcomeReporter.reportOutcome(outcome);
-      return outcome;
+      return this.fail(manifest.version, 'bundle checksum mismatch');
     }
 
-    // Re-check preconditions right before mutating the install (Step 6).
-    const gate = await this.deps.preconditionGate.canProceed();
-    if (!gate.allowed) {
-      const outcome: UpdateOutcome = {
-        status: 'skipped',
-        reason: gate.reason ?? 'precondition gate refused',
-      };
-      await this.deps.outcomeReporter.reportOutcome(outcome);
-      return outcome;
+    // Step 6, disk: a failed measurement defers the update too, it is never skipped silently.
+    const needed = bundleBytes.length * FREE_SPACE_FACTOR;
+    try {
+      const free = await (this.deps.freeBytes ?? statfsFreeBytes)(this.deps.installLayout.installsRoot);
+      if (free < needed) {
+        return this.skip(
+          `Nedovoljno slobodnog prostora: ${free} B slobodno, potrebno ${needed} B (${FREE_SPACE_FACTOR}x paket)`
+        );
+      }
+    } catch (err) {
+      return this.skip(`Slobodan prostor se ne može izmeriti, update se odlaže: ${String(err)}`);
     }
 
-    return this.installAndVerify(manifest, bundleDir);
+    let bundleDir: string | undefined;
+    try {
+      try {
+        bundleDir = await this.deps.bundleDownloader.extract(bundleBytes);
+      } catch (err) {
+        return this.fail(manifest.version, `bundle cannot be unpacked: ${(err as Error).message}`);
+      }
+
+      // Re-check preconditions right before mutating the install (Step 6).
+      const gate = await this.deps.preconditionGate.canProceed();
+      if (!gate.allowed) {
+        const outcome: UpdateOutcome = {
+          status: 'skipped',
+          reason: gate.reason ?? 'precondition gate refused',
+        };
+        await this.deps.outcomeReporter.reportOutcome(outcome);
+        return outcome;
+      }
+
+      return await this.installAndVerify(manifest, bundleDir);
+    } finally {
+      // installVersion copied what it needed; the unpacked staging copy is never kept.
+      if (bundleDir) await fs.rm(bundleDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  private async fail(version: string, reason: string): Promise<UpdateOutcome> {
+    const outcome: UpdateOutcome = { status: 'failed', version, reason, rolledBack: false };
+    await this.deps.outcomeReporter.reportOutcome(outcome);
+    return outcome;
+  }
+
+  private async skip(reason: string): Promise<UpdateOutcome> {
+    const outcome: UpdateOutcome = { status: 'skipped', reason };
+    await this.deps.outcomeReporter.reportOutcome(outcome);
+    return outcome;
   }
 
   private async installAndVerify(
@@ -213,35 +305,36 @@ export class UpdateManagerService {
       (await backupCurrentInstall(this.deps.installLayout)) ??
       (await getCurrentVersion(this.deps.installLayout));
 
-    // Step 7
-    await installVersion(this.deps.installLayout, manifest.version, bundleDir);
-    await this.deps.serviceController.restart();
-
-    // Step 8
-    const healthy = await this.deps.healthChecker.checkReady();
-
-    if (healthy) {
-      // Step 9 (SUCCESS)
-      await pruneOldBackups(this.deps.installLayout, this.keepBackups);
-      const outcome: UpdateOutcome = { status: 'succeeded', version: manifest.version };
+    // Steps 8-9 (readiness check, prune, rollback) run in the NEW process after the restart:
+    // pending-update.ts, driven by the marker written here before `current` moves.
+    if (!previousVersion) {
+      const outcome: UpdateOutcome = {
+        status: 'failed',
+        version: manifest.version,
+        reason: 'no current version to roll back to',
+        rolledBack: false,
+      };
       await this.deps.outcomeReporter.reportOutcome(outcome);
       return outcome;
     }
+    await writePendingUpdate(this.deps.installLayout, {
+      from: previousVersion,
+      to: manifest.version,
+      bootCount: 0,
+      deadline: Date.now() + READY_WINDOW_MS,
+    });
 
-    // Step 9 (FAIL -> automatic rollback)
-    let rolledBack = false;
-    if (previousVersion) {
-      await rollbackTo(this.deps.installLayout, previousVersion);
-      await this.deps.serviceController.restart();
-      rolledBack = await this.deps.healthChecker.checkReady();
+    // Step 7
+    try {
+      await installVersion(this.deps.installLayout, manifest.version, bundleDir);
+    } catch (err) {
+      // Nothing moved, so there is nothing for the next boot to verify.
+      await clearPendingUpdate(this.deps.installLayout);
+      throw err;
     }
+    await this.deps.serviceController.restart();
 
-    const outcome: UpdateOutcome = {
-      status: 'failed',
-      version: manifest.version,
-      reason: 'post-install health check failed',
-      rolledBack,
-    };
+    const outcome: UpdateOutcome = { status: 'restarting', version: manifest.version };
     await this.deps.outcomeReporter.reportOutcome(outcome);
     return outcome;
   }

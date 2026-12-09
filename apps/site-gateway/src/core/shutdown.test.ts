@@ -14,7 +14,13 @@ import {
 } from './device-auth.js';
 import { WsTicketStore, registerWsTicketRoute } from './ws-ticket.js';
 import { createGateway } from './gateway.js';
-import { createShutdown, trackConnections } from './shutdown.js';
+import { readFileSync } from 'node:fs';
+import {
+  RESTART_EXIT_CODE,
+  createShutdown,
+  requestCloudLinkRestart,
+  trackConnections,
+} from './shutdown.js';
 import { InFlightWork, inFlightWork } from './in-flight.js';
 import { registerCloudProxy } from '../api/cloud-proxy.js';
 import { registerLocalWebSocket } from '../api/websocket.js';
@@ -342,5 +348,39 @@ describe('gateway shutdown', () => {
     await Promise.all([shutdown('cloud-link'), shutdown('SIGTERM')]);
     expect(stop).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  // WinSW reports a child that exits 0 as a clean stop, so Windows recovery never restarts it.
+  it('cloud-link restart exits with RESTART_EXIT_CODE (non-zero), not 0', async () => {
+    harness = await assembleGateway();
+    const exit = vi.fn();
+    const shutdown = createShutdown({
+      logger,
+      gateway: harness.app,
+      connections: trackConnections(harness.app.server),
+      work: new InFlightWork(),
+      stops: [],
+      after: [],
+      exit,
+      deadlineMs: 5_000,
+    });
+    await shutdown('cloud-link', RESTART_EXIT_CODE);
+    expect(exit).toHaveBeenCalledWith(75);
+  });
+
+  it('requestCloudLinkRestart asks for code 75', () => {
+    const shutdown = vi.fn();
+    requestCloudLinkRestart(shutdown);
+    expect(shutdown).toHaveBeenCalledWith('cloud-link', 75);
+  });
+
+  // main.ts cannot be imported (it boots the gateway), so both restart call sites -- the
+  // POST /api/cloud-link one and the claim-watcher timer -- are pinned by reading its source:
+  // each must go through the helper, and no call may name 'cloud-link' with a bare exit code.
+  it('both cloud-link restart call sites in main.ts use requestCloudLinkRestart', () => {
+    const source = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
+    expect(source).not.toMatch(/shutdown\(\s*'cloud-link'/);
+    expect(source).toMatch(/onLinked:\s*\(\)\s*=>\s*requestCloudLinkRestart\(shutdown\)/);
+    expect(source).toMatch(/setTimeout\(\(\)\s*=>\s*requestCloudLinkRestart\(shutdown\),\s*500\)/);
   });
 });

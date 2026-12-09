@@ -34,3 +34,5 @@ coverage/
 
 # TypeScript cache
 *.tsbuildinfo
+installer/.cache/
+installer/out/

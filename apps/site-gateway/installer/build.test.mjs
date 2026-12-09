@@ -1,0 +1,672 @@
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  checkCachedFile,
+  checkPrebuilt,
+  copyProductionClosure,
+  findUnresolvedImports,
+  isccArgs,
+  packageNameOf,
+  parseIsccVersion,
+  readInputs,
+  REQUIRED_STAGE_FILES,
+  sha256File,
+  STARTUP_SMOKE,
+  MAX_STAGE_PATH,
+  MAX_STAGE_RELATIVE_PATH,
+  buildUpdateBundle,
+  verifyStage,
+  versionAtLeast,
+  workspaceCacheKey,
+  workspaceIsFresh,
+} from './build.mjs';
+import AdmZip from 'adm-zip';
+
+const dirs = [];
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-build-'));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const required = {
+  UGPOS_CLOUD_API_URL: 'http://cloud.test:13000',
+  UGPOS_ADMIN_WEB_URL: 'http://admin.test:13001/',
+};
+
+describe('readInputs', () => {
+  it('refuses to build without UGPOS_CLOUD_API_URL or UGPOS_ADMIN_WEB_URL', () => {
+    expect(() => readInputs({ UGPOS_ADMIN_WEB_URL: 'http://a.test' })).toThrow(
+      /UGPOS_CLOUD_API_URL/
+    );
+    expect(() => readInputs({ UGPOS_CLOUD_API_URL: 'http://a.test' })).toThrow(
+      /UGPOS_ADMIN_WEB_URL/
+    );
+    expect(() => readInputs({ ...required, UGPOS_CLOUD_API_URL: 'not a url' })).toThrow(
+      /UGPOS_CLOUD_API_URL/
+    );
+  });
+
+  it('base64-encodes the root keyset and never emits CENTRAL_ADMIN_ALLOW_INSECURE', () => {
+    const keyset = '{"keys":[{"kid":"a","x":"b"}]}';
+    const inputs = readInputs({
+      ...required,
+      UGPOS_CENTRAL_ADMIN_URL: 'http://central.test',
+      UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: keyset,
+      CENTRAL_ADMIN_ALLOW_INSECURE: 'true',
+      UGPOS_CENTRAL_ADMIN_ALLOW_INSECURE: 'true',
+    });
+    expect(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBe(Buffer.from(keyset).toString('base64'));
+    expect(inputs.defaults.CLOUD_API_URL).toBe('http://cloud.test:13000');
+    expect(inputs.adminWebUrl).toBe('http://admin.test:13001');
+    // A keyset that is already base64 of JSON stays as given; garbage is refused.
+    const b64 = Buffer.from(keyset).toString('base64');
+    expect(
+      readInputs({ ...required, UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: b64 }).defaults
+        .CENTRAL_ADMIN_ROOT_KEYSET
+    ).toBe(b64);
+    expect(() => readInputs({ ...required, UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: 'nope' })).toThrow(
+      /ROOT_KEYSET/
+    );
+  });
+
+  it('names every missing optional value in the summary', () => {
+    const inputs = readInputs(required);
+    expect(inputs.missing.join('\n')).toMatch(/zaključan/);
+    expect(Object.keys(inputs.defaults)).toEqual(['CLOUD_API_URL']);
+  });
+
+  it('names only the missing Central admin values when its config is partial', () => {
+    const withoutKeyset = readInputs({
+      ...required,
+      UGPOS_CENTRAL_ADMIN_URL: 'http://central.test',
+    });
+    expect(withoutKeyset.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
+    expect(withoutKeyset.missing.join('\n')).not.toMatch(/UGPOS_CENTRAL_ADMIN_URL \/ UGPOS/);
+
+    const withoutUrl = readInputs({ ...required, UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: '{"keys":[]}' });
+    expect(withoutUrl.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_URL/);
+    expect(withoutUrl.missing.join('\n')).not.toMatch(/UGPOS_CENTRAL_ADMIN_URL \/ UGPOS/);
+  });
+});
+
+describe('verifyStage', () => {
+  it('names every missing required file', () => {
+    const app = join(tempDir(), 'app');
+    mkdirSync(app);
+    const problems = verifyStage(app);
+    for (const file of [
+      'dist/boot.js',
+      'dist/main.js',
+      'dist/database/schema.sql',
+      'dist/installer/configure.js',
+      'node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+      'web/pos/index.html',
+      'web/kds/index.html',
+      '../node/node.exe',
+      '../service/UgostiteljskiPOS-Gateway.exe',
+      '../preflight/installer/preflight.js',
+    ]) {
+      expect(problems).toContain(`missing: ${file}`);
+    }
+
+    // Once present, a file is no longer named.
+    for (const file of REQUIRED_STAGE_FILES) {
+      mkdirSync(dirname(join(app, file)), { recursive: true });
+      writeFileSync(join(app, file), '');
+    }
+    expect(verifyStage(app)).toEqual([]);
+  });
+
+  it('rejects a junction or symlink under node_modules', () => {
+    const stage = tempDir();
+    const app = join(stage, 'app');
+    for (const file of REQUIRED_STAGE_FILES) {
+      mkdirSync(dirname(join(app, file)), { recursive: true });
+      writeFileSync(join(app, file), '');
+    }
+    mkdirSync(join(stage, 'elsewhere'));
+    mkdirSync(join(app, 'node_modules', '@scope'), { recursive: true });
+    symlinkSync(
+      join(stage, 'elsewhere'),
+      join(app, 'node_modules', '@scope', 'linked'),
+      'junction'
+    );
+    expect(verifyStage(app)).toEqual(['link under node_modules: node_modules/@scope/linked']);
+  });
+});
+
+describe('isccArgs', () => {
+  const base = {
+    version: '0.1.0',
+    cloudApiUrl: 'http://c.test',
+    adminWebUrl: 'http://a.test',
+    stageDir: 'C:\\o u t\\stage',
+  };
+
+  it('is unsigned by default', () => {
+    const args = isccArgs(base);
+    expect(args).toEqual([
+      '/DAppVersion=0.1.0',
+      '/DCloudApiUrl=http://c.test',
+      '/DAdminWebUrl=http://a.test',
+      '/DStageDir=C:\\o u t\\stage',
+      '/OC:\\o u t',
+    ]);
+    expect(args.join(' ')).not.toMatch(/\/S|SignToolName/);
+  });
+
+  it('adds /Sugpos=<cmd> and /DSignToolName=ugpos only with UGPOS_SIGN_COMMAND', () => {
+    const args = isccArgs({ ...base, signCommand: 'signtool sign /a $f' });
+    expect(args).toContain('/Sugpos=signtool sign /a $f');
+    expect(args).toContain('/DSignToolName=ugpos');
+    expect(isccArgs({ ...base, signCommand: '' })).toEqual(isccArgs(base));
+  });
+});
+
+describe('cache files', () => {
+  it('cached Node zip with a wrong hash fails with expected and actual hashes', () => {
+    const file = join(tempDir(), 'node-v24.22.3-win-x64.zip');
+    writeFileSync(file, 'abc');
+    const actual = sha256File(file);
+    expect(actual).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    const expected = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f';
+    expect(() => checkCachedFile(file, expected)).toThrow(
+      new RegExp(`${expected}[\\s\\S]*${actual}`)
+    );
+    expect(() => checkCachedFile(file, actual)).not.toThrow();
+    expect(() => checkCachedFile(join(dirname(file), 'absent.zip'), expected)).toThrow(/Task 0/);
+  });
+});
+
+function pkg(root, rel, manifest = {}) {
+  const dir = join(root, ...rel.split('/'));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, 'package.json'),
+    JSON.stringify({ name: rel, version: '1.0.0', ...manifest })
+  );
+  writeFileSync(join(dir, 'index.js'), '');
+}
+
+describe('copyProductionClosure', () => {
+  // ws/ is the scratch workspace: the gateway at ws/apps/site-gateway, @pos/config (manifest only)
+  // at ws/packages/config. The stage is app/node_modules.
+  function layout() {
+    const root = tempDir();
+    const ws = join(root, 'ws');
+    const gw = join(ws, 'apps', 'site-gateway');
+    const cfg = join(ws, 'packages', 'config');
+    mkdirSync(gw, { recursive: true });
+    mkdirSync(cfg, { recursive: true });
+    const app = join(root, 'app');
+    const dest = join(app, 'node_modules');
+    mkdirSync(join(dest, '@pos', 'config'), { recursive: true });
+    writeFileSync(join(dest, '@pos', 'config', 'package.json'), '{}'); // the caller's real copy
+    const run = (appManifest, configManifest = {}) =>
+      copyProductionClosure({
+        wsRoot: ws,
+        destModules: dest,
+        app: { srcDir: gw, manifest: appManifest },
+        local: [{ name: '@pos/config', srcDir: cfg, manifest: configManifest }],
+      });
+    return { ws, gw, cfg, dest, run };
+  }
+  // What Node would load for `require(name)` from the staged package at dest/node_modules/<fromRel>.
+  const loads = (dest, fromRel, name) => {
+    for (
+      let dir = join(dest, ...fromRel.split('/'));
+      dir.length > dest.length;
+      dir = dirname(dir)
+    ) {
+      const manifest = join(dir, 'node_modules', ...name.split('/'), 'package.json');
+      if (existsSync(manifest)) return JSON.parse(readFileSync(manifest, 'utf8')).version;
+    }
+    return JSON.parse(readFileSync(join(dest, ...name.split('/'), 'package.json'), 'utf8')).version;
+  };
+  const versionIn = (dest, rel) =>
+    JSON.parse(readFileSync(join(dest, ...rel.split('/'), 'package.json'), 'utf8')).version;
+
+  it('copies the production closure, keeps nested versions, and leaves dev-only packages out', () => {
+    const { ws, dest, run } = layout();
+    const nm = join(ws, 'node_modules');
+    pkg(nm, 'a', { dependencies: { b: '1', c: '1' }, optionalDependencies: { gone: '1' } });
+    pkg(nm, 'b', { dependencies: { c: '2' } });
+    pkg(nm, 'b/node_modules/c', { version: '2.0.0' });
+    pkg(nm, 'c');
+    pkg(nm, 'dev-only', { dependencies: { c: '1' } });
+    const copied = run({ dependencies: { a: '1' }, devDependencies: { 'dev-only': '1' } });
+    expect(copied).toHaveLength(4); // a, b, and the two c instances
+    expect(loads(dest, 'b', 'c')).toBe('2.0.0');
+    expect(loads(dest, 'a', 'c')).toBe('1.0.0');
+    expect(existsSync(join(dest, 'dev-only'))).toBe(false);
+    // a nested node_modules is only copied when something resolves into it
+    expect(existsSync(join(dest, 'c', 'node_modules'))).toBe(false);
+  });
+
+  it('leaves type declarations and source maps out of the stage but keeps runtime files', () => {
+    const { ws, dest, run } = layout();
+    const nm = join(ws, 'node_modules');
+    pkg(nm, 'a');
+    for (const file of ['a.d.ts', 'a.d.mts', 'a.js.map', 'dist-types/x.js', 'dist-es/x.js']) {
+      mkdirSync(dirname(join(nm, 'a', file)), { recursive: true });
+      writeFileSync(join(nm, 'a', file), '');
+    }
+    run({ dependencies: { a: '1' } });
+    for (const gone of ['a.d.ts', 'a.d.mts', 'a.js.map', 'dist-types']) {
+      expect(existsSync(join(dest, 'a', gone))).toBe(false);
+    }
+    expect(existsSync(join(dest, 'a', 'dist-es', 'x.js'))).toBe(true);
+    expect(existsSync(join(dest, 'a', 'index.js'))).toBe(true);
+  });
+
+  it('verifyStage names a path longer than the Inno and Windows limit', () => {
+    const app = join(tempDir(), 'app');
+    const deep = join(app, 'node_modules', 'x'.repeat(MAX_STAGE_RELATIVE_PATH));
+    mkdirSync(deep, { recursive: true });
+    expect(verifyStage(app).some((p) => p.startsWith('path too long'))).toBe(true);
+    const shallow = join(tempDir(), 'app');
+    mkdirSync(join(shallow, 'node_modules', 'x'.repeat(100)), { recursive: true });
+    expect(verifyStage(shallow).some((p) => p.startsWith('path too long'))).toBe(false);
+  });
+
+  it('ships the gateway own version of a package, not the one hoisted to the workspace root', () => {
+    const { ws, gw, dest, run } = layout();
+    // pnpm hoisted layout: the gateway needs typebox 0.34 and uuid 11, a library uses the 0.27 / 8.
+    pkg(join(gw, 'node_modules'), 'uuid', { version: '11.1.1' });
+    pkg(join(gw, 'node_modules'), '@sinclair/typebox', { version: '0.34.52' });
+    pkg(join(ws, 'node_modules'), 'uuid', { version: '8.3.2' });
+    pkg(join(ws, 'node_modules'), '@sinclair/typebox', { version: '0.27.12' });
+    pkg(join(ws, 'node_modules'), 'lib', {
+      dependencies: { uuid: '8', '@sinclair/typebox': '0.27' },
+    });
+    run({ dependencies: { uuid: '11', '@sinclair/typebox': '0.34', lib: '1' } });
+    expect(versionIn(dest, 'uuid')).toBe('11.1.1');
+    expect(versionIn(dest, '@sinclair/typebox')).toBe('0.34.52');
+    // lib keeps resolving the workspace-root versions, nested under itself
+    expect(versionIn(dest, 'lib/node_modules/uuid')).toBe('8.3.2');
+    expect(versionIn(dest, 'lib/node_modules/@sinclair/typebox')).toBe('0.27.12');
+  });
+
+  it('reuses a slot holding the same instance instead of nesting a second copy', () => {
+    const { ws, dest, run } = layout();
+    pkg(join(ws, 'node_modules'), 'shared');
+    pkg(join(ws, 'node_modules'), 'x', { dependencies: { shared: '1' } });
+    pkg(join(ws, 'node_modules'), 'y', { dependencies: { shared: '1' } });
+    const copied = run({ dependencies: { x: '1', y: '1' } });
+    expect(copied).toEqual(['shared', 'x', 'y']);
+    expect(existsSync(join(dest, 'x', 'node_modules'))).toBe(false);
+  });
+
+  it('copies the dependencies of the hand-copied @pos/config, as a real folder', () => {
+    const { ws, cfg, dest, run } = layout();
+    pkg(join(ws, 'node_modules'), 'zod', { version: '3.23.8' });
+    pkg(join(ws, 'node_modules'), '@aws-sdk/client-ssm', { dependencies: { zod: '3' } });
+    const copied = run(
+      { dependencies: { '@pos/config': 'workspace:*' } },
+      { dependencies: { zod: '3', '@aws-sdk/client-ssm': '3' } }
+    );
+    expect(copied).toEqual(['@aws-sdk/client-ssm', 'zod']);
+    expect(versionIn(dest, 'zod')).toBe('3.23.8');
+    expect(lstatSync(join(dest, '@pos', 'config')).isSymbolicLink()).toBe(false);
+    expect(existsSync(cfg)).toBe(true);
+  });
+
+  it('nests @pos/config own dependency when the app level holds another version of it', () => {
+    const { ws, gw, cfg, dest, run } = layout();
+    pkg(join(gw, 'node_modules'), 'zod', { version: '4.0.0' }); // the gateway's own zod
+    pkg(join(cfg, 'node_modules'), 'zod', { version: '3.23.8' }); // config's own zod
+    pkg(join(ws, 'node_modules'), 'zod', { version: '3.0.0' }); // nobody asks for this one
+    run({ dependencies: { zod: '4' } }, { dependencies: { zod: '3' } });
+    expect(versionIn(dest, 'zod')).toBe('4.0.0');
+    expect(versionIn(dest, '@pos/config/node_modules/zod')).toBe('3.23.8');
+  });
+
+  it('nests deeper conflicts under the requirer', () => {
+    const { ws, dest, run } = layout();
+    const nm = join(ws, 'node_modules');
+    pkg(nm, 'a', { dependencies: { c: '1', d: '1', b: '1' } });
+    pkg(nm, 'c', { version: '1.0.0' });
+    pkg(nm, 'b', { dependencies: { c: '2' } });
+    pkg(nm, 'b/node_modules/c', { version: '2.0.0', dependencies: { d: '1' } });
+    pkg(nm, 'b/node_modules/c/node_modules/d', { version: '5.0.0' });
+    pkg(nm, 'd', { version: '1.0.0' });
+    const copied = run({ dependencies: { a: '1' } });
+    expect(copied).toHaveLength(6); // a, b, two c, two d (c and d are copied first, so they hold the top level)
+    expect(loads(dest, 'a', 'c')).toBe('1.0.0');
+    expect(loads(dest, 'b', 'c')).toBe('2.0.0');
+    expect(loads(dest, 'b/node_modules/c', 'd')).toBe('5.0.0');
+    expect(loads(dest, 'a', 'd')).toBe('1.0.0');
+  });
+
+  it('fails loudly on a missing required dependency and tolerates a missing optional one', () => {
+    const { ws, run } = layout();
+    pkg(join(ws, 'node_modules'), 'a', {
+      dependencies: { missing: '1' },
+      optionalDependencies: { gone: '1' },
+    });
+    expect(() => run({ dependencies: { a: '1' } })).toThrow(
+      /missing not found from node_modules\/a/
+    );
+    const other = layout();
+    pkg(join(other.ws, 'node_modules'), 'b', { optionalDependencies: { gone: '1' } });
+    expect(other.run({ dependencies: { b: '1' } })).toEqual(['b']);
+    expect(() => other.run({ dependencies: { absent: '1' } })).toThrow(/absent not found/);
+    expect(() => other.run({}, { dependencies: { zod: '3' } })).toThrow(/zod not found/);
+  });
+
+  it('refuses a layout where Node would load another instance than the scratch install does', () => {
+    const { ws, gw, dest, run } = layout();
+    const nm = join(ws, 'node_modules');
+    // app has its own r; b needs the workspace-root r (nested under b in the stage). That r needs
+    // c from the root, but b brings its own c, which would then shadow it for r.
+    pkg(join(gw, 'node_modules'), 'r', { version: '1.0.0' });
+    pkg(nm, 'r', { version: '2.0.0', dependencies: { c: '1' } });
+    pkg(nm, 'c', { version: '1.0.0' });
+    pkg(nm, 'b', { dependencies: { r: '2', c: '2' } });
+    pkg(nm, 'b/node_modules/c', { version: '2.0.0' });
+    expect(() => run({ dependencies: { r: '1', b: '1' } })).toThrow(/would load a different c/);
+    expect(existsSync(dest)).toBe(true);
+  });
+});
+
+describe('findUnresolvedImports', () => {
+  function stage(files, packages = {}) {
+    const root = tempDir();
+    const app = join(root, 'app');
+    for (const [file, source] of Object.entries(files)) {
+      mkdirSync(dirname(join(app, file)), { recursive: true });
+      writeFileSync(join(app, file), source);
+    }
+    for (const [rel, manifest] of Object.entries(packages))
+      pkg(join(app, 'node_modules'), rel, manifest);
+    return { root, app };
+  }
+
+  it('reports every kind of bare import that does not resolve, with the importing file', () => {
+    const { app } = stage({
+      'dist/a.js': [
+        "import fastify from 'fastify';",
+        "import 'side-effect';",
+        "export * from 'reexport';",
+        "const lazy = await import('lazy');",
+        "const cjs = require('cjs-pkg');",
+        "import { x } from '@scope/name/deep/file.js';",
+      ].join('\n'),
+    });
+    expect(findUnresolvedImports(app)).toEqual([
+      '@scope/name/deep/file.js (from dist/a.js)',
+      'cjs-pkg (from dist/a.js)',
+      'fastify (from dist/a.js)',
+      'lazy (from dist/a.js)',
+      'reexport (from dist/a.js)',
+      'side-effect (from dist/a.js)',
+    ]);
+  });
+
+  it('accepts what resolves, understands exports, and skips relative, node: and builtin imports', () => {
+    const { app } = stage(
+      {
+        'dist/sub/b.js': [
+          "import { a } from './a.js';",
+          "import fs from 'node:fs';",
+          "import { readFile } from 'fs/promises';",
+          "import path from 'path';",
+          "import fastify from 'fastify';",
+          "import { x } from '@scope/name/feature';",
+          "import { y } from 'pino/file';",
+        ].join('\n'),
+      },
+      {
+        fastify: {},
+        '@scope/name': { exports: { '.': './i.js', './feature': './f.js' } },
+        pino: { exports: { '.': './pino.js', './file': './file.js' } },
+      }
+    );
+    expect(findUnresolvedImports(app)).toEqual([]);
+
+    const bad = stage(
+      { 'dist/c.js': "import { x } from '@scope/name/private';\nimport z from 'pino/nope';" },
+      {
+        '@scope/name': { exports: { '.': './i.js', './feature': './f.js' } },
+        pino: { exports: { './*.js': './x/*.js', '.': './p.js' } },
+      }
+    );
+    expect(findUnresolvedImports(bad.app)).toEqual([
+      '@scope/name/private (from dist/c.js)',
+      'pino/nope (from dist/c.js)',
+    ]);
+    const pattern = stage(
+      { 'dist/d.js': "import z from 'pino/thing.js';" },
+      { pino: { exports: { './*.js': './x/*.js' } } }
+    );
+    expect(findUnresolvedImports(pattern.app)).toEqual([]);
+  });
+
+  it('resolves from the importing file upwards inside the stage only', () => {
+    const { root, app } = stage({
+      'dist/e.js': "import 'outside';\nimport 'nested';",
+      'node_modules/holder/index.js': '',
+    });
+    // a node_modules ABOVE the stage must not hide a missing package
+    pkg(join(root, 'node_modules'), 'outside');
+    expect(findUnresolvedImports(app)).toEqual([
+      'nested (from dist/e.js)',
+      'outside (from dist/e.js)',
+    ]);
+  });
+
+  it('scans the dist of the hand-copied @pos/config too', () => {
+    const { app } = stage({
+      'dist/main.js': '',
+      'node_modules/@pos/config/dist/env.js': "import { z } from 'zod';",
+    });
+    expect(findUnresolvedImports(app)).toEqual(['zod (from node_modules/@pos/config/dist/env.js)']);
+    pkg(join(app, 'node_modules'), 'zod');
+    expect(findUnresolvedImports(app)).toEqual([]);
+  });
+
+  it('lets only the named allowlist through (node-windows), nothing else', () => {
+    const { app } = stage({
+      'dist/update/u.js':
+        "const nw = await import('node-windows');\nawait import('other-dev-dep');",
+    });
+    expect(findUnresolvedImports(app)).toEqual(['other-dev-dep (from dist/update/u.js)']);
+    expect(findUnresolvedImports(app, [])).toEqual([
+      'node-windows (from dist/update/u.js)',
+      'other-dev-dep (from dist/update/u.js)',
+    ]);
+  });
+
+  it('ignores prose in comments and strings that are not imports', () => {
+    const { app } = stage({
+      'dist/f.js': [
+        '/**',
+        " * switching from 'mock' to 'http'",
+        ' */',
+        "    // revoked from 'unknown'",
+        "const msg = 'ok';",
+      ].join('\n'),
+    });
+    expect(findUnresolvedImports(app)).toEqual([]);
+  });
+
+  it('normalises specifiers to the package name', () => {
+    expect(packageNameOf('@scope/name/sub/x')).toBe('@scope/name');
+    expect(packageNameOf('name/sub')).toBe('name');
+    expect(packageNameOf('name')).toBe('name');
+  });
+});
+
+describe('startup smoke script', () => {
+  function run(connectionSource) {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'connection.mjs'), connectionSource);
+    return spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        STARTUP_SMOKE,
+        pathToFileURL(join(dir, 'connection.mjs')).href,
+        join(dir, 'gateway.db'),
+      ],
+      { encoding: 'utf8' }
+    );
+  }
+  const fakeDb = (tables) =>
+    `export const createDatabase = (config) => {
+       if (!config.filename.endsWith('gateway.db')) throw new Error('wrong filename');
+       return { prepare: () => ({ get: () => ({ n: ${tables} }) }), close: () => {} };
+     };`;
+
+  it('opens the database through createDatabase and passes when tables exist', () => {
+    const result = run(fakeDb(3));
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toMatch(/3 tables/);
+  });
+
+  it('fails when the migrations created nothing or the module cannot load', () => {
+    expect(run(fakeDb(0)).status).not.toBe(0);
+    expect(run("import 'nowhere-at-all';").status).not.toBe(0);
+  });
+});
+
+describe('prebuilt pin, workspace cache key and ISCC version', () => {
+  it('checkPrebuilt names expected and actual hashes, and a version mismatch', () => {
+    const file = join(tempDir(), 'better_sqlite3.node');
+    writeFileSync(file, 'abc');
+    const sha256 = sha256File(file);
+    expect(() => checkPrebuilt(file, { version: '12.11.1', sha256 }, '12.11.1')).not.toThrow();
+    expect(() =>
+      checkPrebuilt(file, { version: '12.11.1', sha256: 'f'.repeat(64) }, '12.11.1')
+    ).toThrow(new RegExp(`${'f'.repeat(64)}[\\s\\S]*${sha256}`));
+    expect(() => checkPrebuilt(file, { version: '12.11.1', sha256 }, '12.12.0')).toThrow(
+      /12\.12\.0.*pins 12\.11\.1/
+    );
+  });
+
+  it('the cache key changes with every input and a workspace without node_modules is stale', () => {
+    const dir = tempDir();
+    const files = ['a', 'b'].map((name) => {
+      writeFileSync(join(dir, name), name);
+      return join(dir, name);
+    });
+    const key = workspaceCacheKey(files, ['pnpm 11.21.0']);
+    expect(workspaceCacheKey(files, ['pnpm 11.21.0'])).toBe(key);
+    expect(workspaceCacheKey(files, ['pnpm 11.22.0'])).not.toBe(key);
+    writeFileSync(files[1], 'changed');
+    expect(workspaceCacheKey(files, ['pnpm 11.21.0'])).not.toBe(key);
+    // content moving between files must not collide
+    writeFileSync(files[0], 'ab');
+    writeFileSync(files[1], '');
+    const moved = workspaceCacheKey(files);
+    writeFileSync(files[0], 'a');
+    writeFileSync(files[1], 'b');
+    expect(workspaceCacheKey(files)).not.toBe(moved);
+
+    const ws = join(dir, 'ws');
+    mkdirSync(ws);
+    writeFileSync(join(ws, '.cache-key'), key);
+    expect(workspaceIsFresh(ws, key)).toBe(false); // marker without node_modules
+    mkdirSync(join(ws, 'node_modules'));
+    expect(workspaceIsFresh(ws, key)).toBe(true);
+    expect(workspaceIsFresh(ws, 'other')).toBe(false);
+  });
+
+  it('reads the ISCC engine version and compares it with the minimum', () => {
+    expect(
+      parseIsccVersion(
+        'Inno Setup 6 Command-Line Compiler\r\nCompiler engine version: Inno Setup 6.7.4\r\n'
+      )
+    ).toBe('6.7.4');
+    expect(parseIsccVersion('Inno Setup 6 Command-Line Compiler')).toBeNull();
+    expect(versionAtLeast('6.7.4', '6.4')).toBe(true);
+    expect(versionAtLeast('6.4', '6.4')).toBe(true);
+    expect(versionAtLeast('6.3.9', '6.4')).toBe(false);
+    expect(versionAtLeast('5.9', '6.4')).toBe(false);
+    expect(versionAtLeast('6.10', '6.9')).toBe(true);
+  });
+});
+
+describe('buildUpdateBundle', () => {
+  function fixtureStage(version = '1.2.3') {
+    const stage = tempDir();
+    const app = join(stage, 'app');
+    mkdirSync(join(app, 'dist'), { recursive: true });
+    mkdirSync(join(app, 'node_modules', 'x'), { recursive: true });
+    mkdirSync(join(app, 'web', 'pos'), { recursive: true });
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'gw', version }));
+    writeFileSync(join(app, 'dist', 'main.js'), 'console.log(1)');
+    writeFileSync(join(app, 'node_modules', 'x', 'index.js'), 'x');
+    writeFileSync(join(app, 'web', 'pos', 'index.html'), '<html>');
+    writeFileSync(join(app, 'installer-defaults.json'), '{"CLOUD_API_URL":"http://secret"}');
+    return { app, out: join(stage, 'out', 'update') };
+  }
+
+  it('zips stage/app without installer-defaults.json and writes an unsigned manifest', () => {
+    const { app, out } = fixtureStage();
+    const result = buildUpdateBundle({ appDir: app, outDir: out, version: '1.2.3', nodeAbi: '137' });
+
+    const zip = new AdmZip(result.zipPath);
+    const names = zip.getEntries().map((e) => e.entryName);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'package.json',
+        'dist/main.js',
+        'node_modules/x/index.js',
+        'web/pos/index.html',
+      ])
+    );
+    expect(names).not.toContain('installer-defaults.json');
+
+    const bytes = readFileSync(result.zipPath);
+    const sha = sha256File(result.zipPath);
+    expect(readFileSync(`${result.zipPath}.sha256`, 'utf8')).toContain(sha);
+    const manifest = JSON.parse(readFileSync(result.manifestPath, 'utf8'));
+    expect(manifest).toMatchObject({
+      version: '1.2.3',
+      bundleSha256: sha,
+      bundleBytes: bytes.length,
+      nodeAbi: '137',
+      unsigned: true,
+    });
+    expect(manifest.signature).toBeUndefined();
+    expect(result.zipPath.endsWith('bundle-1.2.3.zip')).toBe(true);
+  });
+
+  it('refuses when the zip carries another package.json version than the manifest', () => {
+    const { app, out } = fixtureStage('1.2.3');
+    expect(() =>
+      buildUpdateBundle({ appDir: app, outDir: out, version: '9.9.9', nodeAbi: '137' })
+    ).toThrow(/1\.2\.3.*9\.9\.9|9\.9\.9.*1\.2\.3/);
+    expect(existsSync(join(out, 'manifest.unsigned.json'))).toBe(false);
+  });
+
+  it('refuses a stage that fails the path-length guard', () => {
+    const { app, out } = fixtureStage();
+    let deep = join(app, 'node_modules', 'x');
+    while (deep.length <= MAX_STAGE_PATH) deep = join(deep, 'd'.repeat(40));
+    mkdirSync(deep, { recursive: true });
+    expect(() =>
+      buildUpdateBundle({ appDir: app, outDir: out, version: '1.2.3', nodeAbi: '137' })
+    ).toThrow(/path too long/);
+  });
+});

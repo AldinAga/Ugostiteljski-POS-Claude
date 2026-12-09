@@ -1,8 +1,6 @@
 import * as fs from 'node:fs';
 import { promises as fsp } from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
-import * as crypto from 'node:crypto';
 import AdmZip from 'adm-zip';
 import type { Logger } from '../core/logger.js';
 import type {
@@ -12,10 +10,18 @@ import type {
   UpdateInfoProvider,
   UpdateOutcome,
 } from './update-manager.service.js';
-import { UpdateManagerService, type PreconditionGate } from './update-manager.service.js';
-import type { InstallLayout, ServiceController } from './update-installer.js';
-import { NodeWindowsServiceController, NoopServiceController } from './update-installer.js';
+import {
+  UpdateManagerService,
+  assertSecureUrl,
+  isSafeVersion,
+  MAX_BUNDLE_ENTRIES,
+  MAX_UNPACKED_BYTES,
+  type PreconditionGate,
+} from './update-manager.service.js';
+import type { InstallLayout } from './update-installer.js';
+import { ExitServiceController } from './update-installer.js';
 import type { UpdateChannel, UpdateManifest } from './update-manifest.js';
+import { parseTrustedKeys } from './update-manifest.js';
 import { ReconciliationPreconditionGate } from './reconciliation-precondition-gate.js';
 import type Database from 'better-sqlite3';
 import { inFlightWork } from '../core/in-flight.js';
@@ -43,8 +49,8 @@ export interface UpdateWorkerConfig {
   currentVersion: string;
   intervalMs?: number;
   requestTimeoutMs?: number;
-  serviceName?: string;
-  serviceScriptPath?: string;
+  /** The gateway's shutdown; an update restarts by shutting down with RESTART_EXIT_CODE. */
+  shutdown: (signal: string, code?: number) => unknown;
   /** Backs the real ReconciliationPreconditionGate (step 6) — the same handle main.ts's
    *  other components already share, not a second connection to the same file. */
   db: Database.Database;
@@ -74,6 +80,8 @@ class HttpUpdateInfoProvider implements UpdateInfoProvider {
     latestVersion: string;
     manifestUrl: string;
   } | null> {
+    // The device credential goes in this body: never over plain http (localhost dev excepted).
+    assertSecureUrl(this.endpointUrl, 'update-channel endpoint');
     const response = await this.fetchFn(this.endpointUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -96,6 +104,10 @@ class HttpUpdateInfoProvider implements UpdateInfoProvider {
     // from the update-channel endpoint's own origin + a stable path — the release pipeline and
     // this path MUST stay in agreement; a follow-up that adds a real release-manifest feed should
     // have cloud-api return the manifest URL directly instead of this derivation.
+    // Values from the response end up in a URL path: refuse anything that is not a plain version.
+    if (!isSafeVersion(body.latestVersion) || !['internal', 'pilot', 'stable'].includes(body.channel)) {
+      throw new Error('update-channel endpoint returned an unsafe channel or version');
+    }
     const base = new URL(this.endpointUrl);
     const manifestUrl = `${base.origin}/updates/${body.channel}/site-gateway/${body.latestVersion}/manifest.json`;
     this.logger.debug(
@@ -123,31 +135,81 @@ class HttpManifestFetcher implements ManifestFetcher {
   }
 }
 
-/** Downloads bundle.zip to a temp file, extracts it with adm-zip (pure JS, no native build). */
+/**
+ * Downloads bundle.zip into memory with a hard size bound, then (separately, after the caller
+ * has hashed it) extracts with adm-zip (pure JS, no native build) into a staging folder under
+ * installsRoot, which carries the install's own ACL, instead of the world-writable os.tmpdir().
+ */
 class HttpBundleDownloader implements BundleDownloader {
   constructor(
+    private readonly installsRoot: string,
     private readonly requestTimeoutMs: number,
     private readonly fetchFn: FetchLike,
     private readonly logger: Logger
   ) {}
 
-  async downloadAndExtract(bundleUrl: string): Promise<{ bundleDir: string; bundleBytes: Buffer }> {
+  async download(bundleUrl: string, expectedBytes: number): Promise<Buffer> {
     const response = await this.fetchFn(bundleUrl, {
       signal: AbortSignal.timeout(this.requestTimeoutMs),
     });
     if (!response.ok) {
       throw new Error(`bundle download returned ${response.status} for ${bundleUrl}`);
     }
-    const bundleBytes = Buffer.from(await response.arrayBuffer());
+    if (typeof response.url === 'string' && response.url) assertSecureUrl(response.url, 'bundle redirect');
+    const declared = response.headers?.get?.('content-length');
+    if (declared != null && Number(declared) !== expectedBytes) {
+      throw new Error(`Content-Length ${declared} does not match manifest bundleBytes ${expectedBytes}`);
+    }
+    // Count while reading so a lying or endless body stops at the signed size, not at OOM.
+    const chunks: Buffer[] = [];
+    let total = 0;
+    if (response.body) {
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        total += chunk.length;
+        if (total > expectedBytes) throw new Error(`bundle body exceeds manifest bundleBytes ${expectedBytes}`);
+        chunks.push(Buffer.from(chunk));
+      }
+    } else {
+      const buf = Buffer.from(await response.arrayBuffer());
+      total = buf.length;
+      chunks.push(buf);
+    }
+    if (total !== expectedBytes) {
+      throw new Error(`bundle body is ${total} B, manifest bundleBytes is ${expectedBytes}`);
+    }
+    return Buffer.concat(chunks);
+  }
 
-    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pos-update-bundle-'));
-    const zip = new AdmZip(bundleBytes);
-    zip.extractAllTo(tmpDir, true);
-    this.logger.debug(
-      { bundleUrl, tmpDir, bytes: bundleBytes.length },
-      'Bundle downloaded and extracted'
-    );
-    return { bundleDir: tmpDir, bundleBytes };
+  async extract(bundleBytes: Buffer): Promise<string> {
+    // One update runs at a time (UpdateWorker.ticking), so leftovers here are from a crash.
+    const stagingRoot = path.join(this.installsRoot, 'staging');
+    await fsp.rm(stagingRoot, { recursive: true, force: true });
+    await fsp.mkdir(stagingRoot, { recursive: true });
+    const dir = await fsp.mkdtemp(path.join(stagingRoot, 'bundle-'));
+    try {
+      const zip = new AdmZip(bundleBytes);
+      const entries = zip.getEntries();
+      if (entries.length > MAX_BUNDLE_ENTRIES) {
+        throw new Error(`zip has ${entries.length} entries (max ${MAX_BUNDLE_ENTRIES})`);
+      }
+      let unpacked = 0;
+      for (const e of entries) {
+        unpacked += e.header.size;
+        if (unpacked > MAX_UNPACKED_BYTES) {
+          throw new Error(`unpacked size exceeds ${MAX_UNPACKED_BYTES} B`);
+        }
+        const target = path.resolve(dir, e.entryName);
+        if (target !== dir && !target.startsWith(dir + path.sep)) {
+          throw new Error(`zip entry escapes the target folder: ${e.entryName}`);
+        }
+      }
+      zip.extractAllTo(dir, true);
+      this.logger.debug({ dir, bytes: bundleBytes.length, unpacked }, 'Bundle extracted');
+      return dir;
+    } catch (err) {
+      await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+      throw err;
+    }
   }
 }
 
@@ -165,8 +227,9 @@ class LoggingOutcomeReporter implements OutcomeReporter {
   async reportOutcome(outcome: UpdateOutcome): Promise<void> {
     if (outcome.status === 'failed') {
       this.logger.error({ outcome }, 'Update failed');
-    } else if (outcome.status === 'succeeded') {
-      this.logger.info({ outcome }, 'Update succeeded');
+    } else if (outcome.status === 'restarting') {
+      // Not "succeeded": the restarted gateway reports that itself (pending-update.ts).
+      this.logger.info({ outcome }, 'Update installed; restarting to verify it');
     } else {
       this.logger.debug({ outcome }, 'Update check result');
     }
@@ -191,11 +254,6 @@ export class UpdateWorker {
     };
 
     const installLayout: InstallLayout = { installsRoot: config.installsRoot };
-    const serviceController: ServiceController =
-      process.platform === 'win32' && config.serviceName && config.serviceScriptPath
-        ? new NodeWindowsServiceController(config.serviceName, config.serviceScriptPath)
-        : new NoopServiceController();
-
     this.manager = new UpdateManagerService({
       currentVersion: config.currentVersion,
       installLayout,
@@ -208,26 +266,19 @@ export class UpdateWorker {
         logger
       ),
       manifestFetcher: new HttpManifestFetcher(this.cfg.requestTimeoutMs, fetchFn),
-      bundleDownloader: new HttpBundleDownloader(this.cfg.requestTimeoutMs, fetchFn, logger),
+      bundleDownloader: new HttpBundleDownloader(
+        config.installsRoot,
+        this.cfg.requestTimeoutMs,
+        fetchFn,
+        logger
+      ),
       trustedPublicKey: config.trustedPublicKey,
       preconditionGate: new ReconciliationPreconditionGate(
         config.db,
         config.installsRoot,
         config.minFreeBytesForUpdate
       ) as PreconditionGate,
-      serviceController,
-      healthChecker: {
-        checkReady: async () => {
-          try {
-            const res = await fetchFn(`http://127.0.0.1:${process.env.PORT ?? 3100}/health/ready`, {
-              signal: AbortSignal.timeout(10000),
-            });
-            return res.ok;
-          } catch {
-            return false;
-          }
-        },
-      },
+      serviceController: new ExitServiceController(config.shutdown),
       outcomeReporter: new LoggingOutcomeReporter(logger),
     });
   }
@@ -285,12 +336,4 @@ export function defaultInstallsRoot(dataDir: string): string {
 // check used at wiring time (see main.ts's "no public key configured" guard).
 export const hasTrustedPublicKey = (key: string | undefined): key is string =>
   typeof key === 'string' &&
-  key.length > 0 &&
-  (() => {
-    try {
-      crypto.createPublicKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'spki' });
-      return true;
-    } catch {
-      return false;
-    }
-  })();
+  parseTrustedKeys(key).size > 0;

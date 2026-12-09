@@ -1,0 +1,43 @@
+# Caddy za HTTPS na pos.ald1n.com. Zaseban compose projekat, ne dira claude-pos stack.
+# Plan: docs/superpowers/plans/2026-12-09-https-pos-ald1n-com.md
+#
+# Pravila NAS-a: ime završava na -claude, kontejner nikad ne izlazi iz izvršavanja
+# (restart: unless-stopped), nema `compose run --rm`, nema `compose down`.
+# Konfiguracija se menja kroz `caddy reload` (vidi README), ne restartom.
+#
+# network_mode: host iz dva razloga: (1) Docker na ovom NAS-u prepisuje izvornu adresu
+# objavljenih portova u adresu bridge gateway-a (izmereno 2026-10-26, vidi nas/docker-compose.yml),
+# pa bi svi klijenti izgledali isto i delili jednu throttle korpu; (2) upstream je 127.0.0.1:13000.
+# Portovi 18080 i 18443 moraju biti slobodni na NAS-u (proveriti pre pokretanja).
+
+name: claude-https
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: pos-https-claude
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?set in https.env (email za Let's Encrypt obaveštenja)}
+      # Prvo pokretanje preko staging CA: https://acme-staging-v02.api.letsencrypt.org/directory
+      ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Sertifikati i ACME nalog. Ne brisati: Let's Encrypt ograničava broj izdavanja po domenu.
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:18080/']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -120,6 +120,27 @@ flowchart LR
 - Nakon ponovne instalacije uređaja, sistem mora moći da povuče cloud konfiguraciju.
 - Local update integration hook je predviđen.
 
+**Windows instalacija (Setup.exe).** Gateway se na Windows 10/11 x64 instalira
+programom `UgostiteljskiPOS-Gateway-Setup.exe` (Inno Setup 6; detalji u
+`apps/site-gateway/README.md`, "Instalacioni program (Windows)"). Izvršni fajlovi
+idu u `C:\Program Files\UgostiteljskiPOS Gateway\` (sopstveni Node 24.22.3 u
+`node\`, WinSW servis u `service\`), u koji pišu samo administratori. Sve što
+gateway i updater pišu je u `C:\ProgramData\UgostiteljskiPOS\Gateway\`: `.env`,
+`data\` (SQLite baza, `cloud-link.json`), `logs\`, `installs\<verzija>\` i
+junction `current` na aktivnu verziju (raspored koji koristi ADR-0021 updater).
+Servis se zove `UgostiteljskiPOS-Gateway`, radi kao `NT AUTHORITY\LocalService`,
+startuje automatski i Windows ga ponovo pokreće posle pada (5 s, 10 s, 60 s;
+posle povezivanja sa oblakom gateway izlazi sa kodom 75 radi učitavanja
+identiteta). Servis pokreće `current\dist\boot.js`; update se završava izlazom
+75, a ako se nova verzija ne podigne (3 starta, neuspelo učitavanje ili
+`/health/ready` posle 5 min), `boot.js` po markeru `data\update-pending.json`
+vraća `current` na prethodnu verziju (ADR-0021, odeljak "Izmenjeno"). Ponovno
+pokretanje, WinSW, kod 75 i rollback još nisu proveravani na pravom računaru
+(M5, M6, M16 u `docs/runbooks/gateway-setup-manual-checklist.md`).
+Instalirani gateway sluša na portu 13100; firewall pravilo
+`UgostiteljskiPOS Gateway (TCP 13100)` dozvoljava dolazni TCP 13100 samo na
+privatnom mrežnom profilu. Deinstalacija podrazumevano čuva `data\` i `.env`.
+
 ### 3.4 Site Gateway state persistence
 
 - Local operational DB (SQLite) mora preživeti restart.

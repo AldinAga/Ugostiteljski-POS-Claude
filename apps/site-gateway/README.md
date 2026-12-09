@@ -20,7 +20,7 @@ src/
 ├── database/             # SQLite connection, schema, migrations
 ├── api/                  # REST routes, WebSocket, health endpoints
 └── components/           # Outbox worker, inbox processor, device identity
-scripts/                  # OS service install/control (node-windows)
+installer/                # Windows Setup.exe: Inno Setup wizard, build script, pinned toolchain
 ```
 
 ## Quick Start
@@ -34,7 +34,7 @@ npm run dev           # development with hot reload (tsx watch)
 
 ```bash
 npm run build
-npm start             # node dist/main.js
+npm start             # node dist/boot.js
 ```
 
 ## Configuration
@@ -56,7 +56,8 @@ On Windows the data directory defaults to `%LOCALAPPDATA%\ugostiteljski-pos\site
 
 Reserve the gateway's address in the router (a DHCP reservation for its MAC
 address). Tills and kitchen screens live on the gateway's LAN origin
-(`http://<gateway>:3100/kasa/`, `/kuhinja/`), and the browser keeps their
+(`http://<gateway>:3100/kasa/`, `/kuhinja/`; port 3100 in development, 13100
+when installed by Setup.exe), and the browser keeps their
 credential per origin, so a new address means an empty browser storage.
 
 When the address changes anyway, devices paired with a cloud code (the
@@ -174,16 +175,240 @@ Tables: `outbox`, `inbox`, `device`, `local_config`, `schema_version`.
 - **InboxProcessor** — polls the `inbox` table with in-memory deduplication, marks messages processed. Apply logic to be implemented in later phases.
 - **DeviceManager** — creates/reads the local device identity row.
 
-## Run as OS Service (Windows)
+## Instalacioni program (Windows)
 
-Requires admin. `node-windows` wraps the built `dist/main.js`.
+Set up a gateway PC with one file: `UgostiteljskiPOS-Gateway-Setup.exe`. It
+needs 64-bit Windows 10 or 11 and an administrator account.
 
-```bash
-npm run build
-npm run service:install      # install + auto-start the Windows service
-npm run service:start        # start the service
-npm run service:stop         # stop the service
-npm run service:uninstall    # remove the service
+The wizard is Inno Setup 6 (`installer/gateway.iss`) and only shows pages and
+copies files. Every system change is made by one Node script,
+`dist/installer/configure.js`, run by the bundled `node.exe`. It logs each
+command with its exit code and stderr to `logs\install.log`. On failure it writes
+one Serbian line to `logs\install-last-error.txt` and exits non-zero, and the
+wizard shows that line and the log path instead of "Gotovo".
+
+### What Setup.exe does
+
+1. **Dobrodošli.** One sentence on what the PC becomes.
+2. **Provera računara.** `preflight.js` runs from a temp folder before anything
+   is installed. It checks: Windows 10/11 x64; at least 2 GB free on the
+   ProgramData drive; at least one LAN address; the network profile (Public is a
+   warning, not an error); cloud health (`/api/v1/health/live`, 5 s); and that
+   port 13100 is free. Each failed check shows a Serbian fix sentence, and
+   "Proveri ponovo" runs the checks again. Next stays blocked while any error is
+   left. On an upgrade, port 13100 held by our own service counts as ok.
+3. **Instalacija.** Files are copied, then `configure.js` creates `data\` and
+   `logs\`, merges `.env` (temp file + rename, so a failure leaves the old one
+   intact), points `current` at the new version, writes the WinSW XML, and runs:
+   service install; `sc config` (auto start, `NT AUTHORITY\LocalService`);
+   `sc failure` (restart after 5 s, 10 s, 60 s; counter reset after 24 h);
+   `sc failureflag 1`; the firewall rule; the ACL on the ProgramData folder;
+   service start. It then waits up to 60 s for `http://127.0.0.1:13100/live`.
+4. **Stalna adresa.** Shows the PC's LAN addresses and asks for a DHCP
+   reservation in the router. "Pokaži mi kako" opens the offline guide
+   `uputstvo\stalna-adresa.html`. The page can be skipped.
+5. **Poveži sa lokalom.** Opens the gateway's own page
+   (`http://127.0.0.1:13100/`) in an Edge `--app` window. The owner adds the
+   gateway in Upravljanje lokalom and types the claim code shown there.
+   "Proveri vezu" reads `GET /api/setup-status` and shows the restaurant and
+   location names, or says linking can be done later.
+6. **Gotovo.** Shows the address and two buttons: "Odštampaj nalepnicu" opens
+   `GET /nalepnica` (an A6 page with the address and a QR code, never the claim
+   code), and "Otvori Upravljanje lokalom" opens `<admin-web>/locations/connect`.
+
+The installed gateway listens on **13100**, not the default 3100: the installer
+writes `PORT=13100` to `.env`. Linking makes the gateway exit with code 75 to
+reload its identity; Windows recovery then restarts the service. An exit code
+of 0 would look like a clean stop and the service would stay down. This
+restart path, the WinSW wrapper and the `sc failure` recovery are not yet
+verified on a real machine (M5, M6 in the owner checklist below).
+
+### Install layout
+
+Binaries go to Program Files, which only administrators can write. Everything
+the gateway or the updater writes goes to ProgramData:
+
+```
+C:\Program Files\UgostiteljskiPOS Gateway\
+  node\node.exe                                   bundled Node 24.22.3
+  service\UgostiteljskiPOS-Gateway.exe, .xml      WinSW 2.12.0 and its config
+  uputstvo\stalna-adresa.html
+  unins000.exe
+C:\ProgramData\UgostiteljskiPOS\Gateway\          ACL: SYSTEM F, Administrators F, LocalService M
+  .env
+  data\        DATA_DIR: site-gateway.db, cloud-link.json (DPAPI credential), snapshots\
+  logs\        install.log, install-last-error.txt, service logs
+  installs\<version>\   dist, node_modules, package.json, web\pos, web\kds, installer-defaults.json
+  current      junction to installs\<version>
 ```
 
-> Note: the service install scripts currently target Windows via `node-windows`. For Linux/systemd or macOS launchd, equivalents should be added before deployment.
+This is the `installs/<version>` + `current` layout the updater
+(`src/update/update-installer.ts`) works on. `UPDATE_INSTALLS_ROOT` is the
+ProgramData folder above.
+
+The service is named `UgostiteljskiPOS-Gateway` and runs as LocalService. The
+firewall rule `UgostiteljskiPOS Gateway (TCP 13100)` allows inbound TCP 13100 on
+the **private** profile only. Node is never installed system-wide; `where node`
+on the PC does not find the bundled one.
+
+### Building Setup.exe
+
+```bash
+cd apps/site-gateway
+UGPOS_CLOUD_API_URL=... UGPOS_ADMIN_WEB_URL=... npm run installer:build
+```
+
+PowerShell:
+
+```powershell
+cd apps/site-gateway
+$env:UGPOS_CLOUD_API_URL='...'; $env:UGPOS_ADMIN_WEB_URL='...'; npm run installer:build
+```
+
+Output: `installer/out/UgostiteljskiPOS-Gateway-Setup.exe` (staging tree in
+`installer/out/stage/`). The build needs Inno Setup 6.4 or newer
+(`ISCC.exe`), network access, and the NAS Verdaccio token in `~/.npmrc` for the
+`@platform/*` packages. It is not a CI step.
+
+Run it from a checkout that is not nested inside another repository's folder.
+In a worktree under `repo/` the build fails with `TS2688`, because TypeScript
+also picks up the parent's `node_modules/@types`. The first build takes about
+6 minutes (it installs the production dependencies into a scratch workspace,
+`installer/out/ws`, and later builds reuse that cache).
+
+| Variable                              | Required | Becomes                                 |
+| ------------------------------------- | -------- | --------------------------------------- |
+| `UGPOS_CLOUD_API_URL`                 | yes      | `CLOUD_API_URL`, pre-flight cloud check |
+| `UGPOS_ADMIN_WEB_URL`                 | yes      | "Otvori Upravljanje lokalom" button     |
+| `UGPOS_CENTRAL_ADMIN_URL`             | no       | `CENTRAL_ADMIN_URL`                     |
+| `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET`     | no       | `CENTRAL_ADMIN_ROOT_KEYSET` (base64)    |
+| `UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` | no       | `EMPLOYEE_ASSERTION_PUBLIC_KEY`         |
+| `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | no       | `UPDATE_TRUSTED_PUBLIC_KEY`             |
+| `UGPOS_SIGN_COMMAND`                  | no       | Authenticode signing (see below)        |
+
+Without one of the two required values the build refuses to start. Missing
+optional values are listed in the first build step ("inputs and toolchain
+cache"), each with a `!` prefix. Without the root keyset the
+gateway installs and runs, but stays hard-locked (see "Licence" above) until
+`CENTRAL_ADMIN_ROOT_KEYSET` is added to `.env` and the service is restarted.
+`CENTRAL_ADMIN_ALLOW_INSECURE` is never written by the build or the installer.
+
+Runtime defaults such as `CLOUD_API_URL`, `CENTRAL_ADMIN_URL` and the three key
+inputs are written to `.env` only when absent. An upgrade keeps values changed
+by the owner or a technician. The installer always overwrites its own keys:
+`NODE_ENV`, `PORT`, `HOST`, `DATA_DIR`, `POS_WEB_DIST`, `KDS_WEB_DIST`,
+`UPDATE_INSTALLS_ROOT`, `UPDATE_CURRENT_VERSION`.
+
+### Toolchain cache
+
+The build does not download Node or WinSW. `installer/versions.json` pins both
+by version, URL and SHA-256. The files must already be in
+`installer/.cache/` (gitignored, like `installer/out/`):
+
+| File                        | Version | Source                               |
+| --------------------------- | ------- | ------------------------------------ |
+| `node-v24.22.3-win-x64.zip` | 24.22.3 | `https://nodejs.org/dist/v24.22.3/`  |
+| `WinSW.NET461.exe`          | 2.12.0  | GitHub release `winsw/winsw` v2.12.0 |
+
+On this machine both are kept in `D:\Claude\Ugostiteljski POS\build-tools\downloads\`;
+copy them into `installer/.cache/`. A missing file, or one whose SHA-256 does
+not match `versions.json`, stops the build with the expected and actual hash.
+Node's hash matches the one nodejs.org publishes. WinSW is unsigned upstream
+and publishes no digest; its hash was pinned at the first download over TLS from
+the official release, so the pin detects a changed file but does not prove the
+first one was genuine.
+
+Node 24.22.3 LTS is bundled because Node 20 is end of life. The build fetches
+the better-sqlite3 prebuilt binary for that exact Node version, and fails
+unless the **bundled** `node.exe` opens an in-memory database. The Serbian
+wizard text is `installer/SerbianLatin.isl`, committed.
+
+### Signing
+
+Setup.exe is unsigned for now, so Windows SmartScreen stops it on first run.
+Open the details link in the SmartScreen window and click "Ipak pokreni". To sign, set
+`UGPOS_SIGN_COMMAND` to a signtool command line Inno Setup understands (for
+example `signtool sign /fd sha256 /a $f`). The build then passes it to ISCC as
+the `ugpos` sign tool, and both Setup.exe and `unins000.exe` are signed.
+Authenticode needs an X.509 code-signing certificate; the Ed25519 key that signs
+updates (ADR-0021) cannot be used for it.
+
+### Update bundle
+
+`node installer/build.mjs --update-zip` (same environment as a normal build, add
+`--stage-only` to skip ISCC) also writes, after the stage passes its checks,
+`installer/out/update/bundle-<version>.zip`: the whole of `stage/app`
+(`dist`, `node_modules`, `web/pos`, `web/kds`, `package.json`) except
+`installer-defaults.json`. Next to it are `bundle-<version>.zip.sha256` and
+`manifest.unsigned.json` (`version`, `bundleSha256`, `bundleBytes`, `nodeAbi`,
+`unsigned: true`). The build never reads the signing key: the manifest must be
+signed separately, and the build refuses when the zip's `package.json` version
+differs from the manifest version. `nodeAbi` comes from the bundled `node.exe`;
+a different ABI needs a new Setup.exe, not an update.
+
+### Uninstall
+
+Uninstall stops and removes the service, deletes the firewall rule, and removes
+`current` (as a link, first) and `installs\`. It asks
+"Obrisati i podatke lokala (baza, veza sa oblakom)? Ovo se ne može poništiti."
+with **Ne** as the default. On Ne, or on a silent uninstall, `data\` and `.env`
+stay, so a reinstall on the same PC is still linked (the DPAPI LocalMachine
+credential opens again). Only Da deletes the whole ProgramData folder.
+
+### Manual owner checklist
+
+The full, current list (M1–M16, with a result column) is
+`docs/runbooks/gateway-setup-manual-checklist.md`. The table below is an older
+short copy that stops at M12 and does not include M13–M16.
+
+None of the wizard's behaviour is covered by an automated test. The unit tests
+cover the pre-flight checks, `configure.js` (argv, `.env` merge, WinSW XML) and
+the build helpers; ISCC compiling the script is the only check of
+`gateway.iss`. Run this list on clean Windows 10 and Windows 11 x64 VMs with a
+real, elevated install before a release:
+
+| #   | Action                                                                                  | Expected                                                                                        |
+| --- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| M1  | Run the unsigned Setup                                                                  | SmartScreen asks "Ipak pokreni"                                                                 |
+| M2  | Pre-flight with the cable out                                                           | network and cloud ✗ with a sentence; replug → "Proveri ponovo" turns green                      |
+| M2  | Port 13100 held by `$l=[Net.Sockets.TcpListener]::new('0.0.0.0',13100);$l.Start()`      | port ✗                                                                                          |
+| M2  | Network set to Public                                                                   | profile warns                                                                                   |
+| M3  | `sc.exe qc UgostiteljskiPOS-Gateway`                                                    | `AUTO_START`, `NT AUTHORITY\LocalService`                                                       |
+| M3  | `sc.exe qfailure UgostiteljskiPOS-Gateway`                                              | 3 × RESTART                                                                                     |
+| M3  | `Get-NetFirewallRule -DisplayName "UgostiteljskiPOS Gateway (TCP 13100)"` + port filter | TCP 13100, Private, Inbound                                                                     |
+| M4  | `where node` in a new cmd                                                               | not found (unless Node was already installed)                                                   |
+| M5  | End `node.exe` in Task Manager                                                          | `/live` answers again within 15 s                                                               |
+| M6  | Link with the claim code in the Edge window                                             | window turns green by itself; service running again within 30 s; "Proveri vezu" shows the names |
+| M7  | Reboot, do not log in                                                                   | a tablet opens `http://<ip>:13100/` and sees the chooser                                        |
+| M8  | Print the sticker                                                                       | one A6 page; phone scan opens the address                                                       |
+| M9  | Standard user: `type C:\ProgramData\UgostiteljskiPOS\Gateway\data\cloud-link.json`      | Access denied                                                                                   |
+| M10 | Install a newer Setup over this one                                                     | `.env` kept, still linked, `current` → new version                                              |
+| M11 | Uninstall, answer Ne                                                                    | `sc.exe query` → 1060, firewall rule gone, `data\` present; reinstall → still linked            |
+| M11 | Uninstall, answer Da                                                                    | the ProgramData folder is gone                                                                  |
+| M12 | Later, with a certificate: build with `UGPOS_SIGN_COMMAND`                              | `Get-AuthenticodeSignature` Valid on Setup and `unins000.exe`                                   |
+
+### Known gaps
+
+- **Update restart and rollback (unit-tested only).** The updater no longer uses
+  `node-windows`. After swapping `current` it exits with code 75 and the WinSW
+  recovery actions restart the service, which starts `current\dist\boot.js`
+  (`src/update/guarded-start.ts`). Before the swap it writes
+  `data\update-pending.json` (`from`, `to`, `bootCount`, `deadline`). `boot.js`
+  counts every start in it and rolls `current` back to `from` (and exits 75
+  again) after 3 starts, when `main.js` cannot be loaded, or when
+  `/health/ready` is not up before the 5 minute deadline. Success deletes the
+  marker, rewrites `UPDATE_CURRENT_VERSION` in `.env` and prunes old versions.
+  Not yet run through a real Windows service: see M16 in
+  `docs/runbooks/gateway-setup-manual-checklist.md`.
+- Nothing signs update manifests yet, and the cloud-api route that serves
+  `/updates/...` does not exist. Both are owner decisions (who holds the Ed25519
+  private key, key rotation by `keyId`).
+- `infrastructure/docker/Dockerfile.site-gateway` still uses Node 20 (end of
+  life), while Setup.exe bundles Node 24.
+
+The old `npm run service:*` scripts (node-windows) were removed: they crashed
+with `require is not defined` in this ES module package and would have
+registered a second service under a different name.
+
+Linux (systemd) and macOS (launchd) have no installer. Outside Windows the
+gateway runs from the Docker image (`infrastructure/docker/Dockerfile.site-gateway`).
