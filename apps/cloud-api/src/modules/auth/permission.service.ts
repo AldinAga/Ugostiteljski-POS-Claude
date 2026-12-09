@@ -53,6 +53,8 @@ export class PermissionService {
       { key: 'pos.orders.void', module: 'pos', description: 'Void orders' },
       { key: 'pos.payments.create', module: 'pos', description: 'Process payments' },
       { key: 'pos.payments.refund', module: 'pos', description: 'Refund payments' },
+      { key: 'pos.fiscal.copy', module: 'pos', description: 'Issue a copy of a fiscal receipt' },
+      { key: 'pos.fiscal.advance', module: 'pos', description: 'Issue an advance fiscal receipt' },
       { key: 'pos.tables.manage', module: 'pos', description: 'Manage table status' },
       { key: 'pos.cash.drawer', module: 'pos', description: 'Open cash drawer' },
       // Inventory

@@ -1,0 +1,167 @@
+import { useState } from 'react';
+import { TouchButton } from '@/components';
+import { issueAdvance, type FiscalComplianceMode, type PaymentType } from '@/services/fiscal';
+import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
+import { config } from '@/utils/config';
+import { formatMinor } from '@/utils/money';
+import { getActiveTenantId } from '@/utils/tenant';
+import { DialogShell } from './DialogShell';
+import { outcomeFromError, useSingleFlight } from './fiscalFlow';
+import { OutcomeNotice } from './OutcomeNotice';
+
+interface AdvanceDialogProps {
+  mode: FiscalComplianceMode;
+  currency: string;
+  locationId: string | null;
+  employeeId: string | undefined;
+  /** Set when an earlier attempt ended unknown: the SAME key and amount are re-sent. */
+  initial?: AdvanceDraft;
+  /** A draft is returned only while the outcome is unknown; null once it is definitive. */
+  onClose(unresolved: AdvanceDraft | null): void;
+}
+
+export interface AdvanceDraft {
+  key: string;
+  amountText: string;
+  paymentType: PaymentType;
+}
+
+/** "1200" or "1.200,50" or "1200,5" (whole dinars + optional 1-2 decimals) -> minor units, else null. */
+export function parseAmountMinor(text: string): number | null {
+  const cleaned = text.trim().replace(/\./g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const [whole, fraction = ''] = cleaned.split('.');
+  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+}
+
+/**
+ * Avans (advance invoice): issue only. It is not the final invoice and nothing here deducts it
+ * from one (deferred, owner decision 2026-12-08).
+ */
+export function AdvanceDialog({
+  mode,
+  currency,
+  locationId,
+  employeeId,
+  initial,
+  onClose,
+}: AdvanceDialogProps) {
+  const issue = useSingleFlight();
+  const [amountText, setAmountText] = useState(initial?.amountText ?? '');
+  const [paymentType, setPaymentType] = useState<PaymentType>(initial?.paymentType ?? 'Cash');
+  const [confirming, setConfirming] = useState(false);
+  const [outcome, setOutcome] = useState<FiscalUiOutcome | null>(null);
+  const [attempted, setAttempted] = useState(false);
+  // The key outlives the dialog while the outcome is unknown (the parent keeps it), so a retry --
+  // also after closing and reopening -- cannot become a second advance.
+  const [advanceKey] = useState(() => initial?.key ?? crypto.randomUUID());
+  const resuming = !!initial && !attempted;
+
+  const amountMinor = parseAmountMinor(amountText);
+  const close = () =>
+    onClose(outcome?.kind === 'unknown' ? { key: advanceKey, amountText, paymentType } : null);
+
+  async function handleIssue() {
+    if (amountMinor === null || (attempted && outcome?.kind !== 'unknown')) return;
+    if (!employeeId) return;
+    await issue.run(async () => {
+      setAttempted(true);
+      try {
+        const { document } = await issueAdvance({
+          advanceKey,
+          tenantId: getActiveTenantId(),
+          locationId: locationId ?? undefined,
+          amountMinor,
+          paymentType,
+          taxLabel: config.fiscal.defaultTaxLabel,
+          cashier: employeeId,
+        });
+        setOutcome(resolveFiscalUiOutcome(mode, document, 'advance'));
+      } catch (error) {
+        setOutcome(outcomeFromError(error, mode, 'advance'));
+      }
+    });
+  }
+
+  return (
+    <DialogShell label="Novi avans" onEscape={issue.busy ? undefined : close}>
+      <div className="modal-card item-dialog">
+        <div className="item-dialog-head">
+          <h2 className="modal-title">Novi avans</h2>
+        </div>
+        <div className="item-dialog-body">
+          {resuming && (
+            <div className="banner banner--warning" role="alert">
+              Prethodni pokušaj nije potvrđen — moguće da je avans već izdat. Osvežite listu ili
+              pokušajte ponovo: šalje se isti zahtev (iznos{' '}
+              {formatMinor(amountMinor ?? 0, currency)}).
+            </div>
+          )}
+          {!attempted && !confirming && !resuming && (
+            <>
+              <label>
+                Iznos avansa
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={amountText}
+                  onChange={(e) => setAmountText(e.target.value)}
+                  placeholder="npr. 5000"
+                />
+              </label>
+              <label>
+                Način plaćanja
+                <select
+                  value={paymentType}
+                  onChange={(e) => setPaymentType(e.target.value as PaymentType)}
+                >
+                  <option value="Cash">Gotovina</option>
+                  <option value="Card">Kartica</option>
+                </select>
+              </label>
+              {amountText.trim() !== '' && amountMinor === null && (
+                <div className="banner banner--warning" role="alert">
+                  Unesite iznos veći od nule, npr. 5000 ili 1.250,50.
+                </div>
+              )}
+            </>
+          )}
+          {confirming && !attempted && amountMinor !== null && (
+            <p>
+              Izdajete AVANSNI račun na {formatMinor(amountMinor, currency)}. Ovo nije konačan
+              račun.
+            </p>
+          )}
+          {issue.busy && <p role="status">Fiskalizacija avansa…</p>}
+          {outcome && <OutcomeNotice outcome={outcome} />}
+        </div>
+        <div className="modal-actions item-dialog-actions">
+          <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={close}>
+            {attempted ? 'Zatvori' : 'Odustani'}
+          </TouchButton>
+          {!attempted && !confirming && !resuming && (
+            <TouchButton
+              variant="primary"
+              size="lg"
+              disabled={amountMinor === null}
+              onClick={() => setConfirming(true)}
+            >
+              Dalje
+            </TouchButton>
+          )}
+          {((!attempted && confirming) || resuming || outcome?.kind === 'unknown') && (
+            <TouchButton
+              variant="primary"
+              size="lg"
+              disabled={issue.busy}
+              onClick={() => void handleIssue()}
+            >
+              {resuming || outcome?.kind === 'unknown' ? 'Pokušaj ponovo' : 'Izdaj avans'}
+            </TouchButton>
+          )}
+        </div>
+      </div>
+    </DialogShell>
+  );
+}

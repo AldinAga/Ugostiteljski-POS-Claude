@@ -72,13 +72,25 @@ const PAYLOAD_ID_RULES: Record<string, IdRule[]> = {
     { field: 'clientOrderId', fallback: 'aggregateId' },
     { field: 'employeeId', optional: true },
   ],
+  // The gateway's fiscal_documents row is snake_case. Its own id is a 32-hex PFR RequestId, not
+  // a uuid, so it is not listed; both events carry the same two ids.
+  'fiscal.document.created': [
+    { field: 'location_id' },
+    { field: 'order_id', optional: true },
+    { field: 'employee_id', optional: true },
+  ],
+  'fiscal.document.failed': [
+    { field: 'location_id' },
+    { field: 'order_id', optional: true },
+    { field: 'employee_id', optional: true },
+  ],
 };
 
 const isUuid = (value: unknown): boolean => typeof value === 'string' && SYNC_UUID_RE.test(value);
 
 /**
  * @returns the path of the first malformed id (e.g. `payload.itemIds[1]`), or null. Event types
- * with no rule (e.g. `fiscal.document.created`, recorded for audit only) are not inspected.
+ * with no rule (recorded for audit only) are not inspected.
  */
 export function findMalformedPayloadId(
   eventType: unknown,

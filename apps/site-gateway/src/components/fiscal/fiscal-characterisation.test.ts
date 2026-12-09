@@ -19,6 +19,7 @@ import {
   sha256Hex,
 } from '../../core/device-auth.js';
 import { FiscalizationService, type IssueInput } from './fiscalization.service.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
 import { HttpFiscalizationProvider, type FetchLike } from './http-provider.js';
 import { MockFiscalizationProvider } from './mock-provider.js';
@@ -548,7 +549,17 @@ describe('fiscal characterisation vectors (pfr-v1)', () => {
 
       app = Fastify();
       registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-      registerFiscalRoutes(app, new FiscalizationService(db, logger), logger);
+      registerFiscalRoutes(
+        app,
+        new FiscalizationService(db, logger),
+        logger,
+        new EmployeeAssertionVerifier({
+          publicKey: undefined,
+          now: () => new Date(),
+          logger,
+          observeIssuedAt: () => {},
+        })
+      );
     });
 
     afterEach(async () => {
@@ -587,6 +598,14 @@ describe('fiscal characterisation vectors (pfr-v1)', () => {
           },
         });
 
+        const refusedByRoute = input.transactionType === 'Refund' || input.invoiceType === 'Copy';
+        if (v.route.body === null && refusedByRoute) {
+          // Moved after the vectors were recorded: a Refund or Copy from client-supplied amounts is
+          // no longer issued here (it needs an employee assertion on /:id/refund and /:id/copy).
+          expect(res.statusCode).toBe(409);
+          expect(documentCount()).toBe(0);
+          return;
+        }
         expect(res.statusCode).toBe(v.route.status);
         if (v.route.body === null) {
           // Accepted: the body carries a generated document, so only its outcome is recorded.

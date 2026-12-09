@@ -40,6 +40,8 @@ export const roleSpecs: SeedRoleSpec[] = [
       'catalog.view',
       'venue.view',
       'pos.tables.manage',
+      // Reprint of a fiscal receipt as a KOPIJA; advance receipts stay with owner/admin.
+      'pos.fiscal.copy',
     ],
     desc: 'Kasir — prodaja i plaćanja',
   },

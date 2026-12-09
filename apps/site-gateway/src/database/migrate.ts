@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 25;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -228,6 +228,21 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
   // would be a false audit entry. pairing_unapplied_owed is a new table (schema.sql creates it).
   if (fromVersion > 0 && fromVersion < 22 && tableExistsSync(db, 'device')) {
     addColumnIfMissing(db, 'device', 'approved_by_employee_id', 'approved_by_employee_id TEXT');
+  }
+
+  // v22 -> v23: fiscal storno/copy record the asserted employee, and a terminally failed Refund
+  // stops holding the once-per-order slot. The index predicate changed, so the old index is
+  // dropped here and schema.sql (run right after) recreates it. Old rows keep NULL employee.
+  if (fromVersion > 0 && fromVersion < 23 && tableExistsSync(db, 'fiscal_documents')) {
+    addColumnIfMissing(db, 'fiscal_documents', 'employee_id', 'employee_id TEXT');
+    addColumnIfMissing(db, 'fiscal_documents', 'employee_assertion', 'employee_assertion TEXT');
+    db.exec('DROP INDEX IF EXISTS idx_fiscal_documents_original_unique');
+  }
+
+  // v24 -> v25: the document carries its payment types so the till can offer a cash payout only
+  // for a cash sale. Existing rows keep NULL = unknown tender (never guessed).
+  if (fromVersion > 0 && fromVersion < 25 && tableExistsSync(db, 'fiscal_documents')) {
+    addColumnIfMissing(db, 'fiscal_documents', 'payments', 'payments TEXT');
   }
 }
 
