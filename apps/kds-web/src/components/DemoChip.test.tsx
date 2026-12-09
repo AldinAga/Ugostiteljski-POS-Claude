@@ -18,8 +18,8 @@ describe('DEMO chip', () => {
   it('reads isDemo only from session.tenant.isDemo === true', () => {
     expect(isDemoSession(null)).toBe(false);
     expect(isDemoSession(undefined)).toBe(false);
-    expect(isDemoSession({ tenant: { isDemo: false } } as any)).toBe(false);
-    expect(isDemoSession({} as any)).toBe(false);
-    expect(isDemoSession({ tenant: { isDemo: true } } as any)).toBe(true);
+    expect(isDemoSession({ tenant: { isDemo: false } } as never)).toBe(false);
+    expect(isDemoSession({} as never)).toBe(false);
+    expect(isDemoSession({ tenant: { isDemo: true } } as never)).toBe(true);
   });
 });
