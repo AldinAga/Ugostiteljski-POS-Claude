@@ -87,7 +87,7 @@ describe('Reports page — „Po načinu plaćanja“ tab', () => {
     render(<ReportsPage />);
     const input = screen.getByLabelText<HTMLInputElement>('Od');
     fireEvent.change(input, { target: { value: '31.02.2026.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Izvezi CSV' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Izvezi CSV: Dnevna prodaja' }));
 
     expect(apiClient.getBlob).not.toHaveBeenCalled();
     expect(input.validationMessage).toMatch(/^Unesite datum kao \d{2}\.\d{2}\.\d{4}\.$/);
