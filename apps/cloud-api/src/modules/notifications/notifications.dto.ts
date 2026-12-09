@@ -10,10 +10,12 @@ import {
   IsUrl,
   IsUUID,
   Max,
+  registerDecorator,
   MaxLength,
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { isIP } from 'node:net';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 const SEVERITIES = ['info', 'warning', 'high', 'critical'] as const;
@@ -87,13 +89,76 @@ export class SetNotificationPreferenceDto {
 // uniqueness constraint on (tenant_id, enabled).
 // ---------------------------------------------------------------------------
 
+/**
+ * SSRF guard at write time: https only, a real hostname with a TLD, and no IP
+ * literal in loopback / RFC1918 / link-local (incl. 169.254.169.254) / CGNAT /
+ * IPv6 loopback, ULA, link-local. The worker re-checks after DNS resolution
+ * (http-webhook.provider.ts); this layer only stops obviously internal input.
+ */
+export function isPublicWebhookUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:') return false;
+  const host = u.hostname.replace(/^[|]$/g, '').toLowerCase();
+  const kind = isIP(host);
+  if (kind === 4) {
+    const [a, b] = host.split('.').map(Number) as [number, number];
+    return !(
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 168 || b === 0)) ||
+      (a === 198 && (b === 18 || b === 19))
+    );
+  }
+  if (kind === 6) {
+    if (host === '::' || host === '::1' || host.startsWith('::ffff:')) return false;
+    const first = parseInt(host.split(':')[0] || '0', 16);
+    return !(
+      (first & 0xfe00) === 0xfc00 ||
+      (first & 0xffc0) === 0xfe80 ||
+      (first & 0xff00) === 0xff00
+    );
+  }
+  return (
+    host.includes('.') &&
+    !host.endsWith('.localhost') &&
+    !host.endsWith('.internal') &&
+    !host.endsWith('.local')
+  );
+}
+
+function IsPublicWebhookUrl() {
+  return (object: object, propertyName: string) =>
+    registerDecorator({
+      name: 'isPublicWebhookUrl',
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate: (value: unknown) => isPublicWebhookUrl(value),
+        defaultMessage: () =>
+          'url must be a public https URL (no localhost, private, link-local or internal hosts)',
+      },
+    });
+}
+
 export class CreateWebhookEndpointDto {
   @ApiProperty({ description: 'Endpoint that receives the signed POST' })
-  // require_tld: false allows http://localhost:*/... for local dev receivers.
+  // https + public host only (SSRF): see isPublicWebhookUrl. No local-dev exception.
   // require_protocol: true is what actually rejects a bare non-URL string
   // like "not-a-url" -- isURL() treats a protocol-less hostname as valid by
   // default, which would accept garbage input here.
   @IsUrl({ require_tld: false, require_protocol: true })
+  @IsPublicWebhookUrl()
   url!: string;
 
   @ApiPropertyOptional({ description: 'Operator-facing label to tell endpoints apart' })
@@ -107,6 +172,7 @@ export class UpdateWebhookEndpointDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsUrl({ require_tld: false, require_protocol: true })
+  @IsPublicWebhookUrl()
   url?: string;
 
   @ApiPropertyOptional()

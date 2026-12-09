@@ -347,7 +347,9 @@ describe('InventoryService', () => {
       mockDb.__queryResult = [
         { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
       ];
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...adjustmentData }]);
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-123', ...adjustmentData }])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       await service['recordAdjustment'](adjustmentData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
@@ -379,7 +381,9 @@ describe('InventoryService', () => {
       mockDb.__queryResult = [
         { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
       ];
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-125', ...adjustmentData }]);
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-125', ...adjustmentData }])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       await service['recordAdjustment'](adjustmentData);
 
       expect(mockDb.values).toHaveBeenCalledWith(
@@ -402,7 +406,9 @@ describe('InventoryService', () => {
       mockDb.__queryResult = [
         { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
       ];
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-124', ...wastageData }]);
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-124', ...wastageData }])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       await service['recordWastage'](wastageData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
@@ -433,10 +439,12 @@ describe('InventoryService', () => {
       mockDb.__queryResult = [
         { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
       ];
-      mockDb.returning.mockResolvedValueOnce([
-        { id: 'mov-126', type: 'transfer_out' },
-        { id: 'mov-127', type: 'transfer_in' },
-      ]);
+      mockDb.returning
+        .mockResolvedValueOnce([
+          { id: 'mov-126', type: 'transfer_out' },
+          { id: 'mov-127', type: 'transfer_in' },
+        ])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       const result = await service['recordTransfer'](transferData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
@@ -823,7 +831,9 @@ describe('InventoryService', () => {
         inventoryProductId: 'product-123',
       };
 
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...params }]);
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-123', ...params }])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       const result = await service['inventoryMovements'](params.tenantId, {
         inventoryProductId: params.inventoryProductId,
       });
@@ -837,9 +847,11 @@ describe('InventoryService', () => {
 
   describe('postStockCount', () => {
     it("should apply each counted line's variance as a quantity_on_hand delta and record a count_correction movement", async () => {
-      mockDb.returning.mockResolvedValueOnce([
-        { id: 'count-1', tenantId: 'tenant-123', warehouseId: 'warehouse-123', status: 'posted' },
-      ]);
+      mockDb.returning
+        .mockResolvedValueOnce([
+          { id: 'count-1', tenantId: 'tenant-123', warehouseId: 'warehouse-123', status: 'posted' },
+        ])
+        .mockResolvedValue([{ quantityOnHand: '10' }]);
       mockDb.__queryResult = [
         {
           id: 'line-1',

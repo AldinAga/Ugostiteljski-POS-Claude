@@ -88,6 +88,7 @@ export class CatalogService {
     },
     tenantId: string
   ) {
+    await this.assertCategoryBelongsToTenant(data.parentId, tenantId);
     try {
       const [category] = await this.db
         .insert(schema.categories)
@@ -606,6 +607,7 @@ export class CatalogService {
     },
     tenantId: string
   ) {
+    await this.assertPriceListRefsBelongToTenant(data, tenantId);
     try {
       return await this.db.transaction(async (tx: any) => {
         const [priceList] = await tx
@@ -684,6 +686,46 @@ export class CatalogService {
         and(eq(fields.id, categoryId), eq(fields.tenantId, tenantId)),
     });
     if (!category) throw new BadRequestException('Category does not belong to this tenant');
+  }
+
+  // locationId, productId and variantId arrive in the request body and are not authorization.
+  // product_variants has no tenant_id, so a variant is checked through its parent product.
+  private async assertPriceListRefsBelongToTenant(
+    data: { locationId?: string; items?: Array<{ productId: string; variantId?: string }> },
+    tenantId: string
+  ) {
+    if (data.locationId) {
+      const [location] = await this.db
+        .select({ id: schema.locations.id })
+        .from(schema.locations)
+        .where(
+          and(eq(schema.locations.id, data.locationId), eq(schema.locations.tenantId, tenantId))
+        );
+      if (!location) throw new NotFoundException('Location not found');
+    }
+    if (!data.items?.length) return;
+
+    const productIds = [...new Set(data.items.map((i) => i.productId))];
+    const products: Array<{ id: string }> = await this.db
+      .select({ id: schema.products.id })
+      .from(schema.products)
+      .where(and(inArray(schema.products.id, productIds), eq(schema.products.tenantId, tenantId)));
+    if (products.length !== productIds.length) throw new NotFoundException('Product not found');
+
+    const variantIds = [...new Set(data.items.flatMap((i) => (i.variantId ? [i.variantId] : [])))];
+    if (!variantIds.length) return;
+    const variants: Array<{ id: string; productId: string }> = await this.db
+      .select({ id: schema.productVariants.id, productId: schema.productVariants.productId })
+      .from(schema.productVariants)
+      .innerJoin(schema.products, eq(schema.products.id, schema.productVariants.productId))
+      .where(
+        and(inArray(schema.productVariants.id, variantIds), eq(schema.products.tenantId, tenantId))
+      );
+    const owner = new Map(variants.map((v) => [v.id, v.productId]));
+    for (const item of data.items) {
+      if (item.variantId && owner.get(item.variantId) !== item.productId)
+        throw new NotFoundException('Variant not found');
+    }
   }
 
   // Ensures a tax profile reference points at a row owned by the given tenant.

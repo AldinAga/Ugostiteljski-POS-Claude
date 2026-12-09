@@ -157,7 +157,15 @@ export class OrderService {
         .from(schema.orders)
         .where(eq(schema.orders.id, data.id))
         .limit(1);
-      if (existing) return existing;
+      if (existing) {
+        // The id is client-supplied, so it can collide with another tenant's/location's row.
+        // Only the same tenant+location may get the idempotent replay; anything else is a
+        // conflict and must not echo the foreign row back (same rule as capturePayment).
+        if (existing.tenantId !== data.tenantId || existing.locationId !== data.locationId) {
+          throw new ConflictException('Narudžba sa ovim ID-jem već postoji');
+        }
+        return existing;
+      }
     }
 
     for (let attempt = 0; attempt < MAX_ORDER_NUMBER_RETRIES; attempt++) {
@@ -165,6 +173,20 @@ export class OrderService {
         return await this.db.transaction(async (tx: any) => {
           // Reference integrity: lokacija mora da pripada tenantu, a sto lokaciji.
           await this.assertLocationBelongsToTenant(tx, data.locationId, data.tenantId);
+          if (data.employeeId) {
+            // employeeId comes from the body / sync payload: verify the owner before writing it.
+            const [emp] = await tx
+              .select({ id: schema.employees.id })
+              .from(schema.employees)
+              .where(
+                and(
+                  eq(schema.employees.id, data.employeeId),
+                  eq(schema.employees.tenantId, data.tenantId)
+                )
+              )
+              .limit(1);
+            if (!emp) throw new BadRequestException('Zaposleni ne pripada ovom tenantu');
+          }
           if (data.tableId)
             await this.assertTableBelongsToLocation(tx, data.tableId, data.locationId);
           if (guest) {
@@ -325,7 +347,14 @@ export class OrderService {
           .from(schema.orderItems)
           .where(eq(schema.orderItems.id, input.id))
           .limit(1);
-        if (existingItem) return this.getOrderDetail(orderId, tx, tenantId);
+        if (existingItem) {
+          // The order above is tenant-verified; an item id that lives under a different order
+          // is someone else's row, not a replay of this add.
+          if (existingItem.orderId !== orderId) {
+            throw new ConflictException('Stavka sa ovim ID-jem već postoji');
+          }
+          return this.getOrderDetail(orderId, tx, tenantId);
+        }
       }
 
       // Claim the order row before anything else is written. A status check on the

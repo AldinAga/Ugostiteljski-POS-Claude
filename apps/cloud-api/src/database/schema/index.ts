@@ -2884,6 +2884,11 @@ export const deliveryPlatformConfigs = pgTable(
       table.locationId,
       table.platform
     ),
+    // Webhook routing resolves a config by (platform, external_venue_id) with limit(1), so the
+    // pair must be globally unique or one tenant can claim another's venue id (migration 0050).
+    platformVenueIdx: uniqueIndex('delivery_platform_configs_platform_venue_idx')
+      .on(table.platform, table.externalVenueId)
+      .where(sql`${table.externalVenueId} IS NOT NULL`),
   })
 );
 

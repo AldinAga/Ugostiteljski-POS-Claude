@@ -1,3 +1,4 @@
+import { describeNetworkError } from './ssrf-guard.js';
 import type { EmailDeliveryResult, EmailMessage, EmailProvider } from './email.types.js';
 
 /**
@@ -78,8 +79,12 @@ export class HttpEmailProvider implements EmailProvider {
     } catch (error) {
       // Network error / DNS / timeout — never claim success. The request
       // itself was never proven bad, so another attempt could still succeed.
-      const reason = error instanceof Error ? error.message : String(error);
-      return { status: 'failed', error: `Email request failed: ${reason}`, retryable: true };
+      // Class/code only: error.message can embed the endpoint URL.
+      return {
+        status: 'failed',
+        error: `Email request failed: ${describeNetworkError(error)}`,
+        retryable: true,
+      };
     }
 
     if (!response.ok) {
