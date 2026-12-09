@@ -54,6 +54,7 @@ function spacedCode(code: string): string {
 export const ADD_DEVICE_PERMISSION = 'settings.manage';
 
 /** Whether the cached session may add a device. A missing permission list allows nothing. */
+// eslint-disable-next-line react-refresh/only-export-components -- pure helper, imported by tests and sibling modules
 export function canAddDevice(permissions: readonly string[] | undefined): boolean {
   return permissions?.includes(ADD_DEVICE_PERMISSION) ?? false;
 }
