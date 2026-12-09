@@ -309,7 +309,7 @@ describe('Order adoption by a Site Gateway on Postgres', () => {
 
   it("a till's synced table bill is staff-managed: the guest cannot open one beside it (N2b)", async () => {
     const s = await seed();
-    const sync = new SyncService(db, orders, {} as any, {} as any);
+    const sync = new SyncService(db, orders, {} as any, {} as any, {} as any);
     const clientOrderId = crypto.randomUUID();
     await (sync as any).applyOrderCreatedOffline(
       s.tenant.id,
@@ -357,7 +357,7 @@ describe('Order adoption by a Site Gateway on Postgres', () => {
       .insert(schema.tables)
       .values({ areaId: areaB.id, number: 1 })
       .returning();
-    const sync = new SyncService(db, orders, {} as any, {} as any);
+    const sync = new SyncService(db, orders, {} as any, {} as any, {} as any);
     const clientOrderId = crypto.randomUUID();
     const eventId = crypto.randomUUID();
 

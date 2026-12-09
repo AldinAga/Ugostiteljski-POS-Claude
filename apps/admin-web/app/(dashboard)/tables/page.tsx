@@ -1,6 +1,13 @@
 'use client';
 
-import { FormEvent, PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from 'react';
+import {
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useLocations,
@@ -27,9 +34,9 @@ const CANVAS_W = 1000;
 const CANVAS_H = 620;
 
 const inputClass =
-  'rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
+  'min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 const primaryButtonClass =
-  'rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-50';
+  'min-h-[40px] rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-50';
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -38,6 +45,9 @@ function clamp(value: number, min: number, max: number) {
 function tableLabel(table: VenueTable) {
   return table.name?.trim() || `Sto ${table.number}`;
 }
+
+const KEY_STEP = 10;
+const KEY_STEP_LARGE = 50;
 
 export default function TablesLayoutPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
@@ -96,7 +106,7 @@ export default function TablesLayoutPage() {
                 key={area.id}
                 type="button"
                 onClick={() => setAreaId(area.id)}
-                className={`rounded-lg px-3 py-2 text-sm transition ${
+                className={`min-h-[40px] rounded-lg px-3 py-2 text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                   activeAreaId === area.id
                     ? 'bg-primary-500 text-on-primary shadow-sm'
                     : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -115,7 +125,7 @@ export default function TablesLayoutPage() {
         </p>
       )}
       {tablesQuery.isError && (
-        <p role="alert" className="py-8 text-center text-red-600">
+        <p role="alert" className="py-8 text-center text-red-700 dark:text-red-400">
           Nije moguće učitati stolove.
         </p>
       )}
@@ -230,6 +240,38 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
     );
   }
 
+  // Keyboard alternative to dragging: arrows nudge the table, Shift moves in larger steps,
+  // Enter/Space opens the edit form. Each press saves, same as a finished drag.
+  function handleKeyDown(table: VenueTable, event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (!canManage) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      setEditingTable(table);
+      return;
+    }
+    const step = event.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const d = delta[event.key];
+    if (!d) return;
+    event.preventDefault();
+    const cur = positionOf(table);
+    const point = {
+      x: clamp(cur.x + d[0], 0, CANVAS_W),
+      y: clamp(cur.y + d[1], 0, CANVAS_H),
+    };
+    if (point.x === cur.x && point.y === cur.y) return;
+    setDragPositions((prev) => ({ ...prev, [table.id]: point }));
+    updateTable.mutate(
+      { id: table.id, data: { position: point } },
+      { onSettled: () => clearDragPosition(table.id) }
+    );
+  }
+
   return (
     <div>
       <div
@@ -242,7 +284,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
         }}
       >
         {visibleTables.length === 0 && (
-          <p className="absolute inset-0 flex items-center justify-center text-sm text-gray-400">
+          <p className="absolute inset-0 flex items-center justify-center text-sm text-gray-600 dark:text-gray-400">
             Nema stolova u ovoj prostoriji.
           </p>
         )}
@@ -258,7 +300,11 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
               onPointerDown={(e) => handlePointerDown(table, e)}
               onPointerMove={handlePointerMove}
               onPointerUp={(e) => handlePointerUp(table, e)}
-              className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${SHAPE_CLASS[shape]} ${
+              onKeyDown={(e) => handleKeyDown(table, e)}
+              aria-label={`${tableLabel(table)}, ${table.capacity} mesta, pozicija ${pos.x}, ${pos.y}${
+                canManage ? '. Strelicama pomerite sto, Enter za uređivanje.' : ''
+              }`}
+              className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 items-center justify-center border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${SHAPE_CLASS[shape]} ${
                 isDragging
                   ? 'z-10 scale-110 cursor-grabbing shadow-xl'
                   : 'cursor-grab shadow-md hover:shadow-lg'
@@ -272,8 +318,8 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
               <span className="bg-gradient-to-b from-gray-800 to-gray-600 bg-clip-text text-lg font-bold text-transparent dark:from-white dark:to-gray-300">
                 {table.number}
               </span>
-              <span className="text-[10px] text-gray-500 dark:text-gray-400">{table.capacity}</span>
-              <span className="pointer-events-none absolute -bottom-6 whitespace-nowrap text-xs text-gray-500 opacity-0 transition-opacity group-hover:opacity-100 dark:text-gray-400">
+              <span className="text-[10px] text-gray-600 dark:text-gray-300">{table.capacity}</span>
+              <span className="pointer-events-none absolute -bottom-6 whitespace-nowrap text-xs text-gray-600 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-gray-400">
                 {tableLabel(table)}
               </span>
             </button>
@@ -346,7 +392,7 @@ const STATUS_LEGEND: { status: VenueTable['status']; label: string }[] = [
 
 function Legend() {
   return (
-    <div className="flex flex-wrap gap-4 text-xs text-gray-500 dark:text-gray-400">
+    <div className="flex flex-wrap gap-4 text-xs text-gray-600 dark:text-gray-400">
       {STATUS_LEGEND.map(({ status, label }) => (
         <span key={status} className="flex items-center gap-1.5">
           <span className={`inline-block h-3 w-3 rounded-full border-2 ${STATUS_RING[status]}`} />
@@ -453,18 +499,22 @@ function TableFormModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
+      aria-labelledby="table-form-title"
     >
       <form
         onSubmit={onSubmit}
         className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800"
       >
-        <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
+        <h2
+          id="table-form-title"
+          className="mb-4 text-lg font-semibold text-gray-900 dark:text-white"
+        >
           {table ? `Uredi ${tableLabel(table)}` : 'Novi sto'}
         </h2>
 
         <div className="grid gap-3">
           <div className="flex flex-col">
-            <label htmlFor="number" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="number" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Broj stola
             </label>
             <input
@@ -478,13 +528,13 @@ function TableFormModal({
             />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="name" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Naziv (opciono)
             </label>
             <input id="name" name="name" defaultValue={table?.name ?? ''} className={inputClass} />
           </div>
           <div className="flex flex-col">
-            <label htmlFor="capacity" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            <label htmlFor="capacity" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
               Kapacitet (broj mesta)
             </label>
             <input
@@ -497,7 +547,7 @@ function TableFormModal({
             />
           </div>
           <div className="flex flex-col">
-            <span className="mb-1 text-xs text-gray-500 dark:text-gray-400">Oblik stola</span>
+            <span className="mb-1 text-xs text-gray-600 dark:text-gray-400">Oblik stola</span>
             <div className="grid grid-cols-3 gap-2">
               {(Object.keys(SHAPE_LABEL) as TableShape[]).map((option) => (
                 <button
@@ -529,7 +579,7 @@ function TableFormModal({
         </div>
 
         {error && (
-          <p role="alert" className="mt-3 text-sm text-red-600">
+          <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
             {error}
           </p>
         )}
@@ -540,7 +590,7 @@ function TableFormModal({
               type="button"
               onClick={handleDeactivate}
               disabled={saving}
-              className="text-sm text-red-600 hover:underline disabled:opacity-50"
+              className="min-h-[40px] rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
             >
               Deaktiviraj
             </button>
@@ -552,7 +602,7 @@ function TableFormModal({
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200"
+              className="min-h-[40px] rounded-lg border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
             >
               Otkaži
             </button>

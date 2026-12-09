@@ -122,7 +122,7 @@ describe('Table occupancy follows the open bills on it (Postgres)', () => {
 
   it('an order.created.offline event for a table marks it occupied', async () => {
     const s = await seed();
-    const sync = new SyncService(db, orders, payments, {} as any);
+    const sync = new SyncService(db, orders, payments, {} as any, {} as any);
     const clientOrderId = crypto.randomUUID();
 
     const res = await sync.ingestEvent(

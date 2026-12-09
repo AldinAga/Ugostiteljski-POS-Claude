@@ -45,12 +45,17 @@ export type GatewayPermission =
   | 'payments.void'
   | 'orders.cancel_sent_item'
   | 'orders.add_item'
+  // Fiscal storno and fiscal Copy at the till (components/fiscal/fiscal-routes.ts).
+  | 'pos.payments.refund'
+  | 'pos.fiscal.copy'
   // Approving a waiting device on a till while the internet is down (api/routes.ts).
   | 'settings.manage';
 
 const PERMISSION_DENIED_MESSAGES: Record<GatewayPermission, string> = {
   'settings.manage': 'Odobriti može samo vlasnik ili menadžer.',
   'payments.void': 'Nemate dozvolu za storniranje uplate.',
+  'pos.payments.refund': 'Nemate dozvolu za storno fiskalnog računa.',
+  'pos.fiscal.copy': 'Nemate dozvolu za izdavanje kopije računa.',
   // Item void of a NOT-yet-sent line: whoever may add it may take it back.
   'orders.add_item': 'Nemate dozvolu za uklanjanje stavke.',
   // Item void of a line already sent to the kitchen.

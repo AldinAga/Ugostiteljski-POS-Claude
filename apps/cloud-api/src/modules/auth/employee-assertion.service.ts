@@ -25,12 +25,17 @@ export const EMPLOYEE_ASSERTION_SIGNING_PREFIX = 'pos.employee_assertion.v1\n';
  * orders.add_item for a line not yet sent, orders.cancel_sent_item for one in the kitchen.
  * settings.manage: approving a waiting till or kitchen screen on a till while the internet is
  * down (the gateway's POST /api/pairing/requests/:id/approve-local), a manager's act.
+ * pos.payments.refund and pos.fiscal.copy: the gateway's fiscal refund and copy routes demand an
+ * assertion holding them, so without them here no till could ever refund or reprint. Advance
+ * issuing is not assertion-gated in the gateway, so pos.fiscal.advance stays out.
  */
 export const GATEWAY_ENFORCED_PERMISSIONS = [
   'orders.add_item',
   'orders.cancel_sent_item',
   'payments.void',
   'settings.manage',
+  'pos.payments.refund',
+  'pos.fiscal.copy',
 ] as const;
 
 /** One shift: long enough to keep voiding through a WAN outage, short enough to bound a leak. */

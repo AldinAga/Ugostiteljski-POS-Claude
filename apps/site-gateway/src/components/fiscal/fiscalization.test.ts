@@ -9,6 +9,7 @@ import {
 } from './types.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
 import {
   DeviceAuthService,
@@ -589,7 +590,17 @@ describe('POST /fiscal/invoices — payments must add up to the total', () => {
 
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-    registerFiscalRoutes(app, new FiscalizationService(db, logger), logger);
+    registerFiscalRoutes(
+      app,
+      new FiscalizationService(db, logger),
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: undefined,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
+    );
   });
 
   afterEach(async () => {

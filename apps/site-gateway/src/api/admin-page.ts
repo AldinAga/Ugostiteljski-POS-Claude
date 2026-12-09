@@ -298,6 +298,7 @@ ${CLOUD_STATUS_JS}
     'order.payment_voided.offline': 'Storno uplate',
     'order.item_voided.offline': 'Storno stavke',
     'fiscal.document.created': 'Fiskalni račun',
+    'fiscal.document.failed': 'Fiskalni račun nije izdat',
   };
   const failedList = $('failed-list');
   const stuckList = $('stuck-list');

@@ -1,0 +1,80 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+
+const CATEGORIES = [{ id: 'c1', name: 'Pića', imageUrl: null }];
+const PRODUCTS = [
+  { id: 'p1', name: 'Kafa', basePriceMinor: 250, currency: 'BAM', isActive: true, imageUrl: null },
+];
+
+const { state, mutation } = vi.hoisted(() => ({
+  state: { error: false },
+  mutation: () => ({ mutateAsync: () => Promise.resolve(), isPending: false }),
+}));
+
+vi.mock('@/components/PermissionGate', () => ({ usePermission: () => true }));
+vi.mock('@/components/PageHeader', () => ({
+  PageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
+}));
+
+vi.mock('@/hooks', () => ({
+  useCategories: () => ({ isLoading: false, isError: state.error, data: CATEGORIES }),
+  useProducts: () => ({
+    isLoading: false,
+    isError: state.error,
+    data: { data: PRODUCTS, meta: { total: 1 } },
+  }),
+  useCreateCategory: mutation,
+  useUpdateCategory: mutation,
+  useDeactivateCategory: mutation,
+  useDeleteCategory: mutation,
+  useUploadCategoryImage: mutation,
+  useCreateProduct: mutation,
+  useUpdateProduct: mutation,
+  useDeleteProduct: mutation,
+  useUploadProductImage: mutation,
+}));
+
+vi.mock('@/hooks/useModifiers', () => ({
+  useModifierGroups: () => ({ isLoading: false, isError: false, data: [] }),
+  useSyncProductModifierGroups: mutation,
+  useCreateModifierGroup: mutation,
+  useUpdateModifierGroup: mutation,
+  useDeleteModifierGroup: mutation,
+  useAddModifier: mutation,
+  useUpdateModifier: mutation,
+  useDeleteModifier: mutation,
+}));
+
+import CatalogPage from '../page';
+
+describe('CatalogPage pristupačnost', () => {
+  it('ikonska dugmad imaju aria-label sa nazivom stavke', () => {
+    render(<CatalogPage />);
+    expect(screen.getByRole('button', { name: 'Deaktiviraj kategoriju Pića' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trajno obriši kategoriju Pića' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trajno obriši Kafa' })).toBeTruthy();
+  });
+
+  it('filter kategorija izlaže aria-pressed', () => {
+    render(<CatalogPage />);
+    const group = screen.getByRole('group', { name: 'Filter po kategoriji' });
+    const all = within(group).getByRole('button', { name: 'Sve' });
+    expect(all.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(group).getByRole('button', { name: 'Pića' }));
+    expect(all.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('modal ima naziv preko aria-labelledby i označeno polje za sliku', () => {
+    render(<CatalogPage />);
+    fireEvent.click(screen.getByRole('button', { name: /Novi proizvod/ }));
+    expect(screen.getByRole('dialog', { name: 'Novi proizvod' })).toBeTruthy();
+    expect(screen.getByLabelText('Slika proizvoda')).toBeTruthy();
+  });
+
+  it('greška učitavanja ima role=alert', () => {
+    state.error = true;
+    render(<CatalogPage />);
+    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
+    state.error = false;
+  });
+});

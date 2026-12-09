@@ -70,6 +70,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   // --- reset, scoped by tenant_id ---
   idempotency_keys: reset(),
   sync_inbox_events: reset(),
+  fiscal_documents: reset(),
   roles: reset(),
   employees: reset(),
   tax_profiles: reset(),
@@ -153,6 +154,7 @@ export const DEMO_RESET_DELETE_ORDER: readonly string[] = [
   'shifts',
   'idempotency_keys',
   'sync_inbox_events',
+  'fiscal_documents',
   'inventory_movements',
   'stock_receipt_lines',
   'stock_receipts',

@@ -249,6 +249,7 @@ export const DEMO_ROLES: DemoRole[] = [
       'catalog.view',
       'venue.view',
       'pos.tables.manage',
+      'pos.fiscal.copy',
     ],
   },
   {

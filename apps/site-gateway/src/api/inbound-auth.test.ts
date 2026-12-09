@@ -146,7 +146,17 @@ async function buildHarness(
       observeIssuedAt: () => {},
     })
   );
-  registerFiscalRoutes(app, fiscal, logger);
+  registerFiscalRoutes(
+    app,
+    fiscal,
+    logger,
+    new EmployeeAssertionVerifier({
+      publicKey: undefined,
+      now: () => new Date(),
+      logger,
+      observeIssuedAt: () => {},
+    })
+  );
   registerPrintRoutes(app, printQueue, logger);
   registerMetricsRoutes(app, new MetricsService(db));
   await app.ready();

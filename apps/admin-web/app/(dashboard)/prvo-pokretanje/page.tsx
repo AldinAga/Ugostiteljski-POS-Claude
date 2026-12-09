@@ -101,7 +101,7 @@ function SkipButton({ stepKey, busy }: { stepKey: OnboardingStepKey; busy: boole
     <>
       <button
         type="button"
-        className="rounded-lg px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-white/10"
+        className="rounded-lg px-4 py-2 text-sm font-medium min-h-[40px] text-gray-600 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-white/10 dark:focus-visible:ring-primary-500"
         disabled={busy || guard.pending}
         onClick={() => guard.run(() => skip.mutateAsync(stepKey))}
       >
@@ -113,7 +113,7 @@ function SkipButton({ stepKey, busy }: { stepKey: OnboardingStepKey; busy: boole
 }
 
 const INPUT_CLASS =
-  'w-full rounded-lg border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900';
+  'w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500';
 
 function LocationStep() {
   const prefill = useOnboardingPrefill();
@@ -157,7 +157,7 @@ function LocationStep() {
       </p>
       {existing.length > 0 && (
         <div className="space-y-2">
-          <label className="flex items-center gap-3 text-sm">
+          <label className="flex min-h-[40px] items-center gap-3 text-sm">
             <input type="checkbox" checked={adopt} onChange={(e) => setAdopt(e.target.checked)} />
             Koristi postojeći lokal
           </label>
@@ -233,7 +233,7 @@ function StationsStep() {
       </p>
       <div className="space-y-2">
         {STATION_OPTIONS.map((station) => (
-          <label key={station.code} className="flex items-center gap-3 text-sm">
+          <label key={station.code} className="flex min-h-[40px] items-center gap-3 text-sm">
             <input
               type="checkbox"
               checked={chosen.includes(station.code)}
@@ -351,7 +351,7 @@ function MenuStep() {
         <SkipButton stepKey="menu" busy={guard.pending} />
         <button
           type="button"
-          className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50 dark:border-gray-600"
+          className="min-h-[40px] rounded-lg border px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:border-gray-600 dark:focus-visible:ring-primary-500"
           disabled={guard.pending}
           onClick={() => guard.run(() => step.mutateAsync({ mode: 'empty' }))}
         >
@@ -399,7 +399,9 @@ function TablesStep() {
           value={count}
           onChange={(e) => setCount(e.target.value)}
         />
-        <p className="mt-1 text-xs text-gray-500">Napravićemo stolove 1 do {valid ? n : 'N'}.</p>
+        <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">
+          Napravićemo stolove 1 do {valid ? n : 'N'}.
+        </p>
       </div>
       <ErrorLine message={guard.error} />
       <div className="flex justify-end gap-2">
@@ -434,7 +436,7 @@ function SampleMenuAction() {
       {result && <p>{result}</p>}
       <button
         type="button"
-        className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50 dark:border-gray-600"
+        className="min-h-[40px] rounded-lg border px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:border-gray-600 dark:focus-visible:ring-primary-500"
         disabled={guard.pending}
         onClick={() =>
           guard.run(async () => {
@@ -517,7 +519,7 @@ export default function PrvoPokretanjePage() {
 
   if (!progress) {
     return (
-      <p role="status" className="flex items-center gap-2 text-sm text-gray-500">
+      <p role="status" className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Učitavam…
       </p>
     );
@@ -539,9 +541,9 @@ export default function PrvoPokretanjePage() {
             aria-current={current?.key === s.key ? 'step' : undefined}
             className={`flex items-center gap-1 text-xs font-medium ${
               current?.key === s.key
-                ? 'text-primary-600'
+                ? 'text-primary-700 dark:text-primary-400'
                 : s.status === 'pending'
-                  ? 'text-gray-400'
+                  ? 'text-gray-600 dark:text-gray-400'
                   : 'text-gray-600 dark:text-gray-300'
             }`}
           >
@@ -550,14 +552,20 @@ export default function PrvoPokretanjePage() {
               <Check className="h-3.5 w-3.5" aria-hidden />
             ) : s.status === 'skipped' ? (
               <SkipForward
-                className="h-3.5 w-3.5 text-gray-400"
+                className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400"
                 aria-hidden
                 data-step-state="skipped"
               />
             ) : null}
             <span>{STEP_TITLES[s.key]}</span>
+            {s.status === 'done' && <span className="sr-only">(završeno)</span>}
+            {current?.key === s.key ? (
+              <span className="sr-only">(trenutni korak)</span>
+            ) : (
+              s.status === 'pending' && <span className="sr-only">(na čekanju)</span>
+            )}
             {s.status === 'skipped' && (
-              <span className="font-normal text-gray-400">(preskočeno)</span>
+              <span className="font-normal text-gray-600 dark:text-gray-400">(preskočeno)</span>
             )}
           </li>
         ))}
@@ -589,7 +597,7 @@ export default function PrvoPokretanjePage() {
       </div>
 
       {progress.locationId && (
-        <details className="mt-4 text-xs text-gray-500">
+        <details className="mt-4 text-xs text-gray-600 dark:text-gray-400">
           <summary className="cursor-pointer">Tehnički detalji</summary>
           <p className="mt-2 break-all font-mono">Lokal: {progress.locationId}</p>
         </details>

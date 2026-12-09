@@ -59,7 +59,7 @@ describe('Reports page — „Po načinu plaćanja“ tab', () => {
 
   it('adds the tab and renders Gotovina / Kartica rows with formatted amounts', () => {
     render(<ReportsPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Po načinu plaćanja' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Po načinu plaćanja' }));
 
     expect(screen.getAllByText('Gotovina').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Kartica').length).toBeGreaterThan(0);
@@ -72,14 +72,14 @@ describe('Reports page — „Po načinu plaćanja“ tab', () => {
     const enabledOnFirstRender = paymentsQuery.mock.calls.at(-1)?.[2]?.enabled;
     expect(enabledOnFirstRender).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Po načinu plaćanja' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Po načinu plaćanja' }));
     expect(paymentsQuery.mock.calls.at(-1)?.[2]?.enabled).toBe(true);
   });
 
   it('shows the error state instead of a table when the request fails', () => {
     paymentsQuery.mockReturnValue({ ...idle, isError: true });
     render(<ReportsPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Po načinu plaćanja' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Po načinu plaćanja' }));
     expect(screen.getByText('Nije moguće učitati izveštaj.')).toBeTruthy();
   });
 
@@ -87,7 +87,7 @@ describe('Reports page — „Po načinu plaćanja“ tab', () => {
     render(<ReportsPage />);
     const input = screen.getByLabelText<HTMLInputElement>('Od');
     fireEvent.change(input, { target: { value: '31.02.2026.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Izvezi CSV' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Izvezi CSV: Dnevna prodaja' }));
 
     expect(apiClient.getBlob).not.toHaveBeenCalled();
     expect(input.validationMessage).toMatch(/^Unesite datum kao \d{2}\.\d{2}\.\d{4}\.$/);
