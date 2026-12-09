@@ -796,4 +796,67 @@ describe('CatalogService', () => {
       expect(tx.insert).toHaveBeenCalledWith(schema.modifierGroups);
     });
   });
+
+  describe('modifier admin (CRUD + unassign)', () => {
+    const groupRow = { id: 'g1', tenantId: 't1', name: 'Mleko', minSelect: 0, maxSelect: 2 };
+    const emptyDelete = () => ({
+      where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+    });
+
+    it('updateModifierGroup: 404 za tudju/nepostojecu grupu', async () => {
+      db.query.modifierGroups.findFirst.mockResolvedValue(undefined);
+      await expect(service.updateModifierGroup('g1', { name: 'X' }, 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('updateModifierGroup: odbija minSelect > maxSelect', async () => {
+      db.query.modifierGroups.findFirst.mockResolvedValue(groupRow);
+      await expect(
+        service.updateModifierGroup('g1', { minSelect: 3 }, 't1')
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('deleteModifierGroup: 404 kad nijedan red nije obrisan (tuda grupa)', async () => {
+      db.delete.mockReturnValue(emptyDelete());
+      await expect(service.deleteModifierGroup('g1', 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+    });
+
+    it('addModifier: 404 kad grupa nije u tenantu, bez upisa', async () => {
+      db.query.modifierGroups.findFirst.mockResolvedValue(undefined);
+      await expect(service.addModifier('g1', { name: 'Soja' }, 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('updateModifier/deleteModifier: 404 kad modifikator nije u grupi tenanta', async () => {
+      const where = jest.fn().mockResolvedValue([]);
+      db.select.mockReturnValue({
+        from: () => ({ innerJoin: () => ({ where }) }),
+      });
+      await expect(service.updateModifier('m1', { name: 'X' }, 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      await expect(service.deleteModifier('m1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      expect(db.update).not.toHaveBeenCalled();
+      expect(db.delete).not.toHaveBeenCalled();
+    });
+
+    it('unassignModifierGroup: 404 za tudji proizvod, a za postojeci je idempotentan', async () => {
+      db.query.products.findFirst.mockResolvedValue(undefined);
+      await expect(service.unassignModifierGroup('prod-1', 'g1', 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      expect(db.delete).not.toHaveBeenCalled();
+
+      db.query.products.findFirst.mockResolvedValue(productRow);
+      db.delete.mockReturnValue({ where: jest.fn().mockResolvedValue(undefined) });
+      await expect(service.unassignModifierGroup('prod-1', 'g1', 't1')).resolves.toBeUndefined();
+      await expect(service.unassignModifierGroup('prod-1', 'g1', 't1')).resolves.toBeUndefined();
+    });
+  });
 });

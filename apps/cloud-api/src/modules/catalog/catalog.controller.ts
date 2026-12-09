@@ -8,6 +8,7 @@ import {
   Put,
   Patch,
   Param,
+  ParseUUIDPipe,
   Query,
   Req,
   UploadedFile,
@@ -37,7 +38,10 @@ import {
   CreateModifierGroupDto,
   CreateProductDto,
   CreateTaxProfileDto,
+  ModifierDto,
   UpdateCategoryDto,
+  UpdateModifierDto,
+  UpdateModifierGroupDto,
   UpdateProductDto,
   UpsertPriceListDto,
 } from './catalog.dto';
@@ -303,6 +307,88 @@ export class CatalogController {
   @ApiResponse({ status: 201, description: 'Modifier group created successfully' })
   async createModifierGroup(@Req() request: any, @Body() data: CreateModifierGroupDto) {
     return this.catalogService.createModifierGroup(data, tenantOf(request));
+  }
+
+  @Get('modifier-groups')
+  @RequirePermission('catalog.view')
+  @ApiOperation({ summary: 'List all modifier groups (with modifiers) of the tenant' })
+  @ApiResponse({ status: 200, description: 'Modifier groups with their modifiers' })
+  async listModifierGroups(@Req() request: any) {
+    return this.catalogService.listModifierGroups(tenantOf(request));
+  }
+
+  @Patch('modifier-groups/:id')
+  @RequirePermission('catalog.manage')
+  @ApiOperation({ summary: 'Update a modifier group' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Modifier group updated' })
+  async updateModifierGroup(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() data: UpdateModifierGroupDto,
+    @Req() request: any
+  ) {
+    return this.catalogService.updateModifierGroup(id, data, tenantOf(request));
+  }
+
+  @Delete('modifier-groups/:id')
+  @RequirePermission('catalog.manage')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a modifier group (past orders keep their own snapshot)' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 204, description: 'Modifier group deleted' })
+  async deleteModifierGroup(@Param('id', ParseUUIDPipe) id: string, @Req() request: any) {
+    await this.catalogService.deleteModifierGroup(id, tenantOf(request));
+  }
+
+  @Post('modifier-groups/:id/modifiers')
+  @RequirePermission('catalog.manage')
+  @ApiOperation({ summary: 'Add a modifier to an existing group' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 201, description: 'Modifier created' })
+  async addModifier(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() data: ModifierDto,
+    @Req() request: any
+  ) {
+    return this.catalogService.addModifier(id, data, tenantOf(request));
+  }
+
+  @Patch('modifiers/:id')
+  @RequirePermission('catalog.manage')
+  @ApiOperation({ summary: 'Update a modifier' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Modifier updated' })
+  async updateModifier(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() data: UpdateModifierDto,
+    @Req() request: any
+  ) {
+    return this.catalogService.updateModifier(id, data, tenantOf(request));
+  }
+
+  @Delete('modifiers/:id')
+  @RequirePermission('catalog.manage')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a modifier (past orders keep their own snapshot)' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 204, description: 'Modifier deleted' })
+  async deleteModifier(@Param('id', ParseUUIDPipe) id: string, @Req() request: any) {
+    await this.catalogService.deleteModifier(id, tenantOf(request));
+  }
+
+  @Delete('products/:id/modifier-groups/:groupId')
+  @RequirePermission('catalog.manage')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Unassign a modifier group from a product (idempotent)' })
+  @ApiParam({ name: 'id' })
+  @ApiParam({ name: 'groupId' })
+  @ApiResponse({ status: 204, description: 'Modifier group unassigned' })
+  async unassignModifierGroup(
+    @Param('id', ParseUUIDPipe) productId: string,
+    @Param('groupId', ParseUUIDPipe) groupId: string,
+    @Req() request: any
+  ) {
+    await this.catalogService.unassignModifierGroup(productId, groupId, tenantOf(request));
   }
 
   @Post('products/:id/modifier-groups/:groupId')
