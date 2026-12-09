@@ -1,5 +1,5 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { request as httpsRequest } from 'node:https';
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 
 export type LookupAll = (host: string) => Promise<Array<{ address: string; family: number }>>;
@@ -94,6 +94,40 @@ export function describeNetworkError(error: unknown): string {
   return code ? `${name} ${code}` : name;
 }
 
+const MAX_RESPONSE_BYTES = 64 * 1024;
+
+/**
+ * Socket lookup that validates every address and connects to one of them. Node 20+
+ * calls it with { all: true } (autoSelectFamily) and wants an array; older callers want
+ * a single address — answering the wrong shape fails every connect.
+ */
+export function createPinnedLookup(lookup: LookupAll) {
+  return (
+    name: string,
+    opts: { all?: boolean } | undefined,
+    cb: (err: NodeJS.ErrnoException | null, address: any, family?: number) => void
+  ): void => {
+    const resolveAll = isIP(name)
+      ? Promise.resolve([{ address: name, family: isIP(name) }])
+      : lookup(name);
+    resolveAll.then(
+      (addrs) => {
+        if (addrs.length === 0 || addrs.some((a) => isBlockedAddress(a.address))) {
+          cb(Object.assign(new Error('blocked address'), { code: 'ESSRFBLOCKED' }), '', 0);
+        } else if (opts?.all) {
+          cb(
+            null,
+            addrs.map(({ address, family }) => ({ address, family }))
+          );
+        } else {
+          cb(null, addrs[0]!.address, addrs[0]!.family);
+        }
+      },
+      (e) => cb(e as NodeJS.ErrnoException, '', 0)
+    );
+  };
+}
+
 /**
  * fetch-compatible POST for webhook delivery that cannot be DNS-rebound.
  *
@@ -120,37 +154,47 @@ export function createPinnedFetch(lookup: LookupAll = defaultLookup): typeof fet
           method: init.method ?? 'POST',
           headers: init.headers as Record<string, string>,
           signal: init.signal ?? undefined,
-          lookup: (name, _opts, cb) => {
-            const resolveAll = isIP(name)
-              ? Promise.resolve([{ address: name, family: isIP(name) }])
-              : lookup(name);
-            resolveAll.then(
-              (addrs) => {
-                const bad = addrs.length === 0 || addrs.some((a) => isBlockedAddress(a.address));
-                if (bad) {
-                  const err = Object.assign(new Error('blocked address'), { code: 'ESSRFBLOCKED' });
-                  cb(err as NodeJS.ErrnoException, '', 0);
-                } else {
-                  cb(null, addrs[0]!.address, addrs[0]!.family);
-                }
-              },
-              (e) => cb(e as NodeJS.ErrnoException, '', 0)
-            );
-          },
+          lookup: createPinnedLookup(lookup),
+          // Own agent: the global one can route through HTTPS_PROXY, and a proxy resolves the
+          // target itself, which would skip the address check entirely.
+          agent: new HttpsAgent(),
         } as Parameters<typeof httpsRequest>[1],
         (res) => {
           const chunks: Buffer[] = [];
-          res.on('data', (c: Buffer) => chunks.push(c));
-          res.on('end', () => {
-            const status = res.statusCode ?? 0;
+          let size = 0;
+          let settled = false;
+          const status = res.statusCode ?? 0;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
             const noBody = status === 204 || status === 205 || status === 304;
             resolve(new Response(noBody ? null : Buffer.concat(chunks), { status }));
+          };
+          res.on('data', (c: Buffer) => {
+            chunks.push(c);
+            size += c.length;
+            // The provider reads a few hundred characters; a hostile endpoint must not stream more.
+            if (size > MAX_RESPONSE_BYTES) {
+              finish();
+              res.destroy();
+            }
           });
-          res.on('error', reject);
+          res.on('end', finish);
+          res.on('close', () => {
+            if (!settled)
+              reject(Object.assign(new Error('response closed early'), { code: 'ECONNRESET' }));
+          });
+          res.on('error', (e) => {
+            if (!settled) reject(e);
+          });
         }
       );
       req.on('error', reject);
-      if (init.body != null) req.write(init.body as string);
+      if (init.body != null) {
+        const body = init.body as string;
+        req.setHeader('content-length', Buffer.byteLength(body));
+        req.write(body);
+      }
       req.end();
     });
   }) as typeof fetch;
