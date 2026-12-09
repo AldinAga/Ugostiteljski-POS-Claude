@@ -2,7 +2,6 @@ import { Controller, Get, Header, Param, Query, Res, StreamableFile } from '@nes
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
-import { createReadStream } from 'node:fs';
 import { SkipTenancy } from '../../common/guards';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { GatewayUpdatesService, ManifestBusyException } from './gateway-updates.service';
@@ -48,8 +47,8 @@ export class GatewayUpdatesController {
     @Param('version') version: string,
     @Param('file') file: string
   ) {
-    const { path, bytes } = await this.updates.bundlePath(channel, version, file);
-    return new StreamableFile(createReadStream(path), {
+    const { stream, bytes } = await this.updates.openBundle(channel, version, file);
+    return new StreamableFile(stream, {
       type: 'application/zip',
       length: bytes,
       disposition: 'attachment; filename="' + file + '"',

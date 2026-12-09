@@ -1,4 +1,5 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { promises as fsp } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { InternalServerErrorException, NotFoundException } from '@nestjs/common';
@@ -129,6 +130,46 @@ describe('GatewayUpdatesService', () => {
 
   it('rejects an unknown channel', async () => {
     await expect(svc.manifest('../stable', '1.2.0')).rejects.toThrow(/Nepoznat kanal/);
+  });
+
+  it('bundlePath: a symlink to a file outside the release folder is not served', async () => {
+    put(signed);
+    const outside = path.join(dir, 'secret.txt');
+    writeFileSync(outside, 'zip!');
+    try {
+      symlinkSync(outside, path.join(rel(), 'bundle-1.2.0.zip'));
+    } catch (err) {
+      // Windows without Developer Mode refuses file symlinks; the check is exercised on Linux CI.
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
+      throw err;
+    }
+    await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('bundlePath: refuses a file whose real path is outside the release folder (no symlink privilege needed)', async () => {
+    put(signed);
+    writeFileSync(path.join(rel(), 'bundle-1.2.0.zip'), 'zip!');
+    const outside = path.join(dir, 'secret.txt');
+    writeFileSync(outside, 'zip!');
+    const real = fsp.realpath.bind(fsp);
+    const spy = jest
+      .spyOn(fsp, 'realpath')
+      .mockImplementation(async (p) => (String(p).endsWith('bundle-1.2.0.zip') ? outside : real(p)) as never);
+    try {
+      await expect(svc.bundlePath('stable', '1.2.0', 'bundle-1.2.0.zip')).rejects.toBeInstanceOf(NotFoundException);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('openBundle: streams exactly the bytes bundlePath announced', async () => {
+    put(signed);
+    writeFileSync(path.join(rel(), 'bundle-1.2.0.zip'), 'zip!');
+    const { stream, bytes } = await svc.openBundle('stable', '1.2.0', 'bundle-1.2.0.zip');
+    let got = '';
+    for await (const c of stream) got += c;
+    expect(bytes).toBe(4);
+    expect(got).toBe('zip!');
   });
 
   it('bundlePath refuses traversal and any file the manifest does not name', async () => {

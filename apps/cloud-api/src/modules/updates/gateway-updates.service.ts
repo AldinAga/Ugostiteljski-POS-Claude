@@ -113,11 +113,21 @@ export class GatewayUpdatesService {
       throw new InternalServerErrorException('manifest.json: neispravan bundleUrl.');
     }
     if (named !== file) throw new NotFoundException('Paket ne postoji.');
-    const full = path.join(this.dir(channel, version), file);
+    const releaseDir = this.dir(channel, version);
+    let full = path.join(releaseDir, file);
     let st;
     try {
+      // stat/readFile follow symlinks: resolve both and require the file to still live in the
+      // release directory, so a link planted next to the bundle cannot serve an outside file.
+      const realDir = await fs.realpath(releaseDir);
+      full = await fs.realpath(full);
+      if (path.dirname(full) !== realDir) {
+        this.log.error(`${file} u ${releaseDir} pokazuje van release foldera (${full})`);
+        throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
+      }
       st = await fs.stat(full);
-    } catch {
+    } catch (err) {
+      if (err instanceof NotFoundException) throw err;
       throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
     }
     if (!st.isFile()) throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
@@ -126,5 +136,26 @@ export class GatewayUpdatesService {
       throw new InternalServerErrorException('Veličina paketa ne odgovara manifestu.');
     }
     return { path: full, bytes: st.size };
+  }
+
+  /**
+   * Opens the bundle before any response header is sent, so a file that vanished or was swapped
+   * since bundlePath() becomes an honest 404/500 instead of a stream error mid-download.
+   */
+  async openBundle(channel: string, version: string, file: string) {
+    const { path: full, bytes } = await this.bundlePath(channel, version, file);
+    let handle;
+    try {
+      handle = await fs.open(full, 'r');
+    } catch {
+      throw new NotFoundException('Paket je u manifestu, ali fajl ne postoji na serveru.');
+    }
+    const st = await handle.stat();
+    if (st.size !== bytes) {
+      await handle.close();
+      this.log.error(`${full}: veličina se promenila tokom zahteva (${bytes} -> ${st.size} B)`);
+      throw new InternalServerErrorException('Paket se menja na serveru; pokušajte ponovo.');
+    }
+    return { stream: handle.createReadStream(), bytes };
   }
 }
