@@ -777,8 +777,10 @@ jobs:
       - name: Audit production dependencies
         run: pnpm audit --prod
 
+      # High and critical still fail here. The two esbuild dev-server advisories (moderate/low) have
+      # no CVE id, which pnpm 9.6 cannot allowlist; they are listed in docs/security/audit-exceptions.md.
       - name: Audit development dependencies
-        run: pnpm audit
+        run: pnpm audit --audit-level=high
 
       # NOTE: OSV-Scanner used to live here as a `continue-on-error: true` step.
       # It has moved to the standalone `security-advisory` job below. Do not add
