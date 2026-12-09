@@ -143,11 +143,11 @@ The Gateway only ever asks "what channel am I on, what's latest for it" — it h
 
 ### Mitigations
 
-| Concern                                    | Mitigation                                                                                   |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Compromised signing key                    | Same key-rotation procedure as entitlement signing (ADR-0019); a compromised key is revoked by rotating the Gateway's trusted-public-key set, same mechanism already designed for entitlements. |
-| Update during active shift                 | Precondition gate (step 6) + maintenance-window default + manual owner override — never silently applied during business hours unless explicitly approved. |
-| Bad release bricking the fleet             | Staged rollout (internal → pilot → 5% → ...) + automatic health-check rollback (steps 8-9) bound the blast radius to the current stage before it advances. |
+| Concern                                            | Mitigation                                                                                                                                                                                                                                   |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compromised signing key                            | Same key-rotation procedure as entitlement signing (ADR-0019); a compromised key is revoked by rotating the Gateway's trusted-public-key set, same mechanism already designed for entitlements.                                              |
+| Update during active shift                         | Precondition gate (step 6) + maintenance-window default + manual owner override — never silently applied during business hours unless explicitly approved.                                                                                   |
+| Bad release bricking the fleet                     | Staged rollout (internal → pilot → 5% → ...) + automatic health-check rollback (steps 8-9) bound the blast radius to the current stage before it advances.                                                                                   |
 | No Windows CI runner available in this environment | GitHub Actions' hosted `windows-latest` runner covers this without new infrastructure; local development can still unit-test the pure logic (manifest parsing, signature verification, precondition evaluation) without a real service swap. |
 
 ## Migration / Reversal Plan

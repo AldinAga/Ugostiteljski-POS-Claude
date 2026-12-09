@@ -104,9 +104,7 @@ export default function LocationsComparePage() {
         <div className="admin-card flex flex-col items-center gap-2 p-10 text-center text-gray-500 dark:text-gray-400">
           <Store className="h-8 w-8" strokeWidth={1.5} />
           <p className="font-medium text-gray-700 dark:text-gray-300">Samo jedna lokacija</p>
-          <p className="text-sm">
-            Poređenje ima smisla tek kad tenant ima dve ili više lokacija.
-          </p>
+          <p className="text-sm">Poređenje ima smisla tek kad tenant ima dve ili više lokacija.</p>
         </div>
       ) : (
         <div className="overflow-x-auto admin-card">

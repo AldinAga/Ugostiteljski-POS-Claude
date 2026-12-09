@@ -70,7 +70,11 @@ export async function publishManifest(deps: PublishDeps): Promise<number> {
     log(`Manifest verzije ${version} je već objavljeno (${code}); ništa nije promenjeno.`);
     return 0;
   }
-  log(scrub(`Neuspešno: Centralni admin je odgovorio sa ${response.status}${code ? ` (${code})` : ''}.`));
+  log(
+    scrub(
+      `Neuspešno: Centralni admin je odgovorio sa ${response.status}${code ? ` (${code})` : ''}.`
+    )
+  );
   return 1;
 }
 
@@ -92,6 +96,6 @@ if (require.main === module) {
     (err) => {
       console.error(`Neuspešno: ${(err as Error).message}`);
       process.exit(1);
-    },
+    }
   );
 }

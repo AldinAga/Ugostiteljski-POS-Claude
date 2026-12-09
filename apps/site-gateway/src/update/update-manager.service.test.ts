@@ -5,7 +5,11 @@ import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { UpdateManagerService, NoopOutcomeReporter } from './update-manager.service.js';
 import { NoopServiceController, type InstallLayout } from './update-installer.js';
-import { signManifestPayload, type UpdateManifest, type UpdateManifestPayload } from './update-manifest.js';
+import {
+  signManifestPayload,
+  type UpdateManifest,
+  type UpdateManifestPayload,
+} from './update-manifest.js';
 import type {
   BundleDownloader,
   HealthChecker,
@@ -149,10 +153,18 @@ describe('UpdateManagerService', () => {
       installLayout: layout,
       infoProvider: {
         async fetchLatestVersionInfo() {
-          return { channel: 'pilot', latestVersion: '2.0.0', manifestUrl: 'https://x/manifest.json' };
+          return {
+            channel: 'pilot',
+            latestVersion: '2.0.0',
+            manifestUrl: 'https://x/manifest.json',
+          };
         },
       },
-      manifestFetcher: { async fetchManifest() { return manifest; } },
+      manifestFetcher: {
+        async fetchManifest() {
+          return manifest;
+        },
+      },
       bundleDownloader: {
         async downloadAndExtract() {
           return { bundleDir: bundleV2, bundleBytes };
@@ -192,10 +204,18 @@ describe('UpdateManagerService', () => {
       installLayout: layout,
       infoProvider: {
         async fetchLatestVersionInfo() {
-          return { channel: 'pilot', latestVersion: '2.0.0', manifestUrl: 'https://x/manifest.json' };
+          return {
+            channel: 'pilot',
+            latestVersion: '2.0.0',
+            manifestUrl: 'https://x/manifest.json',
+          };
         },
       },
-      manifestFetcher: { async fetchManifest() { return manifest; } },
+      manifestFetcher: {
+        async fetchManifest() {
+          return manifest;
+        },
+      },
       bundleDownloader: {
         async downloadAndExtract() {
           return { bundleDir: bundleV2, bundleBytes };
@@ -247,10 +267,18 @@ describe('UpdateManagerService', () => {
       installLayout: layout,
       infoProvider: {
         async fetchLatestVersionInfo() {
-          return { channel: 'pilot', latestVersion: '2.0.0', manifestUrl: 'https://x/manifest.json' };
+          return {
+            channel: 'pilot',
+            latestVersion: '2.0.0',
+            manifestUrl: 'https://x/manifest.json',
+          };
         },
       },
-      manifestFetcher: { async fetchManifest() { return manifest; } },
+      manifestFetcher: {
+        async fetchManifest() {
+          return manifest;
+        },
+      },
       bundleDownloader: {
         async downloadAndExtract() {
           throw new Error('should not be called: signature check happens before download');
@@ -280,7 +308,11 @@ describe('UpdateManagerService', () => {
       installLayout: layout,
       infoProvider: {
         async fetchLatestVersionInfo() {
-          return { channel: 'stable', latestVersion: '1.0.0', manifestUrl: 'https://x/manifest.json' };
+          return {
+            channel: 'stable',
+            latestVersion: '1.0.0',
+            manifestUrl: 'https://x/manifest.json',
+          };
         },
       },
       manifestFetcher: {

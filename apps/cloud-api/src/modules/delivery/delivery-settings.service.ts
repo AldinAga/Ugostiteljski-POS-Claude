@@ -79,7 +79,10 @@ export class DeliverySettingsService {
           enabled: data.enabled ?? existing.enabled,
           externalVenueId: data.externalVenueId ?? existing.externalVenueId,
           apiKeyEncrypted: resolveSecret(data.apiKey, existing.apiKeyEncrypted),
-          webhookSecretEncrypted: resolveSecret(data.webhookSecret, existing.webhookSecretEncrypted),
+          webhookSecretEncrypted: resolveSecret(
+            data.webhookSecret,
+            existing.webhookSecretEncrypted
+          ),
           updatedAt: new Date(),
         })
         .where(eq(schema.deliveryPlatformConfigs.id, existing.id))

@@ -16,7 +16,10 @@ function generateKeyPair() {
   };
 }
 
-function buildManifest(privateKeyB64: string, overrides: Partial<UpdateManifestPayload> = {}): UpdateManifest {
+function buildManifest(
+  privateKeyB64: string,
+  overrides: Partial<UpdateManifestPayload> = {}
+): UpdateManifest {
   const payload: UpdateManifestPayload = {
     version: '1.2.3',
     channel: 'pilot',

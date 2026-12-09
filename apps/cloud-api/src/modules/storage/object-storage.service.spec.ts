@@ -77,7 +77,11 @@ describe('ObjectStorageService', () => {
     });
 
     it('uploadObject() writes the buffer to disk under UPLOADS_DIR and returns a /uploads/ URL', async () => {
-      const result = await service.uploadObject('logos/a.png', Buffer.from('binarydata'), 'image/png');
+      const result = await service.uploadObject(
+        'logos/a.png',
+        Buffer.from('binarydata'),
+        'image/png'
+      );
 
       expect(result).toEqual({ key: 'logos/a.png', bucket: 'local', url: '/uploads/logos/a.png' });
       expect(await readFile(join(uploadsDir, 'logos', 'a.png'), 'utf8')).toBe('binarydata');
@@ -109,7 +113,11 @@ describe('ObjectStorageService', () => {
       expect(resolved.fallbackReason).toContain(blocked);
 
       const fallbackService = new ObjectStorageService(makeConfigService(undefined));
-      const result = await fallbackService.uploadObject('products/p.webp', Buffer.from('webp'), 'image/webp');
+      const result = await fallbackService.uploadObject(
+        'products/p.webp',
+        Buffer.from('webp'),
+        'image/webp'
+      );
       expect(result.url).toBe('/uploads/products/p.webp');
       expect(await readFile(join(resolved.dir, 'products/p.webp'), 'utf8')).toBe('webp');
       await fallbackService.deleteObject('products/p.webp');

@@ -72,10 +72,7 @@ describe('update-installer', () => {
 
     // v2's files are still on disk (not deleted) so a future forward-fix
     // doesn't need a fresh download — only `current` moved.
-    const v2Marker = await fs.readFile(
-      path.join(root, 'installs', '2.0.0', 'marker.txt'),
-      'utf-8'
-    );
+    const v2Marker = await fs.readFile(path.join(root, 'installs', '2.0.0', 'marker.txt'), 'utf-8');
     expect(v2Marker).toBe('this is version 2.0.0');
   });
 

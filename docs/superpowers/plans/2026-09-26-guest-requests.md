@@ -48,6 +48,7 @@
 ## File map
 
 cloud-api (`apps/cloud-api/`)
+
 - Create `src/database/migrations/0031_guest_requests.sql`; modify `src/database/migrations/meta/_journal.json` (append idx 31).
 - Modify `src/database/schema/index.ts` (append `guestRequests` at the end of the file).
 - Modify `src/modules/auth/auth-token.service.ts` (optional `guestTableId` claim), `src/common/guards/jwt-auth.guard.ts:51-54` (`request.guestTableId`), `src/modules/guest/guest.service.ts:83-87` (pass the claim), `src/modules/auth/auth.controller.ts:148-153` (ws-ticket refuses a guest).
@@ -56,10 +57,12 @@ cloud-api (`apps/cloud-api/`)
 - Create `test/postgres/guest-requests.postgres.spec.ts`.
 
 guest-web (`apps/guest-web/`)
+
 - Modify `package.json` (vitest + jsdom + `test` script); create `vitest.config.ts`.
 - Create `src/stores/guestRequests.ts` (+ `.test.ts`) and `src/components/GuestRequestBar.tsx`; modify `src/components/index.ts`, `src/routes/MenuPage.tsx` and `src/styles/index.css`.
 
 pos-web (`apps/pos-web/`)
+
 - Create `src/stores/guestRequests.ts` (+ `.test.ts`), `src/utils/chime.ts`, `src/hooks/useGuestRequestsRefresh.ts`, `src/components/GuestRequestsPanel.tsx` and `src/components/FloorPlan.test.tsx`.
 - Modify `src/stores/notifications.ts` (+ test; toast action + key), `src/components/OrderReadyToast.tsx`, `src/hooks/useOrderReadyNotifications.ts`, `src/App.tsx:77-83`, `src/components/FloorPlan.tsx`, `src/components/index.ts`, `src/routes/TablesPage.tsx` and `src/styles/index.css`.
 
@@ -68,6 +71,7 @@ pos-web (`apps/pos-web/`)
 ### Task 1: Table, token claim, service create / idempotent / list
 
 **Files:**
+
 - Create: `apps/cloud-api/src/database/migrations/0031_guest_requests.sql`
 - Modify: `apps/cloud-api/src/database/migrations/meta/_journal.json` (after the idx 30 entry)
 - Modify: `apps/cloud-api/src/database/schema/index.ts` (append at end)
@@ -78,6 +82,7 @@ pos-web (`apps/pos-web/`)
 - Test: `apps/cloud-api/src/modules/auth/auth-token.guest-claim.spec.ts`, `apps/cloud-api/test/postgres/guest-requests.postgres.spec.ts`
 
 **Interfaces:**
+
 - Produces: `GuestRequestType = 'call_waiter' | 'request_bill'`, `GUEST_REQUEST_TYPES`, `GuestRequestView { id; locationId; tableId; tableLabel; type; status: 'open'|'acknowledged'; createdAt: Date; acknowledgedAt: Date|null; acknowledgedBy: string|null }`.
 - Produces: `GuestRequestsEventsService.emitCreated/onCreated/emitAcknowledged/onAcknowledged(event: GuestRequestEvent { tenantId: string; request: GuestRequestView })`.
 - Produces: `GuestRequestsService.createForTable({tenantId, tableId, type}) → {request, created}`, `listForTable(tenantId, tableId) → GuestRequestView[]`, `listOpenForLocation(tenantId, locationId) → GuestRequestView[]`. Task 2 adds `acknowledge`.
@@ -139,6 +144,7 @@ type RawTenantTokenPayload = Omit<AccessTokenPayload, 'tokenType' | 'jti' | 'leg
   jti?: string;
 };
 ```
+
 (unchanged; `guestTableId?` now flows in through the `Omit`).
 
 Replace `issueAccessToken` (lines 38-58):
@@ -177,19 +183,19 @@ In `verifyAccessToken`, add the pass-through to the returned object (after the `
 In `jwt-auth.guard.ts` after line 54 (`request.jti = decoded.jti;`):
 
 ```ts
-    // Undefined for every staff token; set only for a QR-guest session (see AccessTokenPayload).
-    request.guestTableId = decoded.guestTableId;
+// Undefined for every staff token; set only for a QR-guest session (see AccessTokenPayload).
+request.guestTableId = decoded.guestTableId;
 ```
 
 In `guest.service.ts` replace lines 83-87:
 
 ```ts
-    const { token: accessToken, expiresIn } = this.authTokens.issueAccessToken(
-      guestEmployeeId,
-      row.tenantId,
-      GUEST_SESSION_TTL_SECONDS,
-      { guestTableId: row.tableId }
-    );
+const { token: accessToken, expiresIn } = this.authTokens.issueAccessToken(
+  guestEmployeeId,
+  row.tenantId,
+  GUEST_SESSION_TTL_SECONDS,
+  { guestTableId: row.tableId }
+);
 ```
 
 - [ ] **Step 4: Run the token test and the existing guest/auth specs**
@@ -237,13 +243,13 @@ CREATE INDEX IF NOT EXISTS "guest_requests_table_created_idx"
 Append to `meta/_journal.json` `entries` (after the `0030_employee_hourly_rate` object, with a comma after its `}`):
 
 ```json
-    {
-      "idx": 31,
-      "version": "7",
-      "when": 1788090000000,
-      "tag": "0031_guest_requests",
-      "breakpoints": true
-    }
+{
+  "idx": 31,
+  "version": "7",
+  "when": 1788090000000,
+  "tag": "0031_guest_requests",
+  "breakpoints": true
+}
 ```
 
 Append to the end of `src/database/schema/index.ts` (`sql`, `index`, `uniqueIndex`, `text` are already imported on lines 1-15; `employees` is defined earlier in the file):
@@ -409,7 +415,12 @@ describe('GuestRequestsService (Postgres)', () => {
       .returning();
     const [location] = await db
       .insert(schema.locations)
-      .values({ tenantId: tenant.id, legalEntityId: legalEntity.id, name: `L ${suffix}`, code: `l-${suffix}` })
+      .values({
+        tenantId: tenant.id,
+        legalEntityId: legalEntity.id,
+        name: `L ${suffix}`,
+        code: `l-${suffix}`,
+      })
       .returning();
     const [area] = await db
       .insert(schema.areas)
@@ -459,14 +470,24 @@ describe('GuestRequestsService (Postgres)', () => {
       status: 'open',
       acknowledgedAt: null,
     });
-    expect(created.some((e) => e.request.id === request.id && e.tenantId === v.tenantId)).toBe(true);
+    expect(created.some((e) => e.request.id === request.id && e.tenantId === v.tenantId)).toBe(
+      true
+    );
   });
 
   it('second create returns the same open request and emits nothing new', async () => {
     const v = await seedVenue();
-    const first = await service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' });
+    const first = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table4,
+      type: 'call_waiter',
+    });
     const emittedBefore = created.length;
-    const second = await service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' });
+    const second = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table4,
+      type: 'call_waiter',
+    });
     expect(second.created).toBe(false);
     expect(second.request.id).toBe(first.request.id);
     expect(created.length).toBe(emittedBefore);
@@ -474,22 +495,40 @@ describe('GuestRequestsService (Postgres)', () => {
 
   it('different types on one table are independent', async () => {
     const v = await seedVenue();
-    const a = await service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' });
-    const b = await service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'request_bill' });
+    const a = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table4,
+      type: 'call_waiter',
+    });
+    const b = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table4,
+      type: 'request_bill',
+    });
     expect(b.created).toBe(true);
     expect(b.request.id).not.toBe(a.request.id);
   });
 
   it('the partial unique index itself rejects a second open row for (tenant, table, type)', async () => {
     const v = await seedVenue();
-    const row = { tenantId: v.tenantId, locationId: v.locationId, tableId: v.table4, type: 'call_waiter' as const };
+    const row = {
+      tenantId: v.tenantId,
+      locationId: v.locationId,
+      tableId: v.table4,
+      type: 'call_waiter' as const,
+    };
     await db.insert(schema.guestRequests).values(row);
     await expect(db.insert(schema.guestRequests).values(row)).rejects.toThrow();
   });
 
   it('the index allows a new open row once the previous one is acknowledged', async () => {
     const v = await seedVenue();
-    const row = { tenantId: v.tenantId, locationId: v.locationId, tableId: v.table4, type: 'call_waiter' as const };
+    const row = {
+      tenantId: v.tenantId,
+      locationId: v.locationId,
+      tableId: v.table4,
+      type: 'call_waiter' as const,
+    };
     const [first] = await db.insert(schema.guestRequests).values(row).returning();
     await db
       .update(schema.guestRequests)
@@ -511,11 +550,15 @@ describe('GuestRequestsService (Postgres)', () => {
     ).rejects.toThrow();
   });
 
-  it("createForTable refuses a table of another tenant (token tenant wins)", async () => {
+  it('createForTable refuses a table of another tenant (token tenant wins)', async () => {
     const mine = await seedVenue('mine');
     const theirs = await seedVenue('theirs');
     await expect(
-      service.createForTable({ tenantId: mine.tenantId, tableId: theirs.table4, type: 'call_waiter' })
+      service.createForTable({
+        tenantId: mine.tenantId,
+        tableId: theirs.table4,
+        type: 'call_waiter',
+      })
     ).rejects.toBeInstanceOf(NotFoundException);
     const rows = await db
       .select()
@@ -551,8 +594,16 @@ describe('GuestRequestsService (Postgres)', () => {
 
   it('listOpenForLocation returns open requests oldest first, never acknowledged ones', async () => {
     const v = await seedVenue();
-    const a = await service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' });
-    const b = await service.createForTable({ tenantId: v.tenantId, tableId: v.table5, type: 'request_bill' });
+    const a = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table4,
+      type: 'call_waiter',
+    });
+    const b = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table5,
+      type: 'request_bill',
+    });
     await db
       .update(schema.guestRequests)
       .set({ status: 'acknowledged', acknowledgedAt: new Date() })
@@ -565,10 +616,14 @@ describe('GuestRequestsService (Postgres)', () => {
   it('listOpenForLocation rejects a foreign location', async () => {
     const mine = await seedVenue('mine');
     const theirs = await seedVenue('theirs');
-    await service.createForTable({ tenantId: theirs.tenantId, tableId: theirs.table4, type: 'call_waiter' });
-    await expect(service.listOpenForLocation(mine.tenantId, theirs.locationId)).rejects.toBeInstanceOf(
-      BadRequestException
-    );
+    await service.createForTable({
+      tenantId: theirs.tenantId,
+      tableId: theirs.table4,
+      type: 'call_waiter',
+    });
+    await expect(
+      service.listOpenForLocation(mine.tenantId, theirs.locationId)
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 ```
@@ -775,12 +830,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 2: HTTP endpoints, acknowledge claim, concurrency proof
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/guest-requests/guest-requests.service.ts` (add `acknowledge`)
 - Create: `apps/cloud-api/src/modules/guest-requests/guest-requests-guest.controller.ts`, `guest-requests-staff.controller.ts`, `guest-requests.module.ts`
 - Modify: `apps/cloud-api/src/app.module.ts:83` (import `GuestRequestsModule`)
 - Test: `apps/cloud-api/src/modules/guest-requests/guest-requests-guest.controller.spec.ts`, `guest-requests-staff.controller.spec.ts`, and extend `apps/cloud-api/test/postgres/guest-requests.postgres.spec.ts`
 
 **Interfaces:**
+
 - Consumes: everything Task 1 produces.
 - Produces: `GuestRequestsService.acknowledge(tenantId: string, id: string, employeeId: string): Promise<GuestRequestView>` (404 unknown/foreign, 409 „Zahtev je već preuzet“).
 - Produces routes: `POST /guest/requests {type}` → 201 new / 200 existing; `GET /guest/requests`; `GET /guest-requests?locationId=&status=open`; `POST /guest-requests/:id/acknowledge` → 200.
@@ -820,11 +877,19 @@ describe('GuestRequestsGuestController', () => {
 
   it('answers 201 for a new request and 200 for the existing open one', async () => {
     const r1 = res();
-    await controller.create({ type: 'call_waiter' } as any, { tenantId: 't1', guestTableId: 'x' }, r1 as any);
+    await controller.create(
+      { type: 'call_waiter' } as any,
+      { tenantId: 't1', guestTableId: 'x' },
+      r1 as any
+    );
     expect(r1.status).toHaveBeenCalledWith(201);
     service.createForTable.mockResolvedValueOnce({ request: view, created: false });
     const r2 = res();
-    await controller.create({ type: 'call_waiter' } as any, { tenantId: 't1', guestTableId: 'x' }, r2 as any);
+    await controller.create(
+      { type: 'call_waiter' } as any,
+      { tenantId: 't1', guestTableId: 'x' },
+      r2 as any
+    );
     expect(r2.status).toHaveBeenCalledWith(200);
   });
 
@@ -880,64 +945,92 @@ describe('GuestRequestsStaffController', () => {
 Append to `test/postgres/guest-requests.postgres.spec.ts`, inside the outer `describe`. Add `ConflictException` to the `@nestjs/common` import and `import { requireRealConcurrency } from './concurrency-guard';` at the top.
 
 ```ts
-  describe('acknowledge', () => {
-    const acked: GuestRequestEvent[] = [];
-    beforeAll(() => events.onAcknowledged((e) => acked.push(e)));
+describe('acknowledge', () => {
+  const acked: GuestRequestEvent[] = [];
+  beforeAll(() => events.onAcknowledged((e) => acked.push(e)));
 
-    it('claims the open request, stamps who and when, emits once', async () => {
-      const v = await seedVenue();
-      const { request } = await service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' });
-      const result = await service.acknowledge(v.tenantId, request.id, v.employeeId);
-      expect(result).toMatchObject({ id: request.id, status: 'acknowledged', acknowledgedBy: v.employeeId, tableLabel: 'Sto 4' });
-      expect(result.acknowledgedAt).toBeInstanceOf(Date);
-      expect(acked.filter((e) => e.request.id === request.id)).toHaveLength(1);
+  it('claims the open request, stamps who and when, emits once', async () => {
+    const v = await seedVenue();
+    const { request } = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table4,
+      type: 'call_waiter',
     });
-
-    it('a second acknowledge gets 409 "Zahtev je već preuzet"', async () => {
-      const v = await seedVenue();
-      const { request } = await service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' });
-      await service.acknowledge(v.tenantId, request.id, v.employeeId);
-      await expect(service.acknowledge(v.tenantId, request.id, v.employeeId)).rejects.toThrow('Zahtev je već preuzet');
+    const result = await service.acknowledge(v.tenantId, request.id, v.employeeId);
+    expect(result).toMatchObject({
+      id: request.id,
+      status: 'acknowledged',
+      acknowledgedBy: v.employeeId,
+      tableLabel: 'Sto 4',
     });
-
-    it("another tenant's id is a 404 and the row stays open", async () => {
-      const mine = await seedVenue('mine');
-      const theirs = await seedVenue('theirs');
-      const { request } = await service.createForTable({ tenantId: theirs.tenantId, tableId: theirs.table4, type: 'call_waiter' });
-      await expect(service.acknowledge(mine.tenantId, request.id, mine.employeeId)).rejects.toBeInstanceOf(NotFoundException);
-      const [row] = await db.select().from(schema.guestRequests).where(eq(schema.guestRequests.id, request.id));
-      expect(row.status).toBe('open');
-    });
+    expect(result.acknowledgedAt).toBeInstanceOf(Date);
+    expect(acked.filter((e) => e.request.id === request.id)).toHaveLength(1);
   });
 
-  describe('acknowledge under real concurrency', () => {
-    beforeAll(() => {
-      requireRealConcurrency();
+  it('a second acknowledge gets 409 "Zahtev je već preuzet"', async () => {
+    const v = await seedVenue();
+    const { request } = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table4,
+      type: 'call_waiter',
     });
-
-    it('exactly one of two simultaneous acknowledges wins; the loser gets 409', async () => {
-      const v = await seedVenue();
-      const { request } = await service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'request_bill' });
-      const results = await Promise.allSettled([
-        service.acknowledge(v.tenantId, request.id, v.employeeId),
-        service.acknowledge(v.tenantId, request.id, v.employeeId),
-      ]);
-      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-      const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
-      expect(rejected).toHaveLength(1);
-      expect(rejected[0].reason).toBeInstanceOf(ConflictException);
-    });
-
-    it('two simultaneous creates for one table and type leave exactly one open row', async () => {
-      const v = await seedVenue();
-      const results = await Promise.all([
-        service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' }),
-        service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' }),
-      ]);
-      expect(new Set(results.map((r) => r.request.id)).size).toBe(1);
-      expect(results.filter((r) => r.created)).toHaveLength(1);
-    });
+    await service.acknowledge(v.tenantId, request.id, v.employeeId);
+    await expect(service.acknowledge(v.tenantId, request.id, v.employeeId)).rejects.toThrow(
+      'Zahtev je već preuzet'
+    );
   });
+
+  it("another tenant's id is a 404 and the row stays open", async () => {
+    const mine = await seedVenue('mine');
+    const theirs = await seedVenue('theirs');
+    const { request } = await service.createForTable({
+      tenantId: theirs.tenantId,
+      tableId: theirs.table4,
+      type: 'call_waiter',
+    });
+    await expect(
+      service.acknowledge(mine.tenantId, request.id, mine.employeeId)
+    ).rejects.toBeInstanceOf(NotFoundException);
+    const [row] = await db
+      .select()
+      .from(schema.guestRequests)
+      .where(eq(schema.guestRequests.id, request.id));
+    expect(row.status).toBe('open');
+  });
+});
+
+describe('acknowledge under real concurrency', () => {
+  beforeAll(() => {
+    requireRealConcurrency();
+  });
+
+  it('exactly one of two simultaneous acknowledges wins; the loser gets 409', async () => {
+    const v = await seedVenue();
+    const { request } = await service.createForTable({
+      tenantId: v.tenantId,
+      tableId: v.table4,
+      type: 'request_bill',
+    });
+    const results = await Promise.allSettled([
+      service.acknowledge(v.tenantId, request.id, v.employeeId),
+      service.acknowledge(v.tenantId, request.id, v.employeeId),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toBeInstanceOf(ConflictException);
+  });
+
+  it('two simultaneous creates for one table and type leave exactly one open row', async () => {
+    const v = await seedVenue();
+    const results = await Promise.all([
+      service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' }),
+      service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' }),
+    ]);
+    expect(new Set(results.map((r) => r.request.id)).size).toBe(1);
+    expect(results.filter((r) => r.created)).toHaveLength(1);
+  });
+});
 ```
 
 - [ ] **Step 2: Run and confirm failure**
@@ -1103,7 +1196,7 @@ export class GuestRequestsStaffController {
   }
 
   @Get()
-  @ApiOperation({ summary: "Open guest requests at a location, oldest first" })
+  @ApiOperation({ summary: 'Open guest requests at a location, oldest first' })
   async list(@Query() query: ListGuestRequestsQueryDto, @Req() request: StaffRequest) {
     const { tenantId } = this.staffOf(request);
     return this.service.listOpenForLocation(tenantId, query.locationId);
@@ -1179,12 +1272,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 3: WS push — `guest-requests:subscribe`, created/acknowledged broadcasts
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/kds/kds.gateway.ts:5-7,33-46,109-123,152,254,276-280` (plus the new method at the end)
 - Modify: `apps/cloud-api/src/modules/kds/kds.module.ts:14`
 - Modify: `apps/cloud-api/src/modules/auth/auth.controller.ts:148-153` (ws-ticket refuses a guest)
 - Test: `apps/cloud-api/src/modules/kds/kds.gateway.guest-requests.spec.ts`, `apps/cloud-api/src/modules/auth/auth.ws-ticket-guest.spec.ts`
 
 **Interfaces:**
+
 - Consumes: `GuestRequestsEventsService.onCreated/onAcknowledged`, `GuestRequestEvent`.
 - Produces WS protocol: client → `{ type: 'guest-requests:subscribe', payload: { locationId } }`; server → `{ type: 'guest-request:created' | 'guest-request:acknowledged', payload: GuestRequestView }` (Dates serialize to ISO strings).
 
@@ -1251,10 +1346,16 @@ describe('KdsGateway guest-request push', () => {
     await subscribe(otherTenant, 'loc-1');
 
     guestEvents.emitCreated({ tenantId: 't1', request: view as any });
-    guestEvents.emitAcknowledged({ tenantId: 't1', request: { ...view, status: 'acknowledged' } as any });
+    guestEvents.emitAcknowledged({
+      tenantId: 't1',
+      request: { ...view, status: 'acknowledged' } as any,
+    });
 
     const sent = mine.send.mock.calls.map((c: any[]) => JSON.parse(c[0]));
-    expect(sent.map((m: any) => m.type)).toEqual(['guest-request:created', 'guest-request:acknowledged']);
+    expect(sent.map((m: any) => m.type)).toEqual([
+      'guest-request:created',
+      'guest-request:acknowledged',
+    ]);
     expect(sent[0].payload).toMatchObject({ id: 'r1', tableLabel: 'Sto 4', type: 'request_bill' });
     expect(sent[0].payload).not.toHaveProperty('tenantId');
     expect(otherLocation.send).not.toHaveBeenCalled();
@@ -1271,10 +1372,22 @@ describe('KdsGateway guest-request push', () => {
 
   it('marks a socket authenticated with a guest token as a guest', async () => {
     const auth = (gateway as any).authTokenService;
-    auth.verifyAccessToken.mockReturnValue({ employeeId: 'qr', tenantId: 't1', tokenType: 'access', jti: 'j', guestTableId: 'tb-4' });
+    auth.verifyAccessToken.mockReturnValue({
+      employeeId: 'qr',
+      tenantId: 't1',
+      tokenType: 'access',
+      jti: 'j',
+      guestTableId: 'tb-4',
+    });
     const socket = fakeSocket();
-    (gateway as any).pending.set(socket, setTimeout(() => undefined, 10_000));
-    await (gateway as any).onMessage(socket, JSON.stringify({ type: 'auth', payload: { token: 'guest-token' } }));
+    (gateway as any).pending.set(
+      socket,
+      setTimeout(() => undefined, 10_000)
+    );
+    await (gateway as any).onMessage(
+      socket,
+      JSON.stringify({ type: 'auth', payload: { token: 'guest-token' } })
+    );
     expect((gateway as any).clients.get(socket)).toMatchObject({ isGuest: true });
   });
 });
@@ -1382,21 +1495,21 @@ Line 152 becomes `this.clients.set(client, this.stateFor(decoded));`. Line 254 b
 Replace the `order-ready:subscribe` block (lines 276-280) with:
 
 ```ts
-    if (msg.type === 'order-ready:subscribe') {
-      const payload = (msg.payload ?? {}) as { locationId?: unknown };
-      if (typeof payload.locationId !== 'string') return;
-      state.orderReadyLocationId = payload.locationId;
-      return;
-    }
+if (msg.type === 'order-ready:subscribe') {
+  const payload = (msg.payload ?? {}) as { locationId?: unknown };
+  if (typeof payload.locationId !== 'string') return;
+  state.orderReadyLocationId = payload.locationId;
+  return;
+}
 
-    if (msg.type === 'guest-requests:subscribe') {
-      // Staff only. The locationId is client-chosen, but broadcasts also match on
-      // the token's tenantId, so naming another tenant's location yields nothing.
-      if (state.isGuest) return;
-      const payload = (msg.payload ?? {}) as { locationId?: unknown };
-      if (typeof payload.locationId !== 'string') return;
-      state.guestRequestsLocationId = payload.locationId;
-    }
+if (msg.type === 'guest-requests:subscribe') {
+  // Staff only. The locationId is client-chosen, but broadcasts also match on
+  // the token's tenantId, so naming another tenant's location yields nothing.
+  if (state.isGuest) return;
+  const payload = (msg.payload ?? {}) as { locationId?: unknown };
+  if (typeof payload.locationId !== 'string') return;
+  state.guestRequestsLocationId = payload.locationId;
+}
 ```
 
 Append the broadcast method before the class's closing brace:
@@ -1471,6 +1584,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 4: guest-web — the two buttons, status and retry
 
 **Files:**
+
 - Modify: `apps/guest-web/package.json` (scripts + devDependencies)
 - Create: `apps/guest-web/vitest.config.ts`
 - Create: `apps/guest-web/src/stores/guestRequests.ts`, `apps/guest-web/src/stores/guestRequests.test.ts`
@@ -1479,6 +1593,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify: `apps/guest-web/src/styles/index.css` (append)
 
 **Interfaces:**
+
 - Consumes: `POST /guest/requests {type}` and `GET /guest/requests` (Task 2) through `apiClient` (`src/api/client.ts`, which sets the Bearer header).
 - Produces: `useGuestRequestStore`, `phaseOf(state, type)`, `buttonLabel(type, phase)`, `hasOpenRequest(state)`, `GUEST_REQUEST_ERROR`.
 
@@ -1525,12 +1640,21 @@ const get = apiClient.get as unknown as ReturnType<typeof vi.fn>;
 
 function httpError(status: number) {
   return new AxiosError('x', 'ERR', undefined, undefined, {
-    status, statusText: '', headers: {}, config: { headers: new AxiosHeaders() }, data: {},
+    status,
+    statusText: '',
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+    data: {},
   });
 }
 
 const row = (over: Record<string, unknown>) => ({
-  id: 'r1', type: 'call_waiter', status: 'open', createdAt: '2026-09-26T10:00:00Z', acknowledgedAt: null, ...over,
+  id: 'r1',
+  type: 'call_waiter',
+  status: 'open',
+  createdAt: '2026-09-26T10:00:00Z',
+  acknowledgedAt: null,
+  ...over,
 });
 
 describe('guest request store', () => {
@@ -1542,7 +1666,9 @@ describe('guest request store', () => {
 
   it('idle -> open after a successful tap, with the per-type labels', async () => {
     post.mockResolvedValue(row({}));
-    expect(buttonLabel('call_waiter', phaseOf(useGuestRequestStore.getState(), 'call_waiter'))).toBe('🔔 Pozovi konobara');
+    expect(
+      buttonLabel('call_waiter', phaseOf(useGuestRequestStore.getState(), 'call_waiter'))
+    ).toBe('🔔 Pozovi konobara');
     await useGuestRequestStore.getState().send('call_waiter');
     const s = useGuestRequestStore.getState();
     expect(post).toHaveBeenCalledWith('/guest/requests', { type: 'call_waiter' });
@@ -1555,8 +1681,18 @@ describe('guest request store', () => {
 
   it('refresh picks the newest row per type and shows "Konobar dolazi" when acknowledged', async () => {
     get.mockResolvedValue([
-      row({ id: 'new', status: 'acknowledged', acknowledgedAt: '2026-09-26T10:05:00Z', createdAt: '2026-09-26T10:04:00Z' }),
-      row({ id: 'old', status: 'acknowledged', createdAt: '2026-09-26T09:00:00Z', acknowledgedAt: '2026-09-26T09:01:00Z' }),
+      row({
+        id: 'new',
+        status: 'acknowledged',
+        acknowledgedAt: '2026-09-26T10:05:00Z',
+        createdAt: '2026-09-26T10:04:00Z',
+      }),
+      row({
+        id: 'old',
+        status: 'acknowledged',
+        createdAt: '2026-09-26T09:00:00Z',
+        acknowledgedAt: '2026-09-26T09:01:00Z',
+      }),
     ]);
     await useGuestRequestStore.getState().refresh();
     const s = useGuestRequestStore.getState();
@@ -1643,7 +1779,10 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
 
   send: async (type) => {
     if (get().sending[type]) return;
-    set({ sending: { ...get().sending, [type]: true }, errors: { ...get().errors, [type]: undefined } });
+    set({
+      sending: { ...get().sending, [type]: true },
+      errors: { ...get().errors, [type]: undefined },
+    });
     try {
       const row = await apiClient.post<GuestRequestRow>('/guest/requests', { type });
       set({ latest: { ...get().latest, [type]: row } });
@@ -1690,7 +1829,8 @@ export function hasOpenRequest(state: Pick<GuestRequestState, 'latest'>): boolea
 
 export function buttonLabel(type: GuestRequestType, phase: ButtonPhase): string {
   if (phase === 'sending') return 'Šaljem…';
-  if (phase === 'open') return type === 'call_waiter' ? 'Konobar je pozvan ✓' : 'Račun je zatražen ✓';
+  if (phase === 'open')
+    return type === 'call_waiter' ? 'Konobar je pozvan ✓' : 'Račun je zatražen ✓';
   if (phase === 'acknowledged') return 'Konobar dolazi';
   return type === 'call_waiter' ? '🔔 Pozovi konobara' : '🧾 Zatraži račun';
 }
@@ -1805,7 +1945,9 @@ Append to `apps/guest-web/src/styles/index.css`:
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
   font: 600 var(--font-size-sm) var(--font-family);
-  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
 }
 
 .guest-request-button:active:not(:disabled) {
@@ -1872,6 +2014,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 5: pos-web — open-request store, WS feed, 15 s refresh
 
 **Files:**
+
 - Create: `apps/pos-web/src/stores/guestRequests.ts`, `apps/pos-web/src/stores/guestRequests.test.ts`
 - Modify: `apps/pos-web/src/stores/notifications.ts` (+ `notifications.test.ts`): toast action + key
 - Create: `apps/pos-web/src/utils/chime.ts`, `apps/pos-web/src/hooks/useGuestRequestsRefresh.ts`
@@ -1879,6 +2022,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify: `apps/pos-web/src/App.tsx:77-79`
 
 **Interfaces:**
+
 - Consumes: `GET /guest-requests?locationId=&status=open`, `POST /guest-requests/:id/acknowledge` (Task 2); WS messages from Task 3.
 - Produces: `useGuestRequestsStore` with `open: Record<string, GuestRequest>`, `receiveCreated(r) → boolean`, `receiveAcknowledged(id)`, `applySnapshot(list, startedAt) → GuestRequest[]`, `refresh(locationId) → Promise<GuestRequest[]>`, `acknowledge(id) → Promise<AcknowledgeResult>`, `reset()`. Also `guestRequestMessage(r)`, `openRequestsSorted(open)`, `announceGuestRequest(r)` and `guestRequestToastKey(id)`.
 - Produces: `addToast(message, options?: { key?: string; action?: ToastAction })`, `removeToastsByKey(key)`, `ToastAction { label: string; run: () => Promise<unknown> | void }`.
@@ -1905,13 +2049,23 @@ const get = apiClient.get as unknown as ReturnType<typeof vi.fn>;
 const post = apiClient.post as unknown as ReturnType<typeof vi.fn>;
 
 const req = (id: string, over: Partial<GuestRequest> = {}): GuestRequest => ({
-  id, locationId: 'loc-1', tableId: `tb-${id}`, tableLabel: 'Sto 4', type: 'call_waiter',
-  status: 'open', createdAt: '2026-09-26T10:00:00Z', ...over,
+  id,
+  locationId: 'loc-1',
+  tableId: `tb-${id}`,
+  tableLabel: 'Sto 4',
+  type: 'call_waiter',
+  status: 'open',
+  createdAt: '2026-09-26T10:00:00Z',
+  ...over,
 });
 
 function httpError(status: number) {
   return new AxiosError('x', 'ERR', undefined, undefined, {
-    status, statusText: '', headers: {}, config: { headers: new AxiosHeaders() }, data: {},
+    status,
+    statusText: '',
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+    data: {},
   });
 }
 
@@ -1961,7 +2115,9 @@ describe('guest requests store (pos-web)', () => {
   it('refresh() calls the location-scoped endpoint', async () => {
     get.mockResolvedValue([req('a')]);
     const fresh = await useGuestRequestsStore.getState().refresh('loc-1');
-    expect(get).toHaveBeenCalledWith('/guest-requests', { params: { locationId: 'loc-1', status: 'open' } });
+    expect(get).toHaveBeenCalledWith('/guest-requests', {
+      params: { locationId: 'loc-1', status: 'open' },
+    });
     expect(fresh.map((r) => r.id)).toEqual(['a']);
   });
 
@@ -1992,15 +2148,17 @@ describe('guest requests store (pos-web)', () => {
 Append to `apps/pos-web/src/stores/notifications.test.ts` (inside the `describe`):
 
 ```ts
-  it('toast sa ključem i akcijom; removeToastsByKey uklanja samo taj ključ', () => {
-    const run = vi.fn();
-    useNotificationStore.getState().addToast('Sto 4 — traži račun', { key: 'k1', action: { label: 'Preuzeto', run } });
-    useNotificationStore.getState().addToast('Drugi');
-    const [first] = useNotificationStore.getState().toasts;
-    expect(first.action?.label).toBe('Preuzeto');
-    useNotificationStore.getState().removeToastsByKey('k1');
-    expect(useNotificationStore.getState().toasts.map((t) => t.message)).toEqual(['Drugi']);
-  });
+it('toast sa ključem i akcijom; removeToastsByKey uklanja samo taj ključ', () => {
+  const run = vi.fn();
+  useNotificationStore
+    .getState()
+    .addToast('Sto 4 — traži račun', { key: 'k1', action: { label: 'Preuzeto', run } });
+  useNotificationStore.getState().addToast('Drugi');
+  const [first] = useNotificationStore.getState().toasts;
+  expect(first.action?.label).toBe('Preuzeto');
+  useNotificationStore.getState().removeToastsByKey('k1');
+  expect(useNotificationStore.getState().toasts.map((t) => t.message)).toEqual(['Drugi']);
+});
 ```
 
 - [ ] **Step 2: Run and confirm failure**
@@ -2073,7 +2231,9 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
  */
 export function playChime(): void {
   try {
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const Ctx =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
     const ctx = new Ctx();
     const now = ctx.currentTime;
@@ -2274,37 +2434,37 @@ import {
 Replace `ws.onopen`/`ws.onmessage` (lines 47-64) with:
 
 ```ts
-        ws.onopen = () => {
-          ws.send(buildAuthMessage(ticket));
-          ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }));
-          // Same socket, independent subscription (KdsGateway ClientState).
-          ws.send(JSON.stringify({ type: 'guest-requests:subscribe', payload: { locationId } }));
-        };
-        ws.onmessage = (event) => {
-          try {
-            const message = JSON.parse(event.data as string) as {
-              type?: string;
-              payload?: unknown;
-            };
-            if (message.type === 'guest-request:created') {
-              const request = message.payload as GuestRequest;
-              if (useGuestRequestsStore.getState().receiveCreated(request)) {
-                announceGuestRequest(request);
-              }
-              return;
-            }
-            if (message.type === 'guest-request:acknowledged') {
-              retractGuestRequest((message.payload as GuestRequest).id);
-              return;
-            }
-            if (message.type !== 'order:ready') return;
-            const payload = (message.payload ?? {}) as Partial<OrderReadyPayload>;
-            const where = payload.tableDisplayName ? `${payload.tableDisplayName} — ` : '';
-            addToast(`${where}Porudžbina #${payload.orderNumber ?? ''} spremna za preuzimanje`);
-          } catch {
-            // Ignore malformed server frames.
-          }
-        };
+ws.onopen = () => {
+  ws.send(buildAuthMessage(ticket));
+  ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }));
+  // Same socket, independent subscription (KdsGateway ClientState).
+  ws.send(JSON.stringify({ type: 'guest-requests:subscribe', payload: { locationId } }));
+};
+ws.onmessage = (event) => {
+  try {
+    const message = JSON.parse(event.data as string) as {
+      type?: string;
+      payload?: unknown;
+    };
+    if (message.type === 'guest-request:created') {
+      const request = message.payload as GuestRequest;
+      if (useGuestRequestsStore.getState().receiveCreated(request)) {
+        announceGuestRequest(request);
+      }
+      return;
+    }
+    if (message.type === 'guest-request:acknowledged') {
+      retractGuestRequest((message.payload as GuestRequest).id);
+      return;
+    }
+    if (message.type !== 'order:ready') return;
+    const payload = (message.payload ?? {}) as Partial<OrderReadyPayload>;
+    const where = payload.tableDisplayName ? `${payload.tableDisplayName} — ` : '';
+    addToast(`${where}Porudžbina #${payload.orderNumber ?? ''} spremna za preuzimanje`);
+  } catch {
+    // Ignore malformed server frames.
+  }
+};
 ```
 
 `apps/pos-web/src/hooks/useGuestRequestsRefresh.ts`:
@@ -2355,11 +2515,11 @@ export function useGuestRequestsRefresh(): void {
 `App.tsx` lines 77-79: add `import { useGuestRequestsRefresh } from '@/hooks/useGuestRequestsRefresh';` to the imports and call it:
 
 ```tsx
-  // KDS "order ready for pickup" toast (FAZA 3 §56) and guest-request pushes share
-  // one socket; both no-op until authenticated.
-  useOrderReadyNotifications();
-  // 15 s REST safety net for guest requests (feature #4).
-  useGuestRequestsRefresh();
+// KDS "order ready for pickup" toast (FAZA 3 §56) and guest-request pushes share
+// one socket; both no-op until authenticated.
+useOrderReadyNotifications();
+// 15 s REST safety net for guest requests (feature #4).
+useGuestRequestsRefresh();
 ```
 
 - [ ] **Step 8: Typecheck and test**
@@ -2384,6 +2544,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 6: pos-web UI — toast action, table badge, header counter + panel
 
 **Files:**
+
 - Modify: `apps/pos-web/src/components/OrderReadyToast.tsx`
 - Modify: `apps/pos-web/src/components/FloorPlan.tsx:1,22-32,46-51,79-96`
 - Create: `apps/pos-web/src/components/GuestRequestsPanel.tsx`; modify `apps/pos-web/src/components/index.ts`
@@ -2392,6 +2553,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Test: `apps/pos-web/src/components/FloorPlan.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `useGuestRequestsStore`, `openRequestsSorted`, `retractGuestRequest`, `GuestRequestType`, `ToastAction` (Task 5).
 - Produces: `FloorPlan` props `requestTypesByTable?: Record<string, GuestRequestType[]>`, `onRequestsTap?: (tableId: string) => void`; `GuestRequestsPanel({ tableId, onClose })`.
 
@@ -2406,8 +2568,14 @@ import { FloorPlan } from './FloorPlan';
 import type { VenueTable } from '@/stores';
 
 const table = (id: string, number: number): VenueTable => ({
-  id, areaId: 'a', number, name: null, capacity: 4, status: 'occupied',
-  position: { x: number * 10, y: 0 }, isActive: true,
+  id,
+  areaId: 'a',
+  number,
+  name: null,
+  capacity: 4,
+  status: 'occupied',
+  position: { x: number * 10, y: 0 },
+  isActive: true,
 });
 
 describe('FloorPlan guest-request badge', () => {
@@ -2428,7 +2596,9 @@ describe('FloorPlan guest-request badge', () => {
   });
 
   it('renders no badge when there are no requests', () => {
-    const html = renderToStaticMarkup(<FloorPlan tables={[table('t4', 4)]} onSelect={() => undefined} />);
+    const html = renderToStaticMarkup(
+      <FloorPlan tables={[table('t4', 4)]} onSelect={() => undefined} />
+    );
     expect(html).not.toContain('floor-table-request');
   });
 });
@@ -2465,20 +2635,22 @@ Add to `FloorPlanProps`:
 Destructure `requestTypesByTable = {}, onRequestsTap` in the signature (lines 46-51). Inside the map, after `const dimmed = ...`, add `const requestTypes = requestTypesByTable[table.id] ?? [];`. After the `<span className="floor-table-label">` line (95), add:
 
 ```tsx
-            {requestTypes.length > 0 && (
-              <button
-                type="button"
-                className="floor-table-request"
-                onClick={() => onRequestsTap?.(table.id)}
-                aria-label={`${label}: ${requestTypes.map((t) => REQUEST_TEXT[t]).join(', ')}`}
-              >
-                {requestTypes.map((t) => (
-                  <span key={t} aria-hidden="true">
-                    {REQUEST_ICON[t]}
-                  </span>
-                ))}
-              </button>
-            )}
+{
+  requestTypes.length > 0 && (
+    <button
+      type="button"
+      className="floor-table-request"
+      onClick={() => onRequestsTap?.(table.id)}
+      aria-label={`${label}: ${requestTypes.map((t) => REQUEST_TEXT[t]).join(', ')}`}
+    >
+      {requestTypes.map((t) => (
+        <span key={t} aria-hidden="true">
+          {REQUEST_ICON[t]}
+        </span>
+      ))}
+    </button>
+  );
+}
 ```
 
 - [ ] **Step 4: Run the FloorPlan test**
@@ -2497,7 +2669,10 @@ import { useNotificationStore, type Toast } from '@/stores/notifications';
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className={`order-ready-toast${toast.action ? ' order-ready-toast--action' : ''}`} onClick={onDismiss}>
+    <div
+      className={`order-ready-toast${toast.action ? ' order-ready-toast--action' : ''}`}
+      onClick={onDismiss}
+    >
       <span className="order-ready-toast-message">{toast.message}</span>
       {toast.action && (
         <button
@@ -2603,14 +2778,20 @@ export function GuestRequestsPanel({ tableId, onClose }: GuestRequestsPanelProps
               </span>
               <span className="guest-requests-item-text">
                 {guestRequestMessage(r)}
-                <span className="guest-requests-item-time">{timeFormat.format(new Date(r.createdAt))}</span>
+                <span className="guest-requests-item-time">
+                  {timeFormat.format(new Date(r.createdAt))}
+                </span>
                 {failedId === r.id && (
                   <span className="guest-requests-item-error" role="alert">
                     Nije uspelo — pokušajte ponovo
                   </span>
                 )}
               </span>
-              <TouchButton variant="primary" disabled={busyId === r.id} onClick={() => void take(r.id)}>
+              <TouchButton
+                variant="primary"
+                disabled={busyId === r.id}
+                onClick={() => void take(r.id)}
+              >
                 Preuzeto
               </TouchButton>
             </li>
@@ -2630,46 +2811,51 @@ Check `TouchButton`'s props before using it: `Grep "export function TouchButton"
 `components/index.ts`: add `export { GuestRequestsPanel } from './GuestRequestsPanel';`.
 
 `TablesPage.tsx`:
+
 - Imports: add `GuestRequestsPanel` to the `@/components` import, and add `import { useGuestRequestsStore, type GuestRequestType } from '@/stores/guestRequests';`.
 - After line 46 (`const now = useNow(60_000);`):
 
 ```tsx
-  const openRequests = useGuestRequestsStore((s) => s.open);
-  // undefined = panel closed; null = all requests; string = one table's requests.
-  const [requestsPanel, setRequestsPanel] = useState<string | null | undefined>(undefined);
-  const requestCount = Object.keys(openRequests).length;
-  const requestTypesByTable = useMemo(() => {
-    const map: Record<string, GuestRequestType[]> = {};
-    for (const r of Object.values(openRequests)) (map[r.tableId] ??= []).push(r.type);
-    return map;
-  }, [openRequests]);
+const openRequests = useGuestRequestsStore((s) => s.open);
+// undefined = panel closed; null = all requests; string = one table's requests.
+const [requestsPanel, setRequestsPanel] = useState<string | null | undefined>(undefined);
+const requestCount = Object.keys(openRequests).length;
+const requestTypesByTable = useMemo(() => {
+  const map: Record<string, GuestRequestType[]> = {};
+  for (const r of Object.values(openRequests)) (map[r.tableId] ??= []).push(r.type);
+  return map;
+}, [openRequests]);
 ```
 
 - In `.pos-header-actions`, before `<ThemeToggle />` (line 139):
 
 ```tsx
-          {requestCount > 0 && (
-            <button
-              type="button"
-              className="guest-requests-counter"
-              onClick={() => setRequestsPanel(null)}
-              aria-label={`Zahtevi gostiju: ${requestCount}`}
-            >
-              <span aria-hidden="true">🔔</span>
-              <span className="guest-requests-counter-count" aria-live="polite">
-                {requestCount}
-              </span>
-            </button>
-          )}
+{
+  requestCount > 0 && (
+    <button
+      type="button"
+      className="guest-requests-counter"
+      onClick={() => setRequestsPanel(null)}
+      aria-label={`Zahtevi gostiju: ${requestCount}`}
+    >
+      <span aria-hidden="true">🔔</span>
+      <span className="guest-requests-counter-count" aria-live="polite">
+        {requestCount}
+      </span>
+    </button>
+  );
+}
 ```
 
 - On `<FloorPlan ... />` add `requestTypesByTable={requestTypesByTable}` and `onRequestsTap={(tableId) => setRequestsPanel(tableId)}`.
 - Before the `{qrTable && (` block:
 
 ```tsx
-      {requestsPanel !== undefined && (
-        <GuestRequestsPanel tableId={requestsPanel} onClose={() => setRequestsPanel(undefined)} />
-      )}
+{
+  requestsPanel !== undefined && (
+    <GuestRequestsPanel tableId={requestsPanel} onClose={() => setRequestsPanel(undefined)} />
+  );
+}
 ```
 
 `onClose` identity: wrap it in `useCallback(() => setRequestsPanel(undefined), [])`, because the panel's effect depends on it.
@@ -2708,8 +2894,15 @@ Check `TouchButton`'s props before using it: `Grep "export function TouchButton"
 }
 
 @keyframes guest-request-pulse {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.12); opacity: 0.85; }
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.85;
+  }
 }
 
 .guest-requests-counter {
@@ -2846,10 +3039,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 7: Docker end to end with screenshots
 
 **Files:**
+
 - Modify (outside the repo, not committed): `D:\Claude\Ugostiteljski POS\materijali\src\snimanje-ekrana.cjs` (new `requests` section)
 - No repo files change unless a defect is found. A defect goes back to its owning task, with its own test.
 
 **Interfaces:**
+
 - Consumes: the whole feature; stack from `infrastructure/docker/docker-compose.yml` (services `cloud-api`, `guest-web`, `pos-web`, `postgres`); POS at `http://localhost:18081`, guest at `http://localhost:13005`; env in `infrastructure/docker/.env`.
 
 - [ ] **Step 1: Rebuild and start the stack**
@@ -2863,55 +3058,72 @@ Check the migration: `docker compose exec postgres psql -U $POSTGRES_USER -d $PO
 In `snimanje-ekrana.cjs`, insert this block after the `guest` section (after line 232). It needs `guestUrl` from the `qr` section, so run with `pos qr requests`.
 
 ```js
-  // ─── Guest requests round trip (feature #4) ─────────────────────────
-  if (want('requests') && guestUrl) {
-    const posCtx = await mk({ width: 1440, height: 900 }, 'dark');
-    const dev = await pairDevice(posCtx, 'Zahtevi gostiju');
-    await posCtx.addInitScript(([d]) => {
+// ─── Guest requests round trip (feature #4) ─────────────────────────
+if (want('requests') && guestUrl) {
+  const posCtx = await mk({ width: 1440, height: 900 }, 'dark');
+  const dev = await pairDevice(posCtx, 'Zahtevi gostiju');
+  await posCtx.addInitScript(
+    ([d]) => {
       localStorage.setItem('gateway_device_id', d.deviceId);
       localStorage.setItem('gateway_device_credential', d.credential);
       localStorage.setItem('theme', 'dark');
-    }, [dev]);
-    const pos = await posCtx.newPage();
-    await pos.goto(POS + '/');
-    const login = await post(pos, '/api/backend/employees/verify-pin',
-      { tenantId: TENANT, employeeCode: 'EMP001', pin: '1234' });
-    if (!login.verified) throw new Error('PIN login failed');
-    await pos.goto(POS + '/tables');
-    await pos.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
-    await pos.waitForTimeout(1500); // let the WS subscribe
+    },
+    [dev]
+  );
+  const pos = await posCtx.newPage();
+  await pos.goto(POS + '/');
+  const login = await post(pos, '/api/backend/employees/verify-pin', {
+    tenantId: TENANT,
+    employeeCode: 'EMP001',
+    pin: '1234',
+  });
+  if (!login.verified) throw new Error('PIN login failed');
+  await pos.goto(POS + '/tables');
+  await pos.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+  await pos.waitForTimeout(1500); // let the WS subscribe
 
-    const guestCtx = await browser.newContext({
-      viewport: { width: 390, height: 844 }, deviceScaleFactor: 2.5, isMobile: true, hasTouch: true, locale: 'sr-RS',
-    });
-    const guest = await guestCtx.newPage();
-    await guest.goto(guestUrl);
-    await guest.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
-    await shot(guest, 'guest-requests-idle', { wait: 800 });
-    await guest.getByRole('button', { name: /Zatraži račun/ }).click();
-    await guest.getByRole('button', { name: 'Račun je zatražen ✓' }).waitFor({ timeout: 5000 });
-    await shot(guest, 'guest-requests-sent', { wait: 300 });
+  const guestCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2.5,
+    isMobile: true,
+    hasTouch: true,
+    locale: 'sr-RS',
+  });
+  const guest = await guestCtx.newPage();
+  await guest.goto(guestUrl);
+  await guest.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+  await shot(guest, 'guest-requests-idle', { wait: 800 });
+  await guest.getByRole('button', { name: /Zatraži račun/ }).click();
+  await guest.getByRole('button', { name: 'Račun je zatražen ✓' }).waitFor({ timeout: 5000 });
+  await shot(guest, 'guest-requests-sent', { wait: 300 });
 
-    const t0 = Date.now();
-    await pos.getByText(/— traži račun$/).first().waitFor({ timeout: 5000 });
-    console.log('POS toast latency ms', Date.now() - t0);
-    await shot(pos, 'pos-guest-request-toast', { wait: 300 });
-    await pos.locator('.order-ready-toasts').evaluate((el) => { el.style.display = 'none'; });
-    await shot(pos, 'pos-guest-request-badge', { wait: 300 });
-    await pos.locator('.order-ready-toasts').evaluate((el) => { el.style.display = ''; });
+  const t0 = Date.now();
+  await pos
+    .getByText(/— traži račun$/)
+    .first()
+    .waitFor({ timeout: 5000 });
+  console.log('POS toast latency ms', Date.now() - t0);
+  await shot(pos, 'pos-guest-request-toast', { wait: 300 });
+  await pos.locator('.order-ready-toasts').evaluate((el) => {
+    el.style.display = 'none';
+  });
+  await shot(pos, 'pos-guest-request-badge', { wait: 300 });
+  await pos.locator('.order-ready-toasts').evaluate((el) => {
+    el.style.display = '';
+  });
 
-    await pos.locator('.floor-table-request').first().click();
-    await pos.getByRole('dialog', { name: 'Zahtevi gostiju' }).waitFor();
-    await shot(pos, 'pos-guest-request-panel', { wait: 400 });
-    await pos.getByRole('button', { name: 'Preuzeto' }).first().click();
-    await pos.locator('.floor-table-request').waitFor({ state: 'detached', timeout: 5000 });
-    await shot(pos, 'pos-guest-request-cleared', { wait: 500 });
+  await pos.locator('.floor-table-request').first().click();
+  await pos.getByRole('dialog', { name: 'Zahtevi gostiju' }).waitFor();
+  await shot(pos, 'pos-guest-request-panel', { wait: 400 });
+  await pos.getByRole('button', { name: 'Preuzeto' }).first().click();
+  await pos.locator('.floor-table-request').waitFor({ state: 'detached', timeout: 5000 });
+  await shot(pos, 'pos-guest-request-cleared', { wait: 500 });
 
-    await guest.getByRole('button', { name: 'Konobar dolazi' }).waitFor({ timeout: 15000 });
-    await shot(guest, 'guest-requests-acknowledged', { wait: 300 });
-    await guestCtx.close();
-    await posCtx.close();
-  }
+  await guest.getByRole('button', { name: 'Konobar dolazi' }).waitFor({ timeout: 15000 });
+  await shot(guest, 'guest-requests-acknowledged', { wait: 300 });
+  await guestCtx.close();
+  await posCtx.close();
+}
 ```
 
 - [ ] **Step 3: Run it**

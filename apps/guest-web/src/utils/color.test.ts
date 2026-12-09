@@ -13,12 +13,15 @@ function ratio(a: string, b: string): number {
 }
 
 describe('deriveAccentPalette contrast (tenant colour path)', () => {
-  it.each(SAMPLES)('%s: on-accent text reaches 4.5:1 on the fill, its gradient top and hover', (hex) => {
-    const p = deriveAccentPalette(hex)!;
-    expect(ratio(p.onAccent, p.accentFill)).toBeGreaterThanOrEqual(4.5);
-    expect(ratio(p.onAccent, p.accentFillTop)).toBeGreaterThanOrEqual(4.5);
-    expect(ratio(p.onAccent, p.accentFillHover)).toBeGreaterThanOrEqual(4.5);
-  });
+  it.each(SAMPLES)(
+    '%s: on-accent text reaches 4.5:1 on the fill, its gradient top and hover',
+    (hex) => {
+      const p = deriveAccentPalette(hex)!;
+      expect(ratio(p.onAccent, p.accentFill)).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(p.onAccent, p.accentFillTop)).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(p.onAccent, p.accentFillHover)).toBeGreaterThanOrEqual(4.5);
+    }
+  );
 
   it.each(SAMPLES)('%s: accent text reaches 4.5:1 on #efebe3 and on the pale tint', (hex) => {
     const p = deriveAccentPalette(hex)!;

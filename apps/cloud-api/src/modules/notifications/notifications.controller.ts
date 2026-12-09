@@ -75,7 +75,9 @@ export class NotificationsController {
 
   @Get('notification-webhook-endpoints')
   @RequirePermission('notifications.rules.manage')
-  @ApiOperation({ summary: 'List this tenant\'s outbound webhook endpoints (secret never included)' })
+  @ApiOperation({
+    summary: "List this tenant's outbound webhook endpoints (secret never included)",
+  })
   listWebhookEndpoints(@Req() request: any) {
     return this.notificationsService.listWebhookEndpoints(request.tenantId);
   }
@@ -83,7 +85,8 @@ export class NotificationsController {
   @Post('notification-webhook-endpoints')
   @RequirePermission('notifications.rules.manage')
   @ApiOperation({
-    summary: 'Register a new webhook endpoint — the response is the ONLY time the signing secret is returned',
+    summary:
+      'Register a new webhook endpoint — the response is the ONLY time the signing secret is returned',
   })
   createWebhookEndpoint(@Body() dto: CreateWebhookEndpointDto, @Req() request: any) {
     return this.notificationsService.createWebhookEndpoint(request.tenantId, dto);

@@ -13,7 +13,10 @@ function response(status: number, body: unknown): Response {
 function harness(fetchImpl: jest.Mock, env: Record<string, string | undefined> = ENV) {
   const lines: string[] = [];
   const log = (m: string) => lines.push(m);
-  return { lines, run: () => publishManifest({ env, fetchFn: fetchImpl as any, version: '0.0.7', log }) };
+  return {
+    lines,
+    run: () => publishManifest({ env, fetchFn: fetchImpl as any, version: '0.0.7', log }),
+  };
 }
 
 describe('publishManifest', () => {
@@ -38,7 +41,7 @@ describe('publishManifest', () => {
       const h = harness(fetchFn);
       expect(await h.run()).toBe(0);
       expect(h.lines.join('\n')).toContain('već objavljeno');
-    },
+    }
   );
 
   it('fails (non-zero) on any other 409 code', async () => {
@@ -48,14 +51,17 @@ describe('publishManifest', () => {
     expect(h.lines.join('\n')).not.toContain('već objavljeno');
   });
 
-  it.each([400, 401, 403, 500])('fails (non-zero) on HTTP %i without claiming success', async (status) => {
-    const fetchFn = jest.fn().mockResolvedValue(response(status, { error: 'nope' }));
-    const h = harness(fetchFn);
-    expect(await h.run()).not.toBe(0);
-    // "Neuspešno" contains "uspešno", so assert the failure marker rather than the absence of it.
-    expect(h.lines.join('\n')).toContain('Neuspešno');
-    expect(h.lines.join('\n')).not.toMatch(/je objavljen|već objavljeno/i);
-  });
+  it.each([400, 401, 403, 500])(
+    'fails (non-zero) on HTTP %i without claiming success',
+    async (status) => {
+      const fetchFn = jest.fn().mockResolvedValue(response(status, { error: 'nope' }));
+      const h = harness(fetchFn);
+      expect(await h.run()).not.toBe(0);
+      // "Neuspešno" contains "uspešno", so assert the failure marker rather than the absence of it.
+      expect(h.lines.join('\n')).toContain('Neuspešno');
+      expect(h.lines.join('\n')).not.toMatch(/je objavljen|već objavljeno/i);
+    }
+  );
 
   it('fails (non-zero) when the network call throws', async () => {
     const fetchFn = jest.fn().mockRejectedValue(new Error('ECONNREFUSED'));
@@ -72,7 +78,11 @@ describe('publishManifest', () => {
   });
 
   it('never logs the token', async () => {
-    for (const res of [response(201, {}), response(401, { error: 'bad' }), response(409, { error: 'manifest_version_exists' })]) {
+    for (const res of [
+      response(201, {}),
+      response(401, { error: 'bad' }),
+      response(409, { error: 'manifest_version_exists' }),
+    ]) {
       const h = harness(jest.fn().mockResolvedValue(res));
       await h.run();
       expect(h.lines.join('\n')).not.toContain('pk_secret_token_value');
