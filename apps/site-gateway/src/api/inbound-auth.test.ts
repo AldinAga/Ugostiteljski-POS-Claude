@@ -506,9 +506,7 @@ describe('pairing bootstrap', () => {
     ];
     for (const [method, url] of attempts) {
       const res = await h.app.inject({ method: method as 'GET', url });
-      expect(`${method} ${url}=${res.statusCode}`).toBe(
-        `${method} ${url}=401`
-      );
+      expect(`${method} ${url}=${res.statusCode}`).toBe(`${method} ${url}=401`);
       expect(res.body).not.toContain('Kasa i kuhinja');
       expect(res.body).not.toContain('<svg');
     }

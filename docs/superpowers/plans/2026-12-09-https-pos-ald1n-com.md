@@ -14,17 +14,17 @@ Admin-web se ovim planom NE izlaže (odeljak 8).
 
 ## 2. Šta je pretpostavka, a šta treba proveriti
 
-| # | Pretpostavka | Kako se proverava | Ako ne važi |
-| - | ------------ | ----------------- | ----------- |
-| 1 | Javna IP na ruteru je zaista javna, nema CGNAT. | WAN adresa u ruteru jednaka onoj sa `curl ifconfig.me` sa PC-a. Ako je WAN iz 100.64.0.0/10 ili 10.x/192.168.x, to je CGNAT. | Port forward ne može. Ili tražiti javnu IP od ISP-a, ili Cloudflare Tunnel (odeljak 4, izbor D). |
-| 2 | ISP ne blokira dolazni 80 i 443. | Posle forwarda, spolja (mobilni podaci, ne WiFi): `curl -vI http://pos.ald1n.com` i provera porta 443 na nekom online port checkeru. | Bez 80 nema HTTP-01. Tada TLS-ALPN preko 443 (Caddy ga radi sam ako je 443 otvoren); ako su blokirana oba, izbor D. |
-| 3 | Javna IP je statična. | Pitanje vlasniku (odeljak 14). | DDNS, odeljak 6.3. |
-| 4 | Portovi 18080 i 18443 su slobodni na NAS-u. | Komanda u `infrastructure/https/README.md`. Poznato zauzeto: 13000, 13001, 13005, 13006, 13100, 18081, 18082, 4873, 8000, 9000, 8417. | Izabrati druge i promeniti na 3 mesta (README). |
-| 5 | Ruter podržava NAT loopback (hairpin). | Sa računara u LAN-u otvoriti `https://pos.ald1n.com` posle puštanja u rad. | LAN uređaji ne mogu preko imena (odeljak 7.2). Ne utiče na restorane van LAN-a. |
-| 6 | Upstream `127.0.0.1:13000` radi iz host mreže. | `curl http://127.0.0.1:13000/api/v1/health/live` na NAS-u. | Zameniti sa `192.168.1.199:13000` u Caddyfile-u. |
-| 7 | `/updates` je u cloud-api pod `/api/v1`. | Odeljak 5.3. Iz koda proizilazi da jeste, ali nije pokrenuto. | Ukloniti `rewrite` u Caddyfile-u. |
-| 8 | `caddy reload --address unix//...` radi. | Prvi reload (README). | Fallback u README. |
-| 9 | Za domen ne postoji CAA zapis koji zabranjuje Let's Encrypt. | Pregled DNS zone u panelu. | Dodati `0 issue "letsencrypt.org"`. |
+| #   | Pretpostavka                                                 | Kako se proverava                                                                                                                     | Ako ne važi                                                                                                         |
+| --- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 1   | Javna IP na ruteru je zaista javna, nema CGNAT.              | WAN adresa u ruteru jednaka onoj sa `curl ifconfig.me` sa PC-a. Ako je WAN iz 100.64.0.0/10 ili 10.x/192.168.x, to je CGNAT.          | Port forward ne može. Ili tražiti javnu IP od ISP-a, ili Cloudflare Tunnel (odeljak 4, izbor D).                    |
+| 2   | ISP ne blokira dolazni 80 i 443.                             | Posle forwarda, spolja (mobilni podaci, ne WiFi): `curl -vI http://pos.ald1n.com` i provera porta 443 na nekom online port checkeru.  | Bez 80 nema HTTP-01. Tada TLS-ALPN preko 443 (Caddy ga radi sam ako je 443 otvoren); ako su blokirana oba, izbor D. |
+| 3   | Javna IP je statična.                                        | Pitanje vlasniku (odeljak 14).                                                                                                        | DDNS, odeljak 6.3.                                                                                                  |
+| 4   | Portovi 18080 i 18443 su slobodni na NAS-u.                  | Komanda u `infrastructure/https/README.md`. Poznato zauzeto: 13000, 13001, 13005, 13006, 13100, 18081, 18082, 4873, 8000, 9000, 8417. | Izabrati druge i promeniti na 3 mesta (README).                                                                     |
+| 5   | Ruter podržava NAT loopback (hairpin).                       | Sa računara u LAN-u otvoriti `https://pos.ald1n.com` posle puštanja u rad.                                                            | LAN uređaji ne mogu preko imena (odeljak 7.2). Ne utiče na restorane van LAN-a.                                     |
+| 6   | Upstream `127.0.0.1:13000` radi iz host mreže.               | `curl http://127.0.0.1:13000/api/v1/health/live` na NAS-u.                                                                            | Zameniti sa `192.168.1.199:13000` u Caddyfile-u.                                                                    |
+| 7   | `/updates` je u cloud-api pod `/api/v1`.                     | Odeljak 5.3. Iz koda proizilazi da jeste, ali nije pokrenuto.                                                                         | Ukloniti `rewrite` u Caddyfile-u.                                                                                   |
+| 8   | `caddy reload --address unix//...` radi.                     | Prvi reload (README).                                                                                                                 | Fallback u README.                                                                                                  |
+| 9   | Za domen ne postoji CAA zapis koji zabranjuje Let's Encrypt. | Pregled DNS zone u panelu.                                                                                                            | Dodati `0 issue "letsencrypt.org"`.                                                                                 |
 
 ## 3. Arhitektura
 

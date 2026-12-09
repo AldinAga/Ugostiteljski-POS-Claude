@@ -482,9 +482,14 @@ describe('Owner activation (Postgres)', () => {
       const results = await Promise.allSettled([run(), run()]);
 
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-      expect(parent.claims).toHaveLength(2);
+      // Same race as the test above: a loser that scans after the winner committed never reaches the
+      // parent (one claim, invite_invalid); one that scanned first claims too (two claims) and the
+      // unique index refuses it (invite_used). Either way exactly one owner exists.
+      expect([1, 2]).toContain(parent.claims.length);
       const lost = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
-      expect(lost.reason.getResponse().code).toBe('invite_used');
+      expect(lost.reason.getResponse().code).toBe(
+        parent.claims.length === 2 ? 'invite_used' : 'invite_invalid'
+      );
       expect(await employeesOf(tenantId)).toHaveLength(1);
     });
   });

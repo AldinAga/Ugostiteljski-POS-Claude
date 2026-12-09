@@ -217,7 +217,8 @@ export async function repairInstallLayout(
   await fs.rm(`${link}.new`, { recursive: true, force: true });
   const installsDir = path.join(layout.installsRoot, 'installs');
   for (const e of await fs.readdir(installsDir).catch(() => [] as string[])) {
-    if (e.endsWith('.tmp')) await fs.rm(path.join(installsDir, e), { recursive: true, force: true });
+    if (e.endsWith('.tmp'))
+      await fs.rm(path.join(installsDir, e), { recursive: true, force: true });
   }
   return repointed;
 }
@@ -304,7 +305,9 @@ export async function pruneOldBackups(layout: InstallLayout, keep: number): Prom
   const currentVersion = await getCurrentVersion(layout);
   const entries = await fs.readdir(installsDir, { withFileTypes: true });
   // *.tmp is a copy in progress, not a version.
-  const dirs = entries.filter((e) => e.isDirectory() && !e.name.endsWith('.tmp')).map((e) => e.name);
+  const dirs = entries
+    .filter((e) => e.isDirectory() && !e.name.endsWith('.tmp'))
+    .map((e) => e.name);
 
   const withMtime = await Promise.all(
     dirs.map(async (name) => ({

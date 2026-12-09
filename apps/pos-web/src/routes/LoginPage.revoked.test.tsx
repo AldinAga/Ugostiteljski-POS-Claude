@@ -20,7 +20,10 @@ import { DEVICE_LIVENESS_INTERVAL_MS } from '@/hooks/useDeviceLivenessPoll';
 const GATEWAY_DENY = { error: { code: 'DEVICE_UNAUTHORIZED', message: 'Uređaj nije priznat.' } };
 const CLOUD_REFUSED = { code: 'TERMINAL_REFUSED', message: 'Invalid device credential' };
 const PENDING = {
-  error: { code: 'TERMINAL_PENDING', message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.' },
+  error: {
+    code: 'TERMINAL_PENDING',
+    message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.',
+  },
 };
 const NO_SESSION = { message: 'Unauthorized', statusCode: 401 };
 

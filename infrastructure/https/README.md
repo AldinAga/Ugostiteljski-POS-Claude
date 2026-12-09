@@ -9,11 +9,11 @@ u planu (DNS, ruter) i odobri.
 
 ## Fajlovi
 
-| Fajl | Čemu služi |
-| ---- | ---------- |
-| `docker-compose.yml` | jedan servis `caddy`, host mreža, volumeni `caddy_data` i `caddy_config` |
-| `Caddyfile` | `pos.ald1n.com`, portovi 18080/18443, rute `/api/v1`, `/updates`, `/ws`, `/uploads` |
-| `https.env` (ne ide u git) | `ACME_EMAIL=...`, a prvi put i `ACME_CA=` staging adresa |
+| Fajl                       | Čemu služi                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `docker-compose.yml`       | jedan servis `caddy`, host mreža, volumeni `caddy_data` i `caddy_config`            |
+| `Caddyfile`                | `pos.ald1n.com`, portovi 18080/18443, rute `/api/v1`, `/updates`, `/ws`, `/uploads` |
+| `https.env` (ne ide u git) | `ACME_EMAIL=...`, a prvi put i `ACME_CA=` staging adresa                            |
 
 ## Provere pre pokretanja (samo čitanje)
 

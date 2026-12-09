@@ -39,6 +39,7 @@
 ### Task 1: Gateway pairing requests (store + device routes)
 
 **Files:**
+
 - Create: `apps/site-gateway/src/components/pairing-requests.ts`
 - Create: `apps/site-gateway/src/components/pairing-requests.test.ts`
 - Modify: `apps/site-gateway/src/database/schema.sql` (new table), `apps/site-gateway/src/database/migrate.ts` (SCHEMA_VERSION 20), `apps/site-gateway/src/database/migrate.test.ts`
@@ -46,6 +47,7 @@
 - Test: `apps/site-gateway/src/api/pairing-requests-routes.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - Table `pairing_request(id TEXT PK, device_type TEXT CHECK IN ('pos','kds'), suggested_name TEXT, verification_code TEXT, secret_hash TEXT, status TEXT CHECK IN ('pending','approved','rejected','expired','collected'), terminal_device_id TEXT NULL, client_ip TEXT, created_at, expires_at, decided_at NULL, relayed_at NULL)`.
   - `class PairingRequestStore { constructor(db, now?: () => number); create(input: { deviceType: 'pos'|'kds'; clientIp: string }): { id: string; secret: string; verificationCode: string; suggestedName: string; expiresAt: string } | { error: 'TOO_MANY_PENDING' }; findForDevice(id: string, secret: string): PairingRequestRow | null; listPending(): PairingRequestRow[]; listUnrelayed(): PairingRequestRow[]; markRelayed(id: string): void; markApproved(id: string, terminalDeviceId: string): boolean; markRejected(id: string): boolean; markCollected(id: string): boolean; expireOld(): number }` — every `mark*` is a conditional UPDATE on the expected current status and returns whether it won.
@@ -65,12 +67,14 @@
 ### Task 2: Cloud terminal pairing requests (table, service, routes)
 
 **Files:**
+
 - Create: `apps/cloud-api/src/database/migrations/0046_terminal_pairing_requests.sql` + journal entry
 - Modify: `apps/cloud-api/src/database/schema/index.ts` (table `terminalPairingRequests`)
 - Modify: `apps/cloud-api/src/modules/devices/device.service.ts`, `device.controller.ts`, `device.dto.ts`
 - Test: `apps/cloud-api/src/modules/devices/terminal-requests.service.spec.ts`, `apps/cloud-api/test/postgres/terminal-requests.postgres.spec.ts`
 
 **Interfaces:**
+
 - Produces:
   - Table `terminal_pairing_requests(id uuid PK, tenant_id, location_id, gateway_device_id → devices.id, local_request_id text, device_type text, suggested_name text, verification_code text, status text default 'pending' CHECK IN ('pending','approved','rejected','expired'), kitchen_station_id uuid NULL, terminal_device_id uuid NULL, decided_by_employee_id uuid NULL, decided_at, acknowledged_at, expires_at, created_at)`, UNIQUE `(gateway_device_id, local_request_id)`, index `(tenant_id, location_id, status)`.
   - Extract from `claimTerminalGrant` a private `registerTerminalUnderGateway(tx, gateway: schema.Device, input: { deviceType: 'pos'|'kds'; name: string; kitchenStationId: string | null }): Promise<{ deviceId: string; locatorToken: string }>` and make `claimTerminalGrant` call it (behaviour unchanged, its specs stay green).
@@ -92,10 +96,12 @@
 ### Task 3: Gateway relay worker
 
 **Files:**
+
 - Create: `apps/site-gateway/src/components/pairing-request-relay.ts` + `.test.ts`
 - Modify: `apps/site-gateway/src/components/device-pairing.ts` (extract `storeCloudTerminal`), `apps/site-gateway/src/components/cloud-terminal-claim.ts` (HTTP client methods), `apps/site-gateway/src/main.ts` (start/stop the worker)
 
 **Interfaces:**
+
 - Consumes: Task 1 `PairingRequestStore`; Task 2 gateway routes.
 - Produces:
   - `DevicePairingService.storeCloudTerminal(claim: TerminalClaim, typedName?: string): CloudRedeemOutcome` — the INSERT + tenant/location mismatch check now inside `redeemFromCloud`, moved out unchanged; `redeemFromCloud` calls it.
@@ -111,11 +117,13 @@
 ### Task 4: Admin "Povezivanje restorana" — approve instead of codes
 
 **Files:**
+
 - Modify: `apps/admin-web/app/(dashboard)/locations/connect/page.tsx` (devices step: remove both `AddCard` code cards)
 - Create: `apps/admin-web/app/(dashboard)/locations/connect/PendingDevices.tsx` + `.test.tsx`
 - Modify: the admin-web devices hooks module that holds `useRevokeDevice` (add `useTerminalRequests(locationId)` polling every 2 000 ms, `useApproveTerminalRequest()`, `useRejectTerminalRequest()`)
 
 **Interfaces:**
+
 - Consumes: Task 2 admin routes and `TerminalRequestView`.
 - Produces: `<PendingDevices locationId stations gatewayUrl />`.
 
@@ -130,6 +138,7 @@ Copy (exact): panel heading "Dodavanje uređaja"; instruction "Na novoj kasi ili
 ### Task 5: Gateway start page chooser
 
 **Files:**
+
 - Modify: `apps/site-gateway/src/api/setup-page.ts` (+ its test)
 
 **Interfaces:** none new. When the gateway is linked, `GET /` renders the chooser; unlinked it renders today's setup page.
@@ -145,11 +154,13 @@ Copy (exact): heading "Šta je ovaj uređaj?"; two large buttons "Kasa" → `/ka
 ### Task 6: Waiting-for-approval screen on the till and the kitchen screen
 
 **Files:**
+
 - Create: `apps/pos-web/src/features/pairing/useApprovalRequest.ts` + `.test.ts`; `apps/kds-web/src/hooks/useApprovalRequest.ts` + `.test.ts` (per-app copies, the repo's per-app pattern; same behaviour)
 - Modify: `apps/pos-web/src/routes/PairingPage.tsx`, `apps/kds-web/src/routes/Pairing.tsx` (gateway-served branch only; the cloud-served email login stays)
 - Create: `apps/pos-web/src/utils/privateWindow.ts` + test (and the kds-web copy)
 
 **Interfaces:**
+
 - Consumes: Task 1 routes.
 - Produces: `useApprovalRequest(deviceType: 'pos'|'kds'): { state: 'starting'|'waiting'|'approved'|'rejected'|'expired'|'error'; verificationCode?: string; message?: string; retry(): void }` — stores `{ requestId, secret, expiresAt }` under the app's own key (`pos_pairing_request` / `kds_pairing_request`), resumes it on mount while not expired, polls every 2 000 ms, and on `approved` hands the body to the app's existing pairing store exactly as the redeem path does today (same function the code path calls), then clears the request key and navigates as after a redeem.
 - `isProbablyPrivateWindow(): Promise<boolean>` — `navigator.storage?.estimate()` quota below 120 MiB, or storage APIs throwing.
@@ -165,10 +176,12 @@ Copy (exact): heading "Čeka odobrenje"; "Broj za proveru"; code grouped `48 21 
 ### Task 7: Approval on a till when the cloud is unreachable
 
 **Files:**
+
 - Modify: `apps/site-gateway/src/api/routes.ts` (two till-only routes), `apps/site-gateway/src/components/pairing-requests.ts`
 - Modify: `apps/pos-web/src/components/AddDeviceDialog.tsx` (+ test)
 
 **Interfaces:**
+
 - Produces: `GET /api/pairing/requests` (device credential of a `pos` terminal) → pending list `{ id, deviceType, suggestedName, verificationCode, expiresAt }[]`; `POST /api/pairing/requests/:id/approve-local` `{ name, kitchenStationId? }` → 201. It needs the till's `X-Employee-Assertion` (core/employee-assertion.ts) carrying `settings.manage` — add `settings.manage` to the assertion's gateway-enforced permission list on both sides (cloud-api issues it, the gateway verifies it) — else 403 `MANAGER_REQUIRED` "Odobriti može samo vlasnik ili menadžer.". Kitchen station choices come from the gateway's catalog snapshot. Allowed only while the last cloud call failed (the relay's `cloudReachable === false`), else 409 `USE_ADMIN` "Internet radi. Odobrite uređaj u Upravljanju lokalom." The local approval stores the terminal through the existing offline-minting path (origin `offline`, registered with the cloud by the heartbeat like Task 29's devices) and marks the request approved; the device then collects as in Task 1.
 - Dialog copy: title "Uređaji koji čekaju"; per row the code, name field, station select for kds, "Odobri"; empty "Nijedan uređaj ne čeka.".
 
@@ -181,6 +194,7 @@ Copy (exact): heading "Čeka odobrenje"; "Broj za proveru"; code grouped `48 21 
 ### Task 8: Retire the terminal codes
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/devices/device.service.ts` / `.controller.ts` / `.dto.ts` (`generatePairingCode` refuses `pos`/`kds` with 400 `USE_DEVICE_APPROVAL`; delete `claim-terminal` route and `claimTerminalGrant`, keep `registerTerminalUnderGateway`)
 - Modify: `apps/site-gateway/src/api/routes.ts` (delete `/api/pairing/redeem` and `/api/pairing/verify` 6-digit redeem; `/api/pairing/generate` deleted with Task 7's replacement), `apps/site-gateway/src/components/device-pairing.ts` (drop `redeemFromCloud`'s claim call and the code maps), `cloud-terminal-claim.ts` (drop `claim`)
 - Modify: `apps/pos-web/src/routes/PairingPage.tsx`, `apps/kds-web/src/routes/Pairing.tsx` (no code keypad on the gateway origin)
@@ -196,6 +210,7 @@ Copy (exact): heading "Čeka odobrenje"; "Broj za proveru"; code grouped `48 21 
 ### Task 9: Staging rollout and owner checklist
 
 **Files:**
+
 - Modify: `scripts/smoke-onboarding.mjs` (request → approve via admin API with a test owner token → collect → `/api/pairing/self` answers the type)
 - Modify: `infrastructure/nas/README.md` — replace "Ručna provera vlasnika" with the new steps (Serbian, ekavian, numbered, one action per step, DA/NE per step)
 

@@ -225,7 +225,12 @@ export default function ProcurementPage() {
                   >
                     Očekivana isporuka
                   </label>
-                  <DateField key={orderFormVersion} id="po-expected-delivery" name="expectedDeliveryDate" optional />
+                  <DateField
+                    key={orderFormVersion}
+                    id="po-expected-delivery"
+                    name="expectedDeliveryDate"
+                    optional
+                  />
                 </div>
               </div>
               {lines.map((line, index) => (

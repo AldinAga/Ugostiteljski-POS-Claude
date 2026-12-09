@@ -38,12 +38,14 @@
 ### Task 1: Gateway — SQLite v13, remaining guard, closed state, void
 
 **Files:**
+
 - Modify: `apps/site-gateway/src/database/migrate.ts` (SCHEMA_VERSION, new `< 13` step)
 - Modify: `apps/site-gateway/src/database/schema.sql` (local_payments / local_orders columns)
 - Modify: `apps/site-gateway/src/components/orders/local-order.service.ts`
 - Test: `apps/site-gateway/src/components/orders/local-order.service.test.ts`, `apps/site-gateway/src/database/migrate.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `LocalPaymentRow` gains `status: 'captured' | 'voided'`, `voided_at: string | null`, `void_reason: string | null`; `LocalOrderRow` gains `closed_at: string | null`.
   - `class PaymentGuardError extends Error { code: 'OVERPAYMENT' | 'ORDER_CLOSED' | 'PAYMENT_NOT_FOUND'; remainingMinor?: number }`
@@ -58,16 +60,25 @@
 it('rejects a second payment beyond the remainder', () => {
   const orderId = seedOrderWithItems(10000);
   service.recordPayment(orderId, { amountMinor: 6000, methodType: 'cash' });
-  expect(() => service.recordPayment(orderId, { amountMinor: 4001, methodType: 'card' }))
-    .toThrow(expect.objectContaining({ code: 'OVERPAYMENT', remainingMinor: 4000 }));
-  expect(service.getPaymentSummary(orderId)).toMatchObject({ paidMinor: 6000, remainingMinor: 4000, closed: false });
+  expect(() => service.recordPayment(orderId, { amountMinor: 4001, methodType: 'card' })).toThrow(
+    expect.objectContaining({ code: 'OVERPAYMENT', remainingMinor: 4000 })
+  );
+  expect(service.getPaymentSummary(orderId)).toMatchObject({
+    paidMinor: 6000,
+    remainingMinor: 4000,
+    closed: false,
+  });
   expect(countOutbox('order.payment_recorded.offline')).toBe(1);
 });
 
 it('closes the order when captured sum reaches the total, mixed tenders', () => {
   const orderId = seedOrderWithItems(10000);
   service.recordPayment(orderId, { amountMinor: 3334, methodType: 'cash' });
-  const r = service.recordPayment(orderId, { amountMinor: 6666, methodType: 'card', reference: 'kartica;last4=1234' });
+  const r = service.recordPayment(orderId, {
+    amountMinor: 6666,
+    methodType: 'card',
+    reference: 'kartica;last4=1234',
+  });
   expect(r.summary).toMatchObject({ paidMinor: 10000, remainingMinor: 0, closed: true });
   expect(r.summary.payments.map((p) => p.method_type)).toEqual(['cash', 'card']);
 });
@@ -75,7 +86,9 @@ it('closes the order when captured sum reaches the total, mixed tenders', () => 
 it('rejects any payment once closed', () => {
   const orderId = seedOrderWithItems(500);
   service.recordPayment(orderId, { amountMinor: 500 });
-  expect(() => service.recordPayment(orderId, { amountMinor: 1 })).toThrow(expect.objectContaining({ code: 'ORDER_CLOSED' }));
+  expect(() => service.recordPayment(orderId, { amountMinor: 1 })).toThrow(
+    expect.objectContaining({ code: 'ORDER_CLOSED' })
+  );
 });
 
 it('replay after close returns existing', () => {
@@ -101,7 +114,9 @@ it('voids a payment before close, restores remainder, writes outbox', () => {
 it('refuses void after close', () => {
   const orderId = seedOrderWithItems(500);
   const p = service.recordPayment(orderId, { amountMinor: 500 });
-  expect(() => service.voidPayment(orderId, p.payment.id, {})).toThrow(expect.objectContaining({ code: 'ORDER_CLOSED' }));
+  expect(() => service.voidPayment(orderId, p.payment.id, {})).toThrow(
+    expect.objectContaining({ code: 'ORDER_CLOSED' })
+  );
   expect(countOutbox('order.payment_voided.offline')).toBe(0);
 });
 ```
@@ -140,10 +155,12 @@ git commit -m "Guard gateway payments against overpayment and add pre-close void
 ### Task 2: Gateway routes — card allowed, summary, void
 
 **Files:**
+
 - Modify: `apps/site-gateway/src/components/orders/order-routes.ts:280-355` and `toPaymentResponse`
 - Test: `apps/site-gateway/src/components/orders/order-routes.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 `recordPayment`, `voidPayment`, `getPaymentSummary`, `PaymentGuardError`.
 - Produces (HTTP, device-authenticated like the rest of the file, tenant-checked via `getById(id, { tenantId: request.tenantId })`):
   - `POST /orders/:localOrderId/payments` body `methodType: 'cash' | 'card'` (Type.Union of literals), `reference` maxLength 150. 201 → `{ ...payment, summary }`. 409 → `{ error, code: 'OVERPAYMENT' | 'ORDER_CLOSED', remainingMinor? }`.
@@ -153,11 +170,21 @@ git commit -m "Guard gateway payments against overpayment and add pre-close void
 - [ ] **Step 1: Write the failing tests** (`app.inject`, existing harness)
 
 ```ts
-it('accepts a card payment offline', async () => { /* POST methodType 'card' → 201, body.methodType 'card', body.summary.remainingMinor === total - amount */ });
-it('still rejects voucher', async () => { /* methodType 'voucher' → 400 */ });
-it('maps OVERPAYMENT to 409 with remainingMinor', async () => { /* pay 6000 of 10000, then 5000 → 409 { code: 'OVERPAYMENT', remainingMinor: 4000 } */ });
-it('GET payments returns totals and captured payments only', async () => { /* after pay+void: payments.length 0, remainingMinor = total */ });
-it('void route returns 409 after close and 404 for another tenant', async () => { /* full pay → void → 409; order of tenant B with tenant A creds → 404 */ });
+it('accepts a card payment offline', async () => {
+  /* POST methodType 'card' → 201, body.methodType 'card', body.summary.remainingMinor === total - amount */
+});
+it('still rejects voucher', async () => {
+  /* methodType 'voucher' → 400 */
+});
+it('maps OVERPAYMENT to 409 with remainingMinor', async () => {
+  /* pay 6000 of 10000, then 5000 → 409 { code: 'OVERPAYMENT', remainingMinor: 4000 } */
+});
+it('GET payments returns totals and captured payments only', async () => {
+  /* after pay+void: payments.length 0, remainingMinor = total */
+});
+it('void route returns 409 after close and 404 for another tenant', async () => {
+  /* full pay → void → 409; order of tenant B with tenant A creds → 404 */
+});
 ```
 
 - [ ] **Step 2: Run** `npx vitest run src/components/orders/order-routes.test.ts` → FAIL (card 400, routes 404).
@@ -173,10 +200,12 @@ it('void route returns 409 after close and 404 for another tenant', async () => 
 ### Task 3: Cloud — overpayment claim-guard, atomic close, voidPayment
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/payments/payment.service.ts` (`capturePayment`, `applyPaidToOrder` → `claimOrderPayment`, new `voidPayment`)
 - Test: `apps/cloud-api/src/modules/payments/payment.service.spec.ts` (mock harness, update sequencing), `apps/cloud-api/test/postgres/split-payment.postgres.spec.ts` (new)
 
 **Interfaces:**
+
 - Produces:
   - `capturePayment(data: {...existing, enforceRemaining?: boolean /* default true */})` — unchanged return (`findPayment`).
   - `private claimOrderPayment(tx, { orderId, tenantId, amountMinor, tipMinor, enforceRemaining }): Promise<OrderRow>` — the conditional UPDATE; throws `ConflictException('Iznos premašuje preostali dug ili je narudžba zatvorena')` on zero rows; then, if `row.paidMinor >= row.totalMinor`, a second UPDATE `SET status='closed', closed_at=now WHERE id AND tenant_id AND status <> 'closed' RETURNING` and only when that returns a row: free the table (`tables.id = order.tableId AND tables.tenantId = tenantId`) and `inventory?.consumeForOrder`.
@@ -190,10 +219,17 @@ const predicates = [
   eq(schema.orders.tenantId, tenantId),
   sql`${schema.orders.status} <> 'closed'`,
 ];
-if (enforceRemaining) predicates.push(sql`${schema.orders.paidMinor} + ${amountMinor} <= ${schema.orders.totalMinor}`);
-const [row] = await tx.update(schema.orders)
-  .set({ paidMinor: sql`${schema.orders.paidMinor} + ${amountMinor}`, tipMinor: sql`${schema.orders.tipMinor} + ${tipMinor}`, updatedAt: new Date() })
-  .where(and(...predicates)).returning();
+if (enforceRemaining)
+  predicates.push(sql`${schema.orders.paidMinor} + ${amountMinor} <= ${schema.orders.totalMinor}`);
+const [row] = await tx
+  .update(schema.orders)
+  .set({
+    paidMinor: sql`${schema.orders.paidMinor} + ${amountMinor}`,
+    tipMinor: sql`${schema.orders.tipMinor} + ${tipMinor}`,
+    updatedAt: new Date(),
+  })
+  .where(and(...predicates))
+  .returning();
 ```
 
 Note: with `enforceRemaining: false` the `status <> 'closed'` predicate is ALSO dropped (a late synced payment on a closed order must still be recorded; log `this.logger.warn` when the resulting `paidMinor > totalMinor`).
@@ -204,30 +240,62 @@ Note: with `enforceRemaining: false` the `status <> 'closed'` predicate is ALSO 
 
 ```ts
 it('two partial payments close the order exactly once', async () => {
-  await payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 6000, methodType: 'cash', cashSessionId });
-  await payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 4000, methodType: 'card' });
+  await payments.capturePayment({
+    tenantId,
+    locationId,
+    orderId,
+    amountMinor: 6000,
+    methodType: 'cash',
+    cashSessionId,
+  });
+  await payments.capturePayment({
+    tenantId,
+    locationId,
+    orderId,
+    amountMinor: 4000,
+    methodType: 'card',
+  });
   const [o] = await db.select().from(schema.orders).where(eq(schema.orders.id, orderId));
   expect(o).toMatchObject({ paidMinor: 10000, status: 'closed' });
 });
 it('rejects overpayment and writes no payment row', async () => {
   await payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 6000 });
-  await expect(payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 4001 })).rejects.toBeInstanceOf(ConflictException);
+  await expect(
+    payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 4001 })
+  ).rejects.toBeInstanceOf(ConflictException);
   expect(await countPayments(orderId)).toBe(1);
 });
-it('sync path (enforceRemaining false) records an overpayment instead of losing it', async () => { /* 10000 then 500 with enforceRemaining:false → paidMinor 10500, 2 rows */ });
+it('sync path (enforceRemaining false) records an overpayment instead of losing it', async () => {
+  /* 10000 then 500 with enforceRemaining:false → paidMinor 10500, 2 rows */
+});
 it('voidPayment reverses paid and cash, audits, is idempotent', async () => {
-  const p = await payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 3000, methodType: 'cash', cashSessionId });
+  const p = await payments.capturePayment({
+    tenantId,
+    locationId,
+    orderId,
+    amountMinor: 3000,
+    methodType: 'cash',
+    cashSessionId,
+  });
   await payments.voidPayment(p.id, tenantId, { reason: 'Greška' });
   await payments.voidPayment(p.id, tenantId, {});
   /* order.paidMinor 0; payment.status 'voided'; movements: one 'sale' 3000 + one 'refund' 3000; exactly one audit_logs row action 'payment.voided' */
 });
-it('voidPayment after close rolls back', async () => { /* pay 10000 → void → Conflict; payment still 'captured', paidMinor 10000 */ });
-it('voidPayment of another tenant is NotFound', async () => { /* second tenant id → NotFoundException, row untouched */ });
+it('voidPayment after close rolls back', async () => {
+  /* pay 10000 → void → Conflict; payment still 'captured', paidMinor 10000 */
+});
+it('voidPayment of another tenant is NotFound', async () => {
+  /* second tenant id → NotFoundException, row untouched */
+});
 describe('capture overpayment race', () => {
   beforeAll(() => requireRealConcurrency());
   it('two terminals paying the last 4000 → one wins', async () => {
     await payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 6000 });
-    const r = await Promise.allSettled([4000, 4000].map((a) => payments.capturePayment({ tenantId, locationId, orderId, amountMinor: a })));
+    const r = await Promise.allSettled(
+      [4000, 4000].map((a) =>
+        payments.capturePayment({ tenantId, locationId, orderId, amountMinor: a })
+      )
+    );
     expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
     /* paidMinor === 10000 */
   });
@@ -251,6 +319,7 @@ Update the existing mock-harness test `evidentira plaćanje i dodaje na paidMino
 ### Task 4: Cloud — `payments.void` permission, route, sync event
 
 **Files:**
+
 - Create: `apps/cloud-api/src/database/migrations/0035_payment_void_permission.sql`
 - Modify: `apps/cloud-api/src/database/migrations/meta/_journal.json` (idx 35, `when` 1788300000000, tag `0035_payment_void_permission`)
 - Modify: `apps/cloud-api/src/database/seed.ts` (catalog entry after `payments.view`), `seed-role-specs.ts` (cashier perms), `modules/demo-tenant/scenario/demo-menu.ts` (cashier list)
@@ -259,6 +328,7 @@ Update the existing mock-harness test `evidentira plaćanje i dodaje na paidMino
 - Test: `apps/cloud-api/test/postgres/route-permission-grants.postgres.spec.ts`, `apps/cloud-api/src/modules/sync/sync.service.spec.ts`, `apps/cloud-api/src/modules/payments/payment.e2e-spec.ts`
 
 **Interfaces:**
+
 - Consumes: Task 3 `voidPayment`, `capturePayment({ enforceRemaining })`.
 - Produces: `POST /payments/:id/void` (`@RequirePermission('payments.void')`, body `VoidPaymentDto { reason?: string @MaxLength(200) }`, employee id from `request.user`), sync event `order.payment_voided.offline`.
 
@@ -303,12 +373,14 @@ END $$;
 ### Task 5: Cloud — payments-by-method report, owner split, cash-session summary
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/analytics/analytics.service.ts` (+ `paymentsByMethod`), `analytics.controller.ts` (`GET payments/by-method`, `analytics.reports.view`)
 - Modify: `apps/cloud-api/src/modules/owner/owner.service.ts`, `owner.types.ts` (`DashboardStatsView.cashRevenue`, `.cardRevenue`, major units like `totalRevenue`)
 - Modify: `apps/cloud-api/src/modules/payments/payment.service.ts` (+ `getCashSessionSummary`), `payment.controller.ts` (`GET cash-sessions/:id/summary`, `payments.view`, declared before `@Get(':id')`)
 - Test: `apps/cloud-api/test/postgres/split-payment.postgres.spec.ts` (extend), `owner.service.spec.ts`
 
 **Interfaces:**
+
 - Produces:
   - `paymentsByMethod(filters: AnalyticsRangeFilters): Promise<Array<{ methodType: string; paymentCount: number; amountMinor: number }>>` — `payments.status = 'captured'`, joined to orders with the same `orderPredicates(filters, false)` as `dailySales`, grouped by `methodType`, ordered by amount desc.
   - HTTP `GET /analytics/payments/by-method?locationId&from&to` → `{ locationId, from, to, rows }`.
@@ -325,11 +397,13 @@ END $$;
 ### Task 6: Payment math + fiscal mapping + fiscal sum guard
 
 **Files:**
+
 - Create: `apps/pos-web/src/features/payment/paymentMath.ts`, `paymentMath.test.ts`
 - Modify: `apps/site-gateway/src/components/fiscal/fiscal-routes.ts` (sum check before `issue`)
 - Test: `apps/site-gateway/src/components/fiscal/fiscalization.test.ts` (route-level case)
 
 **Interfaces:**
+
 - Produces (pos-web):
   - `splitShares(remainingMinor: number, parts: number): number[]` — throws `RangeError` for `parts < 1` or non-integer input.
   - `nextShare(remainingMinor: number, partsLeft: number): number` = `Math.ceil(remainingMinor / partsLeft)`, clamped to `remainingMinor`.
@@ -345,7 +419,12 @@ it('splitShares sums exactly', () => {
   expect(splitShares(10000, 3)).toEqual([3334, 3333, 3333]);
   expect(splitShares(10001, 4)).toEqual([2501, 2500, 2500, 2500]);
   expect(splitShares(2, 3)).toEqual([1, 1, 0]);
-  for (const [r, n] of [[9999, 7], [1, 1], [123457, 10]]) expect(splitShares(r, n).reduce((a, b) => a + b, 0)).toBe(r);
+  for (const [r, n] of [
+    [9999, 7],
+    [1, 1],
+    [123457, 10],
+  ])
+    expect(splitShares(r, n).reduce((a, b) => a + b, 0)).toBe(r);
 });
 it('nextShare rebalances after a custom payment', () => {
   expect(nextShare(10000, 3)).toBe(3334);
@@ -357,12 +436,22 @@ it('change is never booked', () => {
   expect(cashBooking(2000, 3334)).toEqual({ bookedMinor: 2000, changeMinor: 0 });
 });
 it('maps mixed tenders to one fiscal payments list', () => {
-  expect(toFiscalPayments([{ methodType: 'cash', amountMinor: 200000 }, { methodType: 'card', amountMinor: 150000 }, { methodType: 'cash', amountMinor: 100 }]))
-    .toEqual([{ paymentType: 'Cash', amountMinor: 200100 }, { paymentType: 'Card', amountMinor: 150000 }]);
+  expect(
+    toFiscalPayments([
+      { methodType: 'cash', amountMinor: 200000 },
+      { methodType: 'card', amountMinor: 150000 },
+      { methodType: 'cash', amountMinor: 100 },
+    ])
+  ).toEqual([
+    { paymentType: 'Cash', amountMinor: 200100 },
+    { paymentType: 'Card', amountMinor: 150000 },
+  ]);
   expect(() => toFiscalPayments([{ methodType: 'voucher', amountMinor: 1 }])).toThrow();
 });
 it('card reference drops malformed parts', () => {
-  expect(buildCardReference({ last4: '1234', authCode: 'ab12cd' })).toBe('kartica;last4=1234;auth=AB12CD');
+  expect(buildCardReference({ last4: '1234', authCode: 'ab12cd' })).toBe(
+    'kartica;last4=1234;auth=AB12CD'
+  );
   expect(buildCardReference({ last4: '12a4' })).toBe('kartica');
 });
 ```
@@ -380,12 +469,14 @@ Gateway: `it('rejects payments that do not sum to total')` — POST `/fiscal/inv
 ### Task 7: pos-web PaymentPage — multi-payment UI (2026 UX)
 
 **Files:**
+
 - Modify: `apps/pos-web/src/routes/PaymentPage.tsx` (rewrite body; keep fiscal/print/auto-continue functions)
 - Create: `apps/pos-web/src/features/payment/usePaymentSummary.ts`, `PaymentLedger.tsx`, `AddPaymentPanel.tsx`
 - Modify: pos-web stylesheet that holds `.payment-page` (grep `payment-card`)
 - Test: `apps/pos-web/src/features/payment/AddPaymentPanel.test.tsx`, `PaymentPage.test.tsx` (Vitest + Testing Library, `gatewayClient` mocked)
 
 **Interfaces:**
+
 - Consumes: Task 2 HTTP (`GET/POST /orders/:id/payments`, `POST .../void`), Task 6 helpers, existing `issueFiscalInvoice`, `printReceipt`, `NumericKeypad`, `TouchButton`.
 - Produces: `usePaymentSummary(orderId): { summary: PaymentSummary | null; refresh(): Promise<void>; record(input: { methodType: 'cash' | 'card'; amountMinor: number; reference?: string }): Promise<PaymentSummary>; voidPayment(id: string): Promise<PaymentSummary>; error: string | null }` — `record` always sends `id: newIdempotencyKey()` (one key per attempt, reused on retry of the same attempt), `employeeId: user.id`, `currency`.
 
@@ -402,6 +493,7 @@ Behaviour (copy is fixed): header rows „Ukupno“, „Plaćeno“, „Preostal
 ### Task 8: admin-web and owner-mobile surfaces
 
 **Files:**
+
 - Modify: `apps/admin-web/app/(dashboard)/reports/page.tsx` (`ALL_TABS` + `{ key: 'by-method', label: 'Po načinu plaćanja' }`, table + CSV-less view), `apps/admin-web` `ReportTab` / `AnalyticsReportType` types in `@/types`
 - Modify: `apps/owner-mobile/src/api/dashboardApi.ts` (types), `src/screens/DashboardScreen.tsx` („Gotovina · Kartice“ row), `src/api/cashApi.ts` (+ `getCashSessionSummary(id)` → `GET /payments/cash-sessions/:id/summary`), `src/screens/CashSessionDetailScreen.tsx` („Kartice (uporedi sa izveštajem terminala)“), `src/api/routes.contract.test.ts` (register the new route)
 - Test: `apps/admin-web` reports test for the tab; `apps/owner-mobile/src/api/cashApi.test.ts`, `routes.contract.test.ts`
@@ -419,6 +511,7 @@ Behaviour (copy is fixed): header rows „Ukupno“, „Plaćeno“, „Preostal
 ### Task 9: Live verification on the local Docker stack
 
 **Files:**
+
 - Create: `D:/Claude/Ugostiteljski POS/materijali/src/snimanje-split-placanje.cjs` (copy the auth/env/URL preamble of `snimanje-ekrana.cjs`; outside the repo, not committed)
 
 - [ ] **Step 1:** Start Docker Desktop manually if `docker info` fails; then from `repo/`: `docker compose -f infrastructure/docker/docker-compose.yml up -d --build`. Expected: all services healthy (`docker compose ... ps`), cloud-api log shows migration `0035_payment_void_permission` applied, gateway log `Migrated database from version 12 to 13`.

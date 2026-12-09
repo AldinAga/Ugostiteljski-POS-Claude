@@ -35,7 +35,11 @@ describe('boot.ts exit codes', () => {
   it('hands the resolved installs root to guardedStart', async () => {
     guardedStart.mockResolvedValue(undefined);
     await import('./boot.js');
-    await vi.waitFor(() => expect(guardedStart).toHaveBeenCalledWith(expect.objectContaining({ installsRoot: '/installs' })));
+    await vi.waitFor(() =>
+      expect(guardedStart).toHaveBeenCalledWith(
+        expect.objectContaining({ installsRoot: '/installs' })
+      )
+    );
     expect(exit).not.toHaveBeenCalled();
   });
 });

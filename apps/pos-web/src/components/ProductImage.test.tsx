@@ -42,6 +42,8 @@ describe('ProductImage', () => {
   it('keeps an absolute URL in the gateway build', async () => {
     vi.stubEnv('BASE_URL', '/kasa/');
     await render('https://cdn.example.com/omlet.webp');
-    expect(host.querySelector('img')?.getAttribute('src')).toBe('https://cdn.example.com/omlet.webp');
+    expect(host.querySelector('img')?.getAttribute('src')).toBe(
+      'https://cdn.example.com/omlet.webp'
+    );
   });
 });

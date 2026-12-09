@@ -24,9 +24,10 @@ completed_at`). It is enqueued **only on success** (`attemptById`, after `succee
 `referentDocumentDT`) — large and sensitive.
 
 **Gateway rules that constrain B/C/D.**
+
 - `fiscal_documents` (`database/schema.sql` L238-277) has a partial unique index
   `idx_fiscal_documents_original_unique ON (tenant_id, location_id, order_id,
-  transaction_type) WHERE invoice_type != 'Copy'`. `issue()` returns the existing row for a
+transaction_type) WHERE invoice_type != 'Copy'`. `issue()` returns the existing row for a
   repeat (`isOncePerOrder` in Platform Kit `fiscal-rs/src/rules.ts` = `invoiceType !== 'Copy'`).
   Consequences: **(1)** a second Refund for the same order silently returns the first one;
   partial refunds in two steps are therefore impossible today. **(2)** an `Advance` (a `Sale`)
@@ -75,27 +76,27 @@ refund, copy or advance UI exists. Permission `pos.payments.refund` is already s
 
 One row per gateway document. Money in `*_minor` integers. No raw image in the hot table.
 
-| column | type | notes |
-|---|---|---|
-| `id` | uuid pk default random | cloud id |
-| `tenant_id` | uuid not null → tenants (cascade) | from authenticated device, never payload |
-| `location_id` | uuid not null → locations | from payload, **must equal device's bound location** |
-| `gateway_document_id` | varchar(64) not null | gateway `fiscal_documents.id` (= PFR RequestId, 32 hex) |
-| `order_id` | uuid null | **no FK**: offline orders may sync after the document (ordering), reports left-join |
-| `invoice_type` | varchar(16) not null | Normal/Copy/Advance/Training/Proforma, CHECK in list |
-| `transaction_type` | varchar(8) not null | Sale/Refund, CHECK |
-| `status` | varchar(20) not null | v1 always `succeeded` (see failure events below) |
-| `total_amount_minor` | integer not null, CHECK >= 0 | |
-| `invoice_number` | varchar(100) | canonical PFR number; not null when `succeeded` (CHECK) |
-| `referent_document_number` | varchar(100) | Copy/Refund → original `invoice_number` |
-| `sdc_date_time` | timestamptz | PFR time; also the `referentDocumentDT` source |
-| `verification_url` | text | |
-| `tax_items` | jsonb | `[{label, categoryName, rate, amount}]` as gateway sends |
-| `payments` | jsonb | from `request_payload.payments` (types + minor amounts) for tender reports |
-| `cashier` | varchar(100) | from `request_payload.cashier` |
-| `issued_at` | timestamptz not null | gateway `completed_at` (fallback `created_at`) |
-| `received_at` | timestamptz default now | |
-| `last_error` | text | for failure mirror |
+| column                     | type                              | notes                                                                               |
+| -------------------------- | --------------------------------- | ----------------------------------------------------------------------------------- |
+| `id`                       | uuid pk default random            | cloud id                                                                            |
+| `tenant_id`                | uuid not null → tenants (cascade) | from authenticated device, never payload                                            |
+| `location_id`              | uuid not null → locations         | from payload, **must equal device's bound location**                                |
+| `gateway_document_id`      | varchar(64) not null              | gateway `fiscal_documents.id` (= PFR RequestId, 32 hex)                             |
+| `order_id`                 | uuid null                         | **no FK**: offline orders may sync after the document (ordering), reports left-join |
+| `invoice_type`             | varchar(16) not null              | Normal/Copy/Advance/Training/Proforma, CHECK in list                                |
+| `transaction_type`         | varchar(8) not null               | Sale/Refund, CHECK                                                                  |
+| `status`                   | varchar(20) not null              | v1 always `succeeded` (see failure events below)                                    |
+| `total_amount_minor`       | integer not null, CHECK >= 0      |                                                                                     |
+| `invoice_number`           | varchar(100)                      | canonical PFR number; not null when `succeeded` (CHECK)                             |
+| `referent_document_number` | varchar(100)                      | Copy/Refund → original `invoice_number`                                             |
+| `sdc_date_time`            | timestamptz                       | PFR time; also the `referentDocumentDT` source                                      |
+| `verification_url`         | text                              |                                                                                     |
+| `tax_items`                | jsonb                             | `[{label, categoryName, rate, amount}]` as gateway sends                            |
+| `payments`                 | jsonb                             | from `request_payload.payments` (types + minor amounts) for tender reports          |
+| `cashier`                  | varchar(100)                      | from `request_payload.cashier`                                                      |
+| `issued_at`                | timestamptz not null              | gateway `completed_at` (fallback `created_at`)                                      |
+| `received_at`              | timestamptz default now           |                                                                                     |
+| `last_error`               | text                              | for failure mirror                                                                  |
 
 Deliberately **not mirrored**: `invoice_image_base64`, `qr_code_base64`, `signature`, items
 list. They are bulky; the legal copy of record is the PFR/gateway. The full payload already
@@ -124,6 +125,7 @@ and the `check-migration-journal` hook gate this.
 Extend `SyncService.applyEvent` with `case 'fiscal.document.created'` →
 `applyFiscalDocumentCreated(tenantId, deviceId, dto, deviceLocationId)` in a new
 `FiscalMirrorService` (own module under `modules/fiscal/`, injected into `SyncService`).
+
 - Add a `PAYLOAD_ID_RULES` entry: `locationId` → payload field `location_id` is snake_case, so
   the handler validates its own shape (extend `findMalformedPayloadId` rules only for uuid
   fields: `location_id` required, `order_id` optional). Malformed → 400 (dead-letter), same as
@@ -148,13 +150,14 @@ Extend `SyncService.applyEvent` with `case 'fiscal.document.created'` →
 
 Only what a report needs; module `analytics`, permission `analytics.reports.view` (existing
 pattern in `analytics.controller.ts`; owner-mobile/admin-web consume):
+
 - `GET /analytics/fiscal/documents?locationId&from&to&type&status&cursor` — paged list, always
   `WHERE tenant_id = :authTenant`; `locationId` from the client is a **filter**, validated to
   belong to the tenant, not authorization.
 - `GET /analytics/fiscal/summary?locationId&from&to` — per day: counts and sums by
   `invoice_type × transaction_type`, `tax_items` totals by label, refund total, failed count.
-No write endpoints. UI screens in admin-web are out of scope for this spec (separate task
-after the endpoints, Task A5 optional).
+  No write endpoints. UI screens in admin-web are out of scope for this spec (separate task
+  after the endpoints, Task A5 optional).
 
 ### Tests (per CLAUDE.md)
 
@@ -164,7 +167,7 @@ after the endpoints, Task A5 optional).
   / the conflict clause and confirm the spec fails (run `test-vacuity-auditor`).
 - `test/postgres/fiscal-mirror.postgres.spec.ts` (real PG tier, PGlite fallback): migration
   applies and re-applies (IF NOT EXISTS), unique index rejects duplicate `(tenant,
-  gateway_document_id)`, CHECKs reject `invoice_number NULL` when succeeded and bad enums,
+gateway_document_id)`, CHECKs reject `invoice_number NULL` when succeeded and bad enums,
   two tenants with the same `gateway_document_id` coexist, list query never returns another
   tenant's rows. Say plainly in the report if only PGlite ran.
 - e2e (`*.e2e-spec.ts`, in-memory doubles): endpoints enforce `RequirePermission` and module.
@@ -220,7 +223,7 @@ shown only with permission. Advance is started from a table/new-bill screen (see
   refundable" computation across several Refund documents, plus the PFR-side rule for partial
   refunds which our Grounding does not state. Partial refund (select items) is Q1; if the
   owner wants it, the plan is: unique key adds `referent_document_number`, `refundable =
-  original.total − Σ succeeded refunds`, item selection with quantity, CHECK that refund ≤
+original.total − Σ succeeded refunds`, item selection with quantity, CHECK that refund ≤
   remaining — a separate follow-up task.
 - **Journey (Serbian copy):** Orders → closed order → "Storno računa" → modal: "Storniraćete
   fiskalni račun br. {invoiceNumber} od {datum}, iznos {iznos} RSD. Ova radnja se ne može
@@ -303,19 +306,19 @@ shown only with permission. Advance is started from a table/new-bill screen (see
 Dependencies: G1 (gateway routes) → B, C, D UI. A is independent of G1/B/C/D except A2's
 `failed` emit (touches the same gateway service file as G1 — sequence them).
 
-| # | Task | Files | Interface / tests | Runs |
-|---|---|---|---|---|
-| A1 | Migration + Drizzle schema for `fiscal_documents` mirror | `cloud-api/src/database/migrations/00NN_*.sql`, `meta/_journal.json`, `schema/index.ts` | table above; `migration-integrity.spec`; PG-tier spec (index, CHECK, re-apply) | parallel start |
-| A2 | `FiscalMirrorService` + `applyEvent` case + dto validation | `modules/fiscal/*`, `modules/sync/sync.service.ts`, `sync.dto.ts`, `sync.module.ts` | `applyFiscalDocumentCreated`; unit spec (tenant/location/replay/mismatch) | after A1 |
-| A3 | Gateway `fiscal.document.failed` outbox + mirror handling | `site-gateway .../fiscalization.service.ts` (+test), A2 handler | one emit per terminal doc | after A2 and G1 (same file) |
-| A4 | Inbox replay of historic events (guarded script) | `cloud-api/scripts` or admin route | re-uses A2 handler; idempotent re-run test | optional, after A2 |
-| A5 | Read endpoints `/analytics/fiscal/*` | `modules/analytics/*` | list + summary; e2e permission test; PG-tier tenant-isolation spec | after A2 (parallel to B/C/D) |
-| G1 | Gateway routes: list by order, `:id/refund`, `:id/copy`, refunded-by, Copy dedupe | `fiscal-routes.ts`, `fiscalization.service.ts`, tests | route schemas + 404 cross-tenant, 409-style messages for ineligible; characterisation test | first for B/C/D |
-| P1 | pos-web service layer + UI-outcome extension | `services/fiscal.ts`, `services/fiscalComplianceUi.ts` (+tests) | `listFiscalDocuments(orderId)`, `refundFiscalInvoice(id)`, `copyFiscalInvoice(id)`, `issueAdvance(...)`; `action` param on messages | after G1 contract fixed (can start on the agreed types) |
-| B1 | Refund UI | `routes/OrdersPage.tsx` (+ new `features/fiscal/RefundDialog.tsx`) | permission gating, 3 outcomes, single-flight; component tests incl. "button absent without permission" mutated | after P1 |
-| C2 | Copy UI | same panel, `CopyDialog.tsx` | idem | after P1, parallel to B1 |
-| D1 | Advance gateway key/linking + UI | `features/fiscal/AdvanceDialog.tsx`, gateway `fiscal_advances` if chosen | advance issued without colliding with a later Normal Sale (regression test for the index collision) | after P1; final-invoice part blocked on Q5 |
-| S1 | Seed/permission keys `pos.fiscal.copy`, `pos.fiscal.advance` | `seed.ts`, `permission.service.ts` | seeded per role defaults | parallel, before B1/C2/D1 UI gating |
+| #   | Task                                                                              | Files                                                                                   | Interface / tests                                                                                                                   | Runs                                                    |
+| --- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| A1  | Migration + Drizzle schema for `fiscal_documents` mirror                          | `cloud-api/src/database/migrations/00NN_*.sql`, `meta/_journal.json`, `schema/index.ts` | table above; `migration-integrity.spec`; PG-tier spec (index, CHECK, re-apply)                                                      | parallel start                                          |
+| A2  | `FiscalMirrorService` + `applyEvent` case + dto validation                        | `modules/fiscal/*`, `modules/sync/sync.service.ts`, `sync.dto.ts`, `sync.module.ts`     | `applyFiscalDocumentCreated`; unit spec (tenant/location/replay/mismatch)                                                           | after A1                                                |
+| A3  | Gateway `fiscal.document.failed` outbox + mirror handling                         | `site-gateway .../fiscalization.service.ts` (+test), A2 handler                         | one emit per terminal doc                                                                                                           | after A2 and G1 (same file)                             |
+| A4  | Inbox replay of historic events (guarded script)                                  | `cloud-api/scripts` or admin route                                                      | re-uses A2 handler; idempotent re-run test                                                                                          | optional, after A2                                      |
+| A5  | Read endpoints `/analytics/fiscal/*`                                              | `modules/analytics/*`                                                                   | list + summary; e2e permission test; PG-tier tenant-isolation spec                                                                  | after A2 (parallel to B/C/D)                            |
+| G1  | Gateway routes: list by order, `:id/refund`, `:id/copy`, refunded-by, Copy dedupe | `fiscal-routes.ts`, `fiscalization.service.ts`, tests                                   | route schemas + 404 cross-tenant, 409-style messages for ineligible; characterisation test                                          | first for B/C/D                                         |
+| P1  | pos-web service layer + UI-outcome extension                                      | `services/fiscal.ts`, `services/fiscalComplianceUi.ts` (+tests)                         | `listFiscalDocuments(orderId)`, `refundFiscalInvoice(id)`, `copyFiscalInvoice(id)`, `issueAdvance(...)`; `action` param on messages | after G1 contract fixed (can start on the agreed types) |
+| B1  | Refund UI                                                                         | `routes/OrdersPage.tsx` (+ new `features/fiscal/RefundDialog.tsx`)                      | permission gating, 3 outcomes, single-flight; component tests incl. "button absent without permission" mutated                      | after P1                                                |
+| C2  | Copy UI                                                                           | same panel, `CopyDialog.tsx`                                                            | idem                                                                                                                                | after P1, parallel to B1                                |
+| D1  | Advance gateway key/linking + UI                                                  | `features/fiscal/AdvanceDialog.tsx`, gateway `fiscal_advances` if chosen                | advance issued without colliding with a later Normal Sale (regression test for the index collision)                                 | after P1; final-invoice part blocked on Q5              |
+| S1  | Seed/permission keys `pos.fiscal.copy`, `pos.fiscal.advance`                      | `seed.ts`, `permission.service.ts`                                                      | seeded per role defaults                                                                                                            | parallel, before B1/C2/D1 UI gating                     |
 
 Parallel lanes: [A1→A2→(A5, A4)] ‖ [G1→P1→(B1, C2, D1)] ‖ [S1]. Each implementer owns one
 lane's files; A3 waits for G1 to merge. Do not edit `schema/index.ts` or the journal from two

@@ -191,9 +191,9 @@ describe('kitchen socket through the assembled gateway', () => {
       });
     expect(await status(`ws://127.0.0.1:${port}/ws/kds?ticket=${t}`, OWN_ORIGIN)).toBe('401');
     const fresh = await ticket();
-    expect(await status(`ws://127.0.0.1:${port}/ws/kds?ticket=${fresh}`, 'http://evil.example')).toBe(
-      '403'
-    );
+    expect(
+      await status(`ws://127.0.0.1:${port}/ws/kds?ticket=${fresh}`, 'http://evil.example')
+    ).toBe('403');
     // Credential headers are still not a way onto the socket.
     const withHeaders = await new Promise<string>((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/kds`, {

@@ -274,7 +274,11 @@ function ReportsView() {
     <div>
       <PageHeader title="Izveštaji" />
 
-      <form ref={filtersRef} onSubmit={(event) => event.preventDefault()} className="mb-6 flex flex-wrap items-start gap-3 admin-card p-4">
+      <form
+        ref={filtersRef}
+        onSubmit={(event) => event.preventDefault()}
+        className="mb-6 flex flex-wrap items-start gap-3 admin-card p-4"
+      >
         <div className="flex flex-col">
           <label
             htmlFor="reports-location"

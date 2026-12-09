@@ -78,8 +78,7 @@ export class WoltDeliveryProvider implements DeliveryProvider {
       externalVenueId,
       items,
       customerNote: order?.consumer_comment ? String(order.consumer_comment) : undefined,
-      reportedTotalMinor:
-        typeof order?.price?.amount === 'number' ? order.price.amount : undefined,
+      reportedTotalMinor: typeof order?.price?.amount === 'number' ? order.price.amount : undefined,
     };
   }
 }

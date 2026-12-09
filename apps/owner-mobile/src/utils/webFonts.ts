@@ -32,8 +32,11 @@ const face = (uri: string, range: string) =>
 export function installWebFonts(): void {
   if (Platform.OS !== 'web' || typeof document === 'undefined') return;
   if (document.getElementById('geist-font-faces')) return;
+  // Metro resolves asset ids only through require().
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const latin = Asset.fromModule(require('../../assets/fonts/geist-latin-wght-normal.woff2')).uri;
   const latinExt = Asset.fromModule(
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require('../../assets/fonts/geist-latin-ext-wght-normal.woff2')
   ).uri;
   const style = document.createElement('style');

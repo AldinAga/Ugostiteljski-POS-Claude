@@ -42,7 +42,7 @@ describe('DashboardShell mobile drawer', () => {
     expect(screen.getByTestId('sidebar-backdrop')).toBeTruthy();
     // Focus moves on the next animation frame, once the drawer is visible.
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Zatvori meni' })),
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Zatvori meni' }))
     );
     expect(document.body.style.overflow).toBe('hidden');
   });
@@ -104,7 +104,12 @@ describe('DashboardShell mobile drawer', () => {
   });
 
   it('makes the page behind the drawer inert while open, and restores it on close', () => {
-    const { container } = render(<><DashboardShell>x</DashboardShell><Footer /></>);
+    const { container } = render(
+      <>
+        <DashboardShell>x</DashboardShell>
+        <Footer />
+      </>
+    );
     const main = container.querySelector('main')!;
     const header = container.querySelector('header')!;
     const footer = screen.getByRole('contentinfo');

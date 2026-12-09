@@ -37,20 +37,29 @@ describe('A6 sticker', () => {
     const path = svg.match(/<path[^>]*stroke="#000000"[^>]*d="([^"]+)"/)?.[1] ?? '';
     expect(path.length).toBeGreaterThan(500);
     // The QR encodes exactly the printed address, trailing slash included.
-    expect(svg).toBe((await QRCode.toString(`${ADDRESS}/`, { type: 'svg', errorCorrectionLevel: 'M' })).trim());
+    expect(svg).toBe(
+      (await QRCode.toString(`${ADDRESS}/`, { type: 'svg', errorCorrectionLevel: 'M' })).trim()
+    );
     const other = await sticker(['http://192.168.1.43:13100']);
     expect(other.body.match(/<svg[\s\S]*?<\/svg>/)?.[0]).not.toBe(svg);
   });
 
   it('prints and encodes only the origin of an operator-set address', async () => {
-    const res = await sticker(['http://admin:hunter2@kasa.example.rs:8080/secret/path?token=abc#frag']);
+    const res = await sticker([
+      'http://admin:hunter2@kasa.example.rs:8080/secret/path?token=abc#frag',
+    ]);
     expect(res.body).toContain('http://kasa.example.rs:8080/');
     for (const leak of ['hunter2', 'admin:', 'secret', 'token', 'abc', 'frag']) {
       expect(res.body).not.toContain(leak);
     }
     const svg = res.body.match(/<svg[\s\S]*?<\/svg>/)?.[0];
     expect(svg).toBe(
-      (await QRCode.toString('http://kasa.example.rs:8080/', { type: 'svg', errorCorrectionLevel: 'M' })).trim()
+      (
+        await QRCode.toString('http://kasa.example.rs:8080/', {
+          type: 'svg',
+          errorCorrectionLevel: 'M',
+        })
+      ).trim()
     );
   });
 

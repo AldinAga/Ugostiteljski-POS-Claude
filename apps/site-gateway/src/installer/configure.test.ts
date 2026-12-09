@@ -124,7 +124,7 @@ describe('mergeEnv', () => {
 });
 
 describe('renderWinswXml', () => {
-  it('renderWinswXml escapes a path with spaces and & and points at current\\dist\\boot.js',() => {
+  it('renderWinswXml escapes a path with spaces and & and points at current\\dist\\boot.js', () => {
     const xml = renderWinswXml({ app: 'C:\\Program Files\\A & B', root: 'D:\\Gate <x> & y' });
     expect(xml).toContain(`<id>${SERVICE_NAME}</id>`);
     expect(xml).toContain('<executable>C:\\Program Files\\A &amp; B\\node\\node.exe</executable>');
@@ -261,11 +261,17 @@ describe('service steps', () => {
 function icaclsListing(root: string, principals: string[]): string {
   return (
     principals
-      .map((p, i) => (i === 0 ? `${root} ${p}:(OI)(CI)(F)` : `${' '.repeat(root.length + 1)}${p}:(OI)(CI)(F)`))
+      .map((p, i) =>
+        i === 0 ? `${root} ${p}:(OI)(CI)(F)` : `${' '.repeat(root.length + 1)}${p}:(OI)(CI)(F)`
+      )
       .join('\n') + '\n\nSuccessfully processed 1 files; Failed processing 0 files\n'
   );
 }
-const GOOD_PRINCIPALS = ['NT AUTHORITY\\SYSTEM', 'BUILTIN\\Administrators', 'NT AUTHORITY\\LOCAL SERVICE'];
+const GOOD_PRINCIPALS = [
+  'NT AUTHORITY\\SYSTEM',
+  'BUILTIN\\Administrators',
+  'NT AUTHORITY\\LOCAL SERVICE',
+];
 
 describe('checkAcl', () => {
   it('accepts exactly SYSTEM, Administrators and LocalService, even under a path containing "Users"', () => {
@@ -310,12 +316,25 @@ describe('checkAclSddl', () => {
     expect(checkAclSddl(ROOT, sddl('SY', 'BA', 'LS'))).toBeNull();
     expect(checkAclSddl(ROOT, sddl('S-1-5-18', 'S-1-5-32-544', 'S-1-5-19'))).toBeNull();
     // Real file from Windows 11: a path with "D:" and parentheses before the DACL line.
-    expect(checkAclSddl('D:\\Program Files (x86)\\G', `D:\\Program Files (x86)\\G\r\n${sddl('SY', 'BA', 'LS').split('\r\n')[1]}`)).toBeNull();
+    expect(
+      checkAclSddl(
+        'D:\\Program Files (x86)\\G',
+        `D:\\Program Files (x86)\\G\r\n${sddl('SY', 'BA', 'LS').split('\r\n')[1]}`
+      )
+    ).toBeNull();
   });
 
   it('rejects a localized open group that no name list knows (Svi, Jeder, Benutzer) by its SID', () => {
     // "Svi" / "Jeder" never appear in the SDDL: only the well-known SID does.
-    for (const open of ['WD', 'S-1-1-0', 'BU', 'S-1-5-32-545', 'AU', 'S-1-5-11', 'S-1-5-21-1-2-3-1001']) {
+    for (const open of [
+      'WD',
+      'S-1-1-0',
+      'BU',
+      'S-1-5-32-545',
+      'AU',
+      'S-1-5-11',
+      'S-1-5-21-1-2-3-1001',
+    ]) {
       expect(checkAclSddl(ROOT, sddl('SY', 'BA', 'LS', open)), open).toContain('nisu ograničena');
       expect(checkAclSddl(ROOT, sddl('SY', 'BA', open)), open).toContain('nisu ograničena');
     }
@@ -329,7 +348,11 @@ describe('checkAclSddl', () => {
 
   it('a localized listing with an open group at the count of three is caught by the SID step', async () => {
     // Serbian-style names defeat the English deny list, so checkAcl alone passes ...
-    const localized = icaclsListing(ROOT, ['NT AUTHORITY\\SYSTEM', 'BUILTIN\\Administratori', 'Svi']);
+    const localized = icaclsListing(ROOT, [
+      'NT AUTHORITY\\SYSTEM',
+      'BUILTIN\\Administratori',
+      'Svi',
+    ]);
     expect(checkAcl(ROOT, localized)).toBeNull();
     // ... and the SID step is what refuses the folder.
     expect(checkAclSddl(ROOT, sddl('SY', 'BA', 'WD'))).toContain('nisu ograničena');
@@ -337,9 +360,11 @@ describe('checkAclSddl', () => {
 });
 
 describe('checkAclSddl owner', () => {
-  const withOwner = (o: string) => `${ROOT}\r\nO:${o}\r\n${sddl('SY', 'BA', 'LS').split('\r\n')[1]}\r\n`;
+  const withOwner = (o: string) =>
+    `${ROOT}\r\nO:${o}\r\n${sddl('SY', 'BA', 'LS').split('\r\n')[1]}\r\n`;
   it('accepts SYSTEM/Administrators as owner and rejects any other when /save carries one', () => {
-    for (const o of ['BA', 'SY', 'S-1-5-32-544']) expect(checkAclSddl(ROOT, withOwner(o)), o).toBeNull();
+    for (const o of ['BA', 'SY', 'S-1-5-32-544'])
+      expect(checkAclSddl(ROOT, withOwner(o)), o).toBeNull();
     for (const o of ['LS', 'BU', 'S-1-5-21-1-2-3-1001', 'WD']) {
       expect(checkAclSddl(ROOT, withOwner(o)), o).toContain('Vlasnik');
     }
@@ -347,11 +372,12 @@ describe('checkAclSddl owner', () => {
 });
 
 describe('reparseProblem', () => {
-  const link = (names: string[]) => ((p: string) => {
-    if (names.some((n) => p.endsWith(n))) return { isSymbolicLink: () => true };
-    if (p.endsWith('data')) throw new Error('ENOENT');
-    return { isSymbolicLink: () => false };
-  }) as never;
+  const link = (names: string[]) =>
+    ((p: string) => {
+      if (names.some((n) => p.endsWith(n))) return { isSymbolicLink: () => true };
+      if (p.endsWith('data')) throw new Error('ENOENT');
+      return { isSymbolicLink: () => false };
+    }) as never;
   it('refuses a linked root, parent, logs or installs; allows absent folders', () => {
     expect(reparseProblem(ROOT, link([]))).toBeNull();
     for (const n of ['Gateway', 'logs', 'installs', 'UgostiteljskiPOS']) {
@@ -568,7 +594,8 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     const envAtAcl: boolean[] = [];
     const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
       exec: async (file, args) => {
-        if (file === 'icacls' && args[1] === '/inheritance:r') envAtAcl.push(existsSync(env.envPath));
+        if (file === 'icacls' && args[1] === '/inheritance:r')
+          envAtAcl.push(existsSync(env.envPath));
         return exec(file, args);
       },
       waitForLive: async () => true,
@@ -597,7 +624,13 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
       exec: scripted(env, calls, (file, args) =>
         file === 'icacls' && args.length === 1
-          ? { stdout: icaclsListing(env.root, ['NT AUTHORITY\\SYSTEM', 'BUILTIN\\Administratori', 'Svi']) }
+          ? {
+              stdout: icaclsListing(env.root, [
+                'NT AUTHORITY\\SYSTEM',
+                'BUILTIN\\Administratori',
+                'Svi',
+              ]),
+            }
           : file === 'icacls' && args[1] === '/save'
             ? { stdout: sddl('SY', 'BA', 'WD') }
             : undefined
@@ -607,7 +640,12 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
       },
     });
     expect(code).toBe(1);
-    expect(calls.map(label)).toEqual(['icacls owner', 'icacls apply', 'icacls verify', 'icacls sids']);
+    expect(calls.map(label)).toEqual([
+      'icacls owner',
+      'icacls apply',
+      'icacls verify',
+      'icacls sids',
+    ]);
     expect(existsSync(env.envPath)).toBe(false);
     await fs.rm(env.dir, { recursive: true, force: true });
   });
@@ -619,19 +657,25 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     const calls: Call[] = [];
     const exec = scripted(env, calls);
     let xmlAtInstall = '';
-    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION, '--upgrade'], {
-      exec: async (file, args) => {
-        if (label({ file, args }) === 'svc install') xmlAtInstall = await fs.readFile(xmlPath, 'utf8');
-        return exec(file, args);
-      },
-      sleep: async () => {},
-      waitForLive: async () => true,
-    });
+    const code = await main(
+      ['--app', env.app, '--root', env.root, '--version', VERSION, '--upgrade'],
+      {
+        exec: async (file, args) => {
+          if (label({ file, args }) === 'svc install')
+            xmlAtInstall = await fs.readFile(xmlPath, 'utf8');
+          return exec(file, args);
+        },
+        sleep: async () => {},
+        waitForLive: async () => true,
+      }
+    );
     expect(code).toBe(0);
     expect(xmlAtInstall).toContain('boot.js');
     expect(xmlAtInstall).not.toContain('main.js');
     // Stop, uninstall, install, start: the running service is replaced, not left on the old xml.
-    expect(calls.map(label)).toEqual(expect.arrayContaining(['svc stop', 'svc uninstall', 'svc install', 'svc start']));
+    expect(calls.map(label)).toEqual(
+      expect.arrayContaining(['svc stop', 'svc uninstall', 'svc install', 'svc start'])
+    );
     await fs.rm(env.dir, { recursive: true, force: true });
   });
 
@@ -651,7 +695,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     expect(code).toBe(1);
     expect(calls.map(label)).toEqual(['icacls owner', 'icacls apply', 'icacls verify']);
     expect(existsSync(env.envPath)).toBe(false);
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     expect(errorLine).toContain('nisu ograničena');
     await fs.rm(env.dir, { recursive: true, force: true });
   });
@@ -683,7 +730,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
       'netsh show',
       'netsh delete',
     ]);
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     // The original failure is what the owner sees; the rollback never replaces it.
     expect(errorLine).toMatch(/^Korak „.+” nije uspeo \(izlazni kod 5\)\./);
     expect(errorLine).not.toContain('Stara usluga');
@@ -770,7 +820,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     expect(code).toBe(1);
     expect(calls.filter((c) => label(c) === 'sc query')).toHaveLength(10);
     expect(existsSync(env.envPath)).toBe(false);
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     expect(errorLine).toContain('označena za brisanje');
     await fs.rm(env.dir, { recursive: true, force: true });
   });
@@ -789,7 +842,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     expect(code).toBe(1);
     expect(calls.map(label).slice(-2)).toEqual(['svc install', 'sc config']);
     expect(calls.filter((c) => label(c) === 'svc uninstall')).toHaveLength(1);
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     expect(errorLine).toContain('Stara usluga je već zaustavljena; pokrenite Setup ponovo');
     await fs.rm(env.dir, { recursive: true, force: true });
   });
@@ -828,7 +884,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     expect(calls).toEqual([]);
     expect(existsSync(env.envPath)).toBe(false);
     expect(existsSync(path.join(env.root, 'data'))).toBe(false);
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     expect(errorLine).toContain('Neispravna verzija');
     await fs.rm(env.dir, { recursive: true, force: true });
   });
@@ -859,7 +918,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     });
     expect(code).toBe(1);
     expect(calls).toEqual([]);
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     expect(errorLine).toContain('Nedostaje program usluge');
     await fs.rm(env.dir, { recursive: true, force: true });
   });
@@ -891,7 +953,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     expect(log).toContain('sc.exe config');
     expect(log).toContain('izlazni kod 5');
     expect(log).toContain('stderr: Access is denied.');
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     expect(errorLine).toMatch(/^Korak „.+” nije uspeo \(izlazni kod 5\)\.[^\r\n]+\r?\n$/);
     await fs.rm(env.dir, { recursive: true, force: true });
   });
@@ -908,7 +973,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     });
 
     expect(code).toBe(1);
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     expect(errorLine).toContain('gateway se nije javio');
     expect(errorLine.trim().split(/\r?\n/)).toHaveLength(1);
     await fs.rm(env.dir, { recursive: true, force: true });
@@ -918,7 +986,10 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     const env = await setup();
     const code = await main(['--root', env.root, '--unknown-option']);
     expect(code).toBe(1);
-    const errorLine = await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8');
+    const errorLine = await fs.readFile(
+      path.join(env.root, 'logs', 'install-last-error.txt'),
+      'utf8'
+    );
     expect(errorLine).toContain('Podešavanje nije uspelo');
     expect(errorLine).toContain('Unknown option');
     await fs.rm(env.dir, { recursive: true, force: true });
@@ -980,15 +1051,17 @@ describe('filesystem steps (real temp dir)', () => {
     const envPath = path.join(dir, '.env');
     const synced: string[] = [];
     const open = fsPromises.open.bind(fsPromises);
-    const spy = vi.spyOn(fsPromises, 'open').mockImplementation(async (...a: Parameters<typeof open>) => {
-      const h = await open(...a);
-      const sync = h.sync.bind(h);
-      h.sync = async () => {
-        synced.push(String(a[0]));
-        await sync();
-      };
-      return h;
-    });
+    const spy = vi
+      .spyOn(fsPromises, 'open')
+      .mockImplementation(async (...a: Parameters<typeof open>) => {
+        const h = await open(...a);
+        const sync = h.sync.bind(h);
+        h.sync = async () => {
+          synced.push(String(a[0]));
+          await sync();
+        };
+        return h;
+      });
     const froms: string[] = [];
     const rename = async (from: string, to: string) => {
       expect(synced).toContain(from);
@@ -1051,7 +1124,9 @@ describe('filesystem steps (real temp dir)', () => {
 
     const symlink = vi.spyOn(fs, 'symlink').mockRejectedValueOnce(new Error('EPERM symlink'));
     try {
-      await expect(pointCurrentAt({ installsRoot: root }, '1.4.0')).rejects.toThrow('EPERM symlink');
+      await expect(pointCurrentAt({ installsRoot: root }, '1.4.0')).rejects.toThrow(
+        'EPERM symlink'
+      );
     } finally {
       symlink.mockRestore();
     }

@@ -35,14 +35,14 @@ export function registerFontRoutes(gateway: FastifyInstance): void {
     try {
       body = readFileSync(new URL(`../assets/fonts/${file}`, import.meta.url));
     } catch (error) {
-      gateway.log.warn({ file, err: error }, 'Geist font file missing; pages fall back to system fonts');
+      gateway.log.warn(
+        { file, err: error },
+        'Geist font file missing; pages fall back to system fonts'
+      );
       continue;
     }
     gateway.get(url, async (_request, reply) =>
-      reply
-        .type('font/woff2')
-        .header('cache-control', 'public, max-age=604800')
-        .send(body)
+      reply.type('font/woff2').header('cache-control', 'public, max-age=604800').send(body)
     );
   }
 }

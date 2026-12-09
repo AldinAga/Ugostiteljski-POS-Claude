@@ -97,7 +97,9 @@ export interface ShutdownOptions {
 export const RESTART_EXIT_CODE = 75;
 
 /** The one way main.ts asks for the post-link restart, so a test can pin the exit code it asks for. */
-export function requestCloudLinkRestart(shutdown: (signal: string, code?: number) => unknown): void {
+export function requestCloudLinkRestart(
+  shutdown: (signal: string, code?: number) => unknown
+): void {
   void shutdown('cloud-link', RESTART_EXIT_CODE);
 }
 

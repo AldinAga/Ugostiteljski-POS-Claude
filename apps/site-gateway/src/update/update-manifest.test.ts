@@ -18,7 +18,10 @@ function generateKeyPair() {
   };
 }
 
-function buildManifest(privateKeyB64: string, overrides: Partial<UpdateManifestPayload> = {}): UpdateManifest {
+function buildManifest(
+  privateKeyB64: string,
+  overrides: Partial<UpdateManifestPayload> = {}
+): UpdateManifest {
   const payload: UpdateManifestPayload = {
     version: '1.2.3',
     channel: 'pilot',
@@ -68,8 +71,12 @@ describe('verifyManifestWithKeys (keyId rotation)', () => {
   const keys = parseTrustedKeys(`old-1:${oldKey.publicKey}, new-2:${newKey.publicKey}`);
 
   it('verifies with the key named by keyId, for both old and new keys', () => {
-    expect(verifyManifestWithKeys(buildManifest(oldKey.privateKey, { keyId: 'old-1' }), keys)).toEqual({ ok: true });
-    expect(verifyManifestWithKeys(buildManifest(newKey.privateKey, { keyId: 'new-2' }), keys)).toEqual({ ok: true });
+    expect(
+      verifyManifestWithKeys(buildManifest(oldKey.privateKey, { keyId: 'old-1' }), keys)
+    ).toEqual({ ok: true });
+    expect(
+      verifyManifestWithKeys(buildManifest(newKey.privateKey, { keyId: 'new-2' }), keys)
+    ).toEqual({ ok: true });
   });
 
   it('rejects an unknown keyId with a readable reason, even if the signature is valid for a trusted key', () => {
@@ -82,7 +89,10 @@ describe('verifyManifestWithKeys (keyId rotation)', () => {
 
   it('does not fall back to another key when keyId names the wrong one', () => {
     const m = buildManifest(newKey.privateKey, { keyId: 'old-1' });
-    expect(verifyManifestWithKeys(m, keys)).toEqual({ ok: false, reason: 'manifest signature verification failed' });
+    expect(verifyManifestWithKeys(m, keys)).toEqual({
+      ok: false,
+      reason: 'manifest signature verification failed',
+    });
   });
 
   it('rejects a manifest with a missing or empty keyId', () => {
@@ -106,7 +116,9 @@ describe('verifyManifestWithKeys (keyId rotation)', () => {
 
   it('keeps the legacy bare key working for any keyId', () => {
     const legacy = parseTrustedKeys(oldKey.publicKey);
-    expect(verifyManifestWithKeys(buildManifest(oldKey.privateKey, { keyId: 'whatever' }), legacy)).toEqual({ ok: true });
+    expect(
+      verifyManifestWithKeys(buildManifest(oldKey.privateKey, { keyId: 'whatever' }), legacy)
+    ).toEqual({ ok: true });
   });
 });
 

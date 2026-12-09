@@ -97,7 +97,10 @@ export class ObjectStorageService {
   /** Rejects any key that would escape localUploadsDir via '..' or an absolute path segment. */
   private resolveLocalPath(key: string): string {
     const resolved = normalize(join(this.localUploadsDir, key));
-    if (!resolved.startsWith(normalize(this.localUploadsDir) + sep) && resolved !== normalize(this.localUploadsDir)) {
+    if (
+      !resolved.startsWith(normalize(this.localUploadsDir) + sep) &&
+      resolved !== normalize(this.localUploadsDir)
+    ) {
       throw new ServiceUnavailableException('Invalid object key');
     }
     return resolved;

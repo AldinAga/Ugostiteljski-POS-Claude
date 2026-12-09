@@ -459,7 +459,13 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
     seedStore(store);
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), MetricsModule, StorageModule, OrdersModule],
+      imports: [
+        DatabaseModule,
+        ConfigModule.forRoot({ isGlobal: true }),
+        MetricsModule,
+        StorageModule,
+        OrdersModule,
+      ],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
     })
       .overrideProvider(DRIZZLE_DB)

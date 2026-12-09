@@ -114,7 +114,12 @@ async function checkProfile(deps: PreflightDeps): Promise<Check> {
     // The firewall rule is profile=private only, so anything but Private (a domain network, or
     // no answer at all) leaves the tills outside it.
     if (categories.includes('public')) {
-      return { id: 'profile', level: 'warn', title: 'Mreža je označena kao javna', fix: PROFILE_FIX };
+      return {
+        id: 'profile',
+        level: 'warn',
+        title: 'Mreža je označena kao javna',
+        fix: PROFILE_FIX,
+      };
     }
     if (categories.length === 0 || categories.some((c) => c !== 'private')) {
       return {
@@ -289,10 +294,15 @@ export function parseServiceRunning(scOutput: string): boolean {
 
 function readServiceRunning(): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile('sc.exe', ['query', SERVICE_NAME], { timeout: 15000, windowsHide: true }, (err, stdout) => {
-      // Exit 1060 (no such service) or any failure: not a running gateway.
-      resolve(!err && parseServiceRunning(stdout));
-    });
+    execFile(
+      'sc.exe',
+      ['query', SERVICE_NAME],
+      { timeout: 15000, windowsHide: true },
+      (err, stdout) => {
+        // Exit 1060 (no such service) or any failure: not a running gateway.
+        resolve(!err && parseServiceRunning(stdout));
+      }
+    );
   });
 }
 

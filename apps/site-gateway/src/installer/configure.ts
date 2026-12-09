@@ -270,7 +270,9 @@ export function checkAcl(root: string, icaclsOutput: string): string | null {
     // (seen on Windows 11: BUILTIN\Administrators listed on two lines).
     if (principal && !principals.includes(principal)) principals.push(principal);
   }
-  const open = principals.some((p) => /\b(everyone|users|authenticated users|creator owner)\b/i.test(p));
+  const open = principals.some((p) =>
+    /\b(everyone|users|authenticated users|creator owner)\b/i.test(p)
+  );
   return principals.length === 3 && !open
     ? null
     : `Prava pristupa nad folderom ${root} nisu ograničena na SYSTEM, Administratore i LocalService (nađeno: ${principals.join(', ') || 'ništa'}).`;
@@ -638,9 +640,13 @@ export interface ConfigureDependencies {
 /** Null when `dir` is an absolute Windows path that is safe to treat as the install root. */
 export function rootProblem(root: string): string | null {
   const norm = win.normalize(root).replace(/[\\/]+$/, '');
-  if (!/^[A-Za-z]:[\\/]/.test(root)) return `--root mora biti apsolutna putanja sa oznakom diska: „${root}”.`;
+  if (!/^[A-Za-z]:[\\/]/.test(root))
+    return `--root mora biti apsolutna putanja sa oznakom diska: „${root}”.`;
   if (root.split(/[\\/]/).includes('..')) return `--root ne sme da sadrži „..”: „${root}”.`;
-  if (win.parse(norm).root.replace(/[\\/]+$/, '') === norm || win.basename(norm).toLowerCase() !== 'gateway') {
+  if (
+    win.parse(norm).root.replace(/[\\/]+$/, '') === norm ||
+    win.basename(norm).toLowerCase() !== 'gateway'
+  ) {
     return `--root mora biti folder pod imenom Gateway (ne koren diska): „${root}”.`;
   }
   return null;
@@ -652,7 +658,11 @@ export function rootProblem(root: string): string | null {
  * `current` is deliberately not listed; it is our own junction.
  */
 export function reparseProblem(root: string, lstat: typeof lstatSync = lstatSync): string | null {
-  const dirs = [path.dirname(root), root, ...['logs', 'installs', 'data'].map((n) => path.join(root, n))];
+  const dirs = [
+    path.dirname(root),
+    root,
+    ...['logs', 'installs', 'data'].map((n) => path.join(root, n)),
+  ];
   for (const dir of dirs) {
     let isLink = false;
     try {
@@ -660,7 +670,8 @@ export function reparseProblem(root: string, lstat: typeof lstatSync = lstatSync
     } catch {
       continue; // absent: created later, by us
     }
-    if (isLink) return `Folder ${dir} je veza (junction ili symlink); instalacija se prekida iz bezbednosnih razloga.`;
+    if (isLink)
+      return `Folder ${dir} je veza (junction ili symlink); instalacija se prekida iz bezbednosnih razloga.`;
   }
   return null;
 }
@@ -786,7 +797,8 @@ export async function main(
       r = await runSteps(retireSteps({ app }), exec, log);
       if (r.ok || r.index >= 1) oldServiceStopped = true;
       if (!r.ok) return fail(failureLine(r, logFile));
-      const sleep = dependencies.sleep ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms)));
+      const sleep =
+        dependencies.sleep ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms)));
       if (!(await waitForServiceGone(exec, log, sleep))) {
         return fail(
           'Stara usluga je i dalje označena za brisanje. Zatvorite prozor Usluge (services.msc) i pokrenite Setup ponovo.'

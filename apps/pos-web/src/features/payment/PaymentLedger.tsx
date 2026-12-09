@@ -11,6 +11,7 @@ const METHOD_LABEL: Record<PaymentRecord['methodType'], string> = {
   card: 'Kartica',
 };
 
+// eslint-disable-next-line react-refresh/only-export-components -- pure helper, imported by tests and sibling modules
 export function paymentChipLabel(payment: PaymentRecord, currency: string): string {
   return `${METHOD_LABEL[payment.methodType] ?? payment.methodType} ${formatMinor(payment.amountMinor, currency)}`;
 }

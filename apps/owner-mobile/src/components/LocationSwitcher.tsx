@@ -17,9 +17,9 @@ export function LocationSwitcher({ reportLocationName }: { reportLocationName?: 
   // A single-site tenant has nothing to switch between.
   if (locations.length < 2) return null;
 
-  const current = reportLocationName ?? (
-    scope === 'all' ? ALL_LABEL : (locations.find((l) => l.id === scope)?.name ?? ALL_LABEL)
-  );
+  const current =
+    reportLocationName ??
+    (scope === 'all' ? ALL_LABEL : (locations.find((l) => l.id === scope)?.name ?? ALL_LABEL));
   const options = [{ id: 'all', name: ALL_LABEL }, ...locations];
 
   return (

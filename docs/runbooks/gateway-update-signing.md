@@ -17,6 +17,7 @@ Skripte su u `apps/site-gateway/installer/signing/`. Sve komande se pokrecu iz `
 
    Folder za kljuceve je podrazumevano `%USERPROFILE%\ugpos-signing-keys`. Drugi folder zadaj sa
    `--out <folder>`. Skripta odbija svaki folder unutar git repozitorijuma.
+
 3. Unesi lozinku (najmanje 12 znakova) dva puta. Za automatizaciju postoji `UGPOS_SIGN_PASSPHRASE`,
    ali za rucno potpisivanje ukucaj lozinku u prompt da ne ostane u istoriji komandi.
 4. Skripta ispisuje liniju oblika `rel-2026-1:MCowBQYDK2Vw...`. To je javni kljuc. Upisi je u
@@ -58,6 +59,7 @@ sifrovan lozinkom; disk stiti ostatak (lozinke u istoriji, `out/` sa buildom).
    `--channel` je `internal`, `pilot` ili `stable` (prvo internal, pa pilot, pa stable).
    `--bundle-url` mora biti https i mora pokazivati na cloud-api adresu tog zipa.
    `keyId` se uzima iz imena fajla; drugaciji zadaj sa `--key-id`.
+
 3. Skripta sama proverava SHA-256 i velicinu zipa prema manifestu i ne potpisuje ako se ne poklapaju.
    Odbija i da prepise verziju koja vec postoji u izlaznom folderu (`--force` samo svesno).
 4. Rezultat: `D:\release-staging\pilot\site-gateway\<verzija>\` sa `bundle-<verzija>.zip` i
@@ -91,12 +93,14 @@ Radi se planski (npr. jednom godisnje) ili kad se kljuc zameni iz opreza.
 ## 7. Kljuc izgubljen ili ukraden
 
 Izgubljen, a nema kopije ili lozinke:
+
 - Postojeci Gateway-i rade dalje, ali se ne mogu azurirati preko ovog kanala.
 - Generisi novi kljuc i izdaj NOV instalater sa novim javnim kljucem; Gateway-i se rucno
   reinstaliraju ili azuriraju tim instalaterom na licu mesta.
 - Prvo proveri kopije i lozinku (USB, sef, menadzer lozinki) pre nego sto proglasis kljuc izgubljenim.
 
 Ukraden ili sumnja na kompromitaciju (fajl i lozinka, ili masina):
+
 1. Odmah prestani da potpisujes tim kljucem i obavesti sve koji odrzavaju sajtove.
 2. Napadac sa ukradenim kljucem moze da potpise sta hoce, ali ga mora i servirati. Privremeno iskljuci
    servirenje azuriranja: isprazni `${UPDATES_DIR}` ili zaustavi rutu u cloud-api.

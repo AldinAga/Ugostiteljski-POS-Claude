@@ -129,9 +129,9 @@ describe('runPreflight', () => {
       expect(c.level, JSON.stringify(categories)).toBe('warn');
       expect(c.title).not.toBe('Mreža je privatna');
     }
-    expect((await check('profile', deps({ networkCategories: async () => ['Private'] }))).level).toBe(
-      'ok'
-    );
+    expect(
+      (await check('profile', deps({ networkCategories: async () => ['Private'] }))).level
+    ).toBe('ok');
   });
 
   it('profile: a PowerShell that fails is a warn with the reason, never ok', async () => {
@@ -188,9 +188,13 @@ describe('runPreflight', () => {
     expect(fresh.level).toBe('error');
     expect(fresh.fix).toBe('Port 13100 koristi drugi program; zatvorite ga ili nas pozovite.');
 
-    const upgrade = await check('port', { ...busy, serviceRunning: async () => true }, {
-      upgrade: true,
-    });
+    const upgrade = await check(
+      'port',
+      { ...busy, serviceRunning: async () => true },
+      {
+        upgrade: true,
+      }
+    );
     expect(upgrade.level).toBe('ok');
     expect(upgrade.title).toContain('koristi ga postojeći gateway; biće zamenjen');
   });
@@ -203,7 +207,15 @@ describe('runPreflight', () => {
         },
         serviceRunning,
       });
-    expect((await check('port', busy(async () => false), { upgrade: true })).level).toBe('error');
+    expect(
+      (
+        await check(
+          'port',
+          busy(async () => false),
+          { upgrade: true }
+        )
+      ).level
+    ).toBe('error');
     // A crashed service probe must not turn into "existing gateway".
     const crashed = await check(
       'port',
@@ -216,7 +228,9 @@ describe('runPreflight', () => {
   });
 
   it('parseServiceRunning reads the numeric state, not the localized word', () => {
-    expect(parseServiceRunning('SERVICE_NAME: X\n        STATE              : 4  RUNNING\n')).toBe(true);
+    expect(parseServiceRunning('SERVICE_NAME: X\n        STATE              : 4  RUNNING\n')).toBe(
+      true
+    );
     expect(parseServiceRunning('        ZUSTAND            : 4  AUSGEFÜHRT\n')).toBe(true);
     expect(parseServiceRunning('        STATE              : 1  STOPPED\n')).toBe(false);
     expect(parseServiceRunning('')).toBe(false);

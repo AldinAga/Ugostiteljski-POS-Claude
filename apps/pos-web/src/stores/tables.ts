@@ -12,12 +12,7 @@ export interface Area {
 }
 
 export type TableStatus =
-  | 'available'
-  | 'occupied'
-  | 'reserved'
-  | 'cleaning'
-  | 'maintenance'
-  | 'closed';
+  'available' | 'occupied' | 'reserved' | 'cleaning' | 'maintenance' | 'closed';
 
 export type TableShape = 'round' | 'square' | 'rectangle';
 

@@ -58,7 +58,10 @@ export default function LocationsComparePage() {
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
   const dashboardQuery = useOwnerDashboard(tenantId, { enabled: Boolean(tenantId) && canView });
-  const byLocation = dashboardQuery.data?.byLocation ?? [];
+  const byLocation = useMemo(
+    () => dashboardQuery.data?.byLocation ?? [],
+    [dashboardQuery.data?.byLocation]
+  );
 
   const sorted = useMemo(
     () => sortLocations(byLocation, sortKey, sortDirection),

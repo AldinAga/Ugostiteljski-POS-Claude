@@ -63,7 +63,12 @@ describe('guardedStart: rollback that does not depend on the application importi
   it('healthy import: runs main with the counted marker', async () => {
     await writePendingUpdate(layout, marker({ bootCount: 0 }));
     const start = vi.fn().mockResolvedValue(undefined);
-    await guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: async () => start });
+    await guardedStart({
+      installsRoot: root,
+      logger: logger(),
+      restart,
+      loadMain: async () => start,
+    });
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ bootCount: 1 }), root);
     expect(restart).not.toHaveBeenCalled();
     expect(await getCurrentVersion(layout)).toBe('2.0.0');
@@ -80,7 +85,12 @@ describe('guardedStart: rollback that does not depend on the application importi
 
   it('no known install root: main starts with undefined, so it counts the boot itself', async () => {
     const start = vi.fn().mockResolvedValue(undefined);
-    await guardedStart({ installsRoot: null, logger: logger(), restart, loadMain: async () => start });
+    await guardedStart({
+      installsRoot: null,
+      logger: logger(),
+      restart,
+      loadMain: async () => start,
+    });
     expect(start).toHaveBeenCalledWith(undefined, null);
   });
 
@@ -104,14 +114,24 @@ describe('guardedStart: rollback that does not depend on the application importi
       ).rejects.toThrow('fastify');
       expect((await readPendingUpdate(layout))?.bootCount).toBe(n);
     }
-    await guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: brokenImport }).catch(() => {});
+    await guardedStart({
+      installsRoot: root,
+      logger: logger(),
+      restart,
+      loadMain: brokenImport,
+    }).catch(() => {});
     expect(await readPendingUpdate(layout)).toBeNull();
     expect(restart).not.toHaveBeenCalled();
   });
 
   it('passes the resolved installs root on to main', async () => {
     const start = vi.fn().mockResolvedValue(undefined);
-    await guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: async () => start });
+    await guardedStart({
+      installsRoot: root,
+      logger: logger(),
+      restart,
+      loadMain: async () => start,
+    });
     expect(start).toHaveBeenCalledWith(null, root);
   });
 
@@ -121,7 +141,12 @@ describe('guardedStart: rollback that does not depend on the application importi
     await fs.mkdir(path.join(root, 'installs', '3.0.0.tmp'));
     await fs.mkdir(path.join(root, 'current.new'));
     const start = vi.fn().mockResolvedValue(undefined);
-    await guardedStart({ installsRoot: root, logger: logger(), restart, loadMain: async () => start });
+    await guardedStart({
+      installsRoot: root,
+      logger: logger(),
+      restart,
+      loadMain: async () => start,
+    });
     expect(await getCurrentVersion(layout)).toBe('1.0.0');
     expect(await fs.readdir(path.join(root, 'installs'))).not.toContain('3.0.0.tmp');
     await expect(fs.lstat(path.join(root, 'current.new'))).rejects.toThrow();

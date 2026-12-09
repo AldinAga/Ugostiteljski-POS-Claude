@@ -113,7 +113,11 @@ export default function UnitsOfMeasurePage() {
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {canManage && showForm && (
-        <form key={editing?.id ?? 'create'} onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
+        <form
+          key={editing?.id ?? 'create'}
+          onSubmit={onSubmit}
+          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
+        >
           <input
             name="code"
             defaultValue={editing?.code ?? ''}

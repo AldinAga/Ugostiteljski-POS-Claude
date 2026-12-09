@@ -154,7 +154,8 @@ export default function DashboardSidebar({
     const returnTo = returnFocusRef?.current;
     const aside = asideRef.current;
     const shell = aside?.parentElement;
-    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1024px)') : null;
+    const mq =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1024px)') : null;
     if (mq?.matches) {
       onMobileClose();
       return;
@@ -168,7 +169,11 @@ export default function DashboardSidebar({
     // for browsers without it, and the Tab handler below is the keyboard one.
     const behind = [...Array.from(shell?.children ?? []), document.getElementById('global-footer')]
       .filter((el): el is Element => el !== null && el !== aside && el !== backdropRef.current)
-      .map((el) => ({ el, inert: el.getAttribute('inert'), hidden: el.getAttribute('aria-hidden') }));
+      .map((el) => ({
+        el,
+        inert: el.getAttribute('inert'),
+        hidden: el.getAttribute('aria-hidden'),
+      }));
     behind.forEach(({ el }) => {
       el.setAttribute('inert', '');
       el.setAttribute('aria-hidden', 'true');
@@ -258,7 +263,11 @@ export default function DashboardSidebar({
         <div className="flex flex-col h-full">
           {/* Brand */}
           <div className="flex items-center justify-between h-16 px-4 border-b border-gray-200 dark:border-gray-700">
-            <Link href="/" onClick={onMobileClose} className={`flex min-w-0 items-center gap-2.5 ${railHide}`}>
+            <Link
+              href="/"
+              onClick={onMobileClose}
+              className={`flex min-w-0 items-center gap-2.5 ${railHide}`}
+            >
               {logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -272,7 +281,10 @@ export default function DashboardSidebar({
                 </span>
               )}
               {/* 15px: at 18px the name needed 167px of the 149px left beside the logo and the toggle. */}
-              <span className="truncate font-bold text-[15px] admin-heading" title="Upravljanje lokalom">
+              <span
+                className="truncate font-bold text-[15px] admin-heading"
+                title="Upravljanje lokalom"
+              >
                 Upravljanje lokalom
               </span>
             </Link>

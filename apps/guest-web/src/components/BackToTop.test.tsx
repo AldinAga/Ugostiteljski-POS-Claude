@@ -71,10 +71,14 @@ describe('BackToTop', () => {
     const sheet = document.createElement('div');
     sheet.setAttribute('aria-modal', 'true');
     try {
-      await act(async () => { document.body.appendChild(sheet); });
+      await act(async () => {
+        document.body.appendChild(sheet);
+      });
       expect(button()).toBeNull();
     } finally {
-      await act(async () => { sheet.remove(); });
+      await act(async () => {
+        sheet.remove();
+      });
     }
     expect(button()).not.toBeNull();
   });

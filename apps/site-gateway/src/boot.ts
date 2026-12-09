@@ -4,8 +4,16 @@ import { RESTART_EXIT_CODE } from './core/shutdown.js';
 import type { Logger } from './core/logger.js';
 
 // pino is an application dependency and may be exactly what a broken update lacks.
-const log = (level: string) => (...args: unknown[]) => console.error(`[${level}]`, ...args);
-const logger = { info: log('info'), warn: log('warn'), error: log('error'), debug: () => {} } as unknown as Logger;
+const log =
+  (level: string) =>
+  (...args: unknown[]) =>
+    console.error(`[${level}]`, ...args);
+const logger = {
+  info: log('info'),
+  warn: log('warn'),
+  error: log('error'),
+  debug: () => {},
+} as unknown as Logger;
 
 guardedStart({
   installsRoot: await resolveInstallsRoot(),

@@ -37,21 +37,24 @@ describe('gateway fonts', () => {
     db.close();
   });
 
-  it.each(FONT_URLS)('%s serves a cacheable WOFF2 without credentials on GET and HEAD', async (url) => {
-    const res = await app.inject({ method: 'GET', url });
-    expect(res.statusCode).toBe(200);
-    expect(res.headers['content-type']).toBe('font/woff2');
-    expect(res.headers['cache-control']).toBe('public, max-age=604800');
-    expect(res.rawPayload.length).toBeGreaterThan(1000);
-    // woff2 magic number.
-    expect(res.rawPayload.subarray(0, 4).toString('latin1')).toBe('wOF2');
+  it.each(FONT_URLS)(
+    '%s serves a cacheable WOFF2 without credentials on GET and HEAD',
+    async (url) => {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-type']).toBe('font/woff2');
+      expect(res.headers['cache-control']).toBe('public, max-age=604800');
+      expect(res.rawPayload.length).toBeGreaterThan(1000);
+      // woff2 magic number.
+      expect(res.rawPayload.subarray(0, 4).toString('latin1')).toBe('wOF2');
 
-    const head = await app.inject({ method: 'HEAD', url });
-    expect(head.statusCode).toBe(200);
-    expect(head.headers['content-type']).toBe('font/woff2');
-    expect(head.headers['cache-control']).toBe('public, max-age=604800');
-    expect(head.rawPayload.length).toBe(0);
-  });
+      const head = await app.inject({ method: 'HEAD', url });
+      expect(head.statusCode).toBe(200);
+      expect(head.headers['content-type']).toBe('font/woff2');
+      expect(head.headers['cache-control']).toBe('public, max-age=604800');
+      expect(head.rawPayload.length).toBe(0);
+    }
+  );
 
   it('denies neighbouring paths without credentials', async () => {
     for (const url of [
@@ -118,7 +121,9 @@ describe('gateway fonts when a file is missing from the image', () => {
     const { registerFontRoutes } = await import('./fonts.js');
     const warn = vi.fn();
     const get = vi.fn();
-    expect(() => registerFontRoutes({ log: { warn }, get } as unknown as FastifyInstance)).not.toThrow();
+    expect(() =>
+      registerFontRoutes({ log: { warn }, get } as unknown as FastifyInstance)
+    ).not.toThrow();
     expect(warn).toHaveBeenCalledTimes(FONT_URLS.length);
     expect(get).not.toHaveBeenCalled();
   });

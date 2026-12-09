@@ -46,7 +46,9 @@ it('blocks the order form and retains an invalid date even before blur', () => {
   fireEvent.click(submit);
   expect(createOrder).not.toHaveBeenCalled();
   expect(date.value).toBe('31.02.2026.');
-  expect(screen.getByRole('alert').textContent).toMatch(/^Unesite datum kao \d{2}\.\d{2}\.\d{4}\.$/);
+  expect(screen.getByRole('alert').textContent).toMatch(
+    /^Unesite datum kao \d{2}\.\d{2}\.\d{4}\.$/
+  );
 });
 
 it('submits the order with no delivery date after the optional field is cleared', async () => {
@@ -55,7 +57,11 @@ it('submits the order with no delivery date after the optional field is cleared'
   fireEvent.change(date, { target: { value: '31.02.2026.' } });
   fireEvent.change(date, { target: { value: '' } });
   fireEvent.click(submit);
-  await waitFor(() => expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({
-    expectedDeliveryDate: undefined,
-  })));
+  await waitFor(() =>
+    expect(createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedDeliveryDate: undefined,
+      })
+    )
+  );
 });

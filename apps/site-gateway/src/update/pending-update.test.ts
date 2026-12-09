@@ -106,7 +106,9 @@ describe('pending update, across the restart', () => {
     });
     expect(await getCurrentVersion(layout)).toBe('1.0.0');
     expect(await readPendingUpdate(layout)).toBeNull();
-    expect(await fs.readFile(path.join(root, '.env'), 'utf8')).toContain('UPDATE_CURRENT_VERSION=1.0.0');
+    expect(await fs.readFile(path.join(root, '.env'), 'utf8')).toContain(
+      'UPDATE_CURRENT_VERSION=1.0.0'
+    );
     expect(restart).toHaveBeenCalledTimes(1);
     expect(log.error).toHaveBeenCalledWith(
       expect.objectContaining({ from: '1.0.0', to: '2.0.0', reason: expect.any(String) }),
@@ -126,7 +128,10 @@ describe('pending update, across the restart', () => {
     expect(restart).not.toHaveBeenCalled();
     expect(await readPendingUpdate(layout)).toBeNull();
     expect(await getCurrentVersion(layout)).toBe('2.0.0');
-    expect(log.error).toHaveBeenCalledWith(expect.objectContaining({ err: expect.anything() }), expect.any(String));
+    expect(log.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.anything() }),
+      expect.any(String)
+    );
   });
 
   it('boot 2 -> 3 is let through, boot 3 -> 4 rolls back (the limit is exactly MAX_BOOTS)', async () => {
@@ -246,7 +251,9 @@ describe('pending update, across the restart', () => {
       checkReady: async () => true,
       restart,
     });
-    expect(await fs.readFile(path.join(root, '.env'), 'utf8')).toContain(`UPDATE_CURRENT_VERSION=${to}\n`);
+    expect(await fs.readFile(path.join(root, '.env'), 'utf8')).toContain(
+      `UPDATE_CURRENT_VERSION=${to}\n`
+    );
   });
 
   it('the readiness probe goes to the address the gateway listens on', async () => {

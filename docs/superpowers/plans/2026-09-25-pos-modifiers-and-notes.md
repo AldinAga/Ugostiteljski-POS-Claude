@@ -36,11 +36,13 @@
 ### Task 1: Catalog list carries modifier groups (cloud-api)
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/catalog/catalog.service.ts` (imports; new method after `listProducts`)
 - Modify: `apps/cloud-api/src/modules/catalog/catalog.controller.ts` (`listProducts` handler, return statement)
 - Test: `apps/cloud-api/src/modules/catalog/catalog.service.spec.ts` (new `describe`)
 
 **Interfaces:**
+
 - Produces: `CatalogService.attachModifierGroups<T extends { id: string }>(tenantId: string, products: T[]): Promise<Array<T & { modifierGroups: CatalogModifierGroup[] }>>` and exported type
   `CatalogModifierGroup = { id: string; name: string; minSelect: number; maxSelect: number; isRequired: boolean; displayOrder: number; modifiers: Array<{ id: string; name: string; priceDeltaMinor: number; isDefault: boolean; displayOrder: number }> }`.
   `GET /catalog/products` items gain `modifierGroups` (possibly `[]`).
@@ -48,84 +50,135 @@
 - [ ] **Step 1: Write the failing tests** — append inside `describe('CatalogService', …)`:
 
 ```ts
-  describe('attachModifierGroups', () => {
-    // select().from().innerJoin().leftJoin().where() -> rows. The harness ignores predicates,
-    // which is why active-filtering is done in code (and asserted here), not in SQL.
-    function joinDb(rows: Row[]) {
-      const chain: any = {
-        from: jest.fn(() => chain),
-        innerJoin: jest.fn(() => chain),
-        leftJoin: jest.fn(() => chain),
-        where: jest.fn(() => Promise.resolve(rows)),
-      };
-      return makeDb({ select: jest.fn(() => chain) });
-    }
-    const g = (over: Row = {}) => ({
-      id: 'g-milk', name: 'Mleko', minSelect: 1, maxSelect: 1, isRequired: true,
-      displayOrder: 2, isActive: true, tenantId: 't1', ...over,
-    });
-    const m = (over: Row = {}) => ({
-      id: 'm-oat', groupId: 'g-milk', name: 'Ovseno', priceDeltaMinor: 5000,
-      isDefault: false, displayOrder: 3, isActive: true, ...over,
-    });
-
-    it('attaches active groups with active modifiers, ordered, using ONE query', async () => {
-      db = joinDb([
-        { productId: 'p1', linkOrder: 2, group: g(), modifier: m() },
-        { productId: 'p1', linkOrder: 2, group: g(), modifier: m({ id: 'm-none', name: 'Bez mleka', priceDeltaMinor: 0, isDefault: true, displayOrder: 1 }) },
-        { productId: 'p1', linkOrder: 1, group: g({ id: 'g-size', name: 'Veličina', minSelect: 0, isRequired: false, displayOrder: 1 }), modifier: m({ id: 'm-l', groupId: 'g-size', name: 'Velika', priceDeltaMinor: 20000, displayOrder: 3 }) },
-      ]);
-      service = new CatalogService(db);
-
-      const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
-
-      expect(db.select).toHaveBeenCalledTimes(1);
-      expect(p.modifierGroups.map((x) => x.id)).toEqual(['g-size', 'g-milk']);
-      expect(p.modifierGroups[1].modifiers.map((x) => x.name)).toEqual(['Bez mleka', 'Ovseno']);
-      expect(p.modifierGroups[1]).toMatchObject({ isRequired: true, minSelect: 1, maxSelect: 1 });
-    });
-
-    it('drops inactive groups and inactive modifiers', async () => {
-      db = joinDb([
-        { productId: 'p1', linkOrder: 1, group: g({ isActive: false }), modifier: m() },
-        { productId: 'p1', linkOrder: 2, group: g({ id: 'g-x', name: 'Dodaci' }), modifier: m({ id: 'm-off', groupId: 'g-x', isActive: false }) },
-        { productId: 'p1', linkOrder: 2, group: g({ id: 'g-x', name: 'Dodaci' }), modifier: m({ id: 'm-on', groupId: 'g-x' }) },
-      ]);
-      service = new CatalogService(db);
-
-      const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
-
-      expect(p.modifierGroups.map((x) => x.id)).toEqual(['g-x']);
-      expect(p.modifierGroups[0].modifiers.map((x) => x.id)).toEqual(['m-on']);
-    });
-
-    it('gives a product without groups an empty list and skips the query for an empty page', async () => {
-      db = joinDb([]);
-      service = new CatalogService(db);
-
-      const [p] = await service.attachModifierGroups('t1', [{ id: 'p-plain' }]);
-      expect(p.modifierGroups).toEqual([]);
-
-      db.select.mockClear();
-      expect(await service.attachModifierGroups('t1', [])).toEqual([]);
-      expect(db.select).not.toHaveBeenCalled();
-    });
-
-    it('keeps a group whose only modifiers are inactive out of the list (nothing to choose)', async () => {
-      db = joinDb([{ productId: 'p1', linkOrder: 1, group: g(), modifier: m({ isActive: false }) }]);
-      service = new CatalogService(db);
-      const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
-      expect(p.modifierGroups).toEqual([]);
-    });
+describe('attachModifierGroups', () => {
+  // select().from().innerJoin().leftJoin().where() -> rows. The harness ignores predicates,
+  // which is why active-filtering is done in code (and asserted here), not in SQL.
+  function joinDb(rows: Row[]) {
+    const chain: any = {
+      from: jest.fn(() => chain),
+      innerJoin: jest.fn(() => chain),
+      leftJoin: jest.fn(() => chain),
+      where: jest.fn(() => Promise.resolve(rows)),
+    };
+    return makeDb({ select: jest.fn(() => chain) });
+  }
+  const g = (over: Row = {}) => ({
+    id: 'g-milk',
+    name: 'Mleko',
+    minSelect: 1,
+    maxSelect: 1,
+    isRequired: true,
+    displayOrder: 2,
+    isActive: true,
+    tenantId: 't1',
+    ...over,
   });
+  const m = (over: Row = {}) => ({
+    id: 'm-oat',
+    groupId: 'g-milk',
+    name: 'Ovseno',
+    priceDeltaMinor: 5000,
+    isDefault: false,
+    displayOrder: 3,
+    isActive: true,
+    ...over,
+  });
+
+  it('attaches active groups with active modifiers, ordered, using ONE query', async () => {
+    db = joinDb([
+      { productId: 'p1', linkOrder: 2, group: g(), modifier: m() },
+      {
+        productId: 'p1',
+        linkOrder: 2,
+        group: g(),
+        modifier: m({
+          id: 'm-none',
+          name: 'Bez mleka',
+          priceDeltaMinor: 0,
+          isDefault: true,
+          displayOrder: 1,
+        }),
+      },
+      {
+        productId: 'p1',
+        linkOrder: 1,
+        group: g({
+          id: 'g-size',
+          name: 'Veličina',
+          minSelect: 0,
+          isRequired: false,
+          displayOrder: 1,
+        }),
+        modifier: m({
+          id: 'm-l',
+          groupId: 'g-size',
+          name: 'Velika',
+          priceDeltaMinor: 20000,
+          displayOrder: 3,
+        }),
+      },
+    ]);
+    service = new CatalogService(db);
+
+    const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
+
+    expect(db.select).toHaveBeenCalledTimes(1);
+    expect(p.modifierGroups.map((x) => x.id)).toEqual(['g-size', 'g-milk']);
+    expect(p.modifierGroups[1].modifiers.map((x) => x.name)).toEqual(['Bez mleka', 'Ovseno']);
+    expect(p.modifierGroups[1]).toMatchObject({ isRequired: true, minSelect: 1, maxSelect: 1 });
+  });
+
+  it('drops inactive groups and inactive modifiers', async () => {
+    db = joinDb([
+      { productId: 'p1', linkOrder: 1, group: g({ isActive: false }), modifier: m() },
+      {
+        productId: 'p1',
+        linkOrder: 2,
+        group: g({ id: 'g-x', name: 'Dodaci' }),
+        modifier: m({ id: 'm-off', groupId: 'g-x', isActive: false }),
+      },
+      {
+        productId: 'p1',
+        linkOrder: 2,
+        group: g({ id: 'g-x', name: 'Dodaci' }),
+        modifier: m({ id: 'm-on', groupId: 'g-x' }),
+      },
+    ]);
+    service = new CatalogService(db);
+
+    const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
+
+    expect(p.modifierGroups.map((x) => x.id)).toEqual(['g-x']);
+    expect(p.modifierGroups[0].modifiers.map((x) => x.id)).toEqual(['m-on']);
+  });
+
+  it('gives a product without groups an empty list and skips the query for an empty page', async () => {
+    db = joinDb([]);
+    service = new CatalogService(db);
+
+    const [p] = await service.attachModifierGroups('t1', [{ id: 'p-plain' }]);
+    expect(p.modifierGroups).toEqual([]);
+
+    db.select.mockClear();
+    expect(await service.attachModifierGroups('t1', [])).toEqual([]);
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('keeps a group whose only modifiers are inactive out of the list (nothing to choose)', async () => {
+    db = joinDb([{ productId: 'p1', linkOrder: 1, group: g(), modifier: m({ isActive: false }) }]);
+    service = new CatalogService(db);
+    const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
+    expect(p.modifierGroups).toEqual([]);
+  });
+});
 ```
 
 - [ ] **Step 2: Run to verify failure**
-  Run (in `apps/cloud-api`): `npx jest src/modules/catalog/catalog.service.spec.ts -t attachModifierGroups`
-  Expected: FAIL — `service.attachModifierGroups is not a function` (TS error on the missing method).
+      Run (in `apps/cloud-api`): `npx jest src/modules/catalog/catalog.service.spec.ts -t attachModifierGroups`
+      Expected: FAIL — `service.attachModifierGroups is not a function` (TS error on the missing method).
 
 - [ ] **Step 3: Implement** — in `catalog.service.ts` change the drizzle import to
-  `import { and, asc, count, eq, inArray } from 'drizzle-orm';`, add the exported type near the top of the file:
+      `import { and, asc, count, eq, inArray } from 'drizzle-orm';`, add the exported type near the top of the file:
 
 ```ts
 /** One modifier group as the POS needs it to render the "Stavka" picker. */
@@ -146,7 +199,7 @@ export interface CatalogModifierGroup {
 }
 ```
 
-  and this method directly after `listProducts`:
+and this method directly after `listProducts`:
 
 ```ts
   /**
@@ -218,13 +271,13 @@ export interface CatalogModifierGroup {
 ```
 
 - [ ] **Step 4: Wire the controller** — in `catalog.controller.ts` `listProducts`, replace
-  `return { data, meta: { page: currentPage, limit: perPage, total } };` with
+      `return { data, meta: { page: currentPage, limit: perPage, total } };` with
 
 ```ts
-    // The POS renders its modifier picker from this list (and caches it for offline use), so the
-    // groups travel with the page instead of costing one product-detail request per tap.
-    const withGroups = await this.catalogService.attachModifierGroups(tenantId, data);
-    return { data: withGroups, meta: { page: currentPage, limit: perPage, total } };
+// The POS renders its modifier picker from this list (and caches it for offline use), so the
+// groups travel with the page instead of costing one product-detail request per tap.
+const withGroups = await this.catalogService.attachModifierGroups(tenantId, data);
+return { data: withGroups, meta: { page: currentPage, limit: perPage, total } };
 ```
 
 - [ ] **Step 5: Run to verify pass** — `npx jest src/modules/catalog` → all pass.
@@ -236,133 +289,198 @@ export interface CatalogModifierGroup {
 ### Task 2: Group rules with defaults, and sync forwards modifiers + note (cloud-api)
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/orders/order.service.ts` (`priceFromCatalog`)
 - Modify: `apps/cloud-api/src/modules/sync/sync.service.ts` (`OrderItemAddedOfflinePayload`, `applyOrderItemAddedOffline`)
 - Test: `apps/cloud-api/src/modules/orders/order.service.spec.ts` (`capturingTx` + new cases), `apps/cloud-api/src/modules/sync/sync.service.spec.ts`
 
 **Interfaces:**
+
 - Consumes: step-1 `priceFromCatalog(tx, input, product, variant)` and `AddOrderItemInput.modifiers`.
 - Produces: sync payload fields `modifiers?: Array<{ modifierId: string; name: string; priceDeltaMinor?: number; quantity?: number }>` and `note?: string | null` (Task 4 writes exactly these).
 
 - [ ] **Step 1: Extend the test harness** — in `capturingTx`, add a `groupRows?: Row[]` option and serve it:
 
 ```ts
-        if (table === schema.modifierGroups) return opts.groupRows ?? [];
+if (table === schema.modifierGroups) return opts.groupRows ?? [];
 ```
 
-  and in the two existing step-1 tests that attach `g-extras` add
-  `groupRows: [{ id: 'g-extras', name: 'Dodaci', minSelect: 0, maxSelect: 3, isRequired: false, isActive: true }],`
-  (without it the group is unknown and the modifier is rejected — correct new behaviour).
+and in the two existing step-1 tests that attach `g-extras` add
+`groupRows: [{ id: 'g-extras', name: 'Dodaci', minSelect: 0, maxSelect: 3, isRequired: false, isActive: true }],`
+(without it the group is unknown and the modifier is rejected — correct new behaviour).
 
 - [ ] **Step 2: Write the failing tests** (inside `describe('addItem — server-side pricing (priceSource)')`):
 
 ```ts
-    const MILK = { id: 'g-milk', name: 'Mleko', minSelect: 1, maxSelect: 1, isRequired: true, isActive: true };
-    const milkRows = [
-      { id: 'm-none', groupId: 'g-milk', name: 'Bez mleka', priceDeltaMinor: 0, isDefault: true, isActive: true },
-      { id: 'm-oat', groupId: 'g-milk', name: 'Ovseno', priceDeltaMinor: 50, isDefault: false, isActive: true },
-    ];
-    const opts = { tenantId: 't1', priceSource: 'catalog' as const, discountAllowed: false };
+const MILK = {
+  id: 'g-milk',
+  name: 'Mleko',
+  minSelect: 1,
+  maxSelect: 1,
+  isRequired: true,
+  isActive: true,
+};
+const milkRows = [
+  {
+    id: 'm-none',
+    groupId: 'g-milk',
+    name: 'Bez mleka',
+    priceDeltaMinor: 0,
+    isDefault: true,
+    isActive: true,
+  },
+  {
+    id: 'm-oat',
+    groupId: 'g-milk',
+    name: 'Ovseno',
+    priceDeltaMinor: 50,
+    isDefault: false,
+    isActive: true,
+  },
+];
+const opts = { tenantId: 't1', priceSource: 'catalog' as const, discountAllowed: false };
 
-    it('applies the default of a required group when nothing is selected (QR guest sends no modifiers)', async () => {
-      const { tx, captured } = capturingTx({
-        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
-        groupRows: [MILK],
-        modifierRows: milkRows,
-      });
-      service = new OrderService(makeDb(tx));
-      await service.addItem('order-1', { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 }, opts);
-      expect(captured.modifiers).toEqual([expect.objectContaining({ modifierId: 'm-none', name: 'Bez mleka' })]);
-    });
+it('applies the default of a required group when nothing is selected (QR guest sends no modifiers)', async () => {
+  const { tx, captured } = capturingTx({
+    modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+    groupRows: [MILK],
+    modifierRows: milkRows,
+  });
+  service = new OrderService(makeDb(tx));
+  await service.addItem(
+    'order-1',
+    { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 },
+    opts
+  );
+  expect(captured.modifiers).toEqual([
+    expect.objectContaining({ modifierId: 'm-none', name: 'Bez mleka' }),
+  ]);
+});
 
-    it('rejects a required group that has no default when nothing is selected', async () => {
-      const { tx } = capturingTx({
-        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
-        groupRows: [MILK],
-        modifierRows: milkRows.map((r) => ({ ...r, isDefault: false })),
-      });
-      service = new OrderService(makeDb(tx));
-      await expect(
-        service.addItem('order-1', { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 }, opts)
-      ).rejects.toThrow(/„Mleko“: obavezan izbor/);
-    });
+it('rejects a required group that has no default when nothing is selected', async () => {
+  const { tx } = capturingTx({
+    modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+    groupRows: [MILK],
+    modifierRows: milkRows.map((r) => ({ ...r, isDefault: false })),
+  });
+  service = new OrderService(makeDb(tx));
+  await expect(
+    service.addItem(
+      'order-1',
+      { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 },
+      opts
+    )
+  ).rejects.toThrow(/„Mleko“: obavezan izbor/);
+});
 
-    it('rejects fewer than minSelect (min rule alone: group not required, has no default)', async () => {
-      const { tx } = capturingTx({
-        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-x' }],
-        groupRows: [{ id: 'g-x', name: 'Dodaci', minSelect: 2, maxSelect: 3, isRequired: false, isActive: true }],
-        modifierRows: [
-          { id: 'm-a', groupId: 'g-x', name: 'A', priceDeltaMinor: 0, isDefault: false, isActive: true },
-          { id: 'm-b', groupId: 'g-x', name: 'B', priceDeltaMinor: 0, isDefault: false, isActive: true },
+it('rejects fewer than minSelect (min rule alone: group not required, has no default)', async () => {
+  const { tx } = capturingTx({
+    modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-x' }],
+    groupRows: [
+      { id: 'g-x', name: 'Dodaci', minSelect: 2, maxSelect: 3, isRequired: false, isActive: true },
+    ],
+    modifierRows: [
+      {
+        id: 'm-a',
+        groupId: 'g-x',
+        name: 'A',
+        priceDeltaMinor: 0,
+        isDefault: false,
+        isActive: true,
+      },
+      {
+        id: 'm-b',
+        groupId: 'g-x',
+        name: 'B',
+        priceDeltaMinor: 0,
+        isDefault: false,
+        isActive: true,
+      },
+    ],
+  });
+  service = new OrderService(makeDb(tx));
+  await expect(
+    service.addItem(
+      'order-1',
+      {
+        productId: 'p-1',
+        productName: 'x',
+        quantity: 1,
+        unitPriceMinor: 1,
+        modifiers: [{ modifierId: 'm-a', name: 'A' }],
+      },
+      opts
+    )
+  ).rejects.toThrow(/„Dodaci“: izaberite najmanje 2/);
+});
+
+it('rejects more than maxSelect', async () => {
+  const { tx } = capturingTx({
+    modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+    groupRows: [MILK],
+    modifierRows: milkRows,
+  });
+  service = new OrderService(makeDb(tx));
+  await expect(
+    service.addItem(
+      'order-1',
+      {
+        productId: 'p-1',
+        productName: 'x',
+        quantity: 1,
+        unitPriceMinor: 1,
+        modifiers: [
+          { modifierId: 'm-none', name: 'a' },
+          { modifierId: 'm-oat', name: 'b' },
         ],
-      });
-      service = new OrderService(makeDb(tx));
-      await expect(
-        service.addItem(
-          'order-1',
-          { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1, modifiers: [{ modifierId: 'm-a', name: 'A' }] },
-          opts
-        )
-      ).rejects.toThrow(/„Dodaci“: izaberite najmanje 2/);
-    });
+      },
+      opts
+    )
+  ).rejects.toThrow(/„Mleko“: najviše 1/);
+});
 
-    it('rejects more than maxSelect', async () => {
-      const { tx } = capturingTx({
-        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
-        groupRows: [MILK],
-        modifierRows: milkRows,
-      });
-      service = new OrderService(makeDb(tx));
-      await expect(
-        service.addItem(
-          'order-1',
-          {
-            productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1,
-            modifiers: [{ modifierId: 'm-none', name: 'a' }, { modifierId: 'm-oat', name: 'b' }],
-          },
-          opts
-        )
-      ).rejects.toThrow(/„Mleko“: najviše 1/);
-    });
-
-    it('ignores an inactive required group (no default applied, no rejection)', async () => {
-      const { tx, captured } = capturingTx({
-        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
-        groupRows: [{ ...MILK, isActive: false }],
-        modifierRows: milkRows,
-      });
-      service = new OrderService(makeDb(tx));
-      await service.addItem('order-1', { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 }, opts);
-      expect(captured.modifiers).toBeUndefined();
-      expect(captured.item?.productName).toBe('Pica'); // stored — the assertion above is not vacuous
-    });
+it('ignores an inactive required group (no default applied, no rejection)', async () => {
+  const { tx, captured } = capturingTx({
+    modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+    groupRows: [{ ...MILK, isActive: false }],
+    modifierRows: milkRows,
+  });
+  service = new OrderService(makeDb(tx));
+  await service.addItem(
+    'order-1',
+    { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 },
+    opts
+  );
+  expect(captured.modifiers).toBeUndefined();
+  expect(captured.item?.productName).toBe('Pica'); // stored — the assertion above is not vacuous
+});
 ```
 
-  In `sync.service.spec.ts`, extend `itemEventDto`'s payload in a NEW test (copy the DTO and add fields):
+In `sync.service.spec.ts`, extend `itemEventDto`'s payload in a NEW test (copy the DTO and add fields):
 
 ```ts
-    it('forwards modifiers and the kitchen note to OrderService.addItem', async () => {
-      const chain = makeInsertChain([{ id: 'row-1' }]);
-      db.insert.mockReturnValueOnce({ values: chain.values });
-      const dto = {
-        ...itemEventDto,
-        eventId: '0f1c6d3a-9d0e-4b0b-9b1e-000000000077',
-        payload: {
-          ...(itemEventDto.payload as any),
-          modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 50, quantity: 1 }],
-          note: 'Bez šećera',
-        },
-      };
-      await service.ingestEvent(AUTHENTICATED_TENANT, dto as any);
-      expect(orderService.addItem).toHaveBeenCalledWith(
-        'client-order-uuid-1',
-        expect.objectContaining({
-          modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', quantity: 1 }],
-          note: 'Bez šećera',
-        }),
-        expect.objectContaining({ priceSource: 'catalog' })
-      );
-    });
+it('forwards modifiers and the kitchen note to OrderService.addItem', async () => {
+  const chain = makeInsertChain([{ id: 'row-1' }]);
+  db.insert.mockReturnValueOnce({ values: chain.values });
+  const dto = {
+    ...itemEventDto,
+    eventId: '0f1c6d3a-9d0e-4b0b-9b1e-000000000077',
+    payload: {
+      ...(itemEventDto.payload as any),
+      modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 50, quantity: 1 }],
+      note: 'Bez šećera',
+    },
+  };
+  await service.ingestEvent(AUTHENTICATED_TENANT, dto as any);
+  expect(orderService.addItem).toHaveBeenCalledWith(
+    'client-order-uuid-1',
+    expect.objectContaining({
+      modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', quantity: 1 }],
+      note: 'Bez šećera',
+    }),
+    expect.objectContaining({ priceSource: 'catalog' })
+  );
+});
 ```
 
 - [ ] **Step 3: Run to verify failure** — `npx jest src/modules/orders/order.service.spec.ts src/modules/sync/sync.service.spec.ts` → the new cases FAIL (default not applied, messages missing, sync drops fields).
@@ -370,78 +488,84 @@ export interface CatalogModifierGroup {
 - [ ] **Step 4: Implement `priceFromCatalog` group rules** — replace the whole `let modifiers …; if (input.modifiers?.length) { … }` block with:
 
 ```ts
-    // Group rules run for EVERY catalog product that has groups, even when the request carries
-    // no modifiers — otherwise sending nothing would bypass them. A group that needs a choice and
-    // got none takes its default: the QR guest menu sends no modifiers and every seeded coffee /
-    // pizza has a required group (see the spec's §4.4 note).
-    const requested = input.modifiers ?? [];
-    if (requested.some((m) => !m.modifierId)) {
-      throw new BadRequestException('Modifikator mora postojati u katalogu (nedostaje modifierId)');
-    }
-    const links = await tx
-      .select()
-      .from(schema.productModifierGroups)
-      .where(eq(schema.productModifierGroups.productId, product.id));
-    const groupIds: string[] = links.map((link: any) => link.groupId);
-    const groups: any[] = groupIds.length
-      ? (
-          await tx.select().from(schema.modifierGroups).where(inArray(schema.modifierGroups.id, groupIds))
-        ).filter((g: any) => g.isActive !== false)
-      : [];
-    const activeGroupIds = groups.map((g) => g.id);
-    const rows: any[] = activeGroupIds.length
-      ? (
-          await tx.select().from(schema.modifiers).where(inArray(schema.modifiers.groupId, activeGroupIds))
-        ).filter((row: any) => row.isActive !== false)
-      : [];
-    const byId = new Map(rows.map((row) => [row.id, row]));
+// Group rules run for EVERY catalog product that has groups, even when the request carries
+// no modifiers — otherwise sending nothing would bypass them. A group that needs a choice and
+// got none takes its default: the QR guest menu sends no modifiers and every seeded coffee /
+// pizza has a required group (see the spec's §4.4 note).
+const requested = input.modifiers ?? [];
+if (requested.some((m) => !m.modifierId)) {
+  throw new BadRequestException('Modifikator mora postojati u katalogu (nedostaje modifierId)');
+}
+const links = await tx
+  .select()
+  .from(schema.productModifierGroups)
+  .where(eq(schema.productModifierGroups.productId, product.id));
+const groupIds: string[] = links.map((link: any) => link.groupId);
+const groups: any[] = groupIds.length
+  ? (
+      await tx
+        .select()
+        .from(schema.modifierGroups)
+        .where(inArray(schema.modifierGroups.id, groupIds))
+    ).filter((g: any) => g.isActive !== false)
+  : [];
+const activeGroupIds = groups.map((g) => g.id);
+const rows: any[] = activeGroupIds.length
+  ? (
+      await tx
+        .select()
+        .from(schema.modifiers)
+        .where(inArray(schema.modifiers.groupId, activeGroupIds))
+    ).filter((row: any) => row.isActive !== false)
+  : [];
+const byId = new Map(rows.map((row) => [row.id, row]));
 
-    const picked = new Map<string, Array<{ row: any; quantity: number }>>();
-    for (const m of requested) {
-      const row = byId.get(m.modifierId as string);
-      if (!row) {
-        throw new BadRequestException(
-          `Modifikator ${m.modifierId} ne postoji za artikal „${product.name}“`
-        );
-      }
-      const list = picked.get(row.groupId) ?? [];
-      list.push({ row, quantity: m.quantity ?? 1 });
-      picked.set(row.groupId, list);
-    }
+const picked = new Map<string, Array<{ row: any; quantity: number }>>();
+for (const m of requested) {
+  const row = byId.get(m.modifierId as string);
+  if (!row) {
+    throw new BadRequestException(
+      `Modifikator ${m.modifierId} ne postoji za artikal „${product.name}“`
+    );
+  }
+  const list = picked.get(row.groupId) ?? [];
+  list.push({ row, quantity: m.quantity ?? 1 });
+  picked.set(row.groupId, list);
+}
 
-    const modifiers: NonNullable<AddOrderItemInput['modifiers']> = [];
-    for (const group of groups) {
-      let choices = picked.get(group.id) ?? [];
-      const needsChoice = group.isRequired || group.minSelect > 0;
-      if (choices.length === 0 && needsChoice) {
-        const defaults = rows
-          .filter((row) => row.groupId === group.id && row.isDefault)
-          .slice(0, Math.max(group.minSelect, 1));
-        if (defaults.length === 0) {
-          throw new BadRequestException(`„${group.name}“: obavezan izbor`);
-        }
-        choices = defaults.map((row) => ({ row, quantity: 1 }));
-      }
-      const count = choices.reduce((sum, c) => sum + c.quantity, 0);
-      if (count < group.minSelect) {
-        throw new BadRequestException(`„${group.name}“: izaberite najmanje ${group.minSelect}`);
-      }
-      if (count > group.maxSelect) {
-        throw new BadRequestException(`„${group.name}“: najviše ${group.maxSelect}`);
-      }
-      for (const { row, quantity } of choices) {
-        modifiers.push({
-          modifierId: row.id,
-          groupId: row.groupId,
-          name: row.name,
-          priceDeltaMinor: row.priceDeltaMinor,
-          quantity,
-        });
-      }
+const modifiers: NonNullable<AddOrderItemInput['modifiers']> = [];
+for (const group of groups) {
+  let choices = picked.get(group.id) ?? [];
+  const needsChoice = group.isRequired || group.minSelect > 0;
+  if (choices.length === 0 && needsChoice) {
+    const defaults = rows
+      .filter((row) => row.groupId === group.id && row.isDefault)
+      .slice(0, Math.max(group.minSelect, 1));
+    if (defaults.length === 0) {
+      throw new BadRequestException(`„${group.name}“: obavezan izbor`);
     }
+    choices = defaults.map((row) => ({ row, quantity: 1 }));
+  }
+  const count = choices.reduce((sum, c) => sum + c.quantity, 0);
+  if (count < group.minSelect) {
+    throw new BadRequestException(`„${group.name}“: izaberite najmanje ${group.minSelect}`);
+  }
+  if (count > group.maxSelect) {
+    throw new BadRequestException(`„${group.name}“: najviše ${group.maxSelect}`);
+  }
+  for (const { row, quantity } of choices) {
+    modifiers.push({
+      modifierId: row.id,
+      groupId: row.groupId,
+      name: row.name,
+      priceDeltaMinor: row.priceDeltaMinor,
+      quantity,
+    });
+  }
+}
 ```
 
-  and in the `return { … }` of `priceFromCatalog` use `modifiers: modifiers.length ? modifiers : undefined,`. Update the doc comment's "Out of scope" sentence: remove "and modifier-group min/max rules".
+and in the `return { … }` of `priceFromCatalog` use `modifiers: modifiers.length ? modifiers : undefined,`. Update the doc comment's "Out of scope" sentence: remove "and modifier-group min/max rules".
 
 - [ ] **Step 5: Implement sync forwarding** — in `sync.service.ts`, add to `OrderItemAddedOfflinePayload`:
 
@@ -452,7 +576,7 @@ export interface CatalogModifierGroup {
   note?: string | null;
 ```
 
-  and in `applyOrderItemAddedOffline`'s `addItem` input object add:
+and in `applyOrderItemAddedOffline`'s `addItem` input object add:
 
 ```ts
           modifiers: payload.modifiers?.map((m) => ({
@@ -472,11 +596,13 @@ export interface CatalogModifierGroup {
 ### Task 3: Gateway SQLite migration v12 (site-gateway)
 
 **Files:**
+
 - Modify: `apps/site-gateway/src/database/migrate.ts` (`SCHEMA_VERSION`, `applyAlterSteps`)
 - Modify: `apps/site-gateway/src/database/schema.sql` (`CREATE TABLE IF NOT EXISTS local_order_items`)
 - Test: `apps/site-gateway/src/database/migrate.test.ts` (new)
 
 **Interfaces:**
+
 - Produces: columns `local_order_items.modifiers_json TEXT NOT NULL DEFAULT '[]'` and `local_order_items.note TEXT`.
 
 - [ ] **Step 1: Write the failing test** — create `migrate.test.ts`:
@@ -493,7 +619,9 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
   it('creates the columns on a fresh database', () => {
     const db = new Database(':memory:');
     runMigrations(db);
-    expect(columns(db, 'local_order_items')).toEqual(expect.arrayContaining(['modifiers_json', 'note']));
+    expect(columns(db, 'local_order_items')).toEqual(
+      expect.arrayContaining(['modifiers_json', 'note'])
+    );
     db.close();
   });
 
@@ -528,16 +656,21 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 - [ ] **Step 3: Implement** — `SCHEMA_VERSION = 12;` and append inside `applyAlterSteps` after the v11 block:
 
 ```ts
-  if (fromVersion > 0 && fromVersion < 12 && tableExistsSync(db, 'local_order_items')) {
-    // v11 -> v12: POS modifiers and kitchen notes travel through the local-first add-item path
-    // (docs/superpowers/specs/2026-09-25-pos-modifiers-and-notes-design.md). Existing items had
-    // none, so '[]' is their true value, not a placeholder.
-    addColumnIfMissing(db, 'local_order_items', 'modifiers_json', `modifiers_json TEXT NOT NULL DEFAULT '[]'`);
-    addColumnIfMissing(db, 'local_order_items', 'note', 'note TEXT');
-  }
+if (fromVersion > 0 && fromVersion < 12 && tableExistsSync(db, 'local_order_items')) {
+  // v11 -> v12: POS modifiers and kitchen notes travel through the local-first add-item path
+  // (docs/superpowers/specs/2026-09-25-pos-modifiers-and-notes-design.md). Existing items had
+  // none, so '[]' is their true value, not a placeholder.
+  addColumnIfMissing(
+    db,
+    'local_order_items',
+    'modifiers_json',
+    `modifiers_json TEXT NOT NULL DEFAULT '[]'`
+  );
+  addColumnIfMissing(db, 'local_order_items', 'note', 'note TEXT');
+}
 ```
 
-  In `schema.sql`, inside `CREATE TABLE IF NOT EXISTS local_order_items (…)`, after `employee_id TEXT,` add:
+In `schema.sql`, inside `CREATE TABLE IF NOT EXISTS local_order_items (…)`, after `employee_id TEXT,` add:
 
 ```sql
   modifiers_json TEXT NOT NULL DEFAULT '[]', -- [{modifierId,name,priceDeltaMinor,quantity}] (v12)
@@ -552,11 +685,13 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 ### Task 4: Gateway add-item stores, prices and forwards modifiers + note (site-gateway)
 
 **Files:**
+
 - Modify: `apps/site-gateway/src/components/orders/local-order.service.ts` (`LocalOrderItemRow`, `AddLocalOrderItemInput`, `addItem`)
 - Modify: `apps/site-gateway/src/components/orders/order-routes.ts` (add-item body schema + call; `toOrderResponse` items)
 - Test: `apps/site-gateway/src/components/orders/local-order.service.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 3 columns.
 - Produces: `AddLocalOrderItemInput.modifiers?: LocalItemModifier[]`, `.note?: string` with
   `export interface LocalItemModifier { modifierId: string; name: string; priceDeltaMinor: number; quantity: number }`;
@@ -566,84 +701,90 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 - [ ] **Step 1: Write the failing tests** — in `local-order.service.test.ts` (use the file's existing pattern: `const service = new LocalOrderService(db, logger); const order = service.createOrder(baseInput());`):
 
 ```ts
-  describe('addItem — modifiers and note (v12)', () => {
-    it('stores modifiers and note and prices the line like the cloud: (unit + Σ delta×qty) × quantity', () => {
-      const service = new LocalOrderService(db, logger);
-      const { order } = service.createOrder(baseInput());
-      const result = service.addItem(order.id, {
-        productId: 'p-cap',
-        productName: 'Kapučino',
-        quantity: 2,
-        unitPriceMinor: 25000,
-        modifiers: [
-          { modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 },
-          { modifierId: 'm-m', name: 'Srednja', priceDeltaMinor: 10000, quantity: 1 },
-        ],
-        note: 'Bez šećera',
-      })!;
-      const item = result.items[0];
-      expect(item.line_total_minor).toBe((25000 + 5000 + 10000) * 2);
-      expect(JSON.parse(item.modifiers_json)).toEqual([
+describe('addItem — modifiers and note (v12)', () => {
+  it('stores modifiers and note and prices the line like the cloud: (unit + Σ delta×qty) × quantity', () => {
+    const service = new LocalOrderService(db, logger);
+    const { order } = service.createOrder(baseInput());
+    const result = service.addItem(order.id, {
+      productId: 'p-cap',
+      productName: 'Kapučino',
+      quantity: 2,
+      unitPriceMinor: 25000,
+      modifiers: [
         { modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 },
         { modifierId: 'm-m', name: 'Srednja', priceDeltaMinor: 10000, quantity: 1 },
-      ]);
-      expect(item.note).toBe('Bez šećera');
-    });
-
-    it('carries modifiers and note in the order.item_added.offline outbox payload', () => {
-      const service = new LocalOrderService(db, logger);
-      const { order } = service.createOrder(baseInput());
-      service.addItem(order.id, {
-        productName: 'Kapučino',
-        quantity: 1,
-        unitPriceMinor: 25000,
-        modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
-        note: 'Bez šećera',
-      });
-      const row = db
-        .prepare(`SELECT payload FROM outbox WHERE event_type = 'order.item_added.offline'`)
-        .get() as { payload: string };
-      const payload = JSON.parse(row.payload);
-      expect(payload.modifiers).toEqual([{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }]);
-      expect(payload.note).toBe('Bez šećera');
-    });
-
-    it('keeps an item without modifiers exactly as before (empty list, null note, plain total)', () => {
-      const service = new LocalOrderService(db, logger);
-      const { order } = service.createOrder(baseInput());
-      const item = service.addItem(order.id, { productName: 'Espresso', quantity: 3, unitPriceMinor: 18000 })!.items[0];
-      expect(item.line_total_minor).toBe(54000);
-      expect(item.modifiers_json).toBe('[]');
-      expect(item.note).toBeNull();
-    });
+      ],
+      note: 'Bez šećera',
+    })!;
+    const item = result.items[0];
+    expect(item.line_total_minor).toBe((25000 + 5000 + 10000) * 2);
+    expect(JSON.parse(item.modifiers_json)).toEqual([
+      { modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 },
+      { modifierId: 'm-m', name: 'Srednja', priceDeltaMinor: 10000, quantity: 1 },
+    ]);
+    expect(item.note).toBe('Bez šećera');
   });
+
+  it('carries modifiers and note in the order.item_added.offline outbox payload', () => {
+    const service = new LocalOrderService(db, logger);
+    const { order } = service.createOrder(baseInput());
+    service.addItem(order.id, {
+      productName: 'Kapučino',
+      quantity: 1,
+      unitPriceMinor: 25000,
+      modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
+      note: 'Bez šećera',
+    });
+    const row = db
+      .prepare(`SELECT payload FROM outbox WHERE event_type = 'order.item_added.offline'`)
+      .get() as { payload: string };
+    const payload = JSON.parse(row.payload);
+    expect(payload.modifiers).toEqual([
+      { modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 },
+    ]);
+    expect(payload.note).toBe('Bez šećera');
+  });
+
+  it('keeps an item without modifiers exactly as before (empty list, null note, plain total)', () => {
+    const service = new LocalOrderService(db, logger);
+    const { order } = service.createOrder(baseInput());
+    const item = service.addItem(order.id, {
+      productName: 'Espresso',
+      quantity: 3,
+      unitPriceMinor: 18000,
+    })!.items[0];
+    expect(item.line_total_minor).toBe(54000);
+    expect(item.modifiers_json).toBe('[]');
+    expect(item.note).toBeNull();
+  });
+});
 ```
 
-  (If `createOrder` in this file returns the order directly rather than `{ order }`, adapt the destructuring to the existing tests in the same file — read two of them first.)
+(If `createOrder` in this file returns the order directly rather than `{ order }`, adapt the destructuring to the existing tests in the same file — read two of them first.)
 
 - [ ] **Step 2: Run** — `npx vitest run src/components/orders/local-order.service.test.ts` → FAIL (TS: unknown `modifiers`/`note`).
 - [ ] **Step 3: Implement the service** — in `local-order.service.ts`:
-  add to `LocalOrderItemRow`: `modifiers_json: string;` and `note: string | null;`; add the exported `LocalItemModifier` interface; add to `AddLocalOrderItemInput`: `modifiers?: LocalItemModifier[];` and `note?: string;`. In `addItem` replace the `lineTotalMinor` line and extend the payload/insert:
+      add to `LocalOrderItemRow`: `modifiers_json: string;` and `note: string | null;`; add the exported `LocalItemModifier` interface; add to `AddLocalOrderItemInput`: `modifiers?: LocalItemModifier[];` and `note?: string;`. In `addItem` replace the `lineTotalMinor` line and extend the payload/insert:
 
 ```ts
-    const modifiers = input.modifiers ?? [];
-    const note = input.note?.trim() ? input.note.trim() : null;
-    // Same formula as cloud-api's calculateOrderItemTotals (minus tax/discount, which the till
-    // never sends): the total the cashier sees offline must equal what the cloud computes.
-    const modifierDeltaMinor = modifiers.reduce((sum, m) => sum + m.priceDeltaMinor * m.quantity, 0);
-    const lineTotalMinor = input.quantity * (input.unitPriceMinor + modifierDeltaMinor);
+const modifiers = input.modifiers ?? [];
+const note = input.note?.trim() ? input.note.trim() : null;
+// Same formula as cloud-api's calculateOrderItemTotals (minus tax/discount, which the till
+// never sends): the total the cashier sees offline must equal what the cloud computes.
+const modifierDeltaMinor = modifiers.reduce((sum, m) => sum + m.priceDeltaMinor * m.quantity, 0);
+const lineTotalMinor = input.quantity * (input.unitPriceMinor + modifierDeltaMinor);
 ```
 
-  add to `outboxPayload`: `modifiers,` and `note,`; change the INSERT to
+add to `outboxPayload`: `modifiers,` and `note,`; change the INSERT to
 
 ```ts
-          `INSERT INTO local_order_items (
+`INSERT INTO local_order_items (
              id, local_order_id, product_id, product_name, quantity, unit_price_minor,
              line_total_minor, status, kitchen_station, employee_id, modifiers_json, note
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`;
 ```
 
-  and append `JSON.stringify(modifiers), note` to its `.run(…)` arguments.
+and append `JSON.stringify(modifiers), note` to its `.run(…)` arguments.
 
 - [ ] **Step 4: Implement the route** — in `order-routes.ts` add-item body `Type.Object({…})`, add:
 
@@ -665,7 +806,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
             note: Type.Optional(Type.String({ maxLength: 200 })),
 ```
 
-  add `modifiers?: LocalItemModifier[]; note?: string;` to the handler's `body` type (import `type LocalItemModifier`), pass `modifiers: body.modifiers, note: body.note,` into `localOrderService.addItem`, and in `toOrderResponse`'s item mapping add:
+add `modifiers?: LocalItemModifier[]; note?: string;` to the handler's `body` type (import `type LocalItemModifier`), pass `modifiers: body.modifiers, note: body.note,` into `localOrderService.addItem`, and in `toOrderResponse`'s item mapping add:
 
 ```ts
       modifiers: JSON.parse(item.modifiers_json || '[]'),
@@ -681,6 +822,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 ### Task 5: pos-web data layer — selection logic, catalog types, cart (pos-web)
 
 **Files:**
+
 - Create: `apps/pos-web/src/utils/modifierSelection.ts`
 - Create: `apps/pos-web/src/utils/modifierSelection.test.ts`
 - Modify: `apps/pos-web/src/stores/catalog.ts` (`Product` type)
@@ -688,6 +830,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 - Test: `apps/pos-web/src/stores/cart.test.ts`
 
 **Interfaces:**
+
 - Consumes: catalog `modifierGroups` (Task 1), gateway item `modifiers`/`note` (Task 4).
 - Produces (used by Task 6):
   - `export interface ProductModifierGroup` (same fields as `CatalogModifierGroup`), `Product.modifierGroups?: ProductModifierGroup[]`
@@ -719,14 +862,24 @@ import {
 import type { ProductModifierGroup } from '@/stores/catalog';
 
 const milk: ProductModifierGroup = {
-  id: 'g-milk', name: 'Mleko', minSelect: 1, maxSelect: 1, isRequired: true, displayOrder: 2,
+  id: 'g-milk',
+  name: 'Mleko',
+  minSelect: 1,
+  maxSelect: 1,
+  isRequired: true,
+  displayOrder: 2,
   modifiers: [
     { id: 'm-none', name: 'Bez mleka', priceDeltaMinor: 0, isDefault: true, displayOrder: 1 },
     { id: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, isDefault: false, displayOrder: 3 },
   ],
 };
 const extras: ProductModifierGroup = {
-  id: 'g-x', name: 'Dodaci', minSelect: 0, maxSelect: 2, isRequired: false, displayOrder: 4,
+  id: 'g-x',
+  name: 'Dodaci',
+  minSelect: 0,
+  maxSelect: 2,
+  isRequired: false,
+  displayOrder: 4,
   modifiers: [
     { id: 'm-a', name: 'Kačkavalj', priceDeltaMinor: 15000, isDefault: false, displayOrder: 1 },
     { id: 'm-b', name: 'Šunka', priceDeltaMinor: 12000, isDefault: false, displayOrder: 2 },
@@ -740,7 +893,10 @@ describe('modifierSelection', () => {
   });
 
   it('falls back to the first modifier when a required group has no default', () => {
-    const noDefault = { ...milk, modifiers: milk.modifiers.map((m) => ({ ...m, isDefault: false })) };
+    const noDefault = {
+      ...milk,
+      modifiers: milk.modifiers.map((m) => ({ ...m, isDefault: false })),
+    };
     expect(initialSelection([noDefault])).toEqual({ 'g-milk': ['m-none'] });
   });
 
@@ -774,7 +930,15 @@ describe('modifierSelection', () => {
   });
 
   it('quick notes toggle in and out of the note text; the note is trimmed and capped at 200', () => {
-    expect(QUICK_NOTES).toEqual(['Bez luka', 'Bez leda', 'Ljuto', 'Blago', 'Dobro pečeno', 'Alergija', 'Za poneti']);
+    expect(QUICK_NOTES).toEqual([
+      'Bez luka',
+      'Bez leda',
+      'Ljuto',
+      'Blago',
+      'Dobro pečeno',
+      'Alergija',
+      'Za poneti',
+    ]);
     let note = toggleQuickNote('', 'Bez luka');
     note = toggleQuickNote(note, 'Ljuto');
     expect(note).toBe('Bez luka, Ljuto');
@@ -786,46 +950,64 @@ describe('modifierSelection', () => {
 });
 ```
 
-  and in `cart.test.ts`, add (next to the existing "calls the gateway…" test, reusing its `product`, `gatewayPostMock` and setup):
+and in `cart.test.ts`, add (next to the existing "calls the gateway…" test, reusing its `product`, `gatewayPostMock` and setup):
 
 ```ts
-  it('sends selected modifiers and the note to the gateway and maps them onto the cart line', async () => {
-    useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
-    gatewayPostMock.mockResolvedValueOnce({
-      id: 'order-1', revision: 4, status: 'open', currency: 'RSD', totalMinor: 30000,
-      items: [{
-        id: 'item-9', productId: 'prod-1', productName: 'Espresso', quantity: 1,
-        unitPriceMinor: 25000, lineTotalMinor: 30000, status: 'pending',
+it('sends selected modifiers and the note to the gateway and maps them onto the cart line', async () => {
+  useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
+  gatewayPostMock.mockResolvedValueOnce({
+    id: 'order-1',
+    revision: 4,
+    status: 'open',
+    currency: 'RSD',
+    totalMinor: 30000,
+    items: [
+      {
+        id: 'item-9',
+        productId: 'prod-1',
+        productName: 'Espresso',
+        quantity: 1,
+        unitPriceMinor: 25000,
+        lineTotalMinor: 30000,
+        status: 'pending',
         modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
         note: 'Bez šećera',
-      }],
-    });
+      },
+    ],
+  });
 
-    await useCartStore.getState().addProduct(product, 1, 'emp-1', {
+  await useCartStore.getState().addProduct(product, 1, 'emp-1', {
+    modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
+    note: 'Bez šećera',
+  });
+
+  expect(gatewayPostMock).toHaveBeenCalledWith(
+    '/orders/order-1/items',
+    expect.objectContaining({
       modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
       note: 'Bez šećera',
-    });
+    })
+  );
+  const line = useCartStore.getState().items[0];
+  expect(line.modifiers).toEqual([{ name: 'Ovseno', priceDeltaMinor: 5000 }]);
+  expect(line.note).toBe('Bez šećera');
+});
 
-    expect(gatewayPostMock).toHaveBeenCalledWith(
-      '/orders/order-1/items',
-      expect.objectContaining({
-        modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
-        note: 'Bez šećera',
-      })
-    );
-    const line = useCartStore.getState().items[0];
-    expect(line.modifiers).toEqual([{ name: 'Ovseno', priceDeltaMinor: 5000 }]);
-    expect(line.note).toBe('Bez šećera');
+it('omits modifiers and note entirely when none were chosen (payload unchanged for plain items)', async () => {
+  useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
+  gatewayPostMock.mockResolvedValueOnce({
+    id: 'order-1',
+    revision: 4,
+    status: 'open',
+    currency: 'RSD',
+    totalMinor: 0,
+    items: [],
   });
-
-  it('omits modifiers and note entirely when none were chosen (payload unchanged for plain items)', async () => {
-    useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
-    gatewayPostMock.mockResolvedValueOnce({ id: 'order-1', revision: 4, status: 'open', currency: 'RSD', totalMinor: 0, items: [] });
-    await useCartStore.getState().addProduct(product, 1, 'emp-1');
-    const body = gatewayPostMock.mock.calls.at(-1)![1];
-    expect(body).not.toHaveProperty('modifiers');
-    expect(body).not.toHaveProperty('note');
-  });
+  await useCartStore.getState().addProduct(product, 1, 'emp-1');
+  const body = gatewayPostMock.mock.calls.at(-1)![1];
+  expect(body).not.toHaveProperty('modifiers');
+  expect(body).not.toHaveProperty('note');
+});
 ```
 
 - [ ] **Step 2: Run** (in `apps/pos-web`): `npx vitest run src/utils/modifierSelection.test.ts src/stores/cart.test.ts` → FAIL (module missing, extra arg).
@@ -850,7 +1032,7 @@ export interface ProductModifierGroup {
 }
 ```
 
-  and add `modifierGroups?: ProductModifierGroup[];` to `Product`. Export `ProductModifierGroup` from `stores/index.ts` next to `Product` (follow that file's export style).
+and add `modifierGroups?: ProductModifierGroup[];` to `Product`. Export `ProductModifierGroup` from `stores/index.ts` next to `Product` (follow that file's export style).
 
 - [ ] **Step 4: Implement `modifierSelection.ts`:**
 
@@ -930,20 +1112,31 @@ export function selectedModifiers(
     for (const id of selection[group.id] ?? []) {
       const modifier = group.modifiers.find((m) => m.id === id);
       if (modifier) {
-        result.push({ modifierId: modifier.id, name: modifier.name, priceDeltaMinor: modifier.priceDeltaMinor, quantity: 1 });
+        result.push({
+          modifierId: modifier.id,
+          name: modifier.name,
+          priceDeltaMinor: modifier.priceDeltaMinor,
+          quantity: 1,
+        });
       }
     }
   }
   return result;
 }
 
-export function unitPriceWithModifiers(basePriceMinor: number, selected: SelectedModifier[]): number {
+export function unitPriceWithModifiers(
+  basePriceMinor: number,
+  selected: SelectedModifier[]
+): number {
   return basePriceMinor + selected.reduce((sum, m) => sum + m.priceDeltaMinor * m.quantity, 0);
 }
 
 /** Quick notes are plain text in the note, comma-separated, so the cashier can still edit them. */
 export function toggleQuickNote(note: string, chip: string): string {
-  const parts = note.split(',').map((p) => p.trim()).filter(Boolean);
+  const parts = note
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
   const next = parts.includes(chip) ? parts.filter((p) => p !== chip) : [...parts, chip];
   return next.join(', ');
 }
@@ -955,26 +1148,26 @@ export function normalizeNote(note: string): string | undefined {
 ```
 
 - [ ] **Step 5: Implement the cart** — in `cart.ts`: import `type { SelectedModifier } from '@/utils/modifierSelection'`; add to `CartItem`: `modifiers: Array<{ name: string; priceDeltaMinor: number }>;` and `note: string | null;`; add to `OrderResponse.items[]`: `modifiers?: Array<{ name: string; priceDeltaMinor: number }>;` and `note?: string | null;`; in `mapOrder` add
-  `modifiers: (item.modifiers ?? []).map((m) => ({ name: m.name, priceDeltaMinor: m.priceDeltaMinor })),` and `note: item.note ?? null,`;
-  change the `addProduct` signature in `CartState` and the implementation to
-  `addProduct: (product: Product, quantity: number, employeeId: string, options?: { modifiers?: SelectedModifier[]; note?: string }) => Promise<void>;`
-  and the gateway body to:
+      `modifiers: (item.modifiers ?? []).map((m) => ({ name: m.name, priceDeltaMinor: m.priceDeltaMinor })),` and `note: item.note ?? null,`;
+      change the `addProduct` signature in `CartState` and the implementation to
+      `addProduct: (product: Product, quantity: number, employeeId: string, options?: { modifiers?: SelectedModifier[]; note?: string }) => Promise<void>;`
+      and the gateway body to:
 
 ```ts
-        const order = await gatewayClient.post<OrderResponse>(`/orders/${orderId}/items`, {
-          id: newIdempotencyKey(),
-          productId: product.id,
-          productName: product.name,
-          quantity,
-          unitPriceMinor: product.basePriceMinor,
-          employeeId,
-          // Omitted (not sent empty) for plain items so their request is byte-for-byte unchanged.
-          ...(options?.modifiers?.length ? { modifiers: options.modifiers } : {}),
-          ...(options?.note ? { note: options.note } : {}),
-        });
+const order = await gatewayClient.post<OrderResponse>(`/orders/${orderId}/items`, {
+  id: newIdempotencyKey(),
+  productId: product.id,
+  productName: product.name,
+  quantity,
+  unitPriceMinor: product.basePriceMinor,
+  employeeId,
+  // Omitted (not sent empty) for plain items so their request is byte-for-byte unchanged.
+  ...(options?.modifiers?.length ? { modifiers: options.modifiers } : {}),
+  ...(options?.note ? { note: options.note } : {}),
+});
 ```
 
-  (The cloud response for cloud-direct reads — `GET /orders/:id` via `apiClient` — already returns `modifiers` with `name`/`priceDeltaMinor` and `note` per item, so `mapOrder` covers both sources.)
+(The cloud response for cloud-direct reads — `GET /orders/:id` via `apiClient` — already returns `modifiers` with `name`/`priceDeltaMinor` and `note` per item, so `mapOrder` covers both sources.)
 
 - [ ] **Step 6: Run** — `npx vitest run` (whole pos-web suite) → all pass; `npx tsc --noEmit -p tsconfig.json` → 0 errors.
 - [ ] **Step 7: Mutation check** — in `unmetGroups` drop the `g.isRequired ? 1 : 0` term (use `g.minSelect`) and in `toggleModifier` drop the `current.length >= group.maxSelect ? current :` guard → the related tests fail; restore.
@@ -985,6 +1178,7 @@ export function normalizeNote(note: string): string | undefined {
 ### Task 6: pos-web UI — "Stavka" dialog, note field, cart lines (pos-web)
 
 **Files:**
+
 - Create: `apps/pos-web/src/components/ItemNoteField.tsx`
 - Create: `apps/pos-web/src/components/ItemOptionsModal.tsx`
 - Modify: `apps/pos-web/src/components/QuantityModal.tsx` (note field; `onConfirm(quantity, note?)`)
@@ -993,6 +1187,7 @@ export function normalizeNote(note: string): string | undefined {
 - Modify: `apps/pos-web/src/styles/index.css` (append a "Stavka dialog" block)
 
 **Interfaces:**
+
 - Consumes: everything Task 5 produces.
 - Produces: `ItemOptionsModal` props `{ product: Product; onConfirm: (quantity: number, options: { modifiers: SelectedModifier[]; note?: string }) => void | Promise<void>; onCancel: () => void; isSubmitting?: boolean }`; `ItemNoteField` props `{ value: string; onChange: (value: string) => void; disabled?: boolean }`; `QuantityModal.onConfirm: (quantity: number, note?: string) => void | Promise<void>`.
 
@@ -1073,7 +1268,12 @@ interface ItemOptionsModalProps {
 
 const MAX_QUANTITY = 999;
 
-export function ItemOptionsModal({ product, onConfirm, onCancel, isSubmitting }: ItemOptionsModalProps) {
+export function ItemOptionsModal({
+  product,
+  onConfirm,
+  onCancel,
+  isSubmitting,
+}: ItemOptionsModalProps) {
   const groups = product.modifierGroups ?? [];
   const [selection, setSelection] = useState(() => initialSelection(groups));
   const [quantity, setQuantity] = useState(1);
@@ -1094,7 +1294,9 @@ export function ItemOptionsModal({ product, onConfirm, onCancel, isSubmitting }:
     }
     if (confirming.current) return;
     confirming.current = true;
-    void Promise.resolve(onConfirm(quantity, { modifiers: selected, note: normalizeNote(note) })).finally(() => {
+    void Promise.resolve(
+      onConfirm(quantity, { modifiers: selected, note: normalizeNote(note) })
+    ).finally(() => {
       confirming.current = false;
     });
   }
@@ -1105,28 +1307,56 @@ export function ItemOptionsModal({ product, onConfirm, onCancel, isSubmitting }:
         <h2 className="modal-title">{product.name}</h2>
 
         <div className="quantity-stepper">
-          <button type="button" className="quantity-step-button" aria-label="Umanji količinu"
-            disabled={isSubmitting || quantity <= 1} onClick={() => setQuantity((q) => Math.max(1, q - 1))}>−</button>
+          <button
+            type="button"
+            className="quantity-step-button"
+            aria-label="Umanji količinu"
+            disabled={isSubmitting || quantity <= 1}
+            onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+          >
+            −
+          </button>
           <div className="quantity-display">{quantity}</div>
-          <button type="button" className="quantity-step-button" aria-label="Uvećaj količinu"
-            disabled={isSubmitting || quantity >= MAX_QUANTITY} onClick={() => setQuantity((q) => Math.min(MAX_QUANTITY, q + 1))}>+</button>
+          <button
+            type="button"
+            className="quantity-step-button"
+            aria-label="Uvećaj količinu"
+            disabled={isSubmitting || quantity >= MAX_QUANTITY}
+            onClick={() => setQuantity((q) => Math.min(MAX_QUANTITY, q + 1))}
+          >
+            +
+          </button>
         </div>
 
         {groups.map((group) => {
           const missing = triedConfirm && unmet.includes(group.id);
           return (
-            <section key={group.id} className={`item-group${missing ? ' item-group--missing' : ''}`}>
+            <section
+              key={group.id}
+              className={`item-group${missing ? ' item-group--missing' : ''}`}
+            >
               <span className="item-section-title">
                 {group.name}
-                {group.isRequired || group.minSelect > 0 ? ' · obavezno' : group.maxSelect > 1 ? ` · do ${group.maxSelect}` : ''}
+                {group.isRequired || group.minSelect > 0
+                  ? ' · obavezno'
+                  : group.maxSelect > 1
+                    ? ` · do ${group.maxSelect}`
+                    : ''}
               </span>
               <div className="item-chips" role="group" aria-label={group.name}>
                 {group.modifiers.map((modifier) => {
                   const on = selection[group.id]?.includes(modifier.id) ?? false;
                   return (
-                    <button key={modifier.id} type="button" aria-pressed={on} disabled={isSubmitting}
+                    <button
+                      key={modifier.id}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={isSubmitting}
                       className={`item-chip${on ? ' item-chip--on' : ''}`}
-                      onClick={() => setSelection((s) => toggleModifier(groups, s, group.id, modifier.id))}>
+                      onClick={() =>
+                        setSelection((s) => toggleModifier(groups, s, group.id, modifier.id))
+                      }
+                    >
                       {modifier.name}
                       {modifier.priceDeltaMinor > 0 && (
                         <small> +{formatMinor(modifier.priceDeltaMinor, product.currency)}</small>
@@ -1143,7 +1373,9 @@ export function ItemOptionsModal({ product, onConfirm, onCancel, isSubmitting }:
         <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
 
         <div className="modal-actions">
-          <TouchButton variant="secondary" size="lg" onClick={onCancel} disabled={isSubmitting}>Otkaži</TouchButton>
+          <TouchButton variant="secondary" size="lg" onClick={onCancel} disabled={isSubmitting}>
+            Otkaži
+          </TouchButton>
           <TouchButton variant="primary" size="lg" onClick={handleConfirm} disabled={isSubmitting}>
             {isSubmitting ? 'Dodavanje…' : `Dodaj · ${formatMinor(total, product.currency)}`}
           </TouchButton>
@@ -1159,78 +1391,153 @@ export function ItemOptionsModal({ product, onConfirm, onCancel, isSubmitting }:
 - [ ] **Step 4: `OrdersPage`** — import `ItemOptionsModal`; replace the confirm handler around line 74 with:
 
 ```tsx
-  async function handleConfirmItem(
-    quantity: number,
-    options?: { modifiers?: SelectedModifier[]; note?: string }
-  ) {
-    if (!pendingProduct || !user) return;
-    await addProduct(pendingProduct, quantity, user.id, options);
-    setPendingProduct(null);
-  }
+async function handleConfirmItem(
+  quantity: number,
+  options?: { modifiers?: SelectedModifier[]; note?: string }
+) {
+  if (!pendingProduct || !user) return;
+  await addProduct(pendingProduct, quantity, user.id, options);
+  setPendingProduct(null);
+}
 ```
 
-  (import `type SelectedModifier` from `@/utils/modifierSelection`; keep any existing logic of the old handler, e.g. error handling, in this function), and replace the `{pendingProduct && (<QuantityModal … />)}` block with:
+(import `type SelectedModifier` from `@/utils/modifierSelection`; keep any existing logic of the old handler, e.g. error handling, in this function), and replace the `{pendingProduct && (<QuantityModal … />)}` block with:
 
 ```tsx
-      {pendingProduct && (pendingProduct.modifierGroups?.length ? (
-        <ItemOptionsModal
-          product={pendingProduct}
-          isSubmitting={isAddingItem}
-          onConfirm={(quantity, options) => handleConfirmItem(quantity, options)}
-          onCancel={() => setPendingProduct(null)}
-        />
-      ) : (
-        <QuantityModal
-          productName={pendingProduct.name}
-          isSubmitting={isAddingItem}
-          onConfirm={(quantity, note) => handleConfirmItem(quantity, { note })}
-          onCancel={() => setPendingProduct(null)}
-        />
-      ))}
+{
+  pendingProduct &&
+    (pendingProduct.modifierGroups?.length ? (
+      <ItemOptionsModal
+        product={pendingProduct}
+        isSubmitting={isAddingItem}
+        onConfirm={(quantity, options) => handleConfirmItem(quantity, options)}
+        onCancel={() => setPendingProduct(null)}
+      />
+    ) : (
+      <QuantityModal
+        productName={pendingProduct.name}
+        isSubmitting={isAddingItem}
+        onConfirm={(quantity, note) => handleConfirmItem(quantity, { note })}
+        onCancel={() => setPendingProduct(null)}
+      />
+    ));
+}
 ```
 
-  (use whatever `isSubmitting` expression the existing `QuantityModal` usage passes.) In the cart line (`cart-item-main` block), under the name span add:
+(use whatever `isSubmitting` expression the existing `QuantityModal` usage passes.) In the cart line (`cart-item-main` block), under the name span add:
 
 ```tsx
-                {(item.modifiers.length > 0 || item.note) && (
-                  <span className="cart-item-extras">
-                    {item.modifiers.map((m) => m.name).join(', ')}
-                    {item.note && <em> „{item.note}“</em>}
-                  </span>
-                )}
+{
+  (item.modifiers.length > 0 || item.note) && (
+    <span className="cart-item-extras">
+      {item.modifiers.map((m) => m.name).join(', ')}
+      {item.note && <em> „{item.note}“</em>}
+    </span>
+  );
+}
 ```
 
 - [ ] **Step 5: CSS** — append to `styles/index.css` (2026 standard: tokens only, ease-out, hover gated, reduced motion):
 
 ```css
 /* ─── Stavka dialog: modifier chips + kitchen note ─────────────────────── */
-.item-options-modal { max-width: 640px; width: min(640px, 92vw); max-height: 90dvh; overflow-y: auto; }
-.item-group, .item-note { display: grid; gap: var(--spacing-sm); margin-top: var(--spacing-md); }
-.item-section-title { font-weight: 700; color: var(--color-text-secondary); font-size: 0.95rem; }
-.item-chips { display: flex; flex-wrap: wrap; gap: var(--spacing-sm); }
+.item-options-modal {
+  max-width: 640px;
+  width: min(640px, 92vw);
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+.item-group,
+.item-note {
+  display: grid;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+}
+.item-section-title {
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  font-size: 0.95rem;
+}
+.item-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
 .item-chip {
-  min-height: 48px; padding: 0 var(--spacing-md); border-radius: 999px;
-  border: 1px solid var(--color-border); background: var(--color-bg-tertiary);
-  color: var(--color-text-primary); font: inherit; font-weight: 600; cursor: pointer;
-  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  min-height: 48px;
+  padding: 0 var(--spacing-md);
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease;
 }
-.item-chip small { color: var(--color-text-secondary); font-weight: 600; }
-.item-chip--on { background: var(--color-accent-fill); border-color: var(--color-accent-fill); color: #fff; }
-.item-chip--on small { color: rgba(255, 255, 255, 0.85); }
-.item-chip:active { transform: scale(0.97); }
-@media (hover: hover) and (pointer: fine) { .item-chip:hover:not(.item-chip--on) { border-color: var(--color-accent); } }
-.item-group--missing .item-chips { outline: 2px solid var(--color-warning); outline-offset: 4px; border-radius: var(--radius-md); }
-.item-group-hint { color: var(--color-warning); font-size: 0.85rem; font-weight: 600; }
+.item-chip small {
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+.item-chip--on {
+  background: var(--color-accent-fill);
+  border-color: var(--color-accent-fill);
+  color: #fff;
+}
+.item-chip--on small {
+  color: rgba(255, 255, 255, 0.85);
+}
+.item-chip:active {
+  transform: scale(0.97);
+}
+@media (hover: hover) and (pointer: fine) {
+  .item-chip:hover:not(.item-chip--on) {
+    border-color: var(--color-accent);
+  }
+}
+.item-group--missing .item-chips {
+  outline: 2px solid var(--color-warning);
+  outline-offset: 4px;
+  border-radius: var(--radius-md);
+}
+.item-group-hint {
+  color: var(--color-warning);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
 .item-note-input {
-  min-height: 48px; padding: 0 var(--spacing-md); border-radius: var(--radius-md);
-  border: 1px solid var(--color-border); background: var(--color-bg-secondary); color: var(--color-text-primary); font: inherit;
+  min-height: 48px;
+  padding: 0 var(--spacing-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font: inherit;
 }
-.cart-item-extras { display: block; font-size: 0.82rem; color: var(--color-text-secondary); margin-top: 2px; }
-.cart-item-extras em { font-style: normal; color: var(--color-warning); }
-@media (prefers-reduced-motion: reduce) { .item-chip { transition: background-color var(--duration-fast) ease; } .item-chip:active { transform: none; } }
+.cart-item-extras {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--color-text-secondary);
+  margin-top: 2px;
+}
+.cart-item-extras em {
+  font-style: normal;
+  color: var(--color-warning);
+}
+@media (prefers-reduced-motion: reduce) {
+  .item-chip {
+    transition: background-color var(--duration-fast) ease;
+  }
+  .item-chip:active {
+    transform: none;
+  }
+}
 ```
 
-  (If a token such as `--color-warning`, `--radius-md` or `--duration-press` does not exist in `index.css`, use the nearest existing one — grep `:root` first.)
+(If a token such as `--color-warning`, `--radius-md` or `--duration-press` does not exist in `index.css`, use the nearest existing one — grep `:root` first.)
 
 - [ ] **Step 6: Verify** — `npx tsc --noEmit -p tsconfig.json` and `npx vitest run` → pass.
 - [ ] **Step 7: Commit** — `git add apps/pos-web/src && git commit -m "Let cashiers pick modifiers and write kitchen notes on the POS"`.
