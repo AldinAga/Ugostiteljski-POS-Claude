@@ -26,8 +26,18 @@ import {
   OwnerDashboardResponse,
   OwnerLiveResponse,
 } from '../api/dashboardApi';
-import { formatCurrency, formatDate } from '../utils';
-import { cashCardSplit, scopedStatCards } from '../utils/dashboardStats';
+import { formatCurrency, formatDate, formatMinor } from '../utils';
+import { analyticsApi, toBusinessDate } from '../api/analyticsApi';
+import { useLocations } from '../hooks/useLocations';
+import type { TopItem } from '../utils/dashboardStats';
+import {
+  averageBill,
+  cashCardSplit,
+  locationRows,
+  occupiedTables,
+  scopedStatCards,
+  topItems,
+} from '../utils/dashboardStats';
 import { CashCardTile } from '../components/CashCardTile';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { LocationSwitcher } from '../components/LocationSwitcher';
@@ -82,6 +92,29 @@ export function DashboardScreen() {
     key: `owner:live:${scope}`,
     load: loadLive,
     errorMessage: 'Uživo podaci nisu učitani.',
+    refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS,
+  });
+
+  // /analytics needs a UUID locationId, so "all" fans out per location.
+  const locations = useLocations();
+  const topLocationIds = scope !== 'all' ? [scope] : (locations.data ?? []).map((l) => l.id);
+  const topKey = topLocationIds.join(',');
+  const loadTop = useCallback(async () => {
+    const day = toBusinessDate(new Date());
+    const sets = await Promise.all(
+      topLocationIds.map(
+        async (locationId) =>
+          (await analyticsApi.salesByItem({ locationId, from: day, to: day })).rows
+      )
+    );
+    return topItems(sets);
+    // topLocationIds is derived from topKey
+  }, [topKey]);
+  const top = useResource<TopItem[]>({
+    key: `owner:top-items:${topKey}`,
+    load: loadTop,
+    errorMessage: 'Top artikli nisu učitani.',
+    enabled: topLocationIds.length > 0,
     refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS,
   });
 
@@ -148,6 +181,9 @@ export function DashboardScreen() {
 
   const statCards = scopedStatCards(stats, dashboard.data?.byLocation, scope, formatCurrency);
   const split = cashCardSplit(stats, scope);
+  const avg = averageBill(stats, dashboard.data?.byLocation, scope);
+  const tables = scope === 'all' ? occupiedTables(stats) : null;
+  const lokali = locationRows(dashboard.data?.byLocation, formatCurrency);
   const liveValue = (n: number | undefined) => (n === undefined ? '–' : String(n));
 
   if (dashboard.loading && !dashboard.data) {
@@ -227,6 +263,10 @@ export function DashboardScreen() {
                   tone={stat.tone}
                 />
               ))}
+              {avg !== null ? (
+                <StatCard label="Prosečan račun" value={formatCurrency(avg)} />
+              ) : null}
+              {tables ? <StatCard label="Zauzeti stolovi" value={tables} /> : null}
             </View>
             {split ? <CashCardTile split={split} /> : null}
           </View>
@@ -247,12 +287,86 @@ export function DashboardScreen() {
             <Text style={{ color: theme.colors.error }}>{live.error}</Text>
           ) : (
             <View style={styles.kpiRow}>
-              <StatCard label="Zauzeti stolovi" value={liveValue(live.data?.totals.openTables)} />
+              {tables ? null : (
+                <StatCard label="Zauzeti stolovi" value={liveValue(live.data?.totals.openTables)} />
+              )}
               <StatCard
                 label="Zahtevi gostiju"
                 value={liveValue(live.data?.totals.openGuestRequests)}
               />
             </View>
+          )}
+        </View>
+
+        {lokali.length > 0 ? (
+          <View style={styles.section}>
+            <Text
+              accessibilityRole="header"
+              style={[styles.sectionTitle, { color: theme.colors.text }]}
+            >
+              Lokali
+            </Text>
+            <Card>
+              {lokali.map((l) => (
+                <View key={l.id} style={styles.rankRow}>
+                  <Text style={[styles.rankName, { color: theme.colors.text }]} numberOfLines={1}>
+                    {l.name}
+                  </Text>
+                  <Text style={[styles.rankValue, { color: theme.colors.text }]}>{l.revenue}</Text>
+                  <Text
+                    style={[
+                      styles.rankDelta,
+                      {
+                        color:
+                          l.tone === 'positive'
+                            ? theme.colors.success
+                            : l.tone === 'negative'
+                              ? theme.colors.error
+                              : theme.colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    {l.change}
+                  </Text>
+                </View>
+              ))}
+            </Card>
+          </View>
+        ) : null}
+
+        <View style={styles.section}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.sectionTitle, { color: theme.colors.text }]}
+          >
+            Top 5 artikala
+          </Text>
+          {top.notEntitled ? (
+            <Text style={{ color: theme.colors.textSecondary }}>
+              Prikaz artikala nije u vašem paketu.
+            </Text>
+          ) : top.error && !top.data ? (
+            <Text style={{ color: theme.colors.error }}>{top.error}</Text>
+          ) : !top.data || top.data.length === 0 ? (
+            <Text style={{ color: theme.colors.textSecondary }}>
+              {top.loading ? 'Učitavanje...' : 'Nema prodaje danas.'}
+            </Text>
+          ) : (
+            <Card>
+              {top.data.map((item, i) => (
+                <View key={item.key} style={styles.rankRow}>
+                  <Text style={[styles.rankName, { color: theme.colors.text }]} numberOfLines={1}>
+                    {`${i + 1}. ${item.name}`}
+                  </Text>
+                  <Text style={[styles.rankValue, { color: theme.colors.text }]}>
+                    {formatMinor(item.revenueMinor)}
+                  </Text>
+                  <Text style={[styles.rankDelta, { color: theme.colors.textSecondary }]}>
+                    {`${item.quantity}x`}
+                  </Text>
+                </View>
+              ))}
+            </Card>
           )}
         </View>
 
@@ -391,6 +505,27 @@ const styles = StyleSheet.create({
     padding: 32,
     fontSize: 14,
     lineHeight: 20,
+  },
+  rankRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  rankName: {
+    flex: 1,
+    fontSize: 14,
+  },
+  rankValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  rankDelta: {
+    minWidth: 48,
+    textAlign: 'right',
+    fontSize: 12,
+    fontWeight: '600',
   },
   activityCard: {
     gap: 4,

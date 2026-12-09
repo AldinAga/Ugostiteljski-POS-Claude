@@ -34,6 +34,7 @@ import { crashIngestBodyLimit } from './common/middleware/crash-ingest-body-limi
 import { resolveUploadsDir } from './modules/storage/uploads-dir';
 import { resolveRequiredSecrets } from './bootstrap/resolve-secrets';
 import { applyTrustProxy } from './common/trust-proxy';
+import { GLOBAL_PREFIX, GLOBAL_PREFIX_OPTIONS } from './common/global-prefix';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -195,7 +196,9 @@ async function bootstrap() {
   });
 
   // Global prefix
-  app.setGlobalPrefix('api/v1');
+  // The gateway builds its update URLs as `{origin}/updates/...` (ADR-0021), with no /api/v1, so
+  // the update routes stay outside the prefix; everything else keeps it.
+  app.setGlobalPrefix(GLOBAL_PREFIX, GLOBAL_PREFIX_OPTIONS);
 
   // Enable CORS — explicit allowlist only. `origin: true` reflects any
   // request origin back as allowed, which combined with `credentials: true`

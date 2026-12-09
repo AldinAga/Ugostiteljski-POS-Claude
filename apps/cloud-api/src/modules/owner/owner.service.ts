@@ -160,7 +160,7 @@ export class OwnerService {
 
     const [items, phone] = await Promise.all([
       this.toRestaurantListItems(tenantId, [location]),
-      this.resolvePhone(location.legalEntityId),
+      this.resolvePhone(tenantId, location.legalEntityId),
     ]);
 
     return {
@@ -206,7 +206,6 @@ export class OwnerService {
 
   async getOwnerDashboard(tenantId: string): Promise<OwnerDashboardView> {
     const locations = await this.locationService.findByTenant(tenantId);
-    const locationIds = locations.map((l: any) => l.id);
 
     const [{ stats, byLocation }, restaurants, recentActivity] = await Promise.all([
       this.computeDashboardStats(
@@ -509,12 +508,17 @@ export class OwnerService {
       .slice(0, limit);
   }
 
-  private async resolvePhone(legalEntityId: string): Promise<string> {
+  // `tenantId` is required: a legalEntityId stored on a location is not
+  // authorization, so a row that points at another tenant's entity must not
+  // leak that tenant's phone number.
+  private async resolvePhone(tenantId: string, legalEntityId: string): Promise<string> {
     if (!legalEntityId) return '';
     const [entity] = await this.db
       .select({ contactPhone: schema.legalEntities.contactPhone })
       .from(schema.legalEntities)
-      .where(eq(schema.legalEntities.id, legalEntityId))
+      .where(
+        and(eq(schema.legalEntities.id, legalEntityId), eq(schema.legalEntities.tenantId, tenantId))
+      )
       .limit(1);
     // `locations` nema svoje polje za telefon; najbliži realan podatak je
     // kontakt telefon pravnog lica (legal entity) koje poseduje lokaciju.

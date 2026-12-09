@@ -67,8 +67,33 @@ export interface FiscalDocumentRow {
   next_attempt_at: string | null;
   /** JSON PersistedRequestInput -- see buildInvoiceRequest / schema.sql. Null only for pre-v10 rows. */
   request_payload: string | null;
+  /** JSON [{paymentType, amountMinor}]; null = unknown tender (rows older than schema v25). */
+  payments: string | null;
   created_at: string;
   completed_at: string | null;
+}
+
+/** One tender line as it travels to the till and the cloud. */
+export interface FiscalTender {
+  paymentType: PaymentType;
+  amountMinor: number;
+}
+
+function serializeTender(payments: IssuePaymentInput[]): string {
+  return JSON.stringify(
+    payments.map((p) => ({ paymentType: p.paymentType, amountMinor: p.amountMinor }))
+  );
+}
+
+/** The stored tender, or null when unknown; never a guess. */
+export function parseTender(raw: string | null): FiscalTender[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as FiscalTender[]) : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface IssueInput {
@@ -94,10 +119,73 @@ export interface FiscalizationServiceOptions {
   batchSize?: number;
   /** Override provider resolution entirely (tests). Defaults to resolving per fiscal_profiles.provider. */
   provider?: FiscalizationProvider;
+  /** An identical Copy inside this window is reused instead of issued again. Default 30 s. */
+  copyDedupeWindowSeconds?: number;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 const DEFAULT_BATCH_SIZE = 5;
+const DEFAULT_COPY_DEDUPE_SECONDS = 30;
+
+export interface FiscalScope {
+  tenantId: string;
+  locationId: string;
+}
+
+/** A document as listed for the till: no image, QR or request payload. */
+export interface FiscalDocumentSummary {
+  id: string;
+  order_id: string;
+  invoice_type: InvoiceType;
+  transaction_type: TransactionType;
+  status: FiscalDocumentStatus;
+  invoice_number: string | null;
+  sdc_date_time: string | null;
+  total_amount_minor: number;
+  referent_document_number: string | null;
+  last_error: string | null;
+  created_at: string;
+  completed_at: string | null;
+  /** How the document was paid; null when unknown (the till must not assume cash). */
+  payments: FiscalTender[] | null;
+  refundedBy: string | null;
+}
+
+/** The verified employee (from the cloud-signed assertion) who performs a storno or a copy. */
+export interface FiscalEmployee {
+  employeeId: string;
+  assertion: string;
+}
+
+export type FlowResult =
+  | { kind: 'document'; document: FiscalDocumentRow }
+  | { kind: 'not_found' }
+  | { kind: 'refused'; code: string; message: string; refundedBy?: string };
+
+function refused(code: string, message: string, extra: { refundedBy?: string } = {}): FlowResult {
+  return { kind: 'refused', code, message, ...extra };
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === 'SQLITE_CONSTRAINT_UNIQUE';
+}
+
+/**
+ * An Advance lives in its own order-key namespace. It is a Sale, and the once-per-order index is
+ * keyed on (order, transaction_type), so an advance stored under the real order id would be
+ * handed back as "the final invoice" when the Normal Sale for that order is issued later. The
+ * same orderId sent again is a retry of the same advance; the till sends a fresh id per advance.
+ */
+/** The order id the cloud knows: the stored key minus the advance: namespace. */
+function realOrderId(orderKey: string): string {
+  return orderKey.startsWith('advance:') ? orderKey.slice('advance:'.length) : orderKey;
+}
+
+function orderKeyFor(invoiceType: InvoiceType, orderId: string): string {
+  return invoiceType === 'Advance' && !orderId.startsWith('advance:')
+    ? `advance:${orderId}`
+    : orderId;
+}
 
 export class FiscalizationService {
   private readonly db: Database.Database;
@@ -106,6 +194,7 @@ export class FiscalizationService {
   private readonly pollIntervalMs: number;
   private readonly batchSize: number;
   private readonly explicitProvider: FiscalizationProvider | undefined;
+  private readonly copyDedupeWindowSeconds: number;
   private readonly providerCache = new Map<
     string,
     { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
@@ -125,6 +214,7 @@ export class FiscalizationService {
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.explicitProvider = options.provider;
+    this.copyDedupeWindowSeconds = options.copyDedupeWindowSeconds ?? DEFAULT_COPY_DEDUPE_SECONDS;
   }
 
   start(): void {
@@ -165,12 +255,20 @@ export class FiscalizationService {
     const locationId = input.locationId ?? '';
     const transactionType = input.transactionType ?? 'Sale';
     const invoiceType = input.invoiceType ?? 'Normal';
+    const orderId = orderKeyFor(invoiceType, input.orderId);
 
     if (isOncePerOrder(invoiceType)) {
-      const existing = this.findOriginal(tenantId, locationId, input.orderId, transactionType);
+      const existing = this.findIssued(
+        tenantId,
+        locationId,
+        orderId,
+        transactionType,
+        invoiceType,
+        input.orderId
+      );
       if (existing) {
         this.logger.info(
-          { documentId: existing.id, orderId: input.orderId },
+          { documentId: existing.id, orderId },
           'Fiscal document already exists for order (idempotent issue); returning existing document'
         );
         return existing;
@@ -188,26 +286,27 @@ export class FiscalizationService {
     });
 
     try {
-      this.db
-        .prepare(
-          `INSERT INTO fiscal_documents (
-             id, tenant_id, location_id, order_id, invoice_type, transaction_type,
-             total_amount_minor, referent_document_number, request_payload, status, attempt_count
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`
-        )
-        .run(
-          id,
-          tenantId,
-          locationId,
-          input.orderId,
-          invoiceType,
-          transactionType,
-          input.totalAmountMinor,
-          input.referentDocumentNumber ?? null,
-          requestPayloadJson
-        );
+      this.insertPending({
+        id,
+        tenantId,
+        locationId,
+        orderId,
+        invoiceType,
+        transactionType,
+        totalAmountMinor: input.totalAmountMinor,
+        referentDocumentNumber: input.referentDocumentNumber ?? null,
+        requestPayloadJson,
+        paymentsJson: serializeTender(input.payments),
+      });
     } catch {
-      const winner = this.findOriginal(tenantId, locationId, input.orderId, transactionType);
+      const winner = this.findIssued(
+        tenantId,
+        locationId,
+        orderId,
+        transactionType,
+        invoiceType,
+        input.orderId
+      );
       if (winner) return winner;
       throw new Error('Failed to create fiscal document');
     }
@@ -217,6 +316,330 @@ export class FiscalizationService {
     const created = this.getById(id);
     if (!created) throw new Error('Failed to read back fiscal document');
     return created;
+  }
+
+  private insertPending(row: {
+    id: string;
+    tenantId: string;
+    locationId: string;
+    orderId: string;
+    invoiceType: InvoiceType;
+    transactionType: TransactionType;
+    totalAmountMinor: number;
+    referentDocumentNumber: string | null;
+    requestPayloadJson: string;
+    paymentsJson: string;
+    employee?: FiscalEmployee;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO fiscal_documents (
+           id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+           total_amount_minor, referent_document_number, request_payload, status, attempt_count,
+           employee_id, employee_assertion, payments
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`
+      )
+      .run(
+        row.id,
+        row.tenantId,
+        row.locationId,
+        row.orderId,
+        row.invoiceType,
+        row.transactionType,
+        row.totalAmountMinor,
+        row.referentDocumentNumber,
+        row.requestPayloadJson,
+        row.employee?.employeeId ?? null,
+        row.employee?.assertion ?? null,
+        row.paymentsJson
+      );
+  }
+
+  /** The document, only if it belongs to this tenant AND location; otherwise null (-> 404). */
+  private getScoped(scope: FiscalScope, documentId: string): FiscalDocumentRow | null {
+    const doc = this.getById(documentId);
+    if (!doc || doc.tenant_id !== scope.tenantId || doc.location_id !== scope.locationId) {
+      return null;
+    }
+    return doc;
+  }
+
+  /**
+   * Documents of one order for the till (original, storno, copies and any advance sent with
+   * that order id). The bulky image/QR/request columns are left out on purpose.
+   * `refundedBy` is the id of a SUCCEEDED storno referencing the document, else null: a storno
+   * that is still pending is not "refunded".
+   */
+  listByOrder(scope: FiscalScope, orderId: string): FiscalDocumentSummary[] {
+    return this.summaries(`d.order_id IN (?, ?)`, 'ASC', -1, [
+      scope.tenantId,
+      scope.locationId,
+      orderId,
+      orderKeyFor('Advance', orderId),
+    ]);
+  }
+
+  /**
+   * The location's most recent documents, newest first, bounded by `limit` (the route caps it at
+   * 100). Same summary shape as listByOrder: no image, QR or request payload. Scoped by tenant
+   * AND location in SQL, exactly like listByOrder.
+   */
+  listRecent(scope: FiscalScope, limit: number): FiscalDocumentSummary[] {
+    return this.summaries('1=1', 'DESC', limit, [scope.tenantId, scope.locationId]);
+  }
+
+  private summaries(
+    extraWhere: string,
+    direction: 'ASC' | 'DESC',
+    limit: number,
+    params: unknown[]
+  ): FiscalDocumentSummary[] {
+    const [tenantId, locationId, ...rest] = params;
+    return this.db
+      .prepare(
+        `SELECT d.id, d.order_id, d.invoice_type, d.transaction_type, d.status, d.invoice_number,
+                d.sdc_date_time, d.total_amount_minor, d.referent_document_number, d.last_error,
+                d.created_at, d.completed_at, d.payments,
+                (SELECT r.id FROM fiscal_documents r
+                  WHERE r.tenant_id = d.tenant_id AND r.location_id = d.location_id
+                    AND r.transaction_type = 'Refund' AND r.invoice_type != 'Copy'
+                    AND r.status = 'succeeded' AND d.invoice_number IS NOT NULL
+                    AND r.referent_document_number = d.invoice_number
+                  LIMIT 1) AS refundedBy
+           FROM fiscal_documents d
+          WHERE d.tenant_id = ? AND d.location_id = ? AND ${extraWhere}
+          ORDER BY d.created_at ${direction}, d.rowid ${direction}
+          LIMIT ?`
+      )
+      .all(tenantId, locationId, ...rest, limit)
+      .map((row) => {
+        const r = row as Omit<FiscalDocumentSummary, 'payments'> & { payments: string | null };
+        return { ...r, payments: parseTender(r.payments) };
+      });
+  }
+
+  /**
+   * Full storno of a succeeded Normal/Advance sale, built from the stored original (items,
+   * payments, cashier, referent number and time) so the till cannot send a mismatching one.
+   *
+   * The guard against a second storno is the INSERT itself: the unique index on (order,
+   * transaction_type) refuses it, and only then is the winner read to say WHY. There is no
+   * read-then-write status check that two concurrent taps could both pass.
+   */
+  async refund(
+    scope: FiscalScope,
+    documentId: string,
+    employee: FiscalEmployee
+  ): Promise<FlowResult> {
+    const original = this.getScoped(scope, documentId);
+    if (!original) return { kind: 'not_found' };
+    if (
+      original.transaction_type !== 'Sale' ||
+      (original.invoice_type !== 'Normal' && original.invoice_type !== 'Advance')
+    ) {
+      return refused('NOT_REFUNDABLE', 'Ovaj dokument se ne može stornirati.');
+    }
+    if (original.status !== 'succeeded' || !original.invoice_number) {
+      return refused('NOT_FISCALIZED', 'Račun još nije fiskalizovan — storno nije moguć.');
+    }
+    const stored = parseIssuePayload(original.request_payload);
+    if (!stored) {
+      return refused(
+        'REQUEST_UNAVAILABLE',
+        'Za ovaj račun nema sačuvanih stavki, storno nije moguć. Obavestite supervizora.'
+      );
+    }
+    // Checked BEFORE the INSERT: without a profile the attempt would fail terminally and leave
+    // a failed storno row behind for a problem the till can say in one sentence.
+    if (!this.getActiveProfile(original.tenant_id, original.location_id)) {
+      return refused(
+        'FISCAL_PROFILE_NOT_CONFIGURED',
+        'Fiskalizacija nije podešena za ovu lokaciju. Obavestite supervizora.'
+      );
+    }
+
+    const id = newRequestId();
+    try {
+      this.insertPending({
+        id,
+        tenantId: original.tenant_id,
+        locationId: original.location_id,
+        orderId: original.order_id,
+        invoiceType: original.invoice_type,
+        transactionType: 'Refund',
+        totalAmountMinor: original.total_amount_minor,
+        referentDocumentNumber: original.invoice_number,
+        requestPayloadJson: serializeIssuePayload({
+          items: stored.items,
+          payments: stored.payments,
+          // The person who performed the storno, not the original's cashier.
+          cashier: employee.employeeId,
+          referentDocumentDT: original.sdc_date_time ?? undefined,
+        }),
+        paymentsJson: serializeTender(stored.payments),
+        employee,
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      // A terminally failed storno does not hold the slot (see the index predicate), so the
+      // winner is a live one: pending, retrying or succeeded.
+      const winner = this.db
+        .prepare(
+          `SELECT * FROM fiscal_documents
+            WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = 'Refund'
+              AND invoice_type != 'Copy' AND status != 'failed_terminal'`
+        )
+        .get(original.tenant_id, original.location_id, original.order_id) as
+        FiscalDocumentRow | undefined;
+      if (!winner) throw error;
+      if (winner.referent_document_number !== original.invoice_number) {
+        return refused(
+          'REFUND_CONFLICT',
+          'Za ovu porudžbinu već postoji storno drugog računa. Obavestite supervizora.'
+        );
+      }
+      if (winner.status === 'succeeded') {
+        return refused(
+          'ALREADY_REFUNDED',
+          `Račun je već storniran, br. ${winner.invoice_number ?? ''}`.trim(),
+          { refundedBy: winner.id }
+        );
+      }
+      if (winner.status === 'failed_terminal') {
+        return refused(
+          'REFUND_FAILED',
+          'Storno nije izdat i neće se ponoviti automatski. Obavestite supervizora.'
+        );
+      }
+      // Still pending or retrying: the same storno, shown with its real (not issued) state.
+      return { kind: 'document', document: winner };
+    }
+
+    await this.attemptById(id);
+    const created = this.getById(id);
+    if (!created) throw new Error('Failed to read back fiscal document');
+    return { kind: 'document', document: created };
+  }
+
+  /**
+   * A Copy of a succeeded Normal Sale or Refund. An identical Copy created within
+   * `copyDedupeWindowSeconds` is returned instead of fiscalizing twice (double tap, lost
+   * response). The dedupe is part of the INSERT (NOT EXISTS), not a separate look-first.
+   */
+  async copy(
+    scope: FiscalScope,
+    documentId: string,
+    employee: FiscalEmployee
+  ): Promise<FlowResult> {
+    const original = this.getScoped(scope, documentId);
+    if (!original) return { kind: 'not_found' };
+    if (original.invoice_type !== 'Normal') {
+      return refused('COPY_NOT_ALLOWED', 'Kopija se izdaje samo za običan račun ili storno.');
+    }
+    if (original.status !== 'succeeded' || !original.invoice_number) {
+      return refused('NOT_FISCALIZED', 'Original još nije fiskalizovan.');
+    }
+    const stored = parseIssuePayload(original.request_payload);
+    if (!stored) {
+      return refused(
+        'REQUEST_UNAVAILABLE',
+        'Za ovaj račun nema sačuvanih stavki, kopija nije moguća. Obavestite supervizora.'
+      );
+    }
+    if (!this.getActiveProfile(original.tenant_id, original.location_id)) {
+      return refused(
+        'FISCAL_PROFILE_NOT_CONFIGURED',
+        'Fiskalizacija nije podešena za ovu lokaciju. Obavestite supervizora.'
+      );
+    }
+
+    const id = newRequestId();
+    const payloadJson = serializeIssuePayload({
+      items: stored.items,
+      payments: stored.payments,
+      cashier: employee.employeeId,
+      referentDocumentDT: original.sdc_date_time ?? undefined,
+    });
+    const inserted = this.db
+      .prepare(
+        `INSERT INTO fiscal_documents (
+           id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+           total_amount_minor, referent_document_number, request_payload, status, attempt_count,
+           employee_id, employee_assertion, payments
+         )
+         SELECT ?, ?, ?, ?, 'Copy', ?, ?, ?, ?, 'pending', 0, ?, ?, ?
+          WHERE NOT EXISTS (
+            SELECT 1 FROM fiscal_documents c
+             WHERE c.tenant_id = ? AND c.location_id = ? AND c.invoice_type = 'Copy'
+               AND c.referent_document_number = ? AND c.status != 'failed_terminal'
+               AND (c.status != 'succeeded' OR c.created_at > datetime('now', ?))
+          )`
+      )
+      .run(
+        id,
+        original.tenant_id,
+        original.location_id,
+        original.order_id,
+        original.transaction_type,
+        original.total_amount_minor,
+        original.invoice_number,
+        payloadJson,
+        employee.employeeId,
+        employee.assertion,
+        serializeTender(stored.payments),
+        original.tenant_id,
+        original.location_id,
+        original.invoice_number,
+        `-${this.copyDedupeWindowSeconds} seconds`
+      );
+
+    if (inserted.changes === 0) {
+      const existing = this.db
+        .prepare(
+          `SELECT * FROM fiscal_documents
+            WHERE tenant_id = ? AND location_id = ? AND invoice_type = 'Copy'
+              AND referent_document_number = ? AND status != 'failed_terminal'
+              AND (status != 'succeeded' OR created_at > datetime('now', ?))
+            ORDER BY created_at DESC, rowid DESC LIMIT 1`
+        )
+        .get(
+          original.tenant_id,
+          original.location_id,
+          original.invoice_number,
+          `-${this.copyDedupeWindowSeconds} seconds`
+        ) as FiscalDocumentRow | undefined;
+      if (!existing) throw new Error('Copy was refused but no recent Copy exists');
+      return { kind: 'document', document: existing };
+    }
+
+    await this.attemptById(id);
+    const created = this.getById(id);
+    if (!created) throw new Error('Failed to read back fiscal document');
+    return { kind: 'document', document: created };
+  }
+
+  /**
+   * The document already issued for this order key. An Advance is also looked up under the raw
+   * order id: advances written before the advance: namespace existed are stored that way.
+   */
+  private findIssued(
+    tenantId: string,
+    locationId: string,
+    orderKey: string,
+    transactionType: TransactionType,
+    invoiceType: InvoiceType,
+    rawOrderId: string
+  ): FiscalDocumentRow | null {
+    const found = this.findOriginal(tenantId, locationId, orderKey, transactionType);
+    if (found || invoiceType !== 'Advance' || rawOrderId === orderKey) return found;
+    const legacy = this.db
+      .prepare(
+        `SELECT * FROM fiscal_documents
+          WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = ?
+            AND invoice_type = 'Advance'`
+      )
+      .get(tenantId, locationId, rawOrderId, transactionType) as FiscalDocumentRow | undefined;
+    return legacy ?? null;
   }
 
   private findOriginal(
@@ -406,8 +829,7 @@ export class FiscalizationService {
       const provider = this.resolveProvider(profile);
       const result = await provider.issueInvoice(profile, request);
       this.recordAttempt(doc.id, attemptCount, requestJson, 200, null);
-      this.succeed(doc.id, result);
-      this.enqueueOutboxEvent(doc);
+      if (this.succeed(doc.id, result)) this.enqueueOutboxEvent(doc);
     } catch (error) {
       // Any non-package throw (a stray runtime error) stays retryable. The package itself now maps a
       // 2xx without an invoice number, including a null body, to a terminal FiscalProviderError.
@@ -440,15 +862,17 @@ export class FiscalizationService {
   private succeed(
     documentId: string,
     result: Awaited<ReturnType<FiscalizationProvider['issueInvoice']>>
-  ): void {
-    this.db
+  ): boolean {
+    // Only a document still waiting for its answer may become succeeded: a row that already
+    // settled (terminal failure, or issued by a racing attempt) must keep its number and state.
+    const settled = this.db
       .prepare(
         `UPDATE fiscal_documents SET
            status = 'succeeded', invoice_number = ?, verification_url = ?, qr_code_base64 = ?,
            signature = ?, tax_items = ?, invoice_image_base64 = ?, sdc_date_time = ?,
            attempt_count = attempt_count + 1, last_error = NULL, next_attempt_at = NULL,
            completed_at = datetime('now')
-         WHERE id = ?`
+         WHERE id = ? AND status IN ('pending', 'failed_retryable')`
       )
       .run(
         result.invoiceNumber,
@@ -460,7 +884,15 @@ export class FiscalizationService {
         result.sdcDateTime,
         documentId
       );
+    if (settled.changes === 0) {
+      this.logger.error(
+        { documentId, invoiceNumber: result.invoiceNumber },
+        'PFR issued an invoice for a document that had already settled; the stored row was NOT overwritten — manual reconciliation required'
+      );
+      return false;
+    }
     this.logger.info({ documentId, invoiceNumber: result.invoiceNumber }, 'Fiscal document issued');
+    return true;
   }
 
   private fail(
@@ -471,11 +903,18 @@ export class FiscalizationService {
   ): void {
     const decision = retryDecision(attemptCount, retryable, this.retryPolicy);
     if (decision.terminal) {
-      this.db
-        .prepare(
-          `UPDATE fiscal_documents SET status = 'failed_terminal', attempt_count = ?, last_error = ?, next_attempt_at = NULL WHERE id = ?`
-        )
-        .run(attemptCount, errorMessage, documentId);
+      // The status guard makes the UPDATE the claim: only the call that actually moves the
+      // document into failed_terminal emits the event, so it is sent once per document.
+      const markTerminal = this.db.transaction(() => {
+        const claimed = this.db
+          .prepare(
+            `UPDATE fiscal_documents SET status = 'failed_terminal', attempt_count = ?, last_error = ?, next_attempt_at = NULL
+              WHERE id = ? AND status NOT IN ('failed_terminal', 'succeeded')`
+          )
+          .run(attemptCount, errorMessage, documentId);
+        if (claimed.changes === 1) this.enqueueFailedEvent(documentId);
+      });
+      markTerminal();
       this.logger.error(
         { documentId, attemptCount, error: errorMessage },
         'Fiscal document failed terminally'
@@ -495,6 +934,36 @@ export class FiscalizationService {
     );
   }
 
+  /**
+   * Tells the cloud a document will never be issued, so owner reports do not show every sale
+   * as fiscalized. Deliberately small: no request payload, image or items.
+   */
+  private enqueueFailedEvent(documentId: string): void {
+    const doc = this.getById(documentId);
+    if (!doc) return;
+    this.db
+      .prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+         VALUES (?, 'fiscal_document', ?, 'fiscal.document.failed', ?)`
+      )
+      .run(
+        randomUUID(),
+        doc.id,
+        JSON.stringify({
+          id: doc.id,
+          tenant_id: doc.tenant_id,
+          location_id: doc.location_id,
+          order_id: realOrderId(doc.order_id),
+          invoice_type: doc.invoice_type,
+          transaction_type: doc.transaction_type,
+          total_amount_minor: doc.total_amount_minor,
+          referent_document_number: doc.referent_document_number,
+          last_error: doc.last_error,
+          payments: parseTender(doc.payments),
+        })
+      );
+  }
+
   /** Reports a succeeded fiscal document to cloud-api via the existing outbox sync path. */
   private enqueueOutboxEvent(doc: FiscalDocumentRow): void {
     const fresh = this.getById(doc.id);
@@ -504,6 +973,18 @@ export class FiscalizationService {
         `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
          VALUES (?, 'fiscal_document', ?, 'fiscal.document.created', ?)`
       )
-      .run(randomUUID(), fresh.id, JSON.stringify(fresh));
+      .run(
+        randomUUID(),
+        fresh.id,
+        // order_id is the order the cloud knows; order_key is the key stored here (differs only
+        // for an Advance, which lives under advance:<orderId>).
+        JSON.stringify({
+          ...fresh,
+          order_id: realOrderId(fresh.order_id),
+          order_key: fresh.order_id,
+          // A list, not the stored JSON text; null when the tender is unknown.
+          payments: parseTender(fresh.payments),
+        })
+      );
   }
 }

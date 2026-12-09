@@ -58,6 +58,8 @@ function needsEmployeeAssertion(url: string | undefined): boolean {
   const path = ((url ?? '').split('?')[0] ?? '').replace(/^https?:\/\/[^/]+/, '');
   return (
     /^\/?orders\/[^/]+\/(payments|items)\/[^/]+\/void$/.test(path) ||
+    // Till fiscal flows: storno and copy name the employee like a void does.
+    /^\/?fiscal\/invoices\/[^/]+\/(refund|copy)$/.test(path) ||
     /^\/?api\/pairing\/requests(\/[^/]+\/approve-local)?$/.test(path)
   );
 }

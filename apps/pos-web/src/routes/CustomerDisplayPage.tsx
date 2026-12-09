@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Logo } from '@/components';
-import { subscribeToCustomerDisplay, type CustomerDisplaySnapshot } from '@/utils/customerDisplayChannel';
+import {
+  subscribeToCustomerDisplay,
+  type CustomerDisplaySnapshot,
+} from '@/utils/customerDisplayChannel';
 import { formatMinor } from '@/utils/money';
 
 /**

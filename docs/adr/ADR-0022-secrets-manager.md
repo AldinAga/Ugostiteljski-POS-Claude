@@ -141,12 +141,12 @@ Not adopted now. See Alternatives.
 
 ### Mitigations
 
-| Concern                                    | Mitigation                                                                                       |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| SSM outage delays service startup          | Bounded retry-with-backoff, fail-fast (not infinite hang) with a clear error surfaced to health checks/observability. |
-| Secret value accidentally logged            | `SecretString` wrapper redacts by default; explicit `.reveal()` required, code-reviewable at each call site. |
+| Concern                                    | Mitigation                                                                                                                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| SSM outage delays service startup          | Bounded retry-with-backoff, fail-fast (not infinite hang) with a clear error surfaced to health checks/observability.                                                                      |
+| Secret value accidentally logged           | `SecretString` wrapper redacts by default; explicit `.reveal()` required, code-reviewable at each call site.                                                                               |
 | No live AWS access in this dev environment | `env`-mode default keeps local dev/CI unaffected; SSM path unit-tested against a mocked client, verified for real on first actual AWS deployment (same honesty convention as release.yml). |
-| Cost at scale from per-call GetParameter    | Fetch-once-at-startup, in-process cache for process lifetime — no per-request SSM calls.          |
+| Cost at scale from per-call GetParameter   | Fetch-once-at-startup, in-process cache for process lifetime — no per-request SSM calls.                                                                                                   |
 
 ## Migration / Reversal Plan
 

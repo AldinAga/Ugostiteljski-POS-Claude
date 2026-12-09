@@ -2,7 +2,11 @@ import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import IORedis from 'ioredis';
 import { Queue, Worker } from 'bullmq';
 import { NotificationWorker, type NotificationPayload } from './NotificationWorker.js';
-import { FakeDeliveryStore, ScriptedEmailProvider, silentLogger } from '../notifications/test-support.js';
+import {
+  FakeDeliveryStore,
+  ScriptedEmailProvider,
+  silentLogger,
+} from '../notifications/test-support.js';
 import type { JobData, JobMetadata, JobResult } from '../types/jobs.js';
 
 /**
@@ -70,7 +74,9 @@ function basePayload(overrides: Partial<NotificationPayload> = {}): Notification
 }
 
 function baseMetadata(
-  overrides: Partial<Omit<JobMetadata, 'attempt' | 'last_error' | 'started_at' | 'completed_at'>> = {}
+  overrides: Partial<
+    Omit<JobMetadata, 'attempt' | 'last_error' | 'started_at' | 'completed_at'>
+  > = {}
 ) {
   return {
     job_id: 'delivery-1',
@@ -100,7 +106,12 @@ function buildHarness(processor: NotificationWorker) {
       const { payload, metadata } = job.data;
       const attemptMetadata: JobMetadata = { ...metadata, attempt: job.attemptsMade + 1 };
       const result = await processor.process(payload, attemptMetadata);
-      return { success: true, data: result, processed_at: new Date().toISOString(), duration_ms: 0 };
+      return {
+        success: true,
+        data: result,
+        processed_at: new Date().toISOString(),
+        duration_ms: 0,
+      };
     },
     { connection, concurrency: 1 }
   );
@@ -130,7 +141,10 @@ async function waitForOutcome(
   timeoutMs = 5000
 ): Promise<'completed' | 'failed'> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Timed out waiting for job ${jobId}`)), timeoutMs);
+    const timer = setTimeout(
+      () => reject(new Error(`Timed out waiting for job ${jobId}`)),
+      timeoutMs
+    );
     worker.on('completed', (job) => {
       if (job.id === jobId) {
         clearTimeout(timer);
@@ -179,9 +193,9 @@ describe('NotificationWorker against real Redis + BullMQ', () => {
       const outcome = await waitForOutcome(harness.worker, job.id!);
       expect(outcome).toBe('completed');
       expect(emailProvider.sent).toHaveLength(1);
-      expect(await store.getDeliveryStatus({ deliveryId: 'delivery-1', tenantId: 'tenant-1' })).toBe(
-        'sent'
-      );
+      expect(
+        await store.getDeliveryStatus({ deliveryId: 'delivery-1', tenantId: 'tenant-1' })
+      ).toBe('sent');
     } finally {
       await closeHarness(harness);
     }
@@ -211,7 +225,9 @@ describe('NotificationWorker against real Redis + BullMQ', () => {
         'notification:email',
         {
           type: 'notification:email',
-          payload: basePayload({ transport: { to: 'x@example.com', notificationDeliveryId: 'delivery-2' } }),
+          payload: basePayload({
+            transport: { to: 'x@example.com', notificationDeliveryId: 'delivery-2' },
+          }),
           metadata: baseMetadata(),
         },
         { jobId: 'retry-then-succeed', attempts: 2, backoff: { type: 'fixed', delay: 25 } }
@@ -223,9 +239,9 @@ describe('NotificationWorker against real Redis + BullMQ', () => {
       // a single call that happened to be scripted with a counter — a mock
       // queue could never distinguish those two shapes from each other.
       expect(calls).toBe(2);
-      expect(await store.getDeliveryStatus({ deliveryId: 'delivery-2', tenantId: 'tenant-1' })).toBe(
-        'sent'
-      );
+      expect(
+        await store.getDeliveryStatus({ deliveryId: 'delivery-2', tenantId: 'tenant-1' })
+      ).toBe('sent');
     } finally {
       await closeHarness(harness);
     }
@@ -252,7 +268,9 @@ describe('NotificationWorker against real Redis + BullMQ', () => {
         'notification:email',
         {
           type: 'notification:email',
-          payload: basePayload({ transport: { to: 'x@example.com', notificationDeliveryId: 'delivery-3' } }),
+          payload: basePayload({
+            transport: { to: 'x@example.com', notificationDeliveryId: 'delivery-3' },
+          }),
           metadata: baseMetadata(),
         },
         // attempts: 3 -- if the worker retried on a permanent failure this
@@ -265,9 +283,9 @@ describe('NotificationWorker against real Redis + BullMQ', () => {
       const outcome = await waitForOutcome(harness.worker, job.id!, 8000);
       expect(outcome).toBe('failed');
       expect(emailProvider.sent).toHaveLength(1);
-      expect(await store.getDeliveryStatus({ deliveryId: 'delivery-3', tenantId: 'tenant-1' })).toBe(
-        'failed'
-      );
+      expect(
+        await store.getDeliveryStatus({ deliveryId: 'delivery-3', tenantId: 'tenant-1' })
+      ).toBe('failed');
       const finished = await harness.queue.getJob(job.id!);
       expect(finished?.attemptsMade).toBe(1);
     } finally {

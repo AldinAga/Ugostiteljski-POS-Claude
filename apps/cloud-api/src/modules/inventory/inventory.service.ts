@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
@@ -82,6 +82,41 @@ export class InventoryService {
         throw new ConflictException('Unit of measure with this code already exists');
       }
       throw err;
+    }
+  }
+
+  // Ids in request bodies are not authorization: every warehouse / inventory
+  // product / supplier id a write is about to persist must be proven to belong
+  // to the caller's tenant first. `exec` is the db or an open transaction.
+  private async ensureWarehouse(exec: any, id: string, tenantId: string) {
+    const [row] = await exec
+      .select({ id: schema.warehouses.id })
+      .from(schema.warehouses)
+      .where(and(eq(schema.warehouses.id, id), eq(schema.warehouses.tenantId, tenantId)));
+    if (!row) {
+      throw new NotFoundException('Warehouse not found');
+    }
+  }
+
+  private async ensureInventoryProduct(exec: any, id: string, tenantId: string) {
+    const [row] = await exec
+      .select({ id: schema.inventoryProducts.id })
+      .from(schema.inventoryProducts)
+      .where(
+        and(eq(schema.inventoryProducts.id, id), eq(schema.inventoryProducts.tenantId, tenantId))
+      );
+    if (!row) {
+      throw new NotFoundException('Inventory product not found');
+    }
+  }
+
+  private async ensureSupplier(exec: any, id: string, tenantId: string) {
+    const [row] = await exec
+      .select({ id: schema.suppliers.id })
+      .from(schema.suppliers)
+      .where(and(eq(schema.suppliers.id, id), eq(schema.suppliers.tenantId, tenantId)));
+    if (!row) {
+      throw new NotFoundException('Supplier not found');
     }
   }
 
@@ -482,6 +517,7 @@ export class InventoryService {
     if (!product) {
       throw new NotFoundException('Inventory product not found');
     }
+    await this.ensureWarehouse(this.db, data.warehouseId, tenantId);
 
     const [row] = await this.db
       .insert(schema.inventoryLevels)
@@ -582,9 +618,16 @@ export class InventoryService {
           lastMovementAt: new Date(),
           updatedAt: new Date(),
         },
+        // The conflict target (warehouse, product) carries no tenant. If the pair
+        // already belongs to another tenant, update nothing instead of mutating
+        // their row; the empty RETURNING below turns that into an error.
+        setWhere: sql`${schema.inventoryLevels.tenantId} = excluded.tenant_id`,
       })
       .returning();
-    return this.num(row?.quantityOnHand);
+    if (!row) {
+      throw new NotFoundException('Inventory level not found');
+    }
+    return this.num(row.quantityOnHand);
   }
 
   /**
@@ -743,6 +786,7 @@ export class InventoryService {
       if (!product) {
         throw new NotFoundException('Inventory product not found');
       }
+      await this.ensureWarehouse(tx, data.warehouseId, data.tenantId);
 
       const [row] = await tx
         .insert(schema.inventoryMovements)
@@ -927,6 +971,7 @@ export class InventoryService {
       if (!product) {
         throw new NotFoundException('Inventory product not found');
       }
+      await this.ensureWarehouse(tx, data.warehouseId, data.tenantId);
 
       const [row] = await tx
         .insert(schema.inventoryMovements)
@@ -986,6 +1031,9 @@ export class InventoryService {
       if (!product) {
         throw new NotFoundException('Inventory product not found');
       }
+
+      await this.ensureWarehouse(tx, data.fromWarehouseId, data.tenantId);
+      await this.ensureWarehouse(tx, data.toWarehouseId, data.tenantId);
 
       const note = 'stock transfer';
       const rows = await tx
@@ -1158,6 +1206,12 @@ export class InventoryService {
       unitCostMinor: number;
     }>;
   }) {
+    if (data.supplierId) await this.ensureSupplier(this.db, data.supplierId, data.tenantId);
+    if (data.warehouseId) await this.ensureWarehouse(this.db, data.warehouseId, data.tenantId);
+    for (const productId of new Set(data.lines.map((l) => l.inventoryProductId))) {
+      await this.ensureInventoryProduct(this.db, productId, data.tenantId);
+    }
+
     const orderId = crypto.randomUUID();
     const lines = data.lines.map((line, index) => ({
       id: crypto.randomUUID(),
@@ -1340,12 +1394,26 @@ export class InventoryService {
           and(
             eq(schema.purchaseOrders.id, id),
             eq(schema.purchaseOrders.tenantId, tenantId),
-            eq(schema.purchaseOrders.status, 'submitted')
+            // 'confirmed' exists in the enum but no code path ever sets it, so it is
+            // not receivable here. The row lock makes a concurrent receipt wait and
+            // re-evaluate this predicate and the line quantities after the first commits.
+            inArray(schema.purchaseOrders.status, ['submitted', 'partially_received'])
           )
-        );
+        )
+        .for('update');
       if (!order) {
-        throw new NotFoundException('Purchase order not found or not submitted');
+        const [existing] = await tx
+          .select({ status: schema.purchaseOrders.status })
+          .from(schema.purchaseOrders)
+          .where(
+            and(eq(schema.purchaseOrders.id, id), eq(schema.purchaseOrders.tenantId, tenantId))
+          );
+        if (!existing) throw new NotFoundException('Purchase order not found');
+        throw new ConflictException(
+          `Purchase order cannot be received in status '${existing.status}' (only submitted or partially received)`
+        );
       }
+      await this.ensureWarehouse(tx, data.warehouseId, tenantId);
 
       const lines = await tx
         .select()
@@ -1574,6 +1642,7 @@ export class InventoryService {
     status?: string;
     totalMinor: number;
   }) {
+    await this.ensureWarehouse(this.db, data.warehouseId, data.tenantId);
     const receiptNumber = await this.nextStockReceiptNumber(data.tenantId);
     const [row] = await this.db
       .insert(schema.stockReceipts)
@@ -1631,6 +1700,7 @@ export class InventoryService {
   // -------------------------------------------------------------------------
 
   async createStockCount(data: { tenantId: string; warehouseId: string; note?: string }) {
+    await this.ensureWarehouse(this.db, data.warehouseId, data.tenantId);
     const [row] = await this.db
       .insert(schema.stockCounts)
       .values({
@@ -1685,6 +1755,7 @@ export class InventoryService {
     // stockCountLines has no tenantId column of its own — verify the parent
     // stock count belongs to this tenant before writing the line.
     await this.getStockCount(stockCountId, tenantId);
+    await this.ensureInventoryProduct(this.db, data.inventoryProductId, tenantId);
 
     const variance =
       data.systemQuantity !== undefined ? data.countedQuantity - data.systemQuantity : undefined;

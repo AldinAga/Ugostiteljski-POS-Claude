@@ -88,6 +88,7 @@ export class CatalogService {
     },
     tenantId: string
   ) {
+    await this.assertCategoryBelongsToTenant(data.parentId, tenantId);
     try {
       const [category] = await this.db
         .insert(schema.categories)
@@ -595,6 +596,176 @@ export class CatalogService {
     return link;
   }
 
+  // Admin list: every group of the tenant (inactive ones included, so the screen can re-enable
+  // them) with all its modifiers. Unlike attachModifierGroups this is not the POS picker view.
+  async listModifierGroups(tenantId: string) {
+    const groups = await this.db.query.modifierGroups.findMany({
+      where: (fields: any, { eq }: any) => eq(fields.tenantId, tenantId),
+      with: { modifiers: true },
+    });
+    return groups
+      .map((g: any) => ({
+        ...g,
+        modifiers: [...g.modifiers].sort((a: any, b: any) => a.displayOrder - b.displayOrder),
+      }))
+      .sort((a: any, b: any) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+  }
+
+  async updateModifierGroup(
+    id: string,
+    data: {
+      code?: string;
+      name?: string;
+      minSelect?: number;
+      maxSelect?: number;
+      isRequired?: boolean;
+      displayOrder?: number;
+      isActive?: boolean;
+    },
+    tenantId: string
+  ) {
+    const existing = await this.findGroupOrThrow(id, tenantId);
+    const minSelect = data.minSelect ?? existing.minSelect;
+    const maxSelect = data.maxSelect ?? existing.maxSelect;
+    if (minSelect > maxSelect) {
+      throw new BadRequestException('Minimalni broj izbora ne može biti veći od maksimalnog');
+    }
+
+    const set: Record<string, unknown> = {};
+    for (const key of [
+      'code',
+      'name',
+      'minSelect',
+      'maxSelect',
+      'isRequired',
+      'displayOrder',
+      'isActive',
+    ] as const) {
+      if (data[key] !== undefined) set[key] = data[key];
+    }
+
+    try {
+      const [group] = await this.db
+        .update(schema.modifierGroups)
+        .set({ ...set, updatedAt: new Date() })
+        .where(and(eq(schema.modifierGroups.id, id), eq(schema.modifierGroups.tenantId, tenantId)))
+        .returning();
+      if (!group) throw new NotFoundException('Modifier group not found');
+      return group;
+    } catch (err) {
+      // Rethrows NotFound (and anything else non-unique) unchanged.
+      this.throwConflictIfUnique(err, `Modifier group code '${data.code}' already exists`);
+    }
+  }
+
+  // Hard delete is safe for history: order_item_modifiers copies name and price at order time and
+  // its modifier_id/group_id FKs are ON DELETE SET NULL, while product links and modifiers cascade.
+  // A POS with a stale cached picker gets a clear 400 from the order service (it re-validates
+  // every modifierId against the catalog). Use isActive=false to hide without deleting.
+  async deleteModifierGroup(id: string, tenantId: string) {
+    const [deleted] = await this.db
+      .delete(schema.modifierGroups)
+      .where(and(eq(schema.modifierGroups.id, id), eq(schema.modifierGroups.tenantId, tenantId)))
+      .returning({ id: schema.modifierGroups.id });
+    if (!deleted) throw new NotFoundException('Modifier group not found');
+  }
+
+  async addModifier(
+    groupId: string,
+    data: { name: string; priceDeltaMinor?: number; isDefault?: boolean; displayOrder?: number },
+    tenantId: string
+  ) {
+    await this.findGroupOrThrow(groupId, tenantId);
+    const [modifier] = await this.db
+      .insert(schema.modifiers)
+      .values({
+        id: crypto.randomUUID(),
+        groupId,
+        name: data.name,
+        priceDeltaMinor: data.priceDeltaMinor ?? 0,
+        isDefault: data.isDefault ?? false,
+        displayOrder: data.displayOrder ?? 0,
+        isActive: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .returning();
+    return modifier;
+  }
+
+  async updateModifier(
+    id: string,
+    data: {
+      name?: string;
+      priceDeltaMinor?: number;
+      isDefault?: boolean;
+      displayOrder?: number;
+      isActive?: boolean;
+    },
+    tenantId: string
+  ) {
+    const existing = await this.findModifierOrThrow(id, tenantId);
+    const set: Record<string, unknown> = {};
+    for (const key of [
+      'name',
+      'priceDeltaMinor',
+      'isDefault',
+      'displayOrder',
+      'isActive',
+    ] as const) {
+      if (data[key] !== undefined) set[key] = data[key];
+    }
+    // groupId comes from the tenant-verified row, so the write cannot leave the caller's tenant.
+    const [modifier] = await this.db
+      .update(schema.modifiers)
+      .set({ ...set, updatedAt: new Date() })
+      .where(and(eq(schema.modifiers.id, id), eq(schema.modifiers.groupId, existing.groupId)))
+      .returning();
+    if (!modifier) throw new NotFoundException('Modifier not found');
+    return modifier;
+  }
+
+  async deleteModifier(id: string, tenantId: string) {
+    const existing = await this.findModifierOrThrow(id, tenantId);
+    await this.db
+      .delete(schema.modifiers)
+      .where(and(eq(schema.modifiers.id, id), eq(schema.modifiers.groupId, existing.groupId)));
+  }
+
+  // Idempotent: unassigning a group that is not (or no longer) linked is a no-op. The product is
+  // tenant-checked, and the link row is only reachable through that product.
+  async unassignModifierGroup(productId: string, groupId: string, tenantId: string) {
+    await this.ensureProduct(productId, tenantId);
+    await this.db
+      .delete(schema.productModifierGroups)
+      .where(
+        and(
+          eq(schema.productModifierGroups.productId, productId),
+          eq(schema.productModifierGroups.groupId, groupId)
+        )
+      );
+  }
+
+  private async findGroupOrThrow(id: string, tenantId: string) {
+    const group = await this.db.query.modifierGroups.findFirst({
+      where: (fields: any, { and, eq }: any) =>
+        and(eq(fields.id, id), eq(fields.tenantId, tenantId)),
+    });
+    if (!group) throw new NotFoundException('Modifier group not found');
+    return group;
+  }
+
+  // modifiers has no tenant_id; ownership is decided by the parent group's tenant.
+  private async findModifierOrThrow(id: string, tenantId: string) {
+    const [row] = await this.db
+      .select({ modifier: schema.modifiers })
+      .from(schema.modifiers)
+      .innerJoin(schema.modifierGroups, eq(schema.modifierGroups.id, schema.modifiers.groupId))
+      .where(and(eq(schema.modifiers.id, id), eq(schema.modifierGroups.tenantId, tenantId)));
+    if (!row) throw new NotFoundException('Modifier not found');
+    return row.modifier;
+  }
+
   async upsertPriceList(
     data: {
       locationId?: string;
@@ -606,6 +777,7 @@ export class CatalogService {
     },
     tenantId: string
   ) {
+    await this.assertPriceListRefsBelongToTenant(data, tenantId);
     try {
       return await this.db.transaction(async (tx: any) => {
         const [priceList] = await tx
@@ -684,6 +856,46 @@ export class CatalogService {
         and(eq(fields.id, categoryId), eq(fields.tenantId, tenantId)),
     });
     if (!category) throw new BadRequestException('Category does not belong to this tenant');
+  }
+
+  // locationId, productId and variantId arrive in the request body and are not authorization.
+  // product_variants has no tenant_id, so a variant is checked through its parent product.
+  private async assertPriceListRefsBelongToTenant(
+    data: { locationId?: string; items?: Array<{ productId: string; variantId?: string }> },
+    tenantId: string
+  ) {
+    if (data.locationId) {
+      const [location] = await this.db
+        .select({ id: schema.locations.id })
+        .from(schema.locations)
+        .where(
+          and(eq(schema.locations.id, data.locationId), eq(schema.locations.tenantId, tenantId))
+        );
+      if (!location) throw new NotFoundException('Location not found');
+    }
+    if (!data.items?.length) return;
+
+    const productIds = [...new Set(data.items.map((i) => i.productId))];
+    const products: Array<{ id: string }> = await this.db
+      .select({ id: schema.products.id })
+      .from(schema.products)
+      .where(and(inArray(schema.products.id, productIds), eq(schema.products.tenantId, tenantId)));
+    if (products.length !== productIds.length) throw new NotFoundException('Product not found');
+
+    const variantIds = [...new Set(data.items.flatMap((i) => (i.variantId ? [i.variantId] : [])))];
+    if (!variantIds.length) return;
+    const variants: Array<{ id: string; productId: string }> = await this.db
+      .select({ id: schema.productVariants.id, productId: schema.productVariants.productId })
+      .from(schema.productVariants)
+      .innerJoin(schema.products, eq(schema.products.id, schema.productVariants.productId))
+      .where(
+        and(inArray(schema.productVariants.id, variantIds), eq(schema.products.tenantId, tenantId))
+      );
+    const owner = new Map(variants.map((v) => [v.id, v.productId]));
+    for (const item of data.items) {
+      if (item.variantId && owner.get(item.variantId) !== item.productId)
+        throw new NotFoundException('Variant not found');
+    }
   }
 
   // Ensures a tax profile reference points at a row owned by the given tenant.

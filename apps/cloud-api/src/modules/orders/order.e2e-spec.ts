@@ -129,7 +129,6 @@ function evalRaw(row: Row, node: any): any {
     else return undefined;
   }
   if (!/^[\s\d+\-*()<>=.]*$/.test(expr)) return undefined;
-  // eslint-disable-next-line no-new-func
   return Function(`return (${expr.replace(/<>/g, '!==').replace(/(?<![<>!=])=(?!=)/g, '===')});`)();
 }
 
@@ -379,6 +378,7 @@ function seedStore(store: any): void {
   store._seed(schema.productVariants, [
     { id: VARIANT, productId: PRODUCT, name: 'Mala', priceDeltaMinor: 0 },
   ]);
+  store._seed(schema.employees, [{ id: EMPLOYEE, tenantId: TENANT }]);
   store._seed(schema.orders, []);
   store._seed(schema.orderItems, []);
   store._seed(schema.orderItemModifiers, []);

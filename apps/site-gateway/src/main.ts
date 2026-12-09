@@ -6,6 +6,7 @@ import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
 import { registerApiRoutes } from './api/routes.js';
 import { registerAdminPage } from './api/admin-page.js';
+import { registerStickerPage } from './api/sticker-page.js';
 import { baseLinkInput, registerCloudLinkRoutes } from './api/cloud-link-routes.js';
 import os from 'node:os';
 import {
@@ -49,7 +50,18 @@ import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
 import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
 import { WsTicketStore, registerWsTicketRoute } from './core/ws-ticket.js';
 import { registerDeviceSelfRoute } from './core/device-self.js';
-import { createShutdown, trackConnections } from './core/shutdown.js';
+import {
+  createShutdown,
+  requestCloudLinkRestart,
+  RESTART_EXIT_CODE,
+  trackConnections,
+} from './core/shutdown.js';
+import {
+  beginPendingBoot,
+  checkLocalReady,
+  finishPendingBoot,
+  type PendingUpdate,
+} from './update/pending-update.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -67,7 +79,11 @@ import {
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 
-async function bootstrap() {
+/**
+ * `pending` comes from boot.ts, which already counted this boot; undefined means it did not (no
+ * install layout known there), and then the boot is counted here.
+ */
+export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoot?: string | null) {
   // ADR-0022 secrets wiring (site-gateway side — cloud-api is the reference
   // implementation, this follows the same four-step pattern unchanged). Must
   // run BEFORE loadConfig(), same constraint as cloud-api's resolveRequiredSecrets:
@@ -94,6 +110,18 @@ async function bootstrap() {
   if (linkResult.protectNote) logger.info(linkResult.protectNote);
 
   logger.info({ config: { port: config.PORT, host: config.HOST } }, 'Starting site gateway');
+
+  // An update that restarted us is judged here. The boot is counted before anything else can
+  // crash, and a new version that keeps failing is rolled back instead of crash-looping.
+  const installsRoot =
+    guardInstallsRoot ?? config.UPDATE_INSTALLS_ROOT ?? defaultInstallsRoot(config.dataDir);
+  const pendingUpdate =
+    pending !== undefined
+      ? pending
+      : await beginPendingBoot(
+          { installsRoot },
+          { logger, restart: () => process.exit(RESTART_EXIT_CODE) }
+        );
 
   const db = createDatabase(config.database);
   logger.info('Database connected');
@@ -269,17 +297,19 @@ async function bootstrap() {
     // A hand-configured gateway has no link file, so no names: the chooser says just "Povezan".
     linkedNames: () => readCloudLinkMeta(config.dataDir),
   });
+  // currentLanUrls is declared further down; it is only called per request, after listen().
+  registerStickerPage(gateway, { lanUrls: () => currentLanUrls(), hostname: () => os.hostname() });
   registerCloudLinkRoutes(gateway, {
     config,
     logger,
     db,
-    onLinked: () => void shutdown('cloud-link'),
+    onLinked: () => requestCloudLinkRestart(shutdown),
     activateLicence: (code) => licence.activate(code),
     licenceStatus: () => licence.evaluate(),
   });
 
   registerPrintRoutes(gateway, printQueue, logger);
-  registerFiscalRoutes(gateway, fiscalService, logger);
+  registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier);
   registerOrderRoutes(gateway, localOrderService, logger, employeeVerifier, cloudOrders);
   registerMetricsRoutes(gateway, metricsService);
 
@@ -405,12 +435,13 @@ async function bootstrap() {
           credential: config.DEVICE_CREDENTIAL,
           updateChannelEndpointUrl: config.updateChannelEndpointUrl,
           trustedPublicKey: config.UPDATE_TRUSTED_PUBLIC_KEY,
-          installsRoot: config.UPDATE_INSTALLS_ROOT ?? defaultInstallsRoot(config.dataDir),
-          currentVersion: config.UPDATE_CURRENT_VERSION ?? '0.0.0',
+          installsRoot,
+          // .env still names the old version until the new one proves itself, and the worker
+          // would offer the update it just installed again.
+          currentVersion: pendingUpdate?.to ?? config.UPDATE_CURRENT_VERSION ?? '0.0.0',
           intervalMs: config.UPDATE_CHECK_INTERVAL_MS,
           requestTimeoutMs: config.UPDATE_REQUEST_TIMEOUT_MS,
-          serviceName: 'ugostiteljski-pos-site-gateway',
-          serviceScriptPath: process.argv[1],
+          shutdown: (signal, code) => shutdown(signal, code),
           db,
         })
       : null;
@@ -447,7 +478,7 @@ async function bootstrap() {
             { deviceId: result.link.deviceId },
             'Gateway linked to the cloud by claim code; restarting to load the new identity'
           );
-          setTimeout(() => void shutdown('cloud-link'), 500);
+          setTimeout(() => requestCloudLinkRestart(shutdown), 500);
         },
       })
     : null;
@@ -522,9 +553,13 @@ async function bootstrap() {
 
   await gateway.listen({ port: config.PORT, host: config.HOST });
   logger.info(`Site gateway running on http://${config.HOST}:${config.PORT}`);
-}
 
-bootstrap().catch((err) => {
-  console.error('Failed to start gateway:', err);
-  process.exit(1);
-});
+  if (pendingUpdate) {
+    // In the background: the readiness poll may run for minutes and must not hold up bootstrap.
+    finishPendingBoot({ installsRoot }, pendingUpdate, {
+      logger,
+      checkReady: () => checkLocalReady(config.PORT, fetch, config.HOST),
+      restart: () => void shutdown('update-rollback', RESTART_EXIT_CODE),
+    }).catch((err) => logger.error({ err }, 'Provera novog update-a nije mogla da se završi'));
+  }
+}

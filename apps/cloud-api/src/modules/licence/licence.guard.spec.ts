@@ -21,7 +21,9 @@ describe('LicenceGuard tenant source', () => {
   });
 
   it('looks the licence up by request.tenantId', async () => {
-    const getForTenant = jest.fn().mockResolvedValue({ state: 'VALID', modules: new Set(), limits: {} });
+    const getForTenant = jest
+      .fn()
+      .mockResolvedValue({ state: 'VALID', modules: new Set(), limits: {} });
     const guard = new LicenceGuard(new Reflector(), { getForTenant } as any);
     const request: any = { tenantId: 'verified', headers: { 'x-tenant-id': 'other' } };
     await expect(guard.canActivate(ctx(request))).resolves.toBe(true);

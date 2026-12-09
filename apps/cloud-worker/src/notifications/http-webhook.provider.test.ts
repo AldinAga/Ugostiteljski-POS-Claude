@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { HttpWebhookProvider } from './http-webhook.provider.js';
+import type { LookupAll } from './ssrf-guard.js';
 import type { WebhookMessage } from './webhook.types.js';
 
 const FIXED_NOW = 1_760_000_000_000; // ms
@@ -15,8 +16,10 @@ function message(overrides: Partial<WebhookMessage> = {}): WebhookMessage {
   };
 }
 
-function provider(fetchImpl: typeof fetch) {
-  return new HttpWebhookProvider({ timeoutMs: 5000, fetchImpl, now: () => FIXED_NOW });
+const PUBLIC = async () => [{ address: '93.184.216.34', family: 4 }];
+
+function provider(fetchImpl: typeof fetch, lookupImpl: LookupAll = PUBLIC) {
+  return new HttpWebhookProvider({ timeoutMs: 5000, fetchImpl, lookupImpl, now: () => FIXED_NOW });
 }
 
 function ok(body = '{"ok":true}') {
@@ -106,12 +109,18 @@ describe('HttpWebhookProvider', () => {
   });
 
   it('reports failed and retryable when the request never completes', async () => {
-    const fetchImpl = vi.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+    const fetchImpl = vi.fn().mockRejectedValue(
+      Object.assign(new Error('connect to https://tenant.example/SECRET'), {
+        code: 'ECONNREFUSED',
+      })
+    );
     const result = await provider(fetchImpl as unknown as typeof fetch).send(message());
 
     expect(result.status).toBe('failed');
     expect(result.retryable).toBe(true);
     expect(result.error).toContain('ECONNREFUSED');
+    expect(result.error).not.toContain('SECRET');
+    expect(result.error).not.toContain('tenant.example');
   });
 
   it('never puts the endpoint URL or the secret in the error it records', async () => {
@@ -126,5 +135,73 @@ describe('HttpWebhookProvider', () => {
     expect(result.error).not.toContain('SUPER-SECRET-PATH-TOKEN');
     expect(result.error).not.toContain('shhh');
     expect(result.error).toContain('403');
+  });
+
+  describe('SSRF guard', () => {
+    const blocked = [
+      'https://127.0.0.1/h',
+      'https://10.1.2.3/h',
+      'https://192.168.0.5/h',
+      'https://172.16.0.1/h',
+      'https://169.254.169.254/latest/meta-data',
+      'https://[::1]/h',
+      'https://[fd00::1]/h',
+      'https://[fe80::1]/h',
+      'https://[::ffff:127.0.0.1]/h',
+      'https://localhost/h',
+      'https://db.internal/h',
+      'https://intranet/h',
+      'http://tenant.example/h',
+    ];
+    it.each(blocked)('refuses %s without calling fetch', async (url) => {
+      const fetchImpl = vi.fn();
+      const result = await provider(fetchImpl as unknown as typeof fetch).send(message({ url }));
+      expect(result.status).toBe('failed');
+      expect(result.retryable).toBe(false);
+      expect(result.error).toContain('Webhook refused');
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('refuses a public name that resolves to a private address (DNS rebinding)', async () => {
+      const fetchImpl = vi.fn();
+      const lookup: LookupAll = async () => [
+        { address: '93.184.216.34', family: 4 },
+        { address: '10.0.0.7', family: 4 },
+      ];
+      const result = await provider(fetchImpl as unknown as typeof fetch, lookup).send(message());
+      expect(result.status).toBe('failed');
+      expect(result.error).toContain('resolves to a private');
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('fails honestly when DNS does not resolve', async () => {
+      const fetchImpl = vi.fn();
+      const lookup: LookupAll = async () => {
+        throw new Error('ENOTFOUND');
+      };
+      const result = await provider(fetchImpl as unknown as typeof fetch, lookup).send(message());
+      expect(result.status).toBe('failed');
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('does not follow redirects and reports the 3xx as failed', async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockResolvedValue(
+          new Response('', { status: 302, headers: { location: 'http://169.254.169.254/' } })
+        );
+      const result = await provider(fetchImpl as unknown as typeof fetch).send(message());
+      expect(fetchImpl.mock.calls[0][1].redirect).toBe('manual');
+      expect(result.status).toBe('failed');
+      expect(result.error).toContain('302');
+    });
+
+    it('lets a public https address through', async () => {
+      const fetchImpl = vi.fn().mockResolvedValue(ok());
+      const result = await provider(fetchImpl as unknown as typeof fetch).send(
+        message({ url: 'https://93.184.216.34/h' })
+      );
+      expect(result.status).toBe('sent');
+    });
   });
 });

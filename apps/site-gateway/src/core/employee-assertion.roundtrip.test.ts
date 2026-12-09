@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { EmployeeAssertionVerifier } from './employee-assertion.js';
 
 /**
@@ -20,11 +20,20 @@ const CLOUD_SERVICE = path.resolve(
 );
 const CLOUD_ED25519 = path.resolve(here, '../../../cloud-api/src/common/crypto/ed25519.service.ts');
 
-async function cloudIssuer(locationId: string | null) {
+let EmployeeAssertionService: any;
+let Ed25519Service: any;
+
+// The first import of cloud-api's service transpiles it and its dependency graph; under a full
+// parallel run that alone outlasts the 5 s per-test default and landed on the first test. Doing it
+// once here keeps the tests' own timeout meaningful.
+beforeAll(async () => {
   // A plain filesystem path: vite's loader does not decode a file URL's %20 (this repo's path
   // has a space in it).
-  const { EmployeeAssertionService } = await import(/* @vite-ignore */ CLOUD_SERVICE);
-  const { Ed25519Service } = await import(/* @vite-ignore */ CLOUD_ED25519);
+  ({ EmployeeAssertionService } = await import(/* @vite-ignore */ CLOUD_SERVICE));
+  ({ Ed25519Service } = await import(/* @vite-ignore */ CLOUD_ED25519));
+}, 120_000);
+
+async function cloudIssuer(locationId: string | null) {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const config = {
     get: (key: string) =>

@@ -56,6 +56,7 @@ Each line is pinned by a named test in the owning task.
 ## File Structure
 
 **cloud-api**
+
 - Create `apps/cloud-api/src/database/migrations/0032_demo_tenant_flag.sql`; modify `migrations/meta/_journal.json`; modify `schema/index.ts` (`tenants` block, lines 52-67).
 - Create `apps/cloud-api/src/modules/demo-tenant/scenario/rng.ts` — seeded PRNG.
 - Create `.../scenario/demo-menu.ts` — menu, roles, employees, areas, stations, inventory catalog (data only; copied from `seed.ts`).
@@ -70,6 +71,7 @@ Each line is pinned by a named test in the owning task.
 - Modify `apps/cloud-api/src/modules/auth/employee.service.ts`, `auth.controller.ts`, `auth.controller.spec.ts`; `modules/guest/guest.service.ts` + its spec.
 
 **Web apps**
+
 - pos-web: modify `src/utils/sessionAuth.ts`; create `src/components/DemoChip.tsx`, `src/components/DemoChip.test.tsx`; modify `src/routes/TablesPage.tsx`, `OrdersPage.tsx`, `PaymentPage.tsx` headers; add `.demo-chip` CSS to the stylesheet that defines `--color-warning-fill`.
 - kds-web: modify `src/utils/sessionAuth.ts`; create `src/components/DemoChip.tsx` + test; modify `src/components/Header.tsx`, `Header.module.css`.
 - admin-web: modify `utils/sessionAuth.ts`; create `components/DemoChip.tsx` + `components/__tests__/DemoChip.test.tsx`; modify `components/DashboardHeader.tsx`.
@@ -77,6 +79,7 @@ Each line is pinned by a named test in the owning task.
 - central-admin-web: modify `types/index.ts`, `api/client.ts`, `hooks/useApi.ts`, `components/DashboardSidebar.tsx`; create `app/(dashboard)/demo-tenants/page.tsx`, `app/(dashboard)/demo-tenants/__tests__/page.test.tsx`, `api/__tests__/demo-tenants.test.ts`.
 
 **E2E (outside the repo, not committed)**
+
 - Create `D:\Claude\Ugostiteljski POS\materijali\src\snimanje-demo.cjs`.
 
 ---
@@ -84,12 +87,14 @@ Each line is pinned by a named test in the owning task.
 ### Task 1: Migration and `is_demo` flag on `tenants`
 
 **Files:**
+
 - Create: `apps/cloud-api/src/database/migrations/0032_demo_tenant_flag.sql`
 - Modify: `apps/cloud-api/src/database/migrations/meta/_journal.json` (append after the `0031_guest_requests` entry)
 - Modify: `apps/cloud-api/src/database/schema/index.ts:52-67`
 - Test: `apps/cloud-api/test/postgres/demo-table-policy.postgres.spec.ts` (first test only; the file grows in Task 3)
 
 **Interfaces:**
+
 - Produces: `schema.tenants.isDemo: boolean`, `schema.tenants.demoSeededAt: Date | null`, `schema.tenants.demoSeedVersion: number | null`.
 
 - [ ] **Step 1: Write the failing Postgres-tier test**
@@ -126,7 +131,11 @@ describe('demo tenant schema (Postgres)', () => {
     `)) as unknown as { rows: Array<Record<string, string>> };
 
     expect(rows).toEqual([
-      expect.objectContaining({ column_name: 'demo_seed_version', is_nullable: 'YES', data_type: 'integer' }),
+      expect.objectContaining({
+        column_name: 'demo_seed_version',
+        is_nullable: 'YES',
+        data_type: 'integer',
+      }),
       expect.objectContaining({
         column_name: 'demo_seeded_at',
         is_nullable: 'YES',
@@ -169,13 +178,13 @@ CREATE INDEX IF NOT EXISTS "tenants_is_demo_idx" ON "tenants" ("is_demo") WHERE 
 Append to `meta/_journal.json` `entries` (after the `0031_guest_requests` object, keep the comma):
 
 ```json
-    {
-      "idx": 32,
-      "version": "7",
-      "when": 1788100000000,
-      "tag": "0032_demo_tenant_flag",
-      "breakpoints": true
-    }
+{
+  "idx": 32,
+  "version": "7",
+  "when": 1788100000000,
+  "tag": "0032_demo_tenant_flag",
+  "breakpoints": true
+}
 ```
 
 Modify the `tenants` table in `schema/index.ts` (lines 52-67) to:
@@ -207,6 +216,7 @@ export const tenants = pgTable(
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run (from `apps/cloud-api`):
+
 - `npm run test:postgres -- demo-table-policy` → PASS
 - `npm run test:postgres -- migrations` → PASS (re-apply of 0014+ is a no-op, including 0032)
 - `npx jest src/database/migration-integrity.spec.ts` → PASS (journal dense, comment first, guarded)
@@ -229,6 +239,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 2: Pure, deterministic scenario builder
 
 **Files:**
+
 - Create: `apps/cloud-api/src/modules/demo-tenant/scenario/rng.ts`
 - Create: `apps/cloud-api/src/modules/demo-tenant/scenario/demo-menu.ts`
 - Create: `apps/cloud-api/src/modules/demo-tenant/scenario/demo-scenario.types.ts`
@@ -236,6 +247,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Test: `apps/cloud-api/src/modules/demo-tenant/scenario/build-demo-scenario.spec.ts`
 
 **Interfaces:**
+
 - Consumes: `calculateOrderItemTotals(input: OrderItemPricingInput): OrderTotals`, `sumTotals(items: OrderTotals[], tipMinor?): OrderTotals & { tipMinor }` from `../../orders/order-pricing`.
 - Produces:
   - `DEMO_SEED_VERSION = 1`
@@ -270,7 +282,9 @@ describe('buildDemoScenario', () => {
     const s = buildDemoScenario(NOW, SEED);
     expect(s.seedVersion).toBe(DEMO_SEED_VERSION);
     expect(s.businessDate).toBe('2026-09-27');
-    expect(localBusinessDate(new Date('2026-09-27T22:30:00Z'), 'Europe/Belgrade')).toBe('2026-09-28');
+    expect(localBusinessDate(new Date('2026-09-27T22:30:00Z'), 'Europe/Belgrade')).toBe(
+      '2026-09-28'
+    );
   });
 
   it('has 60 paid orders split 12 breakfast / 27 lunch / 21 dinner', () => {
@@ -301,7 +315,10 @@ describe('buildDemoScenario', () => {
             quantity: it.quantity,
             unitPriceMinor: it.unitPriceMinor,
             taxRateBps: it.taxRateBps,
-            modifiers: it.modifiers.map((m) => ({ priceDeltaMinor: m.priceDeltaMinor, quantity: 1 })),
+            modifiers: it.modifiers.map((m) => ({
+              priceDeltaMinor: m.priceDeltaMinor,
+              quantity: 1,
+            })),
           })
         );
       }
@@ -362,7 +379,9 @@ describe('buildDemoScenario', () => {
   });
 
   it('has exactly 3 inventory items below their reorder level', () => {
-    const below = buildDemoScenario(NOW, SEED).inventory.items.filter((i) => i.onHand < i.reorderLevel);
+    const below = buildDemoScenario(NOW, SEED).inventory.items.filter(
+      (i) => i.onHand < i.reorderLevel
+    );
     expect(below.map((i) => i.sku).sort()).toEqual(['INV-KACK', 'INV-KAFA', 'INV-MLEKO']);
   });
 
@@ -432,52 +451,194 @@ import type { OrderTotals } from '../../orders/order-pricing';
  * never a UUID: the same scenario is written into many tenants (and rewritten on
  * every reset), and primary keys are global, so the writer mints the UUIDs.
  */
-export interface DemoTaxProfile { key: string; code: string; name: string; rateBps: number; rateType: 'standard' | 'reduced'; isDefault: boolean }
-export interface DemoCategory { key: string; code: string; name: string; displayOrder: number; color: string; icon: string }
-export interface DemoModifier { key: string; name: string; priceDeltaMinor: number; isDefault: boolean; displayOrder: number }
-export interface DemoModifierGroup { key: string; code: string; name: string; minSelect: number; maxSelect: number; isRequired: boolean; displayOrder: number; modifiers: DemoModifier[] }
-export interface DemoVariant { key: string; name: string; sku: string; priceDeltaMinor: number; isDefault: boolean; displayOrder: number }
+export interface DemoTaxProfile {
+  key: string;
+  code: string;
+  name: string;
+  rateBps: number;
+  rateType: 'standard' | 'reduced';
+  isDefault: boolean;
+}
+export interface DemoCategory {
+  key: string;
+  code: string;
+  name: string;
+  displayOrder: number;
+  color: string;
+  icon: string;
+}
+export interface DemoModifier {
+  key: string;
+  name: string;
+  priceDeltaMinor: number;
+  isDefault: boolean;
+  displayOrder: number;
+}
+export interface DemoModifierGroup {
+  key: string;
+  code: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  isRequired: boolean;
+  displayOrder: number;
+  modifiers: DemoModifier[];
+}
+export interface DemoVariant {
+  key: string;
+  name: string;
+  sku: string;
+  priceDeltaMinor: number;
+  isDefault: boolean;
+  displayOrder: number;
+}
 export interface DemoProduct {
-  key: string; sku: string; name: string; categoryKey: string; taxKey: string;
-  basePriceMinor: number; kitchenStation: 'Kitchen' | 'Beverages' | 'Pastry';
-  preparationMinutes: number; allergens: string[]; tags: string[]; displayOrder: number;
-  modifierGroupKeys: string[]; variants: DemoVariant[];
+  key: string;
+  sku: string;
+  name: string;
+  categoryKey: string;
+  taxKey: string;
+  basePriceMinor: number;
+  kitchenStation: 'Kitchen' | 'Beverages' | 'Pastry';
+  preparationMinutes: number;
+  allergens: string[];
+  tags: string[];
+  displayOrder: number;
+  modifierGroupKeys: string[];
+  variants: DemoVariant[];
 }
-export interface DemoPaymentMethod { key: 'CASH' | 'CARD' | 'VOUCHER'; name: string; type: 'cash' | 'card' | 'voucher'; requiresReference: boolean; displayOrder: number }
-export interface DemoRole { key: string; name: string; description: string; isSystem: boolean; permissions: string[] }
-export interface DemoEmployee { key: string; code: string; firstName: string; lastName: string; email: string; roleKey: string; pin: string; hasPassword: boolean }
-export interface DemoStation { key: 'Kitchen' | 'Beverages' | 'Pastry'; code: string; name: string; displayOrder: number; settings: Record<string, unknown> }
-export interface DemoTable { key: string; number: number; capacity: number; position: { x: number; y: number } }
-export interface DemoArea { key: string; code: string; name: string; type: 'dining_room' | 'terrace' | 'bar'; displayOrder: number; tables: DemoTable[] }
+export interface DemoPaymentMethod {
+  key: 'CASH' | 'CARD' | 'VOUCHER';
+  name: string;
+  type: 'cash' | 'card' | 'voucher';
+  requiresReference: boolean;
+  displayOrder: number;
+}
+export interface DemoRole {
+  key: string;
+  name: string;
+  description: string;
+  isSystem: boolean;
+  permissions: string[];
+}
+export interface DemoEmployee {
+  key: string;
+  code: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  roleKey: string;
+  pin: string;
+  hasPassword: boolean;
+}
+export interface DemoStation {
+  key: 'Kitchen' | 'Beverages' | 'Pastry';
+  code: string;
+  name: string;
+  displayOrder: number;
+  settings: Record<string, unknown>;
+}
+export interface DemoTable {
+  key: string;
+  number: number;
+  capacity: number;
+  position: { x: number; y: number };
+}
+export interface DemoArea {
+  key: string;
+  code: string;
+  name: string;
+  type: 'dining_room' | 'terrace' | 'bar';
+  displayOrder: number;
+  tables: DemoTable[];
+}
 
-export interface DemoOrderItemModifier { groupKey: string; modifierKey: string; name: string; priceDeltaMinor: number }
-export interface DemoOrderItem {
-  key: string; productKey: string; productName: string; quantity: number;
-  unitPriceMinor: number; taxRateBps: number; modifiers: DemoOrderItemModifier[];
-  note: string | null; kitchenStation: DemoProduct['kitchenStation'];
-  status: 'sent' | 'served'; totals: OrderTotals;
+export interface DemoOrderItemModifier {
+  groupKey: string;
+  modifierKey: string;
+  name: string;
+  priceDeltaMinor: number;
 }
-export interface DemoPayment { method: 'CASH' | 'CARD'; amountMinor: number; capturedAt: Date; cashSessionKey: string | null; reference: string | null }
+export interface DemoOrderItem {
+  key: string;
+  productKey: string;
+  productName: string;
+  quantity: number;
+  unitPriceMinor: number;
+  taxRateBps: number;
+  modifiers: DemoOrderItemModifier[];
+  note: string | null;
+  kitchenStation: DemoProduct['kitchenStation'];
+  status: 'sent' | 'served';
+  totals: OrderTotals;
+}
+export interface DemoPayment {
+  method: 'CASH' | 'CARD';
+  amountMinor: number;
+  capturedAt: Date;
+  cashSessionKey: string | null;
+  reference: string | null;
+}
 export type DemoBand = 'breakfast' | 'lunch' | 'dinner' | 'open';
 export interface DemoOrder {
-  key: string; orderNumber: number; tableKey: string | null; employeeKey: string;
-  status: 'closed' | 'sent'; band: DemoBand; guestCount: number;
-  openedAt: Date; closedAt: Date | null; items: DemoOrderItem[]; totals: OrderTotals; payments: DemoPayment[];
+  key: string;
+  orderNumber: number;
+  tableKey: string | null;
+  employeeKey: string;
+  status: 'closed' | 'sent';
+  band: DemoBand;
+  guestCount: number;
+  openedAt: Date;
+  closedAt: Date | null;
+  items: DemoOrderItem[];
+  totals: OrderTotals;
+  payments: DemoPayment[];
 }
 export interface DemoCashSession {
-  key: string; employeeKey: string; status: 'closed' | 'open'; openingFloatMinor: number;
-  openedAt: Date; closedAt: Date | null; expectedCashMinor: number | null;
-  closingCountMinor: number | null; varianceMinor: number | null; note: string;
+  key: string;
+  employeeKey: string;
+  status: 'closed' | 'open';
+  openingFloatMinor: number;
+  openedAt: Date;
+  closedAt: Date | null;
+  expectedCashMinor: number | null;
+  closingCountMinor: number | null;
+  varianceMinor: number | null;
+  note: string;
 }
 export interface DemoProductionTicket {
-  key: string; orderKey: string; stationKey: 'Kitchen'; status: 'queued' | 'preparing' | 'ready';
-  sentAt: Date; firstStartedAt: Date | null; readyAt: Date | null; itemKeys: string[];
+  key: string;
+  orderKey: string;
+  stationKey: 'Kitchen';
+  status: 'queued' | 'preparing' | 'ready';
+  sentAt: Date;
+  firstStartedAt: Date | null;
+  readyAt: Date | null;
+  itemKeys: string[];
 }
-export interface DemoGuestRequest { tableKey: string; type: 'request_bill'; createdAt: Date }
-export interface DemoInventoryItem { key: string; sku: string; name: string; unitCode: string; category: string; reorderLevel: number; onHand: number; costMinor: number }
+export interface DemoGuestRequest {
+  tableKey: string;
+  type: 'request_bill';
+  createdAt: Date;
+}
+export interface DemoInventoryItem {
+  key: string;
+  sku: string;
+  name: string;
+  unitCode: string;
+  category: string;
+  reorderLevel: number;
+  onHand: number;
+  costMinor: number;
+}
 export interface DemoInventory {
   warehouse: { code: string; name: string };
-  units: Array<{ code: string; name: string; abbreviation: string; type: 'count' | 'weight' | 'volume' }>;
+  units: Array<{
+    code: string;
+    name: string;
+    abbreviation: string;
+    type: 'count' | 'weight' | 'volume';
+  }>;
   items: DemoInventoryItem[];
 }
 
@@ -510,20 +671,56 @@ Before writing `demo-menu.ts`, check the unit enum: `Grep` for `unitTypeEnum = p
 
 ```ts
 import type {
-  DemoArea, DemoCategory, DemoEmployee, DemoInventory, DemoModifierGroup,
-  DemoPaymentMethod, DemoProduct, DemoRole, DemoStation, DemoTaxProfile,
+  DemoArea,
+  DemoCategory,
+  DemoEmployee,
+  DemoInventory,
+  DemoModifierGroup,
+  DemoPaymentMethod,
+  DemoProduct,
+  DemoRole,
+  DemoStation,
+  DemoTaxProfile,
 } from './demo-scenario.types';
 
 const rsd = (dinars: number): number => Math.round(dinars * 100);
 
 export const DEMO_TAX_PROFILES: DemoTaxProfile[] = [
-  { key: 'VAT20', code: 'VAT20', name: 'PDV 20%', rateBps: 2000, rateType: 'standard', isDefault: true },
-  { key: 'VAT10', code: 'VAT10', name: 'PDV 10%', rateBps: 1000, rateType: 'reduced', isDefault: false },
+  {
+    key: 'VAT20',
+    code: 'VAT20',
+    name: 'PDV 20%',
+    rateBps: 2000,
+    rateType: 'standard',
+    isDefault: true,
+  },
+  {
+    key: 'VAT10',
+    code: 'VAT10',
+    name: 'PDV 10%',
+    rateBps: 1000,
+    rateType: 'reduced',
+    isDefault: false,
+  },
 ];
 
 export const DEMO_CATEGORIES: DemoCategory[] = [
-  { key: 'HOT', code: 'HOT', name: 'Topli napitci', displayOrder: 1, color: '#A0522D', icon: 'coffee' },
-  { key: 'COLD', code: 'COLD', name: 'Hladni napitci', displayOrder: 2, color: '#1E90FF', icon: 'glass' },
+  {
+    key: 'HOT',
+    code: 'HOT',
+    name: 'Topli napitci',
+    displayOrder: 1,
+    color: '#A0522D',
+    icon: 'coffee',
+  },
+  {
+    key: 'COLD',
+    code: 'COLD',
+    name: 'Hladni napitci',
+    displayOrder: 2,
+    color: '#1E90FF',
+    icon: 'glass',
+  },
   { key: 'PIZZA', code: 'PIZZA', name: 'Pice', displayOrder: 3, color: '#D2691E', icon: 'pizza' },
   { key: 'GRILL', code: 'GRILL', name: 'Roštilj', displayOrder: 4, color: '#8B0000', icon: 'meat' },
   { key: 'DES', code: 'DES', name: 'Dezerti', displayOrder: 5, color: '#C71585', icon: 'cake' },
@@ -531,62 +728,222 @@ export const DEMO_CATEGORIES: DemoCategory[] = [
 
 export const DEMO_MODIFIER_GROUPS: DemoModifierGroup[] = [
   {
-    key: 'SIZE', code: 'SIZE', name: 'Veličina', minSelect: 0, maxSelect: 1, isRequired: false, displayOrder: 1,
+    key: 'SIZE',
+    code: 'SIZE',
+    name: 'Veličina',
+    minSelect: 0,
+    maxSelect: 1,
+    isRequired: false,
+    displayOrder: 1,
     modifiers: [
       { key: 'SIZE-S', name: 'Mala', priceDeltaMinor: 0, isDefault: true, displayOrder: 1 },
-      { key: 'SIZE-M', name: 'Srednja', priceDeltaMinor: rsd(100), isDefault: false, displayOrder: 2 },
-      { key: 'SIZE-L', name: 'Velika', priceDeltaMinor: rsd(200), isDefault: false, displayOrder: 3 },
+      {
+        key: 'SIZE-M',
+        name: 'Srednja',
+        priceDeltaMinor: rsd(100),
+        isDefault: false,
+        displayOrder: 2,
+      },
+      {
+        key: 'SIZE-L',
+        name: 'Velika',
+        priceDeltaMinor: rsd(200),
+        isDefault: false,
+        displayOrder: 3,
+      },
     ],
   },
   {
-    key: 'MILK', code: 'MILK', name: 'Mleko', minSelect: 1, maxSelect: 1, isRequired: true, displayOrder: 2,
+    key: 'MILK',
+    code: 'MILK',
+    name: 'Mleko',
+    minSelect: 1,
+    maxSelect: 1,
+    isRequired: true,
+    displayOrder: 2,
     modifiers: [
       { key: 'MILK-NONE', name: 'Bez mleka', priceDeltaMinor: 0, isDefault: true, displayOrder: 1 },
       { key: 'MILK-COW', name: 'Kravlje', priceDeltaMinor: 0, isDefault: false, displayOrder: 2 },
-      { key: 'MILK-OAT', name: 'Ovseno', priceDeltaMinor: rsd(50), isDefault: false, displayOrder: 3 },
-      { key: 'MILK-ALM', name: 'Bademovo', priceDeltaMinor: rsd(80), isDefault: false, displayOrder: 4 },
+      {
+        key: 'MILK-OAT',
+        name: 'Ovseno',
+        priceDeltaMinor: rsd(50),
+        isDefault: false,
+        displayOrder: 3,
+      },
+      {
+        key: 'MILK-ALM',
+        name: 'Bademovo',
+        priceDeltaMinor: rsd(80),
+        isDefault: false,
+        displayOrder: 4,
+      },
     ],
   },
   {
-    key: 'CRUST', code: 'CRUST', name: 'Vrsta kore', minSelect: 1, maxSelect: 1, isRequired: true, displayOrder: 3,
+    key: 'CRUST',
+    code: 'CRUST',
+    name: 'Vrsta kore',
+    minSelect: 1,
+    maxSelect: 1,
+    isRequired: true,
+    displayOrder: 3,
     modifiers: [
       { key: 'CRUST-CLS', name: 'Klasična', priceDeltaMinor: 0, isDefault: true, displayOrder: 1 },
-      { key: 'CRUST-INT', name: 'Integralna', priceDeltaMinor: rsd(60), isDefault: false, displayOrder: 2 },
+      {
+        key: 'CRUST-INT',
+        name: 'Integralna',
+        priceDeltaMinor: rsd(60),
+        isDefault: false,
+        displayOrder: 2,
+      },
     ],
   },
   {
-    key: 'EXTRAS', code: 'EXTRAS', name: 'Dodaci', minSelect: 0, maxSelect: 3, isRequired: false, displayOrder: 4,
+    key: 'EXTRAS',
+    code: 'EXTRAS',
+    name: 'Dodaci',
+    minSelect: 0,
+    maxSelect: 3,
+    isRequired: false,
+    displayOrder: 4,
     modifiers: [
-      { key: 'EX-CHEESE', name: 'Extra kačkavalj', priceDeltaMinor: rsd(150), isDefault: false, displayOrder: 1 },
-      { key: 'EX-MUSH', name: 'Pecurke', priceDeltaMinor: rsd(100), isDefault: false, displayOrder: 2 },
-      { key: 'EX-PEPP', name: 'Pepperoni', priceDeltaMinor: rsd(180), isDefault: false, displayOrder: 3 },
+      {
+        key: 'EX-CHEESE',
+        name: 'Extra kačkavalj',
+        priceDeltaMinor: rsd(150),
+        isDefault: false,
+        displayOrder: 1,
+      },
+      {
+        key: 'EX-MUSH',
+        name: 'Pecurke',
+        priceDeltaMinor: rsd(100),
+        isDefault: false,
+        displayOrder: 2,
+      },
+      {
+        key: 'EX-PEPP',
+        name: 'Pepperoni',
+        priceDeltaMinor: rsd(180),
+        isDefault: false,
+        displayOrder: 3,
+      },
     ],
   },
 ];
 
 const p = (
-  sku: string, name: string, categoryKey: string, dinars: number, taxKey: 'VAT20' | 'VAT10',
-  kitchenStation: DemoProduct['kitchenStation'], preparationMinutes: number, allergens: string[],
-  tags: string[], displayOrder: number, modifierGroupKeys: string[] = [], variants: DemoProduct['variants'] = []
+  sku: string,
+  name: string,
+  categoryKey: string,
+  dinars: number,
+  taxKey: 'VAT20' | 'VAT10',
+  kitchenStation: DemoProduct['kitchenStation'],
+  preparationMinutes: number,
+  allergens: string[],
+  tags: string[],
+  displayOrder: number,
+  modifierGroupKeys: string[] = [],
+  variants: DemoProduct['variants'] = []
 ): DemoProduct => ({
-  key: sku, sku, name, categoryKey, taxKey, basePriceMinor: rsd(dinars), kitchenStation,
-  preparationMinutes, allergens, tags, displayOrder, modifierGroupKeys, variants,
+  key: sku,
+  sku,
+  name,
+  categoryKey,
+  taxKey,
+  basePriceMinor: rsd(dinars),
+  kitchenStation,
+  preparationMinutes,
+  allergens,
+  tags,
+  displayOrder,
+  modifierGroupKeys,
+  variants,
 });
 
 export const DEMO_PRODUCTS: DemoProduct[] = [
   p('B-ESPR', 'Espresso', 'HOT', 180, 'VAT20', 'Beverages', 2, [], ['coffee'], 1, ['SIZE', 'MILK']),
-  p('B-CAPP', 'Kapučino', 'HOT', 250, 'VAT20', 'Beverages', 3, ['milk'], ['coffee'], 2, ['SIZE', 'MILK']),
-  p('B-LATT', 'Latte', 'HOT', 280, 'VAT20', 'Beverages', 3, ['milk'], ['coffee'], 3, ['SIZE', 'MILK']),
-  p('B-COKE', 'Coca-Cola', 'COLD', 220, 'VAT20', 'Beverages', 1, [], ['soda'], 4, [], [
-    { key: 'B-COKE-033', name: '0.33 l', sku: 'B-COKE-033', priceDeltaMinor: 0, isDefault: true, displayOrder: 1 },
-    { key: 'B-COKE-050', name: '0.5 l', sku: 'B-COKE-050', priceDeltaMinor: rsd(80), isDefault: false, displayOrder: 2 },
+  p('B-CAPP', 'Kapučino', 'HOT', 250, 'VAT20', 'Beverages', 3, ['milk'], ['coffee'], 2, [
+    'SIZE',
+    'MILK',
   ]),
+  p('B-LATT', 'Latte', 'HOT', 280, 'VAT20', 'Beverages', 3, ['milk'], ['coffee'], 3, [
+    'SIZE',
+    'MILK',
+  ]),
+  p(
+    'B-COKE',
+    'Coca-Cola',
+    'COLD',
+    220,
+    'VAT20',
+    'Beverages',
+    1,
+    [],
+    ['soda'],
+    4,
+    [],
+    [
+      {
+        key: 'B-COKE-033',
+        name: '0.33 l',
+        sku: 'B-COKE-033',
+        priceDeltaMinor: 0,
+        isDefault: true,
+        displayOrder: 1,
+      },
+      {
+        key: 'B-COKE-050',
+        name: '0.5 l',
+        sku: 'B-COKE-050',
+        priceDeltaMinor: rsd(80),
+        isDefault: false,
+        displayOrder: 2,
+      },
+    ]
+  ),
   p('B-WATER', 'Mineralna voda', 'COLD', 180, 'VAT10', 'Beverages', 1, [], ['water'], 5),
-  p('P-MARG', 'Pica Margarita', 'PIZZA', 850, 'VAT10', 'Kitchen', 20, ['gluten', 'milk'], ['pizza'], 6, ['CRUST', 'EXTRAS']),
-  p('P-CAPR', 'Pica Kaprićoza', 'PIZZA', 980, 'VAT10', 'Kitchen', 22, ['gluten', 'milk'], ['pizza'], 7, ['CRUST', 'EXTRAS']),
+  p(
+    'P-MARG',
+    'Pica Margarita',
+    'PIZZA',
+    850,
+    'VAT10',
+    'Kitchen',
+    20,
+    ['gluten', 'milk'],
+    ['pizza'],
+    6,
+    ['CRUST', 'EXTRAS']
+  ),
+  p(
+    'P-CAPR',
+    'Pica Kaprićoza',
+    'PIZZA',
+    980,
+    'VAT10',
+    'Kitchen',
+    22,
+    ['gluten', 'milk'],
+    ['pizza'],
+    7,
+    ['CRUST', 'EXTRAS']
+  ),
   p('G-CEVAP', 'Ćevapi (10)', 'GRILL', 690, 'VAT10', 'Kitchen', 15, [], ['grill'], 8),
   p('G-PILE', 'Piletina na žaru', 'GRILL', 1150, 'VAT10', 'Kitchen', 25, [], ['grill'], 9),
-  p('D-TIRA', 'Tiramisu', 'DES', 320, 'VAT20', 'Pastry', 2, ['egg', 'milk', 'gluten'], ['dessert'], 10),
+  p(
+    'D-TIRA',
+    'Tiramisu',
+    'DES',
+    320,
+    'VAT20',
+    'Pastry',
+    2,
+    ['egg', 'milk', 'gluten'],
+    ['dessert'],
+    10
+  ),
 ];
 
 export const DEMO_PAYMENT_METHODS: DemoPaymentMethod[] = [
@@ -598,20 +955,59 @@ export const DEMO_PAYMENT_METHODS: DemoPaymentMethod[] = [
 // Same role set as seed.ts (roleSpecs), including 'QR Gost' so a guest session
 // on a demo table resolves to the same role GuestService expects.
 export const DEMO_ROLES: DemoRole[] = [
-  { key: 'owner', name: 'Owner', description: 'Vlasnik — pun pristup', isSystem: true, permissions: [] },
-  { key: 'admin', name: 'Admin', description: 'Administrator — pun pristup', isSystem: true, permissions: [] },
   {
-    key: 'cashier', name: 'Kasir', description: 'Kasir — prodaja i plaćanja', isSystem: false,
-    permissions: ['orders.create', 'orders.read', 'orders.add_item', 'orders.send', 'orders.cancel_sent_item',
-      'orders.cancel_order', 'payments.create', 'payments.view', 'cash_shifts.open', 'cash_shifts.close',
-      'cash_shifts.cash_in', 'work_shifts.clock', 'roster.view'],
+    key: 'owner',
+    name: 'Owner',
+    description: 'Vlasnik — pun pristup',
+    isSystem: true,
+    permissions: [],
   },
   {
-    key: 'waiter', name: 'Konobar', description: 'Konobar — prijem narudžbina', isSystem: false,
-    permissions: ['orders.create', 'orders.read', 'orders.add_item', 'orders.send', 'work_shifts.clock', 'roster.view'],
+    key: 'admin',
+    name: 'Admin',
+    description: 'Administrator — pun pristup',
+    isSystem: true,
+    permissions: [],
   },
   {
-    key: 'qr_guest', name: 'QR Gost', isSystem: false,
+    key: 'cashier',
+    name: 'Kasir',
+    description: 'Kasir — prodaja i plaćanja',
+    isSystem: false,
+    permissions: [
+      'orders.create',
+      'orders.read',
+      'orders.add_item',
+      'orders.send',
+      'orders.cancel_sent_item',
+      'orders.cancel_order',
+      'payments.create',
+      'payments.view',
+      'cash_shifts.open',
+      'cash_shifts.close',
+      'cash_shifts.cash_in',
+      'work_shifts.clock',
+      'roster.view',
+    ],
+  },
+  {
+    key: 'waiter',
+    name: 'Konobar',
+    description: 'Konobar — prijem narudžbina',
+    isSystem: false,
+    permissions: [
+      'orders.create',
+      'orders.read',
+      'orders.add_item',
+      'orders.send',
+      'work_shifts.clock',
+      'roster.view',
+    ],
+  },
+  {
+    key: 'qr_guest',
+    name: 'QR Gost',
+    isSystem: false,
     description: 'Samostalno naručivanje putem QR koda — bez pristupa tuđim narudžbama',
     permissions: ['orders.create', 'orders.add_item', 'orders.send'],
   },
@@ -620,25 +1016,99 @@ export const DEMO_ROLES: DemoRole[] = [
 // PINs are deliberately fixed and shown in central admin after create/reset:
 // the salesperson types them on the till during the meeting.
 export const DEMO_EMPLOYEES: DemoEmployee[] = [
-  { key: 'owner', code: 'EMP001', firstName: 'Marko', lastName: 'Marković', email: 'marko@demo.rs', roleKey: 'owner', pin: '1234', hasPassword: true },
-  { key: 'cashier', code: 'EMP002', firstName: 'Jelena', lastName: 'Jovanović', email: 'jelena@demo.rs', roleKey: 'cashier', pin: '2345', hasPassword: true },
-  { key: 'waiter', code: 'EMP003', firstName: 'Nikola', lastName: 'Nikolić', email: 'nikola@demo.rs', roleKey: 'waiter', pin: '3456', hasPassword: true },
+  {
+    key: 'owner',
+    code: 'EMP001',
+    firstName: 'Marko',
+    lastName: 'Marković',
+    email: 'marko@demo.rs',
+    roleKey: 'owner',
+    pin: '1234',
+    hasPassword: true,
+  },
+  {
+    key: 'cashier',
+    code: 'EMP002',
+    firstName: 'Jelena',
+    lastName: 'Jovanović',
+    email: 'jelena@demo.rs',
+    roleKey: 'cashier',
+    pin: '2345',
+    hasPassword: true,
+  },
+  {
+    key: 'waiter',
+    code: 'EMP003',
+    firstName: 'Nikola',
+    lastName: 'Nikolić',
+    email: 'nikola@demo.rs',
+    roleKey: 'waiter',
+    pin: '3456',
+    hasPassword: true,
+  },
 ];
 
 export const DEMO_STATIONS: DemoStation[] = [
-  { key: 'Kitchen', code: 'Kitchen', name: 'Kuhinja', displayOrder: 1, settings: { showModifiers: true } },
-  { key: 'Beverages', code: 'Beverages', name: 'Piće', displayOrder: 2, settings: { showModifiers: true } },
-  { key: 'Pastry', code: 'Pastry', name: 'Poslastičarnica', displayOrder: 3, settings: { showModifiers: false } },
+  {
+    key: 'Kitchen',
+    code: 'Kitchen',
+    name: 'Kuhinja',
+    displayOrder: 1,
+    settings: { showModifiers: true },
+  },
+  {
+    key: 'Beverages',
+    code: 'Beverages',
+    name: 'Piće',
+    displayOrder: 2,
+    settings: { showModifiers: true },
+  },
+  {
+    key: 'Pastry',
+    code: 'Pastry',
+    name: 'Poslastičarnica',
+    displayOrder: 3,
+    settings: { showModifiers: false },
+  },
 ];
 
-const grid = (index: number) => ({ x: 90 + (index % 4) * 170, y: 90 + Math.floor(index / 4) * 170 });
+const grid = (index: number) => ({
+  x: 90 + (index % 4) * 170,
+  y: 90 + Math.floor(index / 4) * 170,
+});
 const tablesOf = (areaKey: string, caps: number[]) =>
-  caps.map((capacity, i) => ({ key: `${areaKey}-${i + 1}`, number: i + 1, capacity, position: grid(i) }));
+  caps.map((capacity, i) => ({
+    key: `${areaKey}-${i + 1}`,
+    number: i + 1,
+    capacity,
+    position: grid(i),
+  }));
 
 export const DEMO_AREAS: DemoArea[] = [
-  { key: 'SALA', code: 'SALA', name: 'Sala', type: 'dining_room', displayOrder: 1, tables: tablesOf('SALA', [4, 4, 4, 4, 2, 2, 6, 6]) },
-  { key: 'TERASA', code: 'TERASA', name: 'Terasa', type: 'terrace', displayOrder: 2, tables: tablesOf('TERASA', [4, 4, 4, 2]) },
-  { key: 'SANK', code: 'SANK', name: 'Šank', type: 'bar', displayOrder: 3, tables: tablesOf('SANK', [1, 1]) },
+  {
+    key: 'SALA',
+    code: 'SALA',
+    name: 'Sala',
+    type: 'dining_room',
+    displayOrder: 1,
+    tables: tablesOf('SALA', [4, 4, 4, 4, 2, 2, 6, 6]),
+  },
+  {
+    key: 'TERASA',
+    code: 'TERASA',
+    name: 'Terasa',
+    type: 'terrace',
+    displayOrder: 2,
+    tables: tablesOf('TERASA', [4, 4, 4, 2]),
+  },
+  {
+    key: 'SANK',
+    code: 'SANK',
+    name: 'Šank',
+    type: 'bar',
+    displayOrder: 3,
+    tables: tablesOf('SANK', [1, 1]),
+  },
 ];
 
 export const DEMO_INVENTORY: DemoInventory = {
@@ -650,14 +1120,86 @@ export const DEMO_INVENTORY: DemoInventory = {
   ],
   // Exactly three below reorder level (spec §3.2): coffee, milk, cheese.
   items: [
-    { key: 'INV-KAFA', sku: 'INV-KAFA', name: 'Kafa u zrnu', unitCode: 'KG', category: 'Napici', reorderLevel: 2, onHand: 0.8, costMinor: rsd(2400) },
-    { key: 'INV-MLEKO', sku: 'INV-MLEKO', name: 'Mleko 2,8%', unitCode: 'L', category: 'Mlečni proizvodi', reorderLevel: 10, onHand: 4, costMinor: rsd(140) },
-    { key: 'INV-KACK', sku: 'INV-KACK', name: 'Kačkavalj', unitCode: 'KG', category: 'Mlečni proizvodi', reorderLevel: 4, onHand: 1.5, costMinor: rsd(1100) },
-    { key: 'INV-BRASNO', sku: 'INV-BRASNO', name: 'Brašno T-500', unitCode: 'KG', category: 'Suvi proizvodi', reorderLevel: 15, onHand: 40, costMinor: rsd(90) },
-    { key: 'INV-SOS', sku: 'INV-SOS', name: 'Paradajz sos', unitCode: 'KG', category: 'Suvi proizvodi', reorderLevel: 5, onHand: 12, costMinor: rsd(320) },
-    { key: 'INV-MESO', sku: 'INV-MESO', name: 'Mleveno meso', unitCode: 'KG', category: 'Meso', reorderLevel: 6, onHand: 14, costMinor: rsd(950) },
-    { key: 'INV-PILE', sku: 'INV-PILE', name: 'Pileći file', unitCode: 'KG', category: 'Meso', reorderLevel: 5, onHand: 9, costMinor: rsd(780) },
-    { key: 'INV-COKE', sku: 'INV-COKE', name: 'Coca-Cola 0,33', unitCode: 'KOM', category: 'Piće', reorderLevel: 48, onHand: 96, costMinor: rsd(85) },
+    {
+      key: 'INV-KAFA',
+      sku: 'INV-KAFA',
+      name: 'Kafa u zrnu',
+      unitCode: 'KG',
+      category: 'Napici',
+      reorderLevel: 2,
+      onHand: 0.8,
+      costMinor: rsd(2400),
+    },
+    {
+      key: 'INV-MLEKO',
+      sku: 'INV-MLEKO',
+      name: 'Mleko 2,8%',
+      unitCode: 'L',
+      category: 'Mlečni proizvodi',
+      reorderLevel: 10,
+      onHand: 4,
+      costMinor: rsd(140),
+    },
+    {
+      key: 'INV-KACK',
+      sku: 'INV-KACK',
+      name: 'Kačkavalj',
+      unitCode: 'KG',
+      category: 'Mlečni proizvodi',
+      reorderLevel: 4,
+      onHand: 1.5,
+      costMinor: rsd(1100),
+    },
+    {
+      key: 'INV-BRASNO',
+      sku: 'INV-BRASNO',
+      name: 'Brašno T-500',
+      unitCode: 'KG',
+      category: 'Suvi proizvodi',
+      reorderLevel: 15,
+      onHand: 40,
+      costMinor: rsd(90),
+    },
+    {
+      key: 'INV-SOS',
+      sku: 'INV-SOS',
+      name: 'Paradajz sos',
+      unitCode: 'KG',
+      category: 'Suvi proizvodi',
+      reorderLevel: 5,
+      onHand: 12,
+      costMinor: rsd(320),
+    },
+    {
+      key: 'INV-MESO',
+      sku: 'INV-MESO',
+      name: 'Mleveno meso',
+      unitCode: 'KG',
+      category: 'Meso',
+      reorderLevel: 6,
+      onHand: 14,
+      costMinor: rsd(950),
+    },
+    {
+      key: 'INV-PILE',
+      sku: 'INV-PILE',
+      name: 'Pileći file',
+      unitCode: 'KG',
+      category: 'Meso',
+      reorderLevel: 5,
+      onHand: 9,
+      costMinor: rsd(780),
+    },
+    {
+      key: 'INV-COKE',
+      sku: 'INV-COKE',
+      name: 'Coca-Cola 0,33',
+      unitCode: 'KOM',
+      category: 'Piće',
+      reorderLevel: 48,
+      onHand: 96,
+      costMinor: rsd(85),
+    },
   ],
 };
 ```
@@ -667,13 +1209,29 @@ export const DEMO_INVENTORY: DemoInventory = {
 ```ts
 import { calculateOrderItemTotals, sumTotals } from '../../orders/order-pricing';
 import {
-  DEMO_AREAS, DEMO_CATEGORIES, DEMO_EMPLOYEES, DEMO_INVENTORY, DEMO_MODIFIER_GROUPS,
-  DEMO_PAYMENT_METHODS, DEMO_PRODUCTS, DEMO_ROLES, DEMO_STATIONS, DEMO_TAX_PROFILES,
+  DEMO_AREAS,
+  DEMO_CATEGORIES,
+  DEMO_EMPLOYEES,
+  DEMO_INVENTORY,
+  DEMO_MODIFIER_GROUPS,
+  DEMO_PAYMENT_METHODS,
+  DEMO_PRODUCTS,
+  DEMO_ROLES,
+  DEMO_STATIONS,
+  DEMO_TAX_PROFILES,
 } from './demo-menu';
 import { createRng, pick, type Rng } from './rng';
 import type {
-  DemoBand, DemoCashSession, DemoGuestRequest, DemoOrder, DemoOrderItem,
-  DemoOrderItemModifier, DemoPayment, DemoProduct, DemoProductionTicket, DemoScenario,
+  DemoBand,
+  DemoCashSession,
+  DemoGuestRequest,
+  DemoOrder,
+  DemoOrderItem,
+  DemoOrderItemModifier,
+  DemoPayment,
+  DemoProduct,
+  DemoProductionTicket,
+  DemoScenario,
 } from './demo-scenario.types';
 
 /** Bump when the generated content changes shape; stored in tenants.demo_seed_version. */
@@ -698,13 +1256,19 @@ const NOTES = ['Bez luka', 'Dobro pečeno', 'Bez ljutog'];
 /** YYYY-MM-DD of `now` in `timezone` — the key analytics groups orders by. */
 export function localBusinessDate(now: Date, timezone: string): string {
   return new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
   }).format(now);
 }
 
 function localMinutesOfDay(now: Date, timezone: string): number {
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
   }).formatToParts(now);
   const hour = Number(parts.find((x) => x.type === 'hour')!.value);
   const minute = Number(parts.find((x) => x.type === 'minute')!.value);
@@ -729,16 +1293,35 @@ function chooseModifiers(rng: Rng, product: DemoProduct): DemoOrderItemModifier[
     const fallback = group.modifiers.find((m) => m.isDefault) ?? group.modifiers[0];
     if (group.isRequired) {
       const m = rng() < 0.3 ? pick(rng, group.modifiers) : fallback;
-      chosen.push({ groupKey, modifierKey: m.key, name: m.name, priceDeltaMinor: m.priceDeltaMinor });
+      chosen.push({
+        groupKey,
+        modifierKey: m.key,
+        name: m.name,
+        priceDeltaMinor: m.priceDeltaMinor,
+      });
     } else if (rng() < 0.25) {
-      const m = pick(rng, group.modifiers.filter((x) => !x.isDefault));
-      chosen.push({ groupKey, modifierKey: m.key, name: m.name, priceDeltaMinor: m.priceDeltaMinor });
+      const m = pick(
+        rng,
+        group.modifiers.filter((x) => !x.isDefault)
+      );
+      chosen.push({
+        groupKey,
+        modifierKey: m.key,
+        name: m.name,
+        priceDeltaMinor: m.priceDeltaMinor,
+      });
     }
   }
   return chosen;
 }
 
-function buildItem(rng: Rng, orderKey: string, index: number, sku: string, status: DemoOrderItem['status']): DemoOrderItem {
+function buildItem(
+  rng: Rng,
+  orderKey: string,
+  index: number,
+  sku: string,
+  status: DemoOrderItem['status']
+): DemoOrderItem {
   const product = DEMO_PRODUCTS.find((x) => x.sku === sku)!;
   const tax = DEMO_TAX_PROFILES.find((t) => t.key === product.taxKey)!;
   const modifiers = chooseModifiers(rng, product);
@@ -751,9 +1334,17 @@ function buildItem(rng: Rng, orderKey: string, index: number, sku: string, statu
     modifiers: modifiers.map((m) => ({ priceDeltaMinor: m.priceDeltaMinor, quantity: 1 })),
   });
   return {
-    key: `${orderKey}-i${index + 1}`, productKey: product.key, productName: product.name, quantity,
-    unitPriceMinor: product.basePriceMinor, taxRateBps: tax.rateBps, modifiers, note,
-    kitchenStation: product.kitchenStation, status, totals,
+    key: `${orderKey}-i${index + 1}`,
+    productKey: product.key,
+    productName: product.name,
+    quantity,
+    unitPriceMinor: product.basePriceMinor,
+    taxRateBps: tax.rateBps,
+    modifiers,
+    note,
+    kitchenStation: product.kitchenStation,
+    status,
+    totals,
   };
 }
 
@@ -762,7 +1353,11 @@ function orderTotals(items: DemoOrderItem[]) {
   return totals;
 }
 
-export function buildDemoScenario(now: Date, rngSeed: number, timezone = 'Europe/Belgrade'): DemoScenario {
+export function buildDemoScenario(
+  now: Date,
+  rngSeed: number,
+  timezone = 'Europe/Belgrade'
+): DemoScenario {
   const rng = createRng(rngSeed);
   const windowMinutes = tradingWindowMinutes(now, timezone);
   const windowStart = new Date(now.getTime() - windowMinutes * MINUTE);
@@ -784,20 +1379,35 @@ export function buildDemoScenario(now: Date, rngSeed: number, timezone = 'Europe
       const closedAt = new Date(openedAt.getTime() + (25 + Math.floor(rng() * 50)) * MINUTE);
       const pool = band.band === 'breakfast' ? BREAKFAST_POOL : DEMO_PRODUCTS.map((x) => x.sku);
       const itemCount = 1 + Math.floor(rng() * 4);
-      const items = Array.from({ length: itemCount }, (_, idx) => buildItem(rng, key, idx, pick(rng, pool), 'served'));
+      const items = Array.from({ length: itemCount }, (_, idx) =>
+        buildItem(rng, key, idx, pick(rng, pool), 'served')
+      );
       const totals = orderTotals(items);
       const method: DemoPayment['method'] = rng() < 0.6 ? 'CARD' : 'CASH';
-      const payments: DemoPayment[] = [{
-        method,
-        amountMinor: totals.totalMinor,
-        capturedAt: closedAt,
-        cashSessionKey: method === 'CASH' ? (closedAt < midShift ? 'cs-morning' : 'cs-evening') : null,
-        reference: method === 'CARD' ? `AUTH-${String(100000 + orderNumber * 7919).slice(-6)}` : null,
-      }];
+      const payments: DemoPayment[] = [
+        {
+          method,
+          amountMinor: totals.totalMinor,
+          capturedAt: closedAt,
+          cashSessionKey:
+            method === 'CASH' ? (closedAt < midShift ? 'cs-morning' : 'cs-evening') : null,
+          reference:
+            method === 'CARD' ? `AUTH-${String(100000 + orderNumber * 7919).slice(-6)}` : null,
+        },
+      ];
       orders.push({
-        key, orderNumber, tableKey: pick(rng, allTables), employeeKey: rng() < 0.5 ? 'waiter' : 'cashier',
-        status: 'closed', band: band.band, guestCount: 1 + Math.floor(rng() * 4),
-        openedAt, closedAt, items, totals, payments,
+        key,
+        orderNumber,
+        tableKey: pick(rng, allTables),
+        employeeKey: rng() < 0.5 ? 'waiter' : 'cashier',
+        status: 'closed',
+        band: band.band,
+        guestCount: 1 + Math.floor(rng() * 4),
+        openedAt,
+        closedAt,
+        items,
+        totals,
+        payments,
       });
     }
   }
@@ -809,11 +1419,26 @@ export function buildDemoScenario(now: Date, rngSeed: number, timezone = 'Europe
     const key = `o${orderNumber}`;
     const openedAt = new Date(now.getTime() - (10 + i * 7) * MINUTE);
     const first = i < 3 ? pick(rng, KITCHEN_POOL) : pick(rng, BREAKFAST_POOL);
-    const rest = Array.from({ length: Math.floor(rng() * 3) }, () => pick(rng, DEMO_PRODUCTS.map((x) => x.sku)));
+    const rest = Array.from({ length: Math.floor(rng() * 3) }, () =>
+      pick(
+        rng,
+        DEMO_PRODUCTS.map((x) => x.sku)
+      )
+    );
     const items = [first, ...rest].map((sku, idx) => buildItem(rng, key, idx, sku, 'sent'));
     orders.push({
-      key, orderNumber, tableKey, employeeKey: 'waiter', status: 'sent', band: 'open',
-      guestCount: 2 + Math.floor(rng() * 3), openedAt, closedAt: null, items, totals: orderTotals(items), payments: [],
+      key,
+      orderNumber,
+      tableKey,
+      employeeKey: 'waiter',
+      status: 'sent',
+      band: 'open',
+      guestCount: 2 + Math.floor(rng() * 3),
+      openedAt,
+      closedAt: null,
+      items,
+      totals: orderTotals(items),
+      payments: [],
     });
   });
 
@@ -823,7 +1448,11 @@ export function buildDemoScenario(now: Date, rngSeed: number, timezone = 'Europe
     const order = openOrders[i];
     const sentAt = new Date(order.openedAt.getTime() + 2 * MINUTE);
     return {
-      key: `t${i + 1}`, orderKey: order.key, stationKey: 'Kitchen', status, sentAt,
+      key: `t${i + 1}`,
+      orderKey: order.key,
+      stationKey: 'Kitchen',
+      status,
+      sentAt,
       firstStartedAt: status === 'queued' ? null : new Date(sentAt.getTime() + 3 * MINUTE),
       readyAt: status === 'ready' ? new Date(sentAt.getTime() + 8 * MINUTE) : null,
       itemKeys: order.items.filter((it) => it.kitchenStation === 'Kitchen').map((it) => it.key),
@@ -831,23 +1460,42 @@ export function buildDemoScenario(now: Date, rngSeed: number, timezone = 'Europe
   });
 
   const guestRequests: DemoGuestRequest[] = [
-    { tableKey: openOrders[3].tableKey!, type: 'request_bill', createdAt: new Date(now.getTime() - 3 * MINUTE) },
+    {
+      tableKey: openOrders[3].tableKey!,
+      type: 'request_bill',
+      createdAt: new Date(now.getTime() - 3 * MINUTE),
+    },
   ];
 
   const cashIn = (key: string) =>
-    orders.flatMap((o) => o.payments).filter((p) => p.cashSessionKey === key).reduce((s, p) => s + p.amountMinor, 0);
+    orders
+      .flatMap((o) => o.payments)
+      .filter((p) => p.cashSessionKey === key)
+      .reduce((s, p) => s + p.amountMinor, 0);
   const expectedMorning = OPENING_FLOAT_MINOR + cashIn('cs-morning');
   const cashSessions: DemoCashSession[] = [
     {
-      key: 'cs-morning', employeeKey: 'cashier', status: 'closed', openingFloatMinor: OPENING_FLOAT_MINOR,
-      openedAt: new Date(windowStart.getTime() - 15 * MINUTE), closedAt: midShift,
-      expectedCashMinor: expectedMorning, closingCountMinor: expectedMorning, varianceMinor: 0,
+      key: 'cs-morning',
+      employeeKey: 'cashier',
+      status: 'closed',
+      openingFloatMinor: OPENING_FLOAT_MINOR,
+      openedAt: new Date(windowStart.getTime() - 15 * MINUTE),
+      closedAt: midShift,
+      expectedCashMinor: expectedMorning,
+      closingCountMinor: expectedMorning,
+      varianceMinor: 0,
       note: 'Demo kasa — jutarnja smena',
     },
     {
-      key: 'cs-evening', employeeKey: 'cashier', status: 'open', openingFloatMinor: OPENING_FLOAT_MINOR,
-      openedAt: new Date(midShift.getTime() + 5 * MINUTE), closedAt: null,
-      expectedCashMinor: null, closingCountMinor: null, varianceMinor: null,
+      key: 'cs-evening',
+      employeeKey: 'cashier',
+      status: 'open',
+      openingFloatMinor: OPENING_FLOAT_MINOR,
+      openedAt: new Date(midShift.getTime() + 5 * MINUTE),
+      closedAt: null,
+      expectedCashMinor: null,
+      closingCountMinor: null,
+      varianceMinor: null,
       note: 'Demo kasa — večernja smena',
     },
   ];
@@ -874,7 +1522,7 @@ export function buildDemoScenario(now: Date, rngSeed: number, timezone = 'Europe
 }
 ```
 
-Note: an evening cash payment captured *after* `midShift` but *before* the evening session's `openedAt` (a 5-minute gap) is still assigned to `cs-evening`; the morning/evening test above only checks the sum per key, which is correct. Do not "fix" the gap by moving payments.
+Note: an evening cash payment captured _after_ `midShift` but _before_ the evening session's `openedAt` (a 5-minute gap) is still assigned to `cs-evening`; the morning/evening test above only checks the sum per key, which is correct. Do not "fix" the gap by moving payments.
 
 - [ ] **Step 4: Run to verify it passes**
 
@@ -905,6 +1553,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 3: Table policy registry, scenario writer and purger
 
 **Files:**
+
 - Create: `apps/cloud-api/src/modules/demo-tenant/demo-table-policy.ts`
 - Create: `apps/cloud-api/src/modules/demo-tenant/demo-scenario.writer.ts`
 - Create: `apps/cloud-api/src/modules/demo-tenant/demo-data-purger.ts`
@@ -913,6 +1562,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Create: `apps/cloud-api/test/postgres/demo-scenario-writer.postgres.spec.ts`
 
 **Interfaces:**
+
 - Consumes: `DemoScenario` (Task 2), `schema.tenants.isDemo` (Task 1).
 - Produces:
   - `type DemoScope = { via: 'self' } | { via: 'tenant_id' } | { via: 'parent'; column: string; parent: string }`
@@ -942,58 +1592,62 @@ import {
 ```
 
 ```ts
-  async function publicTables(): Promise<string[]> {
-    const { rows } = (await db.execute(sql`
+async function publicTables(): Promise<string[]> {
+  const { rows } = (await db.execute(sql`
       select table_name from information_schema.tables
       where table_schema = 'public' and table_type = 'BASE TABLE'
       order by table_name
     `)) as unknown as { rows: Array<{ table_name: string }> };
-    return rows.map((r) => r.table_name);
-  }
+  return rows.map((r) => r.table_name);
+}
 
-  it('classifies every table in the public schema (a new table without a policy fails here)', async () => {
-    const tables = await publicTables();
-    // Guard against a vacuous pass on an unmigrated database.
-    expect(tables.length).toBeGreaterThanOrEqual(71);
-    expect(Object.keys(DEMO_TABLE_POLICY).sort()).toEqual(tables);
-  });
+it('classifies every table in the public schema (a new table without a policy fails here)', async () => {
+  const tables = await publicTables();
+  // Guard against a vacuous pass on an unmigrated database.
+  expect(tables.length).toBeGreaterThanOrEqual(71);
+  expect(Object.keys(DEMO_TABLE_POLICY).sort()).toEqual(tables);
+});
 
-  it('never classifies a tenant_id table as global', async () => {
-    const { rows } = (await db.execute(sql`
+it('never classifies a tenant_id table as global', async () => {
+  const { rows } = (await db.execute(sql`
       select table_name from information_schema.columns
       where table_schema = 'public' and column_name = 'tenant_id'
     `)) as unknown as { rows: Array<{ table_name: string }> };
-    expect(rows.length).toBeGreaterThan(40);
-    const global = rows.map((r) => r.table_name).filter((t) => DEMO_TABLE_POLICY[t]?.kind === 'global');
-    expect(global).toEqual([]);
-  });
+  expect(rows.length).toBeGreaterThan(40);
+  const global = rows
+    .map((r) => r.table_name)
+    .filter((t) => DEMO_TABLE_POLICY[t]?.kind === 'global');
+  expect(global).toEqual([]);
+});
 
-  it('gives every parent-scoped table a real FK column to a tenant-scoped parent', async () => {
-    for (const [table, policy] of Object.entries(DEMO_TABLE_POLICY)) {
-      if (policy.kind === 'global' || policy.scope.via !== 'parent') continue;
-      const { rows } = (await db.execute(sql`
+it('gives every parent-scoped table a real FK column to a tenant-scoped parent', async () => {
+  for (const [table, policy] of Object.entries(DEMO_TABLE_POLICY)) {
+    if (policy.kind === 'global' || policy.scope.via !== 'parent') continue;
+    const { rows } = (await db.execute(sql`
         select 1 from information_schema.columns
         where table_schema = 'public' and table_name = ${table} and column_name = ${policy.scope.column}
       `)) as unknown as { rows: unknown[] };
-      expect({ table, found: rows.length }).toEqual({ table, found: 1 });
-      expect(DEMO_TABLE_POLICY[policy.scope.parent]?.kind).not.toBe('global');
-    }
-  });
+    expect({ table, found: rows.length }).toEqual({ table, found: 1 });
+    expect(DEMO_TABLE_POLICY[policy.scope.parent]?.kind).not.toBe('global');
+  }
+});
 
-  it('deletes every reset table exactly once and tears down every preserve table except tenants', () => {
-    const reset = Object.entries(DEMO_TABLE_POLICY).filter(([, p]) => p.kind === 'reset').map(([t]) => t);
-    const preserve = Object.entries(DEMO_TABLE_POLICY)
-      .filter(([t, p]) => p.kind === 'preserve' && t !== 'tenants')
-      .map(([t]) => t);
-    expect([...DEMO_RESET_DELETE_ORDER].sort()).toEqual(reset.sort());
-    expect(new Set(DEMO_RESET_DELETE_ORDER).size).toBe(DEMO_RESET_DELETE_ORDER.length);
-    expect([...DEMO_TEARDOWN_DELETE_ORDER].sort()).toEqual(preserve.sort());
-  });
+it('deletes every reset table exactly once and tears down every preserve table except tenants', () => {
+  const reset = Object.entries(DEMO_TABLE_POLICY)
+    .filter(([, p]) => p.kind === 'reset')
+    .map(([t]) => t);
+  const preserve = Object.entries(DEMO_TABLE_POLICY)
+    .filter(([t, p]) => p.kind === 'preserve' && t !== 'tenants')
+    .map(([t]) => t);
+  expect([...DEMO_RESET_DELETE_ORDER].sort()).toEqual(reset.sort());
+  expect(new Set(DEMO_RESET_DELETE_ORDER).size).toBe(DEMO_RESET_DELETE_ORDER.length);
+  expect([...DEMO_TEARDOWN_DELETE_ORDER].sort()).toEqual(preserve.sort());
+});
 
-  it('keeps devices and pairing codes out of reset (spec §3.3)', () => {
-    expect(DEMO_TABLE_POLICY.devices.kind).toBe('preserve');
-    expect(DEMO_TABLE_POLICY.device_pairing_codes.kind).toBe('preserve');
-  });
+it('keeps devices and pairing codes out of reset (spec §3.3)', () => {
+  expect(DEMO_TABLE_POLICY.devices.kind).toBe('preserve');
+  expect(DEMO_TABLE_POLICY.device_pairing_codes.kind).toBe('preserve');
+});
 ```
 
 - [ ] **Step 2: Run to verify it fails**
@@ -1028,9 +1682,7 @@ import { sql, type SQL } from 'drizzle-orm';
  * `tenant_id = $1` predicate, so no statement can reach another tenant's rows.
  */
 export type DemoScope =
-  | { via: 'self' }
-  | { via: 'tenant_id' }
-  | { via: 'parent'; column: string; parent: string };
+  { via: 'self' } | { via: 'tenant_id' } | { via: 'parent'; column: string; parent: string };
 
 export type DemoTablePolicy =
   | { kind: 'global'; reason: string }
@@ -1040,7 +1692,11 @@ export type DemoTablePolicy =
 const T = { via: 'tenant_id' } as const;
 const child = (column: string, parent: string): DemoScope => ({ via: 'parent', column, parent });
 const reset = (scope: DemoScope = T): DemoTablePolicy => ({ kind: 'reset', scope });
-const preserve = (reason: string, scope: DemoScope = T): DemoTablePolicy => ({ kind: 'preserve', scope, reason });
+const preserve = (reason: string, scope: DemoScope = T): DemoTablePolicy => ({
+  kind: 'preserve',
+  scope,
+  reason,
+});
 const global = (reason: string): DemoTablePolicy => ({ kind: 'global', reason });
 
 export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
@@ -1255,7 +1911,12 @@ export async function createTenantShell(db: Db, label: string, isDemo: boolean) 
     .returning();
   const [location] = await db
     .insert(schema.locations)
-    .values({ tenantId: tenant.id, legalEntityId: legalEntity.id, name: `L ${suffix}`, code: `L-${suffix}` })
+    .values({
+      tenantId: tenant.id,
+      legalEntityId: legalEntity.id,
+      name: `L ${suffix}`,
+      code: `L-${suffix}`,
+    })
     .returning();
   return { tenantId: tenant.id, locationId: location.id };
 }
@@ -1282,16 +1943,36 @@ export async function countTenantRows(db: Db, tenantId: string): Promise<Record<
  * If an insert fails with a NOT NULL violation after a future migration, add the
  * column named in the error — the precondition assertion is what caught it.
  */
-export async function fillEveryTenantTable(db: Db, tenantId: string, locationId: string): Promise<void> {
-  const [employee] = await db.select().from(schema.employees).where(eq(schema.employees.tenantId, tenantId)).limit(1);
-  const [product] = await db.select().from(schema.products).where(eq(schema.products.tenantId, tenantId)).limit(1);
-  const [warehouse] = await db.select().from(schema.warehouses).where(eq(schema.warehouses.tenantId, tenantId)).limit(1);
+export async function fillEveryTenantTable(
+  db: Db,
+  tenantId: string,
+  locationId: string
+): Promise<void> {
+  const [employee] = await db
+    .select()
+    .from(schema.employees)
+    .where(eq(schema.employees.tenantId, tenantId))
+    .limit(1);
+  const [product] = await db
+    .select()
+    .from(schema.products)
+    .where(eq(schema.products.tenantId, tenantId))
+    .limit(1);
+  const [warehouse] = await db
+    .select()
+    .from(schema.warehouses)
+    .where(eq(schema.warehouses.tenantId, tenantId))
+    .limit(1);
   const [invProduct] = await db
     .select()
     .from(schema.inventoryProducts)
     .where(eq(schema.inventoryProducts.tenantId, tenantId))
     .limit(1);
-  const [order] = await db.select().from(schema.orders).where(eq(schema.orders.tenantId, tenantId)).limit(1);
+  const [order] = await db
+    .select()
+    .from(schema.orders)
+    .where(eq(schema.orders.tenantId, tenantId))
+    .limit(1);
   const now = new Date();
   const u = () => randomUUID();
 
@@ -1299,25 +1980,55 @@ export async function fillEveryTenantTable(db: Db, tenantId: string, locationId:
   if (!plan) {
     [plan] = await db
       .insert(schema.plans)
-      .values({ code: `p-${u().slice(0, 8)}`, name: 'Test plan', priceMonthlyCents: 100, features: [] })
+      .values({
+        code: `p-${u().slice(0, 8)}`,
+        name: 'Test plan',
+        priceMonthlyCents: 100,
+        features: [],
+      })
       .returning();
   }
   const [subscription] = await db
     .insert(schema.subscriptions)
-    .values({ tenantId, planId: plan.id, status: 'active', currentPeriodStart: now, currentPeriodEnd: now })
+    .values({
+      tenantId,
+      planId: plan.id,
+      status: 'active',
+      currentPeriodStart: now,
+      currentPeriodEnd: now,
+    })
     .returning();
   await db.insert(schema.entitlementSnapshots).values({
-    tenantId, subscriptionId: subscription.id, snapshotHash: u(), payload: { revision: 1 },
-    signature: 'sig', issuerKeyId: 'test', issuedAt: now, expiresAt: now,
+    tenantId,
+    subscriptionId: subscription.id,
+    snapshotHash: u(),
+    payload: { revision: 1 },
+    signature: 'sig',
+    issuerKeyId: 'test',
+    issuedAt: now,
+    expiresAt: now,
   });
-  await db.insert(schema.auditLogs).values({ tenantId, actorType: 'system', action: 'test.fixture' });
-  await db.insert(schema.idempotencyKeys).values({ tenantId, idempotencyKey: u(), commandType: 'test', requestHash: 'h' });
+  await db
+    .insert(schema.auditLogs)
+    .values({ tenantId, actorType: 'system', action: 'test.fixture' });
+  await db
+    .insert(schema.idempotencyKeys)
+    .values({ tenantId, idempotencyKey: u(), commandType: 'test', requestHash: 'h' });
   await db.insert(schema.syncInboxEvents).values({
-    tenantId, eventId: u(), aggregateType: 'order', aggregateId: u(), eventType: 'test', payload: {},
+    tenantId,
+    eventId: u(),
+    aggregateType: 'order',
+    aggregateId: u(),
+    eventType: 'test',
+    payload: {},
   });
   await db.insert(schema.discounts).values({ tenantId, name: 'Popust', orderId: order.id });
   await db.insert(schema.shiftRosterEntries).values({
-    tenantId, locationId, employeeId: employee.id, scheduledStart: now, scheduledEnd: now,
+    tenantId,
+    locationId,
+    employeeId: employee.id,
+    scheduledStart: now,
+    scheduledEnd: now,
   });
   await db.insert(schema.shifts).values({ tenantId, locationId, employeeId: employee.id });
   const [supplier] = await db
@@ -1328,42 +2039,85 @@ export async function fillEveryTenantTable(db: Db, tenantId: string, locationId:
     .insert(schema.purchaseOrders)
     .values({ tenantId, orderNumber: 1, supplierId: supplier.id, warehouseId: warehouse.id })
     .returning();
-  await db.insert(schema.purchaseOrderLines).values({ purchaseOrderId: po.id, inventoryProductId: invProduct.id, quantity: '1' });
+  await db
+    .insert(schema.purchaseOrderLines)
+    .values({ purchaseOrderId: po.id, inventoryProductId: invProduct.id, quantity: '1' });
   const [receipt] = await db
     .insert(schema.stockReceipts)
     .values({ tenantId, warehouseId: warehouse.id, receiptNumber: 1 })
     .returning();
-  await db.insert(schema.stockReceiptLines).values({ stockReceiptId: receipt.id, inventoryProductId: invProduct.id, quantity: '1' });
-  const [count] = await db.insert(schema.stockCounts).values({ tenantId, warehouseId: warehouse.id }).returning();
-  await db.insert(schema.stockCountLines).values({ stockCountId: count.id, inventoryProductId: invProduct.id });
+  await db
+    .insert(schema.stockReceiptLines)
+    .values({ stockReceiptId: receipt.id, inventoryProductId: invProduct.id, quantity: '1' });
+  const [count] = await db
+    .insert(schema.stockCounts)
+    .values({ tenantId, warehouseId: warehouse.id })
+    .returning();
+  await db
+    .insert(schema.stockCountLines)
+    .values({ stockCountId: count.id, inventoryProductId: invProduct.id });
   await db.insert(schema.productIngredients).values({
-    tenantId, productId: product.id, inventoryProductId: invProduct.id, quantityPerUnit: '0.1',
+    tenantId,
+    productId: product.id,
+    inventoryProductId: invProduct.id,
+    quantityPerUnit: '0.1',
   });
   await db.insert(schema.devices).values({
-    tenantId, locationId, deviceType: 'site_gateway', name: 'Demo gateway', credentialHash: u(),
+    tenantId,
+    locationId,
+    deviceType: 'site_gateway',
+    name: 'Demo gateway',
+    credentialHash: u(),
   });
   await db.insert(schema.devicePairingCodes).values({
-    tenantId, locationId, deviceType: 'pos', codeHash: u(), expiresAt: now,
+    tenantId,
+    locationId,
+    deviceType: 'pos',
+    codeHash: u(),
+    expiresAt: now,
   });
   await db.insert(schema.tenantModuleSettings).values({
-    tenantId, moduleKey: 'kds', enabled: true, setByActorType: 'central_admin', setBy: 'test',
+    tenantId,
+    moduleKey: 'kds',
+    enabled: true,
+    setByActorType: 'central_admin',
+    setBy: 'test',
   });
-  await db.insert(schema.locationModuleSettings).values({ tenantId, locationId, moduleKey: 'kds', setBy: 'test' });
-  await db.insert(schema.deliveryPlatformConfigs).values({ tenantId, locationId, platform: 'wolt' });
+  await db
+    .insert(schema.locationModuleSettings)
+    .values({ tenantId, locationId, moduleKey: 'kds', setBy: 'test' });
+  await db
+    .insert(schema.deliveryPlatformConfigs)
+    .values({ tenantId, locationId, platform: 'wolt' });
   const [rule] = await db
     .insert(schema.notificationRules)
-    .values({ tenantId, ruleKey: `r-${u().slice(0, 8)}`, name: 'Pravilo', category: 'stock', eventType: 'stock.low' })
+    .values({
+      tenantId,
+      ruleKey: `r-${u().slice(0, 8)}`,
+      name: 'Pravilo',
+      category: 'stock',
+      eventType: 'stock.low',
+    })
     .returning();
   const [event] = await db
     .insert(schema.notificationEvents)
     .values({ tenantId, ruleId: rule.id, eventType: 'stock.low', dedupKey: u(), title: 'Zalihe' })
     .returning();
   await db.insert(schema.notificationDeliveries).values({
-    tenantId, notificationEventId: event.id, channel: 'in_app', status: 'delivered',
+    tenantId,
+    notificationEventId: event.id,
+    channel: 'in_app',
+    status: 'delivered',
   });
-  await db.insert(schema.notificationPreferences).values({ tenantId, employeeId: employee.id, channel: 'in_app' });
-  await db.insert(schema.pushTokens).values({ tenantId, employeeId: employee.id, token: u(), platform: 'web' });
-  await db.insert(schema.notificationWebhookEndpoints).values({ tenantId, url: 'https://example.test/hook', secret: 's' });
+  await db
+    .insert(schema.notificationPreferences)
+    .values({ tenantId, employeeId: employee.id, channel: 'in_app' });
+  await db
+    .insert(schema.pushTokens)
+    .values({ tenantId, employeeId: employee.id, token: u(), platform: 'web' });
+  await db
+    .insert(schema.notificationWebhookEndpoints)
+    .values({ tenantId, url: 'https://example.test/hook', secret: 's' });
 }
 ```
 
@@ -1375,7 +2129,10 @@ Before running, `Grep` `schema/index.ts` for the exact TS property names used ab
 import { and, eq, lt, sql } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { buildDemoScenario } from '../../src/modules/demo-tenant/scenario/build-demo-scenario';
-import { hashDemoSecrets, writeDemoScenario } from '../../src/modules/demo-tenant/demo-scenario.writer';
+import {
+  hashDemoSecrets,
+  writeDemoScenario,
+} from '../../src/modules/demo-tenant/demo-scenario.writer';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 import { countTenantRows, createTenantShell } from './demo-fixtures';
 
@@ -1411,7 +2168,12 @@ describe('writeDemoScenario (Postgres)', () => {
     const { tenantId, locationId } = await createTenantShell(db, 'totals', true);
     const scenario = buildDemoScenario(now, 7);
     await db.transaction(async (tx) =>
-      writeDemoScenario(tx as any, { tenantId, locationId, scenario, secrets: await hashDemoSecrets(scenario) })
+      writeDemoScenario(tx as any, {
+        tenantId,
+        locationId,
+        scenario,
+        secrets: await hashDemoSecrets(scenario),
+      })
     );
     const { rows } = (await db.execute(sql`
       select o.id from orders o
@@ -1425,12 +2187,20 @@ describe('writeDemoScenario (Postgres)', () => {
     const { tenantId, locationId } = await createTenantShell(db, 'stock', true);
     const scenario = buildDemoScenario(now, 7);
     await db.transaction(async (tx) =>
-      writeDemoScenario(tx as any, { tenantId, locationId, scenario, secrets: await hashDemoSecrets(scenario) })
+      writeDemoScenario(tx as any, {
+        tenantId,
+        locationId,
+        scenario,
+        secrets: await hashDemoSecrets(scenario),
+      })
     );
     const below = await db
       .select({ id: schema.inventoryLevels.id })
       .from(schema.inventoryLevels)
-      .innerJoin(schema.inventoryProducts, eq(schema.inventoryProducts.id, schema.inventoryLevels.inventoryProductId))
+      .innerJoin(
+        schema.inventoryProducts,
+        eq(schema.inventoryProducts.id, schema.inventoryLevels.inventoryProductId)
+      )
       .where(
         and(
           eq(schema.inventoryLevels.tenantId, tenantId),
@@ -1460,8 +2230,13 @@ import { DEMO_EMPLOYEE_PASSWORD, hashPassword, hashPin } from '../../database/se
 import type { DemoScenario } from './scenario/demo-scenario.types';
 
 export type DemoTx = NodePgDatabase<typeof schema>;
-export interface DemoSecrets { pinHashes: Record<string, string>; passwordHash: string }
-export interface DemoWriteResult { counts: Record<string, number> }
+export interface DemoSecrets {
+  pinHashes: Record<string, string>;
+  passwordHash: string;
+}
+export interface DemoWriteResult {
+  counts: Record<string, number>;
+}
 
 /** Hashing is slow (argon2) — done once, before the transaction opens, so the row lock is held briefly. */
 export async function hashDemoSecrets(scenario: DemoScenario): Promise<DemoSecrets> {
@@ -1493,210 +2268,643 @@ export async function writeDemoScenario(
   const insert = async (table: any, name: string, rows: any[]) => {
     counts[name] = (counts[name] ?? 0) + rows.length;
     // Chunked: 60+ orders with items and modifiers can exceed the bind-parameter limit in one statement.
-    for (let i = 0; i < rows.length; i += 500) await tx.insert(table).values(rows.slice(i, i + 500));
+    for (let i = 0; i < rows.length; i += 500)
+      await tx.insert(table).values(rows.slice(i, i + 500));
   };
 
   // --- catalog ---
-  await insert(schema.taxProfiles, 'tax_profiles', s.taxProfiles.map((t) => ({
-    id: key('tax', t.key), tenantId, code: t.code, name: t.name, rateBps: t.rateBps, rateType: t.rateType,
-    isDefault: t.isDefault, isActive: true, createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.categories, 'categories', s.categories.map((c) => ({
-    id: key('cat', c.key), tenantId, code: c.code, name: c.name, displayOrder: c.displayOrder,
-    color: c.color, icon: c.icon, isActive: true, createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.modifierGroups, 'modifier_groups', s.modifierGroups.map((g) => ({
-    id: key('mg', g.key), tenantId, code: g.code, name: g.name, minSelect: g.minSelect, maxSelect: g.maxSelect,
-    isRequired: g.isRequired, displayOrder: g.displayOrder, isActive: true, createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.modifiers, 'modifiers', s.modifierGroups.flatMap((g) => g.modifiers.map((m) => ({
-    id: key('mod', m.key), groupId: key('mg', g.key), name: m.name, priceDeltaMinor: m.priceDeltaMinor,
-    isDefault: m.isDefault, displayOrder: m.displayOrder, isActive: true, createdAt: ts, updatedAt: ts,
-  }))));
-  await insert(schema.products, 'products', s.products.map((p) => ({
-    id: key('prod', p.key), tenantId, categoryId: key('cat', p.categoryKey), taxProfileId: key('tax', p.taxKey),
-    sku: p.sku, name: p.name, status: 'active', basePriceMinor: p.basePriceMinor, currency: 'RSD',
-    isSoldByWeight: false, kitchenStation: p.kitchenStation, preparationMinutes: p.preparationMinutes,
-    allergens: p.allergens, tags: p.tags, displayOrder: p.displayOrder, metadata: {}, isActive: true,
-    createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.productVariants, 'product_variants', s.products.flatMap((p) => p.variants.map((v) => ({
-    id: key('var', v.key), productId: key('prod', p.key), name: v.name, sku: v.sku,
-    priceDeltaMinor: v.priceDeltaMinor, isDefault: v.isDefault, displayOrder: v.displayOrder, isActive: true,
-    createdAt: ts, updatedAt: ts,
-  }))));
-  await insert(schema.productModifierGroups, 'product_modifier_groups', s.products.flatMap((p) =>
-    p.modifierGroupKeys.map((g, i) => ({ productId: key('prod', p.key), groupId: key('mg', g), displayOrder: i + 1 }))
-  ));
+  await insert(
+    schema.taxProfiles,
+    'tax_profiles',
+    s.taxProfiles.map((t) => ({
+      id: key('tax', t.key),
+      tenantId,
+      code: t.code,
+      name: t.name,
+      rateBps: t.rateBps,
+      rateType: t.rateType,
+      isDefault: t.isDefault,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.categories,
+    'categories',
+    s.categories.map((c) => ({
+      id: key('cat', c.key),
+      tenantId,
+      code: c.code,
+      name: c.name,
+      displayOrder: c.displayOrder,
+      color: c.color,
+      icon: c.icon,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.modifierGroups,
+    'modifier_groups',
+    s.modifierGroups.map((g) => ({
+      id: key('mg', g.key),
+      tenantId,
+      code: g.code,
+      name: g.name,
+      minSelect: g.minSelect,
+      maxSelect: g.maxSelect,
+      isRequired: g.isRequired,
+      displayOrder: g.displayOrder,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.modifiers,
+    'modifiers',
+    s.modifierGroups.flatMap((g) =>
+      g.modifiers.map((m) => ({
+        id: key('mod', m.key),
+        groupId: key('mg', g.key),
+        name: m.name,
+        priceDeltaMinor: m.priceDeltaMinor,
+        isDefault: m.isDefault,
+        displayOrder: m.displayOrder,
+        isActive: true,
+        createdAt: ts,
+        updatedAt: ts,
+      }))
+    )
+  );
+  await insert(
+    schema.products,
+    'products',
+    s.products.map((p) => ({
+      id: key('prod', p.key),
+      tenantId,
+      categoryId: key('cat', p.categoryKey),
+      taxProfileId: key('tax', p.taxKey),
+      sku: p.sku,
+      name: p.name,
+      status: 'active',
+      basePriceMinor: p.basePriceMinor,
+      currency: 'RSD',
+      isSoldByWeight: false,
+      kitchenStation: p.kitchenStation,
+      preparationMinutes: p.preparationMinutes,
+      allergens: p.allergens,
+      tags: p.tags,
+      displayOrder: p.displayOrder,
+      metadata: {},
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.productVariants,
+    'product_variants',
+    s.products.flatMap((p) =>
+      p.variants.map((v) => ({
+        id: key('var', v.key),
+        productId: key('prod', p.key),
+        name: v.name,
+        sku: v.sku,
+        priceDeltaMinor: v.priceDeltaMinor,
+        isDefault: v.isDefault,
+        displayOrder: v.displayOrder,
+        isActive: true,
+        createdAt: ts,
+        updatedAt: ts,
+      }))
+    )
+  );
+  await insert(
+    schema.productModifierGroups,
+    'product_modifier_groups',
+    s.products.flatMap((p) =>
+      p.modifierGroupKeys.map((g, i) => ({
+        productId: key('prod', p.key),
+        groupId: key('mg', g),
+        displayOrder: i + 1,
+      }))
+    )
+  );
   const priceListId = key('pl', 'STANDARD');
-  await insert(schema.priceLists, 'price_lists', [{
-    id: priceListId, tenantId, locationId, code: 'STANDARD', name: 'Standardna cena', scope: 'location',
-    currency: 'RSD', isActive: true, createdAt: ts, updatedAt: ts,
-  }]);
-  await insert(schema.priceListItems, 'price_list_items', s.products.map((p) => ({
-    id: randomUUID(), priceListId, productId: key('prod', p.key), priceMinor: p.basePriceMinor, createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.paymentMethods, 'payment_methods', s.paymentMethods.map((m) => ({
-    id: key('pm', m.key), tenantId, code: m.key, name: m.name, type: m.type, isActive: true,
-    requiresReference: m.requiresReference, displayOrder: m.displayOrder, settings: {}, createdAt: ts, updatedAt: ts,
-  })));
+  await insert(schema.priceLists, 'price_lists', [
+    {
+      id: priceListId,
+      tenantId,
+      locationId,
+      code: 'STANDARD',
+      name: 'Standardna cena',
+      scope: 'location',
+      currency: 'RSD',
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+  ]);
+  await insert(
+    schema.priceListItems,
+    'price_list_items',
+    s.products.map((p) => ({
+      id: randomUUID(),
+      priceListId,
+      productId: key('prod', p.key),
+      priceMinor: p.basePriceMinor,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.paymentMethods,
+    'payment_methods',
+    s.paymentMethods.map((m) => ({
+      id: key('pm', m.key),
+      tenantId,
+      code: m.key,
+      name: m.name,
+      type: m.type,
+      isActive: true,
+      requiresReference: m.requiresReference,
+      displayOrder: m.displayOrder,
+      settings: {},
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
 
   // --- people ---
-  await insert(schema.roles, 'roles', s.roles.map((r) => ({
-    id: key('role', r.key), tenantId, name: r.name, description: r.description, isSystem: r.isSystem,
-    permissions: Object.fromEntries(r.permissions.map((p) => [p, true])), createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.rolePermissions, 'role_permissions', s.roles.flatMap((r) =>
-    r.permissions.map((permissionKey) => ({ roleId: key('role', r.key), permissionKey, grantedAt: ts }))
-  ));
-  await insert(schema.employees, 'employees', s.employees.map((e) => ({
-    id: key('emp', e.key), tenantId, locationId, email: e.email, firstName: e.firstName, lastName: e.lastName,
-    employeeCode: e.code, pinHash: secrets.pinHashes[e.key],
-    passwordHash: e.hasPassword ? secrets.passwordHash : null, isActive: true, hiredAt: ts, createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.employeeRoles, 'employee_roles', s.employees.map((e) => ({
-    employeeId: key('emp', e.key), roleId: key('role', e.roleKey), assignedAt: ts,
-  })));
+  await insert(
+    schema.roles,
+    'roles',
+    s.roles.map((r) => ({
+      id: key('role', r.key),
+      tenantId,
+      name: r.name,
+      description: r.description,
+      isSystem: r.isSystem,
+      permissions: Object.fromEntries(r.permissions.map((p) => [p, true])),
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.rolePermissions,
+    'role_permissions',
+    s.roles.flatMap((r) =>
+      r.permissions.map((permissionKey) => ({
+        roleId: key('role', r.key),
+        permissionKey,
+        grantedAt: ts,
+      }))
+    )
+  );
+  await insert(
+    schema.employees,
+    'employees',
+    s.employees.map((e) => ({
+      id: key('emp', e.key),
+      tenantId,
+      locationId,
+      email: e.email,
+      firstName: e.firstName,
+      lastName: e.lastName,
+      employeeCode: e.code,
+      pinHash: secrets.pinHashes[e.key],
+      passwordHash: e.hasPassword ? secrets.passwordHash : null,
+      isActive: true,
+      hiredAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.employeeRoles,
+    'employee_roles',
+    s.employees.map((e) => ({
+      employeeId: key('emp', e.key),
+      roleId: key('role', e.roleKey),
+      assignedAt: ts,
+    }))
+  );
 
   // --- venue ---
-  await insert(schema.kitchenStations, 'kitchen_stations', s.stations.map((st) => ({
-    id: key('st', st.key), tenantId, locationId, code: st.code, name: st.name, displayOrder: st.displayOrder,
-    settings: st.settings, isActive: true, createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.areas, 'areas', s.areas.map((a) => ({
-    id: key('area', a.key), locationId, name: a.name, code: a.code, type: a.type, displayOrder: a.displayOrder,
-    settings: {}, isActive: true, createdAt: ts, updatedAt: ts,
-  })));
-  const openTableKeys = new Set(s.orders.filter((o) => o.status !== 'closed').map((o) => o.tableKey));
+  await insert(
+    schema.kitchenStations,
+    'kitchen_stations',
+    s.stations.map((st) => ({
+      id: key('st', st.key),
+      tenantId,
+      locationId,
+      code: st.code,
+      name: st.name,
+      displayOrder: st.displayOrder,
+      settings: st.settings,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.areas,
+    'areas',
+    s.areas.map((a) => ({
+      id: key('area', a.key),
+      locationId,
+      name: a.name,
+      code: a.code,
+      type: a.type,
+      displayOrder: a.displayOrder,
+      settings: {},
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  const openTableKeys = new Set(
+    s.orders.filter((o) => o.status !== 'closed').map((o) => o.tableKey)
+  );
   const tableArea = new Map<string, { areaKey: string; name: string }>();
-  await insert(schema.tables, 'tables', s.areas.flatMap((a) => a.tables.map((t) => {
-    tableArea.set(t.key, { areaKey: a.key, name: `${a.name} — sto ${t.number}` });
-    return {
-      id: key('table', t.key), areaId: key('area', a.key), number: t.number, name: `${a.name} — sto ${t.number}`,
-      capacity: t.capacity, status: openTableKeys.has(t.key) ? 'occupied' : 'available', position: t.position,
-      settings: {}, isActive: true, createdAt: ts, updatedAt: ts,
-    };
-  })));
+  await insert(
+    schema.tables,
+    'tables',
+    s.areas.flatMap((a) =>
+      a.tables.map((t) => {
+        tableArea.set(t.key, { areaKey: a.key, name: `${a.name} — sto ${t.number}` });
+        return {
+          id: key('table', t.key),
+          areaId: key('area', a.key),
+          number: t.number,
+          name: `${a.name} — sto ${t.number}`,
+          capacity: t.capacity,
+          status: openTableKeys.has(t.key) ? 'occupied' : 'available',
+          position: t.position,
+          settings: {},
+          isActive: true,
+          createdAt: ts,
+          updatedAt: ts,
+        };
+      })
+    )
+  );
 
   // --- orders ---
   const businessDate = s.businessDate;
-  await insert(schema.orders, 'orders', s.orders.map((o) => ({
-    id: key('order', o.key), tenantId, locationId,
-    tableId: o.tableKey ? key('table', o.tableKey) : null,
-    areaId: o.tableKey ? key('area', tableArea.get(o.tableKey)!.areaKey) : null,
-    employeeId: key('emp', o.employeeKey), orderNumber: o.orderNumber, type: 'dine_in', status: o.status,
-    guestCount: o.guestCount, currency: 'RSD', subtotalMinor: o.totals.subtotalMinor, taxMinor: o.totals.taxMinor,
-    discountMinor: o.totals.discountMinor, tipMinor: 0, totalMinor: o.totals.totalMinor,
-    paidMinor: o.payments.reduce((sum, p) => sum + p.amountMinor, 0), openedAt: o.openedAt, closedAt: o.closedAt,
-    businessDate, revision: o.status === 'closed' ? 3 : 2, metadata: { demo: true }, createdAt: o.openedAt, updatedAt: o.closedAt ?? o.openedAt,
-  })));
-  await insert(schema.orderItems, 'order_items', s.orders.flatMap((o) => o.items.map((it, idx) => ({
-    id: key('item', it.key), orderId: key('order', o.key), productId: key('prod', it.productKey),
-    productName: it.productName, quantity: it.quantity, unitPriceMinor: it.unitPriceMinor, taxRateBps: it.taxRateBps,
-    taxMinor: it.totals.taxMinor, discountMinor: it.totals.discountMinor, lineTotalMinor: it.totals.totalMinor,
-    status: it.status, kitchenStation: it.kitchenStation, course: 1, displayOrder: idx + 1, note: it.note,
-    sentAt: o.openedAt, servedAt: it.status === 'served' ? o.closedAt : null, createdAt: o.openedAt, updatedAt: o.openedAt,
-  }))));
-  await insert(schema.orderItemModifiers, 'order_item_modifiers', s.orders.flatMap((o) => o.items.flatMap((it) =>
-    it.modifiers.map((m) => ({
-      id: randomUUID(), orderItemId: key('item', it.key), modifierId: key('mod', m.modifierKey),
-      groupId: key('mg', m.groupKey), name: m.name, priceDeltaMinor: m.priceDeltaMinor, quantity: 1, createdAt: o.openedAt,
+  await insert(
+    schema.orders,
+    'orders',
+    s.orders.map((o) => ({
+      id: key('order', o.key),
+      tenantId,
+      locationId,
+      tableId: o.tableKey ? key('table', o.tableKey) : null,
+      areaId: o.tableKey ? key('area', tableArea.get(o.tableKey)!.areaKey) : null,
+      employeeId: key('emp', o.employeeKey),
+      orderNumber: o.orderNumber,
+      type: 'dine_in',
+      status: o.status,
+      guestCount: o.guestCount,
+      currency: 'RSD',
+      subtotalMinor: o.totals.subtotalMinor,
+      taxMinor: o.totals.taxMinor,
+      discountMinor: o.totals.discountMinor,
+      tipMinor: 0,
+      totalMinor: o.totals.totalMinor,
+      paidMinor: o.payments.reduce((sum, p) => sum + p.amountMinor, 0),
+      openedAt: o.openedAt,
+      closedAt: o.closedAt,
+      businessDate,
+      revision: o.status === 'closed' ? 3 : 2,
+      metadata: { demo: true },
+      createdAt: o.openedAt,
+      updatedAt: o.closedAt ?? o.openedAt,
     }))
-  )));
-  await insert(schema.orderStatusHistory, 'order_status_history', s.orders.flatMap((o) => {
-    const rows = [
-      { id: randomUUID(), orderId: key('order', o.key), fromStatus: null, toStatus: 'open', employeeId: key('emp', o.employeeKey), createdAt: o.openedAt },
-      { id: randomUUID(), orderId: key('order', o.key), fromStatus: 'open', toStatus: 'sent', employeeId: key('emp', o.employeeKey), createdAt: o.openedAt },
-    ];
-    if (o.closedAt) rows.push({ id: randomUUID(), orderId: key('order', o.key), fromStatus: 'sent', toStatus: 'closed', employeeId: key('emp', 'cashier'), createdAt: o.closedAt });
-    return rows;
-  }));
+  );
+  await insert(
+    schema.orderItems,
+    'order_items',
+    s.orders.flatMap((o) =>
+      o.items.map((it, idx) => ({
+        id: key('item', it.key),
+        orderId: key('order', o.key),
+        productId: key('prod', it.productKey),
+        productName: it.productName,
+        quantity: it.quantity,
+        unitPriceMinor: it.unitPriceMinor,
+        taxRateBps: it.taxRateBps,
+        taxMinor: it.totals.taxMinor,
+        discountMinor: it.totals.discountMinor,
+        lineTotalMinor: it.totals.totalMinor,
+        status: it.status,
+        kitchenStation: it.kitchenStation,
+        course: 1,
+        displayOrder: idx + 1,
+        note: it.note,
+        sentAt: o.openedAt,
+        servedAt: it.status === 'served' ? o.closedAt : null,
+        createdAt: o.openedAt,
+        updatedAt: o.openedAt,
+      }))
+    )
+  );
+  await insert(
+    schema.orderItemModifiers,
+    'order_item_modifiers',
+    s.orders.flatMap((o) =>
+      o.items.flatMap((it) =>
+        it.modifiers.map((m) => ({
+          id: randomUUID(),
+          orderItemId: key('item', it.key),
+          modifierId: key('mod', m.modifierKey),
+          groupId: key('mg', m.groupKey),
+          name: m.name,
+          priceDeltaMinor: m.priceDeltaMinor,
+          quantity: 1,
+          createdAt: o.openedAt,
+        }))
+      )
+    )
+  );
+  await insert(
+    schema.orderStatusHistory,
+    'order_status_history',
+    s.orders.flatMap((o) => {
+      const rows = [
+        {
+          id: randomUUID(),
+          orderId: key('order', o.key),
+          fromStatus: null,
+          toStatus: 'open',
+          employeeId: key('emp', o.employeeKey),
+          createdAt: o.openedAt,
+        },
+        {
+          id: randomUUID(),
+          orderId: key('order', o.key),
+          fromStatus: 'open',
+          toStatus: 'sent',
+          employeeId: key('emp', o.employeeKey),
+          createdAt: o.openedAt,
+        },
+      ];
+      if (o.closedAt)
+        rows.push({
+          id: randomUUID(),
+          orderId: key('order', o.key),
+          fromStatus: 'sent',
+          toStatus: 'closed',
+          employeeId: key('emp', 'cashier'),
+          createdAt: o.closedAt,
+        });
+      return rows;
+    })
+  );
 
   // --- cash & payments ---
-  await insert(schema.cashSessions, 'cash_sessions', s.cashSessions.map((c) => ({
-    id: key('cs', c.key), tenantId, locationId, employeeId: key('emp', c.employeeKey), status: c.status,
-    openingFloatMinor: c.openingFloatMinor, closingCountMinor: c.closingCountMinor, expectedCashMinor: c.expectedCashMinor,
-    varianceMinor: c.varianceMinor, currency: 'RSD', openedAt: c.openedAt, closedAt: c.closedAt, note: c.note,
-    createdAt: c.openedAt, updatedAt: c.closedAt ?? c.openedAt,
-  })));
-  const payments = s.orders.flatMap((o) => o.payments.map((p, i) => ({ o, p, paymentId: key('pay', `${o.key}-${i}`) })));
-  await insert(schema.payments, 'payments', payments.map(({ o, p, paymentId }) => ({
-    id: paymentId, tenantId, locationId, orderId: key('order', o.key), paymentMethodId: key('pm', p.method),
-    methodType: p.method === 'CASH' ? 'cash' : 'card', status: 'captured', amountMinor: p.amountMinor, tipMinor: 0,
-    currency: 'RSD', reference: p.reference, employeeId: key('emp', 'cashier'),
-    cashSessionId: p.cashSessionKey ? key('cs', p.cashSessionKey) : null, capturedAt: p.capturedAt,
-    metadata: { demo: true }, createdAt: p.capturedAt, updatedAt: p.capturedAt,
-  })));
-  await insert(schema.paymentAllocations, 'payment_allocations', payments.map(({ o, p, paymentId }) => ({
-    id: randomUUID(), paymentId, orderId: key('order', o.key), amountMinor: p.amountMinor, createdAt: p.capturedAt,
-  })));
+  await insert(
+    schema.cashSessions,
+    'cash_sessions',
+    s.cashSessions.map((c) => ({
+      id: key('cs', c.key),
+      tenantId,
+      locationId,
+      employeeId: key('emp', c.employeeKey),
+      status: c.status,
+      openingFloatMinor: c.openingFloatMinor,
+      closingCountMinor: c.closingCountMinor,
+      expectedCashMinor: c.expectedCashMinor,
+      varianceMinor: c.varianceMinor,
+      currency: 'RSD',
+      openedAt: c.openedAt,
+      closedAt: c.closedAt,
+      note: c.note,
+      createdAt: c.openedAt,
+      updatedAt: c.closedAt ?? c.openedAt,
+    }))
+  );
+  const payments = s.orders.flatMap((o) =>
+    o.payments.map((p, i) => ({ o, p, paymentId: key('pay', `${o.key}-${i}`) }))
+  );
+  await insert(
+    schema.payments,
+    'payments',
+    payments.map(({ o, p, paymentId }) => ({
+      id: paymentId,
+      tenantId,
+      locationId,
+      orderId: key('order', o.key),
+      paymentMethodId: key('pm', p.method),
+      methodType: p.method === 'CASH' ? 'cash' : 'card',
+      status: 'captured',
+      amountMinor: p.amountMinor,
+      tipMinor: 0,
+      currency: 'RSD',
+      reference: p.reference,
+      employeeId: key('emp', 'cashier'),
+      cashSessionId: p.cashSessionKey ? key('cs', p.cashSessionKey) : null,
+      capturedAt: p.capturedAt,
+      metadata: { demo: true },
+      createdAt: p.capturedAt,
+      updatedAt: p.capturedAt,
+    }))
+  );
+  await insert(
+    schema.paymentAllocations,
+    'payment_allocations',
+    payments.map(({ o, p, paymentId }) => ({
+      id: randomUUID(),
+      paymentId,
+      orderId: key('order', o.key),
+      amountMinor: p.amountMinor,
+      createdAt: p.capturedAt,
+    }))
+  );
   await insert(schema.cashMovements, 'cash_movements', [
     ...s.cashSessions.map((c) => ({
-      id: randomUUID(), cashSessionId: key('cs', c.key), type: 'open_float', amountMinor: c.openingFloatMinor,
-      employeeId: key('emp', c.employeeKey), createdAt: c.openedAt,
+      id: randomUUID(),
+      cashSessionId: key('cs', c.key),
+      type: 'open_float',
+      amountMinor: c.openingFloatMinor,
+      employeeId: key('emp', c.employeeKey),
+      createdAt: c.openedAt,
     })),
-    ...payments.filter(({ p }) => p.cashSessionKey).map(({ p, paymentId }) => ({
-      id: randomUUID(), cashSessionId: key('cs', p.cashSessionKey!), type: 'sale', amountMinor: p.amountMinor,
-      paymentId, employeeId: key('emp', 'cashier'), createdAt: p.capturedAt,
-    })),
+    ...payments
+      .filter(({ p }) => p.cashSessionKey)
+      .map(({ p, paymentId }) => ({
+        id: randomUUID(),
+        cashSessionId: key('cs', p.cashSessionKey!),
+        type: 'sale',
+        amountMinor: p.amountMinor,
+        paymentId,
+        employeeId: key('emp', 'cashier'),
+        createdAt: p.capturedAt,
+      })),
   ]);
 
   // --- KDS ---
-  await insert(schema.productionTickets, 'production_tickets', s.productionTickets.map((t) => {
-    const o = s.orders.find((x) => x.key === t.orderKey)!;
-    return {
-      id: key('ticket', t.key), tenantId, locationId, stationId: key('st', t.stationKey), sourceOrderId: key('order', o.key),
-      sourceOrderNumber: o.orderNumber, sourceRoundId: randomUUID(), orderTypeSnapshot: 'dine_in',
-      tableId: o.tableKey ? key('table', o.tableKey) : null,
-      tableDisplayNameSnapshot: o.tableKey ? tableArea.get(o.tableKey)!.name : null,
-      operatorId: key('emp', o.employeeKey), priority: 'normal', status: t.status, sentAt: t.sentAt,
-      firstStartedAt: t.firstStartedAt, readyAt: t.readyAt, createdAt: t.sentAt, updatedAt: t.readyAt ?? t.firstStartedAt ?? t.sentAt,
-    };
-  }));
-  await insert(schema.productionTicketItems, 'production_ticket_items', s.productionTickets.flatMap((t) => {
-    const o = s.orders.find((x) => x.key === t.orderKey)!;
-    return t.itemKeys.map((ik, idx) => {
-      const it = o.items.find((x) => x.key === ik)!;
+  await insert(
+    schema.productionTickets,
+    'production_tickets',
+    s.productionTickets.map((t) => {
+      const o = s.orders.find((x) => x.key === t.orderKey)!;
       return {
-        id: randomUUID(), productionTicketId: key('ticket', t.key), sourceOrderItemId: key('item', it.key),
-        catalogItemId: key('prod', it.productKey), nameSnapshot: it.productName, quantitySnapshot: it.quantity,
-        modifierSnapshot: it.modifiers.map((m) => ({ name: m.name, priceDeltaMinor: m.priceDeltaMinor, quantity: 1 })),
-        noteSnapshot: it.note, courseSnapshot: 1, displayOrderSnapshot: idx + 1, status: t.status, queuedAt: t.sentAt,
-        startedAt: t.firstStartedAt, readyAt: t.readyAt, createdAt: t.sentAt, updatedAt: t.sentAt,
+        id: key('ticket', t.key),
+        tenantId,
+        locationId,
+        stationId: key('st', t.stationKey),
+        sourceOrderId: key('order', o.key),
+        sourceOrderNumber: o.orderNumber,
+        sourceRoundId: randomUUID(),
+        orderTypeSnapshot: 'dine_in',
+        tableId: o.tableKey ? key('table', o.tableKey) : null,
+        tableDisplayNameSnapshot: o.tableKey ? tableArea.get(o.tableKey)!.name : null,
+        operatorId: key('emp', o.employeeKey),
+        priority: 'normal',
+        status: t.status,
+        sentAt: t.sentAt,
+        firstStartedAt: t.firstStartedAt,
+        readyAt: t.readyAt,
+        createdAt: t.sentAt,
+        updatedAt: t.readyAt ?? t.firstStartedAt ?? t.sentAt,
       };
-    });
-  }));
+    })
+  );
+  await insert(
+    schema.productionTicketItems,
+    'production_ticket_items',
+    s.productionTickets.flatMap((t) => {
+      const o = s.orders.find((x) => x.key === t.orderKey)!;
+      return t.itemKeys.map((ik, idx) => {
+        const it = o.items.find((x) => x.key === ik)!;
+        return {
+          id: randomUUID(),
+          productionTicketId: key('ticket', t.key),
+          sourceOrderItemId: key('item', it.key),
+          catalogItemId: key('prod', it.productKey),
+          nameSnapshot: it.productName,
+          quantitySnapshot: it.quantity,
+          modifierSnapshot: it.modifiers.map((m) => ({
+            name: m.name,
+            priceDeltaMinor: m.priceDeltaMinor,
+            quantity: 1,
+          })),
+          noteSnapshot: it.note,
+          courseSnapshot: 1,
+          displayOrderSnapshot: idx + 1,
+          status: t.status,
+          queuedAt: t.sentAt,
+          startedAt: t.firstStartedAt,
+          readyAt: t.readyAt,
+          createdAt: t.sentAt,
+          updatedAt: t.sentAt,
+        };
+      });
+    })
+  );
 
   // --- guest requests ---
-  await insert(schema.guestRequests, 'guest_requests', s.guestRequests.map((g) => ({
-    id: randomUUID(), tenantId, locationId, tableId: key('table', g.tableKey), type: g.type, status: 'open', createdAt: g.createdAt,
-  })));
+  await insert(
+    schema.guestRequests,
+    'guest_requests',
+    s.guestRequests.map((g) => ({
+      id: randomUUID(),
+      tenantId,
+      locationId,
+      tableId: key('table', g.tableKey),
+      type: g.type,
+      status: 'open',
+      createdAt: g.createdAt,
+    }))
+  );
 
   // --- inventory ---
   const warehouseId = randomUUID();
-  await insert(schema.unitsOfMeasure, 'units_of_measure', s.inventory.units.map((u) => ({
-    id: key('uom', u.code), tenantId, code: u.code, name: u.name, abbreviation: u.abbreviation, type: u.type,
-    isBaseUnit: true, isActive: true, createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.warehouses, 'warehouses', [{
-    id: warehouseId, tenantId, locationId, name: s.inventory.warehouse.name, code: s.inventory.warehouse.code,
-    type: 'storage', isActive: true, createdAt: ts, updatedAt: ts,
-  }]);
-  await insert(schema.inventoryProducts, 'inventory_products', s.inventory.items.map((i) => ({
-    id: key('inv', i.key), tenantId, unitOfMeasureId: key('uom', i.unitCode), name: i.name, sku: i.sku,
-    category: i.category, purchasePriceMinor: i.costMinor, defaultCostMinor: i.costMinor,
-    reorderLevel: String(i.reorderLevel), reorderQuantity: String(i.reorderLevel * 2), isTracked: true, isActive: true,
-    createdAt: ts, updatedAt: ts,
-  })));
-  await insert(schema.inventoryLevels, 'inventory_levels', s.inventory.items.map((i) => ({
-    id: randomUUID(), tenantId, warehouseId, inventoryProductId: key('inv', i.key), quantityOnHand: String(i.onHand),
-    averageCostMinor: i.costMinor, lastMovementAt: ts, createdAt: ts, updatedAt: ts,
-  })));
+  await insert(
+    schema.unitsOfMeasure,
+    'units_of_measure',
+    s.inventory.units.map((u) => ({
+      id: key('uom', u.code),
+      tenantId,
+      code: u.code,
+      name: u.name,
+      abbreviation: u.abbreviation,
+      type: u.type,
+      isBaseUnit: true,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(schema.warehouses, 'warehouses', [
+    {
+      id: warehouseId,
+      tenantId,
+      locationId,
+      name: s.inventory.warehouse.name,
+      code: s.inventory.warehouse.code,
+      type: 'storage',
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+  ]);
+  await insert(
+    schema.inventoryProducts,
+    'inventory_products',
+    s.inventory.items.map((i) => ({
+      id: key('inv', i.key),
+      tenantId,
+      unitOfMeasureId: key('uom', i.unitCode),
+      name: i.name,
+      sku: i.sku,
+      category: i.category,
+      purchasePriceMinor: i.costMinor,
+      defaultCostMinor: i.costMinor,
+      reorderLevel: String(i.reorderLevel),
+      reorderQuantity: String(i.reorderLevel * 2),
+      isTracked: true,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.inventoryLevels,
+    'inventory_levels',
+    s.inventory.items.map((i) => ({
+      id: randomUUID(),
+      tenantId,
+      warehouseId,
+      inventoryProductId: key('inv', i.key),
+      quantityOnHand: String(i.onHand),
+      averageCostMinor: i.costMinor,
+      lastMovementAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
   // One opening-balance movement per item so the level equals the movement ledger.
-  await insert(schema.inventoryMovements, 'inventory_movements', s.inventory.items.map((i) => ({
-    id: randomUUID(), tenantId, inventoryProductId: key('inv', i.key), warehouseId, type: 'opening_balance',
-    quantity: String(i.onHand), unitCostMinor: i.costMinor, note: 'Demo početno stanje', occurredAt: ts, createdAt: ts,
-  })));
+  await insert(
+    schema.inventoryMovements,
+    'inventory_movements',
+    s.inventory.items.map((i) => ({
+      id: randomUUID(),
+      tenantId,
+      inventoryProductId: key('inv', i.key),
+      warehouseId,
+      type: 'opening_balance',
+      quantity: String(i.onHand),
+      unitCostMinor: i.costMinor,
+      note: 'Demo početno stanje',
+      occurredAt: ts,
+      createdAt: ts,
+    }))
+  );
 
   return { counts };
 }
@@ -1709,12 +2917,18 @@ Remove the unused `eq, inArray` import if the linter flags it. Before running, `
 ```ts
 import { sql } from 'drizzle-orm';
 import type { DemoTx } from './demo-scenario.writer';
-import { DEMO_RESET_DELETE_ORDER, DEMO_TEARDOWN_DELETE_ORDER, tenantScopeSql } from './demo-table-policy';
+import {
+  DEMO_RESET_DELETE_ORDER,
+  DEMO_TEARDOWN_DELETE_ORDER,
+  tenantScopeSql,
+} from './demo-table-policy';
 
 /** Deletes every reset-class row of one tenant. Must run inside the tx that holds the tenant row lock. */
 export async function purgeDemoBusinessData(tx: DemoTx, tenantId: string): Promise<void> {
   for (const table of DEMO_RESET_DELETE_ORDER) {
-    await tx.execute(sql`delete from ${sql.identifier(table)} where ${tenantScopeSql(table, tenantId)}`);
+    await tx.execute(
+      sql`delete from ${sql.identifier(table)} where ${tenantScopeSql(table, tenantId)}`
+    );
   }
 }
 
@@ -1726,9 +2940,13 @@ export async function purgeDemoBusinessData(tx: DemoTx, tenantId: string): Promi
 export async function teardownDemoTenant(tx: DemoTx, tenantId: string): Promise<void> {
   await purgeDemoBusinessData(tx, tenantId);
   for (const table of DEMO_TEARDOWN_DELETE_ORDER) {
-    await tx.execute(sql`delete from ${sql.identifier(table)} where ${tenantScopeSql(table, tenantId)}`);
+    await tx.execute(
+      sql`delete from ${sql.identifier(table)} where ${tenantScopeSql(table, tenantId)}`
+    );
   }
-  await tx.execute(sql`delete from ${sql.identifier('tenants')} where ${tenantScopeSql('tenants', tenantId)}`);
+  await tx.execute(
+    sql`delete from ${sql.identifier('tenants')} where ${tenantScopeSql('tenants', tenantId)}`
+  );
 }
 ```
 
@@ -1760,6 +2978,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 4: Create / list / reset / delete endpoints with row lock and `is_demo` guard
 
 **Files:**
+
 - Create: `apps/cloud-api/src/modules/demo-tenant/demo-tenant.dto.ts`
 - Create: `apps/cloud-api/src/modules/demo-tenant/demo-tenant.service.ts`
 - Create: `apps/cloud-api/src/modules/demo-tenant/demo-tenant.controller.ts`
@@ -1770,6 +2989,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Test: `apps/cloud-api/test/postgres/demo-tenant-concurrency.postgres.spec.ts`
 
 **Interfaces:**
+
 - Consumes: `buildDemoScenario`, `DEMO_SEED_VERSION`, `DEMO_EMPLOYEES` (Task 2); `writeDemoScenario`, `hashDemoSecrets`, `purgeDemoBusinessData`, `teardownDemoTenant` (Task 3); `CentralSubscriptionService.create({ tenantId, planId })` (exported by `CentralAdminModule`).
 - Produces:
   - `DemoTenantService` with `create(input: { name?: string }): Promise<DemoCredentials>`, `list(): Promise<DemoTenantView[]>`, `reset(tenantId: string, opts?: { rngSeed?: number; writer?: typeof writeDemoScenario }): Promise<DemoCredentials>`, `remove(tenantId: string): Promise<void>`
@@ -1816,7 +3036,10 @@ import { ConflictException } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { DEMO_TABLE_POLICY } from '../../src/modules/demo-tenant/demo-table-policy';
-import { hashDemoSecrets, writeDemoScenario } from '../../src/modules/demo-tenant/demo-scenario.writer';
+import {
+  hashDemoSecrets,
+  writeDemoScenario,
+} from '../../src/modules/demo-tenant/demo-scenario.writer';
 import { buildDemoScenario } from '../../src/modules/demo-tenant/scenario/build-demo-scenario';
 import { DemoTenantService } from '../../src/modules/demo-tenant/demo-tenant.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
@@ -1836,8 +3059,12 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
   const nonGlobal = Object.entries(DEMO_TABLE_POLICY)
     .filter(([, p]) => p.kind !== 'global')
     .map(([t]) => t);
-  const resetTables = Object.entries(DEMO_TABLE_POLICY).filter(([, p]) => p.kind === 'reset').map(([t]) => t);
-  const preserveTables = Object.entries(DEMO_TABLE_POLICY).filter(([, p]) => p.kind === 'preserve').map(([t]) => t);
+  const resetTables = Object.entries(DEMO_TABLE_POLICY)
+    .filter(([, p]) => p.kind === 'reset')
+    .map(([t]) => t);
+  const preserveTables = Object.entries(DEMO_TABLE_POLICY)
+    .filter(([, p]) => p.kind === 'preserve')
+    .map(([t]) => t);
 
   async function populated(label: string, isDemo: boolean) {
     const shell = await createTenantShell(db, label, isDemo);
@@ -1888,13 +3115,25 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
 
   it('preserves devices, pairing codes, location and subscription', async () => {
     const demo = await populated('device', true);
-    const [deviceBefore] = await db.select().from(schema.devices).where(eq(schema.devices.tenantId, demo.tenantId));
+    const [deviceBefore] = await db
+      .select()
+      .from(schema.devices)
+      .where(eq(schema.devices.tenantId, demo.tenantId));
     await service.reset(demo.tenantId);
-    const [deviceAfter] = await db.select().from(schema.devices).where(eq(schema.devices.tenantId, demo.tenantId));
+    const [deviceAfter] = await db
+      .select()
+      .from(schema.devices)
+      .where(eq(schema.devices.tenantId, demo.tenantId));
     expect(deviceAfter).toEqual(deviceBefore);
-    const [loc] = await db.select().from(schema.locations).where(eq(schema.locations.id, demo.locationId));
+    const [loc] = await db
+      .select()
+      .from(schema.locations)
+      .where(eq(schema.locations.id, demo.locationId));
     expect(loc).toBeDefined();
-    const [tenant] = await db.select().from(schema.tenants).where(eq(schema.tenants.id, demo.tenantId));
+    const [tenant] = await db
+      .select()
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, demo.tenantId));
     expect(tenant.demoSeededAt).not.toBeNull();
     expect(tenant.demoSeedVersion).toBe(1);
   });
@@ -1910,25 +3149,33 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
   it('refuses to reset a real tenant with 409 and changes nothing', async () => {
     const real = await populated('guard-reset', false);
     await expect(service.reset(real.tenantId)).rejects.toThrow(ConflictException);
-    await expect(service.reset(real.tenantId)).rejects.toThrow('Samo demo restoran može da se resetuje');
+    await expect(service.reset(real.tenantId)).rejects.toThrow(
+      'Samo demo restoran može da se resetuje'
+    );
     expect(await countTenantRows(db, real.tenantId)).toEqual(real.counts);
   });
 
   it('refuses to delete a real tenant with 409 and changes nothing', async () => {
     const real = await populated('guard-delete', false);
-    await expect(service.remove(real.tenantId)).rejects.toThrow('Samo demo restoran može da se obriše');
+    await expect(service.remove(real.tenantId)).rejects.toThrow(
+      'Samo demo restoran može da se obriše'
+    );
     expect(await countTenantRows(db, real.tenantId)).toEqual(real.counts);
   });
 
   it('rolls back when the scenario writer throws', async () => {
     const demo = await populated('rollback', true);
     const failing = jest.fn().mockRejectedValue(new Error('generator exploded'));
-    await expect(service.reset(demo.tenantId, { writer: failing })).rejects.toThrow('generator exploded');
+    await expect(service.reset(demo.tenantId, { writer: failing })).rejects.toThrow(
+      'generator exploded'
+    );
     expect(await countTenantRows(db, demo.tenantId)).toEqual(demo.counts);
   });
 
   it('returns 404 for an unknown tenant id', async () => {
-    await expect(service.reset('00000000-0000-4000-8000-00000000dead')).rejects.toThrow('Restoran nije pronađen');
+    await expect(service.reset('00000000-0000-4000-8000-00000000dead')).rejects.toThrow(
+      'Restoran nije pronađen'
+    );
   });
 });
 ```
@@ -1937,7 +3184,10 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
 
 ```ts
 import { DemoTenantService } from '../../src/modules/demo-tenant/demo-tenant.service';
-import { hashDemoSecrets, writeDemoScenario } from '../../src/modules/demo-tenant/demo-scenario.writer';
+import {
+  hashDemoSecrets,
+  writeDemoScenario,
+} from '../../src/modules/demo-tenant/demo-scenario.writer';
 import { buildDemoScenario } from '../../src/modules/demo-tenant/scenario/build-demo-scenario';
 import { requireRealConcurrency } from './concurrency-guard';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
@@ -2016,12 +3266,22 @@ const DEFAULT_NAME = 'Demo Restoran & Bar';
 const TIMEZONE = 'Europe/Belgrade';
 
 export interface DemoTenantView {
-  id: string; name: string; slug: string; locationId: string | null;
-  demoSeededAt: string | null; demoSeedVersion: number | null; createdAt: string;
+  id: string;
+  name: string;
+  slug: string;
+  locationId: string | null;
+  demoSeededAt: string | null;
+  demoSeedVersion: number | null;
+  createdAt: string;
 }
 export interface DemoCredentials {
-  tenantId: string; name: string; locationId: string; ownerEmail: string; password: string;
-  demoSeededAt: string; employees: Array<{ code: string; name: string; role: string; pin: string }>;
+  tenantId: string;
+  name: string;
+  locationId: string;
+  ownerEmail: string;
+  password: string;
+  demoSeededAt: string;
+  employees: Array<{ code: string; name: string; role: string; pin: string }>;
 }
 
 /**
@@ -2046,8 +3306,12 @@ export class DemoTenantService {
       .where(eq(schema.tenants.isDemo, true))
       .orderBy(desc(schema.tenants.createdAt));
     return rows.map(({ tenant, locationId }) => ({
-      id: tenant.id, name: tenant.name, slug: tenant.slug, locationId: locationId ?? null,
-      demoSeededAt: tenant.demoSeededAt?.toISOString() ?? null, demoSeedVersion: tenant.demoSeedVersion ?? null,
+      id: tenant.id,
+      name: tenant.name,
+      slug: tenant.slug,
+      locationId: locationId ?? null,
+      demoSeededAt: tenant.demoSeededAt?.toISOString() ?? null,
+      demoSeedVersion: tenant.demoSeedVersion ?? null,
       createdAt: tenant.createdAt.toISOString(),
     }));
   }
@@ -2070,28 +3334,51 @@ export class DemoTenantService {
       const [tenant] = await tx
         .insert(schema.tenants)
         .values({
-          name, slug: `demo-${randomBytes(4).toString('hex')}`, status: 'active', isDemo: true,
-          demoSeededAt: now, demoSeedVersion: DEMO_SEED_VERSION,
-          branding: { primaryColor: '#C0392B', secondaryColor: '#2C3E50', accentColor: '#E67E22', logoUrl: '' },
+          name,
+          slug: `demo-${randomBytes(4).toString('hex')}`,
+          status: 'active',
+          isDemo: true,
+          demoSeededAt: now,
+          demoSeedVersion: DEMO_SEED_VERSION,
+          branding: {
+            primaryColor: '#C0392B',
+            secondaryColor: '#2C3E50',
+            accentColor: '#E67E22',
+            logoUrl: '',
+          },
         })
         .returning();
       const [legalEntity] = await tx
         .insert(schema.legalEntities)
         .values({
-          tenantId: tenant.id, name: `${name} d.o.o.`, type: 'llc', isDefault: true,
+          tenantId: tenant.id,
+          name: `${name} d.o.o.`,
+          type: 'llc',
+          isDefault: true,
           address: { street: 'Terazije 23', city: 'Beograd', zip: '11000', country: 'RS' },
         })
         .returning();
       const [location] = await tx
         .insert(schema.locations)
         .values({
-          tenantId: tenant.id, legalEntityId: legalEntity.id, name: `${name} — Terazije`, code: 'LOC1',
-          type: 'restaurant', timezone: TIMEZONE, currency: 'RSD', language: 'sr-Latn',
+          tenantId: tenant.id,
+          legalEntityId: legalEntity.id,
+          name: `${name} — Terazije`,
+          code: 'LOC1',
+          type: 'restaurant',
+          timezone: TIMEZONE,
+          currency: 'RSD',
+          language: 'sr-Latn',
           address: { street: 'Terazije 23', city: 'Beograd', zip: '11000', country: 'RS' },
           settings: { receiptFooter: 'Hvala na poseti!', autoSendToKitchen: true },
         })
         .returning();
-      await writeDemoScenario(tx as DemoTx, { tenantId: tenant.id, locationId: location.id, scenario, secrets });
+      await writeDemoScenario(tx as DemoTx, {
+        tenantId: tenant.id,
+        locationId: location.id,
+        scenario,
+        secrets,
+      });
       return { tenantId: tenant.id, locationId: location.id };
     });
 
@@ -2118,7 +3405,11 @@ export class DemoTenantService {
     const writer = opts.writer ?? writeDemoScenario;
 
     const { name, locationId } = await this.db.transaction(async (tx) => {
-      const tenant = await this.lockDemoTenant(tx as DemoTx, tenantId, 'Samo demo restoran može da se resetuje.');
+      const tenant = await this.lockDemoTenant(
+        tx as DemoTx,
+        tenantId,
+        'Samo demo restoran može da se resetuje.'
+      );
       const [location] = await tx
         .select({ id: schema.locations.id })
         .from(schema.locations)
@@ -2134,7 +3425,8 @@ export class DemoTenantService {
         .set({ demoSeededAt: now, demoSeedVersion: DEMO_SEED_VERSION, updatedAt: now })
         .where(and(eq(schema.tenants.id, tenantId), eq(schema.tenants.isDemo, true)))
         .returning({ id: schema.tenants.id });
-      if (stamped.length !== 1) throw new ConflictException('Samo demo restoran može da se resetuje.');
+      if (stamped.length !== 1)
+        throw new ConflictException('Samo demo restoran može da se resetuje.');
       return { name: tenant.name, locationId: location.id };
     });
 
@@ -2160,14 +3452,25 @@ export class DemoTenantService {
     return tenant;
   }
 
-  private credentials(tenantId: string, name: string, locationId: string, seededAt: Date): DemoCredentials {
+  private credentials(
+    tenantId: string,
+    name: string,
+    locationId: string,
+    seededAt: Date
+  ): DemoCredentials {
     const owner = DEMO_EMPLOYEES.find((e) => e.roleKey === 'owner')!;
     return {
-      tenantId, name, locationId, ownerEmail: owner.email, password: DEMO_EMPLOYEE_PASSWORD,
+      tenantId,
+      name,
+      locationId,
+      ownerEmail: owner.email,
+      password: DEMO_EMPLOYEE_PASSWORD,
       demoSeededAt: seededAt.toISOString(),
       employees: DEMO_EMPLOYEES.map((e) => ({
-        code: e.code, name: `${e.firstName} ${e.lastName}`,
-        role: DEMO_ROLES.find((r) => r.key === e.roleKey)!.name, pin: e.pin,
+        code: e.code,
+        name: `${e.firstName} ${e.lastName}`,
+        role: DEMO_ROLES.find((r) => r.key === e.roleKey)!.name,
+        pin: e.pin,
       })),
     };
   }
@@ -2177,7 +3480,18 @@ export class DemoTenantService {
 `demo-tenant.controller.ts`:
 
 ```ts
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
@@ -2276,6 +3590,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 5: `tenant.isDemo` in session and guest bootstrap responses
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/auth/employee.service.ts` (add method after `findById`, line 69)
 - Modify: `apps/cloud-api/src/modules/auth/auth.controller.ts:129-147` (`me`)
 - Modify: `apps/cloud-api/src/modules/auth/auth.controller.spec.ts` (add a `describe('AuthController.me')`)
@@ -2283,6 +3598,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify/Test: the guest service spec (`Glob` `apps/cloud-api/src/modules/guest/*.spec.ts`; add to the one covering `redeemTableToken`)
 
 **Interfaces:**
+
 - Produces: `EmployeeService.isDemoTenant(tenantId: string): Promise<boolean>`; `GET /auth/me` adds `tenant: { isDemo: boolean }`; `GuestSession` adds `isDemo: boolean`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -2293,14 +3609,27 @@ Append to `auth.controller.spec.ts`:
 describe('AuthController.me', () => {
   function controllerWith(isDemo: boolean) {
     const employeeService = {
-      findById: jest.fn().mockResolvedValue({ id: 'e1', tenantId: 't1', firstName: 'A', lastName: 'B', email: 'a@b' }),
+      findById: jest.fn().mockResolvedValue({
+        id: 'e1',
+        tenantId: 't1',
+        firstName: 'A',
+        lastName: 'B',
+        email: 'a@b',
+      }),
       isDemoTenant: jest.fn().mockResolvedValue(isDemo),
     } as unknown as EmployeeService;
-    const rbac = { getEffectivePermissions: jest.fn().mockResolvedValue([]) } as unknown as RbacService;
+    const rbac = {
+      getEffectivePermissions: jest.fn().mockResolvedValue([]),
+    } as unknown as RbacService;
     const csrf = { issue: jest.fn().mockReturnValue('csrf') } as unknown as CsrfService;
     const controller = new AuthController(
-      employeeService, {} as AuthTokenService, rbac, {} as ProxyIdentityService,
-      {} as SessionCookieService, csrf, disabledTurnstile
+      employeeService,
+      {} as AuthTokenService,
+      rbac,
+      {} as ProxyIdentityService,
+      {} as SessionCookieService,
+      csrf,
+      disabledTurnstile
     );
     return { controller, employeeService };
   }
@@ -2323,12 +3652,12 @@ describe('AuthController.me', () => {
 In the guest service spec, add (adapt the mock-db helper already used by that spec; the tenant select must now also return `isDemo`):
 
 ```ts
-  it('includes isDemo from the tenant row in the guest session', async () => {
-    // Arrange the same way the existing "redeems a valid token" test does, but make the
-    // tenants select return { name: 'Demo', branding: {}, isDemo: true }.
-    const session = await service.redeemTableToken('valid-token');
-    expect(session.isDemo).toBe(true);
-  });
+it('includes isDemo from the tenant row in the guest session', async () => {
+  // Arrange the same way the existing "redeems a valid token" test does, but make the
+  // tenants select return { name: 'Demo', branding: {}, isDemo: true }.
+  const session = await service.redeemTableToken('valid-token');
+  expect(session.isDemo).toBe(true);
+});
 ```
 
 - [ ] **Step 2: Run to verify they fail**
@@ -2404,6 +3733,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 6: DEMO chip in pos-web, kds-web, admin-web and guest-web
 
 **Files:**
+
 - Modify: `apps/pos-web/src/utils/sessionAuth.ts:5-13`, `apps/kds-web/src/utils/sessionAuth.ts` (same `SessionUser` interface), `apps/admin-web/utils/sessionAuth.ts` (same)
 - Create: `apps/pos-web/src/components/DemoChip.tsx`, `apps/pos-web/src/components/DemoChip.test.tsx`
 - Modify: `apps/pos-web/src/routes/TablesPage.tsx:157-165`, `OrdersPage.tsx:110`, `PaymentPage.tsx:244` (inside `.pos-header-brand`)
@@ -2413,6 +3743,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - CSS for pos-web: `Grep` `apps/pos-web/src` for `--color-warning-fill:` and add the `.demo-chip` rule to that same stylesheet.
 
 **Interfaces:**
+
 - Consumes: `/auth/me` → `tenant?: { isDemo: boolean }`; `GuestSession.isDemo`.
 - Produces: in pos/kds/admin `export function isDemoSession(session: SessionUser | null | undefined): boolean`, `export function DemoChip(): JSX.Element | null` (hook-driven), `export function DemoChipView({ isDemo }: { isDemo: boolean }): JSX.Element | null`; in guest-web `DemoChip({ isDemo }: { isDemo?: boolean })`.
 
@@ -2544,6 +3875,7 @@ Shared CSS (pos-web stylesheet with `--color-warning-fill`, guest-web `src/style
 For kds-web put the same rule into `Header.module.css` as `.demoChip` and have the kds `DemoChipView` use `className={styles.demoChip}` (import `styles from './Header.module.css'`); keep `role="status"` and the text so the shared test still passes.
 
 Placement:
+
 - pos-web `TablesPage.tsx`: inside `<div className="pos-header-titles">` after the `<h1>` add `<DemoChip />`; same inside the brand block of `OrdersPage.tsx` and `PaymentPage.tsx`. Import `{ DemoChip } from '@/components/DemoChip'`.
 - kds-web `Header.tsx`: after the `stationName` span inside `styles.left` add `<DemoChip />`.
 - admin-web `DashboardHeader.tsx`: first child of the left `<div className="flex items-center gap-4">` → `<DemoChip />`.
@@ -2588,6 +3920,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 7: Central admin „Demo restorani" page
 
 **Files:**
+
 - Modify: `apps/central-admin-web/types/index.ts` (add types)
 - Modify: `apps/central-admin-web/api/client.ts` (methods before `listCrashReports`, ~line 538)
 - Modify: `apps/central-admin-web/hooks/useApi.ts` (hooks)
@@ -2598,6 +3931,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Test: `apps/central-admin-web/api/__tests__/demo-tenants.test.ts`
 
 **Interfaces:**
+
 - Consumes: routes from Task 4.
 - Produces: `DemoTenant`, `DemoCredentials` types; `centralApiClient.listDemoTenants()`, `.createDemoTenant(name?)`, `.resetDemoTenant(id)`, `.deleteDemoTenant(id)`; hooks `useDemoTenants()`, `useCreateDemoTenant()`, `useResetDemoTenant()`, `useDeleteDemoTenant()`; `posWebUrl()`, `adminWebUrl()` in `lib/env.ts`.
 
@@ -2648,9 +3982,13 @@ describe('demo tenant API client', () => {
 
   it('surfaces the server 409 message', async () => {
     fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ message: 'Samo demo restoran može da se resetuje.' }), { status: 409 })
+      new Response(JSON.stringify({ message: 'Samo demo restoran može da se resetuje.' }), {
+        status: 409,
+      })
     );
-    await expect(centralApiClient.resetDemoTenant('real')).rejects.toThrow('Samo demo restoran može da se resetuje.');
+    await expect(centralApiClient.resetDemoTenant('real')).rejects.toThrow(
+      'Samo demo restoran može da se resetuje.'
+    );
   });
 });
 ```
@@ -2681,17 +4019,28 @@ vi.mock('@/api/client', () => ({
 import DemoTenantsPage from '../page';
 
 const creds = {
-  tenantId: 't1', name: 'Demo Restoran & Bar', locationId: 'l1', ownerEmail: 'marko@demo.rs',
-  password: 'Demo!1234', demoSeededAt: '2026-09-27T15:30:00.000Z',
+  tenantId: 't1',
+  name: 'Demo Restoran & Bar',
+  locationId: 'l1',
+  ownerEmail: 'marko@demo.rs',
+  password: 'Demo!1234',
+  demoSeededAt: '2026-09-27T15:30:00.000Z',
   employees: [{ code: 'EMP001', name: 'Marko Marković', role: 'Owner', pin: '1234' }],
 };
 const row = {
-  id: 't1', name: 'Demo Restoran & Bar', slug: 'demo-ab12cd34', locationId: 'l1',
-  demoSeededAt: '2026-09-27T15:30:00.000Z', demoSeedVersion: 1, createdAt: '2026-09-27T15:00:00.000Z',
+  id: 't1',
+  name: 'Demo Restoran & Bar',
+  slug: 'demo-ab12cd34',
+  locationId: 'l1',
+  demoSeededAt: '2026-09-27T15:30:00.000Z',
+  demoSeedVersion: 1,
+  createdAt: '2026-09-27T15:00:00.000Z',
 };
 
 function renderPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
     <QueryClientProvider client={client}>
       <DemoTenantsPage />
@@ -2741,9 +4090,13 @@ describe('DemoTenantsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Obriši Demo Restoran & Bar' }));
     const confirm = await screen.findByRole('button', { name: 'Trajno obriši' });
     expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Upišite naziv restorana'), { target: { value: 'Demo Restoran' } });
+    fireEvent.change(screen.getByLabelText('Upišite naziv restorana'), {
+      target: { value: 'Demo Restoran' },
+    });
     expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Upišite naziv restorana'), { target: { value: 'Demo Restoran & Bar' } });
+    fireEvent.change(screen.getByLabelText('Upišite naziv restorana'), {
+      target: { value: 'Demo Restoran & Bar' },
+    });
     expect(confirm).toBeEnabled();
     fireEvent.click(confirm);
     await waitFor(() => expect(del).toHaveBeenCalledWith('t1'));
@@ -2755,7 +4108,9 @@ describe('DemoTenantsPage', () => {
     await screen.findByText('Demo Restoran & Bar');
     fireEvent.click(screen.getByRole('button', { name: 'Resetuj Demo Restoran & Bar' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Da, resetuj' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Samo demo restoran može da se resetuje.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Samo demo restoran može da se resetuje.'
+    );
   });
 });
 ```
@@ -2839,7 +4194,9 @@ function useDemoMutation<TArg, TResult>(fn: (arg: TArg) => Promise<TResult>) {
 }
 
 export const useCreateDemoTenant = () =>
-  useDemoMutation<string | undefined, DemoCredentials>((name) => centralApiClient.createDemoTenant(name));
+  useDemoMutation<string | undefined, DemoCredentials>((name) =>
+    centralApiClient.createDemoTenant(name)
+  );
 export const useResetDemoTenant = () =>
   useDemoMutation<string, DemoCredentials>((id) => centralApiClient.resetDemoTenant(id));
 export const useDeleteDemoTenant = () =>
@@ -2970,7 +4327,8 @@ export default function DemoTenantsPage() {
         <div>
           <h1 className="text-2xl font-bold admin-heading">Demo restorani</h1>
           <p className="text-gray-500 dark:text-gray-400">
-            Izolovani restorani sa realističnim podacima za prezentacije. Pravi klijenti se ovde ne mogu resetovati.
+            Izolovani restorani sa realističnim podacima za prezentacije. Pravi klijenti se ovde ne
+            mogu resetovati.
           </p>
         </div>
         <button
@@ -3008,12 +4366,24 @@ export default function DemoTenantsPage() {
               {(data ?? []).map((t) => (
                 <tr key={t.id}>
                   <td className="p-4 font-medium">{t.name}</td>
-                  <td className="p-4 text-sm">{t.demoSeededAt ? formatDateTime(t.demoSeededAt) : '—'}</td>
+                  <td className="p-4 text-sm">
+                    {t.demoSeededAt ? formatDateTime(t.demoSeededAt) : '—'}
+                  </td>
                   <td className="p-4 text-sm space-x-3">
-                    <a className="text-primary-600 underline" href={posWebUrl()} target="_blank" rel="noreferrer">
+                    <a
+                      className="text-primary-600 underline"
+                      href={posWebUrl()}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
                       POS
                     </a>
-                    <a className="text-primary-600 underline" href={`${adminWebUrl()}/login`} target="_blank" rel="noreferrer">
+                    <a
+                      className="text-primary-600 underline"
+                      href={`${adminWebUrl()}/login`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
                       Administracija
                     </a>
                   </td>
@@ -3046,18 +4416,25 @@ export default function DemoTenantsPage() {
               )}
             </tbody>
           </table>
-          <p className="px-4 py-2 text-xs text-gray-500">Poslednji reset — vreme kada su demo podaci poslednji put generisani.</p>
+          <p className="px-4 py-2 text-xs text-gray-500">
+            Poslednji reset — vreme kada su demo podaci poslednji put generisani.
+          </p>
         </div>
       )}
 
       {dialog && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-black/40">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/40"
+        >
           <div className="admin-card p-6 w-full max-w-md space-y-4">
             {dialog.kind === 'reset' ? (
               <>
                 <h2 className="font-semibold">Resetovati „{dialog.tenant.name}"?</h2>
                 <p className="text-sm text-gray-500">
-                  Sve porudžbine, izveštaji i zalihe biće zamenjeni svežim demo podacima. Upareni uređaji ostaju.
+                  Sve porudžbine, izveštaji i zalihe biće zamenjeni svežim demo podacima. Upareni
+                  uređaji ostaju.
                 </p>
                 <div className="flex justify-end gap-2">
                   <button className="px-3 py-1.5 rounded-lg border" onClick={() => setDialog(null)}>
@@ -3090,7 +4467,12 @@ export default function DemoTenantsPage() {
                   <button
                     className="px-3 py-1.5 rounded-lg bg-red-600 text-white disabled:opacity-50"
                     disabled={busy || typedName !== dialog.tenant.name}
-                    onClick={() => run(() => remove.mutateAsync(dialog.tenant.id), () => setCreds(null))}
+                    onClick={() =>
+                      run(
+                        () => remove.mutateAsync(dialog.tenant.id),
+                        () => setCreds(null)
+                      )
+                    }
                   >
                     Trajno obriši
                   </button>
@@ -3133,10 +4515,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 8: Docker end-to-end with screenshots
 
 **Files:**
+
 - Create (outside the repo, not committed): `D:\Claude\Ugostiteljski POS\materijali\src\snimanje-demo.cjs`
 - Temporarily modify (back up and restore): `D:\Claude\Ugostiteljski POS\repo\infrastructure\docker\.env`
 
 **Interfaces:**
+
 - Consumes: every route and UI from Tasks 1-7; the Docker stack ports used by `snimanje-ekrana.cjs` (POS 18081, KDS 18082, admin 13001, central 13002, gateway 13100).
 
 Why a separate script: `snimanje-ekrana.cjs` is bound to the gateway's configured tenant; this flow creates its own tenant and rebinds the gateway, which must not leak into the marketing captures.
@@ -3165,9 +4549,11 @@ Expected: cloud-api log shows migration `0032_demo_tenant_flag` applied and "Nes
 //        node snimanje-demo.cjs reset <tenantId>
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require(require.resolve('@playwright/test', {
-  paths: ['D:/Claude/Ugostiteljski POS/repo/apps/pos-web'],
-}));
+const { chromium } = require(
+  require.resolve('@playwright/test', {
+    paths: ['D:/Claude/Ugostiteljski POS/repo/apps/pos-web'],
+  })
+);
 
 const OUT = 'D:/Claude/Ugostiteljski POS/materijali/screenshots/demo';
 fs.mkdirSync(OUT, { recursive: true });
@@ -3178,14 +4564,18 @@ const CENTRAL = 'http://localhost:13002';
 const [cmd, arg1, arg2] = process.argv.slice(2);
 
 async function post(page, url, data, method = 'POST') {
-  const res = await page.evaluate(async ([u, d, m]) => {
-    const r = await fetch(u, {
-      method: m, credentials: 'include',
-      headers: { 'Content-Type': 'application/json', 'x-client-cookie-capable': '1' },
-      body: d === null ? undefined : JSON.stringify(d),
-    });
-    return { status: r.status, body: await r.text() };
-  }, [url, data, method]);
+  const res = await page.evaluate(
+    async ([u, d, m]) => {
+      const r = await fetch(u, {
+        method: m,
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'x-client-cookie-capable': '1' },
+        body: d === null ? undefined : JSON.stringify(d),
+      });
+      return { status: r.status, body: await r.text() };
+    },
+    [url, data, method]
+  );
   if (res.status >= 400) throw new Error(`${url} -> ${res.status} ${res.body.slice(0, 300)}`);
   return res.body ? JSON.parse(res.body) : {};
 }
@@ -3194,8 +4584,10 @@ async function central(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'sr-RS' });
   const page = await ctx.newPage();
   await page.goto(CENTRAL + '/login');
-  await post(page, '/api/backend/central/auth/login',
-    { email: 'central-admin@ugostiteljski-pos.local', password: 'CentralAdmin!1234' });
+  await post(page, '/api/backend/central/auth/login', {
+    email: 'central-admin@ugostiteljski-pos.local',
+    password: 'CentralAdmin!1234',
+  });
   return page;
 }
 
@@ -3215,13 +4607,25 @@ async function shot(page, name) {
     // Pair a site_gateway device for the demo tenant as its owner (infrastructure/docker/.env.example §Site Gateway).
     const a = await (await browser.newContext()).newPage();
     await a.goto(ADMIN + '/login');
-    await post(a, '/api/backend/auth/login', { tenantId: creds.tenantId, email: creds.ownerEmail, password: creds.password });
-    const code = await post(a, '/api/backend/devices/pairing-codes', { deviceType: 'site_gateway', locationId: creds.locationId });
+    await post(a, '/api/backend/auth/login', {
+      tenantId: creds.tenantId,
+      email: creds.ownerEmail,
+      password: creds.password,
+    });
+    const code = await post(a, '/api/backend/devices/pairing-codes', {
+      deviceType: 'site_gateway',
+      locationId: creds.locationId,
+    });
     console.log('PAIRING CODE RESPONSE', JSON.stringify(code));
-    const redeemed = await post(a, '/api/backend/devices/pairing-codes/redeem', { code: code.code, name: 'Demo gateway' });
+    const redeemed = await post(a, '/api/backend/devices/pairing-codes/redeem', {
+      code: code.code,
+      name: 'Demo gateway',
+    });
     console.log('REDEEM RESPONSE', JSON.stringify(redeemed));
     const deviceId = redeemed.device?.id ?? redeemed.deviceId ?? redeemed.id;
-    console.log('\nPut these into infrastructure/docker/.env, then rebuild pos-web and kds-web and restart site-gateway:');
+    console.log(
+      '\nPut these into infrastructure/docker/.env, then rebuild pos-web and kds-web and restart site-gateway:'
+    );
     console.log(`SITE_GATEWAY_TENANT_ID=${creds.tenantId}`);
     console.log(`SITE_GATEWAY_LOCATION_ID=${creds.locationId}`);
     console.log(`SITE_GATEWAY_DEVICE_ID=${deviceId}`);
@@ -3234,25 +4638,41 @@ async function shot(page, name) {
     await c.goto(CENTRAL + '/demo-tenants');
     await shot(c, `${tag}-central-demo-list`);
 
-    const a = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'sr-RS' })).newPage();
+    const a = await (
+      await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'sr-RS' })
+    ).newPage();
     await a.goto(ADMIN + '/login');
-    await post(a, '/api/backend/auth/login', { tenantId, email: 'marko@demo.rs', password: 'Demo!1234' });
+    await post(a, '/api/backend/auth/login', {
+      tenantId,
+      email: 'marko@demo.rs',
+      password: 'Demo!1234',
+    });
     await a.goto(ADMIN + '/analytics');
     await shot(a, `${tag}-admin-analytics`);
     const adminText = await a.evaluate(() => document.body.innerText);
     if (!adminText.includes('DEMO')) throw new Error('admin-web: DEMO chip missing');
 
-    const k = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'sr-RS' })).newPage();
+    const k = await (
+      await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'sr-RS' })
+    ).newPage();
     await k.goto(KDS + '/');
-    await post(k, '/api/backend/auth/login', { tenantId, email: 'marko@demo.rs', password: 'Demo!1234' });
+    await post(k, '/api/backend/auth/login', {
+      tenantId,
+      email: 'marko@demo.rs',
+      password: 'Demo!1234',
+    });
     await k.goto(KDS + '/');
     await k.getByText('Kuhinja').first().click();
     await shot(k, `${tag}-kds-board`);
 
-    const p = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'sr-RS' })).newPage();
+    const p = await (
+      await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'sr-RS' })
+    ).newPage();
     await p.goto(POS + '/');
     await shot(p, `${tag}-pos-login`);
-    console.log('POS: pair the till in the gateway admin page and log in with EMP002 / 2345, then run shots again for pos-tables if needed.');
+    console.log(
+      'POS: pair the till in the gateway admin page and log in with EMP002 / 2345, then run shots again for pos-tables if needed.'
+    );
   }
 
   if (cmd === 'reset') {
@@ -3261,7 +4681,10 @@ async function shot(page, name) {
   }
 
   await browser.close();
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
 ```
 
 If `/analytics` is not the admin-web analytics route, `Glob` `apps/admin-web/app/(dashboard)/*/page.tsx` and use the analytics/reports route. If the central login path differs, copy it from `snimanje-ekrana.cjs`'s `central` block (it posts to `/api/backend/auth/login` on the central app — use exactly what that file uses).
@@ -3310,12 +4733,12 @@ Delete the demo from the central page („Obriši", typed name) and confirm the 
 
 - **Spec coverage.** §3.1 → Task 1. §3.2 builder/content/pricing/writer → Tasks 2-3. §3.3 endpoints, lock, 409 text, children-first deletes, devices preserved → Tasks 3-4. §3.4 chip in four apps → Tasks 5-6. §3.5 page, confirm, typed-name delete, copyable one-time credentials → Task 7. §4 409 under lock, rollback, progress state (button labels „Pravim demo…"/„Resetujem…") → Tasks 4 and 7. §5 generator determinism/pricing/counts, Postgres isolation/idempotence/concurrency, guard, UI vitest, Docker screenshots → Tasks 2, 3, 4, 6, 7, 8.
 - **Spec gaps / rulings** (also returned to the caller):
-  1. *Fiscal receipts:* cloud-api has no fiscal tables (fiscal profiles live in site-gateway), so "fiscal receipts for paid orders where the model supports it" is a no-op in the cloud scenario. No mock profile is created by the endpoint; `demo-fiskalni-profil.cjs` remains the way to configure one on a gateway.
-  2. *Business date before 09:00:* timestamps fall back to the last 12 h (can start yesterday), businessDate stays today, per spec.
-  3. *What "reset" preserves* is decided by the policy registry: tenant, legal entity, location, subscription + snapshots, devices, pairing codes, module settings, delivery configs, notification rules/webhooks, audit logs. Employee-bound tables (notification preferences, push tokens) are reset with the employees.
-  4. *Subscription* is created after the scenario commit (CentralSubscriptionService owns its writes); on failure the tenant is torn down rather than left without entitlements.
-  5. *Admin login link* cannot pre-fill the tenant; the tenant id is in the credentials panel.
-  6. *POS on Docker* requires rebinding the single site-gateway to the demo tenant (Task 8, restored afterwards); there is no multi-gateway local setup.
+  1. _Fiscal receipts:_ cloud-api has no fiscal tables (fiscal profiles live in site-gateway), so "fiscal receipts for paid orders where the model supports it" is a no-op in the cloud scenario. No mock profile is created by the endpoint; `demo-fiskalni-profil.cjs` remains the way to configure one on a gateway.
+  2. _Business date before 09:00:_ timestamps fall back to the last 12 h (can start yesterday), businessDate stays today, per spec.
+  3. _What "reset" preserves_ is decided by the policy registry: tenant, legal entity, location, subscription + snapshots, devices, pairing codes, module settings, delivery configs, notification rules/webhooks, audit logs. Employee-bound tables (notification preferences, push tokens) are reset with the employees.
+  4. _Subscription_ is created after the scenario commit (CentralSubscriptionService owns its writes); on failure the tenant is torn down rather than left without entitlements.
+  5. _Admin login link_ cannot pre-fill the tenant; the tenant id is in the credentials panel.
+  6. _POS on Docker_ requires rebinding the single site-gateway to the demo tenant (Task 8, restored afterwards); there is no multi-gateway local setup.
 - **Placeholder scan.** Remaining "check X, then use its exact name" instructions are bounded lookups of names this plan could not read without re-reading the 99 KB schema (listed at the point of use); no step says "add error handling" or "similar to Task N".
 - **Type consistency.** `DemoScenario`, `DemoSecrets`, `DemoWriteResult`, `DemoTx`, `DemoCredentials`, `DemoTenantView`/`DemoTenant` names match across Tasks 2-7; `writeDemoScenario(tx, { tenantId, locationId, scenario, secrets })` has one signature everywhere; `reset(tenantId, { writer })` matches the rollback test.
 - **Review Focus.** All five lines have a named test in Tasks 3-4 plus a mutation step that proves it can fail.

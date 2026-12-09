@@ -11,7 +11,14 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { UNIT_TYPE_LABELS, formatQuantity, unitTypeLabel } from '@/lib/money';
 import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
+
+// The API returns numeric(…, 6) strings ("0.001000"). A number input needs a dot, so
+// formatQuantity (comma, grouping) does not fit; strip only the zeros after the dot.
+function trimTrailingZeros(value: string): string {
+  return /^-?\d+\.\d+$/.test(value) ? value.replace(/\.?0+$/, '') : value;
+}
 
 export default function UnitsOfMeasurePage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
@@ -32,7 +39,8 @@ export default function UnitsOfMeasurePage() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    const form = new FormData(event.currentTarget);
+    const unitForm = event.currentTarget;
+    const form = new FormData(unitForm);
     const code = String(form.get('code') ?? '').trim();
     const name = String(form.get('name') ?? '').trim();
     const abbreviation = String(form.get('abbreviation') ?? '').trim();
@@ -67,7 +75,7 @@ export default function UnitsOfMeasurePage() {
       }
       setShowForm(false);
       setEditing(null);
-      event.currentTarget.reset();
+      unitForm.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Spremanje jedinice mere nije uspelo.');
     }
@@ -105,7 +113,11 @@ export default function UnitsOfMeasurePage() {
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {canManage && showForm && (
-        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
+        <form
+          key={editing?.id ?? 'create'}
+          onSubmit={onSubmit}
+          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
+        >
           <input
             name="code"
             defaultValue={editing?.code ?? ''}
@@ -127,12 +139,24 @@ export default function UnitsOfMeasurePage() {
             placeholder="Skraćenica (npr. kg)"
             className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
           />
-          <input
-            name="type"
-            defaultValue={editing?.type ?? ''}
-            placeholder="Tip (weight, volume, quantity, length)"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-          />
+          {editing ? (
+            <p className="rounded border px-3 py-2 dark:border-gray-600">
+              Tip: {editing.type ? unitTypeLabel(editing.type) : '—'}
+            </p>
+          ) : (
+            <select
+              name="type"
+              defaultValue="count"
+              aria-label="Tip"
+              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            >
+              {Object.entries(UNIT_TYPE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          )}
           <input
             name="baseUnitId"
             defaultValue={editing?.baseUnitId ?? ''}
@@ -144,7 +168,9 @@ export default function UnitsOfMeasurePage() {
             type="number"
             step="any"
             defaultValue={
-              editing?.conversionFactorToBase ? String(editing.conversionFactorToBase) : ''
+              editing?.conversionFactorToBase
+                ? trimTrailingZeros(String(editing.conversionFactorToBase))
+                : ''
             }
             placeholder="Faktor konverzije"
             className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
@@ -183,9 +209,9 @@ export default function UnitsOfMeasurePage() {
                   </td>
                   <td className="px-4 py-3">{unit.name}</td>
                   <td className="px-4 py-3">{unit.abbreviation}</td>
-                  <td className="px-4 py-3">{unit.type ?? '—'}</td>
+                  <td className="px-4 py-3">{unit.type ? unitTypeLabel(unit.type) : '—'}</td>
                   <td className="px-4 py-3">{unit.baseUnitId ? 'Da' : '—'}</td>
-                  <td className="px-4 py-3">{unit.conversionFactorToBase ?? '—'}</td>
+                  <td className="px-4 py-3">{formatQuantity(unit.conversionFactorToBase)}</td>
                   <td className="px-4 py-3 text-right">
                     {canManage && (
                       <>

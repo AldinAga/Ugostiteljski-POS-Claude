@@ -54,22 +54,37 @@ const CORE_MODULES: ReadonlySet<ModuleKey> = new Set<ModuleKey>([
 const LABELS: Record<ModuleKey, { name: string; description: string }> = {
   identity: { name: 'Identitet i pristup', description: 'Prijava, uloge i dozvole zaposlenih.' },
   tenancy: { name: 'Više lokala', description: 'Razdvajanje podataka po restoranu i lokaciji.' },
-  devices: { name: 'Uređaji', description: 'Povezivanje i upravljanje kasama, ekranima i štampačima.' },
-  modules: { name: 'Upravljanje modulima', description: 'Uključivanje i isključivanje modula u lokalu.' },
+  devices: {
+    name: 'Uređaji',
+    description: 'Povezivanje i upravljanje kasama, ekranima i štampačima.',
+  },
+  modules: {
+    name: 'Upravljanje modulima',
+    description: 'Uključivanje i isključivanje modula u lokalu.',
+  },
   subscription: { name: 'Pretplata i licenca', description: 'Status pretplate i licence lokala.' },
   catalog: { name: 'Meni i artikli', description: 'Artikli, cene, kategorije i meni lokala.' },
   orders: { name: 'Narudžbine', description: 'Otvaranje, izmena i zatvaranje narudžbina.' },
   payments: { name: 'Plaćanja', description: 'Naplata računa gotovinom i karticom.' },
-  cash: { name: 'Kasa i gotovina', description: 'Otvaranje i zatvaranje smene i evidencija gotovine.' },
+  cash: {
+    name: 'Kasa i gotovina',
+    description: 'Otvaranje i zatvaranje smene i evidencija gotovine.',
+  },
   receipts: { name: 'Računi', description: 'Izdavanje i štampa računa.' },
   production: { name: 'Kuhinja i šank', description: 'Prikaz porudžbina u kuhinji i na šanku.' },
   inventory: { name: 'Magacin', description: 'Zalihe, normativi i popis robe.' },
   procurement: { name: 'Nabavka', description: 'Narudžbine dobavljačima i prijem robe.' },
-  fiscalization: { name: 'Fiskalizacija', description: 'Fiskalni računi i usklađenost sa propisima.' },
+  fiscalization: {
+    name: 'Fiskalizacija',
+    description: 'Fiskalni računi i usklađenost sa propisima.',
+  },
   analytics: { name: 'Izveštaji', description: 'Promet, prodaja i analitika poslovanja.' },
   notifications: { name: 'Obaveštenja', description: 'Obaveštenja zaposlenima i vlasniku.' },
   audit: { name: 'Evidencija radnji', description: 'Dnevnik izmena i osetljivih radnji.' },
-  delivery: { name: 'Dostava (Wolt/Glovo)', description: 'Prijem narudžbina sa platformi za dostavu.' },
+  delivery: {
+    name: 'Dostava (Wolt/Glovo)',
+    description: 'Prijem narudžbina sa platformi za dostavu.',
+  },
 };
 
 const LIMIT_TYPES: ManifestLimitType[] = [

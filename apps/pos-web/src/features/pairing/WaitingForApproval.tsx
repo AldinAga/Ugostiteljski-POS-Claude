@@ -4,6 +4,7 @@ import { isProbablyPrivateWindow } from '@/utils/privateWindow';
 import { useApprovalRequest, type ApprovalState } from './useApprovalRequest';
 
 /** "482173" -> "48 21 73": read aloud and compared in pairs, like a phone number. */
+// eslint-disable-next-line react-refresh/only-export-components -- pure helper, imported by tests and sibling modules
 export function groupVerificationCode(code: string): string {
   return code.replace(/(\d{2})(?=\d)/g, '$1 ');
 }

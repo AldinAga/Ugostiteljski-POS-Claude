@@ -39,7 +39,9 @@ async function main() {
       break;
     } catch (err) {
       if (attempt >= 30) throw err;
-      console.log(`[migrate] waiting for database (${err.code || err.message}), attempt ${attempt}/30`);
+      console.log(
+        `[migrate] waiting for database (${err.code || err.message}), attempt ${attempt}/30`
+      );
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
@@ -76,7 +78,9 @@ async function main() {
       }
       ran++;
     }
-    console.log(`[migrate] done: ${ran} applied, ${entries.length - ran} already up to date (${entries.length} total)`);
+    console.log(
+      `[migrate] done: ${ran} applied, ${entries.length - ran} already up to date (${entries.length} total)`
+    );
   } finally {
     await client.query('SELECT pg_advisory_unlock($1)', [LOCK_KEY]).catch(() => {});
     await client.end();

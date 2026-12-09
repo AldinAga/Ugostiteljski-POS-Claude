@@ -20,6 +20,14 @@ import type { CreatePurchaseOrderLineDto } from '@/types';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import DateField from '@/components/DateField';
+import ReceivePurchaseOrderDialog from '@/components/ReceivePurchaseOrderDialog';
+import {
+  procurementErrorMessage,
+  RECEIPT_STATUS,
+  RECEIVABLE_STATUSES,
+} from '@/lib/procurementMessages';
+import type { PurchaseOrder } from '@/types';
+import type { ReceiveSubmit } from '@/types/procurement';
 import { PageHeader } from '@/components/PageHeader';
 import { formatMinorAmount, formatQuantity } from '@/lib/money';
 
@@ -48,6 +56,10 @@ export default function ProcurementPage() {
   const canCreateCount = usePermission(PERMISSIONS.INVENTORY_ADJUSTMENT_CREATE);
   const [status, setStatus] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [receiving, setReceiving] = useState<PurchaseOrder | null>(null);
+  const [receiveError, setReceiveError] = useState<string | null>(null);
+  const [orderFormVersion, setOrderFormVersion] = useState(0);
   const [lines, setLines] = useState<CreatePurchaseOrderLineDto[]>([
     { inventoryProductId: '', quantity: 1, unitCostMinor: 0 },
   ]);
@@ -83,8 +95,9 @@ export default function ProcurementPage() {
 
   async function onCreateOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const orderForm = event.currentTarget;
     setError(null);
-    const form = new FormData(event.currentTarget);
+    const form = new FormData(orderForm);
     const validLines = lines.filter((line) => line.inventoryProductId && line.quantity > 0);
     if (validLines.length === 0) {
       setError('Dodajte barem jednu stavku.');
@@ -103,28 +116,42 @@ export default function ProcurementPage() {
         })),
       });
       setLines([{ inventoryProductId: '', quantity: 1, unitCostMinor: 0 }]);
-      event.currentTarget.reset();
+      orderForm.reset();
+      // Reset the date's React state together with the native form controls.
+      setOrderFormVersion((version) => version + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kreiranje naloga nije uspelo.');
     }
   }
 
-  async function receiveOrder(orderId: string, warehouseId?: string | null) {
-    const order = orders.find((o) => o.id === orderId);
-    if (!order?.lines?.length || !warehouseId) {
-      setError('Nalog nema stavke ili skladište.');
-      return;
-    }
-    const receivedByLine = Object.fromEntries(
-      order.lines.map((line) => [
-        line.id,
-        Number(line.quantity) - Number(line.receivedQuantity || 0),
-      ])
-    );
+  async function onReceive(data: ReceiveSubmit) {
+    if (!receiving) return;
+    setReceiveError(null);
     try {
-      await receivePo.mutateAsync({ id: orderId, tenantId, data: { warehouseId, receivedByLine } });
+      await receivePo.mutateAsync({ id: receiving.id, tenantId, data });
+      setSuccess(`Prijem za narudžbenicu #${receiving.orderNumber} je evidentiran.`);
+      setError(null);
+      setReceiving(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Prijem nije uspeo.');
+      setReceiveError(procurementErrorMessage(err, 'Prijem nije uspeo.'));
+    }
+  }
+
+  async function runAction(kind: 'submit' | 'cancel', order: { id: string; orderNumber: number }) {
+    setError(null);
+    setSuccess(null);
+    try {
+      await (kind === 'submit' ? submitPo : cancelPo).mutateAsync({ id: order.id, tenantId });
+      setSuccess(
+        `Narudžbenica #${order.orderNumber} je ${kind === 'submit' ? 'poslata' : 'otkazana'}.`
+      );
+    } catch (err) {
+      setError(
+        procurementErrorMessage(
+          err,
+          kind === 'submit' ? 'Slanje nije uspelo.' : 'Otkazivanje nije uspelo.'
+        )
+      );
     }
   }
 
@@ -152,14 +179,23 @@ export default function ProcurementPage() {
         ))}
       </div>
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
+      {success && (
+        <p role="status" className="mb-4 text-sm text-green-700 dark:text-green-400">
+          {success}
+        </p>
+      )}
 
       {tab === 'orders' && (
         <div className="space-y-6">
           {canCreatePo && (
             <form onSubmit={onCreateOrder} className="space-y-3 admin-card p-6">
               <h2 className="font-semibold text-gray-900 dark:text-white">Nova narudžbenica</h2>
-              <div className="grid gap-3 md:grid-cols-3">
+              <div className="grid gap-3 md:grid-cols-3 md:items-end md:[&>select]:mb-5">
                 <select
                   name="supplierId"
                   className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
@@ -182,7 +218,20 @@ export default function ProcurementPage() {
                     </option>
                   ))}
                 </select>
-                <DateField name="expectedDeliveryDate" aria-label="Očekivana isporuka" optional />
+                <div className="flex flex-col">
+                  <label
+                    htmlFor="po-expected-delivery"
+                    className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    Očekivana isporuka
+                  </label>
+                  <DateField
+                    key={orderFormVersion}
+                    id="po-expected-delivery"
+                    name="expectedDeliveryDate"
+                    optional
+                  />
+                </div>
               </div>
               {lines.map((line, index) => (
                 <div key={index} className="grid gap-3 md:grid-cols-3">
@@ -294,29 +343,33 @@ export default function ProcurementPage() {
                         {canSubmitPo && order.status === 'draft' && (
                           <button
                             type="button"
-                            className="text-primary-600"
-                            onClick={() => submitPo.mutate({ id: order.id, tenantId })}
+                            className="min-h-10 rounded px-2 text-primary-600 hover:underline"
+                            aria-label={`Pošalji narudžbenicu #${order.orderNumber}`}
+                            onClick={() => runAction('submit', order)}
                           >
                             Pošalji
                           </button>
                         )}
-                        {canReceivePo &&
-                          ['submitted', 'confirmed', 'partially_received'].includes(
-                            order.status
-                          ) && (
-                            <button
-                              type="button"
-                              className="text-primary-600"
-                              onClick={() => receiveOrder(order.id, order.warehouseId)}
-                            >
-                              Primi
-                            </button>
-                          )}
+                        {canReceivePo && RECEIVABLE_STATUSES.includes(order.status) && (
+                          <button
+                            type="button"
+                            className="min-h-10 rounded px-2 text-primary-600 hover:underline"
+                            aria-label={`Primi robu za narudžbenicu #${order.orderNumber}`}
+                            onClick={() => {
+                              setReceiveError(null);
+                              setSuccess(null);
+                              setReceiving(order);
+                            }}
+                          >
+                            Primi
+                          </button>
+                        )}
                         {canCancelPo && !['received', 'cancelled'].includes(order.status) && (
                           <button
                             type="button"
-                            className="text-red-600"
-                            onClick={() => cancelPo.mutate({ id: order.id, tenantId })}
+                            className="min-h-10 rounded px-2 text-red-600 hover:underline"
+                            aria-label={`Otkaži narudžbenicu #${order.orderNumber}`}
+                            onClick={() => runAction('cancel', order)}
                           >
                             Otkaži
                           </button>
@@ -329,6 +382,17 @@ export default function ProcurementPage() {
             )}
           </div>
         </div>
+      )}
+
+      {receiving && (
+        <ReceivePurchaseOrderDialog
+          order={receiving}
+          warehouses={warehouses}
+          pending={receivePo.isPending}
+          error={receiveError}
+          onClose={() => setReceiving(null)}
+          onSubmit={onReceive}
+        />
       )}
 
       {tab === 'receipts' && (
@@ -345,7 +409,7 @@ export default function ProcurementPage() {
                   className="flex justify-between rounded border px-3 py-2 dark:border-gray-700"
                 >
                   <span>
-                    #{receipt.receiptNumber} · {receipt.status}
+                    #{receipt.receiptNumber} · {RECEIPT_STATUS[receipt.status] ?? receipt.status}
                   </span>
                   <span>{formatMinorAmount(receipt.totalMinor)}</span>
                 </li>

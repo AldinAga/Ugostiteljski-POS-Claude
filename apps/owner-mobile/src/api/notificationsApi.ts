@@ -134,7 +134,7 @@ export function isUnacknowledged(item: NotificationFeedItem): boolean {
  * bury real alerts. Rows raised before the payload carried the numbers are kept.
  */
 export function isEmptyDailySummary(item: NotificationFeedItem): boolean {
-  if (item.eventType !== "sales.daily_summary" || !item.payload) return false;
+  if (item.eventType !== 'sales.daily_summary' || !item.payload) return false;
   const p = item.payload;
   const revenue = p.revenueMinor ?? p.revenue;
   return p.orders === 0 && revenue === 0;

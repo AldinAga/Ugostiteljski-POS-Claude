@@ -20,7 +20,7 @@ describe('buildPosManifest', () => {
       manifest.modules
         .filter((m) => m.core)
         .map((m) => m.key)
-        .sort(),
+        .sort()
     ).toEqual([...CORE].sort());
   });
 
@@ -34,7 +34,9 @@ describe('buildPosManifest', () => {
   it('mirrors registry dependencies and only references modules in the list', () => {
     const keys = new Set(manifest.modules.map((m) => m.key));
     for (const m of manifest.modules) {
-      expect(m.depends_on).toEqual([...ALL_MODULES[m.key as keyof typeof ALL_MODULES].dependencies]);
+      expect(m.depends_on).toEqual([
+        ...ALL_MODULES[m.key as keyof typeof ALL_MODULES].dependencies,
+      ]);
       for (const dep of m.depends_on) expect(keys.has(dep)).toBe(true);
     }
   });
@@ -82,7 +84,12 @@ describe('buildPosManifest', () => {
   });
 
   it('contains only fields the contract accepts (unknown fields are rejected upstream)', () => {
-    expect(Object.keys(manifest).sort()).toEqual(['expiry_modes', 'limit_types', 'modules', 'version']);
+    expect(Object.keys(manifest).sort()).toEqual([
+      'expiry_modes',
+      'limit_types',
+      'modules',
+      'version',
+    ]);
     for (const m of manifest.modules) {
       expect(Object.keys(m).sort()).toEqual([
         'core',
@@ -94,6 +101,7 @@ describe('buildPosManifest', () => {
         'required_by_profile',
       ]);
     }
-    for (const l of manifest.limit_types) expect(Object.keys(l).sort()).toEqual(['key', 'name', 'unit']);
+    for (const l of manifest.limit_types)
+      expect(Object.keys(l).sort()).toEqual(['key', 'name', 'unit']);
   });
 });

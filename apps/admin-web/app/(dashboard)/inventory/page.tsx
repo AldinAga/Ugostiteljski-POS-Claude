@@ -70,7 +70,7 @@ export default function InventoryDashboardPage() {
   const unitsQuery = useUnitsOfMeasure(tenantId, { enabled });
   const units = unitsQuery.data ?? [];
 
-  const items = stockLevelsQuery.data ?? [];
+  const items = useMemo(() => stockLevelsQuery.data ?? [], [stockLevelsQuery.data]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -119,7 +119,7 @@ export default function InventoryDashboardPage() {
 
   return (
     <div>
-      <PageHeader title="Lager" />
+      <PageHeader title="Lager" description="Pregled trenutnog stanja zaliha po artiklima." />
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
         <SummaryCard label="Aktivnih artikala" value={summary.totalActive} tone="default" />

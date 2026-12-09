@@ -17,6 +17,7 @@ import {
 } from '../payments/payment.service';
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 import { parseEventTime } from './event-time';
+import { FiscalMirrorService } from '../fiscal/fiscal-mirror.service';
 
 /** The acting-employee fields every offline void event carries. */
 interface OfflineVoidActor {
@@ -30,10 +31,30 @@ interface OfflineVoidActor {
  * The payload as stored in the inbox and audit trail: the employee assertion is a bearer
  * statement (valid for hours, usable on any till of the location), so it is not persisted.
  */
+// employeeAssertion (cloud-api's own clients) and employee_assertion (the gateway's snake_case rows).
+const isBearerKey = (k: string) => k.replace(/_/g, '').toLowerCase() === 'employeeassertion';
+// shortcut: top level only; the assertion is never nested in any payload the gateway sends.
 function withoutBearer(payload: SyncEventDto['payload']): SyncEventDto['payload'] {
-  if (!payload || typeof payload !== 'object' || !('employeeAssertion' in payload)) return payload;
-  const { employeeAssertion: _bearer, ...rest } = payload as Record<string, unknown>;
-  return rest as SyncEventDto['payload'];
+  if (!payload || typeof payload !== 'object' || !Object.keys(payload).some(isBearerKey)) {
+    return payload;
+  }
+  return Object.fromEntries(
+    Object.entries(payload).filter(([k]) => !isBearerKey(k))
+  ) as SyncEventDto['payload'];
+}
+
+/**
+ * The payload as copied into an audit_logs row. A fiscal document event carries the printable
+ * receipt image and the full request (items, buyer data); the inbox keeps those, but a refusal
+ * audit must not duplicate them into a second, wider-read table.
+ */
+const FISCAL_AUDIT_STRIPPED = ['invoice_image_base64', 'qr_code_base64', 'request_payload'];
+function auditPayload(dto: SyncEventDto): SyncEventDto['payload'] {
+  const payload = withoutBearer(dto.payload);
+  if (!dto.eventType.startsWith('fiscal.document.')) return payload;
+  return Object.fromEntries(
+    Object.entries(payload).filter(([k]) => !FISCAL_AUDIT_STRIPPED.includes(k))
+  );
 }
 
 // Lives in its own dependency-free module so a test can load it in a child process
@@ -159,7 +180,8 @@ export class SyncService {
     @Inject('DRIZZLE_DB') private db: any,
     private readonly orderService: OrderService,
     private readonly paymentService: PaymentService,
-    private readonly assertions: EmployeeAssertionService
+    private readonly assertions: EmployeeAssertionService,
+    private readonly fiscalMirror: FiscalMirrorService
   ) {}
 
   /**
@@ -245,8 +267,8 @@ export class SyncService {
 
   /**
    * Dispatches known event types to their real business effect. Event types with no handler
-   * here are recorded in the inbox for audit purposes only (matches the pre-existing behavior
-   * for every event type before this dispatch existed, e.g. `fiscal.document.created`).
+   * here are recorded in the inbox for audit purposes only (the behavior of every event type
+   * before this dispatch existed).
    */
   private async applyEvent(
     tenantId: string,
@@ -271,8 +293,43 @@ export class SyncService {
         return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
       case 'order.item_voided.offline':
         return this.applyOrderItemVoidedOffline(tenantId, deviceId, dto);
+      case 'fiscal.document.created':
+      case 'fiscal.document.failed':
+        return this.applyFiscalDocument(tenantId, deviceId, dto, deviceLocationId);
       default:
         break;
+    }
+    return {};
+  }
+
+  /**
+   * Mirrors a gateway fiscal document into fiscal_documents (see FiscalMirrorService). The
+   * mirror decides; this maps its verdict onto the transport: a foreign tenant is the same 403
+   * as a body tenant mismatch, a foreign location the same audited 422 as an offline order, and
+   * a document the table could not hold is a recorded rejection (200, never retried).
+   */
+  private async applyFiscalDocument(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    deviceLocationId?: string
+  ): Promise<ApplyOutcome> {
+    const outcome = await this.fiscalMirror.apply(
+      tenantId,
+      dto.eventType,
+      dto.payload,
+      deviceLocationId,
+      dto.occurredAt
+    );
+    if (outcome.result === 'rejected') return { rejected: outcome.reason };
+    if (outcome.result === 'refused') {
+      if (outcome.code === 'SYNC_EVENT_TENANT_MISMATCH') {
+        this.logger.warn(
+          `Rejected sync event ${dto.eventId}: fiscal document tenant does not match the authenticated device's tenant`
+        );
+        throw new ForbiddenException(outcome.code);
+      }
+      await this.refuseEvent(tenantId, deviceId, dto, outcome.code, outcome.reason);
     }
     return {};
   }
@@ -737,7 +794,7 @@ export class SyncService {
         reason,
         detail: detail ?? null,
         claimedGatewayId: dto.gatewayId ?? null,
-        payload: withoutBearer(dto.payload),
+        payload: auditPayload(dto),
       },
     });
     throw new UnprocessableEntityException(`${code}: ${reason}`);
@@ -774,7 +831,7 @@ export class SyncService {
           reason,
           // The gateway's self-declared id, unverified — kept for correlation only.
           claimedGatewayId: dto.gatewayId ?? null,
-          payload: withoutBearer(dto.payload),
+          payload: auditPayload(dto),
         },
       });
       return { status: 'rejected', eventId: dto.eventId };

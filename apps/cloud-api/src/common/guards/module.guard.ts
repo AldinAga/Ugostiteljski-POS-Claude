@@ -7,11 +7,11 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { and, eq, inArray } from 'drizzle-orm';
-import { getModule } from '@pos/module-registry';
 import type { ModuleKey } from '@pos/module-registry';
 import * as schema from '../../database/schema';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { MODULE_KEY } from './module.decorator';
+import { collectDependencyChain, findLicenceBlock, findOverrideBlock } from './module-access';
 
 /**
  * Guard that asserts the tenant's licence (request.licence, set by LicenceGuard from Centralni admin's verdict) entitles the
@@ -96,18 +96,17 @@ export class ModuleGuard implements CanActivate {
       throw new ForbiddenException('No licence available for module check');
     }
 
-    const chain = this.collectDependencyChain(requiredModule);
+    const chain = collectDependencyChain(requiredModule);
 
     // Tier 4: CENTRAL LICENCE (+ tier 6 MODULE DEPENDENCIES: every module in the transitive
     // chain, including the target, must be on the licence Centralni admin granted).
-    for (const key of chain) {
-      if (!licence.modules.has(key)) {
-        throw new ForbiddenException(
-          key === requiredModule
-            ? `Module '${requiredModule}' is not entitled for this tenant`
-            : `Module '${requiredModule}' requires dependency '${key}', which is not entitled for this tenant`
-        );
-      }
+    const unlicensed = findLicenceBlock(chain, licence.modules);
+    if (unlicensed) {
+      throw new ForbiddenException(
+        unlicensed === requiredModule
+          ? `Module '${requiredModule}' is not entitled for this tenant`
+          : `Module '${requiredModule}' requires dependency '${unlicensed}', which is not entitled for this tenant`
+      );
     }
 
     await this.checkOverrides(requiredModule, chain, request);
@@ -153,53 +152,16 @@ export class ModuleGuard implements CanActivate {
         );
     }
 
-    for (const key of chain) {
+    // Tier 7 (tenant) then tier 8 (location, only when a locationId is resolvable).
+    const block = findOverrideBlock(chain, tenantRows, locationRows);
+    if (block) {
       const label =
-        key === requiredModule
+        block.key === requiredModule
           ? `Module '${requiredModule}'`
-          : `Module '${requiredModule}''s dependency '${key}'`;
-
-      // Tier 7: LOCAL TENANT DISABLE. The tenant's own admin voluntarily
-      // turned this module off.
-      const tenantRow = tenantRows.find(
-        (r: any) => r.moduleKey === key && r.setByActorType === 'tenant_admin'
+          : `Module '${requiredModule}''s dependency '${block.key}'`;
+      throw new ForbiddenException(
+        `${label} is disabled for this ${block.tier === 'tenant' ? 'tenant' : 'location'}`
       );
-      if (tenantRow && tenantRow.enabled === false) {
-        throw new ForbiddenException(`${label} is disabled for this tenant`);
-      }
-
-      // Tier 8: LOCATION DISABLE. Only checked when a locationId is
-      // resolvable for this request (see location-context limitation above).
-      if (locationId) {
-        const locationRow = locationRows.find((r: any) => r.moduleKey === key);
-        if (locationRow && locationRow.enabled === false) {
-          throw new ForbiddenException(`${label} is disabled for this location`);
-        }
-      }
     }
-  }
-
-  /**
-   * Transitive closure of a module's dependencies (including the module
-   * itself), per `@pos/module-registry`'s static dependency graph.
-   */
-  private collectDependencyChain(key: ModuleKey): ModuleKey[] {
-    const seen = new Set<ModuleKey>();
-    const stack: ModuleKey[] = [key];
-
-    while (stack.length > 0) {
-      const current = stack.pop() as ModuleKey;
-      if (seen.has(current)) continue;
-      seen.add(current);
-
-      const module = getModule(current);
-      if (module) {
-        for (const dep of module.dependencies) {
-          if (!seen.has(dep)) stack.push(dep);
-        }
-      }
-    }
-
-    return Array.from(seen);
   }
 }

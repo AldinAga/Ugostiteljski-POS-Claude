@@ -79,7 +79,7 @@ export const navigation: readonly NavItem[] = [
   { name: 'Magacin', href: '/magacin', icon: Boxes, anyOf: [STOCK] },
   { name: 'Raspored stolova', href: '/tables', icon: Armchair, anyOf: [PERMISSIONS.VENUE_VIEW] },
   { name: 'Nabava', href: '/procurement', icon: ShoppingCart, anyOf: [STOCK] },
-  { name: 'Zaposlenici', href: '/staff', icon: Users, anyOf: [PERMISSIONS.TENANCY_USERS_MANAGE] },
+  { name: 'Zaposleni', href: '/staff', icon: Users, anyOf: [PERMISSIONS.TENANCY_USERS_MANAGE] },
   {
     name: 'Izveštaji',
     href: '/reports',
@@ -141,25 +141,95 @@ export default function DashboardSidebar({
   const tenantQuery = useTenant(tenantId, { enabled: Boolean(tenantId) });
   const logoUrl = tenantQuery.data?.branding?.logoUrl as string | undefined;
   const closeRef = useRef<HTMLButtonElement>(null);
+  const asideRef = useRef<HTMLElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   // Labels hide only in the desktop rail; the mobile drawer is always full width.
   const railHide = collapsed ? 'lg:hidden' : '';
 
-  // Drawer behaviour: Escape closes, body does not scroll behind it, focus moves
-  // in on open and back to the hamburger on close.
+  // Drawer behaviour: Escape closes, Tab stays inside, the page behind is inert,
+  // body does not scroll behind it, focus moves in on open and back to the
+  // hamburger on close. Crossing to lg closes it so the scroll lock cannot leak.
   useEffect(() => {
     if (!mobileOpen) return;
     const returnTo = returnFocusRef?.current;
-    closeRef.current?.focus();
+    const aside = asideRef.current;
+    const shell = aside?.parentElement;
+    const mq =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1024px)') : null;
+    if (mq?.matches) {
+      onMobileClose();
+      return;
+    }
+    // The drawer is still `visibility: hidden` in the frame it opens (its visibility transition
+    // starts at 0%), and a hidden element refuses focus, so wait one frame.
+    const focusFrame = requestAnimationFrame(() => closeRef.current?.focus());
+
+    // Everything in the shell except the drawer and its backdrop is unreachable.
+    // `inert` is the real mechanism; aria-hidden is the screen-reader fallback
+    // for browsers without it, and the Tab handler below is the keyboard one.
+    const behind = [...Array.from(shell?.children ?? []), document.getElementById('global-footer')]
+      .filter((el): el is Element => el !== null && el !== aside && el !== backdropRef.current)
+      .map((el) => ({
+        el,
+        inert: el.getAttribute('inert'),
+        hidden: el.getAttribute('aria-hidden'),
+      }));
+    behind.forEach(({ el }) => {
+      el.setAttribute('inert', '');
+      el.setAttribute('aria-hidden', 'true');
+    });
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onMobileClose();
+      if (e.key === 'Escape') return onMobileClose();
+      if (e.key !== 'Tab' || !aside) return;
+      // Skip the controls Tailwind hides at this width (e.g. the desktop collapse toggle).
+      const focusable = Array.from(
+        aside.querySelectorAll<HTMLElement>('a[href], button:not([disabled])')
+      ).filter((el) => {
+        const style = getComputedStyle(el);
+        return el.tabIndex >= 0 && style.display !== 'none' && style.visibility === 'visible';
+      });
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!aside.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
+
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
+    let crossedToDesktop = false;
+    const onBreakpoint = (e: MediaQueryListEvent) => {
+      if (!e.matches) return;
+      crossedToDesktop = true;
+      onMobileClose();
+    };
+    mq?.addEventListener('change', onBreakpoint);
+
     return () => {
+      cancelAnimationFrame(focusFrame);
       document.removeEventListener('keydown', onKey);
+      mq?.removeEventListener('change', onBreakpoint);
       document.body.style.overflow = prevOverflow;
-      returnTo?.focus();
+      behind.forEach(({ el, inert, hidden }) => {
+        if (inert === null) el.removeAttribute('inert');
+        else el.setAttribute('inert', inert);
+        if (hidden === null) el.removeAttribute('aria-hidden');
+        else el.setAttribute('aria-hidden', hidden);
+      });
+      const focusTarget = crossedToDesktop ? shell?.querySelector('main') : returnTo;
+      focusTarget?.focus({ preventScroll: true });
     };
   }, [mobileOpen, onMobileClose, returnFocusRef]);
 
@@ -173,23 +243,31 @@ export default function DashboardSidebar({
     <>
       {mobileOpen && (
         <div
+          ref={backdropRef}
           data-testid="sidebar-backdrop"
-          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          className="fixed inset-0 z-[45] bg-black/50 lg:hidden"
           aria-hidden="true"
           onClick={onMobileClose}
         />
       )}
       <aside
+        ref={asideRef}
         id="dashboard-sidebar"
+        role={mobileOpen ? 'dialog' : undefined}
+        aria-modal={mobileOpen || undefined}
+        aria-label="Glavni meni"
         className={`glass-panel fixed left-0 top-0 h-full w-64 border-r z-50 lg:z-40 transition-[transform,visibility,width] duration-200 motion-reduce:transition-none ${
           collapsed ? 'lg:w-16' : ''
         } ${mobileOpen ? 'translate-x-0' : '-translate-x-full max-lg:invisible'} lg:translate-x-0`}
-        aria-label="Glavno navigacijsko meni"
       >
         <div className="flex flex-col h-full">
           {/* Brand */}
           <div className="flex items-center justify-between h-16 px-4 border-b border-gray-200 dark:border-gray-700">
-            <Link href="/" className={`flex items-center gap-2.5 ${railHide}`}>
+            <Link
+              href="/"
+              onClick={onMobileClose}
+              className={`flex min-w-0 items-center gap-2.5 ${railHide}`}
+            >
               {logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -202,13 +280,19 @@ export default function DashboardSidebar({
                   <UtensilsCrossed className="h-5 w-5" strokeWidth={2.25} />
                 </span>
               )}
-              <span className="font-bold text-lg admin-heading">Upravljanje lokalom</span>
+              {/* 15px: at 18px the name needed 167px of the 149px left beside the logo and the toggle. */}
+              <span
+                className="truncate font-bold text-[15px] admin-heading"
+                title="Upravljanje lokalom"
+              >
+                Upravljanje lokalom
+              </span>
             </Link>
             <button
               type="button"
               ref={closeRef}
               onClick={onMobileClose}
-              className="lg:hidden p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+              className="lg:hidden shrink-0 p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
               aria-label="Zatvori meni"
             >
               <X className="w-5 h-5 text-gray-600 dark:text-gray-300" />
@@ -216,7 +300,7 @@ export default function DashboardSidebar({
             <button
               type="button"
               onClick={onToggleCollapsed}
-              className="hidden lg:block p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+              className="hidden lg:block shrink-0 p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
               aria-label={collapsed ? 'Proširi meni' : 'Svedi meni'}
             >
               {collapsed ? (
@@ -243,6 +327,7 @@ export default function DashboardSidebar({
                           : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
                       }`}
                       aria-current={isActive ? 'page' : undefined}
+                      aria-label={collapsed ? item.name : undefined}
                       onClick={onMobileClose}
                     >
                       <Icon className="w-[18px] h-[18px] flex-shrink-0" strokeWidth={2} />

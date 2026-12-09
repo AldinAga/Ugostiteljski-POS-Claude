@@ -45,8 +45,8 @@ export interface DemoCatalogProduct {
 
 // Icons are limited to the five pos-web/guest-web draw (CategoryIcon falls back to coffee).
 export const DEMO_CATALOG_CATEGORIES: DemoCatalogCategory[] = [
-  { code: 'HOT', name: 'Topli napitci', order: 1, color: '#A0522D', icon: 'coffee' },
-  { code: 'COLD', name: 'Hladni napitci', order: 2, color: '#1E90FF', icon: 'glass' },
+  { code: 'HOT', name: 'Topli napici', order: 1, color: '#A0522D', icon: 'coffee' },
+  { code: 'COLD', name: 'Hladni napici', order: 2, color: '#1E90FF', icon: 'glass' },
   { code: 'PIZZA', name: 'Pice', order: 3, color: '#D2691E', icon: 'pizza' },
   { code: 'GRILL', name: 'Roštilj', order: 4, color: '#8B0000', icon: 'meat' },
   { code: 'DES', name: 'Dezerti', order: 5, color: '#C71585', icon: 'cake' },

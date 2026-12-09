@@ -1022,10 +1022,18 @@ export const cashMovements = pgTable(
     paymentId: uuid('payment_id').references(() => payments.id, { onDelete: 'set null' }),
     employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
     note: text('note'),
+    // Set together or not at all (CHECK in migration 0053): the key a client may send so a repeat
+    // returns this movement instead of writing a second one. tenant_id exists only to scope it.
+    tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
+    idempotencyKey: varchar('idempotency_key', { length: 100 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     sessionIdx: index('cash_movements_session_idx').on(table.cashSessionId, table.createdAt),
+    idempotencyIdx: uniqueIndex('cash_movements_tenant_idempotency_key_idx').on(
+      table.tenantId,
+      table.idempotencyKey
+    ),
   })
 );
 
@@ -2884,6 +2892,11 @@ export const deliveryPlatformConfigs = pgTable(
       table.locationId,
       table.platform
     ),
+    // Webhook routing resolves a config by (platform, external_venue_id) with limit(1), so the
+    // pair must be globally unique or one tenant can claim another's venue id (migration 0050).
+    platformVenueIdx: uniqueIndex('delivery_platform_configs_platform_venue_idx')
+      .on(table.platform, table.externalVenueId)
+      .where(sql`${table.externalVenueId} IS NOT NULL`),
   })
 );
 
@@ -3300,5 +3313,75 @@ export const onboardingSteps = pgTable(
   (table) => [
     primaryKey({ name: 'onboarding_steps_pk', columns: [table.tenantId, table.stepKey] }),
     check('onboarding_steps_status_check', sql`${table.status} IN ('done', 'skipped')`),
+  ]
+);
+
+// Cloud read model of the fiscal documents a Site Gateway issued (migration 0051). The gateway
+// owns the document; this is only what an owner report needs. No invoice image/QR/signature.
+export const fiscalDocuments = pgTable(
+  'fiscal_documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id),
+    // The gateway's fiscal_documents.id (= the PFR RequestId). With tenantId it is the idempotency key.
+    gatewayDocumentId: varchar('gateway_document_id', { length: 64 }).notNull(),
+    // No FK: an offline order may sync after its fiscal document.
+    orderId: uuid('order_id'),
+    // The gateway's own key for the order: 'advance:<id>' for an Advance (which shares the real
+    // order_id with the order's Normal Sale but must not collide with it), else the order id.
+    orderKey: varchar('order_key', { length: 100 }),
+    // Who issued a Refund/Copy (the gateway's signed employee assertion); null for a sale.
+    // No FK: informational, and the employee may be deactivated or removed later.
+    employeeId: uuid('employee_id'),
+    invoiceType: varchar('invoice_type', { length: 16 }).notNull(),
+    transactionType: varchar('transaction_type', { length: 8 }).notNull(),
+    status: varchar('status', { length: 20 }).notNull(),
+    totalAmountMinor: integer('total_amount_minor').notNull(),
+    invoiceNumber: varchar('invoice_number', { length: 100 }),
+    referentDocumentNumber: varchar('referent_document_number', { length: 100 }),
+    sdcDateTime: timestamp('sdc_date_time', { withTimezone: true }),
+    verificationUrl: text('verification_url'),
+    taxItems: jsonb('tax_items'),
+    payments: jsonb('payments'),
+    cashier: varchar('cashier', { length: 100 }),
+    issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    lastError: text('last_error'),
+  },
+  (table) => [
+    uniqueIndex('fiscal_documents_tenant_gateway_doc_idx').on(
+      table.tenantId,
+      table.gatewayDocumentId
+    ),
+    index('fiscal_documents_tenant_location_issued_idx').on(
+      table.tenantId,
+      table.locationId,
+      sql`${table.issuedAt} DESC`
+    ),
+    index('fiscal_documents_tenant_invoice_number_idx')
+      .on(table.tenantId, table.invoiceNumber)
+      .where(sql`${table.invoiceNumber} IS NOT NULL`),
+    index('fiscal_documents_tenant_order_idx')
+      .on(table.tenantId, table.orderId)
+      .where(sql`${table.orderId} IS NOT NULL`),
+    check(
+      'fiscal_documents_invoice_type_chk',
+      sql`${table.invoiceType} IN ('Normal', 'Copy', 'Advance', 'Training', 'Proforma')`
+    ),
+    check(
+      'fiscal_documents_transaction_type_chk',
+      sql`${table.transactionType} IN ('Sale', 'Refund')`
+    ),
+    check('fiscal_documents_status_chk', sql`${table.status} IN ('succeeded', 'failed_terminal')`),
+    check('fiscal_documents_total_chk', sql`${table.totalAmountMinor} >= 0`),
+    check(
+      'fiscal_documents_succeeded_number_chk',
+      sql`${table.status} <> 'succeeded' OR ${table.invoiceNumber} IS NOT NULL`
+    ),
   ]
 );

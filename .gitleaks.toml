@@ -1,0 +1,15 @@
+# Extends the default gitleaks rules. The only exceptions are redaction and crash-reporter tests,
+# whose fixtures are fake tokens (JWT-shaped strings, "sk_live_abcdef123456") fed to the code that
+# must scrub them. Anything outside these files is still scanned.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake secrets used as fixtures in redaction and crash-reporter tests"
+paths = [
+  '''apps/admin-web/lib/__tests__/crash-reporter\.test\.ts''',
+  '''apps/(kds-web|pos-web|owner-mobile)/src/utils/crashReporter\.test\.ts''',
+  '''apps/cloud-api/src/common/logging/(pino-logger\.service|redaction)\.spec\.ts''',
+  '''apps/cloud-api/src/modules/telemetry/(route-template\.spec|telemetry\.e2e-spec)\.ts''',
+  '''apps/site-gateway/src/core/shutdown\.test\.ts''',
+]

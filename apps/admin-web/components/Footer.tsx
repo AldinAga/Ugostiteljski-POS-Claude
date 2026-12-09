@@ -5,7 +5,10 @@
 // namerno hardkodovan - ne cita se iz baze/env.
 export default function Footer() {
   return (
-    <footer className="pointer-events-none fixed bottom-3 right-3 z-40 select-none">
+    <footer
+      id="global-footer"
+      className="pointer-events-none fixed bottom-3 right-3 z-40 select-none"
+    >
       <span className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/60 bg-white/95 px-3 py-1 text-xs text-gray-600 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-gray-900/95 dark:text-gray-300">
         Developed by:{' '}
         <a

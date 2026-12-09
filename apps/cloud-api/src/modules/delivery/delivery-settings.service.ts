@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
@@ -48,6 +48,31 @@ export class DeliverySettingsService {
   }
 
   async upsert(data: UpsertDeliverySettingsDto, tenantId: string): Promise<DeliverySettingsView> {
+    try {
+      return await this.upsertUnchecked(data, tenantId);
+    } catch (err) {
+      // 23505 on the (platform, external_venue_id) index (migration 0050). drizzle wraps the pg error in .cause.
+      const e = err as {
+        code?: string;
+        constraint?: string;
+        cause?: { code?: string; constraint?: string };
+      };
+      const pg = e?.cause ?? e;
+      if (
+        pg?.code === '23505' &&
+        pg?.constraint === 'delivery_platform_configs_platform_venue_idx'
+      ) {
+        // Do not say whose it is.
+        throw new ConflictException('Ovaj ID objekta je već povezan sa drugim nalogom');
+      }
+      throw err;
+    }
+  }
+
+  private async upsertUnchecked(
+    data: UpsertDeliverySettingsDto,
+    tenantId: string
+  ): Promise<DeliverySettingsView> {
     const location = await this.db.query.locations.findFirst({
       where: (fields: any, { and, eq }: any) =>
         and(eq(fields.id, data.locationId), eq(fields.tenantId, tenantId)),
@@ -79,7 +104,10 @@ export class DeliverySettingsService {
           enabled: data.enabled ?? existing.enabled,
           externalVenueId: data.externalVenueId ?? existing.externalVenueId,
           apiKeyEncrypted: resolveSecret(data.apiKey, existing.apiKeyEncrypted),
-          webhookSecretEncrypted: resolveSecret(data.webhookSecret, existing.webhookSecretEncrypted),
+          webhookSecretEncrypted: resolveSecret(
+            data.webhookSecret,
+            existing.webhookSecretEncrypted
+          ),
           updatedAt: new Date(),
         })
         .where(eq(schema.deliveryPlatformConfigs.id, existing.id))

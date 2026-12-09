@@ -1,7 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as crypto from 'node:crypto';
+import { promises as fsp } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import AdmZip from 'adm-zip';
 import { UpdateWorker, hasTrustedPublicKey } from './update-worker.js';
-import { canonicalize, type UpdateManifest } from './update-manifest.js';
+import { canonicalize, signManifestPayload, type UpdateManifest } from './update-manifest.js';
 
 function makeLogger() {
   return {
@@ -61,12 +65,13 @@ describe('UpdateWorker', () => {
       {
         deviceId: 'dev-1',
         credential: 'secret',
-        updateChannelEndpointUrl: 'http://cloud.example/api/v1/devices/dev-1/update-channel',
+        updateChannelEndpointUrl: 'https://cloud.example/api/v1/devices/dev-1/update-channel',
         trustedPublicKey: generateKeyPairB64().publicKeyB64,
         installsRoot: '/tmp/does-not-matter-for-this-test',
         currentVersion: '1.0.0',
         intervalMs: 1000,
         db: makeFakeDb(),
+        shutdown: vi.fn(),
       },
       fetchFn as any
     );
@@ -96,11 +101,12 @@ describe('UpdateWorker', () => {
       {
         deviceId: 'dev-1',
         credential: 'secret',
-        updateChannelEndpointUrl: 'http://cloud.example/api/v1/devices/dev-1/update-channel',
+        updateChannelEndpointUrl: 'https://cloud.example/api/v1/devices/dev-1/update-channel',
         trustedPublicKey: generateKeyPairB64().publicKeyB64,
         installsRoot: '/tmp/does-not-matter-for-this-test',
         currentVersion: '1.0.0',
         db: makeFakeDb(),
+        shutdown: vi.fn(),
       },
       fetchFn as any
     );
@@ -117,8 +123,9 @@ describe('UpdateWorker', () => {
     const manifestPayload = {
       version: '1.1.0',
       channel: 'stable' as const,
-      bundleUrl: 'http://cloud.example/bundle.zip',
+      bundleUrl: 'https://cloud.example/bundle.zip',
       bundleSha256: 'x'.repeat(64),
+      bundleBytes: 1024,
       publishedAt: new Date().toISOString(),
       keyId: 'key-1',
     };
@@ -150,11 +157,12 @@ describe('UpdateWorker', () => {
       {
         deviceId: 'dev-1',
         credential: 'secret',
-        updateChannelEndpointUrl: 'http://cloud.example/api/v1/devices/dev-1/update-channel',
+        updateChannelEndpointUrl: 'https://cloud.example/api/v1/devices/dev-1/update-channel',
         trustedPublicKey: publicKeyB64, // does NOT match wrongSigner
         installsRoot: '/tmp/does-not-matter-for-this-test',
         currentVersion: '1.0.0',
         db: makeFakeDb(),
+        shutdown: vi.fn(),
       },
       fetchFn as any
     );
@@ -167,5 +175,204 @@ describe('UpdateWorker', () => {
     });
     // Bundle download must never be attempted once the signature fails.
     expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('UpdateWorker bundle handling', () => {
+  let root: string;
+  let logger: ReturnType<typeof makeLogger>;
+  let keys: ReturnType<typeof generateKeyPairB64>;
+
+  beforeEach(async () => {
+    vi.useRealTimers();
+    logger = makeLogger();
+    keys = generateKeyPairB64();
+    root = await fsp.mkdtemp(path.join(os.tmpdir(), 'update-worker-test-'));
+  });
+
+  afterEach(async () => {
+    await fsp.rm(root, { recursive: true, force: true });
+  });
+
+  function zipOf(entries: Record<string, string>): Buffer {
+    const zip = new AdmZip();
+    for (const [name, body] of Object.entries(entries)) zip.addFile(name, Buffer.from(body));
+    // addFile() sanitises '../'; a hostile zip is built by renaming the entry afterwards.
+    for (const e of zip.getEntries()) if (e.entryName === 'evil.txt') e.entryName = '../evil.txt';
+    return zip.toBuffer();
+  }
+
+  function bundleResponse(
+    bytes: Buffer,
+    opts: { contentLength?: string | null; chunks?: number } = {}
+  ) {
+    const cl = opts.contentLength === undefined ? String(bytes.length) : opts.contentLength;
+    const half = Math.floor(bytes.length / (opts.chunks ?? 1)) || bytes.length;
+    return {
+      ok: true,
+      headers: { get: (h: string) => (h.toLowerCase() === 'content-length' ? cl : null) },
+      body: (async function* () {
+        for (let i = 0; i < bytes.length; i += half) yield bytes.subarray(i, i + half);
+      })(),
+    };
+  }
+
+  /** Runs one tick against fakes: info -> signed manifest -> the given bundle response. */
+  async function tick(
+    bundle: ReturnType<typeof bundleResponse>,
+    manifestOverrides: Record<string, unknown> = {},
+    bytesForManifest?: Buffer
+  ) {
+    const zipBytes = bytesForManifest ?? Buffer.from('x');
+    const payload = {
+      version: '1.1.0',
+      channel: 'stable' as const,
+      bundleUrl: 'https://cdn.example/bundle.zip',
+      bundleSha256: crypto.createHash('sha256').update(zipBytes).digest('hex'),
+      bundleBytes: zipBytes.length,
+      publishedAt: new Date().toISOString(),
+      keyId: 'k',
+      ...manifestOverrides,
+    };
+    const manifest = {
+      ...payload,
+      signature: signManifestPayload(payload as any, keys.privateKeyB64),
+    } as UpdateManifest;
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ channel: 'stable', latestVersion: '1.1.0' }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => manifest })
+      .mockResolvedValueOnce(bundle);
+    const worker = new UpdateWorker(
+      logger,
+      {
+        deviceId: 'dev-1',
+        credential: 'secret',
+        updateChannelEndpointUrl: 'https://cloud.example/api/v1/devices/dev-1/update-channel',
+        trustedPublicKey: keys.publicKeyB64,
+        installsRoot: root,
+        currentVersion: '1.0.0',
+        db: makeFakeDb(),
+        shutdown: vi.fn(),
+      },
+      fetchFn as any
+    );
+    return { outcome: await worker.tickOnce(), fetchFn };
+  }
+
+  const stagingEntries = async () =>
+    fsp.readdir(path.join(root, 'staging')).catch(() => [] as string[]);
+
+  it('refuses a plain-http update-channel endpoint before sending the credential', async () => {
+    const fetchFn = vi.fn();
+    const worker = new UpdateWorker(
+      logger,
+      {
+        deviceId: 'dev-1',
+        credential: 'secret',
+        updateChannelEndpointUrl: 'http://cloud.example/api/v1/devices/dev-1/update-channel',
+        trustedPublicKey: keys.publicKeyB64,
+        installsRoot: root,
+        currentVersion: '1.0.0',
+        db: makeFakeDb(),
+        shutdown: vi.fn(),
+      },
+      fetchFn as any
+    );
+
+    expect(await worker.tickOnce()).toBeUndefined();
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        err: expect.objectContaining({ message: expect.stringMatching(/https/) }),
+      }),
+      expect.any(String)
+    );
+  });
+
+  it('accepts a plain-http localhost endpoint (dev)', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ channel: 'stable', latestVersion: '1.0.0' }),
+    });
+    const worker = new UpdateWorker(
+      logger,
+      {
+        deviceId: 'dev-1',
+        credential: 'secret',
+        updateChannelEndpointUrl: 'http://localhost:3000/api/v1/devices/dev-1/update-channel',
+        trustedPublicKey: keys.publicKeyB64,
+        installsRoot: root,
+        currentVersion: '1.0.0',
+        db: makeFakeDb(),
+        shutdown: vi.fn(),
+      },
+      fetchFn as any
+    );
+    expect(await worker.tickOnce()).toEqual({ status: 'up_to_date' });
+  });
+
+  it('rejects a Content-Length that differs from the signed bundleBytes, unpacking nothing', async () => {
+    const zip = zipOf({ 'a.txt': 'hi' });
+    const { outcome } = await tick(
+      bundleResponse(zip, { contentLength: String(zip.length + 1) }),
+      {},
+      zip
+    );
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/Content-Length .* does not match manifest bundleBytes/),
+    });
+    expect(await stagingEntries()).toEqual([]);
+  });
+
+  it('stops reading a body longer than the signed bundleBytes', async () => {
+    const zip = zipOf({ 'a.txt': 'hi' });
+    const longer = Buffer.concat([zip, Buffer.alloc(50)]);
+    const { outcome } = await tick(bundleResponse(longer, { contentLength: null }), {}, zip);
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/exceeds manifest bundleBytes/),
+    });
+    expect(await stagingEntries()).toEqual([]);
+  });
+
+  it('rejects a body shorter than the signed bundleBytes', async () => {
+    const zip = zipOf({ 'a.txt': 'hi there' });
+    const { outcome } = await tick(
+      bundleResponse(zip.subarray(0, 10), { contentLength: null }),
+      {},
+      zip
+    );
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/bundle body is 10 B/),
+    });
+  });
+
+  it('refuses a zip entry that escapes the staging folder and cleans up', async () => {
+    const zip = zipOf({ 'evil.txt': 'pwn' });
+    const { outcome } = await tick(bundleResponse(zip), {}, zip);
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/escapes the target folder/),
+    });
+    await expect(fsp.stat(path.join(root, 'staging', 'evil.txt'))).rejects.toThrow();
+    await expect(fsp.stat(path.join(root, 'evil.txt'))).rejects.toThrow();
+    expect(await stagingEntries()).toEqual([]);
+  });
+
+  it('leaves no staging folder behind after a bundle that unpacked fine but cannot be installed', async () => {
+    const zip = zipOf({ 'readme.txt': 'not a real bundle' });
+    // Fresh root: no current install to roll back to, so the manager stops after unpacking.
+    const { outcome } = await tick(bundleResponse(zip), {}, zip);
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: 'no current version to roll back to',
+    });
+    expect(await stagingEntries()).toEqual([]);
   });
 });

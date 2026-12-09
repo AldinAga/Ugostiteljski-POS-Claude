@@ -46,24 +46,30 @@ describe('resolveLicence', () => {
   });
 
   it('active but past grace_until (parent unreachable, nothing refreshed) -> EXPIRED', () => {
-    const l = resolveLicence(row({ currentPeriodEnd: iso(-30 * HOUR), graceUntil: iso(-HOUR) }), NOW);
+    const l = resolveLicence(
+      row({ currentPeriodEnd: iso(-30 * HOUR), graceUntil: iso(-HOUR) }),
+      NOW
+    );
     expect(l.state).toBe('EXPIRED');
     expect(l.modules.size).toBe(0);
   });
 
   it('active but past the period end with no grace window -> EXPIRED', () => {
-    expect(
-      resolveLicence(row({ currentPeriodEnd: iso(-HOUR), graceUntil: null }), NOW).state
-    ).toBe('EXPIRED');
+    expect(resolveLicence(row({ currentPeriodEnd: iso(-HOUR), graceUntil: null }), NOW).state).toBe(
+      'EXPIRED'
+    );
   });
 
   it('active with NULL grace_until is EXPIRED (fail closed), even inside the paid period', () => {
     expect(resolveLicence(row({ graceUntil: null }), NOW).state).toBe('EXPIRED');
   });
 
-  it.each(['expired', 'suspended'])("status '%s' -> EXPIRED even if dates are in the future", (s) => {
-    expect(resolveLicence(row({ status: s }), NOW).state).toBe('EXPIRED');
-  });
+  it.each(['expired', 'suspended'])(
+    "status '%s' -> EXPIRED even if dates are in the future",
+    (s) => {
+      expect(resolveLicence(row({ status: s }), NOW).state).toBe('EXPIRED');
+    }
+  );
 
   it('ignores junk in modules/limits instead of throwing', () => {
     const l = resolveLicence(row({ modules: ['orders', 7, null], limits: { a: 'x', b: 2 } }), NOW);

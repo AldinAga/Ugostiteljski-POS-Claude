@@ -1,9 +1,17 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DateField from '../DateField';
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2027, 2, 5, 12));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function Harness({ onChange, max }: { onChange: (iso: string) => void; max?: string }) {
   const [v, setV] = useState('2026-11-13');
@@ -45,7 +53,38 @@ describe('DateField', () => {
     fireEvent.blur(input);
     expect(onChange).not.toHaveBeenCalled();
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByRole('alert').textContent).toBe('Unesite datum kao 13.11.2026.');
+    // Expectation is a literal for the frozen day, so a hard-coded example fails here.
+    expect(screen.getByRole('alert').textContent).toBe('Unesite datum kao 05.03.2027.');
+  });
+
+  it('keeps invalid text editable and exposes the error in the existing message slot', () => {
+    render(<Harness onChange={vi.fn()} />);
+    const input = screen.getByLabelText<HTMLInputElement>('Od');
+    const slot = document.getElementById(`${input.id}-error`);
+    expect(slot?.textContent).toBe('');
+    fireEvent.change(input, { target: { value: '31.02.2026.' } });
+    fireEvent.blur(input);
+    const alert = screen.getByRole('alert');
+    expect(input.value).toBe('31.02.2026.');
+    expect(input.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(alert).toBe(slot);
+  });
+
+  it('clears the error as soon as the text becomes valid or empty', () => {
+    render(<Harness onChange={vi.fn()} />);
+    const input = screen.getByLabelText('Od');
+    fireEvent.change(input, { target: { value: '31.02.2026.' } });
+    fireEvent.blur(input);
+    fireEvent.change(input, { target: { value: '30.01.2026.' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(input.getAttribute('aria-invalid')).toBeNull();
+
+    fireEvent.change(input, { target: { value: '31.02.2026.' } });
+    fireEvent.blur(input);
+    expect(screen.getByRole('alert')).toBeTruthy();
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.blur(input);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('rejects dates above max', () => {

@@ -26,8 +26,8 @@ table badge.
 
 - **Table `guest_requests`** (hand-written migration + journal entry, house style):
   `id uuid pk, tenant_id, location_id, table_id, type text check in ('call_waiter','request_bill'),
-  status text check in ('open','acknowledged') default 'open', created_at, acknowledged_at null,
-  acknowledged_by uuid null (employee)`. Partial unique index
+status text check in ('open','acknowledged') default 'open', created_at, acknowledged_at null,
+acknowledged_by uuid null (employee)`. Partial unique index
   `(tenant_id, table_id, type) where status = 'open'` — at most one open request per table and type.
 - **Guest endpoint** `POST /guest/requests { type }` — guest token only; tenant, location and table
   come from the token, never from the body. Idempotent: if an open request of that type exists for

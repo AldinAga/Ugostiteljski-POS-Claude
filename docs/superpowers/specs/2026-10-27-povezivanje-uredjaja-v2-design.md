@@ -41,11 +41,11 @@ zaštitom na vrhunskom nivou, plus čarobnjak za instalaciju gateway-a u lokalu.
 
 ## Pristupi koje sam razmotrio
 
-| | Kako se dodaje uređaj | Dobro | Loše |
-|---|---|---|---|
-| **A. Odobravanje (predlog)** | Uređaj otvori adresu gateway-a i pokaže „broj za proveru“ (npr. **48 21 73**); vlasnik u „Povezivanje restorana“ vidi uređaj koji čeka sa istim brojem, izabere Kasa ili Kuhinja + stanicu i klikne **Odobri** | Na uređaju se ništa ne kuca; vlasnik je prijavljen, pa je odobrenje autentikovano; broj za proveru sprečava odobravanje tuđeg uređaja | Treba izgraditi listu „čeka odobrenje“ i odobravanje u realnom vremenu |
-| B. Današnji kod, samo jedna adresa | Kod se pravi na računaru i kuca na uređaju, ali uvek na adresi gateway-a | Najmanje izmena | I dalje prepisivanje i istek koda — upravo ono što je vlasnika zbunilo |
-| C. QR na uređaju, telefon vlasnika | Uređaj pokaže QR, vlasnik ga skenira telefonom na kome je prijavljen | Najbrže kad je telefon pri ruci | Zavisi od kamere i prijave na telefonu; ne radi sa računara |
+|                                    | Kako se dodaje uređaj                                                                                                                                                                                          | Dobro                                                                                                                                 | Loše                                                                   |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **A. Odobravanje (predlog)**       | Uređaj otvori adresu gateway-a i pokaže „broj za proveru“ (npr. **48 21 73**); vlasnik u „Povezivanje restorana“ vidi uređaj koji čeka sa istim brojem, izabere Kasa ili Kuhinja + stanicu i klikne **Odobri** | Na uređaju se ništa ne kuca; vlasnik je prijavljen, pa je odobrenje autentikovano; broj za proveru sprečava odobravanje tuđeg uređaja | Treba izgraditi listu „čeka odobrenje“ i odobravanje u realnom vremenu |
+| B. Današnji kod, samo jedna adresa | Kod se pravi na računaru i kuca na uređaju, ali uvek na adresi gateway-a                                                                                                                                       | Najmanje izmena                                                                                                                       | I dalje prepisivanje i istek koda — upravo ono što je vlasnika zbunilo |
+| C. QR na uređaju, telefon vlasnika | Uređaj pokaže QR, vlasnik ga skenira telefonom na kome je prijavljen                                                                                                                                           | Najbrže kad je telefon pri ruci                                                                                                       | Zavisi od kamere i prijave na telefonu; ne radi sa računara            |
 
 Predlog: **A**, a QR iz C dolazi kao besplatan dodatak — QR na ekranu „čeka odobrenje“ vodi
 pravo na stranu za odobravanje tog uređaja, za vlasnika koji drži telefon. Kod iz B ostaje samo
@@ -207,8 +207,10 @@ gateway“, opoziv sa kaskadom, tekstovi na srpskom.
 - Redosled uvođenja: predlog je prvo Tok 2 sa odobravanjem (najveći dobitak za vlasnika), zatim
   ključevi u pregledaču, pa instalacioni program.
 
-## Poznati otvoreni kvar koji nije deo ovog dizajna
+## Raniji kvar kuhinjskog socketa (ispravljen)
 
-Kuhinjski socket preko gateway-a kratko je „Uživo“, pa „Oflajn“ (oblak ne beleži nijedno
-zatvaranje; uzrok je na gateway-u ili u pregledaču). Ispravlja se odvojeno; novi tok ga ne rešava
-sam po sebi.
+Kuhinjski socket preko gateway-a bio je kratko „Uživo“, pa „Oflajn“. Uzrok: `@fastify/websocket`
+je obmotao rutu `/ws/kds` i zatvarao svaki socket (1005) odmah posle upgrade-a. Ispravljeno
+commit-om `441d332` (27.10.2026); klijent „Uživo“ prikazuje tek po prvom okviru servera.
+Pokriveno testom `kds-socket-through-gateway.test.ts`. Provera sa pravim oblakom i pravim
+kuhinjskim ekranom nije rađena.

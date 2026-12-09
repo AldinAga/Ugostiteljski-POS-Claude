@@ -4,11 +4,20 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { UpdateManagerService, NoopOutcomeReporter } from './update-manager.service.js';
-import { NoopServiceController, type InstallLayout } from './update-installer.js';
-import { signManifestPayload, type UpdateManifest, type UpdateManifestPayload } from './update-manifest.js';
+import {
+  NoopServiceController,
+  getCurrentVersion,
+  installVersion,
+  type InstallLayout,
+} from './update-installer.js';
+import { readPendingUpdate } from './pending-update.js';
+import {
+  signManifestPayload,
+  type UpdateManifest,
+  type UpdateManifestPayload,
+} from './update-manifest.js';
 import type {
   BundleDownloader,
-  HealthChecker,
   ManifestFetcher,
   PreconditionGate,
   UpdateInfoProvider,
@@ -23,9 +32,13 @@ function generateKeyPair() {
 }
 
 async function writeVersionedBundle(dir: string, version: string): Promise<void> {
-  await fs.mkdir(dir, { recursive: true });
+  await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+  await fs.mkdir(path.join(dir, 'node_modules'), { recursive: true });
+  await fs.mkdir(path.join(dir, 'web', 'pos'), { recursive: true });
+  await fs.mkdir(path.join(dir, 'web', 'kds'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'dist', 'main.js'), '');
+  await fs.writeFile(path.join(dir, 'dist', 'boot.js'), '');
   await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ version }));
-  await fs.writeFile(path.join(dir, 'marker.txt'), `version ${version}`);
 }
 
 class AllowGate implements PreconditionGate {
@@ -39,13 +52,6 @@ class DenyGate implements PreconditionGate {
   async canProceed() {
     this.calls += 1;
     return { allowed: false, reason: 'reconciliation in flight' };
-  }
-}
-
-class FixedHealth implements HealthChecker {
-  constructor(private readonly result: boolean) {}
-  async checkReady() {
-    return this.result;
   }
 }
 
@@ -64,57 +70,113 @@ describe('UpdateManagerService', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  function makeManifest(bundleDir: string, bundleBytes: Buffer): UpdateManifest {
-    const payload: UpdateManifestPayload = {
+  function makeManifest(
+    bundleBytes: Buffer,
+    overrides: Record<string, unknown> = {}
+  ): UpdateManifest {
+    const payload = {
       version: '2.0.0',
       channel: 'pilot',
       bundleUrl: 'https://updates.example.com/pilot/site-gateway/2.0.0/bundle.zip',
       bundleSha256: crypto.createHash('sha256').update(bundleBytes).digest('hex'),
+      bundleBytes: bundleBytes.length,
       publishedAt: new Date().toISOString(),
       keyId: 'test-key',
-    };
+      ...overrides,
+    } as UpdateManifestPayload;
     return { ...payload, signature: signManifestPayload(payload, keyPair.privateKey) };
   }
 
-  it('short-circuits and installs nothing when the precondition gate refuses', async () => {
-    // v1 already installed.
+  const newerInfo: UpdateInfoProvider = {
+    async fetchLatestVersionInfo() {
+      return { channel: 'pilot', latestVersion: '2.0.0', manifestUrl: 'https://x/manifest.json' };
+    },
+  };
+
+  /** v1 installed; v2 downloaded and verified, ready for the manager to install. */
+  async function setupV1AndV2(
+    bundleV2Complete = true,
+    manifestOverrides: Record<string, unknown> = {}
+  ) {
     const bundleV1 = path.join(root, 'staging-1.0.0');
     await writeVersionedBundle(bundleV1, '1.0.0');
-    const { installVersion } = await import('./update-installer.js');
     await installVersion(layout, '1.0.0', bundleV1);
 
     const bundleV2 = path.join(root, 'staging-2.0.0');
     await writeVersionedBundle(bundleV2, '2.0.0');
-    const bundleBytes = Buffer.from('irrelevant, gate refuses before this is read');
+    if (!bundleV2Complete) await fs.rm(path.join(bundleV2, 'web'), { recursive: true });
+    const bundleBytes = Buffer.from('bundle v2 bytes');
+    const manifest = makeManifest(bundleBytes, manifestOverrides);
+    const calls = { download: 0, extract: 0 };
+    return {
+      calls,
+      bundleV2,
+      manifestFetcher: {
+        async fetchManifest() {
+          return manifest;
+        },
+      } as ManifestFetcher,
+      bundleDownloader: {
+        async download() {
+          calls.download += 1;
+          return bundleBytes;
+        },
+        async extract() {
+          calls.extract += 1;
+          return bundleV2;
+        },
+      } as BundleDownloader,
+    };
+  }
+
+  function managerFor(seams: Awaited<ReturnType<typeof setupV1AndV2>>, free = 10 * 1024 * 1024) {
+    const reporter = new NoopOutcomeReporter();
+    const controller = new NoopServiceController();
+    return {
+      reporter,
+      controller,
+      manager: new UpdateManagerService({
+        currentVersion: '1.0.0',
+        installLayout: layout,
+        infoProvider: newerInfo,
+        manifestFetcher: seams.manifestFetcher,
+        bundleDownloader: seams.bundleDownloader,
+        trustedPublicKey: keyPair.publicKey,
+        preconditionGate: new AllowGate(),
+        serviceController: controller,
+        outcomeReporter: reporter,
+        freeBytes: async () => free,
+      }),
+    };
+  }
+
+  it('short-circuits and installs nothing when the precondition gate refuses', async () => {
+    const bundleV1 = path.join(root, 'staging-1.0.0');
+    await writeVersionedBundle(bundleV1, '1.0.0');
+    await installVersion(layout, '1.0.0', bundleV1);
 
     const denyGate = new DenyGate();
-    const infoProvider: UpdateInfoProvider = {
-      async fetchLatestVersionInfo() {
-        return { channel: 'pilot', latestVersion: '2.0.0', manifestUrl: 'https://x/manifest.json' };
-      },
-    };
-    const manifestFetcher: ManifestFetcher = {
-      async fetchManifest() {
-        throw new Error('should not be called: gate must short-circuit before manifest fetch');
-      },
-    };
-    const bundleDownloader: BundleDownloader = {
-      async downloadAndExtract() {
-        throw new Error('should not be called: gate must short-circuit before download');
-      },
-    };
     const reporter = new NoopOutcomeReporter();
-
     const manager = new UpdateManagerService({
       currentVersion: '1.0.0',
       installLayout: layout,
-      infoProvider,
-      manifestFetcher,
-      bundleDownloader,
+      infoProvider: newerInfo,
+      manifestFetcher: {
+        async fetchManifest() {
+          throw new Error('should not be called: gate must short-circuit before manifest fetch');
+        },
+      },
+      bundleDownloader: {
+        async download(): Promise<Buffer> {
+          throw new Error('should not be called: gate must short-circuit before download');
+        },
+        async extract(): Promise<string> {
+          throw new Error('should not be called');
+        },
+      },
       trustedPublicKey: keyPair.publicKey,
       preconditionGate: denyGate,
       serviceController: new NoopServiceController(),
-      healthChecker: new FixedHealth(true),
       outcomeReporter: reporter,
     });
 
@@ -122,144 +184,129 @@ describe('UpdateManagerService', () => {
 
     expect(outcome).toEqual({ status: 'skipped', reason: 'reconciliation in flight' });
     expect(denyGate.calls).toBe(1);
-    // current must still be v1 — nothing was installed.
-    const { getCurrentVersion } = await import('./update-installer.js');
     expect(await getCurrentVersion(layout)).toBe('1.0.0');
     expect(reporter.reported).toEqual([outcome]);
-
-    void bundleBytes; // unused sentinel kept for clarity of intent
   });
 
-  it('installs, restarts and reports success on a healthy post-install check', async () => {
-    const bundleV1 = path.join(root, 'staging-1.0.0');
-    await writeVersionedBundle(bundleV1, '1.0.0');
-    const { installVersion, getCurrentVersion } = await import('./update-installer.js');
-    await installVersion(layout, '1.0.0', bundleV1);
-
-    const bundleV2 = path.join(root, 'staging-2.0.0');
-    await writeVersionedBundle(bundleV2, '2.0.0');
-    const bundleBytes = Buffer.from('bundle v2 bytes');
-    const manifest = makeManifest(bundleV2, bundleBytes);
-
+  it('writes the marker, swaps current, asks for the restart and does NOT claim success yet', async () => {
+    const seams = await setupV1AndV2();
     const controller = new NoopServiceController();
     const reporter = new NoopOutcomeReporter();
-
     const manager = new UpdateManagerService({
       currentVersion: '1.0.0',
       installLayout: layout,
-      infoProvider: {
-        async fetchLatestVersionInfo() {
-          return { channel: 'pilot', latestVersion: '2.0.0', manifestUrl: 'https://x/manifest.json' };
-        },
-      },
-      manifestFetcher: { async fetchManifest() { return manifest; } },
-      bundleDownloader: {
-        async downloadAndExtract() {
-          return { bundleDir: bundleV2, bundleBytes };
-        },
-      },
+      infoProvider: newerInfo,
+      ...seams,
       trustedPublicKey: keyPair.publicKey,
       preconditionGate: new AllowGate(),
       serviceController: controller,
-      healthChecker: new FixedHealth(true),
       outcomeReporter: reporter,
+      freeBytes: async () => 10 * 1024 * 1024,
     });
 
     const outcome = await manager.checkForUpdate();
 
-    expect(outcome).toEqual({ status: 'succeeded', version: '2.0.0' });
+    // Only the NEW process, after the restart, can say the update worked (pending-update.ts).
+    expect(outcome).toEqual({ status: 'restarting', version: '2.0.0' });
     expect(await getCurrentVersion(layout)).toBe('2.0.0');
     expect(controller.restartCount).toBe(1);
-    expect(reporter.reported).toEqual([outcome]);
+    expect(await readPendingUpdate(layout)).toMatchObject({
+      from: '1.0.0',
+      to: '2.0.0',
+      bootCount: 0,
+    });
   });
 
-  it('rolls back automatically when the post-install health check fails', async () => {
-    const bundleV1 = path.join(root, 'staging-1.0.0');
-    await writeVersionedBundle(bundleV1, '1.0.0');
-    const { installVersion, getCurrentVersion } = await import('./update-installer.js');
-    await installVersion(layout, '1.0.0', bundleV1);
-
-    const bundleV2 = path.join(root, 'staging-2.0.0');
-    await writeVersionedBundle(bundleV2, '2.0.0');
-    const bundleBytes = Buffer.from('bundle v2 bytes (bad release)');
-    const manifest = makeManifest(bundleV2, bundleBytes);
-
+  it('drops the marker and keeps the old version when the bundle cannot be installed', async () => {
+    const seams = await setupV1AndV2(false);
     const controller = new NoopServiceController();
-    const reporter = new NoopOutcomeReporter();
-
     const manager = new UpdateManagerService({
       currentVersion: '1.0.0',
       installLayout: layout,
-      infoProvider: {
-        async fetchLatestVersionInfo() {
-          return { channel: 'pilot', latestVersion: '2.0.0', manifestUrl: 'https://x/manifest.json' };
-        },
-      },
-      manifestFetcher: { async fetchManifest() { return manifest; } },
-      bundleDownloader: {
-        async downloadAndExtract() {
-          return { bundleDir: bundleV2, bundleBytes };
-        },
-      },
+      infoProvider: newerInfo,
+      ...seams,
       trustedPublicKey: keyPair.publicKey,
       preconditionGate: new AllowGate(),
       serviceController: controller,
-      // First check (post-v2-install) fails; second (post-rollback) succeeds.
-      healthChecker: (() => {
-        let call = 0;
-        return {
-          async checkReady() {
-            call += 1;
-            return call > 1;
-          },
-        };
-      })(),
-      outcomeReporter: reporter,
+      outcomeReporter: new NoopOutcomeReporter(),
+      freeBytes: async () => 10 * 1024 * 1024,
+    });
+
+    await expect(manager.checkForUpdate()).rejects.toThrow(/incomplete/);
+
+    expect(await readPendingUpdate(layout)).toBeNull();
+    expect(await getCurrentVersion(layout)).toBe('1.0.0');
+    expect(controller.restartCount).toBe(0);
+  });
+
+  it.each([
+    ['too little free space', async () => 10, /slobodno|free/i],
+    [
+      'free space that cannot be measured',
+      async () => {
+        throw new Error('statfs unsupported');
+      },
+      /statfs unsupported/,
+    ],
+  ])('defers the update with an honest reason on %s', async (_name, freeBytes, reason) => {
+    const seams = await setupV1AndV2();
+    const controller = new NoopServiceController();
+    const manager = new UpdateManagerService({
+      currentVersion: '1.0.0',
+      installLayout: layout,
+      infoProvider: newerInfo,
+      ...seams,
+      trustedPublicKey: keyPair.publicKey,
+      preconditionGate: new AllowGate(),
+      serviceController: controller,
+      outcomeReporter: new NoopOutcomeReporter(),
+      freeBytes,
     });
 
     const outcome = await manager.checkForUpdate();
 
-    expect(outcome).toEqual({
-      status: 'failed',
-      version: '2.0.0',
-      reason: 'post-install health check failed',
-      rolledBack: true,
-    });
+    expect(outcome).toMatchObject({ status: 'skipped', reason: expect.stringMatching(reason) });
     expect(await getCurrentVersion(layout)).toBe('1.0.0');
-    expect(controller.restartCount).toBe(2); // once for v2, once for rollback restart
-    expect(reporter.reported).toEqual([outcome]);
+    expect(await readPendingUpdate(layout)).toBeNull();
+    expect(controller.restartCount).toBe(0);
+  });
+
+  it('pins the disk gate at exactly 3x the bundle: 3x-1 defers, 3x proceeds', async () => {
+    // The test bundle is 15 B, so the threshold is 45 B; factor 2 or 4 moves it and fails one side.
+    const run = async (free: number) => {
+      const seams = await setupV1AndV2();
+      const { manager } = managerFor(seams, free);
+      return manager.checkForUpdate();
+    };
+    expect(await run(44)).toMatchObject({
+      status: 'skipped',
+      reason: expect.stringMatching(/44 B slobodno, potrebno 45 B/),
+    });
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.mkdir(root, { recursive: true });
+    expect(await run(45)).toEqual({ status: 'restarting', version: '2.0.0' });
   });
 
   it('rejects an update whose manifest signature does not verify, without touching the install', async () => {
-    const bundleV1 = path.join(root, 'staging-1.0.0');
-    await writeVersionedBundle(bundleV1, '1.0.0');
-    const { installVersion, getCurrentVersion } = await import('./update-installer.js');
-    await installVersion(layout, '1.0.0', bundleV1);
-
-    const bundleV2 = path.join(root, 'staging-2.0.0');
-    await writeVersionedBundle(bundleV2, '2.0.0');
-    const bundleBytes = Buffer.from('bundle v2 bytes');
-    const manifest = makeManifest(bundleV2, bundleBytes);
+    const seams = await setupV1AndV2();
     const wrongKeyPair = generateKeyPair();
 
     const manager = new UpdateManagerService({
       currentVersion: '1.0.0',
       installLayout: layout,
-      infoProvider: {
-        async fetchLatestVersionInfo() {
-          return { channel: 'pilot', latestVersion: '2.0.0', manifestUrl: 'https://x/manifest.json' };
-        },
-      },
-      manifestFetcher: { async fetchManifest() { return manifest; } },
+      infoProvider: newerInfo,
+      manifestFetcher: seams.manifestFetcher,
       bundleDownloader: {
-        async downloadAndExtract() {
+        async download(): Promise<Buffer> {
           throw new Error('should not be called: signature check happens before download');
+        },
+        async extract(): Promise<string> {
+          throw new Error('should not be called');
         },
       },
       trustedPublicKey: wrongKeyPair.publicKey, // wrong key on purpose
       preconditionGate: new AllowGate(),
       serviceController: new NoopServiceController(),
-      healthChecker: new FixedHealth(true),
       outcomeReporter: new NoopOutcomeReporter(),
     });
 
@@ -274,13 +321,123 @@ describe('UpdateManagerService', () => {
     expect(await getCurrentVersion(layout)).toBe('1.0.0');
   });
 
+  it.each([
+    [
+      'a manifest version other than the offered one',
+      { version: '1.5.0' },
+      /does not match the offered version/,
+    ],
+    ['an unsafe version string', { version: '2.0.0/../../x' }, /not a safe version/],
+    ['a version containing ..', { version: '2..0' }, /not a safe version/],
+    ['a manifest without bundleBytes', { bundleBytes: undefined }, /bundleBytes is missing/],
+    ['a zero bundleBytes', { bundleBytes: 0 }, /bundleBytes is missing or outside/],
+    ['a negative bundleBytes', { bundleBytes: -5 }, /bundleBytes is missing or outside/],
+    ['an absurd bundleBytes', { bundleBytes: 1e12 }, /bundleBytes is missing or outside/],
+    [
+      'a plain http bundleUrl',
+      { bundleUrl: 'http://updates.example.com/b.zip' },
+      /bundleUrl mora biti https/,
+    ],
+  ])(
+    'rejects a signed manifest with %s before downloading anything',
+    async (_n, overrides, reason) => {
+      const seams = await setupV1AndV2(true, overrides);
+      const { manager, reporter, controller } = managerFor(seams);
+
+      const outcome = await manager.checkForUpdate();
+
+      expect(outcome).toMatchObject({
+        status: 'failed',
+        rolledBack: false,
+        reason: expect.stringMatching(reason),
+      });
+      expect(reporter.reported).toEqual([outcome]);
+      expect(seams.calls).toEqual({ download: 0, extract: 0 });
+      expect(await getCurrentVersion(layout)).toBe('1.0.0');
+      expect(controller.restartCount).toBe(0);
+    }
+  );
+
+  it('allows plain http for a localhost bundleUrl (dev)', async () => {
+    const seams = await setupV1AndV2(true, { bundleUrl: 'http://localhost:9000/b.zip' });
+    const { manager } = managerFor(seams);
+    expect(await manager.checkForUpdate()).toEqual({ status: 'restarting', version: '2.0.0' });
+  });
+
+  it('checks the zip hash BEFORE unpacking: a bad hash never reaches extract', async () => {
+    const seams = await setupV1AndV2(true, { bundleSha256: 'a'.repeat(64) });
+    const { manager } = managerFor(seams);
+
+    const outcome = await manager.checkForUpdate();
+
+    expect(outcome).toMatchObject({ status: 'failed', reason: 'bundle checksum mismatch' });
+    expect(seams.calls).toEqual({ download: 1, extract: 0 });
+  });
+
+  it('fails when the downloaded size differs from the signed bundleBytes', async () => {
+    const seams = await setupV1AndV2(true, { bundleBytes: 3 });
+    // A downloader that ignores the bound and returns more than was signed.
+    const { manager } = managerFor(seams);
+
+    const outcome = await manager.checkForUpdate();
+
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/does not match manifest bundleBytes/),
+    });
+    expect(seams.calls.extract).toBe(0);
+  });
+
+  it('turns a refused download into a readable failed outcome, not a throw', async () => {
+    const seams = await setupV1AndV2();
+    seams.bundleDownloader.download = async () => {
+      throw new Error('Content-Length 99 does not match');
+    };
+    const { manager } = managerFor(seams);
+
+    expect(await manager.checkForUpdate()).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/bundle download rejected: Content-Length 99/),
+    });
+  });
+
+  it('reports a failed unpack honestly', async () => {
+    const seams = await setupV1AndV2();
+    seams.bundleDownloader.extract = async () => {
+      throw new Error('zip has too many entries');
+    };
+    const { manager } = managerFor(seams);
+
+    expect(await manager.checkForUpdate()).toMatchObject({
+      status: 'failed',
+      reason: expect.stringMatching(/cannot be unpacked: zip has too many entries/),
+    });
+    expect(await getCurrentVersion(layout)).toBe('1.0.0');
+  });
+
+  it('deletes the unpacked staging folder after a successful install', async () => {
+    const ok = await setupV1AndV2();
+    await managerFor(ok).manager.checkForUpdate();
+    await expect(fs.stat(ok.bundleV2)).rejects.toThrow();
+  });
+
+  it('deletes the unpacked staging folder when the install fails', async () => {
+    const bad = await setupV1AndV2(false);
+    await expect(managerFor(bad).manager.checkForUpdate()).rejects.toThrow(/incomplete/);
+    await expect(fs.stat(bad.bundleV2)).rejects.toThrow();
+  });
+
   it('reports up_to_date when the latest version is not newer than current', async () => {
     const manager = new UpdateManagerService({
       currentVersion: '1.0.0',
       installLayout: layout,
       infoProvider: {
         async fetchLatestVersionInfo() {
-          return { channel: 'stable', latestVersion: '1.0.0', manifestUrl: 'https://x/manifest.json' };
+          return {
+            channel: 'stable',
+            latestVersion: '1.0.0',
+            manifestUrl: 'https://x/manifest.json',
+          };
         },
       },
       manifestFetcher: {
@@ -289,14 +446,16 @@ describe('UpdateManagerService', () => {
         },
       },
       bundleDownloader: {
-        async downloadAndExtract() {
+        async download(): Promise<Buffer> {
+          throw new Error('should not be called');
+        },
+        async extract(): Promise<string> {
           throw new Error('should not be called');
         },
       },
       trustedPublicKey: keyPair.publicKey,
       preconditionGate: new AllowGate(),
       serviceController: new NoopServiceController(),
-      healthChecker: new FixedHealth(true),
       outcomeReporter: new NoopOutcomeReporter(),
     });
 
