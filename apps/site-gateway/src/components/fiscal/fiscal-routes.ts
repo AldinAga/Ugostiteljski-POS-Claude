@@ -4,6 +4,7 @@ import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
 import {
   requireEmployeePermission,
+  requireStornoApproval,
   type EmployeeAssertionVerifier,
 } from '../../core/employee-assertion.js';
 import type { FiscalizationService } from './fiscalization.service.js';
@@ -263,8 +264,23 @@ export function registerFiscalRoutes(
           action === 'refund' ? 'pos.payments.refund' : 'pos.fiscal.copy'
         );
         if (!employee) return reply;
-        const acting = { employeeId: employee.employeeId, assertion: employee.assertion };
         const { id } = request.params as { id: string };
+        // A storno above the location's threshold also needs a supervisor's one-time approval,
+        // checked AFTER the cashier and BEFORE anything is issued. A document outside this scope
+        // is not 'required' here, so it still answers 404 below.
+        let approval: { approverId: string; assertion: string } | undefined;
+        if (action === 'refund' && fiscalService.stornoApprovalRequired(scope, id)) {
+          const approver = requireStornoApproval(
+            request,
+            reply,
+            employeeAuth,
+            id,
+            employee.employeeId
+          );
+          if (!approver) return reply;
+          approval = approver;
+        }
+        const acting = { employeeId: employee.employeeId, assertion: employee.assertion, approval };
         try {
           const result =
             action === 'refund'
@@ -330,6 +346,9 @@ export function registerFiscalRoutes(
         // (no profile row at all) -- which is 'required', not 'optional'. Clients must prefer
         // this field over re-deriving a default from an empty `profiles` array.
         effectiveComplianceMode: active?.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE,
+        // The effective approval threshold, fail-closed like the mode: no profile means 0, i.e.
+        // every storno needs a supervisor. The till reads this to decide whether to ask for a PIN.
+        stornoApprovalThresholdMinor: active?.storno_approval_threshold_minor ?? 0,
       });
     }
   );
@@ -359,6 +378,11 @@ export function registerFiscalRoutes(
             fiscalComplianceMode: Type.Optional(
               Type.Union(FISCAL_COMPLIANCE_MODES.map((m) => Type.Literal(m)))
             ),
+            // A storno above this many minor units needs a supervisor's approval; omitted keeps the
+            // stored value (0 = always, the default). Capped at int32 like every amount here.
+            stornoApprovalThresholdMinor: Type.Optional(
+              Type.Integer({ minimum: 0, maximum: 2_147_483_647 })
+            ),
           },
           { additionalProperties: false }
         ),
@@ -377,6 +401,7 @@ export function registerFiscalRoutes(
         tin?: string;
         active?: boolean;
         fiscalComplianceMode?: FiscalComplianceMode;
+        stornoApprovalThresholdMinor?: number;
       };
 
       const scope = resolveTenantScope(request, reply, body);
@@ -405,6 +430,7 @@ export function registerFiscalRoutes(
         tin: body.tin ?? null,
         active: body.active === false ? 0 : 1,
         fiscal_compliance_mode: mode,
+        storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
       });
 
       logger.info(
