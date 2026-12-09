@@ -128,6 +128,16 @@ describe('ApprovalController.issue', () => {
     expect(wrong.getResponse()).toEqual(notAllowed.getResponse());
   });
 
+  it('a matching PIN without the permission still spends the lock budget (guessing supervisors locks the terminal)', async () => {
+    rbac.canAccess.mockResolvedValue(false);
+    for (let i = 0; i < PIN_FAILURE_LIMIT; i++) {
+      await controller.issue(body as any, request(), response()).catch(() => undefined);
+    }
+    const err = await controller.issue(body as any, request(), response()).catch((e) => e);
+    expect(err.getStatus()).toBe(429);
+    expect(err.getResponse()).toMatchObject({ code: 'PIN_LOCKED' });
+  });
+
   it('refuses an employee bound to another location', async () => {
     employees.findByPin.mockResolvedValue({
       id: SUPERVISOR,
