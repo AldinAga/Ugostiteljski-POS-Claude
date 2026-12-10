@@ -47,6 +47,17 @@ describe('modifierSelection', () => {
     s = toggleModifier(toggleModifier(toggleModifier(s, extras, 'a'), extras, 'b'), extras, 'c');
     expect(s.extras).toEqual(['a', 'b']);
   });
+  it('an unlimited group (maxSelect null) has no ceiling and keeps all its defaults', () => {
+    const unlimited: ProductModifierGroup = {
+      ...extras,
+      maxSelect: null,
+      modifiers: [mod('a', 10, true), mod('b', 20, true), mod('c', 30)],
+    };
+    expect(defaultSelection([unlimited]).extras).toEqual(['a', 'b']);
+    let s = defaultSelection([unlimited]);
+    s = toggleModifier(s, unlimited, 'c');
+    expect(s.extras).toEqual(['a', 'b', 'c']);
+  });
   it('reports a required group with nothing chosen', () => {
     expect(unmetGroupIds([milk], { milk: [] })).toEqual(['milk']);
     expect(unmetGroupIds([milk], { milk: ['cow'] })).toEqual([]);

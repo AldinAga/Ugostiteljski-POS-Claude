@@ -915,6 +915,53 @@ describe('OrderService', () => {
       ).rejects.toThrow(/„Mleko“: najviše 1/);
     });
 
+    describe('unlimited group (max_select NULL, migration 0054)', () => {
+      const UNLIMITED = {
+        id: 'g-top',
+        name: 'Dodaci',
+        minSelect: 2,
+        maxSelect: null,
+        isRequired: false,
+        isActive: true,
+      };
+      const topRows = ['a', 'b', 'c', 'd'].map((x) => ({
+        id: `m-${x}`,
+        groupId: 'g-top',
+        name: x,
+        priceDeltaMinor: 10,
+        isActive: true,
+      }));
+      const pick = (n: number) =>
+        topRows.slice(0, n).map((r) => ({ modifierId: r.id, name: r.name }));
+      const send = (n: number) => {
+        const { tx } = capturingTx({
+          modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-top' }],
+          groupRows: [UNLIMITED],
+          modifierRows: topRows,
+        });
+        service = new OrderService(makeDb(tx));
+        return service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'x',
+            quantity: 1,
+            unitPriceMinor: 1,
+            modifiers: pick(n),
+          },
+          opts
+        );
+      };
+
+      it('accepts any number of choices above the minimum', async () => {
+        await expect(send(4)).resolves.toBeDefined();
+      });
+
+      it('still enforces minSelect', async () => {
+        await expect(send(1)).rejects.toThrow(/„Dodaci“: izaberite najmanje 2/);
+      });
+    });
+
     it('ignores an inactive required group (no default applied, no rejection)', async () => {
       const { tx, captured } = capturingTx({
         modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],

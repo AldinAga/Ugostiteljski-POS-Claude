@@ -127,6 +127,33 @@ describe('Modifier groups admin - tenant isolation, real SQL', () => {
     expect(await linkCount(b.productId, b.groupId)).toBe(1);
   });
 
+  it('max_select NULL means unlimited: it can be created, set, cleared again, and min still binds', async () => {
+    const unlimited = await catalog.createModifierGroup(
+      { code: 'top', name: 'Dodaci', minSelect: 1, maxSelect: null },
+      a.tenantId
+    );
+    expect((await groupOf(unlimited!.id)).maxSelect).toBeNull();
+
+    // omitted maxSelect keeps the old default of 1
+    const plain = await catalog.createModifierGroup({ code: 'plain', name: 'Obicno' }, a.tenantId);
+    expect((await groupOf(plain!.id)).maxSelect).toBe(1);
+
+    // a number -> unlimited -> number; null must not be swallowed back into the stored value
+    const toNull = await catalog.updateModifierGroup(plain!.id, { maxSelect: null }, a.tenantId);
+    expect(toNull.maxSelect).toBeNull();
+    const back = await catalog.updateModifierGroup(plain!.id, { maxSelect: 3 }, a.tenantId);
+    expect(back.maxSelect).toBe(3);
+
+    // minSelect has no ceiling to be compared with while the group is unlimited, but a finite
+    // ceiling below it is still refused
+    await expect(
+      catalog.updateModifierGroup(unlimited!.id, { minSelect: 50 }, a.tenantId)
+    ).resolves.toBeDefined();
+    await expect(
+      catalog.updateModifierGroup(unlimited!.id, { maxSelect: 0 }, a.tenantId)
+    ).rejects.toThrow(/Minimalni broj izbora/);
+  });
+
   it('owner can update, add, unassign (idempotently) and delete', async () => {
     const updated = await catalog.updateModifierGroup(
       a.groupId,

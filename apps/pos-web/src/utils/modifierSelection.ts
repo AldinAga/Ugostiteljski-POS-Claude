@@ -94,13 +94,16 @@ export function toggleModifier(
   if (!group) return selection;
   const current = selection[groupId] ?? [];
   let next: string[];
-  if (group.maxSelect <= 1) {
+  // maxSelect null = unlimited. Guard it first: `null <= 1` is TRUE in JS (null coerces to 0), so
+  // an unlimited group would otherwise be treated as a single choice.
+  if (group.maxSelect !== null && group.maxSelect <= 1) {
     // Single choice: tapping the selected one clears it only when the group may be empty.
     next = current[0] === modifierId && !needsChoice(group) ? [] : [modifierId];
   } else if (current.includes(modifierId)) {
     next = current.filter((id) => id !== modifierId);
   } else {
-    next = current.length >= group.maxSelect ? current : [...current, modifierId];
+    const full = group.maxSelect !== null && current.length >= group.maxSelect;
+    next = full ? current : [...current, modifierId];
   }
   return { ...selection, [groupId]: next };
 }
