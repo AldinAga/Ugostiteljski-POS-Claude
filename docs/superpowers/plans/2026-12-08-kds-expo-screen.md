@@ -18,6 +18,7 @@
 ### Task 1: Expo types, API call and polling hook
 
 **Files:**
+
 - Modify: `apps/kds-web/src/types/kds.ts` (append types)
 - Modify: `apps/kds-web/src/api/endpoints.ts` (add `expoApi`)
 - Create: `apps/kds-web/src/hooks/useExpoSync.ts`
@@ -67,6 +68,7 @@ Tests (mock `expoApi.get`, use fake timers): first fetch fills `orders`; second 
 ### Task 2: Expo screen, route and navigation
 
 **Files:**
+
 - Create: `apps/kds-web/src/components/ExpoCard.tsx`, `ExpoCard.module.css`, `ExpoCard.test.tsx`
 - Create: `apps/kds-web/src/routes/Expo.tsx`, `Expo.module.css`, `Expo.test.tsx`
 - Modify: `apps/kds-web/src/App.tsx` (add `<Route path="expo" element={<Expo />} />` inside the `Layout` route, next to `station/:stationId`)
