@@ -516,6 +516,68 @@ describe('CatalogService', () => {
       expect(db.select).not.toHaveBeenCalled();
     });
 
+    it('lists EVERY assigned group id (inactive, empty, all-modifiers-off) while modifierGroups stays the POS view', async () => {
+      db = joinDb([
+        // active group, active modifier -> shown to the POS and assigned
+        {
+          productId: 'p1',
+          linkOrder: 3,
+          group: g({ id: 'g-on' }),
+          modifier: m({ groupId: 'g-on' }),
+        },
+        // inactive group -> hidden from the POS, still assigned
+        {
+          productId: 'p1',
+          linkOrder: 1,
+          group: g({ id: 'g-off', isActive: false }),
+          modifier: m(),
+        },
+        // active group without any modifier (left join gives null) -> hidden, still assigned
+        { productId: 'p1', linkOrder: 2, group: g({ id: 'g-empty' }), modifier: null },
+        // active group whose only modifier is off -> hidden, still assigned
+        {
+          productId: 'p1',
+          linkOrder: 4,
+          group: g({ id: 'g-dead' }),
+          modifier: m({ id: 'm-dead', groupId: 'g-dead', isActive: false }),
+        },
+        // a second modifier row of an already seen group must not duplicate the id
+        {
+          productId: 'p1',
+          linkOrder: 3,
+          group: g({ id: 'g-on' }),
+          modifier: m({ id: 'm-2', groupId: 'g-on' }),
+        },
+        // another product's link must not leak into p1
+        { productId: 'p2', linkOrder: 1, group: g({ id: 'g-other' }), modifier: m() },
+      ]);
+      service = new CatalogService(db);
+
+      const [p1, p2] = await service.attachModifierGroups('t1', [{ id: 'p1' }, { id: 'p2' }]);
+
+      expect(p1.assignedModifierGroupIds).toEqual(['g-off', 'g-empty', 'g-on', 'g-dead']);
+      expect(p1.modifierGroups.map((x) => x.id)).toEqual(['g-on']);
+      expect(p2.assignedModifierGroupIds).toEqual(['g-other']);
+    });
+
+    it('breaks equal link orders by group displayOrder, like modifierGroups does', async () => {
+      db = joinDb([
+        { productId: 'p1', linkOrder: 0, group: g({ id: 'g-b', displayOrder: 2 }), modifier: m() },
+        { productId: 'p1', linkOrder: 0, group: g({ id: 'g-a', displayOrder: 1 }), modifier: m() },
+      ]);
+      service = new CatalogService(db);
+      const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
+      expect(p.assignedModifierGroupIds).toEqual(['g-a', 'g-b']);
+      expect(p.modifierGroups.map((x) => x.id)).toEqual(['g-a', 'g-b']);
+    });
+
+    it('gives a product without links an empty assignedModifierGroupIds', async () => {
+      db = joinDb([]);
+      service = new CatalogService(db);
+      const [p] = await service.attachModifierGroups('t1', [{ id: 'p-plain' }]);
+      expect(p.assignedModifierGroupIds).toEqual([]);
+    });
+
     it('keeps a group whose only modifiers are inactive out of the list (nothing to choose)', async () => {
       db = joinDb([
         { productId: 'p1', linkOrder: 1, group: g(), modifier: m({ isActive: false }) },
