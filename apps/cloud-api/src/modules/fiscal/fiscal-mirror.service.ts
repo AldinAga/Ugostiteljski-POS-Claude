@@ -203,6 +203,7 @@ export class FiscalMirrorService {
         orderId: incoming.orderId,
         orderKey: incoming.orderKey,
         employeeId: incoming.employeeId,
+        approvedByEmployeeId: incoming.approvedByEmployeeId,
         invoiceNumber: incoming.invoiceNumber,
         referentDocumentNumber: incoming.referentDocumentNumber,
         sdcDateTime: incoming.sdcDateTime,
@@ -287,6 +288,18 @@ export class FiscalMirrorService {
       }
       employeeId = p.employee_id;
     }
+    // Set by SyncService only after it verified the approval token; absent for a sale or a storno
+    // that needed no approval.
+    let approvedByEmployeeId: string | null = null;
+    if (p.approved_by_employee_id !== undefined && p.approved_by_employee_id !== null) {
+      if (
+        typeof p.approved_by_employee_id !== 'string' ||
+        !SYNC_UUID_RE.test(p.approved_by_employee_id)
+      ) {
+        throw new Error('approved_by_employee_id is not a UUID');
+      }
+      approvedByEmployeeId = p.approved_by_employee_id;
+    }
 
     // A failed event has no completed_at (nothing was fiscalized), so its issued_at is the time
     // the gateway created the document, else the event's own occurredAt; a later success event
@@ -304,6 +317,7 @@ export class FiscalMirrorService {
       orderId,
       orderKey: optString(p.order_key, 'order_key', 100),
       employeeId,
+      approvedByEmployeeId,
       invoiceType: p.invoice_type,
       transactionType: p.transaction_type,
       totalAmountMinor: total,

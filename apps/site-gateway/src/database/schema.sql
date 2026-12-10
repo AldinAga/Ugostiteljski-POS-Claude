@@ -226,6 +226,9 @@ CREATE TABLE IF NOT EXISTS fiscal_profiles (
   -- without fiscalizing -- a legal, not a cosmetic, defect. Opting down to
   -- 'optional'/'disabled' is now an explicit, authenticated write.
   fiscal_compliance_mode TEXT NOT NULL DEFAULT 'required',
+  -- v26: a storno (Refund) of MORE than this many minor units needs a supervisor's approval token.
+  -- Default 0 = every storno needs one, until the owner raises it. Per location (one profile each).
+  storno_approval_threshold_minor INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -264,6 +267,10 @@ CREATE TABLE IF NOT EXISTS fiscal_documents (
   -- is kept so the cloud can verify it again, like voids). NULL for sales and older rows.
   employee_id TEXT,
   employee_assertion TEXT,
+  -- v26: who approved a storno with a supervisor PIN (verified approval token; the raw token is kept
+  -- so the cloud can verify it again). NULL when no approval was needed and for older rows.
+  approved_by_employee_id TEXT,
+  approval_assertion TEXT,
   -- v25: JSON [{paymentType, amountMinor}], the tender the document was issued with (a storno and
   -- a copy inherit the original's). NULL = unknown (rows older than v25 are NOT backfilled from
   -- request_payload: the till treats NULL as "do not assume cash").

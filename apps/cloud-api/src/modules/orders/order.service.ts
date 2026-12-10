@@ -1579,7 +1579,7 @@ export class OrderService {
       if (count < group.minSelect) {
         throw new BadRequestException(`„${group.name}“: izaberite najmanje ${group.minSelect}`);
       }
-      // NULL max_select = unlimited (migration 0054); minSelect above still applies.
+      // NULL max_select = unlimited (migration 0055); minSelect above still applies.
       if (group.maxSelect !== null && count > group.maxSelect) {
         throw new BadRequestException(`„${group.name}“: najviše ${group.maxSelect}`);
       }

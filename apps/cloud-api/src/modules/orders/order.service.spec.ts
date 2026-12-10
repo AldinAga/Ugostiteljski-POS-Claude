@@ -915,7 +915,7 @@ describe('OrderService', () => {
       ).rejects.toThrow(/„Mleko“: najviše 1/);
     });
 
-    describe('unlimited group (max_select NULL, migration 0054)', () => {
+    describe('unlimited group (max_select NULL, migration 0055)', () => {
       const UNLIMITED = {
         id: 'g-top',
         name: 'Dodaci',

@@ -55,6 +55,11 @@ export class PermissionService {
       { key: 'pos.payments.refund', module: 'pos', description: 'Refund payments' },
       { key: 'pos.fiscal.copy', module: 'pos', description: 'Issue a copy of a fiscal receipt' },
       { key: 'pos.fiscal.advance', module: 'pos', description: 'Issue an advance fiscal receipt' },
+      {
+        key: 'pos.payments.refund.approve',
+        module: 'pos',
+        description: 'Approve a fiscal storno with a supervisor PIN',
+      },
       { key: 'pos.tables.manage', module: 'pos', description: 'Manage table status' },
       { key: 'pos.cash.drawer', module: 'pos', description: 'Open cash drawer' },
       // Inventory
