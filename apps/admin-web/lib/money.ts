@@ -19,9 +19,19 @@ export function formatMinorAmount(minor: number | null | undefined): string {
   return `${value < 0 ? '-' : ''}${whole},${para}`;
 }
 
-/** 123400 -> "1.234,00 RSD". */
+/**
+ * What is printed next to a price. The dinar is shown as "din." everywhere a
+ * person reads it (menu, till, reports), the same symbol the till and the guest
+ * menu already take from @platform/money. Invoices and SEF keep the ISO code
+ * RSD; they do not go through this helper. Other currencies keep their code.
+ */
+export function currencyLabel(currency: string): string {
+  return currency === 'RSD' ? 'din.' : currency;
+}
+
+/** 123400 -> "1.234,00 din.". */
 export function formatMinorMoney(minor: number | null | undefined, currency = 'RSD'): string {
-  return `${formatMinorAmount(minor)} ${currency}`;
+  return `${formatMinorAmount(minor)} ${currencyLabel(currency)}`;
 }
 
 /**

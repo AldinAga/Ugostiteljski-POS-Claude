@@ -83,7 +83,7 @@ export class ErrorBoundary extends Component<Props, State> {
         >
           <h1 style={{ fontSize: '3rem', marginBottom: '1rem' }}>KDS Greška</h1>
           <p style={{ fontSize: '1.5rem', marginBottom: '2rem', textAlign: 'center' }}>
-            Dogodila se greška. Molimo pokušajte ponovno — narudžbe se ne gube, ponovo se učitavaju
+            Dogodila se greška. Molimo pokušajte ponovo — porudžbine se ne gube, ponovo se učitavaju
             sa servera.
           </p>
           {this.state.error && (
@@ -119,7 +119,7 @@ export class ErrorBoundary extends Component<Props, State> {
               cursor: 'pointer',
             }}
           >
-            Pokušaj ponovno
+            Pokušaj ponovo
           </button>
         </div>
       );

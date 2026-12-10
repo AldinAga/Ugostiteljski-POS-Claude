@@ -122,7 +122,7 @@ function removeItemErrorMessage(err: unknown): string {
     case 'ITEM_VOID_BELOW_PAID':
       return 'Stavka je već plaćena — prvo stornirajte uplatu u naplati.';
     case 'ITEM_NOT_FOUND':
-      return 'Stavka nije pronađena. Osvežite narudžbu.';
+      return 'Stavka nije pronađena. Osvežite porudžbinu.';
   }
   if (typeof data?.error === 'string') return data.error;
   return extractErrorMessage(err, 'Neuspešno uklanjanje artikla.');
@@ -520,7 +520,7 @@ export const useCartStore = create<CartState>((set, get) => {
           });
           return { orderId: mapped.orderId, revision: mapped.revision };
         } catch (err) {
-          const message = extractErrorMessage(err, 'Neuspešno kreiranje narudžbe.');
+          const message = extractErrorMessage(err, 'Neuspešno kreiranje porudžbine.');
           setIfCurrent(generation, { isCreatingOrder: false, error: message });
           throw err instanceof Error ? err : new Error(message);
         }
@@ -579,7 +579,7 @@ export const useCartStore = create<CartState>((set, get) => {
       } catch (err) {
         setIfCurrent(generation, {
           isAddingItem: false,
-          error: extractErrorMessage(err, 'Neuspešno dodavanje artikla u narudžbu.'),
+          error: extractErrorMessage(err, 'Neuspešno dodavanje artikla u porudžbinu.'),
         });
         // Errors are surfaced via `error`, not thrown; the boolean lets the item dialog stay
         // open on failure so the cashier's modifiers and note are not lost.
@@ -623,7 +623,7 @@ export const useCartStore = create<CartState>((set, get) => {
       const generation = cartGeneration;
       const { orderId, revision, items } = get();
       if (!orderId || revision === null) {
-        set({ error: 'Narudžba nema stavki za slanje.' });
+        set({ error: 'Porudžbina nema stavki za slanje.' });
         return;
       }
       const pending = items.filter((item) => item.status === 'pending');
@@ -653,7 +653,7 @@ export const useCartStore = create<CartState>((set, get) => {
       } catch (err) {
         setIfCurrent(generation, {
           isSending: false,
-          error: extractErrorMessage(err, 'Neuspešno slanje narudžbe u kuhinju.'),
+          error: extractErrorMessage(err, 'Neuspešno slanje porudžbine u kuhinju.'),
         });
       }
     },

@@ -44,7 +44,7 @@ export function Settings() {
 
   return (
     <div className={styles.settings}>
-      <h1 className={styles.title}>Postavke</h1>
+      <h1 className={styles.title}>Podešavanja</h1>
 
       <SettingCard title="Izgled">
         <Toggle
@@ -76,7 +76,7 @@ export function Settings() {
 
       <SettingCard title="Obavijesti">
         <Toggle
-          label="Zvučni signal za nove narudžbe"
+          label="Zvučni signal za nove porudžbine"
           checked={settings.soundEnabled}
           onChange={(v) => settings.set({ soundEnabled: v })}
         />

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  currencyLabel,
   formatIsoDate,
   formatMinorAmount,
   formatMinorMoney,
@@ -29,21 +30,34 @@ describe('formatQuantity / formatMinorAmount / formatIsoDate', () => {
 });
 
 describe('formatMinorMoney', () => {
-  it('formats integer minor units as „1.234,00 RSD“ (dot groups thousands, comma decimals)', () => {
-    expect(formatMinorMoney(123400)).toBe('1.234,00 RSD');
-    expect(formatMinorMoney(5)).toBe('0,05 RSD');
-    expect(formatMinorMoney(0)).toBe('0,00 RSD');
-    expect(formatMinorMoney(123456789)).toBe('1.234.567,89 RSD');
+  it('formats integer minor units as „1.234,00 din.“ (dot groups thousands, comma decimals)', () => {
+    expect(formatMinorMoney(123400)).toBe('1.234,00 din.');
+    expect(formatMinorMoney(5)).toBe('0,05 din.');
+    expect(formatMinorMoney(0)).toBe('0,00 din.');
+    expect(formatMinorMoney(123456789)).toBe('1.234.567,89 din.');
   });
 
   it('uses the location currency and keeps the sign for negatives', () => {
     expect(formatMinorMoney(1050, 'EUR')).toBe('10,50 EUR');
-    expect(formatMinorMoney(-250)).toBe('-2,50 RSD');
+    expect(formatMinorMoney(-250)).toBe('-2,50 din.');
   });
 
   it('treats missing values as zero rather than printing NaN', () => {
-    expect(formatMinorMoney(undefined)).toBe('0,00 RSD');
-    expect(formatMinorMoney(null)).toBe('0,00 RSD');
+    expect(formatMinorMoney(undefined)).toBe('0,00 din.');
+    expect(formatMinorMoney(null)).toBe('0,00 din.');
+  });
+
+  it('prints the dinar as "din." for the ISO code RSD, and nothing else is renamed', () => {
+    expect(formatMinorMoney(123400, 'RSD')).toBe('1.234,00 din.');
+    expect(formatMinorMoney(123400, 'BAM')).toBe('1.234,00 BAM');
+  });
+});
+
+describe('currencyLabel', () => {
+  it('maps RSD to din. and leaves every other code unchanged', () => {
+    expect(currencyLabel('RSD')).toBe('din.');
+    expect(currencyLabel('EUR')).toBe('EUR');
+    expect(currencyLabel('din.')).toBe('din.');
   });
 });
 

@@ -53,7 +53,7 @@ export function CustomerDisplayPage() {
         <div className="customer-display-idle">
           <Logo wordmark={false} />
           <h1>Dobrodošli!</h1>
-          <p>Vaša narudžbina će se prikazati ovde.</p>
+          <p>Vaša porudžbina će se prikazati ovde.</p>
         </div>
       )}
     </div>

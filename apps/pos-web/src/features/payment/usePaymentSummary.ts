@@ -189,7 +189,7 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
 
   const record = useCallback(
     async (input: RecordPaymentInput): Promise<PaymentSummary> => {
-      if (!orderId) throw new PaymentRequestError('Nema aktivne narudžbe za naplatu.', null);
+      if (!orderId) throw new PaymentRequestError('Nema aktivne porudžbine za naplatu.', null);
       const fingerprint = attemptFingerprint(orderId, input);
       const key =
         pendingAttempt.current?.fingerprint === fingerprint
@@ -232,7 +232,7 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
 
   const voidPayment = useCallback(
     async (paymentId: string): Promise<PaymentSummary> => {
-      if (!orderId) throw new PaymentRequestError('Nema aktivne narudžbe za naplatu.', null);
+      if (!orderId) throw new PaymentRequestError('Nema aktivne porudžbine za naplatu.', null);
       setError(null);
       try {
         const response = await gatewayClient.post<{

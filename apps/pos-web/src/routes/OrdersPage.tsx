@@ -105,7 +105,7 @@ export function OrdersPage() {
     // cashier who already added items needs an explicit confirmation before that happens
     // by accident -- an empty cart (e.g. a table tapped by mistake, nothing ordered yet)
     // goes back in one tap with no interruption.
-    if (items.length > 0 && !window.confirm('Napustiti ovu narudžbu i izabrati drugi sto?')) {
+    if (items.length > 0 && !window.confirm('Napustiti ovu porudžbinu i izabrati drugi sto?')) {
       return;
     }
     useCartStore.getState().reset();
@@ -134,7 +134,7 @@ export function OrdersPage() {
           </button>
           <Logo wordmark={false} />
           <h1>
-            <span className="gradient-heading">Narudžba</span>
+            <span className="gradient-heading">Porudžbina</span>
             {tableLabel && <span className="pos-header-table">{tableLabel}</span>}
           </h1>
           <DemoChip />

@@ -142,7 +142,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         user: null,
         isAuthenticated: false,
         isLoading: false,
-        error: 'Prijava nije uspjela. Provjerite podatke i pokušajte ponovno.',
+        error: 'Prijava nije uspela. Proverite podatke i pokušajte ponovo.',
       });
       throw error;
     }

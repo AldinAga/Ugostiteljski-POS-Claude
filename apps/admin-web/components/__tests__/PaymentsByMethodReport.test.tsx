@@ -9,12 +9,12 @@ const rows = [
 ];
 
 describe('PaymentsByMethodReport', () => {
-  it('renders one row per method with Serbian labels and „1.234,00 RSD“ amounts', () => {
+  it('renders one row per method with Serbian labels and „1.234,00 din.“ amounts', () => {
     const html = renderToStaticMarkup(<PaymentsByMethodReport rows={rows} currency="RSD" />);
     expect(html).toContain('Gotovina');
     expect(html).toContain('Kartica');
-    expect(html).toContain('1.234,00 RSD');
-    expect(html).toContain('500,00 RSD');
+    expect(html).toContain('1.234,00 din.');
+    expect(html).toContain('500,00 din.');
     // Payment counts sit in the table, next to the amounts.
     expect(html).toContain('>12<');
     expect(html).toContain('>5<');
@@ -23,7 +23,7 @@ describe('PaymentsByMethodReport', () => {
   it('shows the grand total and each method share of it', () => {
     const html = renderToStaticMarkup(<PaymentsByMethodReport rows={rows} currency="RSD" />);
     // 123400 + 50000 = 173400
-    expect(html).toContain('1.734,00 RSD');
+    expect(html).toContain('1.734,00 din.');
     // 123400 / 173400 = 71,2 %, 50000 / 173400 = 28,8 %
     expect(html).toContain('71,2%');
     expect(html).toContain('28,8%');
@@ -37,9 +37,9 @@ describe('PaymentsByMethodReport', () => {
       />
     );
     expect(html).toContain('voucher');
-    expect(html).toContain('10,00 RSD');
+    expect(html).toContain('10,00 din.');
     // The unknown method counts toward the grand total: 173400 + 1000.
-    expect(html).toContain('1.744,00 RSD');
+    expect(html).toContain('1.744,00 din.');
   });
 
   it('states that reversals are excluded and shows an empty state without rows', () => {
@@ -57,8 +57,8 @@ describe('PaymentsByMethodReport', () => {
         currency="RSD"
       />
     );
-    // The card tile reads 0,00 RSD instead of disappearing from the summary.
-    expect(html).toContain('0,00 RSD');
+    // The card tile reads 0,00 din. instead of disappearing from the summary.
+    expect(html).toContain('0,00 din.');
     expect(html).toContain('data-testid="tile-card"');
     expect(html).toContain('data-testid="tile-cash"');
   });

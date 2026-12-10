@@ -284,7 +284,7 @@ describe('Povezivanje restorana wizard', () => {
     canManage = false;
     render(<ConnectRestaurantPage />);
     expect(screen.queryByRole('button', { name: /Napravi kod/ })).toBeNull();
-    expect(screen.getByText(/dozvola za upravljanje postavkama/)).toBeTruthy();
+    expect(screen.getByText(/dozvola za upravljanje podešavanjima/)).toBeTruthy();
   });
 
   describe('code typed from the gateway screen', () => {

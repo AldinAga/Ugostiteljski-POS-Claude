@@ -71,7 +71,7 @@ export function Dashboard() {
           ) : (
             <p>
               Nije podešena lokacija. Postavite <strong>VITE_KDS_LOCATION_ID</strong> ili upišite ID
-              u <Link to="/settings">Postavkama</Link>.
+              u <Link to="/settings">Podešavanjima</Link>.
             </p>
           )}
         </div>

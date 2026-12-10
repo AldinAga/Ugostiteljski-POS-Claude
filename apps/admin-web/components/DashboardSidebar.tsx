@@ -52,7 +52,7 @@ export interface NavItem {
 const STOCK = PERMISSIONS.INVENTORY_STOCK_READ;
 
 export const navigation: readonly NavItem[] = [
-  { name: 'Nadzorna ploča', href: '/', icon: LayoutDashboard },
+  { name: 'Pregled', href: '/', icon: LayoutDashboard },
   { name: 'Lokacije', href: '/locations', icon: Store, anyOf: [PERMISSIONS.VENUE_VIEW] },
   // Vidljivo samo uz owner.dashboard.view — sam ekran dodatno prikazuje
   // prazno stanje "Samo jedna lokacija" kad tenant ima manje od dvije, jer
@@ -78,7 +78,7 @@ export const navigation: readonly NavItem[] = [
   { name: 'Lager', href: '/inventory', icon: Warehouse, anyOf: [STOCK] },
   { name: 'Magacin', href: '/magacin', icon: Boxes, anyOf: [STOCK] },
   { name: 'Raspored stolova', href: '/tables', icon: Armchair, anyOf: [PERMISSIONS.VENUE_VIEW] },
-  { name: 'Nabava', href: '/procurement', icon: ShoppingCart, anyOf: [STOCK] },
+  { name: 'Nabavka', href: '/procurement', icon: ShoppingCart, anyOf: [STOCK] },
   { name: 'Zaposleni', href: '/staff', icon: Users, anyOf: [PERMISSIONS.TENANCY_USERS_MANAGE] },
   {
     name: 'Izveštaji',
@@ -87,7 +87,7 @@ export const navigation: readonly NavItem[] = [
     anyOf: [PERMISSIONS.ANALYTICS_REPORTS_VIEW],
   },
   {
-    name: 'Postavke',
+    name: 'Podešavanja',
     href: '/settings',
     icon: Settings,
     anyOf: [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE],

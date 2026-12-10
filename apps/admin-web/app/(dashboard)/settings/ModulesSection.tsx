@@ -36,7 +36,7 @@ export const MODULES: ModuleInfo[] = [
     toggleAllowed: false,
   },
   { key: 'catalog', name: 'Meni i katalog', dependencies: ['identity'], toggleAllowed: true },
-  { key: 'orders', name: 'Narudžbe', dependencies: ['catalog', 'identity'], toggleAllowed: true },
+  { key: 'orders', name: 'Porudžbine', dependencies: ['catalog', 'identity'], toggleAllowed: true },
   { key: 'payments', name: 'Plaćanja', dependencies: ['orders'], toggleAllowed: true },
   { key: 'cash', name: 'Blagajna', dependencies: ['payments', 'identity'], toggleAllowed: true },
   { key: 'receipts', name: 'Računi', dependencies: ['orders', 'payments'], toggleAllowed: true },
@@ -49,7 +49,7 @@ export const MODULES: ModuleInfo[] = [
   { key: 'inventory', name: 'Zalihe', dependencies: ['catalog'], toggleAllowed: true },
   {
     key: 'procurement',
-    name: 'Nabava',
+    name: 'Nabavka',
     dependencies: ['inventory', 'catalog'],
     toggleAllowed: true,
   },

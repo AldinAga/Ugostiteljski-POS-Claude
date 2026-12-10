@@ -70,7 +70,7 @@ describe('DashboardShell mobile drawer', () => {
   it('closes on navigation (link click and pathname change)', () => {
     const { rerender } = render(<DashboardShell>x</DashboardShell>);
     fireEvent.click(hamburger());
-    fireEvent.click(screen.getByRole('link', { name: 'Nadzorna ploča' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Pregled' }));
     expect(hamburger().getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(hamburger());
     mockPathname = '/catalog';
@@ -176,10 +176,10 @@ describe('DashboardShell mobile drawer', () => {
     mockPathname = '/';
     render(<DashboardShell>x</DashboardShell>);
     fireEvent.click(screen.getByRole('button', { name: 'Svedi meni' }));
-    const label = screen.getByText('Nadzorna ploča');
+    const label = screen.getByText('Pregled');
     // jsdom does not evaluate the desktop media query.
     label.style.display = 'none';
-    expect(screen.getByRole('link', { name: 'Nadzorna ploča' })).toBe(label.closest('a'));
+    expect(screen.getByRole('link', { name: 'Pregled' })).toBe(label.closest('a'));
   });
 
   it('desktop collapse shrinks header offset and main padding to the rail', () => {

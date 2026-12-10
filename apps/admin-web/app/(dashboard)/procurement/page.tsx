@@ -157,7 +157,7 @@ export default function ProcurementPage() {
 
   return (
     <div>
-      <PageHeader title="Nabava" />
+      <PageHeader title="Nabavka" />
 
       <div className="mb-6 flex flex-wrap gap-2">
         {(
@@ -165,7 +165,7 @@ export default function ProcurementPage() {
             ['orders', 'Narudžbenice'],
             ['receipts', 'Prijemnice'],
             ['counts', 'Popisi'],
-            ['reorder', 'Ponovna nabava'],
+            ['reorder', 'Ponovna nabavka'],
           ] as const
         ).map(([key, label]) => (
           <button

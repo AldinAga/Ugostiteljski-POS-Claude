@@ -135,7 +135,7 @@ describe('visibleNavigation', () => {
     const names = visibleNavigation([]).map((item) => item.name);
     expect(names).not.toContain('Zaposleni');
     expect(names).not.toContain('Izveštaji');
-    expect(names).not.toContain('Postavke');
+    expect(names).not.toContain('Podešavanja');
   });
 
   it('shows Zaposleni with tenancy.users.manage', () => {
@@ -144,19 +144,19 @@ describe('visibleNavigation', () => {
     expect(names).not.toContain('Izveštaji');
   });
 
-  it('shows Postavke when the caller holds either of its keys', () => {
+  it('shows Podešavanja when the caller holds either of its keys', () => {
     expect(visibleNavigation([PERMISSIONS.SETTINGS_MANAGE]).map((i) => i.name)).toContain(
-      'Postavke'
+      'Podešavanja'
     );
     expect(visibleNavigation([PERMISSIONS.TENANCY_MODULES_MANAGE]).map((i) => i.name)).toContain(
-      'Postavke'
+      'Podešavanja'
     );
   });
 
   it('shows only the dashboard to an employee with no permissions', () => {
     // Every cloud-api read now names a permission (fail-closed round), so no
     // page but the self-gating dashboard is open to an empty permission set.
-    expect(visibleNavigation([]).map((item) => item.name)).toEqual(['Nadzorna ploča']);
+    expect(visibleNavigation([]).map((item) => item.name)).toEqual(['Pregled']);
   });
 
   it('shows everything for a full permission set', () => {

@@ -104,7 +104,7 @@ export function Station() {
 
       <div className={styles.summaryBar}>
         <span className={styles.summaryItem}>
-          Narudžbe: <strong>{liveOrders.length}</strong>
+          Porudžbine: <strong>{liveOrders.length}</strong>
         </span>
         <span className={styles.summaryItem}>
           Stavke: <strong>{totalItems}</strong>
@@ -120,19 +120,19 @@ export function Station() {
           ) : (
             <>
               <p>
-                Postavite <strong>VITE_KDS_LOCATION_ID</strong> (ili u Postavkama) da biste
+                Postavite <strong>VITE_KDS_LOCATION_ID</strong> (ili u Podešavanjima) da biste
                 prikazali board.
               </p>
               <Link to="/settings" className={styles.settingsLink}>
-                Otvori postavke
+                Otvori podešavanja
               </Link>
             </>
           )}
         </div>
       ) : liveOrders.length === 0 ? (
         <div className={styles.empty}>
-          <h2>Nema aktivnih narudžbi</h2>
-          <p>Nove narudžbe za ovu stanicu će se pojaviti ovdje.</p>
+          <h2>Nema aktivnih porudžbina</h2>
+          <p>Nove porudžbine za ovu stanicu će se pojaviti ovde.</p>
         </div>
       ) : (
         <main className={styles.board} data-no-select="true">

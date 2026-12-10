@@ -168,7 +168,7 @@ export const useCartStore = create<CartState>((set, get) => ({
       // The server's own (Serbian) sentence when it gave one -- e.g. „Porudžbinu sada vodi
       // konobar — pozovite konobara“ once a till has taken the table over; the "Pozovi
       // konobara" button keeps working. Axios's own English text is never shown to a guest.
-      set({ isSubmitting: false, error: serverMessage(err) ?? 'Slanje narudžbine nije uspelo.' });
+      set({ isSubmitting: false, error: serverMessage(err) ?? 'Slanje porudžbine nije uspelo.' });
     }
   },
 

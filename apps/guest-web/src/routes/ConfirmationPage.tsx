@@ -26,7 +26,7 @@ export function ConfirmationPage() {
         tenantName={session.branding?.tenantName}
       />
       <h1 className="confirmation-title">Poslato u kuhinju!</h1>
-      <p>{session.tableLabel} — vaša narudžbina stiže uskoro.</p>
+      <p>{session.tableLabel} — vaša porudžbina stiže uskoro.</p>
       <button type="button" className="guest-submit-button" onClick={handleOrderMore}>
         Naruči još
       </button>

@@ -138,7 +138,7 @@ export default function DashboardPage() {
           hint={`Poslovni dan ${formatIsoDate(today)}`}
         />
         <StatCard
-          title="Narudžbe danas"
+          title="Porudžbine danas"
           loading={salesQuery.isLoading}
           unavailable={salesUnavailable}
           value={String(todayRow?.orderCount ?? 0)}
@@ -152,7 +152,7 @@ export default function DashboardPage() {
           hint={`Ukupno ${locations.length}`}
         />
         <StatCard
-          title="Aktivni zaposlenici"
+          title="Aktivni zaposleni"
           loading={employeesQuery.isLoading}
           unavailable={
             !canManageUsers
@@ -252,7 +252,7 @@ export default function DashboardPage() {
                     Datum
                   </th>
                   <th scope="col" className="px-4 py-3">
-                    Narudžbe
+                    Porudžbine
                   </th>
                   <th scope="col" className="px-4 py-3">
                     Bruto prihod

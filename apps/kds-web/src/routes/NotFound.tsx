@@ -36,7 +36,7 @@ export function NotFound() {
           fontWeight: 600,
         }}
       >
-        Natrag na nadzornu ploču
+        Nazad na pregled
       </Link>
     </div>
   );

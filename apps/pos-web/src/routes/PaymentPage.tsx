@@ -97,9 +97,9 @@ export function PaymentPage() {
   if (!orderId || !locationId) {
     return (
       <div className="payment-page">
-        <div className="banner banner--error">Nema aktivne narudžbe za naplatu.</div>
+        <div className="banner banner--error">Nema aktivne porudžbine za naplatu.</div>
         <TouchButton variant="secondary" size="lg" onClick={() => navigate('/orders')}>
-          Nazad na narudžbu
+          Nazad na porudžbinu
         </TouchButton>
       </div>
     );
@@ -121,7 +121,7 @@ export function PaymentPage() {
     return (
       `Stavke na kasi i račun se ne slažu (stavke ${formatMinor(billItemsMinor, currency)}, ` +
       `račun ${formatMinor(summary.totalMinor, currency)}). ` +
-      'Vratite se na narudžbu i proverite stavke pre naplate.'
+      'Vratite se na porudžbinu i proverite stavke pre naplate.'
     );
   }
 
@@ -463,7 +463,7 @@ export function PaymentPage() {
                 fullWidth
                 onClick={() => navigate('/orders')}
               >
-                Nazad na narudžbu
+                Nazad na porudžbinu
               </TouchButton>
             </div>
           ) : summary?.closed ? (

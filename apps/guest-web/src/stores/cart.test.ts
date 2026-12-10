@@ -79,6 +79,6 @@ describe('guest cart submit', () => {
   it('falls back to a generic Serbian message for an error without a server message', async () => {
     post.mockRejectedValueOnce(new Error('Network Error'));
     await useCartStore.getState().submitOrder();
-    expect(useCartStore.getState().error).toBe('Slanje narudžbine nije uspelo.');
+    expect(useCartStore.getState().error).toBe('Slanje porudžbine nije uspelo.');
   });
 });

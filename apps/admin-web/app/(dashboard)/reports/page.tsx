@@ -457,7 +457,7 @@ function ReportsView() {
                       Datum
                     </th>
                     <th scope="col" className="px-4 py-3">
-                      Broj narudžbi
+                      Broj porudžbina
                     </th>
                     <th scope="col" className="px-4 py-3">
                       Bruto prihod

@@ -59,7 +59,7 @@ export function useBoardSync(): void {
       setBoardRef.current(board);
     } catch (err) {
       logger.warn('Učitavanje board-a nije uspjelo', err);
-      setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
+      setErrorRef.current('Nije moguće učitati porudžbine. Pokušavamo ponovo…');
     }
   }, []);
 

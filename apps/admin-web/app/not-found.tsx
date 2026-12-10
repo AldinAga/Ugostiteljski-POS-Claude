@@ -10,7 +10,7 @@ export default function NotFound() {
           href="/"
           className="inline-block px-4 py-2 bg-primary-500 text-on-primary press rounded-md hover:bg-primary-hover transition-colors"
         >
-          Natrag na nadzornu ploču
+          Nazad na pregled
         </Link>
       </div>
     </div>

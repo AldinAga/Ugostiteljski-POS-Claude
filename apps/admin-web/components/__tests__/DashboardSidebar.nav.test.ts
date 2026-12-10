@@ -44,17 +44,17 @@ describe('admin-web sidebar gating', () => {
       'Jedinice mere',
       'Lager',
       'Magacin',
-      'Nabava',
+      'Nabavka',
       'Zaposleni',
       'Izveštaji',
-      'Postavke',
+      'Podešavanja',
       'Poređenje lokacija',
       'Povezivanje restorana',
     ]) {
       expect(visible, hidden).not.toContain(hidden);
     }
     // What the cashier's role does read: the menu and the floor plan.
-    expect(visible).toEqual(['Nadzorna ploča', 'Lokacije', 'Katalog', 'Raspored stolova']);
+    expect(visible).toEqual(['Pregled', 'Lokacije', 'Katalog', 'Raspored stolova']);
   });
 
   it('shows the owner every item', () => {
@@ -64,11 +64,11 @@ describe('admin-web sidebar gating', () => {
 
   it('gates every item except the dashboard on a real key', () => {
     const ungated = navigation.filter((i) => (i.anyOf ?? []).length === 0).map((i) => i.name);
-    expect(ungated).toEqual(['Nadzorna ploča']);
+    expect(ungated).toEqual(['Pregled']);
   });
 
   it('an employee with no permissions sees only the dashboard', () => {
-    expect(names([])).toEqual(['Nadzorna ploča']);
+    expect(names([])).toEqual(['Pregled']);
   });
 });
 

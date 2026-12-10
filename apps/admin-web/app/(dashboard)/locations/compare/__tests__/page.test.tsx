@@ -35,12 +35,12 @@ describe('locations compare table', () => {
     render(<LocationsComparePage />);
     const revenue = screen.getByRole('columnheader', { name: /Promet danas/ });
     expect(revenue.getAttribute('aria-sort')).toBe('descending');
-    const orders = screen.getByRole('columnheader', { name: /Broj narudžbina/ });
+    const orders = screen.getByRole('columnheader', { name: /Broj porudžbina/ });
     expect(orders.getAttribute('aria-sort')).toBe('none');
     expect(screen.getByRole('rowheader', { name: /Beta/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Sortiraj po: Broj narudžbina/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Sortiraj po: Broj porudžbina/ }));
     expect(
-      screen.getByRole('columnheader', { name: /Broj narudžbina/ }).getAttribute('aria-sort')
+      screen.getByRole('columnheader', { name: /Broj porudžbina/ }).getAttribute('aria-sort')
     ).toBe('descending');
     expect(revenue.getAttribute('aria-sort')).toBe('none');
   });

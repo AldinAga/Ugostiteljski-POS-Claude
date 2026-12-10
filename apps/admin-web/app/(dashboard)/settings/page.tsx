@@ -23,7 +23,7 @@ import type { DeliverySettings, WebhookEndpoint } from '@/types';
 
 const MODULE_COPY = {
   intro:
-    'Ovde možete dobrovoljno isključiti modul koji vaš paket omogućava. Ova postavka nikada ne može nadjačati ograničenja paketa ni odluku Centralnog admina. Server još ne vraća trenutno stanje modula ni status pretplate, pa se stanje prikazuje tek posle promene u ovoj sesiji.',
+    'Ovde možete dobrovoljno isključiti modul koji vaš paket omogućava. Ovo podešavanje nikada ne može nadjačati ograničenja paketa ni odluku Centralnog admina. Server još ne vraća trenutno stanje modula ni status pretplate, pa se stanje prikazuje tek posle promene u ovoj sesiji.',
   errorFallback: 'Promena modula nije uspela.',
 };
 
@@ -43,7 +43,7 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <PageHeader title="Postavke" />
+      <PageHeader title="Podešavanja" />
       <TenantProfileSection canEdit={canManageSettings} />
       <BrandingSection canEdit={canManageSettings} />
       {canManageModules ? (
@@ -662,7 +662,7 @@ function WebhookEndpointsSection() {
       </h2>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
         Sistem šalje potpisan POST zahtev na jedan aktivan endpoint kada se dogodi poslovni događaj
-        (npr. nova narudžba). Ako imate više uključenih endpoint-a, koristi se samo prvi —
+        (npr. nova porudžbina). Ako imate više uključenih endpoint-a, koristi se samo prvi —
         isključite neiskorišćene da izbegnete zabunu.
         {enabledCount > 1 && (
           <span className="ml-1 font-medium text-amber-600 dark:text-amber-400">

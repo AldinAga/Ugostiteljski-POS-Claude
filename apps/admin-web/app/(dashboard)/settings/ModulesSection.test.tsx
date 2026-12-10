@@ -45,7 +45,7 @@ const mods = [
   {
     ...base,
     key: 'procurement',
-    name: 'Nabava',
+    name: 'Nabavka',
     effectiveState: false,
     effectiveReason: 'dependency_disabled_by_tenant',
     dependenciesSatisfied: false,

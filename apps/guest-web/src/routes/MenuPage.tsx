@@ -285,7 +285,7 @@ export function MenuPage() {
           <div className="cart-sheet-backdrop" onClick={() => setCartOpen(false)} />
           <div className="cart-sheet" role="dialog" aria-modal="true" aria-label="Korpa">
             <div className="cart-sheet-handle" />
-            <h2 className="cart-sheet-title">Vaša narudžbina</h2>
+            <h2 className="cart-sheet-title">Vaša porudžbina</h2>
 
             <div className="guest-cart-items">
               {items.map((item) => (
@@ -341,7 +341,7 @@ export function MenuPage() {
             >
               {isSubmitting
                 ? 'Slanje…'
-                : `Pošalji narudžbinu (${itemCount}) · ${formatMinor(totalMinor, currency)}`}
+                : `Pošalji porudžbinu (${itemCount}) · ${formatMinor(totalMinor, currency)}`}
             </button>
           </div>
         </>

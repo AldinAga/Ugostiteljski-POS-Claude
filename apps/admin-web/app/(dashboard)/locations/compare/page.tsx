@@ -8,6 +8,7 @@ import { useOwnerDashboard } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { currencyLabel } from '@/lib/money';
 import type { OwnerLocationMetrics } from '@/types';
 
 type SortKey = 'revenue' | 'orderCount' | 'averageTicket' | 'revenueChangePct';
@@ -19,12 +20,12 @@ function parseChangePct(value: string): number {
 }
 
 function formatMoney(value: number) {
-  return `${value.toLocaleString('sr-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} RSD`;
+  return `${value.toLocaleString('sr-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currencyLabel('RSD')}`;
 }
 
 const COLUMNS: { key: SortKey; label: string }[] = [
   { key: 'revenue', label: 'Promet danas' },
-  { key: 'orderCount', label: 'Broj narudžbina' },
+  { key: 'orderCount', label: 'Broj porudžbina' },
   { key: 'averageTicket', label: 'Prosečan račun' },
   { key: 'revenueChangePct', label: 'Trend vs juče' },
 ];
@@ -81,7 +82,7 @@ export default function LocationsComparePage() {
     <div>
       <PageHeader
         title="Poređenje lokacija"
-        description="Promet, broj narudžbina i prosječan račun po lokaciji, danas naspram juče."
+        description="Promet, broj porudžbina i prosečan račun po lokaciji, danas naspram juče."
         actions={
           <Link
             href="/locations"

@@ -365,7 +365,7 @@ export default function ConnectRestaurantPage() {
       <div className="admin-card p-6">
         <PageHeader
           title="Povezivanje restorana"
-          description="Za povezivanje restorana potrebna je dozvola za upravljanje postavkama."
+          description="Za povezivanje restorana potrebna je dozvola za upravljanje podešavanjima."
         />
       </div>
     );
@@ -436,7 +436,7 @@ export default function ConnectRestaurantPage() {
                 Koji restoran povezujete?
               </h2>
               <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-                Gateway radi za jednu lokaciju. Sve narudžbe i uplate sa njega knjiže se na nju.
+                Gateway radi za jednu lokaciju. Sve porudžbine i uplate sa njega knjiže se na nju.
               </p>
             </div>
 

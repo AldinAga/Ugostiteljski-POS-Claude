@@ -73,7 +73,7 @@ export function Header() {
 
         <div className={styles.right}>
           <Link to="/settings" className={styles.settingsLink}>
-            Postavke
+            Podešavanja
           </Link>
           {gateway ? (
             <>
