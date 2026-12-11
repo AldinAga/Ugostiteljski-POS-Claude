@@ -163,3 +163,22 @@
   background: var(--color-accent-fill);
   color: var(--color-on-accent);
 }
+
+.expoLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 64px;
+  padding: 0 var(--spacing-lg);
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--color-text-primary);
+  text-decoration: none;
+  background: var(--color-bg-highlight);
+  border-radius: var(--radius-md);
+}
+
+.expoLink:hover,
+.expoLink:focus {
+  background: var(--color-accent-fill);
+  color: var(--color-on-accent);
+}
