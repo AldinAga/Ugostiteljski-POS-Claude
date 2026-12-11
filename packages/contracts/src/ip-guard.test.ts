@@ -65,6 +65,18 @@ describe('ip-guard', () => {
     expect(isBlockedIPv6(ip)).toBe(blocked)
   );
 
+  // Teredo 2001:0000::/32: client IPv4 is the last 32 bits XOR 0xffffffff.
+  // 10.0.0.1 -> f5ff:fffe; 169.254.169.254 -> 5601:5601 (~a9fe a9fe); 8.8.8.8 -> f7f7:f7f7.
+  it.each([
+    ['2001:0:4136:e378:8000:63bf:f5ff:fffe', true], // client 10.0.0.1
+    ['2001:0:4136:e378:8000:63bf:5601:5601', true], // client 169.254.169.254
+    ['2001:0:4136:e378:8000:63bf:80ff:fffe', true], // client 127.0.0.1
+    ['2001:0:4136:e378:8000:63bf:f7f7:f7f7', false], // client 8.8.8.8
+    ['2001:0:ffff:ffff:ffff:ffff:ffff:ffff', true], // last in /32, client 0.0.0.0
+    ['2001:1::1', false], // first outside the /32 (2001:1::/32 is not Teredo)
+    ['2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff', false], // just below
+  ] as const)('Teredo %s -> blocked=%s', (ip, blocked) => expect(isBlockedIPv6(ip)).toBe(blocked));
+
   it.each(['garbage', '8.8.8.8.x', '1.2.3', '1.2.3.256', '01.2.3.4', '', '1.2.3.4.5'])(
     'treats unparseable IPv4 %j as blocked (fail closed)',
     (ip) => expect(isBlockedIPv4(ip)).toBe(true)
