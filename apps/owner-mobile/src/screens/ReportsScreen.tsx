@@ -25,6 +25,7 @@ import {
   totalDailySales,
 } from '../api/analyticsApi';
 import { accountWord, formatIsoDay, formatMinor, formatQuantity } from '../utils';
+import { AllLocationsReport, buildAllLocationsReport } from '../utils/locationsReport';
 
 const RANGE_OPTIONS: Array<ChipOption<RangePresetKey>> = RANGE_PRESETS.map((preset) => ({
   value: preset.key,
@@ -81,25 +82,52 @@ export function ReportsScreen() {
     [effectiveLocationId, range.from, range.to]
   );
 
+  // "Sve lokacije" on the daily tab sums every site instead of silently
+  // falling back to the first one. By-item and by-employee still need one
+  // location, so those tabs keep the single-location fallback.
+  const multi = scope === 'all' && tab === 'daily' && locations.length > 1;
+  const locationIdsKey = locations.map((loc) => loc.id).join(',');
+
   const load = useCallback(async (): Promise<AnyRow[]> => {
     if (tab === 'daily') return (await analyticsApi.salesDaily(params)).rows;
     if (tab === 'by-item') return (await analyticsApi.salesByItem(params)).rows;
     return (await analyticsApi.salesByEmployee(params)).rows;
   }, [tab, params]);
 
-  const report = useResource<AnyRow[]>({
+  const loadAll = useCallback(async (): Promise<AllLocationsReport> => {
+    const entries = await Promise.all(
+      locations.map(async (loc) => ({
+        locationId: loc.id,
+        locationName: loc.name,
+        rows: (await analyticsApi.salesDaily({ ...params, locationId: loc.id })).rows,
+      }))
+    );
+    return buildAllLocationsReport(entries);
+    // locationIdsKey stands in for `locations`, whose identity changes on every context render.
+  }, [locationIdsKey, params]);
+
+  const single = useResource<AnyRow[]>({
     key: `analytics:${tab}:${effectiveLocationId}:${range.from}:${range.to}`,
     load,
-    enabled: hasLocation,
+    enabled: hasLocation && !multi,
     errorMessage: 'Nije moguće učitati izveštaj.',
   });
 
-  const rows = report.data ?? [];
+  const all = useResource<AllLocationsReport>({
+    key: `analytics:all:${locationIdsKey}:${range.from}:${range.to}`,
+    load: loadAll,
+    enabled: multi,
+    errorMessage: 'Nije moguće učitati izveštaj za sve lokacije.',
+  });
+
+  const report = multi ? all : single;
+  const rows: AnyRow[] = multi ? (all.data?.days ?? []) : (single.data ?? []);
 
   const dailyTotals = useMemo(
     () => (tab === 'daily' ? totalDailySales(rows as DailySalesRow[]) : null),
     [tab, rows]
   );
+  const comparison = multi ? (all.data?.locations ?? []) : [];
 
   const itemRevenueTotal = useMemo(
     () =>
@@ -137,7 +165,7 @@ export function ReportsScreen() {
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.filters}>
         <View style={styles.switcher}>
-          <LocationSwitcher reportLocationName={reportLocation?.name} />
+          <LocationSwitcher reportLocationName={multi ? undefined : reportLocation?.name} />
         </View>
         <FilterChips groupLabel="Izveštaj" options={TAB_OPTIONS} selected={tab} onSelect={setTab} />
         <FilterChips
@@ -185,6 +213,44 @@ export function ReportsScreen() {
                   label="Prosečan račun"
                   value={formatMinor(dailyTotals.averageOrderMinor)}
                 />
+                {comparison.length > 0 && (
+                  <View style={styles.comparison} accessibilityLabel="Poređenje lokacija">
+                    <Text style={[styles.comparisonTitle, { color: theme.colors.text }]}>
+                      Poređenje lokacija
+                    </Text>
+                    {comparison.map((loc) => (
+                      <View
+                        key={loc.locationId}
+                        style={[
+                          styles.row,
+                          {
+                            backgroundColor: theme.colors.surface,
+                            borderColor: theme.colors.border,
+                          },
+                        ]}
+                        accessible
+                        accessibilityLabel={`${loc.locationName}: promet ${formatMinor(loc.totals.grossRevenueMinor)}, ${loc.totals.orderCount} ${accountWord(loc.totals.orderCount)}, učešće ${formatShare(loc.share)}.`}
+                      >
+                        <View style={styles.rowMain}>
+                          <Text style={[styles.rowTitle, { color: theme.colors.text }]}>
+                            {loc.locationName}
+                          </Text>
+                          <Text style={[styles.rowSub, { color: theme.colors.textSecondary }]}>
+                            {loc.totals.orderCount} {accountWord(loc.totals.orderCount)} · prosek{' '}
+                            {formatMinor(loc.totals.averageOrderMinor)} · {formatShare(loc.share)}{' '}
+                            prometa
+                          </Text>
+                        </View>
+                        <Text style={[styles.rowValue, { color: theme.colors.success }]}>
+                          {formatMinor(loc.totals.grossRevenueMinor)}
+                        </Text>
+                      </View>
+                    ))}
+                    <Text style={[styles.comparisonTitle, { color: theme.colors.text }]}>
+                      Po danima
+                    </Text>
+                  </View>
+                )}
               </View>
             ) : null
           }
@@ -306,6 +372,15 @@ const styles = StyleSheet.create({
   totals: {
     gap: 8,
     marginBottom: 12,
+  },
+  comparison: {
+    gap: 8,
+    marginTop: 8,
+  },
+  comparisonTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 4,
   },
   row: {
     flexDirection: 'row',
