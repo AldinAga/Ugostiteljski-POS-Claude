@@ -45,8 +45,8 @@ import { formatMinorMoney } from '@/lib/money';
 import { ModifiersPanel } from '@/components/catalog/ModifiersPanel';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { useModifierGroups, useSyncProductModifierGroups } from '@/hooks/useModifiers';
-import { diffGroupIds, modifierErrorMessage } from '@/lib/modifiers';
-import type { ProductModifierGroupRef } from '@/types/modifiers';
+import { assignedGroupIds, diffGroupIds, modifierErrorMessage } from '@/lib/modifiers';
+import type { ProductModifierFields } from '@/types/modifiers';
 
 const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 dark:focus-visible:ring-primary-300 dark:focus-visible:ring-offset-gray-900';
@@ -827,11 +827,7 @@ function ProductFormModal({
   const groupsQuery = useModifierGroups();
   const syncGroups = useSyncProductModifierGroups();
   const currentGroupIds = useMemo(
-    () =>
-      (
-        (product as (Product & { modifierGroups?: ProductModifierGroupRef[] }) | null)
-          ?.modifierGroups ?? []
-      ).map((g) => g.id),
+    () => assignedGroupIds(product as (Product & ProductModifierFields) | null),
     [product]
   );
   const [groupIds, setGroupIds] = useState<string[]>(currentGroupIds);

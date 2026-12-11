@@ -63,6 +63,7 @@ function GroupForm({
   error: string | null;
 }) {
   const [localError, setLocalError] = useState<string | null>(null);
+  const [unlimited, setUnlimited] = useState(group ? group.maxSelect === null : false);
   const id = group?.id ?? 'new';
 
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -73,6 +74,7 @@ function GroupForm({
       name: String(f.get('name') ?? ''),
       minSelect: String(f.get('minSelect') ?? ''),
       maxSelect: String(f.get('maxSelect') ?? ''),
+      maxUnlimited: unlimited,
       isRequired: f.get('isRequired') === 'on',
     });
     if (!parsed.ok) {
@@ -140,10 +142,20 @@ function GroupForm({
           type="number"
           min="0"
           step="1"
-          required
+          required={!unlimited}
+          disabled={unlimited}
           defaultValue={group?.maxSelect ?? 1}
           className={inputClass}
         />
+        <label className="mt-2 flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+          <input
+            name="maxUnlimited"
+            type="checkbox"
+            checked={unlimited}
+            onChange={(e) => setUnlimited(e.target.checked)}
+          />
+          Neograničeno
+        </label>
       </div>
       <label className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200 sm:col-span-2">
         <input
