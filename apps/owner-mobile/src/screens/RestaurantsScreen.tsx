@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
+import { useBackToTop } from '../components/BackToTop';
 import { restaurantsApi } from '../api/restaurantsApi';
 import { RestaurantListItem } from '../types';
 import { formatCurrency } from '../utils';
@@ -19,6 +20,7 @@ import { NotEntitledState } from '../components/ScreenState';
 
 export function RestaurantsScreen() {
   const { theme } = useTheme();
+  const { scrollProps, button } = useBackToTop();
   const [restaurants, setRestaurants] = useState<RestaurantListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -146,6 +148,7 @@ export function RestaurantsScreen() {
       ) : null}
 
       <FlatList
+        {...scrollProps}
         data={restaurants}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
@@ -219,6 +222,7 @@ export function RestaurantsScreen() {
           </View>
         }
       />
+      {button}
     </View>
   );
 }
