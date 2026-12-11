@@ -12,7 +12,12 @@
 
 /** True for a dotted-quad IPv4 in a range that is not publicly routable. */
 export function isBlockedIPv4(ip: string): boolean {
-  const [a, b] = ip.split('.').map(Number) as [number, number];
+  // Strict dotted quad (no leading zeros, like node:net isIP). Anything else is unparseable and,
+  // as for IPv6, fails closed: a NaN octet would otherwise compare false everywhere and pass.
+  const octet = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+  const parts = ip.split('.');
+  if (parts.length !== 4 || !parts.every((p) => octet.test(p))) return true;
+  const [a, b] = parts.map(Number) as [number, number];
   return (
     a === 0 ||
     a === 10 ||
