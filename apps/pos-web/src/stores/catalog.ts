@@ -17,7 +17,8 @@ export interface ProductModifierGroup {
   id: string;
   name: string;
   minSelect: number;
-  maxSelect: number;
+  /** null = unlimited (no upper bound); minSelect still applies. */
+  maxSelect: number | null;
   isRequired: boolean;
   displayOrder: number;
   modifiers: Array<{

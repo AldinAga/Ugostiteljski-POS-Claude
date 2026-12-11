@@ -587,7 +587,8 @@ export const modifierGroups = pgTable(
     name: varchar('name', { length: 150 }).notNull(),
     code: varchar('code', { length: 50 }).notNull(),
     minSelect: integer('min_select').notNull().default(0),
-    maxSelect: integer('max_select').notNull().default(1),
+    // NULL = no upper bound (migration 0055); minSelect still applies.
+    maxSelect: integer('max_select').default(1),
     isRequired: boolean('is_required').notNull().default(false),
     displayOrder: integer('display_order').notNull().default(0),
     isActive: boolean('is_active').notNull().default(true),

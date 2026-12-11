@@ -16,7 +16,8 @@ export interface CatalogModifierGroup {
   id: string;
   name: string;
   minSelect: number;
-  maxSelect: number;
+  /** null = unlimited: only minSelect constrains the choice. */
+  maxSelect: number | null;
   isRequired: boolean;
   displayOrder: number;
   modifiers: Array<{
@@ -532,7 +533,8 @@ export class CatalogService {
       code: string;
       name: string;
       minSelect?: number;
-      maxSelect?: number;
+      /** null = unlimited (no upper bound); omitted = 1. */
+      maxSelect?: number | null;
       isRequired?: boolean;
       modifiers?: Array<{
         name: string;
@@ -553,7 +555,8 @@ export class CatalogService {
             code: data.code,
             name: data.name,
             minSelect: data.minSelect ?? 0,
-            maxSelect: data.maxSelect ?? 1,
+            // Not `?? 1`: an explicit null must survive as "unlimited".
+            maxSelect: data.maxSelect === undefined ? 1 : data.maxSelect,
             isRequired: data.isRequired ?? false,
             isActive: true,
             createdAt: new Date(),
@@ -635,7 +638,8 @@ export class CatalogService {
       code?: string;
       name?: string;
       minSelect?: number;
-      maxSelect?: number;
+      /** null = unlimited (no upper bound). */
+      maxSelect?: number | null;
       isRequired?: boolean;
       displayOrder?: number;
       isActive?: boolean;
@@ -644,8 +648,10 @@ export class CatalogService {
   ) {
     const existing = await this.findGroupOrThrow(id, tenantId);
     const minSelect = data.minSelect ?? existing.minSelect;
-    const maxSelect = data.maxSelect ?? existing.maxSelect;
-    if (minSelect > maxSelect) {
+    // `??` would turn an explicit null ("unlimited") back into the stored number, so compare to
+    // undefined: undefined keeps the stored value, null means no upper bound.
+    const maxSelect = data.maxSelect === undefined ? existing.maxSelect : data.maxSelect;
+    if (maxSelect !== null && minSelect > maxSelect) {
       throw new BadRequestException('Minimalni broj izbora ne može biti veći od maksimalnog');
     }
 
