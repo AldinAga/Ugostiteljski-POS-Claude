@@ -1,6 +1,7 @@
 import { DEFAULT_COMPLIANCE_MODE } from '@platform/fiscal-rs';
 import type { FiscalComplianceMode, FiscalDocumentStatus } from '@platform/fiscal-rs';
 import { gatewayClient } from '@/api/gatewayClient';
+import { apiClient } from '@/api/client';
 
 // The shared vocabulary lives in the package; the names stay the same for every importer here.
 export type {
@@ -110,6 +111,8 @@ interface ListFiscalProfilesResponse {
    * pointed at an older gateway build still parses the response.
    */
   effectiveComplianceMode?: FiscalComplianceMode;
+  /** A storno above this many minor units needs a supervisor; absent on a gateway older than v26. */
+  stornoApprovalThresholdMinor?: number;
 }
 
 /**
@@ -191,6 +194,62 @@ export async function getFiscalComplianceMode(
     return mode;
   } catch {
     return lastKnownModes.get(cacheKey) ?? UNKNOWN_COMPLIANCE_MODE;
+  }
+}
+
+/**
+ * The location's storno approval threshold in minor units, null when the gateway is older than
+ * the feature (it cannot enforce one either, so the till asks for nothing), and 0 when the
+ * gateway cannot be asked: fail closed, the cashier is asked for a PIN and the gateway decides.
+ */
+export async function getStornoApprovalThreshold(): Promise<number | null> {
+  try {
+    const response = await gatewayClient.get<ListFiscalProfilesResponse>('/fiscal/profiles');
+    return typeof response.stornoApprovalThresholdMinor === 'number'
+      ? response.stornoApprovalThresholdMinor
+      : null;
+  } catch {
+    return 0;
+  }
+}
+
+/** A refused or failed approval request; `message` is the Serbian text for the cashier. */
+export class StornoApprovalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StornoApprovalError';
+  }
+}
+
+export const APPROVAL_OFFLINE_MESSAGE = 'Odobrenje supervizora nije moguće bez veze sa oblakom.';
+export const APPROVAL_REFUSED_MESSAGE = 'PIN nije prihvaćen ili ta osoba ne može da odobri storno.';
+
+/**
+ * Asks the cloud whether `pin` belongs to someone who may approve a storno, for document
+ * `documentId` only. It opens no session. Returns the signed approval the gateway verifies.
+ * Anything that is not a clear answer from the cloud (no response, a 5xx or proxy error) is
+ * 'no connection': the storno is refused, never approved on a guess.
+ */
+export async function requestStornoApproval(pin: string, documentId: string): Promise<string> {
+  try {
+    const res = await apiClient.post<{ approval?: string }>('/auth/approval-assertion', {
+      pin,
+      documentId,
+    });
+    if (!res?.approval) throw new StornoApprovalError(APPROVAL_OFFLINE_MESSAGE);
+    return res.approval;
+  } catch (error) {
+    if (error instanceof StornoApprovalError) throw error;
+    const response = (
+      error as {
+        response?: { status?: number; data?: { code?: unknown; message?: unknown } };
+      } | null
+    )?.response;
+    if (response?.status === 429 && typeof response.data?.message === 'string') {
+      throw new StornoApprovalError(response.data.message);
+    }
+    if (response?.status === 403) throw new StornoApprovalError(APPROVAL_REFUSED_MESSAGE);
+    throw new StornoApprovalError(APPROVAL_OFFLINE_MESSAGE);
   }
 }
 

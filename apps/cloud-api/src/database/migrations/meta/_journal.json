@@ -379,6 +379,13 @@
       "when": 1790100000000,
       "tag": "0053_cash_movement_idempotency",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1790200000000,
+      "tag": "0054_storno_approval",
+      "breakpoints": true
     }
   ]
 }

@@ -102,8 +102,15 @@ there, so:
 
 ## 7. Known limitations
 
-- **Supervisor PIN on Storno is not implemented.** Storno is gated only by the
-  `pos.payments.refund` key in the employee assertion. Grant it sparingly.
+- **Supervisor approval of Storno** (migration 0054, gateway schema v26): see
+  `docs/architecture/fiscal-flows.md` section 6. Voids (payment and item) are NOT covered; they
+  stay gated by the employee assertion alone. The approval needs the cloud once per storno, so
+  with the WAN down a storno above the threshold is refused (by design, no offline bypass).
+  The threshold is set per location through the gateway's `POST /fiscal/profiles`
+  (`stornoApprovalThresholdMinor`, minor units, default 0 = every storno); there is no admin-web
+  field for it yet. Deploy order: cloud (0054) first, then gateway, then tills; a new till on an
+  old gateway keeps the old flow, an old till on a new gateway cannot storno above the threshold
+  (the gateway answers 403 APPROVAL_REQUIRED).
 - Cashier on a gateway document is an employee id, not a name.
 - The recent list shows the last 50 documents of the location (max 100 per call); older bills
   are not reachable from the till.
