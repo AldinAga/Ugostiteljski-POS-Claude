@@ -164,7 +164,7 @@ export function ReportsScreen() {
         <ErrorState message={report.error} onRetry={() => void report.reload()} />
       ) : (
         <FlatList
-        {...scrollProps}
+          {...scrollProps}
           data={rows}
           keyExtractor={(_row, index) => `${tab}-${index}`}
           contentContainerStyle={styles.listContent}
