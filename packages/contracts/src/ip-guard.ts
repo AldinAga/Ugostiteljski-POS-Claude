@@ -75,6 +75,13 @@ export function isBlockedIPv6(ip: string): boolean {
     return zeros(4, 12) ? isBlockedIPv4(v4(12)) : true;
   }
   if (bytes[0] === 0x20 && bytes[1] === 0x02) return isBlockedIPv4(v4(2)); // 6to4 2002::/16
+  if (bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2] === 0 && bytes[3] === 0) {
+    // 2001::/32 Teredo: the client's IPv4 is the last 32 bits with every bit flipped
+    // (RFC 4380), so a relay would deliver to that address; judge it like any IPv4.
+    return isBlockedIPv4(
+      `${bytes[12]! ^ 255}.${bytes[13]! ^ 255}.${bytes[14]! ^ 255}.${bytes[15]! ^ 255}`
+    );
+  }
   const first = (bytes[0]! << 8) | bytes[1]!;
   return (
     (first & 0xfe00) === 0xfc00 || // fc00::/7 ULA
