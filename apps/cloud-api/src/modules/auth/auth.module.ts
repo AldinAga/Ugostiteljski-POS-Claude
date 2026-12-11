@@ -10,6 +10,7 @@ import { PermissionService } from './permission.service';
 import { EmployeeService } from './employee.service';
 import { RbacService } from './rbac.service';
 import { PinAttemptLimiter } from './pin-attempt-limiter';
+import { ApprovalController } from './approval.controller';
 import { RoleController } from './role.controller';
 import { EmployeeController } from './employee.controller';
 import { PermissionGuard } from '../../common/guards/permission.guard';
@@ -114,6 +115,7 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     LoginDiscoveryController,
     RoleController,
     EmployeeController,
+    ApprovalController,
   ],
   exports: [
     RoleService,

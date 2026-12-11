@@ -40,6 +40,16 @@ export const EMPLOYEE_ASSERTION_HEADER = 'x-employee-assertion';
 export const EMPLOYEE_ASSERTION_TYPE = 'pos.employee_assertion';
 export const EMPLOYEE_ASSERTION_SIGNING_PREFIX = 'pos.employee_assertion.v1\n';
 
+/**
+ * SUPERVISOR APPROVAL of a fiscal storno: a second, short (2 min) cloud-signed token that the till
+ * obtains after a supervisor typed a PIN into cloud-api (POST /auth/approval-assertion). The PIN
+ * never reaches this gateway. Same key as the employee assertion, a different prefix and typ, so
+ * no signature is valid as both. Bound to one document and one cashier, and single use here.
+ */
+export const APPROVAL_ASSERTION_HEADER = 'x-approval-assertion';
+export const APPROVAL_ASSERTION_TYPE = 'pos.approval_assertion';
+export const APPROVAL_ASSERTION_SIGNING_PREFIX = 'pos.approval_assertion.v1\n';
+
 /** The permissions the gateway itself enforces; cloud-api puts only these into an assertion. */
 export type GatewayPermission =
   | 'payments.void'
@@ -101,6 +111,30 @@ export type EmployeeAssertionFailure =
   | 'ISSUED_IN_FUTURE'
   | 'EXPIRED';
 
+export type ApprovalFailure =
+  EmployeeAssertionFailure | 'DOCUMENT_MISMATCH' | 'REQUESTER_MISMATCH' | 'REPLAYED';
+
+export type ApprovalResult =
+  | {
+      ok: true;
+      approverId: string;
+      /** Raw token, kept on the document for the cloud to verify. */ assertion: string;
+    }
+  | { ok: false; reason: ApprovalFailure };
+
+interface ApprovalPayload {
+  typ: string;
+  v: number;
+  tenant_id: string;
+  approver_id: string;
+  requester_id: string;
+  action: string;
+  document_id: string;
+  issued_at: string;
+  expires_at: string;
+  nonce: string;
+}
+
 export type EmployeeAssertionResult =
   | {
       ok: true;
@@ -127,6 +161,8 @@ export interface EmployeeAssertionVerifierOptions {
 
 export class EmployeeAssertionVerifier {
   private readonly publicKey: string;
+  /** nonce -> expiry (ms) of approval tokens already used. In memory: a token lives two minutes. */
+  private readonly usedApprovalNonces = new Map<string, number>();
 
   constructor(private readonly options: EmployeeAssertionVerifierOptions) {
     this.publicKey = (options.publicKey ?? '').trim();
@@ -136,6 +172,88 @@ export class EmployeeAssertionVerifier {
           'payment and item void on this gateway will be refused.'
       );
     }
+  }
+
+  /** For tests: how many used approval nonces are held. */
+  approvalNonceCount(): number {
+    return this.usedApprovalNonces.size;
+  }
+
+  /**
+   * Verifies a storno approval and CLAIMS it: the nonce is recorded in the same synchronous step
+   * as the checks that precede it, so two concurrent requests with one token cannot both pass.
+   * A refused attempt records nothing. The approver MAY be the requester (owner decision).
+   *
+   * @param expected the AUTHENTICATED tenant, the document the storno is for (:id), and the
+   *   employee asserted by X-Employee-Assertion.
+   */
+  verifyApproval(
+    raw: string | undefined,
+    expected: { tenantId: string; documentId: string; employeeId: string }
+  ): ApprovalResult {
+    if (!raw) return { ok: false, reason: 'MISSING' };
+    if (!this.publicKey) return { ok: false, reason: 'NO_PUBLIC_KEY' };
+
+    let payload: ApprovalPayload;
+    let signature: string;
+    try {
+      const decoded = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+      payload = decoded?.payload;
+      signature = decoded?.signature;
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        typeof signature !== 'string' ||
+        typeof payload.approver_id !== 'string' ||
+        !payload.approver_id ||
+        typeof payload.requester_id !== 'string' ||
+        typeof payload.document_id !== 'string' ||
+        typeof payload.tenant_id !== 'string' ||
+        typeof payload.nonce !== 'string' ||
+        !payload.nonce ||
+        typeof payload.issued_at !== 'string' ||
+        typeof payload.expires_at !== 'string'
+      ) {
+        return { ok: false, reason: 'MALFORMED' };
+      }
+    } catch {
+      return { ok: false, reason: 'MALFORMED' };
+    }
+
+    const message = APPROVAL_ASSERTION_SIGNING_PREFIX + canonicalize(payload);
+    if (!verifyEd25519Signature(this.publicKey, message, signature)) {
+      return { ok: false, reason: 'INVALID_SIGNATURE' };
+    }
+    if (
+      payload.typ !== APPROVAL_ASSERTION_TYPE ||
+      payload.v !== 1 ||
+      payload.action !== 'fiscal.refund'
+    ) {
+      return { ok: false, reason: 'WRONG_TYPE' };
+    }
+    if (payload.tenant_id !== expected.tenantId) return { ok: false, reason: 'TENANT_MISMATCH' };
+    if (payload.document_id !== expected.documentId) {
+      return { ok: false, reason: 'DOCUMENT_MISMATCH' };
+    }
+    if (payload.requester_id !== expected.employeeId) {
+      return { ok: false, reason: 'REQUESTER_MISMATCH' };
+    }
+    const now = this.options.now().getTime();
+    const issuedAt = new Date(payload.issued_at).getTime();
+    if (Number.isNaN(issuedAt) || issuedAt > now + MAX_ISSUED_AT_SKEW_MS) {
+      return { ok: false, reason: 'ISSUED_IN_FUTURE' };
+    }
+    const expiresAt = new Date(payload.expires_at).getTime();
+    if (Number.isNaN(expiresAt) || expiresAt <= now) return { ok: false, reason: 'EXPIRED' };
+
+    for (const [nonce, until] of this.usedApprovalNonces) {
+      if (until <= now) this.usedApprovalNonces.delete(nonce);
+    }
+    if (this.usedApprovalNonces.has(payload.nonce)) return { ok: false, reason: 'REPLAYED' };
+    this.usedApprovalNonces.set(payload.nonce, expiresAt);
+
+    this.options.observeIssuedAt(new Date(issuedAt));
+    return { ok: true, approverId: payload.approver_id, assertion: raw };
   }
 
   /** @param device the AUTHENTICATED device's tenant -- the assertion must name the same one. */
@@ -283,4 +401,38 @@ export function requireEmployee(
     permissions: result.permissions,
     assertion: result.assertion,
   };
+}
+
+/**
+ * The supervisor who approved this storno, or null after a 403 (callers `if (!approver) return reply`).
+ * Call only when the policy demands one and the cashier is already verified. The wire answer
+ * does not say WHY a token failed (the reason goes to the log), and nothing is claimed on failure.
+ */
+export function requireStornoApproval(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  verifier: EmployeeAssertionVerifier,
+  documentId: string,
+  employeeId: string
+): { approverId: string; assertion: string } | null {
+  const raw = readHeader(request.headers[APPROVAL_ASSERTION_HEADER]);
+  const result = verifier.verifyApproval(raw, {
+    tenantId: request.tenantId ?? '',
+    documentId,
+    employeeId,
+  });
+  if (result.ok) return { approverId: result.approverId, assertion: result.assertion };
+  if (result.reason === 'MISSING') {
+    reply.status(403).send({
+      code: 'APPROVAL_REQUIRED',
+      error: 'Za ovaj storno je potrebno odobrenje supervizora.',
+    });
+    return null;
+  }
+  request.log?.warn?.({ reason: result.reason }, 'Rejected storno approval');
+  reply.status(403).send({
+    code: 'APPROVAL_INVALID',
+    error: 'Odobrenje supervizora nije važeće ili je isteklo. Zatražite ga ponovo.',
+  });
+  return null;
 }

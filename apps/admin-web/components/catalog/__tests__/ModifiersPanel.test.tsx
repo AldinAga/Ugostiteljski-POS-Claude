@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const { updateFn, deleteGroupFn, createFn } = vi.hoisted(() => ({
   updateFn: vi.fn(() => Promise.resolve()),
@@ -42,25 +42,37 @@ describe('ModifiersPanel', () => {
   });
 
   it('Sakrij šalje PATCH isActive:false bez potvrde i bez brisanja', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm');
     render(<ModifiersPanel />);
     fireEvent.click(screen.getByRole('button', { name: /^Sakrij/ }));
     await waitFor(() =>
       expect(updateFn).toHaveBeenCalledWith({ id: 'g1', data: { isActive: false } })
     );
     expect(deleteGroupFn).not.toHaveBeenCalled();
-    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
-  it('Trajno obriši traži potvrdu; odbijanje ne briše', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('Trajno obriši otvara dijalog; Odustani i Escape ne brišu, potvrda briše', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
     render(<ModifiersPanel />);
-    fireEvent.click(screen.getByRole('button', { name: /Trajno obriši/ }));
-    expect(confirmSpy).toHaveBeenCalled();
+    const open = () => fireEvent.click(screen.getByRole('button', { name: /Trajno obriši/ }));
+
+    open();
+    let dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText(/Pečenost/)).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Odustani' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Odustani' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    open();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(deleteGroupFn).not.toHaveBeenCalled();
-    confirmSpy.mockReturnValue(true);
-    fireEvent.click(screen.getByRole('button', { name: /Trajno obriši/ }));
+
+    open();
+    dialog = screen.getByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Trajno obriši' }));
     await waitFor(() => expect(deleteGroupFn).toHaveBeenCalledWith('g1'));
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it('min > max prikazuje grešku i ne šalje zahtev', () => {

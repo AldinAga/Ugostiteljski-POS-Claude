@@ -1,5 +1,5 @@
 import { api } from './client';
-import { BoardResponse, BumpRequest, KDSStation, RecallRequest } from '@/types/kds';
+import { BoardResponse, BumpRequest, ExpoResponse, KDSStation, RecallRequest } from '@/types/kds';
 
 export interface LoginRequest {
   /** Only after the user chose one of the restaurants of a 409 tenant_choice_required. */
@@ -75,4 +75,9 @@ export const managerPinApi = {
 
 export const entitlementApi = {
   getEntitlements: () => api.get<unknown[]>('/entitlements'),
+};
+
+/** Expo pregled: stanje svih stanica po narudžbi (read-only). */
+export const expoApi = {
+  get: (locationId: string) => api.get<ExpoResponse>('/kds/expo', { params: { locationId } }),
 };

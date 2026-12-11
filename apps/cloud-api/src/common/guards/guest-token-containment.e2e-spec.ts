@@ -46,6 +46,16 @@ const stubService = () =>
     }
   );
 
+// attachModifierGroups returns the product list itself (an array); the generic stub answers an
+// object, which the products controller now maps over to drop staff-only fields for guests. The
+// containment assertions here are about the route being reachable, not about its payload.
+const catalogStub = () => {
+  const stub: any = stubService();
+  return new Proxy(stub, {
+    get: (target, key) => (key === 'attachModifierGroups' ? async () => [] : target[key]),
+  });
+};
+
 function call(
   app: INestApplication,
   method: string,
@@ -110,7 +120,7 @@ describe('QR-guest token containment (real guard chain)', () => {
         { provide: MetricsService, useValue: { recordAuthFailure: jest.fn() } },
         { provide: RbacService, useValue: { canAccess: jest.fn(async () => true) } },
         { provide: OrderService, useValue: stubService() },
-        { provide: CatalogService, useValue: stubService() },
+        { provide: CatalogService, useValue: catalogStub() },
         { provide: ObjectStorageService, useValue: stubService() },
         { provide: AuditService, useValue: stubService() },
         {

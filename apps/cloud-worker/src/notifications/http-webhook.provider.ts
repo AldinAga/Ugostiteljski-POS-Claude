@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import {
   checkOutboundUrl,
+  createPinnedFetch,
   defaultLookup,
   describeNetworkError,
   type LookupAll,
@@ -58,7 +59,7 @@ export class HttpWebhookProvider implements WebhookProvider {
   private readonly lookup: LookupAll;
 
   constructor(private readonly options: HttpWebhookProviderOptions) {
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.fetchImpl = options.fetchImpl ?? createPinnedFetch(options.lookupImpl);
     this.now = options.now ?? Date.now;
     this.lookup = options.lookupImpl ?? defaultLookup;
   }

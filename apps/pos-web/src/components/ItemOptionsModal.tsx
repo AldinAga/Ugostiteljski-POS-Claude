@@ -105,9 +105,11 @@ export function ItemOptionsModal({
                   {group.name}
                   {group.isRequired || group.minSelect > 0
                     ? ' · obavezno'
-                    : group.maxSelect > 1
-                      ? ` · do ${group.maxSelect}`
-                      : ''}
+                    : group.maxSelect === null
+                      ? ' · bez ograničenja'
+                      : group.maxSelect > 1
+                        ? ` · do ${group.maxSelect}`
+                        : ''}
                 </span>
                 <div className="item-chips" role="group" aria-label={group.name}>
                   {group.modifiers.map((modifier) => {

@@ -1,12 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TouchButton } from '@/components';
 import {
+  getStornoApprovalThreshold,
   refundFiscalInvoice,
+  requestStornoApproval,
+  StornoApprovalError,
   type FiscalComplianceMode,
   type FiscalDocument,
   type FiscalDocumentListItem,
 } from '@/services/fiscal';
 import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
+import { clearApprovalAssertion, setApprovalAssertion } from '@/utils/approvalAssertion';
 import { formatMinor } from '@/utils/money';
 import { CashOutAction } from './CashOutAction';
 import { DialogShell } from './DialogShell';
@@ -48,6 +52,21 @@ export function RefundDialog({
   const [refundDoc, setRefundDoc] = useState<FiscalDocument | null>(null);
   const [attempted, setAttempted] = useState(false);
   const listCheck = useListCheck(document, 'refund', loadList);
+  // A supervisor is needed when the total EXCEEDS the location's threshold (default 0: always).
+  // null while unknown; the gateway enforces it either way, this only decides what to show.
+  const [threshold, setThreshold] = useState<number | null | undefined>(undefined);
+  const [forceApproval, setForceApproval] = useState(false);
+  const [pin, setPin] = useState('');
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void getStornoApprovalThreshold().then((t) => live && setThreshold(t));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const needsApproval =
+    forceApproval || (typeof threshold === 'number' && document.total_amount_minor > threshold);
 
   // Re-checked here, not only where the button is drawn: a stale list must not offer a second storno.
   const eligibility = refundEligibility(document);
@@ -60,14 +79,41 @@ export function RefundDialog({
 
   async function handleRefund() {
     if (!eligibility.ok || attempted || !employeeId) return;
+    // Not decided yet: the threshold read is in flight, and a storno sent now could skip the PIN.
+    if (threshold === undefined || (needsApproval && pin.length < 4)) return;
     await storno.run(async () => {
+      setApprovalError(null);
+      setOutcome(null);
+      if (needsApproval) {
+        // The PIN goes to the cloud once, for this document, and is dropped at once.
+        const typed = pin;
+        setPin('');
+        try {
+          setApprovalAssertion(await requestStornoApproval(typed, document.id));
+        } catch (error) {
+          // Nothing reached the gateway: the cashier may try again.
+          setApprovalError(
+            error instanceof StornoApprovalError ? error.message : 'Odobrenje nije uspelo.'
+          );
+          return;
+        }
+      }
       setAttempted(true);
       try {
         const result = await refundFiscalInvoice(document.id, employeeId);
         setRefundDoc(result);
         setOutcome(resolveFiscalUiOutcome(mode, result, 'refund'));
       } catch (error) {
+        const code = (error as { response?: { data?: { code?: unknown } } } | null)?.response?.data
+          ?.code;
+        if (code === 'APPROVAL_REQUIRED' || code === 'APPROVAL_INVALID') {
+          // The gateway refused BEFORE issuing anything: ask for (another) approval and allow a retry.
+          setForceApproval(true);
+          setAttempted(false);
+        }
         setOutcome(outcomeFromError(error, mode, 'refund'));
+      } finally {
+        clearApprovalAssertion();
       }
     });
   }
@@ -93,6 +139,24 @@ export function RefundDialog({
               Storniraćete fiskalni račun br. {document.invoice_number} od {when}, iznos {amount}.
               Ova radnja se ne može poništiti.
             </p>
+          )}
+          {eligibility.ok && !attempted && needsApproval && (
+            <div>
+              <label>
+                <span>Unesite PIN supervizora</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-label="PIN supervizora"
+                  maxLength={12}
+                  value={pin}
+                  disabled={storno.busy}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                />
+              </label>
+              {approvalError && <p role="alert">{approvalError}</p>}
+            </div>
           )}
           {storno.busy && <p role="status">Fiskalizacija storna…</p>}
           {outcome && <OutcomeNotice outcome={outcome} />}
@@ -129,7 +193,7 @@ export function RefundDialog({
             <TouchButton
               variant="danger"
               size="lg"
-              disabled={storno.busy}
+              disabled={storno.busy || threshold === undefined || (needsApproval && pin.length < 4)}
               onClick={() => void handleRefund()}
             >
               Storniraj

@@ -70,6 +70,11 @@ jobs:
           if [ -z "${{ secrets.BACKUP_GPG_PRIVATE_KEY }}" ] && [ -z "${{ secrets.BACKUP_GPG_PASSPHRASE }}" ]; then
             missing+=("BACKUP_GPG_PRIVATE_KEY or BACKUP_GPG_PASSPHRASE")
           fi
+          # The `secrets` context is not allowed in a step's `if:`, so the
+          # GPG import step below gates on this output instead.
+          if [ -n "${{ secrets.BACKUP_GPG_PRIVATE_KEY }}" ]; then
+            echo "has_gpg_private_key=true" >> "$GITHUB_OUTPUT"
+          fi
 
           if [ "${#missing[@]}" -gt 0 ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
@@ -95,7 +100,7 @@ jobs:
           sudo ./aws/install --update
 
       - name: Import GPG private key (asymmetric backups only)
-        if: steps.config.outputs.configured == 'true' && secrets.BACKUP_GPG_PRIVATE_KEY != ''
+        if: steps.config.outputs.configured == 'true' && steps.config.outputs.has_gpg_private_key == 'true'
         run: echo "${{ secrets.BACKUP_GPG_PRIVATE_KEY }}" | gpg --batch --import
 
       - name: Wait for scratch Postgres

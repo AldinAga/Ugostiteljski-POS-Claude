@@ -134,6 +134,15 @@ describe('modifierSelection', () => {
     });
   });
 
+  it('an unlimited group (maxSelect null) is multi-select with no ceiling, never single-choice', () => {
+    const unlimited: ProductModifierGroup = { ...extras, maxSelect: null };
+    let s = initialSelection([unlimited]);
+    for (const id of ['m-a', 'm-b', 'm-c']) s = toggleModifier([unlimited], s, 'g-x', id);
+    expect(s['g-x']).toEqual(['m-a', 'm-b', 'm-c']);
+    s = toggleModifier([unlimited], s, 'g-x', 'm-b');
+    expect(s['g-x']).toEqual(['m-a', 'm-c']);
+  });
+
   it('quick notes toggle in and out of the note text; the note is trimmed and capped at 200', () => {
     let note = toggleQuickNote('', 'Bez luka');
     note = toggleQuickNote(note, 'Ljuto');

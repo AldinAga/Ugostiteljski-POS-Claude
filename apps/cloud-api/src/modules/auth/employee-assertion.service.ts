@@ -38,6 +38,15 @@ export const GATEWAY_ENFORCED_PERMISSIONS = [
   'pos.fiscal.copy',
 ] as const;
 
+/**
+ * Supervisor approval of one fiscal storno. A different prefix and `typ` from the employee
+ * assertion (domain separation, pinned by literal in both suites) and the same key, so no new
+ * secret reaches the gateway. Bound to one document and one requester and valid for two minutes:
+ * it is never refreshed or cached by the till.
+ */
+export const APPROVAL_ASSERTION_SIGNING_PREFIX = 'pos.approval_assertion.v1\n';
+export const APPROVAL_ASSERTION_TTL_MS = 2 * 60 * 1000;
+
 /** One shift: long enough to keep voiding through a WAN outage, short enough to bound a leak. */
 export const EMPLOYEE_ASSERTION_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -74,6 +83,27 @@ interface AssertionPayload {
   expires_at: string;
   nonce: string;
   key_id: string;
+}
+
+interface ApprovalPayload {
+  typ: string;
+  v: number;
+  tenant_id: string;
+  approver_id: string;
+  requester_id: string;
+  action: string;
+  document_id: string;
+  issued_at: string;
+  expires_at: string;
+  nonce: string;
+  key_id: string;
+}
+
+export interface ApprovalClaim {
+  tenantId: string;
+  approverId: string;
+  requesterId: string;
+  documentId: string;
 }
 
 export type AssertionVerification =
@@ -128,6 +158,97 @@ export class EmployeeAssertionService {
       assertion: Buffer.from(JSON.stringify({ payload, signature }), 'utf8').toString('base64url'),
       expiresAt: payload.expires_at,
     };
+  }
+
+  /** The approver's PIN was checked by the caller; this only signs, for an active approver. */
+  async issueApproval(claim: ApprovalClaim): Promise<{ approval: string; expiresAt: string }> {
+    const { privateKey, keyId } = this.signingKey();
+    if (!(await this.employees.findActiveInActiveTenant(claim.tenantId, claim.approverId))) {
+      throw new ForbiddenException('Zaposleni ili firma nisu aktivni.');
+    }
+    const issuedAt = new Date();
+    const payload: ApprovalPayload = {
+      typ: 'pos.approval_assertion',
+      v: 1,
+      tenant_id: claim.tenantId,
+      approver_id: claim.approverId,
+      requester_id: claim.requesterId,
+      action: 'fiscal.refund',
+      document_id: claim.documentId,
+      issued_at: issuedAt.toISOString(),
+      expires_at: new Date(issuedAt.getTime() + APPROVAL_ASSERTION_TTL_MS).toISOString(),
+      nonce: crypto.randomUUID(),
+      key_id: keyId,
+    };
+    const signature = this.ed25519.sign(
+      privateKey,
+      APPROVAL_ASSERTION_SIGNING_PREFIX + canonicalize(payload)
+    );
+    return {
+      approval: Buffer.from(JSON.stringify({ payload, signature }), 'utf8').toString('base64url'),
+      expiresAt: payload.expires_at,
+    };
+  }
+
+  /**
+   * Checks an approval carried back in a fiscal event: signature, type, tenant, approver and
+   * requester. The validity window is the gateway's check at storno time; a storno that is retried
+   * for hours must not lose its approver here. The document binding is not re-checked either: the
+   * event describes the storno document, the token names the ORIGINAL.
+   */
+  verifyApproval(
+    raw: string,
+    expected: Omit<ApprovalClaim, 'documentId'> & { documentId?: string }
+  ): { ok: true } | { ok: false; reason: string } {
+    const { privateKey } = this.signingKey();
+    let payload: ApprovalPayload;
+    let signature: string;
+    try {
+      const decoded = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+      payload = decoded?.payload;
+      signature = decoded?.signature;
+      if (!payload || typeof payload !== 'object' || typeof signature !== 'string') {
+        return { ok: false, reason: 'MALFORMED' };
+      }
+    } catch {
+      return { ok: false, reason: 'MALFORMED' };
+    }
+    let valid = false;
+    try {
+      valid = crypto.verify(
+        null,
+        Buffer.from(APPROVAL_ASSERTION_SIGNING_PREFIX + canonicalize(payload), 'utf8'),
+        crypto.createPublicKey(
+          crypto.createPrivateKey({
+            key: Buffer.from(privateKey, 'base64'),
+            format: 'der',
+            type: 'pkcs8',
+          })
+        ),
+        Buffer.from(signature, 'base64')
+      );
+    } catch {
+      valid = false;
+    }
+    if (!valid) return { ok: false, reason: 'INVALID_SIGNATURE' };
+    if (
+      payload.typ !== 'pos.approval_assertion' ||
+      payload.v !== 1 ||
+      payload.action !== 'fiscal.refund'
+    ) {
+      return { ok: false, reason: 'WRONG_TYPE' };
+    }
+    if (payload.tenant_id !== expected.tenantId) return { ok: false, reason: 'TENANT_MISMATCH' };
+    if (payload.approver_id !== expected.approverId) {
+      return { ok: false, reason: 'APPROVER_MISMATCH' };
+    }
+    if (payload.requester_id !== expected.requesterId) {
+      return { ok: false, reason: 'REQUESTER_MISMATCH' };
+    }
+    if (expected.documentId !== undefined && payload.document_id !== expected.documentId) {
+      return { ok: false, reason: 'DOCUMENT_MISMATCH' };
+    }
+    return { ok: true };
   }
 
   /**

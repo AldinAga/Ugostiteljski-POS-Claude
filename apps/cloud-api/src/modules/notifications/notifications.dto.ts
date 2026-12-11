@@ -89,6 +89,71 @@ export class SetNotificationPreferenceDto {
 // uniqueness constraint on (tenant_id, enabled).
 // ---------------------------------------------------------------------------
 
+function isInternalV4(ip: string): boolean {
+  const [a, b] = ip.split('.').map(Number) as [number, number];
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && (b === 168 || b === 0)) ||
+    (a === 198 && (b === 18 || b === 19))
+  );
+}
+
+/** Expands an IPv6 literal (incl. a trailing dotted IPv4) to 16 bytes, or null if malformed. */
+function parseIPv6(v: string): number[] | null {
+  let s = v;
+  const tail = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (tail) {
+    const [p, q, r, t] = tail.slice(1).map(Number) as [number, number, number, number];
+    s = s.slice(0, tail.index) + ((p << 8) | q).toString(16) + ':' + ((r << 8) | t).toString(16);
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const rest = halves[1] ? halves[1].split(':') : [];
+  const fill = 8 - head.length - rest.length;
+  if (halves.length === 1 ? head.length !== 8 : fill < 1) return null; // '::' stands for >= 1 group
+  const groups = [...head, ...Array<string>(halves.length === 2 ? fill : 0).fill('0'), ...rest];
+  const bytes: number[] = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    const n = parseInt(g, 16);
+    bytes.push(n >> 8, n & 255);
+  }
+  return bytes.length === 16 ? bytes : null;
+}
+
+// Same ranges as apps/cloud-worker isBlockedAddress (the delivery-time check); the two
+// packages share no code, so keep them in step.
+function isInternalV6(ip: string): boolean {
+  const bytes = parseIPv6(ip);
+  if (!bytes) return true; // unparseable: fail closed
+  const v4 = (o: number) => `${bytes[o]}.${bytes[o + 1]}.${bytes[o + 2]}.${bytes[o + 3]}`;
+  const zeros = (from: number, to: number) => bytes.slice(from, to).every((x) => x === 0);
+  if (zeros(0, 12)) return isInternalV4(v4(12)); // ::/96, :: and ::1
+  if (zeros(0, 10) && bytes[10] === 255 && bytes[11] === 255) return isInternalV4(v4(12)); // mapped
+  if (zeros(0, 8) && bytes[8] === 255 && bytes[9] === 255 && zeros(10, 12)) {
+    return isInternalV4(v4(12)); // ::ffff:0:0:0/96 SIIT-translated
+  }
+  if (bytes[0] === 0 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b) {
+    // 64:ff9b::/96 NAT64 carries an IPv4; 64:ff9b:1::/48 is local-use space, refused.
+    return zeros(4, 12) ? isInternalV4(v4(12)) : true;
+  }
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) return isInternalV4(v4(2)); // 6to4
+  const first = (bytes[0]! << 8) | bytes[1]!;
+  return (
+    (first & 0xfe00) === 0xfc00 ||
+    (first & 0xffc0) === 0xfe80 ||
+    (first & 0xffc0) === 0xfec0 ||
+    (first & 0xff00) === 0xff00
+  );
+}
+
 /**
  * SSRF guard at write time: https only, a real hostname with a TLD, and no IP
  * literal in loopback / RFC1918 / link-local (incl. 169.254.169.254) / CGNAT /
@@ -104,31 +169,14 @@ export function isPublicWebhookUrl(raw: unknown): boolean {
     return false;
   }
   if (u.protocol !== 'https:') return false;
-  const host = u.hostname.replace(/^[|]$/g, '').toLowerCase();
+  // userinfo would become an Authorization header on delivery, and hides the real host in logs.
+  if (u.username || u.password) return false;
+  // URL keeps the brackets on an IPv6 host; without stripping them isIP() never matched and
+  // IPv6 literals were only rejected by accident (no dot in the host).
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   const kind = isIP(host);
-  if (kind === 4) {
-    const [a, b] = host.split('.').map(Number) as [number, number];
-    return !(
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || b === 0)) ||
-      (a === 198 && (b === 18 || b === 19))
-    );
-  }
-  if (kind === 6) {
-    if (host === '::' || host === '::1' || host.startsWith('::ffff:')) return false;
-    const first = parseInt(host.split(':')[0] || '0', 16);
-    return !(
-      (first & 0xfe00) === 0xfc00 ||
-      (first & 0xffc0) === 0xfe80 ||
-      (first & 0xff00) === 0xff00
-    );
-  }
+  if (kind === 4) return !isInternalV4(host);
+  if (kind === 6) return !isInternalV6(host);
   return (
     host.includes('.') &&
     !host.endsWith('.localhost') &&

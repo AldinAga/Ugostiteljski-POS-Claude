@@ -28,7 +28,7 @@ export const isSafeBundleFile = (f: unknown): f is string =>
  * fields (bundleBytes, nodeAbi). The release step signs it; we serve it verbatim and never
  * touch a field, because every field is inside the signed payload.
  */
-interface Manifest {
+export interface Manifest {
   version: string;
   channel: string;
   bundleUrl: string;

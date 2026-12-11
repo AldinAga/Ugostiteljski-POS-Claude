@@ -71,7 +71,7 @@ function jsColumnName(col: any): string {
 
 interface Constraint {
   col: string;
-  op: 'eq';
+  op: 'eq' | 'in';
   values: any[];
 }
 
@@ -83,9 +83,14 @@ function collectConstraints(cond: any): Constraint[] {
   function walk(node: any): void {
     if (!node || !Array.isArray(node.queryChunks)) return;
     let col: string | null = null;
+    let isIn = false;
     const values: any[] = [];
     for (const chunk of node.queryChunks) {
-      if (isColumnChunk(chunk)) {
+      if (Array.isArray(chunk)) {
+        // inArray(col, ids): drizzle puts the bound ids in one array chunk.
+        isIn = true;
+        for (const p of chunk) if (isParamChunk(p)) values.push(p.value);
+      } else if (isColumnChunk(chunk)) {
         col = jsColumnName(chunk);
       } else if (isParamChunk(chunk)) {
         values.push(chunk.value);
@@ -93,12 +98,13 @@ function collectConstraints(cond: any): Constraint[] {
         walk(chunk);
       }
     }
-    if (col !== null) out.push({ col, op: 'eq', values });
+    if (col !== null) out.push({ col, op: isIn ? 'in' : 'eq', values });
   }
 }
 
 function matchRow(row: Row, c: Constraint): boolean {
   const actual = row[c.col];
+  if (c.op === 'in') return c.values.includes(actual);
   return c.values.length > 0 && c.values[0] === actual;
 }
 
@@ -143,10 +149,13 @@ function createStore() {
 
   const projectRows = (rows: Row[], projection?: any): Row[] => {
     if (!projection) return rows;
-    return rows.map(() => {
+    return rows.map((row) => {
       const out: Row = {};
       for (const [k, v] of Object.entries(projection)) {
-        if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
+        if (isColumnChunk(v)) {
+          // select({ id: products.id }): the row's own value, as the real driver returns it.
+          out[k] = row[jsColumnName(v)];
+        } else if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
           const text = (v as any).queryChunks
             .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
             .join(' ');
@@ -458,6 +467,9 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
       const header = req.headers['x-tenant-id'];
       const resolved = Array.isArray(header) ? header[0] : header;
       req.tenantId = resolved || TENANT;
+      // Stands in for JwtAuthGuard marking a QR-guest session (request.guestTableId).
+      const guestTable = req.headers['x-test-guest-table'];
+      if (guestTable) req.guestTableId = Array.isArray(guestTable) ? guestTable[0] : guestTable;
       next();
     });
     app.setGlobalPrefix('api/v1');
@@ -649,6 +661,18 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
       });
       // The list attaches modifier groups (empty: this product has no links).
       expect(res.body.data[0].modifierGroups).toEqual([]);
+      expect(res.body.data[0].assignedModifierGroupIds).toEqual([]);
+    });
+
+    it('GET /products — QR gost ne dobija assignedModifierGroupIds, ostalo ostaje isto', async () => {
+      const staff = await httpCall(app, 'GET', `${BASE}/products?page=1&limit=20`);
+      const guest = await httpCall(app, 'GET', `${BASE}/products?page=1&limit=20`, undefined, {
+        'x-test-guest-table': 'table-1',
+      });
+      expect(guest.status).toBe(200);
+      expect(guest.body.data[0]).not.toHaveProperty('assignedModifierGroupIds');
+      const { assignedModifierGroupIds: _staffOnly, ...staffRest } = staff.body.data[0];
+      expect(guest.body.data[0]).toEqual(staffRest);
     });
 
     it('GET /products/:id — vraća proizvod sa varijantama i grupama', async () => {
