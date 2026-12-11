@@ -354,11 +354,11 @@ export class CreateModifierGroupDto {
   @Min(0)
   minSelect?: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true, description: 'null = unlimited (no upper bound)' })
   @IsOptional()
   @IsInt()
   @Min(0)
-  maxSelect?: number;
+  maxSelect?: number | null;
 
   @ApiPropertyOptional({ default: false })
   @IsOptional()
@@ -392,11 +392,11 @@ export class UpdateModifierGroupDto {
   @Min(0)
   minSelect?: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true, description: 'null = unlimited (no upper bound)' })
   @IsOptional()
   @IsInt()
   @Min(0)
-  maxSelect?: number;
+  maxSelect?: number | null;
 
   @ApiPropertyOptional()
   @IsOptional()

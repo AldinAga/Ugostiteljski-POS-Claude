@@ -8,6 +8,7 @@
 import { AxiosHeaders, type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  APPROVAL_ASSERTION_HEADER,
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_ID_HEADER,
   EMPLOYEE_ASSERTION_HEADER,
@@ -19,6 +20,7 @@ import {
 } from './gatewayClient';
 import { readDeviceCredential, saveDeviceCredential } from '@/utils/deviceCredential';
 import { clearEmployeeAssertion, setEmployeeAssertion } from '@/utils/employeeAssertion';
+import { clearApprovalAssertion, setApprovalAssertion } from '@/utils/approvalAssertion';
 
 function requestConfig(url: string): InternalAxiosRequestConfig {
   return { url, headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
@@ -235,5 +237,46 @@ describe('handleGatewayUnauthorized', () => {
 
     expect(readDeviceCredential()).toBeNull();
     expect(window.location.href).toBe('http://localhost/pairing');
+  });
+});
+
+describe('withDeviceAuthHeaders — storno approval', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearApprovalAssertion();
+  });
+  afterEach(() => clearApprovalAssertion());
+
+  it('sends X-Approval-Assertion on the refund route only', () => {
+    saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+    setApprovalAssertion('approval-1');
+    expect(
+      withDeviceAuthHeaders(requestConfig('/fiscal/invoices/doc-1/refund')).headers.get(
+        APPROVAL_ASSERTION_HEADER
+      )
+    ).toBe('approval-1');
+  });
+
+  it.each([
+    '/fiscal/invoices/doc-1/copy',
+    '/fiscal/invoices',
+    '/fiscal/profiles',
+    '/orders/o-1/payments/p-1/void',
+    '/print/jobs',
+  ])('does not send it on %s (a bearer token goes only where it is needed)', (url) => {
+    setApprovalAssertion('approval-1');
+    expect(
+      withDeviceAuthHeaders(requestConfig(url)).headers.get(APPROVAL_ASSERTION_HEADER)
+    ).toBeFalsy();
+  });
+
+  it('sends nothing once the approval has been cleared', () => {
+    setApprovalAssertion('approval-1');
+    clearApprovalAssertion();
+    expect(
+      withDeviceAuthHeaders(requestConfig('/fiscal/invoices/doc-1/refund')).headers.get(
+        APPROVAL_ASSERTION_HEADER
+      )
+    ).toBeFalsy();
   });
 });

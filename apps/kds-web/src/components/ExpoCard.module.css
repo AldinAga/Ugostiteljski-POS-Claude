@@ -1,0 +1,94 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-lg);
+  border: 2px solid var(--color-border);
+  overflow: clip;
+  min-width: 0;
+}
+
+/* Border and banner text both say "ready"; colour is never the only signal. */
+.allReady {
+  border-color: var(--color-ready);
+  box-shadow: 0 0 0 2px var(--color-ready);
+}
+
+.banner {
+  padding: var(--spacing-sm) var(--spacing-lg);
+  background: var(--color-ready);
+  color: var(--color-on-status);
+  font-size: var(--font-size-xl);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  color: var(--color-text-primary);
+}
+
+.area {
+  font-size: var(--font-size-md);
+  color: var(--color-text-secondary);
+}
+
+.elapsed {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+
+.chips {
+  list-style: none;
+  margin: 0;
+  padding: var(--spacing-md) var(--spacing-lg);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.chip {
+  display: flex;
+  flex-direction: column;
+  min-height: 64px;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-highlight);
+  color: var(--color-text-primary);
+  border: 2px solid var(--color-border-strong);
+}
+
+.chipReady {
+  background: var(--color-ready-soft);
+  border-color: var(--color-ready);
+}
+
+.chipName {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+}
+
+.chipStatus {
+  font-size: var(--font-size-md);
+  color: var(--color-text-secondary);
+}
+
+.chipReady .chipStatus {
+  color: var(--color-ready);
+  font-weight: 700;
+}

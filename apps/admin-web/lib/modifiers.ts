@@ -15,13 +15,17 @@ export type ParsedGroup =
         code: string;
         name: string;
         minSelect: number;
-        maxSelect?: number;
+        maxSelect: number;
         isRequired: boolean;
       };
     }
   | { ok: false; error: string };
 
-/** Provera forme grupe pre slanja: obavezna polja, celi brojevi >= 0 i min <= max. */
+/**
+ * Provera forme grupe pre slanja: obavezna polja, celi brojevi >= 0 i min <= max.
+ * Najveći broj izbora je obavezan: kolona max_select je NOT NULL (podrazumevano 1) i narudžbina
+ * se odbija kad izbora ima više od toga, pa "prazno = bez ograničenja" backend ne poznaje.
+ */
 export function parseGroupForm(v: GroupFormValues): ParsedGroup {
   const code = v.code.trim();
   const name = v.name.trim();
@@ -31,15 +35,13 @@ export function parseGroupForm(v: GroupFormValues): ParsedGroup {
   const min = v.minSelect.trim() === '' ? 0 : toInt(v.minSelect);
   if (min === null)
     return { ok: false, error: 'Najmanji broj izbora mora biti ceo broj (0 ili veći).' };
-  let max: number | undefined;
-  if (v.maxSelect.trim() !== '') {
-    const parsed = toInt(v.maxSelect);
-    if (parsed === null)
-      return { ok: false, error: 'Najveći broj izbora mora biti ceo broj (0 ili veći).' };
-    max = parsed;
-  }
-  if (max !== undefined && min > max)
-    return { ok: false, error: 'Najmanji broj izbora ne može biti veći od najvećeg.' };
+  const max = toInt(v.maxSelect);
+  if (max === null)
+    return {
+      ok: false,
+      error: 'Najveći broj izbora je obavezan i mora biti ceo broj (0 ili veći).',
+    };
+  if (min > max) return { ok: false, error: 'Najmanji broj izbora ne može biti veći od najvećeg.' };
   return {
     ok: true,
     value: { code, name, minSelect: min, maxSelect: max, isRequired: v.isRequired },

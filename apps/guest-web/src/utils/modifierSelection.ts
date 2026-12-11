@@ -47,7 +47,10 @@ export function defaultSelection(groups: ProductModifierGroup[]): Selection {
       const pre = mustChoose(g) ? (defaults[0] ?? mods[0]) : defaults[0];
       selection[g.id] = pre ? [pre.id] : [];
     } else {
-      selection[g.id] = defaults.slice(0, g.maxSelect).map((m) => m.id);
+      // null = unlimited. slice(0, null) would be slice(0, 0) and silently drop every default.
+      selection[g.id] = (g.maxSelect === null ? defaults : defaults.slice(0, g.maxSelect)).map(
+        (m) => m.id
+      );
     }
   }
   return selection;
@@ -66,7 +69,8 @@ export function toggleModifier(
     next = on ? (mustChoose(group) ? current : []) : [modifierId];
   } else if (on) {
     next = current.filter((id) => id !== modifierId);
-  } else if (current.length >= group.maxSelect) {
+  } else if (group.maxSelect !== null && current.length >= group.maxSelect) {
+    // (null = unlimited: `length >= null` is `length >= 0`, i.e. always true, so it needs the guard)
     next = current;
   } else {
     next = [...current, modifierId];

@@ -155,6 +155,8 @@ export interface FiscalDocumentSummary {
 export interface FiscalEmployee {
   employeeId: string;
   assertion: string;
+  /** Who approved a storno with a supervisor PIN, and the verified raw approval token. */
+  approval?: { approverId: string; assertion: string };
 }
 
 export type FlowResult =
@@ -336,8 +338,8 @@ export class FiscalizationService {
         `INSERT INTO fiscal_documents (
            id, tenant_id, location_id, order_id, invoice_type, transaction_type,
            total_amount_minor, referent_document_number, request_payload, status, attempt_count,
-           employee_id, employee_assertion, payments
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`
+           employee_id, employee_assertion, payments, approved_by_employee_id, approval_assertion
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)`
       )
       .run(
         row.id,
@@ -351,7 +353,9 @@ export class FiscalizationService {
         row.requestPayloadJson,
         row.employee?.employeeId ?? null,
         row.employee?.assertion ?? null,
-        row.paymentsJson
+        row.paymentsJson,
+        row.employee?.approval?.approverId ?? null,
+        row.employee?.approval?.assertion ?? null
       );
   }
 
@@ -664,6 +668,30 @@ export class FiscalizationService {
     return row ?? null;
   }
 
+  /**
+   * Whether a storno of this document needs a supervisor's approval: only when it could be issued
+   * at all (a succeeded sale) and its total EXCEEDS the location's threshold. False for a document
+   * outside the scope, so the refund itself answers 404 and the route never reveals that another
+   * tenant's document exists. No profile is not a case for approval: the storno itself is refused.
+   */
+  stornoApprovalRequired(scope: FiscalScope, documentId: string): boolean {
+    const original = this.getScoped(scope, documentId);
+    if (!original) return false;
+    if (
+      original.transaction_type !== 'Sale' ||
+      (original.invoice_type !== 'Normal' && original.invoice_type !== 'Advance') ||
+      original.status !== 'succeeded' ||
+      !original.invoice_number
+    ) {
+      return false;
+    }
+    // No profile: the storno answers FISCAL_PROFILE_NOT_CONFIGURED and issues nothing, so there
+    // is nothing for a supervisor to approve.
+    const profile = this.getActiveProfile(original.tenant_id, original.location_id);
+    if (!profile) return false;
+    return original.total_amount_minor > (profile.storno_approval_threshold_minor ?? 0);
+  }
+
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {
     const row = this.db
       .prepare(
@@ -679,15 +707,24 @@ export class FiscalizationService {
    * this SQLite row (Phase 5 spec §49-51); see HttpFiscalizationProvider for how the ref is
    * resolved to the real value from process.env at call time.
    */
-  upsertProfile(profile: Omit<FiscalProfileRow, 'created_at' | 'updated_at'>): FiscalProfileRow {
+  upsertProfile(
+    profile: Omit<
+      FiscalProfileRow,
+      'created_at' | 'updated_at' | 'storno_approval_threshold_minor'
+    > & {
+      /** Omitted on an update keeps the stored value; on insert it defaults to 0 (always). */
+      storno_approval_threshold_minor?: number;
+    }
+  ): FiscalProfileRow {
     this.db
       .prepare(
-        `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, base_url, api_key_ref, pfr_type, business_name, tin, active, fiscal_compliance_mode)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, base_url, api_key_ref, pfr_type, business_name, tin, active, fiscal_compliance_mode, storno_approval_threshold_minor)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0))
          ON CONFLICT(id) DO UPDATE SET
            provider = excluded.provider, base_url = excluded.base_url, api_key_ref = excluded.api_key_ref,
            pfr_type = excluded.pfr_type, business_name = excluded.business_name, tin = excluded.tin,
            active = excluded.active, fiscal_compliance_mode = excluded.fiscal_compliance_mode,
+           storno_approval_threshold_minor = COALESCE(?, storno_approval_threshold_minor),
            updated_at = datetime('now')`
       )
       .run(
@@ -703,7 +740,9 @@ export class FiscalizationService {
         profile.active,
         // Fail closed (schema v11): an omitted mode means "not configured", and the not-
         // configured state must be the BLOCKING one for a legally-mandated receipt.
-        profile.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE
+        profile.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE,
+        profile.storno_approval_threshold_minor ?? null,
+        profile.storno_approval_threshold_minor ?? null
       );
     // Evict the memoised provider instance: base_url / api_key_ref / provider may all have
     // changed, and a stale instance would keep talking to the old backend (or keep issuing

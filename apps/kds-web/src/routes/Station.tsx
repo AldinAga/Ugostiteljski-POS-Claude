@@ -85,6 +85,9 @@ export function Station() {
         </div>
 
         <div className={styles.topRight}>
+          <Link to="/expo" className={styles.expoLink}>
+            Expo
+          </Link>
           <span className={styles.clock}>
             {new Date(now).toLocaleTimeString('hr-HR', {
               hour: '2-digit',

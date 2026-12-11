@@ -10,7 +10,7 @@ const base = {
   code: 'pecenost',
   name: 'Pečenost',
   minSelect: '0',
-  maxSelect: '',
+  maxSelect: '1',
   isRequired: false,
 };
 
@@ -19,10 +19,14 @@ describe('parseGroupForm', () => {
     const r = parseGroupForm({ ...base, minSelect: '3', maxSelect: '2' });
     expect(r.ok).toBe(false);
   });
-  it('prihvata min == max i prazan max', () => {
+  it('prihvata min == max i šalje najviše kao broj', () => {
     expect(parseGroupForm({ ...base, minSelect: '1', maxSelect: '1' }).ok).toBe(true);
-    const r = parseGroupForm(base);
-    expect(r.ok && r.value.maxSelect).toBeUndefined();
+    const r = parseGroupForm({ ...base, maxSelect: '3' });
+    expect(r.ok && r.value.maxSelect).toBe(3);
+  });
+  it('odbija prazan i nenumerički max, jer backend nema "bez ograničenja"', () => {
+    expect(parseGroupForm({ ...base, maxSelect: '' }).ok).toBe(false);
+    expect(parseGroupForm({ ...base, maxSelect: 'x' }).ok).toBe(false);
   });
   it('traži naziv i šifru', () => {
     expect(parseGroupForm({ ...base, name: ' ' }).ok).toBe(false);

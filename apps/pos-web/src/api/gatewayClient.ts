@@ -7,6 +7,7 @@ import axios, {
 import { config as appConfig } from '@/utils/config';
 import { readDeviceCredential } from '@/utils/deviceCredential';
 import { readEmployeeAssertion } from '@/utils/employeeAssertion';
+import { readApprovalAssertion } from '@/utils/approvalAssertion';
 import {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_ID_HEADER,
@@ -41,6 +42,9 @@ export {
 /** Must match EMPLOYEE_ASSERTION_HEADER on the gateway (core/employee-assertion.ts). */
 export const EMPLOYEE_ASSERTION_HEADER = 'X-Employee-Assertion';
 
+/** Must match APPROVAL_ASSERTION_HEADER on the gateway: a supervisor's approval of one storno. */
+export const APPROVAL_ASSERTION_HEADER = 'X-Approval-Assertion';
+
 /**
  * A till on the gateway's NEW address proves itself with its locator token (utils/adopt.ts). It
  * holds no credential on that origin, so none is attached: sending a stale one would be harmless
@@ -62,6 +66,12 @@ function needsEmployeeAssertion(url: string | undefined): boolean {
     /^\/?fiscal\/invoices\/[^/]+\/(refund|copy)$/.test(path) ||
     /^\/?api\/pairing\/requests(\/[^/]+\/approve-local)?$/.test(path)
   );
+}
+
+/** The approval is for the storno route only; it is a bearer token and goes nowhere else. */
+function needsApprovalAssertion(url: string | undefined): boolean {
+  const path = ((url ?? '').split('?')[0] ?? '').replace(/^https?:\/\/[^/]+/, '');
+  return /^\/?fiscal\/invoices\/[^/]+\/refund$/.test(path);
 }
 
 function isPairingRequest(url: string | undefined): boolean {
@@ -91,6 +101,10 @@ export function withDeviceAuthHeaders<T extends InternalAxiosRequestConfig>(requ
   const assertion = needsEmployeeAssertion(requestConfig.url) ? readEmployeeAssertion() : null;
   if (assertion) {
     requestConfig.headers.set(EMPLOYEE_ASSERTION_HEADER, assertion);
+  }
+  const approval = needsApprovalAssertion(requestConfig.url) ? readApprovalAssertion() : null;
+  if (approval) {
+    requestConfig.headers.set(APPROVAL_ASSERTION_HEADER, approval);
   }
   return requestConfig;
 }

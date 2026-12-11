@@ -47,6 +47,8 @@ export interface FiscalProfileRow {
   tin: string | null;
   active: number;
   fiscal_compliance_mode: FiscalComplianceMode;
+  /** A storno of MORE than this (minor units) needs a supervisor approval. 0 or absent = always (the column is NOT NULL; optional only so test fixtures need not carry it). */
+  storno_approval_threshold_minor?: number;
   created_at: string;
   updated_at: string;
 }

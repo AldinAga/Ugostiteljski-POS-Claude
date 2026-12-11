@@ -5,6 +5,7 @@ import { Footer } from './components/Footer';
 import { MigrationBanner } from './components/MigrationBanner';
 import { Dashboard } from './routes/Dashboard';
 import { Station } from './routes/Station';
+import { Expo } from './routes/Expo';
 import { Settings } from './routes/Settings';
 import { Login } from './routes/Login';
 import { NotFound } from './routes/NotFound';
@@ -38,6 +39,7 @@ export function App() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="station/:stationId" element={<Station />} />
+          <Route path="expo" element={<Expo />} />
           <Route path="settings" element={<Settings />} />
         </Route>
 
