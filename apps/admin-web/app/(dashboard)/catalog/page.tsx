@@ -43,6 +43,7 @@ import type {
 
 import { formatMinorMoney } from '@/lib/money';
 import { ModifiersPanel } from '@/components/catalog/ModifiersPanel';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { useModifierGroups, useSyncProductModifierGroups } from '@/hooks/useModifiers';
 import { diffGroupIds, modifierErrorMessage } from '@/lib/modifiers';
 import type { ProductModifierGroupRef } from '@/types/modifiers';
@@ -173,14 +174,15 @@ export default function CatalogPage() {
   const uploadProductImage = useUploadProductImage();
 
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { ask, dialog: confirmDialog } = useConfirm();
 
   async function handleDeactivateCategory(category: Category) {
-    if (
-      !confirm(
-        `Deaktivirati kategoriju "${category.name}"? Proizvodi ostaju, ali kategorija se sakriva.`
-      )
-    )
-      return;
+    const ok = await ask({
+      title: 'Deaktivirati kategoriju?',
+      message: `Kategorija "${category.name}" se sakriva. Proizvodi ostaju.`,
+      confirmLabel: 'Deaktiviraj',
+    });
+    if (!ok) return;
     setDeleteError(null);
     try {
       await deactivateCategory.mutateAsync(category.id);
@@ -191,12 +193,13 @@ export default function CatalogPage() {
   }
 
   async function handleDeleteCategory(category: Category) {
-    if (
-      !confirm(
-        `TRAJNO obrisati kategoriju "${category.name}"? Ovo se ne može poništiti. Proizvodi u ovoj kategoriji NEĆE biti obrisani, samo će izgubiti kategoriju.`
-      )
-    )
-      return;
+    const ok = await ask({
+      title: 'Trajno obrisati kategoriju?',
+      message: `Kategorija "${category.name}" se briše i to se ne može poništiti. Proizvodi u njoj NEĆE biti obrisani, samo gube kategoriju.`,
+      confirmLabel: 'Trajno obriši',
+      danger: true,
+    });
+    if (!ok) return;
     setDeleteError(null);
     try {
       await deleteCategory.mutateAsync(category.id);
@@ -207,7 +210,13 @@ export default function CatalogPage() {
   }
 
   async function handleDeleteProduct(product: Product) {
-    if (!confirm(`TRAJNO obrisati proizvod "${product.name}"? Ovo se ne može poništiti.`)) return;
+    const ok = await ask({
+      title: 'Trajno obrisati proizvod?',
+      message: `Proizvod "${product.name}" se briše i to se ne može poništiti.`,
+      confirmLabel: 'Trajno obriši',
+      danger: true,
+    });
+    if (!ok) return;
     setDeleteError(null);
     try {
       await deleteProduct.mutateAsync(product.id);
@@ -477,6 +486,7 @@ export default function CatalogPage() {
       </section>
 
       <ModifiersPanel />
+      {confirmDialog}
 
       {editingCategory && (
         <CategoryFormModal
