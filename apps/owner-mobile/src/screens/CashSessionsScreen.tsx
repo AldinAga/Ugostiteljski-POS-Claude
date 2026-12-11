@@ -4,6 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
+import { useBackToTop } from '../components/BackToTop';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { useResource } from '../hooks/useResource';
 import { LocationSwitcher } from '../components/LocationSwitcher';
@@ -47,6 +48,7 @@ const fmtTime = (iso: string | null) => (iso ? formatDate(iso, 'long') : '–');
 
 export function CashSessionsScreen() {
   const { theme } = useTheme();
+  const { scrollProps, button } = useBackToTop();
   const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
   const {
     scope,
@@ -149,6 +151,7 @@ export function CashSessionsScreen() {
         </Text>
       ) : null}
       <FlatList
+        {...scrollProps}
         data={data?.rows ?? []}
         keyExtractor={(r) => r.id}
         contentContainerStyle={styles.list}
@@ -235,6 +238,7 @@ export function CashSessionsScreen() {
           );
         }}
       />
+      {button}
     </View>
   );
 }

@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
+import { useBackToTop } from '../components/BackToTop';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { EmptyState, ErrorState, LoadingState, NotEntitledState } from '../components/ScreenState';
 import { FilterChips, ChipOption } from '../components/FilterChips';
@@ -52,6 +53,7 @@ type AnyRow = DailySalesRow | SalesByItemRow | SalesByEmployeeRow;
  */
 export function ReportsScreen() {
   const { theme } = useTheme();
+  const { scrollProps, button } = useBackToTop();
   // Persisted across restarts (see usePersistedState). The empty-string
   // default for locationId is meaningful: it means "fall back to the first
   // location once the list loads".
@@ -190,6 +192,7 @@ export function ReportsScreen() {
         <ErrorState message={report.error} onRetry={() => void report.reload()} />
       ) : (
         <FlatList
+          {...scrollProps}
           data={rows}
           keyExtractor={(_row, index) => `${tab}-${index}`}
           contentContainerStyle={styles.listContent}
@@ -343,6 +346,7 @@ export function ReportsScreen() {
           }}
         />
       )}
+      {button}
     </View>
   );
 }

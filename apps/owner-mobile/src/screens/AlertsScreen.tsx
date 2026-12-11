@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
+import { useBackToTop } from '../components/BackToTop';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import {
   EmptyState,
@@ -68,6 +69,7 @@ const SEVERITY_OPTIONS: Array<ChipOption<SeverityFilter>> = [
  */
 export function AlertsScreen() {
   const { theme } = useTheme();
+  const { scrollProps, button } = useBackToTop();
   // Persisted across restarts: an owner who always looks at one location and
   // only cares about active criticals should not re-pick that every cold start.
   const [statusFilter, setStatusFilter] = usePersistedState<StatusFilter>(
@@ -193,6 +195,7 @@ export function AlertsScreen() {
       ) : null}
 
       <FlatList
+        {...scrollProps}
         data={items}
         keyExtractor={(item) => item.deliveryId}
         contentContainerStyle={styles.listContent}
@@ -316,6 +319,7 @@ export function AlertsScreen() {
           );
         }}
       />
+      {button}
     </View>
   );
 }
