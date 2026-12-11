@@ -193,7 +193,11 @@ export class CatalogController {
   @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
   @ApiQuery({ name: 'page', required: false, example: '1' })
   @ApiQuery({ name: 'limit', required: false, example: '20' })
-  @ApiResponse({ status: 200, description: 'Paginated list of products' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Paginated list of products. Each carries modifierGroups (active groups and modifiers only, the POS picker view) and, for staff callers, assignedModifierGroupIds (every linked group id incl. inactive/empty ones, for the admin form).',
+  })
   async listProducts(
     @Req() request: any,
     @Query('categoryId') categoryId?: string,
@@ -224,7 +228,13 @@ export class CatalogController {
     // The POS renders its modifier picker from this list (and caches it for offline use), so the
     // groups travel with the page instead of costing one product-detail request per tap.
     const withGroups = await this.catalogService.attachModifierGroups(tenantId, data);
-    return { data: withGroups, meta: { page: currentPage, limit: perPage, total } };
+    // The admin form needs every assigned group id, even those the picker hides. A QR guest
+    // (request.guestTableId, see GuestTokenGuard) must keep seeing exactly what it saw before,
+    // so the field is dropped for them rather than leaking hidden configuration.
+    const out = request.guestTableId
+      ? withGroups.map(({ assignedModifierGroupIds: _hidden, ...product }) => product)
+      : withGroups;
+    return { data: out, meta: { page: currentPage, limit: perPage, total } };
   }
 
   @Get('products/:id')

@@ -293,7 +293,9 @@ export class CatalogService {
   async attachModifierGroups<T extends { id: string }>(
     tenantId: string,
     products: T[]
-  ): Promise<Array<T & { modifierGroups: CatalogModifierGroup[] }>> {
+  ): Promise<
+    Array<T & { modifierGroups: CatalogModifierGroup[]; assignedModifierGroupIds: string[] }>
+  > {
     if (products.length === 0) return [];
     const rows: any[] = await this.db
       .select({
@@ -319,6 +321,18 @@ export class CatalogService {
       );
 
     const byProduct = new Map<string, Map<string, CatalogModifierGroup & { linkOrder: number }>>();
+    // Every link, before the active filters below. The POS picker must not show an inactive or
+    // empty group, but the admin form has to know the link still exists or it cannot show or
+    // remove it. Same query, so no extra round trip.
+    const assigned = new Map<string, Map<string, { link: number; display: number }>>();
+    for (const row of rows) {
+      if (!row.group) continue;
+      const links = assigned.get(row.productId) ?? new Map();
+      assigned.set(row.productId, links);
+      if (!links.has(row.group.id)) {
+        links.set(row.group.id, { link: row.linkOrder ?? 0, display: row.group.displayOrder });
+      }
+    }
     for (const row of rows) {
       if (!row.group || row.group.isActive === false) continue;
       if (!row.modifier || row.modifier.isActive === false) continue;
@@ -354,7 +368,11 @@ export class CatalogService {
           ...group,
           modifiers: [...group.modifiers].sort((a, b) => a.displayOrder - b.displayOrder),
         }));
-      return { ...product, modifierGroups: groups };
+      const assignedModifierGroupIds = [...(assigned.get(product.id) ?? [])]
+        // Same tie-break as modifierGroups, so equal link orders list the same way in both.
+        .sort((a, b) => a[1].link - b[1].link || a[1].display - b[1].display)
+        .map(([id]) => id);
+      return { ...product, modifierGroups: groups, assignedModifierGroupIds };
     });
   }
 
