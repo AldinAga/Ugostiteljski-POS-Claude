@@ -89,4 +89,47 @@ describe('ModifiersPanel', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/ne može biti veći/);
     expect(createFn).not.toHaveBeenCalled();
   });
+
+  it('izmena grupe: "Neograničeno" šalje maxSelect: null, a broj šalje broj', async () => {
+    render(<ModifiersPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Uredi grupu Pečenost' }));
+    const form = screen.getByRole('form', { name: 'Izmena grupe Pečenost' });
+    const max = screen.getByLabelText('Najviše izbora') as HTMLInputElement;
+
+    fireEvent.click(screen.getByLabelText('Neograničeno'));
+    expect(max.disabled).toBe(true);
+    fireEvent.submit(form);
+    await waitFor(() =>
+      expect(updateFn).toHaveBeenCalledWith({
+        id: 'g1',
+        data: expect.objectContaining({ maxSelect: null }),
+      })
+    );
+
+    updateFn.mockClear();
+    // Mock grupa ima maxSelect 1, pa se forma ponovo otvara sa isključenim "Neograničeno".
+    fireEvent.click(screen.getByRole('button', { name: 'Uredi grupu Pečenost' }));
+    fireEvent.change(screen.getByLabelText('Najviše izbora'), { target: { value: '4' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Izmena grupe Pečenost' }));
+    await waitFor(() =>
+      expect(updateFn).toHaveBeenCalledWith({
+        id: 'g1',
+        data: expect.objectContaining({ maxSelect: 4 }),
+      })
+    );
+  });
+
+  it('nova grupa: "Neograničeno" šalje maxSelect: null', async () => {
+    render(<ModifiersPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Nova grupa' }));
+    const set = (label: RegExp, v: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value: v } });
+    set(/Naziv grupe/, 'Dodaci');
+    set(/Šifra/, 'dodaci');
+    fireEvent.click(screen.getByLabelText('Neograničeno'));
+    fireEvent.submit(screen.getByRole('form', { name: 'Nova grupa modifikatora' }));
+    await waitFor(() =>
+      expect(createFn).toHaveBeenCalledWith(expect.objectContaining({ maxSelect: null }))
+    );
+  });
 });
