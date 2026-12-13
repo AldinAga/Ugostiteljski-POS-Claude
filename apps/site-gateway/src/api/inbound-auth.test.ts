@@ -32,6 +32,7 @@ import { PrintQueueService } from '../components/print/print-queue.service.js';
 import { registerPrintRoutes } from '../components/print/print-routes.js';
 import type { Config } from '../config/index.js';
 import { EmployeeAssertionVerifier } from '../core/employee-assertion.js';
+import { makeAssertion, makeKeyPair, type TestKeyPair } from '../test-support/employee-assertion.js';
 
 /**
  * Real-HTTP security tests for the Gateway's inbound auth layer (core/device-auth.ts) via
@@ -89,6 +90,26 @@ interface Harness {
   fiscal: FiscalizationService;
   printQueue: PrintQueueService;
   limiter: PairingAttemptLimiter;
+  /** Signs the employee assertions the fiscal routes verify (the fiscal verifier trusts its public half). */
+  keys: TestKeyPair;
+}
+
+/** Headers of a paired till plus a cloud-signed assertion of an employee holding `permissions`. */
+function withEmployee(
+  keys: TestKeyPair,
+  device: Record<string, string>,
+  tenantId: string,
+  permissions: string[],
+  employeeId = 'emp-1'
+): Record<string, string> {
+  return {
+    ...device,
+    'x-employee-assertion': makeAssertion(keys, {
+      tenant_id: tenantId,
+      employee_id: employeeId,
+      permissions,
+    }),
+  };
 }
 
 async function buildHarness(
@@ -151,12 +172,13 @@ async function buildHarness(
       observeIssuedAt: () => {},
     })
   );
+  const keys = makeKeyPair();
   registerFiscalRoutes(
     app,
     fiscal,
     logger,
     new EmployeeAssertionVerifier({
-      publicKey: undefined,
+      publicKey: keys.publicKey,
       now: () => new Date(),
       logger,
       observeIssuedAt: () => {},
@@ -166,7 +188,7 @@ async function buildHarness(
   registerMetricsRoutes(app, new MetricsService(db));
   await app.ready();
 
-  return { db, app, pairing, fiscal, printQueue, limiter };
+  return { db, app, pairing, fiscal, printQueue, limiter, keys };
 }
 
 /** Inserts a paired device as DevicePairingService stores one: only the credential digest. */
@@ -1194,11 +1216,85 @@ describe('fiscal compliance fails closed', () => {
     expect(res.json().effectiveComplianceMode).toBe('required');
   });
 
+  const MANAGER = ['settings.manage'];
+  const manager = () => withEmployee(h.keys, deviceA.headers, TENANT_A, MANAGER, 'mgr-1');
+
+  describe('writing a fiscal profile needs a manager, not just a paired till', () => {
+    const write = (headers: Record<string, string>, payload: Record<string, unknown> = {}) =>
+      h.app.inject({
+        method: 'POST',
+        url: '/fiscal/profiles',
+        headers,
+        payload: { id: 'profile-a', provider: 'mock', stornoApprovalThresholdMinor: 999999, ...payload },
+      });
+
+    it('refuses a till with no employee assertion and writes nothing', async () => {
+      const res = await write(deviceA.headers);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('EMPLOYEE_REQUIRED');
+      expect(countRows(h.db, 'fiscal_profiles')).toBe(0);
+    });
+
+    it('refuses a cashier (refund and copy keys, no settings.manage) and writes nothing', async () => {
+      const cashier = withEmployee(
+        h.keys,
+        deviceA.headers,
+        TENANT_A,
+        ['pos.payments.refund', 'pos.fiscal.copy'],
+        'cashier-1'
+      );
+      const res = await write(cashier);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('PERMISSION_DENIED');
+      expect(countRows(h.db, 'fiscal_profiles')).toBe(0);
+    });
+
+    it('does not let a cashier raise the threshold of an existing profile', async () => {
+      await write(manager(), { stornoApprovalThresholdMinor: 1000 });
+      const cashier = withEmployee(h.keys, deviceA.headers, TENANT_A, ['pos.payments.refund'], 'c-1');
+      expect((await write(cashier, { stornoApprovalThresholdMinor: 2_000_000_000 })).statusCode).toBe(403);
+      const row = h.db
+        .prepare('SELECT storno_approval_threshold_minor AS t FROM fiscal_profiles WHERE id = ?')
+        .get('profile-a') as { t: number };
+      expect(row.t).toBe(1000);
+    });
+
+    it("refuses an assertion signed for another tenant", async () => {
+      const foreign = withEmployee(h.keys, deviceA.headers, TENANT_B, MANAGER);
+      expect((await write(foreign)).statusCode).toBe(403);
+      expect(countRows(h.db, 'fiscal_profiles')).toBe(0);
+    });
+
+    it('lets a manager write, and GET still works for a till with no employee', async () => {
+      const res = await write(manager());
+      expect(res.statusCode).toBe(201);
+      const listed = await h.app.inject({
+        method: 'GET',
+        url: '/fiscal/profiles',
+        headers: deviceA.headers,
+      });
+      expect(listed.statusCode).toBe(200);
+      expect(listed.json().stornoApprovalThresholdMinor).toBe(999999);
+    });
+
+    it('does not overwrite a profile id that belongs to another tenant', async () => {
+      const deviceB = pairDevice(h.db, { id: 'dev-b', tenantId: TENANT_B, locationId: 'loc-b' });
+      expect((await write(manager(), { provider: 'mock' })).statusCode).toBe(201);
+      const attacker = withEmployee(h.keys, deviceB.headers, TENANT_B, MANAGER, 'mgr-b');
+      const res = await write(attacker, { provider: 'http', baseUrl: 'http://evil.example', apiKeyRef: 'X' });
+      expect(res.statusCode).toBe(409);
+      const row = h.db
+        .prepare('SELECT tenant_id, provider, base_url FROM fiscal_profiles WHERE id = ?')
+        .get('profile-a') as { tenant_id: string; provider: string; base_url: string | null };
+      expect(row).toEqual({ tenant_id: TENANT_A, provider: 'mock', base_url: null });
+    });
+  });
+
   it("stores 'required' when a profile is registered without naming a mode", async () => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/fiscal/profiles',
-      headers: deviceA.headers,
+      headers: manager(),
       payload: { id: 'profile-a', provider: 'mock' },
     });
 
@@ -1217,7 +1313,7 @@ describe('fiscal compliance fails closed', () => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/fiscal/profiles',
-      headers: deviceA.headers,
+      headers: manager(),
       payload: { id: 'profile-a', provider: 'mock', fiscalComplianceMode: 'optional' },
     });
 
@@ -1229,7 +1325,7 @@ describe('fiscal compliance fails closed', () => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/fiscal/profiles',
-      headers: deviceA.headers,
+      headers: manager(),
       payload: { id: 'profile-a', provider: 'mock', tenantId: TENANT_B },
     });
 
