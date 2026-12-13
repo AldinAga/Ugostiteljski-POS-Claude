@@ -907,6 +907,32 @@ button {
 .app-footer-link:hover {
   color: var(--color-accent-text);
 }
+.lang-switcher {
+  display: flex;
+  gap: 0.15rem;
+  margin-right: 0.5rem;
+  pointer-events: auto;
+}
+.lang-switcher-btn {
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0 0.35rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.lang-switcher-btn--active {
+  background-color: var(--color-accent-fill);
+  color: var(--color-on-accent);
+}
+.lang-switcher-btn:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
 
 /* ── Guest requests: sticky footer (feature #4) ─────────────────────────── */
 .guest-request-bar {

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import axios from 'axios';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
+import { t } from '@/i18n';
 
 export type GuestRequestType = 'call_waiter' | 'request_bill';
 export type ButtonPhase = 'idle' | 'sending' | 'open' | 'acknowledged';
@@ -15,7 +16,6 @@ export interface GuestRequestRow {
   acknowledgedAt: string | null;
 }
 
-export const GUEST_REQUEST_ERROR = 'Nije uspelo — pokušajte ponovo';
 
 interface GuestRequestState {
   latest: Partial<Record<GuestRequestType, GuestRequestRow>>;
@@ -49,7 +49,7 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
       // call (MenuPage redirects to "/" once the session is gone). Anything else, whether
       // offline, a timeout or a 5xx, is retryable from the same button.
       if (isUnauthorized(err)) useSessionStore.getState().clearSession();
-      else set({ errors: { ...get().errors, [type]: GUEST_REQUEST_ERROR } });
+      else set({ errors: { ...get().errors, [type]: t('request.error') } });
     } finally {
       set({ sending: { ...get().sending, [type]: false } });
     }
@@ -86,8 +86,10 @@ export function hasOpenRequest(state: Pick<GuestRequestState, 'latest'>): boolea
 }
 
 export function buttonLabel(type: GuestRequestType, phase: ButtonPhase): string {
-  if (phase === 'sending') return 'Šaljem…';
-  if (phase === 'open') return type === 'call_waiter' ? 'Konobar je pozvan' : 'Račun je zatražen';
-  if (phase === 'acknowledged') return 'Konobar dolazi';
-  return type === 'call_waiter' ? 'Pozovi konobara' : 'Zatraži račun';
+  if (phase === 'sending') return t('request.sending');
+  if (phase === 'open') {
+    return type === 'call_waiter' ? t('request.waiterCalled') : t('request.billRequested');
+  }
+  if (phase === 'acknowledged') return t('request.waiterComing');
+  return type === 'call_waiter' ? t('request.callWaiter') : t('request.requestBill');
 }
