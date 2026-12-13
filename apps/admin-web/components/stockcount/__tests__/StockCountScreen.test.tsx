@@ -29,7 +29,9 @@ function setup() {
   );
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 describe('StockCountScreen', () => {
   it('shows live variance and blocks posting when server system quantity is wrong', async () => {
