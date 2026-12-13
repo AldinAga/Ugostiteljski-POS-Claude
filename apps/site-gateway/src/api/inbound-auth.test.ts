@@ -32,7 +32,11 @@ import { PrintQueueService } from '../components/print/print-queue.service.js';
 import { registerPrintRoutes } from '../components/print/print-routes.js';
 import type { Config } from '../config/index.js';
 import { EmployeeAssertionVerifier } from '../core/employee-assertion.js';
-import { makeAssertion, makeKeyPair, type TestKeyPair } from '../test-support/employee-assertion.js';
+import {
+  makeAssertion,
+  makeKeyPair,
+  type TestKeyPair,
+} from '../test-support/employee-assertion.js';
 
 /**
  * Real-HTTP security tests for the Gateway's inbound auth layer (core/device-auth.ts) via
@@ -1225,7 +1229,12 @@ describe('fiscal compliance fails closed', () => {
         method: 'POST',
         url: '/fiscal/profiles',
         headers,
-        payload: { id: 'profile-a', provider: 'mock', stornoApprovalThresholdMinor: 999999, ...payload },
+        payload: {
+          id: 'profile-a',
+          provider: 'mock',
+          stornoApprovalThresholdMinor: 999999,
+          ...payload,
+        },
       });
 
     it('refuses a till with no employee assertion and writes nothing', async () => {
@@ -1251,15 +1260,23 @@ describe('fiscal compliance fails closed', () => {
 
     it('does not let a cashier raise the threshold of an existing profile', async () => {
       await write(manager(), { stornoApprovalThresholdMinor: 1000 });
-      const cashier = withEmployee(h.keys, deviceA.headers, TENANT_A, ['pos.payments.refund'], 'c-1');
-      expect((await write(cashier, { stornoApprovalThresholdMinor: 2_000_000_000 })).statusCode).toBe(403);
+      const cashier = withEmployee(
+        h.keys,
+        deviceA.headers,
+        TENANT_A,
+        ['pos.payments.refund'],
+        'c-1'
+      );
+      expect(
+        (await write(cashier, { stornoApprovalThresholdMinor: 2_000_000_000 })).statusCode
+      ).toBe(403);
       const row = h.db
         .prepare('SELECT storno_approval_threshold_minor AS t FROM fiscal_profiles WHERE id = ?')
         .get('profile-a') as { t: number };
       expect(row.t).toBe(1000);
     });
 
-    it("refuses an assertion signed for another tenant", async () => {
+    it('refuses an assertion signed for another tenant', async () => {
       const foreign = withEmployee(h.keys, deviceA.headers, TENANT_B, MANAGER);
       expect((await write(foreign)).statusCode).toBe(403);
       expect(countRows(h.db, 'fiscal_profiles')).toBe(0);
@@ -1281,7 +1298,11 @@ describe('fiscal compliance fails closed', () => {
       const deviceB = pairDevice(h.db, { id: 'dev-b', tenantId: TENANT_B, locationId: 'loc-b' });
       expect((await write(manager(), { provider: 'mock' })).statusCode).toBe(201);
       const attacker = withEmployee(h.keys, deviceB.headers, TENANT_B, MANAGER, 'mgr-b');
-      const res = await write(attacker, { provider: 'http', baseUrl: 'http://evil.example', apiKeyRef: 'X' });
+      const res = await write(attacker, {
+        provider: 'http',
+        baseUrl: 'http://evil.example',
+        apiKeyRef: 'X',
+      });
       expect(res.statusCode).toBe(409);
       const row = h.db
         .prepare('SELECT tenant_id, provider, base_url FROM fiscal_profiles WHERE id = ?')
