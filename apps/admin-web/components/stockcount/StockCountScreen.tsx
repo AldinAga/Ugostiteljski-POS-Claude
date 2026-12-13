@@ -1,0 +1,251 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import {
+  useCompleteStockCount,
+  usePostStockCount,
+  useSetStockCountLine,
+  useStockLevels,
+} from '@/hooks';
+import { useConfirm } from '@/components/ConfirmDialog';
+import { formatQuantity } from '@/lib/money';
+import { countVariance, parseCountInput, systemQuantityMismatch } from '@/lib/stockCount';
+import type { StockCount } from '@/types';
+
+const STATUS_LABEL: Record<StockCount['status'], string> = {
+  draft: 'Nacrt',
+  in_progress: 'U toku',
+  completed: 'Završen',
+  posted: 'Proknjižen',
+  cancelled: 'Otkazan',
+};
+
+interface Props {
+  tenantId: string;
+  count: StockCount;
+  warehouseName: string;
+  canEdit: boolean;
+  onBack: () => void;
+}
+
+function errText(e: unknown): string {
+  return e instanceof Error && e.message ? e.message : 'Radnja nije uspela. Pokušajte ponovo.';
+}
+
+export default function StockCountScreen({
+  tenantId,
+  count,
+  warehouseName,
+  canEdit,
+  onBack,
+}: Props) {
+  const [status, setStatus] = useState(count.status);
+  const [entries, setEntries] = useState<Record<string, string>>({});
+  // Last values the server confirmed per product (its own systemQuantity is what posting uses).
+  const [saved, setSaved] = useState<Record<string, { counted: number; system: string | number }>>(
+    {}
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const { ask, dialog } = useConfirm();
+
+  const levels = useStockLevels(tenantId, { warehouseId: count.warehouseId, activeOnly: true });
+  const setLine = useSetStockCountLine();
+  const complete = useCompleteStockCount();
+  const post = usePostStockCount();
+
+  const items = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (levels.data ?? []).filter(
+      (i) => !q || i.name.toLowerCase().includes(q) || (i.sku ?? '').toLowerCase().includes(q)
+    );
+  }, [levels.data, search]);
+
+  const editable = canEdit && (status === 'draft' || status === 'in_progress');
+  const onHandById = useMemo(
+    () => new Map((levels.data ?? []).map((i) => [i.inventoryProductId, i.onHand])),
+    [levels.data]
+  );
+  const mismatched = Object.entries(saved).filter(([id, s]) =>
+    systemQuantityMismatch(s.system, onHandById.get(id))
+  );
+  const savedCount = Object.keys(saved).length;
+  const changed = Object.entries(saved).filter(
+    ([id, s]) => countVariance(s.counted, onHandById.get(id)) !== 0
+  ).length;
+
+  async function saveLine(inventoryProductId: string) {
+    const counted = parseCountInput(entries[inventoryProductId] ?? '');
+    if (counted === null || saved[inventoryProductId]?.counted === counted) return;
+    setError(null);
+    try {
+      const line = await setLine.mutateAsync({
+        id: count.id,
+        tenantId,
+        data: { inventoryProductId, countedQuantity: counted },
+      });
+      setSaved((s) => ({
+        ...s,
+        [inventoryProductId]: { counted, system: line.systemQuantity },
+      }));
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
+  async function onComplete() {
+    setError(null);
+    try {
+      const row = await complete.mutateAsync({ id: count.id, tenantId });
+      setStatus(row.status);
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
+  async function onPost() {
+    const ok = await ask({
+      title: 'Proknjižiti popis?',
+      message: `Zalihe se usklađuju sa izbrojanim stanjem za ${changed} artikala u skladištu ${warehouseName}. Knjiženje se ne može poništiti.`,
+      confirmLabel: 'Proknjiži',
+      danger: true,
+    });
+    if (!ok) return;
+    setError(null);
+    try {
+      const row = await post.mutateAsync({ id: count.id, tenantId });
+      setStatus(row.status);
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold admin-heading">Popis: {warehouseName}</h2>
+          <p className="text-sm text-gray-600 dark:text-gray-300" role="status">
+            Status: {STATUS_LABEL[status]} · uneto {savedCount} · razlika na {changed} artikala
+          </p>
+        </div>
+        <button
+          type="button"
+          className="rounded border px-4 py-2 min-h-10 dark:border-gray-600"
+          onClick={onBack}
+        >
+          Nazad na listu
+        </button>
+      </div>
+
+      {error && (
+        <p
+          role="alert"
+          className="rounded border border-red-500 px-3 py-2 text-red-700 dark:text-red-300"
+        >
+          {error}
+        </p>
+      )}
+      {mismatched.length > 0 && (
+        <p
+          role="alert"
+          className="rounded border border-amber-500 px-3 py-2 text-amber-800 dark:text-amber-300"
+        >
+          Sistemska količina koju je server upisao ne poklapa se sa stanjem za {mismatched.length}{' '}
+          artikala. Knjiženje je isključeno dok se to ne ispravi.
+        </p>
+      )}
+
+      <label className="block text-sm">
+        <span className="mb-1 block text-gray-600 dark:text-gray-300">Pretraga artikla</span>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="min-h-10 w-full max-w-sm rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+        />
+      </label>
+
+      {levels.isLoading ? (
+        <p className="text-gray-500">Učitavanje…</p>
+      ) : items.length === 0 ? (
+        <p className="text-gray-500">Nema artikala za prikaz.</p>
+      ) : (
+        <table className="min-w-full text-left text-sm">
+          <caption className="sr-only">Unos izbrojanih količina</caption>
+          <thead>
+            <tr className="border-b text-gray-600 dark:text-gray-300">
+              <th scope="col" className="py-2">
+                Artikl
+              </th>
+              <th scope="col">Sistem</th>
+              <th scope="col">Izbrojano</th>
+              <th scope="col">Razlika</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => {
+              const id = item.inventoryProductId;
+              const counted = parseCountInput(entries[id] ?? '');
+              const diff = counted === null ? null : countVariance(counted, item.onHand);
+              return (
+                <tr key={id} className="border-b dark:border-gray-700">
+                  <td className="py-2">{item.name}</td>
+                  <td>{formatQuantity(item.onHand)}</td>
+                  <td>
+                    <input
+                      inputMode="decimal"
+                      aria-label={`Izbrojano: ${item.name}`}
+                      disabled={!editable}
+                      value={entries[id] ?? ''}
+                      onChange={(e) => setEntries((s) => ({ ...s, [id]: e.target.value }))}
+                      onBlur={() => void saveLine(id)}
+                      className="min-h-10 w-28 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                    />
+                  </td>
+                  <td
+                    className={
+                      diff === null || diff === 0
+                        ? ''
+                        : diff < 0
+                          ? 'font-semibold text-red-700 dark:text-red-300'
+                          : 'font-semibold text-green-700 dark:text-green-300'
+                    }
+                  >
+                    {diff === null ? '—' : `${diff > 0 ? '+' : ''}${formatQuantity(diff)}`}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+
+      {canEdit && (
+        <div className="flex flex-wrap gap-2">
+          {editable && (
+            <button
+              type="button"
+              className="btn-primary min-h-10"
+              disabled={savedCount === 0 || complete.isPending}
+              onClick={() => void onComplete()}
+            >
+              Završi popis
+            </button>
+          )}
+          {status === 'completed' && (
+            <button
+              type="button"
+              className="btn-primary min-h-10"
+              disabled={mismatched.length > 0 || post.isPending}
+              onClick={() => void onPost()}
+            >
+              Proknjiži razliku
+            </button>
+          )}
+        </div>
+      )}
+      {dialog}
+    </div>
+  );
+}
