@@ -30,7 +30,7 @@ import type { PurchaseOrder } from '@/types';
 import type { ReceiveSubmit } from '@/types/procurement';
 import ReorderSuggestions from '@/components/procurement/ReorderSuggestions';
 import { PageHeader } from '@/components/PageHeader';
-import { formatMinorAmount, formatQuantity } from '@/lib/money';
+import { formatMinorAmount } from '@/lib/money';
 
 const PO_STATUS: Record<string, string> = {
   draft: 'Nacrt',
