@@ -1,3 +1,4 @@
+@import './theme-dark.css';
 /*
  * Design direction: deliberately closer to Wolt/Glovo than to the rest of this product's own
  * admin/staff apps. A guest ordering from their own phone already has months of muscle memory
@@ -57,12 +58,15 @@
 }
 
 :root {
+  /* Follows the phone's setting (see theme-dark.css); also darkens native scrollbars/inputs. */
+  color-scheme: light dark;
+  --color-backdrop: rgba(10, 12, 14, 0.45);
   --color-bg-primary: #f6f4ef;
   --color-bg-secondary: #ffffff;
   --color-bg-tertiary: #efebe3;
   --color-text-primary: #16171a;
   --color-text-secondary: #5d636b;
-  --color-text-muted: #6b7079;
+  --color-text-muted: #656a73;
   --color-border: #e3dfd6;
   --color-border-strong: #7d838b;
 
@@ -76,25 +80,25 @@
    * deriveAccentPalette): a flat fill with a computed --color-on-accent (white or dark), and
    * --color-accent-text darkened to AA on the darkest light surface.
    */
-  --color-accent: #f5a524;
+  --color-accent: var(--tenant-accent, #f5a524);
   --color-accent-fill: #f5a524;
   --color-accent-fill-hover: #e8961a;
   /* Lighter gradient stops of .cart-pill / .guest-submit-button. A tenant colour sets both to
    * the flat fill so its on-accent text keeps AA contrast over the whole control. */
   --color-accent-fill-top: color-mix(in srgb, var(--color-accent-fill) 85%, white);
   --color-accent-fill-top-submit: color-mix(in srgb, var(--color-accent-fill) 80%, white);
-  --color-accent-soft: #fdf0d5;
-  --color-accent-text: #9a5b00;
+  --color-accent-soft: var(--tenant-accent-soft, #fdf0d5);
+  --color-accent-text: var(--tenant-accent-text, #9a5b00);
   --color-on-accent: #1a1205;
 
   --color-success: #166534;
   --color-success-fill: #167c3c;
-  --color-info: #1f6fc4;
+  --color-info: #1a62b0;
   --color-warning: #92400e;
   /* Amber fill + near-black text (9.9:1): the DEMO chip. Amber is too light to carry white. */
   --color-warning-fill: #f59e0b;
   --color-on-warning: #12121c;
-  --color-danger: #c83434;
+  --color-danger: #b82e2e;
   --color-danger-fill: #c62828;
 
   --spacing-xs: 0.25rem;
@@ -343,7 +347,7 @@ button {
   letter-spacing: 0.08em;
   line-height: 1.4;
   background: var(--color-warning-fill, var(--color-warning));
-  color: var(--color-on-warning, #12121c);
+  color: var(--color-on-warning);
   user-select: none;
 }
 
@@ -752,7 +756,7 @@ button {
   position: fixed;
   inset: 0;
   z-index: 30;
-  background: rgba(10, 12, 14, 0.45);
+  background: var(--color-backdrop);
   animation: sheet-backdrop-in var(--duration-fast) ease;
 }
 @keyframes sheet-backdrop-in {
