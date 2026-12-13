@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="sr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="author" content="Ald1n (https://ald1n.com)" />
+    <title>Provera Expo ekrana u kuhinji</title>
+    <style>
+      :root {
+        --bg: #f6f4ef;
+        --card: #ffffff;
+        --ink: #1b1f23;
+        --muted: #4a525a;
+        --line: #d9d4c8;
+        --accent: #0b5cad;
+        --accent-ink: #ffffff;
+        --ok: #1b7a3a;
+        --ok-bg: #d8f2e0;
+        --warn: #8a5300;
+        --warn-bg: #ffe9c2;
+        --wait: #3b4650;
+        --wait-bg: #e4e8ec;
+        --screen: #15191e;
+        --screen-ink: #f2f4f6;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #101418;
+          --card: #1a2027;
+          --ink: #f1f3f5;
+          --muted: #b4bcc4;
+          --line: #35404a;
+          --accent: #7ab8ff;
+          --accent-ink: #08121c;
+          --ok: #7be39b;
+          --ok-bg: #12351f;
+          --warn: #ffcd7a;
+          --warn-bg: #3b2a08;
+          --wait: #d3dae0;
+          --wait-bg: #2b343c;
+          --screen: #0a0d10;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 20px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        padding: 0 16px env(safe-area-inset-bottom);
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 24px 0 96px;
+      }
+      h1 {
+        font-size: 2rem;
+        line-height: 1.2;
+        margin: 8px 0 8px;
+      }
+      h2 {
+        font-size: 1.35rem;
+        margin: 0 0 8px;
+      }
+      p {
+        margin: 0 0 12px;
+      }
+      .lead {
+        color: var(--muted);
+      }
+      a {
+        color: var(--accent);
+        font-weight: 700;
+        overflow-wrap: anywhere;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      input:focus-visible + label:before {
+        outline: 4px solid var(--accent);
+        outline-offset: 3px;
+      }
+      .links {
+        list-style: none;
+        padding: 0;
+        margin: 20px 0;
+        display: grid;
+        gap: 10px;
+      }
+      .links li {
+        background: var(--card);
+        border: 2px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 16px;
+      }
+      .links span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.85rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .progress {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: var(--bg);
+        padding: 10px 0;
+        font-weight: 700;
+        border-bottom: 2px solid var(--line);
+      }
+      .step {
+        background: var(--card);
+        border: 2px solid var(--line);
+        border-radius: 18px;
+        padding: 16px;
+        margin: 20px 0;
+      }
+      .step.done {
+        border-color: var(--ok);
+      }
+      .step svg {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 12px;
+        margin: 8px 0 14px;
+      }
+      .check {
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+        cursor: pointer;
+      }
+      .check input {
+        position: absolute;
+        opacity: 0;
+        width: 44px;
+        height: 44px;
+        margin: 0;
+      }
+      .check label {
+        display: flex;
+        gap: 14px;
+        align-items: flex-start;
+        cursor: pointer;
+        width: 100%;
+      }
+      .check label:before {
+        content: '';
+        flex: none;
+        width: 44px;
+        height: 44px;
+        border: 3px solid var(--ink);
+        border-radius: 12px;
+        background: var(--card);
+      }
+      .check input:checked + label:before {
+        background: var(--ok) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+          center / 30px no-repeat;
+        border-color: var(--ok);
+      }
+      .check h2 {
+        margin: 2px 0 0;
+      }
+      .expect {
+        background: var(--ok-bg);
+        color: var(--ink);
+        border-radius: 12px;
+        padding: 10px 14px;
+        margin: 0;
+      }
+      .expect b {
+        color: var(--ok);
+      }
+      .fail {
+        background: var(--warn-bg);
+        border-radius: 14px;
+        padding: 16px;
+        margin-top: 28px;
+      }
+      .fail h2 {
+        color: var(--warn);
+      }
+      .fail ul {
+        padding-left: 22px;
+        margin: 0;
+      }
+      .fail li {
+        margin-bottom: 8px;
+      }
+      #reset {
+        font: inherit;
+        padding: 10px 18px;
+        border-radius: 12px;
+        border: 2px solid var(--line);
+        background: var(--card);
+        color: var(--ink);
+        cursor: pointer;
+        min-height: 44px;
+      }
+      #top {
+        position: fixed;
+        right: max(16px, env(safe-area-inset-right));
+        bottom: max(16px, env(safe-area-inset-bottom));
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        border: 0;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-size: 28px;
+        line-height: 1;
+        cursor: pointer;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(12px);
+        transition:
+          opacity 0.2s,
+          transform 0.2s,
+          visibility 0.2s;
+      }
+      #top.show {
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+        #top {
+          transition: none;
+          transform: none;
+        }
+      }
+      @media (min-width: 700px) {
+        body {
+          font-size: 22px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="vrh" tabindex="-1" style="outline: none">
+      <h1>Provera Expo ekrana u kuhinji</h1>
+      <p class="lead">
+        Osam kratkih koraka. Kvačica se pamti na ovom uređaju, pa možete da zatvorite stranu i
+        vratite se.
+      </p>
+
+      <ul class="links">
+        <li>
+          <span>Kasa (POS)</span
+          ><a href="http://192.168.1.199:18081">http://192.168.1.199:18081</a>
+        </li>
+        <li>
+          <span>Kuhinja (stanice, preko gateway-a)</span
+          ><a href="http://192.168.1.199:13100/kuhinja/">http://192.168.1.199:13100/kuhinja/</a>
+        </li>
+        <li>
+          <span>Expo ekran</span
+          ><a href="http://192.168.1.199:13100/kuhinja/expo"
+            >http://192.168.1.199:13100/kuhinja/expo</a
+          >
+        </li>
+        <li>
+          <span>Kuhinja direktno (alternativa)</span
+          ><a href="http://192.168.1.199:18082">http://192.168.1.199:18082</a>
+        </li>
+        <li>
+          <span>Admin (odobravanje, Povezivanje restorana)</span
+          ><a href="http://192.168.1.199:13001">http://192.168.1.199:13001</a>
+        </li>
+      </ul>
+
+      <p class="progress" aria-live="polite">Gotovo: <span id="count">0</span> od 8</p>
+
+      <section class="step" data-step="1">
+        <div class="check">
+          <input type="checkbox" id="c1" />
+          <label for="c1"><h2>1. Uparite kuhinjski ekran</h2></label>
+        </div>
+        <svg viewBox="0 0 600 220" role="img" aria-label="Kuhinjski ekran prikazuje broj za proveru 48 21 73">
+          <rect width="600" height="220" fill="#15191e" />
+          <text x="300" y="50" fill="#f2f4f6" font-size="26" text-anchor="middle" font-family="sans-serif" font-weight="700">Čeka odobrenje</text>
+          <text x="300" y="86" fill="#aeb6be" font-size="18" text-anchor="middle" font-family="sans-serif">Broj za proveru</text>
+          <text x="300" y="150" fill="#ffd36b" font-size="56" text-anchor="middle" font-family="monospace" font-weight="700">48 21 73</text>
+          <text x="300" y="195" fill="#aeb6be" font-size="16" text-anchor="middle" font-family="sans-serif">Odobrite u Upravljanju lokalom, Povezivanje restorana</text>
+        </svg>
+        <p>
+          Otvorite
+          <a href="http://192.168.1.199:13100/kuhinja/">kuhinju</a> na ekranu kuhinje. Pojavi se
+          broj za proveru. Vlasnik ili menadžer otvori
+          <a href="http://192.168.1.199:13001">Admin</a>, Povezivanje restorana, uporedi broj i
+          odobri.
+        </p>
+        <p class="expect"><b>Treba da bude:</b> ekran piše „Uređaj je odobren”, pa se otvori izbor stanice.</p>
+      </section>
+
+      <section class="step" data-step="2">
+        <div class="check">
+          <input type="checkbox" id="c2" />
+          <label for="c2"><h2>2. Otvorite Expo ekran</h2></label>
+        </div>
+        <svg viewBox="0 0 600 220" role="img" aria-label="Expo ekran sa natpisom Povezano i porukom da nema narudžbi">
+          <rect width="600" height="220" fill="#15191e" />
+          <rect width="600" height="52" fill="#222a32" />
+          <text x="24" y="34" fill="#f2f4f6" font-size="22" font-family="sans-serif" font-weight="700">← Nazad   Expo</text>
+          <rect x="400" y="12" width="110" height="28" rx="14" fill="#1b7a3a" />
+          <text x="455" y="32" fill="#fff" font-size="16" text-anchor="middle" font-family="sans-serif" font-weight="700">Povezano</text>
+          <text x="556" y="34" fill="#f2f4f6" font-size="22" text-anchor="middle" font-family="sans-serif">⛶</text>
+          <text x="300" y="140" fill="#f2f4f6" font-size="24" text-anchor="middle" font-family="sans-serif">Nema narudžbi u pripremi</text>
+        </svg>
+        <p>
+          Na istom ekranu otvorite
+          <a href="http://192.168.1.199:13100/kuhinja/expo">Expo ekran</a>. Na prvom ekranu
+          izbora stanice postoji i dugme „Expo”.
+        </p>
+        <p class="expect"><b>Treba da bude:</b> gore piše „Povezano”. Dok nema narudžbi, piše „Nema narudžbi u pripremi”.</p>
+      </section>
+
+      <section class="step" data-step="3">
+        <div class="check">
+          <input type="checkbox" id="c3" />
+          <label for="c3"><h2>3. Na kasi napravite narudžbu za dve stanice</h2></label>
+        </div>
+        <svg viewBox="0 0 600 220" role="img" aria-label="Kasa sa narudžbom od dve stavke koje idu na različite stanice">
+          <rect width="600" height="220" fill="#eef1f4" />
+          <rect x="40" y="20" width="520" height="180" rx="16" fill="#fff" stroke="#8a949e" stroke-width="3" />
+          <text x="70" y="62" fill="#1b1f23" font-size="22" font-family="sans-serif" font-weight="700">Sto 5</text>
+          <text x="70" y="102" fill="#1b1f23" font-size="20" font-family="sans-serif">1× jelo (stanica A)</text>
+          <text x="70" y="136" fill="#1b1f23" font-size="20" font-family="sans-serif">1× piće (stanica B)</text>
+          <rect x="360" y="148" width="170" height="38" rx="10" fill="#0b5cad" />
+          <text x="445" y="174" fill="#fff" font-size="20" text-anchor="middle" font-family="sans-serif" font-weight="700">Pošalji</text>
+        </svg>
+        <p>
+          Na <a href="http://192.168.1.199:18081">kasi</a> otvorite sto i dodajte dve stavke koje
+          idu na različite kuhinjske stanice (na primer jelo i piće). Pošaljite narudžbu u
+          kuhinju.
+        </p>
+        <p class="expect"><b>Treba da bude:</b> kasa potvrdi slanje bez greške.</p>
+      </section>
+
+      <section class="step" data-step="4">
+        <div class="check">
+          <input type="checkbox" id="c4" />
+          <label for="c4"><h2>4. Na Expo ekranu se pojavi kartica</h2></label>
+        </div>
+        <svg viewBox="0 0 600 220" role="img" aria-label="Expo kartica za Sto 5 sa dva čipa, oba sa natpisom Čeka">
+          <rect width="600" height="220" fill="#15191e" />
+          <rect x="150" y="20" width="300" height="180" rx="16" fill="#222a32" stroke="#3d4853" stroke-width="3" />
+          <text x="172" y="58" fill="#f2f4f6" font-size="24" font-family="sans-serif" font-weight="700">Sto 5</text>
+          <text x="428" y="58" fill="#aeb6be" font-size="20" text-anchor="end" font-family="monospace">00:12</text>
+          <rect x="172" y="86" width="256" height="40" rx="20" fill="#3b4650" />
+          <text x="192" y="113" fill="#fff" font-size="19" font-family="sans-serif" font-weight="700">Stanica A</text>
+          <text x="410" y="113" fill="#e4e8ec" font-size="18" text-anchor="end" font-family="sans-serif">Čeka</text>
+          <rect x="172" y="136" width="256" height="40" rx="20" fill="#3b4650" />
+          <text x="192" y="163" fill="#fff" font-size="19" font-family="sans-serif" font-weight="700">Stanica B</text>
+          <text x="410" y="163" fill="#e4e8ec" font-size="18" text-anchor="end" font-family="sans-serif">Čeka</text>
+        </svg>
+        <p>Pogledajte Expo ekran. Treba da stigne za nekoliko sekundi (ekran se osvežava na svake 3 sekunde).</p>
+        <p class="expect"><b>Treba da bude:</b> kartica sa nazivom stola, brojačem vremena i po jednim čipom za svaku stanicu, oba „Čeka”.</p>
+      </section>
+
+      <section class="step" data-step="5">
+        <div class="check">
+          <input type="checkbox" id="c5" />
+          <label for="c5"><h2>5. Prva stanica uzme i završi svoje stavke</h2></label>
+        </div>
+        <svg viewBox="0 0 600 220" role="img" aria-label="Kartica sa čipom Stanica A Spremno i Stanica B Čeka, iznad natpis Delimično spremno">
+          <rect width="600" height="220" fill="#15191e" />
+          <rect x="30" y="20" width="250" height="180" rx="14" fill="#222a32" />
+          <text x="48" y="54" fill="#aeb6be" font-size="16" font-family="sans-serif">Stanica A, stavka</text>
+          <rect x="48" y="70" width="214" height="50" rx="10" fill="#2c3640" />
+          <text x="62" y="102" fill="#fff" font-size="18" font-family="sans-serif">1× jelo</text>
+          <rect x="170" y="78" width="84" height="34" rx="8" fill="#0b5cad" />
+          <text x="212" y="101" fill="#fff" font-size="17" text-anchor="middle" font-family="sans-serif" font-weight="700">Start</text>
+          <text x="48" y="160" fill="#aeb6be" font-size="16" font-family="sans-serif">Zatim: dugme „Gotovo”</text>
+          <rect x="320" y="20" width="250" height="180" rx="14" fill="#222a32" stroke="#3d4853" stroke-width="3" />
+          <text x="340" y="52" fill="#f2f4f6" font-size="20" font-family="sans-serif" font-weight="700">Sto 5</text>
+          <rect x="340" y="68" width="210" height="38" rx="19" fill="#1b7a3a" />
+          <text x="358" y="93" fill="#fff" font-size="17" font-family="sans-serif" font-weight="700">Stanica A</text>
+          <text x="535" y="93" fill="#fff" font-size="16" text-anchor="end" font-family="sans-serif">Spremno</text>
+          <rect x="340" y="114" width="210" height="38" rx="19" fill="#3b4650" />
+          <text x="358" y="139" fill="#fff" font-size="17" font-family="sans-serif" font-weight="700">Stanica B</text>
+          <text x="535" y="139" fill="#e4e8ec" font-size="16" text-anchor="end" font-family="sans-serif">Čeka</text>
+          <text x="445" y="182" fill="#ffd36b" font-size="14" text-anchor="middle" font-family="sans-serif">Delimično spremno</text>
+        </svg>
+        <p>
+          Na <a href="http://192.168.1.199:13100/kuhinja/">kuhinji</a> izaberite prvu stanicu.
+          Kod njene stavke dodirnite <b>Start</b>, pa <b>Gotovo</b>. Zatim pogledajte Expo
+          ekran. Posle „Start” čip piše „U pripremi”.
+        </p>
+        <p class="expect"><b>Treba da bude:</b> čip prve stanice ide Čeka, U pripremi, Spremno (zelen). Druga stanica ostaje „Čeka”, a kartica pokazuje „Delimično spremno”.</p>
+      </section>
+
+      <section class="step" data-step="6">
+        <div class="check">
+          <input type="checkbox" id="c6" />
+          <label for="c6"><h2>6. Druga stanica završi: SVE SPREMNO</h2></label>
+        </div>
+        <svg viewBox="0 0 600 220" role="img" aria-label="Zelena kartica sa natpisom SVE SPREMNO, oba čipa Spremno">
+          <rect width="600" height="220" fill="#15191e" />
+          <rect x="150" y="14" width="300" height="192" rx="16" fill="#12351f" stroke="#43c46b" stroke-width="5" />
+          <rect x="150" y="14" width="300" height="42" rx="16" fill="#43c46b" />
+          <text x="300" y="44" fill="#07210f" font-size="24" text-anchor="middle" font-family="sans-serif" font-weight="800">SVE SPREMNO</text>
+          <text x="172" y="90" fill="#f2f4f6" font-size="22" font-family="sans-serif" font-weight="700">Sto 5</text>
+          <rect x="172" y="104" width="256" height="40" rx="20" fill="#1b7a3a" />
+          <text x="192" y="131" fill="#fff" font-size="19" font-family="sans-serif" font-weight="700">Stanica A</text>
+          <text x="410" y="131" fill="#fff" font-size="18" text-anchor="end" font-family="sans-serif">Spremno</text>
+          <rect x="172" y="152" width="256" height="40" rx="20" fill="#1b7a3a" />
+          <text x="192" y="179" fill="#fff" font-size="19" font-family="sans-serif" font-weight="700">Stanica B</text>
+          <text x="410" y="179" fill="#fff" font-size="18" text-anchor="end" font-family="sans-serif">Spremno</text>
+        </svg>
+        <p>
+          Na kuhinji prebacite na drugu stanicu (zaglavlje, uz PIN menadžera) ili je otvorite na
+          drugom ekranu. Dodirnite <b>Start</b>, pa <b>Gotovo</b>.
+        </p>
+        <p class="expect"><b>Treba da bude:</b> kartica postaje zelena sa natpisom SVE SPREMNO i ide prva u redu, ispred kartica koje još čekaju.</p>
+      </section>
+
+      <section class="step" data-step="7">
+        <div class="check">
+          <input type="checkbox" id="c7" />
+          <label for="c7"><h2>7. Prekinite mrežu na 10 sekundi</h2></label>
+        </div>
+        <svg viewBox="0 0 600 220" role="img" aria-label="Expo ekran sa crvenim natpisom Bez veze, kartice su i dalje na ekranu">
+          <rect width="600" height="220" fill="#15191e" />
+          <rect width="600" height="52" fill="#222a32" />
+          <text x="24" y="34" fill="#f2f4f6" font-size="22" font-family="sans-serif" font-weight="700">← Nazad   Expo</text>
+          <rect x="400" y="12" width="110" height="28" rx="14" fill="#b3261e" />
+          <text x="455" y="32" fill="#fff" font-size="16" text-anchor="middle" font-family="sans-serif" font-weight="700">Bez veze</text>
+          <rect x="150" y="76" width="300" height="120" rx="14" fill="#222a32" stroke="#3d4853" stroke-width="3" />
+          <text x="172" y="112" fill="#f2f4f6" font-size="22" font-family="sans-serif" font-weight="700">Sto 7</text>
+          <text x="172" y="150" fill="#aeb6be" font-size="18" font-family="sans-serif">Stavke ostaju na ekranu</text>
+        </svg>
+        <p>
+          Na Expo ekranu isključite Wi-Fi, sačekajte 10 sekundi, pa ga uključite. Najbolje je da pre
+          toga na ekranu bude bar jedna kartica.
+        </p>
+        <p class="expect"><b>Treba da bude:</b> gore piše „Bez veze” i vidi se poruka o grešci, a kartice ostaju. Kad se mreža vrati, piše opet „Povezano” i stanje se osveži.</p>
+      </section>
+
+      <section class="step" data-step="8">
+        <div class="check">
+          <input type="checkbox" id="c8" />
+          <label for="c8"><h2>8. Isprobajte „Nazad” i ceo ekran</h2></label>
+        </div>
+        <svg viewBox="0 0 600 220" role="img" aria-label="Gornja traka Expo ekrana sa dugmetom Nazad levo i dugmetom za ceo ekran desno">
+          <rect width="600" height="220" fill="#15191e" />
+          <rect width="600" height="70" fill="#222a32" />
+          <rect x="16" y="14" width="110" height="42" rx="10" fill="#3b4650" stroke="#ffd36b" stroke-width="3" />
+          <text x="71" y="43" fill="#fff" font-size="20" text-anchor="middle" font-family="sans-serif" font-weight="700">← Nazad</text>
+          <text x="160" y="43" fill="#f2f4f6" font-size="22" font-family="sans-serif" font-weight="700">Expo</text>
+          <rect x="530" y="14" width="56" height="42" rx="10" fill="#3b4650" stroke="#ffd36b" stroke-width="3" />
+          <text x="558" y="44" fill="#fff" font-size="22" text-anchor="middle" font-family="sans-serif">⛶</text>
+          <text x="300" y="150" fill="#aeb6be" font-size="18" text-anchor="middle" font-family="sans-serif">Dodirnite oba dugmeta</text>
+        </svg>
+        <p>
+          Dodirnite <b>⛶</b> gore desno: ekran ide na ceo ekran. Dodirnite ga opet: izlazi. Zatim
+          dodirnite <b>← Nazad</b>.
+        </p>
+        <p class="expect"><b>Treba da bude:</b> ceo ekran se uključuje i isključuje. „Nazad” vodi na izbor stanice.</p>
+      </section>
+
+      <section class="fail">
+        <h2>Ako ne radi</h2>
+        <ul>
+          <li>Kuhinja opet traži uparivanje: uređaj je odvezan ili odbijen. Dodirnite „Zatraži ponovo” i odobrite novi broj u Adminu.</li>
+          <li>Prazan ekran ili „Nije podešena lokacija”: ekran nema lokal. Odvežite ga u Adminu i zatražite odobrenje ponovo.</li>
+          <li>Kartica se ne pojavi: pričekajte 3 sekunde, pa proverite da li gore piše „Povezano”. Proverite i da je narudžba stvarno poslata iz kase.</li>
+          <li>Piše „Bez veze” i posle povratka Wi-Fi-ja: osvežite stranu.</li>
+          <li>Ne otvara se nijedna adresa: proverite da su telefon ili tablet na istoj mreži kao NAS (192.168.1.199).</li>
+        </ul>
+      </section>
+
+      <p style="margin-top: 24px"><button id="reset" type="button">Obriši sve kvačice</button></p>
+    </main>
+
+    <button id="top" type="button" aria-label="Nazad na vrh">↑</button>
+
+    <script>
+      (function () {
+        var KEY = 'kds-expo-guide-v1';
+        var boxes = Array.prototype.slice.call(document.querySelectorAll('.check input'));
+        var count = document.getElementById('count');
+        var saved = {};
+        try {
+          saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+        } catch (e) {}
+        function render() {
+          var n = 0;
+          boxes.forEach(function (b) {
+            if (b.checked) n++;
+            b.closest('.step').classList.toggle('done', b.checked);
+          });
+          count.textContent = n;
+        }
+        function save() {
+          var o = {};
+          boxes.forEach(function (b) {
+            o[b.id] = b.checked;
+          });
+          try {
+            localStorage.setItem(KEY, JSON.stringify(o));
+          } catch (e) {}
+          render();
+        }
+        boxes.forEach(function (b) {
+          b.checked = !!saved[b.id];
+          b.addEventListener('change', save);
+        });
+        document.getElementById('reset').addEventListener('click', function () {
+          boxes.forEach(function (b) {
+            b.checked = false;
+          });
+          save();
+        });
+        render();
+
+        var top = document.getElementById('top');
+        function toggle() {
+          top.classList.toggle('show', window.scrollY > window.innerHeight * 0.8);
+        }
+        window.addEventListener('scroll', toggle, { passive: true });
+        toggle();
+        top.addEventListener('click', function () {
+          var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          window.scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });
+          document.getElementById('vrh').focus({ preventScroll: true });
+        });
+      })();
+    </script>
+  </body>
+</html>
