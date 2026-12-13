@@ -28,6 +28,7 @@ import {
 } from '@/lib/procurementMessages';
 import type { PurchaseOrder } from '@/types';
 import type { ReceiveSubmit } from '@/types/procurement';
+import ReorderSuggestions from '@/components/procurement/ReorderSuggestions';
 import { PageHeader } from '@/components/PageHeader';
 import { formatMinorAmount, formatQuantity } from '@/lib/money';
 
@@ -462,41 +463,20 @@ export default function ProcurementPage() {
         </div>
       )}
 
-      {tab === 'reorder' && (
-        <div className="admin-card p-6">
-          {reorderQuery.isLoading ? (
+      {tab === 'reorder' &&
+        (reorderQuery.isLoading ? (
+          <div className="admin-card p-6">
             <p className="text-center text-gray-500">Učitavanje…</p>
-          ) : (reorderQuery.data ?? []).filter((item) => item.needsReorder).length === 0 ? (
-            <p className="text-center text-gray-500">Nema artikala ispod minimalne zalihe.</p>
-          ) : (
-            <table className="min-w-full text-left text-sm">
-              <thead>
-                <tr className="border-b text-gray-500">
-                  <th className="py-2">Artikl</th>
-                  <th>Na stanju</th>
-                  <th>Min.</th>
-                  <th>Predloženo</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(reorderQuery.data ?? [])
-                  .filter((item) => item.needsReorder)
-                  .map((item) => (
-                    <tr
-                      key={`${item.inventoryProductId}-${item.warehouseId}`}
-                      className="border-b border-gray-100"
-                    >
-                      <td className="py-2">{item.name}</td>
-                      <td>{formatQuantity(item.onHand)}</td>
-                      <td>{formatQuantity(item.reorderLevel)}</td>
-                      <td>{item.reorderQuantity ?? '—'}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
+          </div>
+        ) : (
+          <ReorderSuggestions
+            tenantId={tenantId}
+            items={(reorderQuery.data ?? []).filter((item) => item.needsReorder)}
+            suppliers={suppliers}
+            warehouses={warehouses}
+            canCreate={canCreatePo}
+          />
+        ))}
     </div>
   );
 }
