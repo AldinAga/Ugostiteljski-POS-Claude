@@ -1,0 +1,150 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AxiosError, AxiosHeaders } from 'axios';
+
+vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn() } }));
+
+import { apiClient } from '@/api/client';
+import { useSessionStore } from '@/stores/session';
+import { deriveProgress, startOrderStatusPolling, useOrderStatusStore } from './orderStatus';
+
+const get = apiClient.get as unknown as ReturnType<typeof vi.fn>;
+
+function httpError(status: number) {
+  return new AxiosError('x', 'ERR', undefined, undefined, {
+    status,
+    statusText: '',
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+    data: {},
+  });
+}
+
+const resp = (itemCounts: Record<string, number>, orderStatus = 'sent') => ({
+  orderId: 'o1',
+  orderStatus,
+  itemCounts,
+});
+
+describe('deriveProgress', () => {
+  it('items waiting in the kitchen queue are "received"', () => {
+    expect(deriveProgress(resp({ sent: 2 }))).toEqual({ step: 'received', finished: false });
+  });
+
+  it('one item being made, or one already ready among others, is "preparing"', () => {
+    expect(deriveProgress(resp({ sent: 1, preparing: 1 })).step).toBe('preparing');
+    expect(deriveProgress(resp({ sent: 1, ready: 1 })).step).toBe('preparing');
+  });
+
+  it('is "ready" only when every item still in play is ready, and keeps polling (recall)', () => {
+    expect(deriveProgress(resp({ ready: 3 }))).toEqual({ step: 'ready', finished: false });
+  });
+
+  it('ignores served round-1 items while a second round is still in the kitchen', () => {
+    expect(deriveProgress(resp({ served: 2, sent: 1 })).step).toBe('received');
+    expect(deriveProgress(resp({ served: 2, preparing: 1 })).step).toBe('preparing');
+  });
+
+  it('ignores voided and cancelled lines', () => {
+    expect(deriveProgress(resp({ voided: 1, cancelled: 1, ready: 1 })).step).toBe('ready');
+  });
+
+  it('everything served finishes the tracking as "ready"', () => {
+    expect(deriveProgress(resp({ served: 2 }))).toEqual({ step: 'ready', finished: true });
+  });
+
+  it('a cancelled or voided order is its own terminal state, not a step', () => {
+    expect(deriveProgress(resp({ sent: 1 }, 'cancelled'))).toEqual({
+      step: 'cancelled',
+      finished: true,
+    });
+    expect(deriveProgress(resp({ sent: 1 }, 'voided')).step).toBe('cancelled');
+  });
+
+  it('a closed order finishes the tracking', () => {
+    expect(deriveProgress(resp({ ready: 1 }, 'closed')).finished).toBe(true);
+  });
+
+  it('shows no step when the server has nothing sent yet (never invents one)', () => {
+    expect(deriveProgress(resp({ pending: 2 }, 'open'))).toEqual({ step: null, finished: false });
+  });
+});
+
+describe('order status store', () => {
+  beforeEach(() => {
+    useOrderStatusStore.getState().reset();
+    get.mockReset();
+  });
+
+  it('reads the status of the given order', async () => {
+    get.mockResolvedValue(resp({ preparing: 1 }));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(get).toHaveBeenCalledWith('/guest/orders/o1/status');
+    expect(useOrderStatusStore.getState().step).toBe('preparing');
+  });
+
+  it('a failed poll keeps the last known step', async () => {
+    get.mockResolvedValueOnce(resp({ preparing: 1 }));
+    await useOrderStatusStore.getState().refresh('o1');
+    get.mockRejectedValueOnce(httpError(500));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().step).toBe('preparing');
+    expect(useOrderStatusStore.getState().finished).toBe(false);
+  });
+
+  it('a 404 stops the tracking without showing a step', async () => {
+    get.mockRejectedValue(httpError(404));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().finished).toBe(true);
+    expect(useOrderStatusStore.getState().step).toBeNull();
+  });
+
+  it('a 401 sends the guest back through the re-scan screen', async () => {
+    const clear = vi.spyOn(useSessionStore.getState(), 'clearSession');
+    get.mockRejectedValue(httpError(401));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(clear).toHaveBeenCalled();
+    expect(useOrderStatusStore.getState().finished).toBe(true);
+  });
+
+  it('ignores an answer for an order that is no longer the tracked one', async () => {
+    get.mockResolvedValue(resp({ ready: 1 }));
+    const inFlight = useOrderStatusStore.getState().refresh('o1');
+    useOrderStatusStore.getState().reset(); // guest tapped "Naruči još" while the poll was out
+    await inFlight;
+    expect(useOrderStatusStore.getState().step).toBeNull();
+  });
+});
+
+describe('startOrderStatusPolling', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useOrderStatusStore.getState().reset();
+    get.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('polls on the interval while the order is in progress', async () => {
+    get.mockResolvedValue(resp({ sent: 1 }));
+    const stop = startOrderStatusPolling('o1', 1000);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(get.mock.calls.length).toBeGreaterThanOrEqual(4); // immediate + 3 ticks
+    stop();
+  });
+
+  it('stops polling once the order is finished', async () => {
+    get.mockResolvedValue(resp({ served: 1 }));
+    startOrderStatusPolling('o1', 1000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops when the guest leaves (returned stop function)', async () => {
+    get.mockResolvedValue(resp({ sent: 1 }));
+    const stop = startOrderStatusPolling('o1', 1000);
+    await vi.advanceTimersByTimeAsync(1500);
+    stop();
+    const calls = get.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(get).toHaveBeenCalledTimes(calls);
+  });
+});

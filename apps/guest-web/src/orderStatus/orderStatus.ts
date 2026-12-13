@@ -1,0 +1,137 @@
+import { create } from 'zustand';
+import axios from 'axios';
+import { apiClient } from '@/api/client';
+import { useSessionStore } from '@/stores/session';
+
+/**
+ * Guest-visible order progress. All user-facing strings live here (Serbian) so the
+ * translation pass has one place to touch.
+ */
+export type OrderStep = 'received' | 'preparing' | 'ready';
+export type OrderProgress = OrderStep | 'cancelled';
+
+export const STEPS: OrderStep[] = ['received', 'preparing', 'ready'];
+
+export const STEP_LABELS: Record<OrderStep, string> = {
+  received: 'Primljeno',
+  preparing: 'U pripremi',
+  ready: 'Spremno',
+};
+
+export const STEP_ANNOUNCEMENTS: Record<OrderProgress, string> = {
+  received: 'Narudžbina je primljena u kuhinji.',
+  preparing: 'Vaša narudžbina je u pripremi.',
+  ready: 'Spremno je! Konobar je donosi.',
+  cancelled: 'Narudžbina je otkazana. Pozovite konobara za pomoć.',
+};
+
+export const ORDER_STATUS_TITLE = 'Status narudžbine';
+
+/** Subset of cloud-api's GET /guest/orders/:id/status this app reads. */
+export interface GuestOrderStatusResponse {
+  orderId: string;
+  orderStatus: string;
+  /** Number of order lines per order_items.status. */
+  itemCounts: Record<string, number>;
+}
+
+export interface Progress {
+  step: OrderProgress | null;
+  finished: boolean;
+}
+
+/**
+ * Maps what the server knows onto the three steps. KDS only moves order_items.status
+ * (orders.status stays `sent`), so the step comes from the lines:
+ *  - lines "in play" are sent / preparing / ready; served, voided and cancelled lines are
+ *    ignored, because a second submit continues the same bill and round-1 lines that were
+ *    already served must not hide that round 2 is still cooking;
+ *  - all in-play lines ready -> ready; any preparing or any ready (but not all) -> preparing;
+ *    otherwise received. `ready` is not final: a KDS recall moves a line back to preparing.
+ *  - nothing in play and something served -> finished (as "ready").
+ *  - nothing sent yet -> no step at all; we never invent one.
+ */
+export function deriveProgress(r: GuestOrderStatusResponse): Progress {
+  if (r.orderStatus === 'cancelled' || r.orderStatus === 'voided') {
+    return { step: 'cancelled', finished: true };
+  }
+  const n = (status: string) => r.itemCounts[status] ?? 0;
+  const sent = n('sent');
+  const preparing = n('preparing');
+  const ready = n('ready');
+  const active = sent + preparing + ready;
+  const closed = r.orderStatus === 'closed';
+
+  if (active === 0) {
+    return n('served') > 0 ? { step: 'ready', finished: true } : { step: null, finished: closed };
+  }
+  const step: OrderStep = ready === active ? 'ready' : preparing > 0 || ready > 0 ? 'preparing' : 'received';
+  return { step, finished: closed };
+}
+
+interface OrderStatusState {
+  step: OrderProgress | null;
+  finished: boolean;
+  /** Bumped by reset() so an answer to an older poll cannot land on a newer order. */
+  epoch: number;
+  refresh: (orderId: string) => Promise<void>;
+  reset: () => void;
+}
+
+function httpStatus(err: unknown): number | undefined {
+  return axios.isAxiosError(err) ? err.response?.status : undefined;
+}
+
+export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
+  step: null,
+  finished: false,
+  epoch: 0,
+
+  refresh: async (orderId) => {
+    const epoch = get().epoch;
+    try {
+      const response = await apiClient.get<GuestOrderStatusResponse>(
+        `/guest/orders/${orderId}/status`
+      );
+      if (get().epoch !== epoch) return;
+      set(deriveProgress(response));
+    } catch (err) {
+      if (get().epoch !== epoch) return;
+      const code = httpStatus(err);
+      if (code === 401) {
+        useSessionStore.getState().clearSession();
+        set({ finished: true });
+      } else if (code === 404) {
+        // Not this table's order (or gone): nothing honest to show, and nothing to retry.
+        set({ step: null, finished: true });
+      }
+      // Anything else (offline, timeout, 5xx): keep the last known step; the next poll retries.
+    }
+  },
+
+  reset: () => set({ step: null, finished: false, epoch: get().epoch + 1 }),
+}));
+
+export const ORDER_STATUS_POLL_MS = 10_000;
+
+/**
+ * Polls until the order is finished; the returned function stops it (guest left the page).
+ * Guests have no WebSocket, same as guestRequests.
+ */
+export function startOrderStatusPolling(
+  orderId: string,
+  intervalMs: number = ORDER_STATUS_POLL_MS
+): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tick = async () => {
+    await useOrderStatusStore.getState().refresh(orderId);
+    if (stopped || useOrderStatusStore.getState().finished) return;
+    timer = setTimeout(() => void tick(), intervalMs);
+  };
+  void tick();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
