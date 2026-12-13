@@ -18,7 +18,7 @@
   "dependencies": {
     "@babel/runtime": "^7.29.7",
     "@expo/metro-runtime": "~3.2.3",
-    "@expo/vector-icons": "^14.1.0",
+    "@expo/vector-icons": "^15.1.1",
     "@pos/api-client": "workspace:*",
     "@pos/contracts": "workspace:*",
     "@pos/logging": "workspace:*",
