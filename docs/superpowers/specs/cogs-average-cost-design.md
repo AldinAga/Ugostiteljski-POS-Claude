@@ -1,6 +1,7 @@
 # COGS po prosečnoj nabavnoj ceni (normativi) — Design
 
-**Status:** dizajn za odobrenje vlasnika. Bez produkcionog koda; ovaj dokument je jedini izlaz.
+**Status:** dizajn; vlasnik je izabrao preporučene odluke (poglavlje 3.0). Bez produkcionog koda;
+ovaj dokument je jedini izlaz.
 Odluka vlasnika: COGS (cena koštanja prodate robe) koristi **ponderisanu prosečnu nabavnu cenu u
 trenutku prodaje**, računatu kroz normative (recepte, `product_ingredients`).
 Osnova: `origin/master` @ `35792c81` (pročitano 2026-12-13). Svaka tvrdnja o postojećem kodu ima
@@ -63,6 +64,30 @@ nabavnoj ceni **u tom trenutku**, i iz toga trošak stavke. Svi izveštaji marž
 
 ## 3. Odluke
 
+### 3.0 Odluke (konačne)
+
+Vlasnik je izabrao preporučene opcije; ostalo su tehničke odluke orkestratora. Brojevi su
+brojevi nekadašnjih otvorenih pitanja Q1-Q13. Svako poglavlje ispod je prilagođeno ovim odlukama.
+
+| # | Odluka |
+|---|---|
+| 1 | Potrošnja pri prodaji ostaje tip pokreta **`sale_out`**. `recipe_use` ostaje rezervisan za potrošnju van prodaje. |
+| 2 | Trošak se knjiži **pri zatvaranju računa** (kao danas), ne pri slanju u kuhinju. |
+| 3 | Ishod robe pri stornu zavisi od **oznake po artiklu**: hrana `written_off`, zapakovana roba `restocked`. Podrazumevano `written_off`. |
+| 4 | Reversal **samo za ceo račun**, dok ne postoji refund po stavci. |
+| 5 | Stavka bez recepta: `cogs_minor = NULL` + razlog + upozorenje o pokrivenosti u izveštaju. **Nema** podrazumevanog procenta. |
+| 6 | Procene (negativna/nepostojeća zaliha) **ulaze u maržu**, označene kao procena, uz **udeo procene** u izveštaju. |
+| 7 | `average_cost_micro bigint` je izvor istine; `average_cost_minor` ostaje kao zaokružen izvedeni. |
+| 8 | Konverzija po `unit_of_measure_id` je **obavezna** (ne ignorisati), uz test. |
+| 9 | Zavisnost proseka od redosleda stizanja offline događaja je prihvatljiva i dokumentovana (3.6). |
+| 10 | Snimak je samostalan; `recipe_hash` **nije** potreban. |
+| 11 | Stare prodaje se prikazuju odvojeno kao `legacy` (standardna cena, jasno označeno). |
+| 12 | „Smena” = **smena kase** (`cash_sessions`); račun pripada smeni u kojoj je naplaćen/zatvoren. |
+| 13 | Mapiranje sirovina → skladište sa **podrazumevanim skladištem lokacije**; nikad „prvo aktivno”. |
+
+**Plan PR-ova (mali, redom):** (a) `average_cost_micro` + backfill; (b) `order_item_cogs` snimak pri
+zatvaranju računa; (c) reversal pri stornu; (d) izveštaji. Brojevi migracija u 5.3.
+
 ### 3.1 Snimak pri prodaji (zahtev 1)
 
 Snimak se piše u `consumeForOrder` (isti `tx` kao zatvaranje računa, kao i danas), **jedan red po
@@ -78,10 +103,16 @@ Snimak se piše u `consumeForOrder` (isti `tx` kao zatvaranje računa, kao i dan
 3. Upisati red snimka (tabela `order_item_cogs_lines`, vidi 5.2) sa tačnom jediničnom cenom u
    mikro-minor jedinicama (3.5), količinom potrošnje i izvorom cene (`cost_basis`).
 
-Tip pokreta: **predlog je zadržati `sale_out`** (već ga čitaju postojeće provere
-`INV:838` i nema potrebe za migracijom podataka), a `recipe_use` ostaviti za potrošnju recepta
-van prodaje (priprema, poluproizvod). Vlasnik je pomenuo `recipe_use` — to je pitanje Q1; snimak
-živi u novoj tabeli pa tip pokreta ne utiče na tačnost izveštaja, samo na ljudsku čitljivost.
+Tip pokreta (odluka 1): **ostaje `sale_out`** (već ga čitaju postojeće provere `INV:838` i nema
+migracije podataka); `recipe_use` ostaje za potrošnju recepta van prodaje (priprema, poluproizvod).
+Snimak živi u novoj tabeli, pa tip pokreta ne utiče na tačnost izveštaja.
+
+Skladište (odluka 13): umesto „prvog aktivnog skladišta lokacije” bez ORDER BY (`INV:875-885`),
+skladište se rešava ovim redom: (1) eksplicitno mapiranje sirovine → skladište za lokaciju
+(`inventory_product_warehouses`, 5.2); (2) podrazumevano skladište lokacije
+(`warehouses.is_default`, najviše jedno po lokaciji); (3) nijedno → stavka ostaje bez skladišta i
+dobija vidljiv status `no_warehouse` (kao `no_recipe`, `cogs_minor = NULL`), plaćanje i dalje ne
+pada. Nikad nasumično izabrano.
 
 Izveštaji ne smeju da čitaju `inventory_movements.unit_cost_minor` kao izvor COGS-a (integer, zaokružen
 po jedinici, vidi 3.5); izvor istine je `order_item_cogs_lines`.
@@ -94,21 +125,24 @@ Pravilo: **COGS se uvek poništava po originalnom snimku, nikad po trenutnoj cen
   `reverses_id` na originalni red. Original se nikad ne menja.
 - Poništavanje stavke pre zatvaranja računa: ništa za poništiti (zaliha i snimak ne postoje,
   `INV:899-901`).
-- Storno/refund zatvorenog računa: za svaki originalni red napraviti reversal u istoj
-  količini i po istoj jediničnoj ceni. Delimičan refund = reversal samo za izabrane stavke i
-  količine; zbir reversal količina po originalu ne sme preći originalnu (CHECK + zaključan red).
-- Ishod robe (`disposition`), po zahtevu vlasnika (Q3):
+- Storno/refund zatvorenog računa (odluka 4): reversal **samo za ceo račun**, tj. za svaki originalni
+  red u istoj količini i po istoj jediničnoj ceni. Reversal po stavci/količini nije u opsegu dok ne
+  postoji refund po stavci; šema (`reverses_id`, negativna količina) to ne isključuje kasnije, a tada
+  zbir reversal količina po originalu ne sme preći originalnu (CHECK + zaključan red).
+- Ishod robe (`disposition`, odluka 3) određuje **oznaka po artiklu**
+  `products.refund_disposition` (`written_off` | `restocked`, podrazumevano `written_off`, 5.2).
+  Oznaka se čita u trenutku storna i upisuje u red reversal-a (kasnija promena oznake ne menja
+  već proknjižene storno):
   - `restocked`: pokret `return_in` po **snimljenoj** ceni preko `applyLevelDelta` (ulaz sa cenom → ulazi
     u težinski prosek kao nabavka po staroj ceni; prihvaćena posledica);
   - `written_off`: zalihe se ne diraju (već su umanjene pri prodaji); trošak se iz COGS-a prebacuje u
-    zaseban „otpis po stornu” prikaz. Predlog za hranu: podrazumevano `written_off`, jer vraćeno jelo
-    ne ide na zalihu.
+    zaseban „otpis po stornu” prikaz. Hrana: vraćeno jelo ne ide na zalihu.
 - Idempotentnost: reversal ima `reversal_key` (npr. id fiskalnog storno dokumenta, kao u migraciji
   `0053`), unique (tenant_id, reversal_key). Ponovljen storno vraća originalni reversal.
 - **Praznina:** danas ne postoji poziv iz storno/refund toka u zalihe (tabela u 1). Storno koji se
   desi preko `voidPayment` na zatvorenom računu (sync putanja, `payment.service.ts:1146-1156`) poništava samo novac
-  jer je račun ostao zatvoren, ne stavke. Dok ne postoji događaj „refund stavki” (Q4), COGS reversal
-  se pokreće samo ručnom/administrativnom radnjom ili punim stornom računa. **[NEPROVERENO]**
+  jer je račun ostao zatvoren, ne stavke. Prema odluci 4 COGS reversal se pokreće samo punim stornom
+  računa (ili administrativnom radnjom za ceo račun), dok ne postoji događaj „refund stavki”. **[NEPROVERENO]**
   da li tok fiskalnog Refunda iz `2026-12-08-fiscal-mirror-and-refund-flows-design.md` već nosi
   spisak stavki do clouda; `fiscal-mirror.service.ts` ga trenutno samo preslikava.
 
@@ -124,8 +158,10 @@ Politika: **eksplicitno, vidljivo, nikad nula.**
   Isto pravilo kao `SC:54-78`: nula je nedostajuća cena, ne trošak.
 - Izveštaj uvek vraća `coverage` (zadržati oblik iz `AN:173-189`) i dodatno brojeve po statusu:
   koliko prihoda je pokriveno `costed`, `estimated` (3.4), `no_recipe`, `ingredient_without_cost`,
-  i `legacy` (3.7). Zbir marže je zbir samo pokrivenog dela, a to piše uz broj.
-- Nema novog „podrazumevanog” troška (npr. procenat prodajne cene) bez odluke vlasnika (Q5).
+  `no_warehouse` i `legacy` (3.7). Zbir marže je zbir samo pokrivenog dela, a to piše uz broj.
+  Kad ma koji deo prihoda nema trošak, odgovor nosi **upozorenje o pokrivenosti** (polje
+  `coverageWarning` sa brojem stavki i udelom prihoda bez troška).
+- Odluka 5: nema podrazumevanog troška (npr. procenta prodajne cene); nepoznato ostaje nepoznato.
 
 ### 3.4 Negativne zalihe (zahtev 4)
 
@@ -141,15 +177,16 @@ Danas prodaja nikad ne staje zbog zaliha (`INV:848-849`) — to se ne menja.
 - Prosek se **ne** koriguje unazad kad stigne prijem. Postojeće pravilo ostaje: kad je
   `quantity_on_hand <= 0`, nova nabavna cena postaje prosek u celosti (`INV:610`). Snimljene
   procene se ne revidiraju (snimak je nepromenljiv); razliku vidi izveštaj nabavnih varijansi.
-- Odluka za vlasnika: da li procena ide u marža ili van nje (Q6). Predlog: u maržu, ali obeleženo i
-  sa zasebnim brojem u `coverage`.
+- Odluka 6: procene **ulaze u maržu**, ali su obeležene i izveštaj vraća **udeo procene**
+  (`estimatedShareBps` = prihod stavki sa `cost_status='estimated'` u odnosu na prihod sa poznatim
+  troškom, u baznim poenima) i broj takvih stavki u `coverage`.
 
 ### 3.5 Zaokruživanje i novac (zahtev 6, prvi deo)
 
 - Novac je celobrojan u minor jedinicama, nikad `float`/`double`. Količine su `numeric`.
 - **Problem preciznosti:** `average_cost_minor` je `integer` po baznoj jedinici (`SCHEMA:1727`). Za jeftine
   sastojke u sitnoj jedinici (npr. gram kafe, 0,4 minor) ceo broj gubi cenu: `0 × 1000 = 0`. Isti
-  problem je već dokumentovan u `SC:34-39`. Predlog (Q7): nova kolona
+  problem je već dokumentovan u `SC:34-39`. Odluka 7: nova kolona
   `inventory_levels.average_cost_micro bigint` = prosek u 1e-6 minor, **izvor istine**; stari
   `average_cost_minor` ostaje kao zaokružen izvedeni (backward-compat za `AN:1952-1955`, UI).
   `applyLevelDelta` računa prosek u `numeric`, čuva `micro`, a `minor = ROUND(micro / 1e6)`.
@@ -160,9 +197,19 @@ Danas prodaja nikad ne staje zbog zaliha (`INV:848-849`) — to se ne menja.
 - Period/smena/lokacija: `SUM(order_item_cogs.cogs_minor)` — zbir već celobrojnih vrednosti.
   Ne sabira se `cost_micro` pa deli (inače se zbir razilazi sa prihodom po liniji).
 - Količina sirovine = `quantity_per_unit * order_items.quantity` (`INV:926`), `numeric(20,6)`.
-  Preporuka: računati u SQL `numeric`, ne u JS `number`. **[NEPROVERENO]** konverzija jedinica:
-  `unit_of_measure_id` na recepturi se ignoriše (tabela u 1); pretpostavka je da je `quantity_per_unit`
-  u baznoj jedinici sirovine. Ako se to ne garantuje, snimak bi bio pogrešan — Q8.
+  Preporuka: računati u SQL `numeric`, ne u JS `number`.
+- **Konverzija jedinica je obavezna (odluka 8).** Danas se `product_ingredients.unit_of_measure_id`
+  ignoriše (`SCHEMA:1997` vs `INV:926`). Novo pravilo: `quantity_per_unit` je izražen u jedinici
+  `unit_of_measure_id` linije normativa; pre množenja se prevodi u **baznu jedinicu sirovine**
+  (`inventory_products.unit_of_measure_id`, `SCHEMA:1679`) preko `units_of_measure.
+  conversion_factor_to_base` (`SCHEMA:1592-1607`, samoreferenca `base_unit_id`). Snimak čuva i
+  izvornu količinu i jedinicu i količinu u baznoj jedinici. Ako je `unit_of_measure_id` NULL, važi
+  da je količina već u baznoj jedinici; ako jedinice nisu kompatibilne (različita baza) ili faktor
+  fali, linija je `ingredient_without_cost` sa razlogom `unit_mismatch`, nikad tiha pogrešna količina.
+  **[NEPROVERENO]** smer faktora: komentar na `SCHEMA:1603` kaže „1 base unit == conversionFactorToBase
+  of this unit”, što je dvosmisleno; smer se mora potvrditi na stvarnim podacima pre implementacije.
+  Obavezan test: normativ u gramima prema sirovini u kg daje količinu /1000, plus negativna kontrola
+  (različite baze → `unit_mismatch`, ne zaokruženo na 0).
 
 ### 3.6 Konkurentnost i idempotentnost (zahtev 6, drugi deo)
 
@@ -183,7 +230,7 @@ Danas prodaja nikad ne staje zbog zaliha (`INV:848-849`) — to se ne menja.
 - **Offline replay.** Gateway ne računa trošak (nema koda, tabela 1); sve se dešava u cloudu pri
   prijemu `order.payment_recorded.offline`. Dedup je `sync_inbox_events` (tenant, event_id) i
   claim iz prethodne tačke, pa ponovno isporučen događaj ne duplira potrošnju niti snimak.
-  Posledica koju treba prihvatiti (Q9): prosek je zavistan od redosleda; račun prodat u 12:00 a
+  Posledica koja je prihvaćena (odluka 9): prosek je zavistan od redosleda; račun prodat u 12:00 a
   primljen u cloud u 15:00 koristi prosek na koji ga cloud serijalizuje, ne prosek iz 12:00. Snimak
   je od tada nepromenljiv. `occurred_at` pokreta treba da bude `orders.closed_at`, ne `new Date()`
   (`INV:940` danas koristi `new Date()`), da bi se izveštaj po vremenu slagao sa prihodom.
@@ -195,16 +242,17 @@ Danas prodaja nikad ne staje zbog zaliha (`INV:848-849`) — to se ne menja.
   trenutnog stanja `product_ingredients` ni `inventory_products.default_cost_minor`.
   Zato je izmena na mestu (`INV:1181`) bezbedna za istoriju i **posebna tabela verzija recepta nije
   potrebna** za tačnost COGS-a.
-- Opciono (Q10): `order_item_cogs.recipe_hash` (hash kanonskog spiska linija) da bi se u izveštaju
-  videlo koje prodaje su koristile koji normativ. Bez tabele verzija; jeftino i dovoljno za reviziju.
+- Odluka 10: snimak je samostalan, `recipe_hash` se **ne** uvodi.
 - Brisanje sirovine/proizvoda: FK u snimku koristi `ON DELETE SET NULL` za `product_id` i
-  `RESTRICT` ne za `inventory_product_id`, već se čuvaju i **nazivi** (`product_name`,
+  `inventory_product_id`, a čuvaju se i **nazivi** (`product_name`,
   `inventory_product_name`) u snimku, jer izveštaj mora da radi i posle brisanja šifarnika
   (`order_items.product_id` je već `set null`, `SCHEMA:785`).
 - Pre-cutover prodaje (pre uvođenja snimka): `inventory_movements.unit_cost_minor` na starim
   `sale_out` redovima jeste snimak **standardne** cene tog trenutka (`INV:936`), ali veza na stavku
-  je samo u tekstu beleške (`INV:939`). **Ne backfill-ovati**; izveštaj ih prikazuje kao
-  `cost_status='legacy'` iz postojećeg `marginByItem` izračuna uz jasnu oznaku (Q11).
+  je samo u tekstu beleške (`INV:939`). **Ne backfill-ovati** (odluka 11); izveštaj ih prikazuje
+  **odvojeno** kao `legacy` (standardna cena, preračunato postojećim `marginByItem` izračunom), uz
+  jasnu oznaku, nikad pomešano sa snimljenom maržom. Granica je datum prvog reda `order_item_cogs`
+  po lokaciji.
 
 ## 4. Izveštaji (zahtev 7)
 
@@ -227,7 +275,7 @@ sirovini, ne za zbirove.
 | Izveštaj | Grupisanje | Napomena |
 |---|---|---|
 | Po artiklu | `order_item_cogs.product_id` (+ ime iz snimka) | zamenjuje `margin-by-item` (`analytics.controller.ts:100`), isti oblik odgovora |
-| Po smeni | `order_item_cogs.cash_session_id` | „smena” = **smena kase** (`cash_sessions`), ne `shifts` radnika; Q12. Računi bez `cash_session_id` idu u red „bez smene” |
+| Po smeni | `order_item_cogs.cash_session_id` | „smena” = **smena kase** (`cash_sessions`), ne `shifts` radnika (odluka 12). Račun pripada smeni u kojoj je naplaćen/zatvoren. Računi bez `cash_session_id` idu u red „bez smene” |
 | Po lokaciji | `order_item_cogs.location_id` | isto što `orders.location_id`, denormalizovano |
 | Po periodu | `order_item_cogs.business_date` (`varchar(10)`, kao `orders.business_date`) | bucket po poslovnom danu lokacije, ne UTC; `from/to` kao `AN:1135-1148` |
 
@@ -247,9 +295,11 @@ donese tuđ red). Tenant dolazi iz autentifikacije, nikad iz upita. **[NEPROVERE
 | `inventory_movements.unit_cost_minor` | `SCHEMA:1759` | ostaje; za potrošnju se piše snimljeni prosek (zaokružen), ne `default_cost_minor` (`INV:936`) |
 | `applyLevelDelta` | `INV:572-631` | vraća i `average_cost_micro`; računa prosek u `numeric` i upisuje `micro`; izlazna grana neizmenjena |
 | `consumeForOrder` | `INV:856-952` | claim po stavci, snimak linija, sortiran redosled, fallback politika, `occurred_at = closed_at` |
-| `recipe_use` enum | `SCHEMA:1567` | bez izmene enuma; odluka Q1 koji tip piše potrošnja pri prodaji |
-| `product_ingredients` | `SCHEMA:1983-2013` | bez izmene šeme; `unit_of_measure_id` ignorisan (`INV:926`) → Q8 |
-| `closeOrderIfFullyPaid` | `close-order.ts:80-118` | bez izmene; samo mora preneti vreme zatvaranja i (Q12) kasa-sesiju |
+| `recipe_use` enum | `SCHEMA:1567` | bez izmene enuma; potrošnja pri prodaji ostaje `sale_out` (odluka 1) |
+| `product_ingredients` | `SCHEMA:1983-2013` | bez izmene šeme; `unit_of_measure_id` se mora koristiti za konverziju u baznu jedinicu (odluka 8, 3.5) umesto da se ignoriše (`INV:926`) |
+| `warehouses` | `SCHEMA:1618-1638` | nova kolona `is_default` + parcijalni unique po lokaciji (odluka 13); `INV:875-885` prestaje da bira „prvo aktivno” |
+| `products` | `SCHEMA:521` | nova kolona `refund_disposition` (odluka 3) |
+| `closeOrderIfFullyPaid` | `close-order.ts:80-118` | bez izmene; samo mora preneti vreme zatvaranja i kasa-sesiju (odluka 12) |
 | `voidPayment` / refund tok | `payment.service.ts:1157-1257` | nema COGS reversal; dodati poziv `reverseCogs` kad postoji događaj stavki (3.2) |
 | `AN.marginByItem` | `AN:969-1075` | prelazi na `order_item_cogs`; stari izračun ostaje samo za `legacy` |
 | `standard-cost.ts` | `SC:1-98` | pravila „nula = nedostaje” se prenose; `lineCogsMinor` se koristi za legacy |
@@ -275,10 +325,9 @@ donese tuđ red). Tenant dolazi iz autentifikacije, nikad iz upita. **[NEPROVERE
 | `quantity_sold` | `integer NOT NULL` | kopija `order_items.quantity` (negativno za reversal) |
 | `business_date` | `varchar(10) NOT NULL` | iz `orders.business_date` |
 | `employee_id` | `uuid NULL` | prodavac |
-| `cash_session_id` | `uuid NULL` | smena kase (Q12) |
-| `cost_status` | `varchar(30) NOT NULL` | `pending`, `costed`, `estimated`, `no_recipe`, `ingredient_without_cost`; CHECK |
+| `cash_session_id` | `uuid NULL` | smena kase u kojoj je račun naplaćen/zatvoren (odluka 12) |
+| `cost_status` | `varchar(30) NOT NULL` | `pending`, `costed`, `estimated`, `no_recipe`, `ingredient_without_cost`, `no_warehouse`; CHECK |
 | `cogs_minor` | `bigint NULL` | NULL = nepoznato, nikad 0; negativno za reversal |
-| `recipe_hash` | `varchar(64) NULL` | opciono, Q10 |
 | `occurred_at` | `timestamptz NOT NULL` | `orders.closed_at` |
 | `created_at` | `timestamptz NOT NULL DEFAULT now()` | |
 
@@ -297,35 +346,59 @@ Indeksi: unique (`tenant_id`, `order_item_id`) `WHERE kind='sale'`; unique (`ten
 | `inventory_product_name` | `varchar(255) NOT NULL` | kopija |
 | `warehouse_id` | `uuid NULL` | |
 | `movement_id` | `uuid NULL` → `inventory_movements` SET NULL | veza na pokret |
-| `quantity_consumed` | `numeric(20,6) NOT NULL` | `quantity_per_unit * quantity_sold`, znak kao pokret |
-| `quantity_per_unit` | `numeric(20,6) NOT NULL` | kopija normativa u trenutku prodaje |
+| `quantity_consumed` | `numeric(20,6) NOT NULL` | `quantity_per_unit * unit_factor_to_base * quantity_sold` (u baznoj jedinici sirovine), znak kao pokret |
+| `quantity_per_unit` | `numeric(20,6) NOT NULL` | kopija normativa u trenutku prodaje, u izvornoj jedinici linije normativa |
+| `recipe_unit_id` | `uuid NULL` | kopija `product_ingredients.unit_of_measure_id` (izvorna jedinica) |
+| `unit_factor_to_base` | `numeric(20,6) NULL` | faktor primenjen na prevod u baznu jedinicu sirovine (odluka 8); `quantity_consumed` je već u baznoj |
 | `unit_cost_micro` | `bigint NULL` | NULL kad je `cost_basis='none'` |
-| `cost_basis` | `varchar(30) NOT NULL` | `average`, `average_negative_stock`, `standard_fallback`, `none`; CHECK |
+| `cost_basis` | `varchar(30) NOT NULL` | `average`, `average_negative_stock`, `standard_fallback`, `none`, `unit_mismatch`; CHECK |
 | `stock_after` | `numeric(20,6) NULL` | zaliha posle umanjenja, za reviziju negativnih |
 | `cost_micro` | `bigint NULL` | `ROUND(quantity_consumed * unit_cost_micro)` |
 
-**Nova kolona:** `inventory_levels.average_cost_micro bigint NOT NULL DEFAULT 0` (Q7).
-Backfill pri migraciji: `average_cost_minor::bigint * 1000000`.
+**Nove kolone i tabele (ostalo):**
 
-**Nepotrebno (namerno bez):** tabela verzija recepta, nova vrsta pokreta, izmena `orders`.
+| Šta | Tip | Napomena |
+|---|---|---|
+| `inventory_levels.average_cost_micro` | `bigint NOT NULL DEFAULT 0` | odluka 7; backfill `average_cost_minor::bigint * 1000000` |
+| `products.refund_disposition` | `varchar(20) NOT NULL DEFAULT 'written_off'`, CHECK `IN ('written_off','restocked')` | odluka 3; oznaka po artiklu |
+| `warehouses.is_default` | `boolean NOT NULL DEFAULT false` + parcijalni unique (`location_id`) `WHERE is_default` | odluka 13; podrazumevano skladište lokacije |
+| `inventory_product_warehouses` | tabela: `id uuid` PK, `tenant_id uuid NOT NULL`, `location_id uuid NOT NULL`, `inventory_product_id uuid NOT NULL`, `warehouse_id uuid NOT NULL`; unique (`location_id`, `inventory_product_id`) | odluka 13; izuzetak od podrazumevanog skladišta za pojedinu sirovinu |
+
+Backfill za `warehouses.is_default`: za lokaciju sa tačno jednim aktivnim skladištem postavi se
+`is_default = true`; lokacije sa više njih ostaju bez podrazumevanog dok ga vlasnik ne izabere
+(status `no_warehouse`, 3.1), umesto da se tiho pogodi.
+
+**Nepotrebno (namerno bez):** tabela verzija recepta, `recipe_hash`, nova vrsta pokreta, izmena `orders`.
 
 ### 5.3 Plan migracija (ručno pisane, bez `drizzle generate`)
 
 Obrazac iz `0053_cash_movement_idempotency.sql`: `IF NOT EXISTS`, `--> statement-breakpoint`, ručan unos u
-`meta/_journal.json` (sledeći `idx` 56). Sve aditivno, bez zaključavanja velikih tabela.
+`meta/_journal.json`. Sve aditivno, bez zaključavanja velikih tabela.
 
-1. `0056_inventory_levels_average_cost_micro.sql` — `ALTER TABLE inventory_levels ADD COLUMN IF NOT
-   EXISTS average_cost_micro bigint NOT NULL DEFAULT 0;` zatim `UPDATE ... SET average_cost_micro =
-   average_cost_minor::bigint * 1000000 WHERE average_cost_micro = 0 AND average_cost_minor <> 0;`
-   (jednokratno, idempotentno). Odluka da li je potrebno batch-ovanje zavisi od broja redova
-   **[NEPROVERENO]**.
-2. `0057_order_item_cogs.sql` — obe tabele, CHECK-ovi (`kind`, `cost_status`, `cost_basis`,
-   `reversal ⇒ reverses_id`), indeksi i parcijalni unique indeksi iz 5.2. Bez backfill-a (3.7).
-3. Šema u `SCHEMA` (Drizzle) i `_journal.json` ažurirati ručno u istoj PR-i. Koristiti
+**Numeracija:** broj `0056` je rezervisan za migraciju praga storna (druga radna linija), pa COGS
+migracije počinju od `0057`. Pošto je `0055` poslednja na `origin/master`, `_journal.json` unos
+za COGS počinje od `idx` 57 (idx 56 pripada pragu storna; `idx` mora ostati gust, a `when` rastući —
+proveriti redosled spajanja pre otvaranja PR-a, `migration-integrity.spec.ts` to gađa).
+
+1. **PR (a)** `0057_inventory_levels_average_cost_micro.sql` — `ALTER TABLE inventory_levels ADD
+   COLUMN IF NOT EXISTS average_cost_micro bigint NOT NULL DEFAULT 0;` zatim `UPDATE ... SET
+   average_cost_micro = average_cost_minor::bigint * 1000000 WHERE average_cost_micro = 0 AND
+   average_cost_minor <> 0;` (jednokratno, idempotentno). Isti PR menja `applyLevelDelta` da piše
+   `micro`. Batch-ovanje zavisi od broja redova **[NEPROVERENO]**.
+2. **PR (b)** `0058_order_item_cogs.sql` — obe tabele, CHECK-ovi (`kind`, `cost_status`,
+   `cost_basis`, `reversal ⇒ reverses_id`), indeksi i parcijalni unique indeksi iz 5.2. Bez
+   backfill-a (3.7). Isti PR: `0059_warehouse_defaults.sql` — `warehouses.is_default` + parcijalni
+   unique + backfill za lokacije sa jednim skladištem, i tabela `inventory_product_warehouses`
+   (snimak ih traži pri rešavanju skladišta, 3.1).
+3. **PR (c)** `0060_product_refund_disposition.sql` — `products.refund_disposition` sa CHECK-om;
+   reversal pri stornu celog računa (3.2).
+4. **PR (d)** bez migracije osim ako izveštaji traže dodatne indekse; zamena `marginByItem`
+   čitanjem snimaka uz `legacy` granicu.
+5. Šema u `SCHEMA` (Drizzle) i `_journal.json` ažurirati ručno u istom PR-u. Koristiti
    `/create-migration` skill repoa. Provera: lokalni build + e2e na NAS stagingu (nema lokalnog
    Postgresa, isti razlog kao u `SC:6-7`).
-4. Cutover: bez feature flaga potrebna je odluka (Q11); predlog je zapis `cogs_snapshots_from`
-   (datum prve linije snimka) da izveštaj zna granicu `legacy`/snimak.
+6. Cutover (odluka 11): bez feature flaga; granica `legacy`/snimak je datum prvog reda
+   `order_item_cogs` po lokaciji (izveden iz podataka, bez posebne kolone).
 
 ### 5.4 Testovi koji dokazuju svojstva (ne implementacija)
 
@@ -334,44 +407,38 @@ negativnu kontrolu: (a) promena `default_cost_minor` i recepta posle prodaje ne 
 `cogs_minor`; (b) dva simultana `closeOrderIfFullyPaid` daju tačno jedan snimak; (c) prijem koji stigne
 između dve prodaje menja prosek samo za drugu prodaju; (d) reversal vraća tačno originalni iznos
 i posle promene proseka; (e) ponovljen `reversal_key` ne pravi drugi red; (f) stavka bez recepta daje
-`NULL`, nikad `0`, i broji se u `coverage`; (g) tuđi tenant ne vidi redove (`tenant-isolation-reviewer`).
+`NULL`, nikad `0`, i broji se u `coverage`; (g) tuđi tenant ne vidi redove (`tenant-isolation-reviewer`);
+(h) **konverzija jedinica** (odluka 8): normativ u gramima prema sirovini u kg troši /1000, a
+nekompatibilne jedinice daju `unit_mismatch` (ne tiho 0 ni tiho 1:1); (i) skladište se rešava
+mapiranjem pa podrazumevanim, a lokacija bez ijednog daje `no_warehouse`, ne nasumično skladište;
+(j) `restocked` vs `written_off` prati oznaku artikla u trenutku storna.
 
 ## 6. Rizici
 
-- **Veliki:** `average_cost_minor` kao `integer` po sitnoj jedinici tiho gubi cenu (3.5). Bez Q7
+- **Veliki:** `average_cost_minor` kao `integer` po sitnoj jedinici tiho gubi cenu (3.5). Bez odluke 7
   margine jeftinih sastojaka biće sistematski previsoke.
 - **Veliki:** sve što danas „radi” oko refunda ne vraća zalihe ni trošak (tabela 1). Margina posle
   refunda će do uvođenja 3.2 biti previsoka za iznos refundiranih stavki.
-- **Srednji:** izbor skladišta (`INV:875-885`) je nedeterminističan ako lokacija ima više aktivnih
-  skladišta; snimak bi se vezao za proizvoljno. Potrebno pravilo (Q13).
-- **Srednji:** prosek zavisi od redosleda ingestije offline događaja (Q9).
+- **Srednji:** izbor skladišta (`INV:875-885`) je danas nedeterminističan ako lokacija ima više
+  aktivnih skladišta; rešava se odlukom 13 (mapiranje + podrazumevano skladište, 3.1).
+- **Srednji:** prosek zavisi od redosleda ingestije offline događaja (odluka 9, prihvaćeno).
+- **Srednji:** pogrešno tumačenje smera `conversion_factor_to_base` bi pomnožilo ili podelilo
+  potrošnju za faktor jedinice; zato je test (h) obavezan i smer se potvrđuje pre PR-a (b).
+- **Srednji:** konflikt numeracije migracija sa pragom storna (`0056`); proveriti `idx`/`when`
+  pri spajanju grana.
 - **Mali:** deadlock zbog redosleda sirovina (3.6) — rešava se sortiranjem.
 
-## 7. Otvorena pitanja za vlasnika
+## 7. Preostala pitanja
 
-1. **Tip pokreta pri prodaji:** zadržati `sale_out` (predlog, bez migracije) ili prebaciti potrošnju
-   recepta na `recipe_use` kako ste rekli? Izveštaji ne zavise od tipa.
-2. **Šta je „prodaja” u trenutku obračuna:** trošak se knjiži pri **zatvaranju računa** (kako danas radi
-   potrošnja), ne pri slanju u kuhinju. Da li to odgovara, ili COGS treba pri slanju?
-3. **Refund/storno robe:** vraća li se hrana na zalihu (`restocked`) ili se otpisuje (`written_off`)?
-   Predlog: otpis za hranu, povrat za zapakovanu robu (po artiklu?).
-4. **Refund po stavkama:** postoji li planirana funkcija delimičnog refunda po stavci? Danas gateway
-   ne može (drugi Refund vraća prvi, `2026-12-08-fiscal-mirror-and-refund-flows-design.md`). Do tada je
-   reversal samo za ceo račun.
-5. **Stavke bez recepta:** je li prihvatljivo da budu „nepoznat trošak” u izveštaju, ili želite
-   podrazumevani procenat (npr. 30% prodajne cene) obeležen kao procena?
-6. **Procene** (prodaja sa negativne/nepostojeće zalihe): ulaze li u maržu (obeleženo) ili ostaju
-   izvan nje?
-7. **Preciznost cene:** odobravate li `average_cost_micro bigint` (izvor istine) uz zadržan
-   `average_cost_minor`? Alternativa je zahtev da bazna jedinica uvek ima cenu ≥ 1 minor (npr. kg, ne gram).
-8. **Jedinice u normativu:** je li `quantity_per_unit` uvek u baznoj jedinici sirovine? Ako nije,
-   treba konverzija po `unit_of_measure_id` (danas se ignoriše).
-9. **Offline račun:** prihvatate li da prosek zavisi od redosleda stizanja u cloud, a ne od trenutka
-   prodaje na gatewayu?
-10. **Revizija normativa:** treba li `recipe_hash` u snimku ili je dovoljno da je snimak samostalan?
-11. **Istorijski podaci:** prikazati stare prodaje kao `legacy` (standardna cena, preračunato) ili
-    ih sakriti iz marže pre datuma uvođenja?
-12. **„Smena”:** smena kase (`cash_sessions`) ili radna smena (`shifts`)? Predlog: smena kase, preko
-    plaćanja koje je zatvorilo račun. Račun plaćen u dve smene kase se vezuje za onu koja ga zatvara.
-13. **Više skladišta po lokaciji** (kuhinja/šank): kako se bira skladište za sirovinu? Predlog: kolona
-    ili mapiranje sirovina → skladište; danas prvo aktivno bez redosleda.
+Svih 13 pitanja iz prve verzije je zatvoreno (poglavlje 3.0). Ostaje samo ono što se ne može
+odlučiti bez provere na podacima ili u kodu:
+
+1. **Smer faktora konverzije** `units_of_measure.conversion_factor_to_base` (`SCHEMA:1603-1606`):
+   potvrditi na stvarnim jedinicama pre PR-a (b). **[NEPROVERENO]**
+2. **Kasa-sesija zatvorenog računa:** `closeOrderIfFullyPaid` nema kontekst plaćanja
+   (`close-order.ts:80-118`); treba potvrditi kako se `cash_session_id` prenosi (predlog: sesija
+   plaćanja koje je zatvorilo račun; račun bez gotovinskog plaćanja ide u „bez smene”). **[NEPROVERENO]**
+3. **Tok fiskalnog Refunda:** da li do clouda stiže spisak stavki ili samo dokument; od toga zavisi
+   šta pokreće reversal celog računa (3.2). **[NEPROVERENO]**
+4. **Veličina `inventory_levels`:** da li backfill u `0057` traži batch-ovanje. **[NEPROVERENO]**
+5. **Koje lokacije imaju više aktivnih skladišta** i ko bira podrazumevano pre uključivanja (3.1).
