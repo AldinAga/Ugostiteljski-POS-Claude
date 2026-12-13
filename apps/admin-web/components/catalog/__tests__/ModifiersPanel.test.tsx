@@ -96,6 +96,8 @@ describe('ModifiersPanel', () => {
     const form = screen.getByRole('form', { name: 'Izmena grupe Pečenost' });
     const max = screen.getByLabelText('Najviše izbora') as HTMLInputElement;
 
+    // Sporo slanje: forma se zatvara tek kad se zahtev razreši, što je realan slučaj na mreži.
+    updateFn.mockImplementationOnce(() => new Promise((r) => setTimeout(r, 40)));
     fireEvent.click(screen.getByLabelText('Neograničeno'));
     expect(max.disabled).toBe(true);
     fireEvent.submit(form);
@@ -107,6 +109,10 @@ describe('ModifiersPanel', () => {
     );
 
     updateFn.mockClear();
+    // Forma se zatvara tek kad se zahtev razreši; dugme "Uredi" postoji tek posle toga.
+    await waitFor(() =>
+      expect(screen.queryByRole('form', { name: 'Izmena grupe Pečenost' })).toBeNull()
+    );
     // Mock grupa ima maxSelect 1, pa se forma ponovo otvara sa isključenim "Neograničeno".
     fireEvent.click(screen.getByRole('button', { name: 'Uredi grupu Pečenost' }));
     fireEvent.change(screen.getByLabelText('Najviše izbora'), { target: { value: '4' } });
