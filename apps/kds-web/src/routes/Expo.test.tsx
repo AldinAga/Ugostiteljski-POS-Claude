@@ -94,6 +94,22 @@ describe('Expo', () => {
     expect(screen.getByText('Bez veze')).toBeInTheDocument();
   });
 
+  it('marks the kept orders as stale with the last good time when polls keep failing', () => {
+    setSync({
+      orders: [order('A')],
+      error: 'Nema veze sa serverom.',
+      lastUpdatedAt: new Date('2026-12-13T10:15:30').getTime(),
+    });
+    renderExpo();
+    expect(screen.getByRole('status')).toHaveTextContent(/zastarjeli.*10:15:30/);
+  });
+
+  it('shows no stale notice while polls succeed', () => {
+    setSync({ orders: [order('A')] });
+    renderExpo();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('asks for a location when none is set', () => {
     useSettingsStore.setState({ locationId: '' });
     renderExpo();
