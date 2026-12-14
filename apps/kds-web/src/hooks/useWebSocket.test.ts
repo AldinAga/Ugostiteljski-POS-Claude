@@ -184,6 +184,72 @@ describe('useWebSocket', () => {
     vi.mocked(Math.random).mockRestore();
   });
 
+  it('does not reconnect or leave timers behind after unmount', async () => {
+    vi.useFakeTimers();
+    const { unmount } = renderHook(() =>
+      useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 })
+    );
+    await act(async () => Promise.resolve());
+    act(() => FakeWebSocket.instances[0]!.open());
+    unmount(); // closes the socket, whose onclose must not schedule a reconnect
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      await Promise.resolve();
+    });
+    expect(openSocket).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a pending reconnect timer on unmount', async () => {
+    vi.useFakeTimers();
+    const { unmount } = renderHook(() =>
+      useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 })
+    );
+    await act(async () => Promise.resolve());
+    act(() => FakeWebSocket.instances[0]!.open());
+    act(() => FakeWebSocket.instances[0]!.close()); // schedules the reconnect
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('closes a socket whose ticket fetch finishes after the hook was unmounted', async () => {
+    let resolveTicket!: (v: { socket: WebSocket; ticket: string }) => void;
+    openSocket.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveTicket = resolve as typeof resolveTicket))
+    );
+    const { unmount } = renderHook(() => useWebSocket({ url: 'ws://app/ws/kds' }));
+    unmount();
+    const late = new FakeWebSocket('ws://app/ws/kds');
+    resolveTicket({ socket: late as unknown as WebSocket, ticket: 't' });
+    await waitFor(() => expect(late.readyState).toBe(3));
+  });
+
+  it('closes the orphaned socket when a remount races an in-flight ticket fetch', async () => {
+    // StrictMode / fast station switch: cleanup + re-run while the first ticket is pending.
+    // The stale fetch must not install a second live socket next to the new one.
+    const resolvers: Array<(v: { socket: WebSocket; ticket: string }) => void> = [];
+    openSocket.mockImplementation(
+      () => new Promise((resolve) => resolvers.push(resolve as (typeof resolvers)[number]))
+    );
+    const { rerender, unmount } = renderHook(
+      ({ url }) => useWebSocket({ url, reconnectInterval: 1000 }),
+      { initialProps: { url: 'ws://app/a' } }
+    );
+    rerender({ url: 'ws://app/b' }); // new url => cleanup of the first effect, new connect()
+    expect(resolvers).toHaveLength(2);
+
+    const stale = new FakeWebSocket('ws://app/a');
+    const fresh = new FakeWebSocket('ws://app/b');
+    resolvers[1]!({ socket: fresh as unknown as WebSocket, ticket: 't2' });
+    await waitFor(() => expect(fresh.onopen).not.toBeNull());
+    resolvers[0]!({ socket: stale as unknown as WebSocket, ticket: 't1' });
+
+    await waitFor(() => expect(stale.readyState).toBe(3));
+    expect(fresh.readyState).not.toBe(3);
+    unmount();
+  });
+
   it('guards duplicate close triggers from issuing concurrent ticket fetches', async () => {
     vi.useFakeTimers();
     renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 }));

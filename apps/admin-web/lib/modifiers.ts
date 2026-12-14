@@ -1,10 +1,12 @@
-import type { ModifierGroup } from '@/types/modifiers';
+import type { ModifierGroup, ProductModifierFields } from '@/types/modifiers';
 
 export interface GroupFormValues {
   code: string;
   name: string;
   minSelect: string;
   maxSelect: string;
+  /** Izričit izbor "neograničeno": šalje null, a polje za broj se ignoriše. */
+  maxUnlimited: boolean;
   isRequired: boolean;
 }
 
@@ -15,7 +17,7 @@ export type ParsedGroup =
         code: string;
         name: string;
         minSelect: number;
-        maxSelect: number;
+        maxSelect: number | null;
         isRequired: boolean;
       };
     }
@@ -23,8 +25,8 @@ export type ParsedGroup =
 
 /**
  * Provera forme grupe pre slanja: obavezna polja, celi brojevi >= 0 i min <= max.
- * Najveći broj izbora je obavezan: kolona max_select je NOT NULL (podrazumevano 1) i narudžbina
- * se odbija kad izbora ima više od toga, pa "prazno = bez ograničenja" backend ne poznaje.
+ * Najviše izbora je ili broj, ili izričito "neograničeno" (null). Prazno polje nije nijedno od
+ * toga: backend ga u izmeni tumači kao "ne diraj", pa forma uvek šalje jedno od dvoga.
  */
 export function parseGroupForm(v: GroupFormValues): ParsedGroup {
   const code = v.code.trim();
@@ -35,13 +37,14 @@ export function parseGroupForm(v: GroupFormValues): ParsedGroup {
   const min = v.minSelect.trim() === '' ? 0 : toInt(v.minSelect);
   if (min === null)
     return { ok: false, error: 'Najmanji broj izbora mora biti ceo broj (0 ili veći).' };
-  const max = toInt(v.maxSelect);
-  if (max === null)
+  const max = v.maxUnlimited ? null : toInt(v.maxSelect);
+  if (!v.maxUnlimited && max === null)
     return {
       ok: false,
-      error: 'Najveći broj izbora je obavezan i mora biti ceo broj (0 ili veći).',
+      error: 'Unesite najveći broj izbora (ceo broj, 0 ili veći) ili izaberite "Neograničeno".',
     };
-  if (min > max) return { ok: false, error: 'Najmanji broj izbora ne može biti veći od najvećeg.' };
+  if (max !== null && min > max)
+    return { ok: false, error: 'Najmanji broj izbora ne može biti veći od najvećeg.' };
   return {
     ok: true,
     value: { code, name, minSelect: min, maxSelect: max, isRequired: v.isRequired },
@@ -71,6 +74,15 @@ export function modifierErrorMessage(err: unknown, fallback = 'Radnja nije uspel
   return fallback;
 }
 
+/**
+ * Grupe dodeljene artiklu. assignedModifierGroupIds sadrži i sakrivene grupe, pa forma može da ih
+ * prikaže kao označene; stariji odgovor ga nema, pa se vraćamo na aktivne grupe.
+ */
+export function assignedGroupIds(product: ProductModifierFields | null | undefined): string[] {
+  if (!product) return [];
+  return product.assignedModifierGroupIds ?? (product.modifierGroups ?? []).map((g) => g.id);
+}
+
 /** Razlika izabranih i trenutno dodeljenih grupa. */
 export function diffGroupIds(current: string[], selected: string[]) {
   return {
@@ -80,6 +92,7 @@ export function diffGroupIds(current: string[], selected: string[]) {
 }
 
 export function groupRule(g: Pick<ModifierGroup, 'minSelect' | 'maxSelect'>): string {
-  if (g.maxSelect === null || g.maxSelect === undefined) return `od ${g.minSelect}`;
+  if (g.maxSelect === null || g.maxSelect === undefined)
+    return `najmanje ${g.minSelect}, bez gornje granice`;
   return g.minSelect === g.maxSelect ? `tačno ${g.minSelect}` : `${g.minSelect}–${g.maxSelect}`;
 }

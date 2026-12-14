@@ -44,9 +44,10 @@ import type {
 import { formatMinorMoney } from '@/lib/money';
 import { ModifiersPanel } from '@/components/catalog/ModifiersPanel';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { useModalFocus } from '@/hooks/useModalFocus';
 import { useModifierGroups, useSyncProductModifierGroups } from '@/hooks/useModifiers';
-import { diffGroupIds, modifierErrorMessage } from '@/lib/modifiers';
-import type { ProductModifierGroupRef } from '@/types/modifiers';
+import { assignedGroupIds, diffGroupIds, modifierErrorMessage } from '@/lib/modifiers';
+import type { ProductModifierFields } from '@/types/modifiers';
 
 const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 dark:focus-visible:ring-primary-300 dark:focus-visible:ring-offset-gray-900';
@@ -310,7 +311,7 @@ export default function CatalogPage() {
                       type="button"
                       aria-label={`Uredi kategoriju ${category.name}`}
                       onClick={() => setEditingCategory(category)}
-                      className={`flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
+                      className={`rounded-full p-2 bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
                     >
                       <Pencil className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
                     </button>
@@ -319,7 +320,7 @@ export default function CatalogPage() {
                       aria-label={`Deaktiviraj kategoriju ${category.name}`}
                       title="Deaktiviraj (sakrij, može se vratiti iz baze po potrebi)"
                       onClick={() => handleDeactivateCategory(category)}
-                      className={`flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
+                      className={`rounded-full p-2 bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
                     >
                       <Archive className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
                     </button>
@@ -328,7 +329,7 @@ export default function CatalogPage() {
                       aria-label={`Trajno obriši kategoriju ${category.name}`}
                       title="Trajno obriši"
                       onClick={() => handleDeleteCategory(category)}
-                      className={`flex h-10 w-10 items-center justify-center rounded-full bg-white text-red-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-red-400 sm:h-5 sm:w-5 ${focusRing}`}
+                      className={`rounded-full p-2 bg-white text-red-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-red-400 sm:h-5 sm:w-5 ${focusRing}`}
                     >
                       <Trash2 className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
                     </button>
@@ -561,7 +562,7 @@ function ProductCard({
               type="button"
               onClick={onEdit}
               aria-label={`Uredi ${product.name}`}
-              className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
+              className={`rounded-full p-2 bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
             >
               <Pencil className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -570,7 +571,7 @@ function ProductCard({
               onClick={onDelete}
               aria-label={`Trajno obriši ${product.name}`}
               title="Trajno obriši"
-              className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
+              className={`rounded-full p-2 bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -620,6 +621,8 @@ function CategoryFormModal({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(category?.imageUrl ?? null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocus(dialogRef, onClose);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function handleFileChange(file: File | undefined) {
@@ -689,6 +692,7 @@ function CategoryFormModal({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
@@ -706,7 +710,7 @@ function CategoryFormModal({
             type="button"
             onClick={onClose}
             aria-label="Zatvori"
-            className={`rounded-full p-2 text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
+            className={`flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -721,7 +725,7 @@ function CategoryFormModal({
               <ImagePlus className="h-8 w-8" strokeWidth={1.5} aria-hidden="true" />
             )}
             <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
-              <Upload className="h-5 w-5" />
+              <Upload className="h-5 w-5" aria-hidden="true" />
             </span>
             <input
               ref={fileInputRef}
@@ -823,15 +827,13 @@ function ProductFormModal({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(product?.imageUrl ?? null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocus(dialogRef, onClose);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const groupsQuery = useModifierGroups();
   const syncGroups = useSyncProductModifierGroups();
   const currentGroupIds = useMemo(
-    () =>
-      (
-        (product as (Product & { modifierGroups?: ProductModifierGroupRef[] }) | null)
-          ?.modifierGroups ?? []
-      ).map((g) => g.id),
+    () => assignedGroupIds(product as (Product & ProductModifierFields) | null),
     [product]
   );
   const [groupIds, setGroupIds] = useState<string[]>(currentGroupIds);
@@ -954,6 +956,7 @@ function ProductFormModal({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
@@ -971,7 +974,7 @@ function ProductFormModal({
             type="button"
             onClick={onClose}
             aria-label="Zatvori"
-            className={`rounded-full p-2 text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
+            className={`flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -989,7 +992,7 @@ function ProductFormModal({
               </div>
             )}
             <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
-              <Upload className="h-6 w-6" />
+              <Upload className="h-6 w-6" aria-hidden="true" />
             </span>
             <input
               ref={fileInputRef}

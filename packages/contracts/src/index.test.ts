@@ -68,6 +68,10 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'normalizeCode',
   'isWellFormedCode',
   'formatCode',
+  // ip-guard (outbound-webhook range guard shared by cloud-api and cloud-worker)
+  'isBlockedIPv4',
+  'isBlockedIPv6',
+  'parseIPv6',
 ].sort();
 
 describe('the @pos/contracts public surface', () => {

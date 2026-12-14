@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
+import { useBackToTop } from '../components/BackToTop';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { EmptyState, ErrorState, LoadingState, NotEntitledState } from '../components/ScreenState';
 import { FilterChips, ChipOption } from '../components/FilterChips';
@@ -39,6 +40,7 @@ import { formatQuantity } from '../utils';
  */
 export function InventoryScreen() {
   const { theme } = useTheme();
+  const { scrollProps, button } = useBackToTop();
   // Persisted across restarts (see usePersistedState).
   const [storedWarehouseId, setWarehouseId] = usePersistedState<string>(
     'inventory.warehouse',
@@ -150,6 +152,7 @@ export function InventoryScreen() {
       ) : null}
 
       <FlatList
+        {...scrollProps}
         data={rows}
         keyExtractor={(item: NormalizedReorderRow) => item.key}
         contentContainerStyle={styles.listContent}
@@ -224,6 +227,7 @@ export function InventoryScreen() {
           );
         }}
       />
+      {button}
     </View>
   );
 }

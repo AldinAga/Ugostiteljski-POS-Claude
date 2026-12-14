@@ -203,7 +203,9 @@ services:
     <<: *node
     container_name: pos-site-gateway-claude
     working_dir: /app/site-gateway
-    command: ['node', 'dist/main.js']
+    # boot.js is the entry point since the update guard (3a722650); main.js only exports bootstrap(),
+    # so running it exits 0 at once and the container restarts in a loop.
+    command: ['node', 'dist/boot.js']
     depends_on:
       cloud-api:
         condition: service_healthy
