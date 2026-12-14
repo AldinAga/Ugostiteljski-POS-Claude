@@ -75,6 +75,18 @@ describe('ModifiersPanel', () => {
     expect(confirmSpy).not.toHaveBeenCalled();
   });
 
+  it('sakrivena grupa se ne bledi opacity-jem (kontrast) i javlja stanje čitaču ekrana', () => {
+    GROUP.isActive = false;
+    try {
+      render(<ModifiersPanel />);
+      const card = screen.getByRole('article', { name: 'Grupa Pečenost' });
+      expect(card.className).not.toMatch(/opacity-/);
+      expect(within(card).getByRole('status').textContent).toBe('Grupa Pečenost je sakrivena.');
+    } finally {
+      GROUP.isActive = true;
+    }
+  });
+
   it('min > max prikazuje grešku i ne šalje zahtev', () => {
     render(<ModifiersPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Nova grupa' }));
