@@ -9,7 +9,8 @@ import { HardLockManager } from '../components/hard-lock.js';
 import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore } from './licence-store.js';
-import { LicenceClient } from './licence-client.js';
+import { LicenceClient, ParentRefusal, ParentUnavailable } from './licence-client.js';
+import { linkToCloud, readCloudLink } from '../bootstrap/cloud-link.js';
 import { LicenceManager } from './licence-manager.js';
 import { TrustedClock } from './trusted-clock.js';
 
@@ -226,6 +227,70 @@ describe('what does lock: only an authoritative answer', () => {
       isLocked: true,
       reasonCode: 'ENTITLEMENT_SUSPENDED',
     });
+  });
+});
+
+describe('activation through linkToCloud: a parent that answers badly is "unknown", not a refusal', () => {
+  // A 5xx that still carries a `{code}` body, and a 200 that is not an activation answer.
+  const BAD: Array<[string, () => Response]> = [
+    ['HTTP 500 with a code in the body', () => jsonRes(500, { code: 'internal_error', message: 'x' })],
+    ['HTTP 502 html', () => text(502, '<h1>Bad Gateway</h1>')],
+    ['HTTP 200 with a garbage body', () => text(200, '<html>hotel wifi</html>')],
+    ['HTTP 200 with JSON of the wrong shape', () => jsonRes(200, { ok: true })],
+  ];
+
+  it.each(BAD)('client: %s is ParentUnavailable, never ParentRefusal', async (_n, answer) => {
+    const client = new LicenceClient({ baseUrl: double.baseUrl, fetchImpl: (async () => answer()) as any, now });
+    const err = await client.activate('CODE', 'pub').catch((e) => e);
+    expect(err).toBeInstanceOf(ParentUnavailable);
+    expect(err).not.toBeInstanceOf(ParentRefusal);
+  });
+
+  it.each(BAD)('%s keeps the code for a retry and records no installation', async (_n, answer) => {
+    const g = gateway();
+    fault = answer;
+    const code = double.issueActivationCode();
+
+    const outcome = await g.licence.activate(code);
+
+    expect(outcome).toMatchObject({ ok: false, retryable: true });
+    expect(g.store.readSecret()?.pendingActivationCode).toBe(code);
+    expect(g.store.getRecord().installationId).toBeNull();
+    expect(g.licence.evaluate().centralAdminReachable).toBe(false);
+    // The same code still works once the parent is healthy again.
+    fault = null;
+    await g.licence.retryPendingActivation();
+    expect(g.store.getRecord().installationId).not.toBeNull();
+  });
+
+  it('linkToCloud keeps the pairing and reports an unactivated, unlocked-to-retry gateway', async () => {
+    const g = gateway();
+    fault = () => jsonRes(503, { code: 'installation_revoked', message: 'x' });
+    const code = double.issueActivationCode();
+    const redeem = (async (url: any) =>
+      String(url).endsWith('/trust-keys')
+        ? jsonRes(200, { employeeAssertion: { publicKey: 'K' } })
+        : jsonRes(201, {
+            deviceId: 'd-1',
+            credential: 'f'.repeat(64),
+            device: { id: 'd-1', tenantId: 't-1', locationId: 'l-1', deviceType: 'site_gateway' },
+            activationCode: code,
+          })) as typeof fetch;
+
+    const result = await linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://c.rs',
+      code: 'K7QM4XP2RA',
+      name: 'G',
+      fetchImpl: redeem,
+      activateLicence: (c) => g.licence.activate(c),
+    });
+
+    expect(result.licenceActivated).toBe(false);
+    expect(result.warnings.join(' ')).toMatch(/Licenca nije aktivirana/);
+    expect(readCloudLink(dataDir)?.deviceId).toBe('d-1'); // pairing survives
+    expect(g.store.getRecord().revokedAt).toBeNull(); // a 5xx is not a revocation verdict
+    expect(g.store.readSecret()?.pendingActivationCode).toBe(code);
   });
 });
 
