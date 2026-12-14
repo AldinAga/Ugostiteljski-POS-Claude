@@ -7,6 +7,7 @@ import { useInterval } from '@/hooks/useInterval';
 import type { ExpoOrder } from '@/types/kds';
 import { ExpoCard } from '@/components/ExpoCard';
 import { servedByGateway } from '@/utils/gatewayMode';
+import { staleLabel } from '@/utils/staleLabel';
 // The top bar is deliberately the same markup and look as the station board's.
 import station from './Station.module.css';
 import styles from './Expo.module.css';
@@ -78,6 +79,12 @@ export function Expo() {
       {error && (
         <div className={station.errorText} role="alert">
           {error}
+        </div>
+      )}
+      {/* The kept orders are the last good poll; say how old they are. */}
+      {!connected && lastUpdatedAt !== null && (
+        <div className={station.errorText} role="status">
+          {staleLabel(lastUpdatedAt)}
         </div>
       )}
 

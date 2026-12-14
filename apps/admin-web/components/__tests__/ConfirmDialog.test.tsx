@@ -58,4 +58,18 @@ describe('useConfirm / ConfirmDialog', () => {
     fireEvent.click(cancel);
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
+
+  it('Tab i Shift+Tab kruže unutar dijaloga', () => {
+    render(<Harness onAnswer={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Otvori' }));
+    const cancel = screen.getByRole('button', { name: 'Odustani' });
+    const confirmBtn = screen.getByRole('button', { name: 'Obriši' });
+
+    confirmBtn.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(cancel);
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(confirmBtn);
+  });
 });
