@@ -86,15 +86,27 @@ describe.each([
   });
 
   it('Back to top button: icon on its card surface >= 4.5:1 and outline-vs-page legible', () => {
-    expect(ratio(hex(t, '--color-text-primary'), hex(t, '--color-bg-secondary'))).toBeGreaterThanOrEqual(4.5);
-    expect(ratio(hex(t, '--color-bg-secondary'), hex(t, '--color-bg-primary'))).toBeGreaterThan(1.05);
+    expect(
+      ratio(hex(t, '--color-text-primary'), hex(t, '--color-bg-secondary'))
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(hex(t, '--color-bg-secondary'), hex(t, '--color-bg-primary'))).toBeGreaterThan(
+      1.05
+    );
   });
 });
 
 describe('dark theme declares every colour token the light theme defines for surfaces and text', () => {
   it('overrides all neutral tokens', () => {
     const d = tokens(dark, ':root:root {');
-    for (const k of [...SURFACES, '--color-text-primary', '--color-text-secondary', '--color-text-muted', '--color-border', '--color-border-strong', '--color-backdrop']) {
+    for (const k of [
+      ...SURFACES,
+      '--color-text-primary',
+      '--color-text-secondary',
+      '--color-text-muted',
+      '--color-border',
+      '--color-border-strong',
+      '--color-backdrop',
+    ]) {
       expect(d[k], k).toBeDefined();
     }
   });
@@ -105,7 +117,17 @@ describe('dark theme declares every colour token the light theme defines for sur
 });
 
 describe('tenant brand colour in the dark theme', () => {
-  const samples = ['#FFD500', '#87CEEB', '#808080', '#14532D', '#f5a524', '#000000', '#ffffff', '#1E90FF', '#D2691E'];
+  const samples = [
+    '#FFD500',
+    '#87CEEB',
+    '#808080',
+    '#14532D',
+    '#f5a524',
+    '#000000',
+    '#ffffff',
+    '#1E90FF',
+    '#D2691E',
+  ];
   const surfaces = SURFACES.map((s) => hex(darkTokens, s));
   it.each(samples)('%s: accent text >= 4.5:1, ring >= 3:1', (c) => {
     const p = deriveAccentPalette(c)!;
