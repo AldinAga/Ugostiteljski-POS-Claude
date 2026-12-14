@@ -262,7 +262,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
                 className="h-full w-full object-cover"
               />
             ) : (
-              <span className="text-xs text-gray-400">Nema loga</span>
+              <span className="text-xs text-gray-500 dark:text-gray-400">Nema loga</span>
             )}
             {canEdit && (
               <input
@@ -291,7 +291,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
                 className="h-full w-full object-cover"
               />
             ) : (
-              <span className="text-xs text-gray-400">Nema fotografije</span>
+              <span className="text-xs text-gray-500 dark:text-gray-400">Nema fotografije</span>
             )}
             {canEdit && (
               <input
@@ -318,7 +318,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
           onChange={(e) => handleColorChange(e.target.value)}
           className="h-9 w-14 cursor-pointer rounded border disabled:cursor-not-allowed dark:border-gray-600"
         />
-        <span className="text-xs text-gray-400">
+        <span className="text-xs text-gray-500 dark:text-gray-400">
           {branding.primaryColor ?? `${DEFAULT_ACCENT} (podrazumevana)`}
         </span>
       </div>
@@ -545,7 +545,7 @@ function DeliveryPlatformForm({
             }
             className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
-          <span className="mt-1 text-xs text-gray-400">
+          <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             {existing?.hasApiKey ? 'Podešeno ✓' : 'Nije podešeno'}
           </span>
         </div>
@@ -568,7 +568,7 @@ function DeliveryPlatformForm({
             }
             className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
-          <span className="mt-1 text-xs text-gray-400">
+          <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             {existing?.hasWebhookSecret ? 'Podešeno ✓' : 'Nije podešeno'}
           </span>
         </div>
@@ -685,7 +685,7 @@ function WebhookEndpointsSection() {
           <button
             type="button"
             onClick={() => setRevealedSecret(null)}
-            className="mt-2 text-xs text-amber-700 underline dark:text-amber-300"
+            className="mt-2 inline-flex min-h-10 items-center text-xs text-amber-700 underline dark:text-amber-300"
           >
             Sakrij
           </button>
@@ -719,7 +719,7 @@ function WebhookEndpointsSection() {
                       type="button"
                       onClick={() => onToggleEnabled(endpoint)}
                       disabled={updateEndpoint.isPending}
-                      className={`rounded px-2 py-1 text-xs font-medium ${
+                      className={`min-h-10 rounded px-3 py-1 text-xs font-medium ${
                         endpoint.enabled
                           ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-200'
                           : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
@@ -733,7 +733,7 @@ function WebhookEndpointsSection() {
                       type="button"
                       onClick={() => onRegenerateSecret(endpoint)}
                       disabled={updateEndpoint.isPending}
-                      className="text-xs text-primary-600 hover:underline dark:text-primary-400"
+                      className="inline-flex min-h-10 items-center text-xs text-primary-600 hover:underline dark:text-primary-400"
                     >
                       Regeneriši secret
                     </button>
@@ -741,7 +741,7 @@ function WebhookEndpointsSection() {
                       type="button"
                       onClick={() => onDelete(endpoint)}
                       disabled={deleteEndpoint.isPending}
-                      className="text-xs text-red-600 hover:underline dark:text-red-400"
+                      className="inline-flex min-h-10 items-center text-xs text-red-600 hover:underline dark:text-red-400"
                     >
                       Ukloni
                     </button>
