@@ -37,15 +37,15 @@ describe('OrderController -- guest flag from the token claim', () => {
   it('add-item: guest true only for a guest token', async () => {
     const body = { productName: 'Pivo', quantity: 1, unitPriceMinor: 100 } as any;
     await controller.addItem('o-1', body, guest);
-    expect(service.addItem.mock.calls[0][2]).toMatchObject({ guest: true });
+    expect(service.addItem.mock.calls[0][2]).toMatchObject({ guestTableId: 'table-7' });
     await controller.addItem('o-1', body, staff);
-    expect(service.addItem.mock.calls[1][2]).toMatchObject({ guest: false });
+    expect(service.addItem.mock.calls[1][2]).toMatchObject({ guestTableId: undefined });
   });
 
   it('send-to-kitchen: guest true only for a guest token', async () => {
     await controller.sendToKitchen('o-1', {} as any, guest);
-    expect(service.sendItemsToKitchen.mock.calls[0][2]).toMatchObject({ guest: true });
+    expect(service.sendItemsToKitchen.mock.calls[0][2]).toMatchObject({ guestTableId: 'table-7' });
     await controller.sendToKitchen('o-1', {} as any, staff);
-    expect(service.sendItemsToKitchen.mock.calls[1][2]).toMatchObject({ guest: false });
+    expect(service.sendItemsToKitchen.mock.calls[1][2]).toMatchObject({ guestTableId: undefined });
   });
 });

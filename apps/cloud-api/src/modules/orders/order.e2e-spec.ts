@@ -509,6 +509,9 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
       // Same stand-in for the authenticated employee (production: JwtAuthGuard from the session).
       const employee = req.headers['x-test-employee-id'];
       if (employee) req.employeeId = Array.isArray(employee) ? employee[0] : employee;
+      // Stand-in for the guestTableId claim JwtAuthGuard copies from a QR guest token.
+      const guestTable = req.headers['x-test-guest-table-id'];
+      if (guestTable) req.guestTableId = Array.isArray(guestTable) ? guestTable[0] : guestTable;
       next();
     });
     app.setGlobalPrefix('api/v1');
@@ -789,5 +792,67 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     // Must be the closed-order guard, not the catalog-pricing check this body (no productId)
     // would also fail (as a 400) — the message pins the layer.
     expect(JSON.stringify(res.body)).toContain('Račun je plaćen');
+  });
+
+  // A QR guest token is minted for ONE table (guestTableId claim). add-item / send-to-kitchen
+  // are @GuestAllowed, so the token must also bind the ORDER: a bill at another table of the
+  // same tenant is invisible to this guest (404, no write), exactly like a foreign tenant's.
+  describe('QR guest token is bound to its own table', () => {
+    const TABLE_B = '44444444-4444-4444-8444-44444444444b';
+    const LINE = { productId: PRODUCT, productName: 'Pica', quantity: 1, unitPriceMinor: 850 };
+    const guestA = { 'x-test-guest-table-id': TABLE };
+    let orderA: string;
+    let orderB: string;
+    const itemCount = (id: string) =>
+      store._table(schema.orderItems).filter((i: Row) => i.orderId === id).length;
+
+    beforeAll(async () => {
+      store._seed(schema.tables, [
+        ...store._table(schema.tables),
+        { id: TABLE_B, areaId: AREA, number: 2, status: 'available' },
+      ]);
+      const a = await httpCall(app, 'POST', BASE, { locationId: LOCATION, tableId: TABLE });
+      const b = await httpCall(app, 'POST', BASE, { locationId: LOCATION, tableId: TABLE_B });
+      expect([a.status, b.status]).toEqual([201, 201]);
+      orderA = a.body.id;
+      orderB = b.body.id;
+    });
+
+    it('add-item: a guest of table A cannot add to the order of table B (404, nothing written)', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/${orderB}/items`, LINE, guestA);
+      expect(res.status).toBe(404);
+      expect(itemCount(orderB)).toBe(0);
+    });
+
+    it('send-to-kitchen: a guest of table A cannot send the order of table B (404, items stay pending)', async () => {
+      const staffAdd = await httpCall(app, 'POST', `${BASE}/${orderB}/items`, LINE);
+      expect(staffAdd.status).toBe(201);
+      const res = await httpCall(app, 'POST', `${BASE}/${orderB}/send-to-kitchen`, {}, guestA);
+      expect(res.status).toBe(404);
+      const rows = store._table(schema.orderItems).filter((i: Row) => i.orderId === orderB);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe('pending');
+    });
+
+    it('a guest of table A still adds to and sends its own order (A)', async () => {
+      const add = await httpCall(app, 'POST', `${BASE}/${orderA}/items`, LINE, guestA);
+      expect(add.status).toBe(201);
+      const send = await httpCall(app, 'POST', `${BASE}/${orderA}/send-to-kitchen`, {}, guestA);
+      expect(send.status).toBe(201);
+    });
+
+    it('a staff caller (no guest claim) is unaffected: may add to any table of the tenant', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/${orderB}/items`, LINE);
+      expect(res.status).toBe(201);
+    });
+
+    it('another tenant cannot reach the order, guest or not (404)', async () => {
+      const other = { 'x-tenant-id': '99999999-9999-4999-8999-999999999990' };
+      const res = await httpCall(app, 'POST', `${BASE}/${orderA}/items`, LINE, {
+        ...other,
+        ...guestA,
+      });
+      expect(res.status).toBe(404);
+    });
   });
 });
