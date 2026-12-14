@@ -144,7 +144,7 @@ export function MenuPage() {
   const hasHeroPhoto = Boolean(branding?.backgroundImageUrl);
 
   return (
-    <div className="guest-screen guest-screen--with-requests">
+    <main className="guest-screen guest-screen--with-requests">
       {/* Restaurant's own cover photo (admin-web Settings > Organizacija), Wolt/Glovo-style --
           shown as a hero banner above the menu rather than tiled behind the whole scrollable
           page, which would fight with card/text legibility further down. Absent for a tenant
@@ -358,6 +358,6 @@ export function MenuPage() {
         />
       )}
       <GuestRequestBar />
-    </div>
+    </main>
   );
 }
