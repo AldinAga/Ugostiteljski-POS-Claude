@@ -205,7 +205,11 @@ describe('InventoryService — body ids and mass assignment (real Postgres)', ()
         .select()
         .from(schema.unitsOfMeasure)
         .where(eq(schema.unitsOfMeasure.id, a.uomId));
-      expect([wh.tenantId, sup.tenantId, uom.tenantId]).toEqual([a.tenantId, a.tenantId, a.tenantId]);
+      expect([wh.tenantId, sup.tenantId, uom.tenantId]).toEqual([
+        a.tenantId,
+        a.tenantId,
+        a.tenantId,
+      ]);
       expect([wh.name, sup.name, uom.name]).toEqual(['wh-a', 'sup-a', 'uom-a']);
     });
   });
