@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ModifierGroup } from '@/types/modifiers';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const { updateFn, deleteGroupFn, createFn } = vi.hoisted(() => ({
@@ -7,7 +8,7 @@ const { updateFn, deleteGroupFn, createFn } = vi.hoisted(() => ({
   createFn: vi.fn(() => Promise.resolve()),
 }));
 
-const GROUP = {
+const GROUP: ModifierGroup = {
   id: 'g1',
   code: 'pecenost',
   name: 'Pečenost',
