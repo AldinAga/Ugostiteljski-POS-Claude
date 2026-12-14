@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ModifierGroup } from '@/types/modifiers';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const { updateFn, deleteGroupFn, createFn } = vi.hoisted(() => ({
@@ -7,7 +8,7 @@ const { updateFn, deleteGroupFn, createFn } = vi.hoisted(() => ({
   createFn: vi.fn(() => Promise.resolve()),
 }));
 
-const GROUP = {
+const GROUP: ModifierGroup = {
   id: 'g1',
   code: 'pecenost',
   name: 'Pečenost',
@@ -73,6 +74,36 @@ describe('ModifiersPanel', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Trajno obriši' }));
     await waitFor(() => expect(deleteGroupFn).toHaveBeenCalledWith('g1'));
     expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('sakrivena grupa se ne bledi opacity-jem (kontrast) i javlja stanje čitaču ekrana', () => {
+    GROUP.isActive = false;
+    GROUP.modifiers = [
+      {
+        id: 'm1',
+        groupId: 'g1',
+        name: 'Srednje',
+        priceDeltaMinor: 0,
+        isDefault: false,
+        displayOrder: 0,
+        isActive: false,
+      },
+    ];
+    try {
+      render(<ModifiersPanel />);
+      const card = screen.getByRole('article', { name: 'Grupa Pečenost' });
+      expect(card.className).not.toMatch(/opacity-/);
+      const row = within(card).getByText('Srednje').closest('li') as HTMLElement;
+      expect(row.className).not.toMatch(/opacity-/);
+      const texts = within(card)
+        .getAllByRole('status')
+        .map((s) => s.textContent);
+      expect(texts).toContain('Grupa Pečenost je sakrivena.');
+      expect(texts).toContain('Opcija Srednje je sakrivena.');
+    } finally {
+      GROUP.isActive = true;
+      GROUP.modifiers = [];
+    }
   });
 
   it('min > max prikazuje grešku i ne šalje zahtev', () => {
