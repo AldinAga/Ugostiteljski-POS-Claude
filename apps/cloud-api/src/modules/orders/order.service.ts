@@ -329,13 +329,14 @@ export class OrderService {
       tenantId: string;
       employeeId?: string;
       expectedRevision?: number;
-      /** The caller is a QR guest session (OrderController reads it from the token claim). */
-      guest?: boolean;
+      /** The caller is a QR guest session: its token's table (OrderController reads the claim). */
+      guestTableId?: string;
     } & AddItemPricing
   ) {
     const { tenantId, employeeId: _employeeId, expectedRevision, priceSource } = opts;
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
+      this.assertGuestOwnsOrder(order, opts.guestTableId);
 
       // Idempotency check runs before the order-status guard on purpose: a retried/redelivered
       // add-item for an item id that already landed must always be a clean no-op, even if the
@@ -387,7 +388,7 @@ export class OrderService {
       // now, and an item the guest added here would never be charged. Checked on the claimed
       // row, so a concurrent adoption either committed first (refused here) or waits for this
       // add (and mirrors the item).
-      if (opts.guest && claimed.adoptedByDeviceId) {
+      if (opts.guestTableId && claimed.adoptedByDeviceId) {
         throw new ConflictException(GUEST_ORDER_ADOPTED_MESSAGE);
       }
       this.assertNotStale(claimed, expectedRevision);
@@ -540,16 +541,22 @@ export class OrderService {
   async sendItemsToKitchen(
     orderId: string,
     itemIds: string[] | undefined,
-    opts: { tenantId: string; employeeId?: string; expectedRevision?: number; guest?: boolean }
+    opts: {
+      tenantId: string;
+      employeeId?: string;
+      expectedRevision?: number;
+      guestTableId?: string;
+    }
   ) {
     const { tenantId, employeeId, expectedRevision } = opts;
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
+      this.assertGuestOwnsOrder(order, opts.guestTableId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće slati u kuhinju`);
       }
       // Same rule as addItem: once a till adopted the order, sending is the till's job.
-      if (opts.guest && order.adoptedByDeviceId) {
+      if (opts.guestTableId && order.adoptedByDeviceId) {
         throw new ConflictException(GUEST_ORDER_ADOPTED_MESSAGE);
       }
       this.assertNotStale(order, expectedRevision);
@@ -1289,6 +1296,16 @@ export class OrderService {
       .limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
     return order;
+  }
+
+  /**
+   * A QR guest token is minted for one table. Another table's bill (same tenant) is answered like a
+   * missing one: 404, before anything is written, so its existence is not revealed either.
+   */
+  private assertGuestOwnsOrder(order: { tableId: string | null }, guestTableId?: string): void {
+    if (guestTableId && order.tableId !== guestTableId) {
+      throw new NotFoundException('Narudžba nije pronađena');
+    }
   }
 
   private async nextOrderNumber(

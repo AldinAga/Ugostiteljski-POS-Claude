@@ -635,6 +635,31 @@ export class CreatePurchaseOrderDto {
   lines!: PurchaseOrderLineDto[];
 }
 
+// Generic draft edit. `status` is deliberately absent: status moves only through
+// the submit / receive / cancel transitions, and main.ts's global pipe
+// (forbidNonWhitelisted) turns a body carrying it, or `tenantId`, into a 400.
+export class UpdatePurchaseOrderDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  supplierId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  warehouseId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  expectedDeliveryDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
 export class SubmitPurchaseOrderDto {
   @ApiPropertyOptional()
   @IsOptional()

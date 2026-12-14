@@ -1623,14 +1623,16 @@ describe('Tenant isolation — real SQL', () => {
     it('does not let one tenant rename another tenant location', async () => {
       await expect(
         locations.update(b.locationId, { name: 'Preuzeta lokacija' }, a.tenantId)
-      ).resolves.toBeUndefined();
+      ).rejects.toBeInstanceOf(NotFoundException);
 
       const untouched = await locations.findById(b.locationId, b.tenantId);
       expect(untouched.name).toBe('Location b');
     });
 
     it('does not let one tenant deactivate another tenant location', async () => {
-      await locations.delete(b.locationId, a.tenantId);
+      await expect(locations.delete(b.locationId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
 
       const survivor = await locations.findById(b.locationId, b.tenantId);
       expect(survivor.isActive).toBe(true);
@@ -1652,17 +1654,19 @@ describe('Tenant isolation — real SQL', () => {
     it('does not let one tenant rename another tenant legal entity', async () => {
       await expect(
         legalEntities.update(b.legalEntityId, { name: 'Preuzeto' }, a.tenantId)
-      ).resolves.toBeUndefined();
+      ).rejects.toBeInstanceOf(NotFoundException);
 
       const untouched = await legalEntities.findById(b.legalEntityId, b.tenantId);
       expect(untouched.name).toBe('LE b');
     });
 
     it('does not let one tenant delete another tenant legal entity', async () => {
-      await legalEntities.delete(b.legalEntityId, a.tenantId);
+      await expect(legalEntities.delete(b.legalEntityId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
 
-      // Still there — the scoped existence check inside delete() returned
-      // early rather than reaching the (unscoped) linked-locations check or
+      // Still there — the scoped existence check inside delete() threw
+      // before reaching the (unscoped) linked-locations check or
       // the DELETE statement.
       const survivor = await legalEntities.findById(b.legalEntityId, b.tenantId);
       expect(survivor.id).toBe(b.legalEntityId);
