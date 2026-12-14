@@ -25,7 +25,7 @@ const fail = (error: string): ParseResult => ({ ok: false, error });
  * it is a decimal point ("1500.5"). Spaces are ignored. At most 2 decimals.
  */
 export function parseDinarsToMinor(input: string): ParseResult {
-  const text = input.replace(/[\s ]/g, '');
+  const text = input.replace(/\s/g, '');
   if (!text) return fail('Unesite iznos praga (0 ako svaki storno traži šefa).');
   if (text.startsWith('-')) return fail('Iznos ne može biti negativan.');
 
