@@ -10,6 +10,7 @@ import {
   Req,
   HttpCode,
   HttpStatus,
+  NotFoundException,
 } from '@nestjs/common';
 import { LocationService } from './location.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
@@ -49,7 +50,10 @@ export class LocationController {
   @ApiResponse({ status: 200, description: 'Location found' })
   @ApiResponse({ status: 404, description: 'Location not found' })
   async findById(@Req() request: any, @Param('id') id: string) {
-    return this.locationService.findById(id, tenantOf(request));
+    // The service answers undefined for a foreign id (other callers rely on that); the route must 404.
+    const location = await this.locationService.findById(id, tenantOf(request));
+    if (!location) throw new NotFoundException('Location not found');
+    return location;
   }
 
   @Put(':id')

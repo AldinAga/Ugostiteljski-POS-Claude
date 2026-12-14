@@ -26,7 +26,14 @@ describe('stockCountErrorMessage', () => {
     const m = [400, 404, 409].map((status) => stockCountErrorMessage({ status }));
     expect(new Set(m).size).toBe(3);
     expect(m[0]).toMatch(/Količina/);
-    expect(m[1]).toMatch(/nije pronađen/);
-    expect(m[2]).toMatch(/Osvežite/);
+    expect(m[2]).toMatch(/nije u toku/);
+  });
+
+  it('tells a missing product from a missing count on set-line, and wrong state on start', () => {
+    const product = Object.assign(new Error('Inventory product not found'), { status: 404 });
+    const count = Object.assign(new Error('Stock count not found'), { status: 404 });
+    expect(stockCountErrorMessage(product, 'line')).toMatch(/Artikl/);
+    expect(stockCountErrorMessage(count, 'line')).toMatch(/Popis nije pronađen/);
+    expect(stockCountErrorMessage(count, 'start')).toMatch(/više nije u stanju/);
   });
 });

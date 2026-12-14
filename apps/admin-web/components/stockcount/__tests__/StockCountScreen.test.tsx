@@ -104,4 +104,37 @@ describe('StockCountScreen', () => {
     const post = await screen.findByRole('button', { name: 'Proknjiži razliku' });
     expect((post as HTMLButtonElement).disabled).toBe(true);
   });
+  it('a failed start leaves the count a draft and sends no set-line', async () => {
+    patch.mockRejectedValueOnce(
+      Object.assign(new Error('Stock count not found or cannot be started'), { status: 404 })
+    );
+    setup();
+    const input = await screen.findByLabelText('Izbrojano: Kafa');
+    fireEvent.change(input, { target: { value: '4' } });
+    fireEvent.blur(input);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/više nije u stanju/);
+    expect(screen.getByText(/Status: Nacrt/)).toBeTruthy();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0][0]).toContain('/start');
+  });
+
+  it('two quick blurs on a draft send one start and both lines', async () => {
+    patch.mockImplementation(async (url: string, body: { inventoryProductId?: string }) =>
+      url.includes('/start')
+        ? { status: 'in_progress' }
+        : { systemQuantity: body.inventoryProductId === 'p1' ? '5.000000' : '2.000000' }
+    );
+    setup();
+    const a = await screen.findByLabelText('Izbrojano: Kafa');
+    const b = await screen.findByLabelText('Izbrojano: Čaj');
+    fireEvent.change(a, { target: { value: '4' } });
+    fireEvent.change(b, { target: { value: '1' } });
+    fireEvent.blur(a);
+    fireEvent.blur(b);
+    await vi.waitFor(() =>
+      expect(patch.mock.calls.filter((c) => String(c[0]).includes('/set-line'))).toHaveLength(2)
+    );
+    expect(patch.mock.calls.filter((c) => String(c[0]).includes('/start'))).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

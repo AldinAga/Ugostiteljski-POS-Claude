@@ -60,6 +60,10 @@ export function useBoardSync(): void {
     } catch (err) {
       logger.warn('Učitavanje board-a nije uspjelo', err);
       setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
+      // With the WS down the poll is the only feed. Its earlier success left isConnected true, so
+      // without this the header would say "Povezano" over a board that can no longer refresh.
+      // With the WS delivering, a failed safety-net poll says nothing about freshness.
+      if (!useKDSStore.getState().wsConnected) useKDSStore.getState().setConnected(false);
     }
   }, []);
 

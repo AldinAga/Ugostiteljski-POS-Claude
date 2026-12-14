@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   useCompleteStockCount,
   usePostStockCount,
@@ -56,6 +56,8 @@ export default function StockCountScreen({
   // The list row can be stale; the detail carries the counted lines (only counted products).
   const detail = useStockCount(tenantId, count.id);
   const start = useStartStockCount();
+  const startedRef = useRef(false);
+  const startingRef = useRef<Promise<void> | null>(null);
   const setLine = useSetStockCountLine();
   const complete = useCompleteStockCount();
   const post = usePostStockCount();
@@ -102,14 +104,37 @@ export default function StockCountScreen({
     ([id, s]) => countVariance(s.counted, onHandById.get(id)) !== 0
   ).length;
 
+  // One start per count: two quick blurs would otherwise send a second start, which the server
+  // answers with 404 (no longer a draft) even though the first one succeeded. A failed start
+  // leaves the status untouched and throws, so no set-line is sent.
+  async function ensureStarted() {
+    if (status !== 'draft' || startedRef.current) return;
+    startingRef.current ??= start
+      .mutateAsync({ id: count.id, tenantId })
+      .then((row) => {
+        startedRef.current = true;
+        setStatus(row.status);
+      })
+      .catch((e) => {
+        void detail.refetch();
+        throw e;
+      })
+      .finally(() => {
+        startingRef.current = null;
+      });
+    await startingRef.current;
+  }
+
   async function saveLine(inventoryProductId: string) {
     const counted = parseCountInput(entries[inventoryProductId] ?? '');
     if (counted === null || saved[inventoryProductId]?.counted === counted) return;
     setError(null);
     try {
-      if (status === 'draft') {
-        const started = await start.mutateAsync({ id: count.id, tenantId });
-        setStatus(started.status);
+      try {
+        await ensureStarted();
+      } catch (e) {
+        setError(errText(e, 'start'));
+        return;
       }
       const line = await setLine.mutateAsync({
         id: count.id,
@@ -121,7 +146,7 @@ export default function StockCountScreen({
         [inventoryProductId]: { counted, system: line.systemQuantity },
       }));
     } catch (e) {
-      setError(errText(e));
+      setError(errText(e, 'line'));
     }
   }
 
@@ -131,7 +156,7 @@ export default function StockCountScreen({
       const row = await complete.mutateAsync({ id: count.id, tenantId });
       setStatus(row.status);
     } catch (e) {
-      setError(errText(e));
+      setError(errText(e, 'complete'));
     }
   }
 
@@ -148,7 +173,7 @@ export default function StockCountScreen({
       const row = await post.mutateAsync({ id: count.id, tenantId });
       setStatus(row.status);
     } catch (e) {
-      setError(errText(e));
+      setError(errText(e, 'post'));
     }
   }
 

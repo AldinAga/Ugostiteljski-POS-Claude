@@ -21,13 +21,26 @@ export function systemQuantityMismatch(
   return Math.abs(Number(serverSystem ?? 0) - Number(onHand ?? 0)) > 1e-6;
 }
 
-/** Serbian copy for the stock-count API errors (400 bad quantity, 404 not found/not yours, 409 wrong status). */
-export function stockCountErrorMessage(err: unknown): string {
+export type StockCountAction = 'start' | 'line' | 'complete' | 'post';
+
+/**
+ * Serbian copy for the stock-count API errors. The server answers 404 (not 409) when start,
+ * complete or post find the count in the wrong state, and 409 only for set-line on a count that
+ * is not in progress. A missing product is told apart from a missing count by the English
+ * message the server sends (`Inventory product not found`); there is no error code to key on.
+ */
+export function stockCountErrorMessage(err: unknown, action: StockCountAction = 'line'): string {
   const status = (err as { status?: number } | null)?.status;
+  const message = err instanceof Error ? err.message : '';
   if (status === 400) return 'Količina nije ispravna. Unesite broj od 0 naviše.';
-  if (status === 404) return 'Popis ili artikl nije pronađen.';
-  if (status === 409) return 'Popis nije u stanju koje dozvoljava ovu radnju. Osvežite stranicu.';
-  return err instanceof Error && err.message
-    ? err.message
-    : 'Radnja nije uspela. Pokušajte ponovo.';
+  if (status === 404) {
+    if (action === 'line') {
+      return /product/i.test(message)
+        ? 'Artikl nije pronađen.'
+        : 'Popis nije pronađen. Osvežite stranicu.';
+    }
+    return 'Popis nije pronađen ili više nije u stanju za ovu radnju. Osvežite stranicu.';
+  }
+  if (status === 409) return 'Popis nije u toku. Osvežite stranicu.';
+  return message || 'Radnja nije uspela. Pokušajte ponovo.';
 }

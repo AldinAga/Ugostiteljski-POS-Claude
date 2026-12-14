@@ -170,7 +170,8 @@ export default function ProcurementPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-500 text-on-primary press' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
+            aria-pressed={tab === key}
+            className={`min-h-10 rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-500 text-on-primary press' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
           >
             {label}
           </button>
@@ -196,6 +197,7 @@ export default function ProcurementPage() {
               <div className="grid gap-3 md:grid-cols-3 md:items-end md:[&>select]:mb-5">
                 <select
                   name="supplierId"
+                  aria-label="Dobavljač"
                   className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                 >
                   <option value="">Dobavljač</option>
@@ -207,6 +209,7 @@ export default function ProcurementPage() {
                 </select>
                 <select
                   name="warehouseId"
+                  aria-label="Skladište"
                   className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                 >
                   <option value="">Skladište</option>
@@ -235,6 +238,7 @@ export default function ProcurementPage() {
                 <div key={index} className="grid gap-3 md:grid-cols-3">
                   <select
                     value={line.inventoryProductId}
+                    aria-label={`Artikl, stavka ${index + 1}`}
                     onChange={(e) => {
                       const next = [...lines];
                       next[index] = { ...next[index], inventoryProductId: e.target.value };
@@ -261,6 +265,7 @@ export default function ProcurementPage() {
                     }}
                     className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                     placeholder="Količina"
+                    aria-label={`Količina, stavka ${index + 1}`}
                   />
                   <input
                     type="number"
@@ -274,6 +279,7 @@ export default function ProcurementPage() {
                     }}
                     className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                     placeholder="Cena (minor)"
+                    aria-label={`Cena po jedinici (minor), stavka ${index + 1}`}
                   />
                 </div>
               ))}
@@ -283,7 +289,7 @@ export default function ProcurementPage() {
                   onClick={() =>
                     setLines([...lines, { inventoryProductId: '', quantity: 1, unitCostMinor: 0 }])
                   }
-                  className="rounded border px-3 py-2 text-sm"
+                  className="min-h-10 rounded border px-3 py-2 text-sm"
                 >
                   Dodaj stavku
                 </button>
@@ -293,6 +299,7 @@ export default function ProcurementPage() {
               </div>
               <input
                 name="note"
+                aria-label="Napomena"
                 placeholder="Napomena"
                 className="w-full rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
               />
@@ -304,6 +311,7 @@ export default function ProcurementPage() {
               <h2 className="font-semibold">Narudžbenice</h2>
               <select
                 value={status}
+                aria-label="Filter po statusu"
                 onChange={(e) => setStatus(e.target.value)}
                 className="rounded border px-2 py-1 text-sm dark:border-gray-600 dark:bg-gray-900"
               >
