@@ -19,6 +19,7 @@ import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
 import { ModuleTogglesSection } from './ModulesSection';
+import { StornoThresholdSection } from '@/components/settings/StornoThresholdSection';
 import type { DeliverySettings, WebhookEndpoint } from '@/types';
 
 const MODULE_COPY = {
@@ -56,6 +57,7 @@ export default function SettingsPage() {
           </p>
         </section>
       )}
+      <StornoThresholdSection />
       {canManageSettings && <DeliverySettingsSection />}
       {canManageWebhooks && <WebhookEndpointsSection />}
     </div>

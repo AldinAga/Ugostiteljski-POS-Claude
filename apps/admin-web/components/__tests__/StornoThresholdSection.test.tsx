@@ -1,0 +1,92 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+
+const mutateAsync = vi.fn();
+const thresholdQuery = vi.fn();
+const canEdit = vi.fn();
+vi.mock('@/hooks', () => ({
+  useLocations: () => ({ data: [{ id: 'l1', name: 'Centar' }], isLoading: false }),
+}));
+vi.mock('@/hooks/useStornoThreshold', () => ({
+  useStornoThreshold: () => thresholdQuery(),
+  useSaveStornoThreshold: () => ({ mutateAsync, isPending: false }),
+}));
+vi.mock('@/components/PermissionGate', () => ({ useAnyPermission: () => canEdit() }));
+vi.mock('@/stores/auth-store', () => ({
+  useAuthStore: (sel: (s: unknown) => unknown) => sel({ user: { tenantId: 't1' } }),
+}));
+
+import { StornoThresholdSection } from '../settings/StornoThresholdSection';
+
+const row = {
+  locationId: 'l1',
+  thresholdMinor: 150000,
+  version: 2,
+  appliedVersion: null,
+  appliedAt: null,
+  updatedAt: null,
+  updatedBy: null,
+};
+const show = (data: unknown) =>
+  thresholdQuery.mockReturnValue({ data, isLoading: false, isError: false });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  canEdit.mockReturnValue(true);
+});
+
+describe('StornoThresholdSection', () => {
+  it('shows default state for version 0', async () => {
+    show({ ...row, thresholdMinor: 0, version: 0 });
+    render(<StornoThresholdSection />);
+    expect(await screen.findByText(/Nije podešeno: važi 0/)).toBeTruthy();
+    expect(screen.queryByText(/Primenjeno na kasi/)).toBeNull();
+  });
+
+  it('shows pending vs applied', async () => {
+    show(row);
+    const { unmount } = render(<StornoThresholdSection />);
+    expect(await screen.findByText(/kasa još čeka/)).toBeTruthy();
+    expect(screen.getByText('1.500,00 din.')).toBeTruthy();
+    unmount();
+    show({ ...row, appliedVersion: 2 });
+    render(<StornoThresholdSection />);
+    expect(await screen.findByText('Primenjeno na kasi.')).toBeTruthy();
+  });
+
+  it('sends minor units and shows invalid input as alert without calling the API', async () => {
+    show(row);
+    mutateAsync.mockResolvedValue(row);
+    render(<StornoThresholdSection />);
+    const input = await screen.findByLabelText(/Prag u dinarima/);
+    fireEvent.change(input, { target: { value: '2.000,50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj prag' }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({ locationId: 'l1', thresholdMinor: 200050 })
+    );
+    mutateAsync.mockClear();
+    fireEvent.change(input, { target: { value: '-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj prag' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/negativan/);
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('shows server error in Serbian', async () => {
+    show(row);
+    mutateAsync.mockRejectedValue(
+      Object.assign(new Error("Module 'fiscal' is disabled"), { status: 403 })
+    );
+    render(<StornoThresholdSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sačuvaj prag' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Modul fiskalizacije/);
+  });
+
+  it('is read-only without permission', async () => {
+    canEdit.mockReturnValue(false);
+    show(row);
+    render(<StornoThresholdSection />);
+    const input = (await screen.findByLabelText(/Prag u dinarima/)) as HTMLInputElement;
+    expect(input.readOnly).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Sačuvaj prag' })).toBeNull();
+  });
+});
