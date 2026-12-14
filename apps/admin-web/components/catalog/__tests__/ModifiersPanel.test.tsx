@@ -77,13 +77,31 @@ describe('ModifiersPanel', () => {
 
   it('sakrivena grupa se ne bledi opacity-jem (kontrast) i javlja stanje čitaču ekrana', () => {
     GROUP.isActive = false;
+    GROUP.modifiers = [
+      {
+        id: 'm1',
+        groupId: 'g1',
+        name: 'Srednje',
+        priceDeltaMinor: 0,
+        isDefault: false,
+        displayOrder: 0,
+        isActive: false,
+      },
+    ];
     try {
       render(<ModifiersPanel />);
       const card = screen.getByRole('article', { name: 'Grupa Pečenost' });
       expect(card.className).not.toMatch(/opacity-/);
-      expect(within(card).getByRole('status').textContent).toBe('Grupa Pečenost je sakrivena.');
+      const row = within(card).getByText('Srednje').closest('li') as HTMLElement;
+      expect(row.className).not.toMatch(/opacity-/);
+      const texts = within(card)
+        .getAllByRole('status')
+        .map((s) => s.textContent);
+      expect(texts).toContain('Grupa Pečenost je sakrivena.');
+      expect(texts).toContain('Opcija Srednje je sakrivena.');
     } finally {
       GROUP.isActive = true;
+      GROUP.modifiers = [];
     }
   });
 

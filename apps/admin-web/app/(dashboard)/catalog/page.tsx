@@ -725,7 +725,7 @@ function CategoryFormModal({
               <ImagePlus className="h-8 w-8" strokeWidth={1.5} aria-hidden="true" />
             )}
             <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
-              <Upload className="h-5 w-5" />
+              <Upload className="h-5 w-5" aria-hidden="true" />
             </span>
             <input
               ref={fileInputRef}
@@ -992,7 +992,7 @@ function ProductFormModal({
               </div>
             )}
             <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
-              <Upload className="h-6 w-6" />
+              <Upload className="h-6 w-6" aria-hidden="true" />
             </span>
             <input
               ref={fileInputRef}
