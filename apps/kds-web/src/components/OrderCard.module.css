@@ -436,6 +436,12 @@
  * loudness rather than by nothing.
  */
 @media (prefers-reduced-motion: reduce) {
+  /* The new-ticket entrance (slide + fade) is pure motion; the sound and the live region
+     announce the ticket, so nothing is lost by dropping it. */
+  .card {
+    animation: none;
+  }
+
   .slaBadge_critical,
   .urgentBadge {
     animation: none;
