@@ -393,6 +393,13 @@
       "when": 1790300000000,
       "tag": "0055_modifier_group_unlimited_max_select",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1790400000000,
+      "tag": "0056_fiscal_location_settings",
+      "breakpoints": true
     }
   ]
 }
