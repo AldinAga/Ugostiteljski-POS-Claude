@@ -65,7 +65,8 @@ export function deriveProgress(r: GuestOrderStatusResponse): Progress {
   if (active === 0) {
     return n('served') > 0 ? { step: 'ready', finished: true } : { step: null, finished: closed };
   }
-  const step: OrderStep = ready === active ? 'ready' : preparing > 0 || ready > 0 ? 'preparing' : 'received';
+  const step: OrderStep =
+    ready === active ? 'ready' : preparing > 0 || ready > 0 ? 'preparing' : 'received';
   return { step, finished: closed };
 }
 

@@ -121,7 +121,9 @@ describe('startOrderStatusPolling', () => {
     useOrderStatusStore.getState().reset();
     get.mockReset();
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('polls on the interval while the order is in progress', async () => {
     get.mockResolvedValue(resp({ sent: 1 }));

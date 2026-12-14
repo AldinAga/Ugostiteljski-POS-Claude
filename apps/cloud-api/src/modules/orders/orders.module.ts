@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
-import { GuestOrderStatusController, GuestOrderStatusService } from './guest-order-status.controller';
+import {
+  GuestOrderStatusController,
+  GuestOrderStatusService,
+} from './guest-order-status.controller';
 import { KdsModule } from '../kds/kds.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { RbacService } from '../auth/rbac.service';
