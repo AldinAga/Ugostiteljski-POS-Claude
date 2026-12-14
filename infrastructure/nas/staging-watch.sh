@@ -29,7 +29,7 @@ WATCH_HOST="${WATCH_HOST:-192.168.1.199}"
 WATCH_DISK_PATH="${WATCH_DISK_PATH:-/volume1}"
 WATCH_BACKUP_MAX_HOURS="${WATCH_BACKUP_MAX_HOURS:-24}"
 WATCH_NOTIFY_URL="${WATCH_NOTIFY_URL:-}"
-WATCH_URLS="${WATCH_URLS:-13000/api/v1/health/live 13100/admin 13100/kasa/ 13100/kuhinja/ 13001 13005 13006 18081 18082}"
+WATCH_URLS="${WATCH_URLS:-13000/api/v1/health/live 13100/admin 13100/kasa/ 13100/kuhinja/ 13001 13005 13006 18081 18082 4100/v1/keys}"
 
 KEYS_FILE="$STATE_DIR/watch.keys"
 RESTARTS_FILE="$STATE_DIR/watch.restarts"
@@ -41,7 +41,7 @@ mkdir -p "$STATE_DIR" 2>/dev/null
 problem() { printf '%s: %s\n' "$1" "$2" >> "$PROBLEMS"; }
 
 # 1. containers
-NAMES="$("$DOCKER" ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^pos-.*-claude$' || true)"
+NAMES="$("$DOCKER" ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^(pos-.*-claude|postgres-claude|admin-(api|web|worker)-claude)$' || true)"
 if [ -z "$NAMES" ]; then
   problem "docker" "no pos-*-claude containers found (docker not answering, or the stack is gone)"
 fi

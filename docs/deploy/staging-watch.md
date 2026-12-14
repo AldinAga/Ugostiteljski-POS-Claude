@@ -8,15 +8,15 @@ restartuje) i ne traži instalaciju bilo čega na NAS-u.
 
 Jedan red po problemu, u obliku `ključ: tekst`. Izlaz je 0 kad je sve u redu, 1 kad postoji bar jedan problem.
 
-| Ključ                 | Kada                                                                                                                                                     |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docker`              | nijedan kontejner `pos-*-claude` nije pronađen (Docker ne odgovara ili je stack nestao)                                                                  |
-| `container:<ime>`     | status kontejnera nije `running` (exited, restarting, dead...)                                                                                           |
-| `health:<ime>`        | healthcheck kontejnera je `unhealthy`                                                                                                                    |
-| `restart:<ime>`       | `RestartCount` je veći nego pri prošloj proveri. Ovako se vidi petlja kao ona od 2026-12-13, kad je gateway izlazio sa kodom 0                           |
-| `http:<port/putanja>` | adresa na 192.168.1.199 ne odgovara 2xx/3xx u 5 s: 13000/api/v1/health/live, 13100/admin, 13100/kasa/, 13100/kuhinja/, 13001, 13005, 13006, 18081, 18082 |
-| `disk`                | na `/volume1` je slobodno manje od 15% (upozorenje) ili manje od 8% (kritično)                                                                           |
-| `backup`              | nema `*.sql.gz` u `/volume1/ci/pos/backup` ili je najnoviji stariji od 24 h                                                                              |
+| Ključ                 | Kada                                                                                                                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker`              | nijedan kontejner `pos-*-claude` (niti Centralnog admina: `postgres-claude`, `admin-api-claude`, `admin-web-claude`, `admin-worker-claude`) nije pronađen (Docker ne odgovara ili je stack nestao)  |
+| `container:<ime>`     | status kontejnera nije `running` (exited, restarting, dead...)                                                                                                                                      |
+| `health:<ime>`        | healthcheck kontejnera je `unhealthy`                                                                                                                                                               |
+| `restart:<ime>`       | `RestartCount` je veći nego pri prošloj proveri. Ovako se vidi petlja kao ona od 2026-12-13, kad je gateway izlazio sa kodom 0                                                                      |
+| `http:<port/putanja>` | adresa na 192.168.1.199 ne odgovara 2xx/3xx u 5 s: 13000/api/v1/health/live, 13100/admin, 13100/kasa/, 13100/kuhinja/, 13001, 13005, 13006, 18081, 18082 i 4100/v1/keys (roditelj, Centralni admin) |
+| `disk`                | na `/volume1` je slobodno manje od 15% (upozorenje) ili manje od 8% (kritično)                                                                                                                      |
+| `backup`              | nema `*.sql.gz` u `/volume1/ci/pos/backup` ili je najnoviji stariji od 24 h                                                                                                                         |
 
 Pri prvom pokretanju nema prethodnog `RestartCount`, pa se restart ne javlja; brojač se samo upiše.
 
