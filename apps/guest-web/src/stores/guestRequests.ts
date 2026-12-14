@@ -16,7 +16,6 @@ export interface GuestRequestRow {
   acknowledgedAt: string | null;
 }
 
-
 interface GuestRequestState {
   latest: Partial<Record<GuestRequestType, GuestRequestRow>>;
   sending: Partial<Record<GuestRequestType, boolean>>;

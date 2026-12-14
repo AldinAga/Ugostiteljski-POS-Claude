@@ -6,12 +6,7 @@ vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
 import { setLang } from '@/i18n';
-import {
-  buttonLabel,
-  hasOpenRequest,
-  phaseOf,
-  useGuestRequestStore,
-} from './guestRequests';
+import { buttonLabel, hasOpenRequest, phaseOf, useGuestRequestStore } from './guestRequests';
 
 const post = apiClient.post as unknown as ReturnType<typeof vi.fn>;
 const get = apiClient.get as unknown as ReturnType<typeof vi.fn>;

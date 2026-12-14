@@ -264,9 +264,7 @@ export function MenuPage() {
             </div>
           );
         })}
-        {loaded && visibleProducts.length === 0 && (
-          <p className="guest-empty">{t('menu.empty')}</p>
-        )}
+        {loaded && visibleProducts.length === 0 && <p className="guest-empty">{t('menu.empty')}</p>}
       </div>
 
       {itemCount > 0 && (

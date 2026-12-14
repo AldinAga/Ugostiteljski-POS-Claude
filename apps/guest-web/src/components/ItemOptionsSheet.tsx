@@ -100,8 +100,7 @@ export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
 
           <section className="option-group">
             <label className="option-group-title" htmlFor="guest-item-note">
-              {t('options.note')}{' '}
-              <span className="option-group-hint">{t('options.optional')}</span>
+              {t('options.note')} <span className="option-group-hint">{t('options.optional')}</span>
             </label>
             <input
               id="guest-item-note"

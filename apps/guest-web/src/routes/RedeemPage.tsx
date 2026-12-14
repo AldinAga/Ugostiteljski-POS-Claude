@@ -16,9 +16,9 @@ export function RedeemPage() {
   const setSession = useSessionStore((state) => state.setSession);
   const { t } = useT();
   // Keys, not text, so the message follows a language switch made while it is on screen.
-  const [error, setError] = useState<'redeem.invalid' | 'redeem.tableUnavailable' | 'redeem.failed' | null>(
-    null
-  );
+  const [error, setError] = useState<
+    'redeem.invalid' | 'redeem.tableUnavailable' | 'redeem.failed' | null
+  >(null);
 
   useEffect(() => {
     if (!token) {

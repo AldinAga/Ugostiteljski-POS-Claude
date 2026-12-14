@@ -64,7 +64,7 @@ const sr = {
   'request.requestBill': 'Zatraži račun',
   'request.error': 'Nije uspelo — pokušajte ponovo',
 
-  'backToTop': 'Nazad na vrh',
+  backToTop: 'Nazad na vrh',
   'footer.developedBy': 'Developed by:',
   'demo.label': 'Demo restoran — podaci nisu stvarni',
   'logo.alt': 'Logo restorana',
@@ -131,7 +131,7 @@ const en: Record<MessageKey, string> = {
   'request.requestBill': 'Request bill',
   'request.error': 'Failed — please try again',
 
-  'backToTop': 'Back to top',
+  backToTop: 'Back to top',
   'footer.developedBy': 'Developed by:',
   'demo.label': 'Demo restaurant — data is not real',
   'logo.alt': 'Restaurant logo',
@@ -147,8 +147,10 @@ const de: Record<MessageKey, string> = {
   'landing.scan': 'Scannen Sie den QR-Code auf Ihrem Tisch, um die Speisekarte zu sehen.',
 
   'redeem.invalid': 'Ungültiger QR-Code.',
-  'redeem.tableUnavailable': 'Dieser Tisch ist gerade nicht verfügbar. Bitte rufen Sie das Personal.',
-  'redeem.failed': 'Scannen fehlgeschlagen. Bitte versuchen Sie es erneut oder rufen Sie das Personal.',
+  'redeem.tableUnavailable':
+    'Dieser Tisch ist gerade nicht verfügbar. Bitte rufen Sie das Personal.',
+  'redeem.failed':
+    'Scannen fehlgeschlagen. Bitte versuchen Sie es erneut oder rufen Sie das Personal.',
   'redeem.connecting': 'Verbindung wird hergestellt…',
 
   'confirm.title': 'An die Küche gesendet!',
@@ -196,7 +198,7 @@ const de: Record<MessageKey, string> = {
   'request.requestBill': 'Rechnung anfordern',
   'request.error': 'Fehlgeschlagen — bitte erneut versuchen',
 
-  'backToTop': 'Nach oben',
+  backToTop: 'Nach oben',
   'footer.developedBy': 'Developed by:',
   'demo.label': 'Demo-Restaurant — Daten sind nicht echt',
   'logo.alt': 'Restaurant-Logo',
