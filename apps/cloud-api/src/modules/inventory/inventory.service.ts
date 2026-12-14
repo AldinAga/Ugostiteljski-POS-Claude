@@ -120,6 +120,26 @@ export class InventoryService {
     }
   }
 
+  private async ensureLocation(id: string, tenantId: string) {
+    const [row] = await this.db
+      .select({ id: schema.locations.id })
+      .from(schema.locations)
+      .where(and(eq(schema.locations.id, id), eq(schema.locations.tenantId, tenantId)));
+    if (!row) {
+      throw new NotFoundException('Location not found');
+    }
+  }
+
+  // The generic update endpoints take an untyped body (no DTO), so spreading it into
+  // .set() let a caller rewrite tenant_id / id / status. Copy only the named columns.
+  private pick<T extends object, K extends keyof T>(data: T, keys: readonly K[]): Partial<T> {
+    const out: Partial<T> = {};
+    for (const key of keys) {
+      if (data[key] !== undefined) out[key] = data[key];
+    }
+    return out;
+  }
+
   private async ensureUom(id: string, tenantId: string) {
     const [row] = await this.db
       .select()
@@ -170,7 +190,7 @@ export class InventoryService {
     const [row] = await this.db
       .update(schema.unitsOfMeasure)
       .set({
-        ...data,
+        ...this.pick(data, ['name', 'abbreviation', 'isBaseUnit', 'isActive']),
         conversionFactorToBase:
           data.conversionFactorToBase !== undefined
             ? String(data.conversionFactorToBase)
@@ -206,6 +226,7 @@ export class InventoryService {
     locationId?: string;
     isActive?: boolean;
   }) {
+    if (data.locationId) await this.ensureLocation(data.locationId, data.tenantId);
     try {
       const [row] = await this.db
         .insert(schema.warehouses)
@@ -254,8 +275,13 @@ export class InventoryService {
       isActive?: boolean;
     }
   ) {
+    if (data.locationId) await this.ensureLocation(data.locationId, tenantId);
     const where = and(eq(schema.warehouses.id, id), eq(schema.warehouses.tenantId, tenantId));
-    const [row] = await this.db.update(schema.warehouses).set(data).where(where).returning();
+    const [row] = await this.db
+      .update(schema.warehouses)
+      .set(this.pick(data, ['name', 'code', 'locationId', 'isActive']))
+      .where(where)
+      .returning();
     if (!row) {
       throw new NotFoundException('Warehouse not found');
     }
@@ -334,7 +360,15 @@ export class InventoryService {
     }
   ) {
     const where = and(eq(schema.suppliers.id, id), eq(schema.suppliers.tenantId, tenantId));
-    const [row] = await this.db.update(schema.suppliers).set(data).where(where).returning();
+    // `phone` is the API name; the column is contact_phone (the raw spread dropped it silently).
+    const [row] = await this.db
+      .update(schema.suppliers)
+      .set({
+        ...this.pick(data, ['name', 'code', 'contactEmail', 'address']),
+        contactPhone: data.phone,
+      })
+      .where(where)
+      .returning();
     if (!row) {
       throw new NotFoundException('Supplier not found');
     }
@@ -369,6 +403,7 @@ export class InventoryService {
     isPerishable?: boolean;
     isTracked?: boolean;
   }) {
+    await this.ensureUom(data.unitOfMeasureId, data.tenantId);
     const [row] = await this.db
       .insert(schema.inventoryProducts)
       .values({
@@ -462,6 +497,7 @@ export class InventoryService {
       isTracked?: boolean;
     }
   ) {
+    if (data.unitOfMeasureId) await this.ensureUom(data.unitOfMeasureId, tenantId);
     const where = and(
       eq(schema.inventoryProducts.id, id),
       eq(schema.inventoryProducts.tenantId, tenantId)
@@ -469,7 +505,19 @@ export class InventoryService {
     const [row] = await this.db
       .update(schema.inventoryProducts)
       .set({
-        ...data,
+        ...this.pick(data, [
+          'name',
+          'sku',
+          'barcode',
+          'category',
+          'description',
+          'purchasePriceMinor',
+          'defaultCostMinor',
+          'unitOfMeasureId',
+          'isActive',
+          'isPerishable',
+          'isTracked',
+        ]),
         reorderLevel: data.reorderLevel !== undefined ? String(data.reorderLevel) : undefined,
       })
       .where(where)
@@ -1284,24 +1332,52 @@ export class InventoryService {
     data: {
       supplierId?: string;
       warehouseId?: string;
-      expectedDeliveryDate?: Date;
+      expectedDeliveryDate?: Date | string;
       note?: string;
-      status?: string;
     }
   ) {
-    const where = and(
-      eq(schema.purchaseOrders.id, id),
-      eq(schema.purchaseOrders.tenantId, tenantId)
-    );
+    if (data.supplierId) await this.ensureSupplier(this.db, data.supplierId, tenantId);
+    if (data.warehouseId) await this.ensureWarehouse(this.db, data.warehouseId, tenantId);
+
+    // Status is never writable here (submit / receive / cancel own the transitions), and
+    // only a draft is editable — the status predicate in the UPDATE is the guard.
     const [order] = await this.db
       .update(schema.purchaseOrders)
-      .set(data as Partial<typeof schema.purchaseOrders.$inferInsert>)
-      .where(where)
+      .set({
+        ...this.pick(data, ['supplierId', 'warehouseId', 'note']),
+        expectedDeliveryDate:
+          data.expectedDeliveryDate !== undefined ? new Date(data.expectedDeliveryDate) : undefined,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(schema.purchaseOrders.id, id),
+          eq(schema.purchaseOrders.tenantId, tenantId),
+          eq(schema.purchaseOrders.status, 'draft')
+        )
+      )
       .returning();
     if (!order) {
-      throw new NotFoundException('Purchase order not found');
+      await this.throwPurchaseOrderNotDraft(id, tenantId, 'edited');
     }
     return order;
+  }
+
+  /** Called when a draft-only claim matched no row: 404 if the order is not this
+   *  tenant's, otherwise 409 naming the status that blocked it. */
+  private async throwPurchaseOrderNotDraft(
+    id: string,
+    tenantId: string,
+    action: string
+  ): Promise<never> {
+    const [existing] = await this.db
+      .select({ status: schema.purchaseOrders.status })
+      .from(schema.purchaseOrders)
+      .where(and(eq(schema.purchaseOrders.id, id), eq(schema.purchaseOrders.tenantId, tenantId)));
+    if (!existing) throw new NotFoundException('Purchase order not found');
+    throw new ConflictException(
+      `Purchase order cannot be ${action} in status '${existing.status}' (only a draft)`
+    );
   }
 
   async deletePurchaseOrder(id: string, tenantId: string) {
@@ -1317,47 +1393,38 @@ export class InventoryService {
   }
 
   async submitPurchaseOrder(id: string, tenantId: string) {
-    const where = and(
-      eq(schema.purchaseOrders.id, id),
-      eq(schema.purchaseOrders.tenantId, tenantId)
-    );
-    // Read the prior status BEFORE the update purely so the notification
-    // producer below can distinguish a real "now awaiting receipt" CROSSING
-    // from a re-submit of an order that was already submitted (this UPDATE's
-    // WHERE deliberately has no status predicate — that pre-existing behavior
-    // is left untouched). Mirrors raiseStockThresholdEvents' crossing
-    // discipline: only an actual transition raises an alert.
-    const [before] = await this.db
-      .select({ status: schema.purchaseOrders.status })
-      .from(schema.purchaseOrders)
-      .where(where);
-
+    // Claim draft -> submitted in the UPDATE itself. Without the status predicate a
+    // received or cancelled order could be re-submitted and then received again.
     const [order] = await this.db
       .update(schema.purchaseOrders)
       .set({ status: 'submitted', orderedAt: new Date() })
-      .where(where)
+      .where(
+        and(
+          eq(schema.purchaseOrders.id, id),
+          eq(schema.purchaseOrders.tenantId, tenantId),
+          eq(schema.purchaseOrders.status, 'draft')
+        )
+      )
       .returning();
     if (!order) {
-      throw new NotFoundException('Purchase order not found');
+      await this.throwPurchaseOrderNotDraft(id, tenantId, 'submitted');
     }
 
-    if (before?.status !== 'submitted') {
-      await this.raiseProcurementEvent({
-        tenantId,
-        eventType: 'procurement.po_awaiting_receipt',
-        dedupKey: `procurement.po_awaiting_receipt:${id}`,
-        locationId: order.locationId ?? undefined,
-        title: `Narudžbenica #${order.orderNumber} čeka prijem`,
-        body: `Narudžbenica #${order.orderNumber} je poslata dobavljaču i čeka prijem robe.`,
-        payload: {
-          purchaseOrderId: id,
-          orderNumber: order.orderNumber,
-          supplierId: order.supplierId,
-          warehouseId: order.warehouseId,
-          expectedDeliveryDate: order.expectedDeliveryDate ?? null,
-        },
-      });
-    }
+    await this.raiseProcurementEvent({
+      tenantId,
+      eventType: 'procurement.po_awaiting_receipt',
+      dedupKey: `procurement.po_awaiting_receipt:${id}`,
+      locationId: order.locationId ?? undefined,
+      title: `Narudžbenica #${order.orderNumber} čeka prijem`,
+      body: `Narudžbenica #${order.orderNumber} je poslata dobavljaču i čeka prijem robe.`,
+      payload: {
+        purchaseOrderId: id,
+        orderNumber: order.orderNumber,
+        supplierId: order.supplierId,
+        warehouseId: order.warehouseId,
+        expectedDeliveryDate: order.expectedDeliveryDate ?? null,
+      },
+    });
 
     return order;
   }
@@ -1639,10 +1706,22 @@ export class InventoryService {
     warehouseId: string;
     purchaseOrderId?: string;
     supplierId?: string;
-    status?: string;
     totalMinor: number;
   }) {
     await this.ensureWarehouse(this.db, data.warehouseId, data.tenantId);
+    if (data.supplierId) await this.ensureSupplier(this.db, data.supplierId, data.tenantId);
+    if (data.purchaseOrderId) {
+      const [po] = await this.db
+        .select({ id: schema.purchaseOrders.id })
+        .from(schema.purchaseOrders)
+        .where(
+          and(
+            eq(schema.purchaseOrders.id, data.purchaseOrderId),
+            eq(schema.purchaseOrders.tenantId, data.tenantId)
+          )
+        );
+      if (!po) throw new NotFoundException('Purchase order not found');
+    }
     const receiptNumber = await this.nextStockReceiptNumber(data.tenantId);
     const [row] = await this.db
       .insert(schema.stockReceipts)
@@ -1653,7 +1732,8 @@ export class InventoryService {
         purchaseOrderId: data.purchaseOrderId,
         supplierId: data.supplierId,
         receiptNumber,
-        status: (data.status as typeof schema.stockReceipts.$inferInsert.status) ?? 'draft',
+        // Always a draft: postStockReceipt is the only way to 'posted'.
+        status: 'draft',
         totalMinor: data.totalMinor,
         receivedAt: new Date(),
       })
