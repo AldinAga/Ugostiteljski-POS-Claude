@@ -278,6 +278,7 @@ export class SyncService {
     dto: SyncEventDto,
     deviceLocationId?: string
   ): Promise<ApplyOutcome> {
+    await this.assertEventInDeviceLocation(tenantId, deviceId, dto, deviceLocationId);
     switch (dto.eventType) {
       case 'order.created.offline':
         await this.applyOrderCreatedOffline(tenantId, deviceId, dto, deviceLocationId);
@@ -302,6 +303,65 @@ export class SyncService {
         break;
     }
     return {};
+  }
+
+  /**
+   * A device bound to a location may only touch that location's bills (same rule as
+   * order.created.offline). The tenant filter alone let a till of location X add items to,
+   * send to the kitchen, charge or void on an order of sibling location Y by naming its id.
+   * Checked: the payload's own locationId, the order's stored location, and the cash session's.
+   * An order not on the cloud yet is left to the handlers (a 404 the outbox retries). Refusal
+   * is the audited 422 of refuseEvent, never applied, never acked.
+   * shortcut: an unbound device (no location) is not scoped here; bind devices to a location.
+   */
+  private async assertEventInDeviceLocation(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    deviceLocationId?: string
+  ): Promise<void> {
+    if (!deviceLocationId || !dto.eventType.startsWith('order.')) return;
+    if (dto.eventType === 'order.created.offline') return; // checked in its own handler
+    const mismatch = (what: string) =>
+      this.refuseEvent(
+        tenantId,
+        deviceId,
+        dto,
+        'SYNC_EVENT_LOCATION_MISMATCH',
+        `${what} differs from the authenticated device location`
+      );
+    const payload = dto.payload as unknown as {
+      clientOrderId?: string;
+      locationId?: string;
+      cashSessionId?: string | null;
+    };
+    if (payload.locationId && payload.locationId !== deviceLocationId) {
+      return mismatch('event location');
+    }
+    const orderId = payload.clientOrderId ?? dto.aggregateId;
+    if (orderId && UUID_RE.test(orderId)) {
+      const [order] = await this.db
+        .select({ locationId: schema.orders.locationId })
+        .from(schema.orders)
+        .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
+        .limit(1);
+      if (order && order.locationId !== deviceLocationId) return mismatch('order location');
+    }
+    if (payload.cashSessionId && UUID_RE.test(payload.cashSessionId)) {
+      const [session] = await this.db
+        .select({ locationId: schema.cashSessions.locationId })
+        .from(schema.cashSessions)
+        .where(
+          and(
+            eq(schema.cashSessions.id, payload.cashSessionId),
+            eq(schema.cashSessions.tenantId, tenantId)
+          )
+        )
+        .limit(1);
+      if (session && session.locationId !== deviceLocationId) {
+        return mismatch('cash session location');
+      }
+    }
   }
 
   /**
