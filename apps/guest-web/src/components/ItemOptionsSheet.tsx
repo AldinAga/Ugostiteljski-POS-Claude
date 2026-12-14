@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useDialogA11y } from '@/hooks/useDialogA11y';
 import type { Product } from '@/stores/catalog';
 import { formatMinor } from '@/utils/money';
 import {
@@ -20,6 +21,8 @@ interface Props {
 
 /** Bottom sheet: the guest's choices (size, milk, extras) and a note for the kitchen. */
 export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(sheetRef, onClose);
   const groups = useMemo(() => sortedGroups(product.modifierGroups), [product]);
   const [selection, setSelection] = useState(() => defaultSelection(groups));
   const [note, setNote] = useState('');
@@ -39,9 +42,16 @@ export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
 
   return (
     <>
-      <div className="cart-sheet-backdrop" onClick={onClose} />
-      <div className="cart-sheet" role="dialog" aria-modal="true" aria-label={product.name}>
-        <div className="cart-sheet-handle" />
+      <div className="cart-sheet-backdrop" onClick={onClose} aria-hidden="true" />
+      <div
+        ref={sheetRef}
+        tabIndex={-1}
+        className="cart-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={product.name}
+      >
+        <div className="cart-sheet-handle" aria-hidden="true" />
         <h2 className="cart-sheet-title">{product.name}</h2>
 
         <div className="option-sheet-body">

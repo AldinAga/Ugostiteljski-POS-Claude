@@ -1125,7 +1125,7 @@ button {
 }
 .guest-cart-item-note {
   margin-top: var(--spacing-xs);
-  min-height: 40px;
+  min-height: 44px;
   font-size: var(--font-size-sm);
   font-weight: 400;
 }
@@ -1139,4 +1139,17 @@ button {
   color: var(--color-danger);
   font-size: var(--font-size-sm);
   margin-bottom: var(--spacing-sm);
+}
+
+/* Text for screen readers only (live-region announcements). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }

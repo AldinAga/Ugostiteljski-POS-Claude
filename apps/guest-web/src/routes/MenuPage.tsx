@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useDialogA11y } from '@/hooks/useDialogA11y';
 import { CategoryIcon, DemoChip, GuestRequestBar, ItemOptionsSheet, Logo } from '@/components';
 import { sortedGroups, type CartModifier } from '@/utils/modifierSelection';
 import { useSessionStore } from '@/stores/session';
@@ -37,6 +38,28 @@ function ChevronUpIcon({ className }: { className?: string }) {
   );
 }
 
+/** Cart bottom sheet; its own component so the focus trap mounts and unmounts with it. */
+function CartSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useDialogA11y(ref, onClose);
+  return (
+    <>
+      <div className="cart-sheet-backdrop" onClick={onClose} aria-hidden="true" />
+      <div
+        ref={ref}
+        tabIndex={-1}
+        className="cart-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Korpa"
+      >
+        <div className="cart-sheet-handle" aria-hidden="true" />
+        {children}
+      </div>
+    </>
+  );
+}
+
 export function MenuPage() {
   const navigate = useNavigate();
   const session = useSessionStore((state) => state.session);
@@ -70,6 +93,8 @@ export function MenuPage() {
   // without a key change); cartBump does the same for the floating pill.
   const [bumpedProductId, setBumpedProductId] = useState<string | null>(null);
   const [cartBump, setCartBump] = useState(false);
+  // Screen-reader confirmation for adds: the visual feedback is only a bounce.
+  const [announcement, setAnnouncement] = useState('');
   const bumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cartBumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -130,6 +155,7 @@ export function MenuPage() {
 
   function handleAdd(product: Product, options?: { modifiers?: CartModifier[]; note?: string }) {
     addProduct(product, options);
+    setAnnouncement(`Dodato u korpu: ${product.name}`);
     setBumpedProductId(product.id);
     setCartBump(true);
     if (bumpTimer.current) clearTimeout(bumpTimer.current);
@@ -272,6 +298,8 @@ export function MenuPage() {
           type="button"
           className={`cart-pill${cartBump ? ' cart-pill--bump' : ''}`}
           onClick={() => setCartOpen(true)}
+          aria-haspopup="dialog"
+          aria-label={`Vaša korpa, ${itemCount} stavki, ${formatMinor(totalMinor, currency)}`}
         >
           <span className="cart-pill-badge">{itemCount}</span>
           <span className="cart-pill-label">Vaša korpa</span>
@@ -281,10 +309,8 @@ export function MenuPage() {
       )}
 
       {cartOpen && (
-        <>
-          <div className="cart-sheet-backdrop" onClick={() => setCartOpen(false)} />
-          <div className="cart-sheet" role="dialog" aria-modal="true" aria-label="Korpa">
-            <div className="cart-sheet-handle" />
+        <CartSheet onClose={() => setCartOpen(false)}>
+          <>
             <h2 className="cart-sheet-title">Vaša narudžbina</h2>
 
             <div className="guest-cart-items">
@@ -343,8 +369,8 @@ export function MenuPage() {
                 ? 'Slanje…'
                 : `Pošalji narudžbinu (${itemCount}) · ${formatMinor(totalMinor, currency)}`}
             </button>
-          </div>
-        </>
+          </>
+        </CartSheet>
       )}
       {optionsProduct && (
         <ItemOptionsSheet
@@ -357,6 +383,9 @@ export function MenuPage() {
           }}
         />
       )}
+      <div className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </div>
       <GuestRequestBar />
     </div>
   );
