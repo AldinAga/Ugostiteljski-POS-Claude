@@ -43,6 +43,10 @@ type HTTPRes = { status: number; body: any };
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '99999999-9999-4999-8999-999999999999';
 const LOCATION_A = '22222222-2222-4222-8222-222222222222';
+const LOCATION_A2 = '88888888-8888-4888-8888-888888888888'; // same tenant, sibling location
+const ORDER_OWN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ORDER_SIBLING = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const SESSION_SIBLING = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
 // ---------------------------------------------------------------------------
 // In-memory Drizzle-like store
@@ -204,7 +208,7 @@ function httpCall(
 describe('POST /sync/events — device-credential authentication (real app + in-memory store)', () => {
   let app: INestApplication;
   let store: any;
-  let orderService: { create: jest.Mock };
+  let orderService: { create: jest.Mock; addItem: jest.Mock; sendItemsToKitchen: jest.Mock };
   let paymentService: { capturePayment: jest.Mock };
   let orderAdoption: {
     adoptForDevice: jest.Mock;
@@ -271,8 +275,19 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     store._seed(schema.devices, []);
     store._seed(schema.devicePairingCodes, []);
     store._seed(schema.syncInboxEvents, []);
+    store._seed(schema.orders, [
+      { id: ORDER_OWN, tenantId: TENANT_A, locationId: LOCATION_A },
+      { id: ORDER_SIBLING, tenantId: TENANT_A, locationId: LOCATION_A2 },
+    ]);
+    store._seed(schema.cashSessions, [
+      { id: SESSION_SIBLING, tenantId: TENANT_A, locationId: LOCATION_A2 },
+    ]);
 
-    orderService = { create: jest.fn().mockResolvedValue({ id: 'order-1' }) };
+    orderService = {
+      create: jest.fn().mockResolvedValue({ id: 'order-1' }),
+      addItem: jest.fn().mockResolvedValue({}),
+      sendItemsToKitchen: jest.fn().mockResolvedValue({}),
+    };
     paymentService = { capturePayment: jest.fn().mockResolvedValue({ id: 'payment-1' }) };
     orderAdoption = {
       adoptForDevice: jest.fn().mockResolvedValue({ id: 'adopted' }),
@@ -349,6 +364,8 @@ describe('POST /sync/events — device-credential authentication (real app + in-
 
   beforeEach(() => {
     orderService.create.mockClear();
+    orderService.addItem.mockClear();
+    orderService.sendItemsToKitchen.mockClear();
     paymentService.capturePayment.mockClear();
   });
 
@@ -885,5 +902,65 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       metadata: expect.objectContaining({ reason: 'employee_assertion_invalid' }),
     });
     expect(JSON.stringify(audits[0].metadata)).not.toContain('not-a-valid-assertion');
+  });
+
+  /**
+   * A device bound to location A (tenant A) must not change a bill of sibling location A2 of the
+   * same tenant by naming its order id. Refused with the audited 422, applied nowhere.
+   */
+  describe('offline events are scoped to the device location', () => {
+    const auth = () => ({ 'x-device-id': deviceA.id, 'x-device-credential': deviceA.credential });
+    const ev = (eventType: string, payload: Record<string, unknown>) => ({
+      eventId: randomUUID(),
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: randomUUID(),
+      eventType,
+      occurredAt: '2026-12-14T10:30:00.000Z',
+      payload,
+    });
+    const item = (orderId: string) => ({
+      clientOrderId: orderId,
+      clientItemId: randomUUID(),
+      productName: 'Kafa',
+      quantity: 1,
+      unitPriceMinor: 100,
+    });
+    const pay = (orderId: string, extra: Record<string, unknown> = {}) => ({
+      clientOrderId: orderId,
+      clientPaymentId: randomUUID(),
+      locationId: LOCATION_A,
+      amountMinor: 100,
+      ...extra,
+    });
+
+    it.each([
+      ['item_added on a sibling-location order', 'order.item_added.offline', () => item(ORDER_SIBLING)],
+      ['sent_to_kitchen on a sibling-location order', 'order.sent_to_kitchen.offline', () => ({ clientOrderId: ORDER_SIBLING, itemIds: [randomUUID()] })],
+      ['payment on a sibling-location order', 'order.payment_recorded.offline', () => pay(ORDER_SIBLING)],
+      ['payment claiming a sibling locationId', 'order.payment_recorded.offline', () => pay(ORDER_OWN, { locationId: LOCATION_A2 })],
+      ['payment into a sibling-location cash session', 'order.payment_recorded.offline', () => pay(ORDER_OWN, { cashSessionId: SESSION_SIBLING })],
+    ])('refuses %s (422), audits it and applies nothing', async (_n, type, payload) => {
+      const e = ev(type, payload());
+      const res = await httpCall(app, 'POST', SYNC, e, auth());
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toContain('SYNC_EVENT_LOCATION_MISMATCH');
+      expect(orderService.addItem).not.toHaveBeenCalled();
+      expect(orderService.sendItemsToKitchen).not.toHaveBeenCalled();
+      expect(paymentService.capturePayment).not.toHaveBeenCalled();
+      expect(inboxRows().some((r) => r.eventId === e.eventId)).toBe(false);
+      expect(
+        store._table(schema.auditLogs).some((a: Row) => a.resourceId === e.eventId && a.action === 'sync.event_rejected')
+      ).toBe(true);
+    });
+
+    it('still applies the same events on the device own location (positive control)', async () => {
+      const a = await httpCall(app, 'POST', SYNC, ev('order.item_added.offline', item(ORDER_OWN)), auth());
+      const b = await httpCall(app, 'POST', SYNC, ev('order.payment_recorded.offline', pay(ORDER_OWN)), auth());
+      expect(a.status).toBe(200);
+      expect(b.status).toBe(200);
+      expect(orderService.addItem).toHaveBeenCalledTimes(1);
+      expect(paymentService.capturePayment).toHaveBeenCalledTimes(1);
+    });
   });
 });
