@@ -337,9 +337,7 @@ function ModifierRow({
   }
 
   return (
-    <li
-      className={`flex flex-wrap items-center gap-2 py-1.5 ${modifier.isActive ? '' : 'opacity-60'}`}
-    >
+    <li className="flex flex-wrap items-center gap-2 py-1.5">
       <span className="min-w-32 flex-1 text-sm text-gray-900 dark:text-white">{modifier.name}</span>
       <span className="text-sm tabular-nums text-gray-700 dark:text-gray-300">
         {modifier.priceDeltaMinor > 0 ? '+' : ''}
@@ -347,6 +345,9 @@ function ModifierRow({
       </span>
       {modifier.isDefault && <Badge>Podrazumevano</Badge>}
       {!modifier.isActive && <Badge tone="amber">Sakriveno</Badge>}
+      <span role="status" className="sr-only">
+        {modifier.isActive ? '' : `Opcija ${modifier.name} je sakrivena.`}
+      </span>
       {canManage && (
         <div className="flex">
           <button
@@ -424,10 +425,7 @@ function GroupCard({ group, canManage }: { group: ModifierGroup; canManage: bool
   }
 
   return (
-    <article
-      aria-label={`Grupa ${group.name}`}
-      className={`admin-card p-4 ${group.isActive ? '' : 'opacity-70'}`}
-    >
+    <article aria-label={`Grupa ${group.name}`} className="admin-card p-4">
       {editing ? (
         <GroupForm
           group={group}
@@ -451,6 +449,9 @@ function GroupCard({ group, canManage }: { group: ModifierGroup; canManage: bool
           <Badge>Izbora: {groupRule(group)}</Badge>
           {group.isRequired && <Badge>Obavezno</Badge>}
           {!group.isActive && <Badge tone="amber">Sakrivena</Badge>}
+          <span role="status" className="sr-only">
+            {group.isActive ? '' : `Grupa ${group.name} je sakrivena.`}
+          </span>
           {canManage && (
             <div className="ml-auto flex flex-wrap gap-1">
               <button
