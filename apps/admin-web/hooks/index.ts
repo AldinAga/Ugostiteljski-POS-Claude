@@ -31,6 +31,8 @@ export {
   useCreateStockReceipt,
   usePostStockReceipt,
   useStockCounts,
+  useStockCount,
+  useStartStockCount,
   useCreateStockCount,
   useSetStockCountLine,
   useCompleteStockCount,

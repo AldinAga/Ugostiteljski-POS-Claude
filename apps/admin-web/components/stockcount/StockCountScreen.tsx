@@ -1,15 +1,22 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   useCompleteStockCount,
   usePostStockCount,
   useSetStockCountLine,
+  useStartStockCount,
+  useStockCount,
   useStockLevels,
 } from '@/hooks';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { formatQuantity } from '@/lib/money';
-import { countVariance, parseCountInput, systemQuantityMismatch } from '@/lib/stockCount';
+import {
+  countVariance,
+  parseCountInput,
+  stockCountErrorMessage as errText,
+  systemQuantityMismatch,
+} from '@/lib/stockCount';
 import type { StockCount } from '@/types';
 
 const STATUS_LABEL: Record<StockCount['status'], string> = {
@@ -26,10 +33,6 @@ interface Props {
   warehouseName: string;
   canEdit: boolean;
   onBack: () => void;
-}
-
-function errText(e: unknown): string {
-  return e instanceof Error && e.message ? e.message : 'Radnja nije uspela. Pokušajte ponovo.';
 }
 
 export default function StockCountScreen({
@@ -50,9 +53,34 @@ export default function StockCountScreen({
   const { ask, dialog } = useConfirm();
 
   const levels = useStockLevels(tenantId, { warehouseId: count.warehouseId, activeOnly: true });
+  // The list row can be stale; the detail carries the counted lines (only counted products).
+  const detail = useStockCount(tenantId, count.id);
+  const start = useStartStockCount();
   const setLine = useSetStockCountLine();
   const complete = useCompleteStockCount();
   const post = usePostStockCount();
+
+  useEffect(() => {
+    const d = detail.data;
+    if (!d) return;
+    setStatus(d.status);
+    const lines = (d.lines ?? []).filter((l) => l.countedQuantity != null);
+    setSaved((s) => ({
+      ...Object.fromEntries(
+        lines.map((l) => [
+          l.inventoryProductId,
+          { counted: Number(l.countedQuantity), system: l.systemQuantity },
+        ])
+      ),
+      ...s,
+    }));
+    setEntries((s) => ({
+      ...Object.fromEntries(
+        lines.map((l) => [l.inventoryProductId, String(Number(l.countedQuantity))])
+      ),
+      ...s,
+    }));
+  }, [detail.data]);
 
   const items = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -79,6 +107,10 @@ export default function StockCountScreen({
     if (counted === null || saved[inventoryProductId]?.counted === counted) return;
     setError(null);
     try {
+      if (status === 'draft') {
+        const started = await start.mutateAsync({ id: count.id, tenantId });
+        setStatus(started.status);
+      }
       const line = await setLine.mutateAsync({
         id: count.id,
         tenantId,
@@ -212,7 +244,11 @@ export default function StockCountScreen({
                           : 'font-semibold text-green-700 dark:text-green-300'
                     }
                   >
-                    {diff === null ? '—' : `${diff > 0 ? '+' : ''}${formatQuantity(diff)}`}
+                    {diff === null
+                      ? saved[id]
+                        ? '—'
+                        : 'neprebrojano'
+                      : `${diff > 0 ? '+' : ''}${formatQuantity(diff)}`}
                   </td>
                 </tr>
               );

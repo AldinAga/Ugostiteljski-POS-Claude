@@ -20,3 +20,14 @@ export function systemQuantityMismatch(
 ): boolean {
   return Math.abs(Number(serverSystem ?? 0) - Number(onHand ?? 0)) > 1e-6;
 }
+
+/** Serbian copy for the stock-count API errors (400 bad quantity, 404 not found/not yours, 409 wrong status). */
+export function stockCountErrorMessage(err: unknown): string {
+  const status = (err as { status?: number } | null)?.status;
+  if (status === 400) return 'Količina nije ispravna. Unesite broj od 0 naviše.';
+  if (status === 404) return 'Popis ili artikl nije pronađen.';
+  if (status === 409) return 'Popis nije u stanju koje dozvoljava ovu radnju. Osvežite stranicu.';
+  return err instanceof Error && err.message
+    ? err.message
+    : 'Radnja nije uspela. Pokušajte ponovo.';
+}
