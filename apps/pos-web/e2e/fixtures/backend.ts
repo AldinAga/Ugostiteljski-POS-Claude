@@ -98,6 +98,13 @@ export interface BackendScenario {
   fiscalIssuance: FiscalIssuance;
   /** POST /fiscal/invoices/:id/(refund|copy) outcome (till flows, spec 2026-12-08 section 3). */
   tillFlow: FiscalIssuance;
+  /**
+   * GET /fiscal/profiles -> stornoApprovalThresholdMinor (null = the field is absent, i.e. a gateway
+   * older than the feature). A storno above it needs a supervisor approval header.
+   */
+  stornoApprovalThresholdMinor: number | null;
+  /** POST /auth/approval-assertion (cloud) outcome: a supervisor's PIN check for one storno. */
+  approval: 'accepted' | 'rejected' | 'cloud-unreachable';
   /** How the fiscalized bill was paid: the gateway's payments column (null = a row from before v25). */
   tender: 'cash' | 'card' | 'mixed' | 'unknown';
   /** GET /printers — 'none' makes printReceipt() throw, exercising the print-unavailable line. */
@@ -122,6 +129,8 @@ const DEFAULT_SCENARIO: BackendScenario = {
   fiscalComplianceMode: 'optional',
   fiscalIssuance: 'succeeded',
   tillFlow: 'succeeded',
+  stornoApprovalThresholdMinor: null,
+  approval: 'accepted',
   tender: 'cash',
   printer: 'available',
   createOrderDelayMs: 0,
@@ -429,6 +438,7 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
   let loginSeq = 0;
   // The last employee assertion cloud-api handed out; the gateway's void routes accept only it.
   let issuedAssertion: string | null = null;
+  let issuedApproval: string | null = null;
   // Till-flow gateway state: id of the Refund that stornoed the order's receipt, and the
   // advances issued so far by key.
   let refundedBy: string | null = null;
@@ -533,6 +543,29 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       // one is an Ed25519-signed statement of who is at the till and which gateway-enforced
       // permissions they hold; here it is an unsigned base64url JSON carrying the same two facts,
       // which the gateway-side checks below decode.
+      // Contract: cloud-api approval.controller.ts. The PIN '4821' is the supervisor's; anything else
+      // is refused like a wrong or unauthorised PIN.
+      if (method === 'POST' && path === '/auth/approval-assertion') {
+        if (scenario.approval === 'cloud-unreachable') {
+          await route.abort('connectionrefused');
+          return;
+        }
+        const body = JSON.parse(route.request().postData() ?? '{}');
+        if (scenario.approval === 'rejected' || body.pin !== '4821') {
+          await json(route, 403, {
+            code: 'APPROVAL_REFUSED',
+            message: 'PIN nije prihvaćen ili ta osoba ne može da odobri storno.',
+          });
+          return;
+        }
+        issuedApproval = `e2e-approval.${body.documentId}`;
+        await json(route, 200, {
+          approval: issuedApproval,
+          expiresAt: new Date(Date.now() + 120_000).toISOString(),
+        });
+        return;
+      }
+
       if (method === 'POST' && path === '/auth/gateway-assertion') {
         const payload = { employeeId: EMPLOYEE_ID, permissions: scenario.permissions };
         issuedAssertion = `e2e.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
@@ -908,6 +941,9 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           // The authoritative field, which also covers the no-profile case. pos-web must prefer
           // this over re-deriving a default from `profiles`.
           effectiveComplianceMode: scenario.fiscalComplianceMode,
+          ...(scenario.stornoApprovalThresholdMinor === null
+            ? {}
+            : { stornoApprovalThresholdMinor: scenario.stornoApprovalThresholdMinor }),
           profiles: [
             {
               id: '77777777-7777-4777-8777-777777777777',
@@ -1018,6 +1054,19 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           await json(route, 403, {
             code: 'EMPLOYEE_REQUIRED',
             error: 'Prijava zaposlenog je obavezna.',
+          });
+          return;
+        }
+        // Like the real gateway: a storno above the threshold needs this document's approval.
+        if (
+          till[2] === 'refund' &&
+          scenario.stornoApprovalThresholdMinor !== null &&
+          12000 > scenario.stornoApprovalThresholdMinor &&
+          headers['x-approval-assertion'] !== `e2e-approval.${till[1]}`
+        ) {
+          await json(route, 403, {
+            code: 'APPROVAL_REQUIRED',
+            error: 'Za ovaj storno je potrebno odobrenje supervizora.',
           });
           return;
         }

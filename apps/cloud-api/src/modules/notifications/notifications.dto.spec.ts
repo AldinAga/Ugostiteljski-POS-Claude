@@ -15,6 +15,17 @@ describe('webhook endpoint url validation (SSRF)', () => {
     'https://[::1]/h',
     'https://[fd12::1]/h',
     'https://[fe80::1]/h',
+    'https://[::ffff:10.0.0.1]/h',
+    'https://[::ffff:7f00:1]/h',
+    'https://[::127.0.0.1]/h',
+    'https://[64:ff9b::a00:1]/h',
+    'https://[64:ff9b:1::a00:1]/h',
+    'https://[2002:7f00:1::1]/h',
+    'https://[2002:a00:1::]/h',
+    'https://[::ffff:0:a00:1]/h',
+    'https://[fec0::1]/h',
+    'https://user:pass@hooks.example.com/h',
+    'https://user@hooks.example.com/h',
     'https://localhost/h',
     'https://db.internal/h',
     'https://intranet/h',
@@ -23,12 +34,16 @@ describe('webhook endpoint url validation (SSRF)', () => {
     expect(isPublicWebhookUrl(url)).toBe(false);
   });
 
-  it.each(['https://hooks.example.com/pos', 'https://93.184.216.34/h', 'https://172.32.0.1/h'])(
-    'accepts %s',
-    (url) => {
-      expect(isPublicWebhookUrl(url)).toBe(true);
-    }
-  );
+  it.each([
+    'https://hooks.example.com/pos',
+    'https://93.184.216.34/h',
+    'https://172.32.0.1/h',
+    'https://[2606:4700::1111]/h',
+    'https://[64:ff9b::5db8:d822]/h',
+    'https://[2002:5db8:d822::1]/h',
+  ])('accepts %s', (url) => {
+    expect(isPublicWebhookUrl(url)).toBe(true);
+  });
 
   it('is enforced on create and update DTOs', async () => {
     const c = Object.assign(new CreateWebhookEndpointDto(), { url: 'https://169.254.169.254/x' });

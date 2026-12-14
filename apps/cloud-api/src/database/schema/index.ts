@@ -587,7 +587,8 @@ export const modifierGroups = pgTable(
     name: varchar('name', { length: 150 }).notNull(),
     code: varchar('code', { length: 50 }).notNull(),
     minSelect: integer('min_select').notNull().default(0),
-    maxSelect: integer('max_select').notNull().default(1),
+    // NULL = no upper bound (migration 0055); minSelect still applies.
+    maxSelect: integer('max_select').default(1),
     isRequired: boolean('is_required').notNull().default(false),
     displayOrder: integer('display_order').notNull().default(0),
     isActive: boolean('is_active').notNull().default(true),
@@ -3338,6 +3339,9 @@ export const fiscalDocuments = pgTable(
     // Who issued a Refund/Copy (the gateway's signed employee assertion); null for a sale.
     // No FK: informational, and the employee may be deactivated or removed later.
     employeeId: uuid('employee_id'),
+    // Who approved a Refund with a supervisor PIN (the gateway's verified approval token); null when
+    // none was needed. No FK, for the same reason as employeeId.
+    approvedByEmployeeId: uuid('approved_by_employee_id'),
     invoiceType: varchar('invoice_type', { length: 16 }).notNull(),
     transactionType: varchar('transaction_type', { length: 8 }).notNull(),
     status: varchar('status', { length: 20 }).notNull(),

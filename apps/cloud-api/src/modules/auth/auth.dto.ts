@@ -203,6 +203,21 @@ export class VerifyManagerPinDto {
   pin!: string;
 }
 
+/** POST /auth/approval-assertion: a supervisor's PIN for ONE fiscal document (the one stornoed). */
+export class ApprovalAssertionDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  pin!: string;
+
+  @ApiProperty({ description: 'Gateway id of the fiscal document the storno is for' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  documentId!: string;
+}
+
 // ---------------------------------------------------------------------------
 // Role
 // ---------------------------------------------------------------------------

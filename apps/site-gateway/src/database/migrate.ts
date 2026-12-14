@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -243,6 +243,29 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
   // for a cash sale. Existing rows keep NULL = unknown tender (never guessed).
   if (fromVersion > 0 && fromVersion < 25 && tableExistsSync(db, 'fiscal_documents')) {
     addColumnIfMissing(db, 'fiscal_documents', 'payments', 'payments TEXT');
+  }
+
+  // v25 -> v26: supervisor approval of a storno. The threshold defaults to 0 on every existing
+  // profile, i.e. approval is required for every storno until the owner sets one. Old documents
+  // keep NULL approver: nobody approved them and none is invented.
+  if (fromVersion > 0 && fromVersion < 26) {
+    if (tableExistsSync(db, 'fiscal_profiles')) {
+      addColumnIfMissing(
+        db,
+        'fiscal_profiles',
+        'storno_approval_threshold_minor',
+        'storno_approval_threshold_minor INTEGER NOT NULL DEFAULT 0'
+      );
+    }
+    if (tableExistsSync(db, 'fiscal_documents')) {
+      addColumnIfMissing(
+        db,
+        'fiscal_documents',
+        'approved_by_employee_id',
+        'approved_by_employee_id TEXT'
+      );
+      addColumnIfMissing(db, 'fiscal_documents', 'approval_assertion', 'approval_assertion TEXT');
+    }
   }
 }
 

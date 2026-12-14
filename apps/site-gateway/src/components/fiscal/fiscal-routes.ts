@@ -4,9 +4,10 @@ import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
 import {
   requireEmployeePermission,
+  requireStornoApproval,
   type EmployeeAssertionVerifier,
 } from '../../core/employee-assertion.js';
-import type { FiscalizationService } from './fiscalization.service.js';
+import { FiscalProfileOwnershipError, type FiscalizationService } from './fiscalization.service.js';
 import {
   checkInvoiceInput,
   DEFAULT_COMPLIANCE_MODE,
@@ -263,8 +264,23 @@ export function registerFiscalRoutes(
           action === 'refund' ? 'pos.payments.refund' : 'pos.fiscal.copy'
         );
         if (!employee) return reply;
-        const acting = { employeeId: employee.employeeId, assertion: employee.assertion };
         const { id } = request.params as { id: string };
+        // A storno above the location's threshold also needs a supervisor's one-time approval,
+        // checked AFTER the cashier and BEFORE anything is issued. A document outside this scope
+        // is not 'required' here, so it still answers 404 below.
+        let approval: { approverId: string; assertion: string } | undefined;
+        if (action === 'refund' && fiscalService.stornoApprovalRequired(scope, id)) {
+          const approver = requireStornoApproval(
+            request,
+            reply,
+            employeeAuth,
+            id,
+            employee.employeeId
+          );
+          if (!approver) return reply;
+          approval = approver;
+        }
+        const acting = { employeeId: employee.employeeId, assertion: employee.assertion, approval };
         try {
           const result =
             action === 'refund'
@@ -330,6 +346,9 @@ export function registerFiscalRoutes(
         // (no profile row at all) -- which is 'required', not 'optional'. Clients must prefer
         // this field over re-deriving a default from an empty `profiles` array.
         effectiveComplianceMode: active?.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE,
+        // The effective approval threshold, fail-closed like the mode: no profile means 0, i.e.
+        // every storno needs a supervisor. The till reads this to decide whether to ask for a PIN.
+        stornoApprovalThresholdMinor: active?.storno_approval_threshold_minor ?? 0,
       });
     }
   );
@@ -359,6 +378,11 @@ export function registerFiscalRoutes(
             fiscalComplianceMode: Type.Optional(
               Type.Union(FISCAL_COMPLIANCE_MODES.map((m) => Type.Literal(m)))
             ),
+            // A storno above this many minor units needs a supervisor's approval; omitted keeps the
+            // stored value (0 = always, the default). Capped at int32 like every amount here.
+            stornoApprovalThresholdMinor: Type.Optional(
+              Type.Integer({ minimum: 0, maximum: 2_147_483_647 })
+            ),
           },
           { additionalProperties: false }
         ),
@@ -377,10 +401,18 @@ export function registerFiscalRoutes(
         tin?: string;
         active?: boolean;
         fiscalComplianceMode?: FiscalComplianceMode;
+        stornoApprovalThresholdMinor?: number;
       };
 
       const scope = resolveTenantScope(request, reply, body);
       if (!scope) return reply;
+
+      // The device credential only proves WHICH till is calling. Every field here is sensitive
+      // (provider/baseUrl/apiKeyRef pick who receives fiscal data, the compliance mode can switch
+      // fiscalization off, the storno threshold can switch the supervisor's approval off), so a
+      // cloud-signed assertion of a manager or owner is required, as for approving a device.
+      const manager = requireEmployeePermission(request, reply, employeeAuth, 'settings.manage');
+      if (!manager) return reply;
 
       if (body.provider === 'http' && (!body.baseUrl || !body.apiKeyRef)) {
         return reply.status(400).send({
@@ -392,29 +424,57 @@ export function registerFiscalRoutes(
       }
 
       const mode = body.fiscalComplianceMode ?? DEFAULT_COMPLIANCE_MODE;
+      const before = fiscalService
+        .listProfiles(scope.tenantId, scope.locationId)
+        .find((p) => p.id === body.id);
 
-      const profile = fiscalService.upsertProfile({
-        id: body.id,
-        tenant_id: scope.tenantId,
-        location_id: scope.locationId,
-        provider: body.provider ?? 'mock',
-        base_url: body.baseUrl ?? null,
-        api_key_ref: body.apiKeyRef ?? null,
-        pfr_type: body.pfrType ?? 'LPFR',
-        business_name: body.businessName ?? null,
-        tin: body.tin ?? null,
-        active: body.active === false ? 0 : 1,
-        fiscal_compliance_mode: mode,
-      });
+      let profile;
+      try {
+        profile = fiscalService.upsertProfile({
+          id: body.id,
+          tenant_id: scope.tenantId,
+          location_id: scope.locationId,
+          provider: body.provider ?? 'mock',
+          base_url: body.baseUrl ?? null,
+          api_key_ref: body.apiKeyRef ?? null,
+          pfr_type: body.pfrType ?? 'LPFR',
+          business_name: body.businessName ?? null,
+          tin: body.tin ?? null,
+          active: body.active === false ? 0 : 1,
+          fiscal_compliance_mode: mode,
+          storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
+        });
+      } catch (error) {
+        if (error instanceof FiscalProfileOwnershipError) {
+          logger.warn(
+            { profileId: body.id, employeeId: manager.employeeId, deviceId: request.device?.id },
+            'Fiscal profile write refused: id belongs to another tenant or location'
+          );
+          return reply.status(409).send({ error: 'Profil sa ovim ID-jem pripada drugom lokalu.' });
+        }
+        throw error;
+      }
 
-      logger.info(
+      // Audit: who (the asserted employee, not the till), from which till, what changed. Secrets
+      // are never logged (apiKeyRef is a variable NAME). Stable message key: the owner greps it.
+      logger.warn(
         {
+          audit: 'fiscal_profile_changed',
           profileId: profile.id,
-          provider: profile.provider,
+          tenantId: scope.tenantId,
+          locationId: scope.locationId,
+          employeeId: manager.employeeId,
           deviceId: request.device?.id,
-          fiscalComplianceMode: mode,
+          created: !before,
+          provider: { from: before?.provider ?? null, to: profile.provider },
+          fiscalComplianceMode: { from: before?.fiscal_compliance_mode ?? null, to: mode },
+          active: { from: before?.active ?? null, to: profile.active },
+          stornoApprovalThresholdMinor: {
+            from: before?.storno_approval_threshold_minor ?? null,
+            to: profile.storno_approval_threshold_minor,
+          },
         },
-        'Fiscal profile registered'
+        'Fiscal profile changed'
       );
       if (mode !== 'required') {
         // Downgrading a location out of fail-closed fiscalization is a legally significant act.

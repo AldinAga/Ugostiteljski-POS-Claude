@@ -64,6 +64,10 @@ export function Dashboard() {
     <div className={styles.dashboard}>
       <h1 className={styles.title}>{gateway ? 'Izaberite stanicu' : 'Stanice'}</h1>
 
+      <Link to="/expo" className={styles.expoLink}>
+        Expo
+      </Link>
+
       {!locationId ? (
         <div className={styles.empty}>
           {gateway ? (

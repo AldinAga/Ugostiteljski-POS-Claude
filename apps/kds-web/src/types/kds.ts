@@ -119,3 +119,34 @@ export interface RecallRequest {
   reason?: string;
   expectedRevision?: number;
 }
+
+export type ExpoStationStatus =
+  'queued' | 'preparing' | 'partially_ready' | 'ready' | 'completed' | 'cancelled';
+
+export interface ExpoStation {
+  stationId: string;
+  stationCode: string | null;
+  stationName: string | null;
+  status: ExpoStationStatus;
+  ticketCount: number;
+  oldestQueuedAt: string; // ISO
+  readyAt: string | null; // ISO
+}
+
+export interface ExpoOrder {
+  orderId: string;
+  orderNumber: string | number;
+  status: string;
+  tableId: string | null;
+  tableName: string | null;
+  areaName: string | null;
+  stations: ExpoStation[];
+  overallState: string; // QUEUED | IN_PROGRESS | PARTIALLY_READY | READY | COMPLETED | CANCELLED
+  allReady: boolean;
+  oldestQueuedAt: string;
+  allReadyAt: string | null;
+}
+
+export interface ExpoResponse {
+  orders: ExpoOrder[];
+}

@@ -130,3 +130,6 @@ export {
   isWellFormedCode,
   formatCode,
 } from './pairing-code';
+
+// Outbound-webhook IP range guard shared by cloud-api (write time) and cloud-worker (delivery time).
+export { isBlockedIPv4, isBlockedIPv6, parseIPv6 } from './ip-guard';

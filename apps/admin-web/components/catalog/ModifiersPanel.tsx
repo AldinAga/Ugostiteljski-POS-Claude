@@ -13,6 +13,7 @@ import {
 } from '@/hooks/useModifiers';
 import { usePermission } from '@/components/PermissionGate';
 import { PERMISSIONS } from '@/lib/permissions';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { formatMinorAmount } from '@/lib/money';
 import {
   groupRule,
@@ -62,6 +63,7 @@ function GroupForm({
   error: string | null;
 }) {
   const [localError, setLocalError] = useState<string | null>(null);
+  const [unlimited, setUnlimited] = useState(group ? group.maxSelect === null : false);
   const id = group?.id ?? 'new';
 
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -72,6 +74,7 @@ function GroupForm({
       name: String(f.get('name') ?? ''),
       minSelect: String(f.get('minSelect') ?? ''),
       maxSelect: String(f.get('maxSelect') ?? ''),
+      maxUnlimited: unlimited,
       isRequired: f.get('isRequired') === 'on',
     });
     if (!parsed.ok) {
@@ -131,7 +134,7 @@ function GroupForm({
       </div>
       <div className="flex flex-col">
         <label htmlFor={`mg-max-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-          Najviše izbora (prazno = bez ograničenja)
+          Najviše izbora
         </label>
         <input
           id={`mg-max-${id}`}
@@ -139,9 +142,20 @@ function GroupForm({
           type="number"
           min="0"
           step="1"
-          defaultValue={group?.maxSelect ?? ''}
+          required={!unlimited}
+          disabled={unlimited}
+          defaultValue={group?.maxSelect ?? 1}
           className={inputClass}
         />
+        <label className="mt-2 flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+          <input
+            name="maxUnlimited"
+            type="checkbox"
+            checked={unlimited}
+            onChange={(e) => setUnlimited(e.target.checked)}
+          />
+          Neograničeno
+        </label>
       </div>
       <label className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200 sm:col-span-2">
         <input
@@ -271,6 +285,7 @@ function ModifierRow({
 }) {
   const update = useUpdateModifier();
   const remove = useDeleteModifier();
+  const { ask, dialog } = useConfirm();
   const [editing, setEditing] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -306,12 +321,13 @@ function ModifierRow({
   }
 
   async function hardDelete() {
-    if (
-      !confirm(
-        `TRAJNO obrisati opciju "${modifier.name}"? Ovo se ne može poništiti. Stare narudžbine zadržavaju svoj zapis. Ako samo želite da je uklonite iz ponude, koristite "Sakrij".`
-      )
-    )
-      return;
+    const ok = await ask({
+      title: 'Trajno obrisati opciju?',
+      message: `Opcija "${modifier.name}" se briše i to se ne može poništiti. Stare narudžbine zadržavaju svoj zapis. Ako je samo uklanjate iz ponude, koristite "Sakrij".`,
+      confirmLabel: 'Trajno obriši',
+      danger: true,
+    });
+    if (!ok) return;
     onError(null);
     try {
       await remove.mutateAsync(modifier.id);
@@ -365,6 +381,7 @@ function ModifierRow({
           </button>
         </div>
       )}
+      {dialog}
     </li>
   );
 }
@@ -372,6 +389,7 @@ function ModifierRow({
 // ---------------------------------------------------------------------------
 
 function GroupCard({ group, canManage }: { group: ModifierGroup; canManage: boolean }) {
+  const { ask, dialog } = useConfirm();
   const update = useUpdateModifierGroup();
   const remove = useDeleteModifierGroup();
   const addModifier = useAddModifier();
@@ -390,12 +408,13 @@ function GroupCard({ group, canManage }: { group: ModifierGroup; canManage: bool
   }
 
   async function hardDelete() {
-    if (
-      !confirm(
-        `TRAJNO obrisati grupu "${group.name}" sa svim opcijama? Ovo se ne može poništiti. Stare narudžbine zadržavaju svoj zapis. Ako samo želite da je uklonite iz ponude, koristite "Sakrij".`
-      )
-    )
-      return;
+    const ok = await ask({
+      title: 'Trajno obrisati grupu?',
+      message: `Grupa "${group.name}" se briše sa svim opcijama i to se ne može poništiti. Stare narudžbine zadržavaju svoj zapis. Ako je samo uklanjate iz ponude, koristite "Sakrij".`,
+      confirmLabel: 'Trajno obriši',
+      danger: true,
+    });
+    if (!ok) return;
     setRowError(null);
     try {
       await remove.mutateAsync(group.id);
@@ -522,6 +541,7 @@ function GroupCard({ group, canManage }: { group: ModifierGroup; canManage: bool
             <span className="sr-only"> u grupi {group.name}</span>
           </button>
         ))}
+      {dialog}
     </article>
   );
 }
