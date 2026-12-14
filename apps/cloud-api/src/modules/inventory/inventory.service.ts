@@ -1803,6 +1803,72 @@ export class InventoryService {
     return row;
   }
 
+  /** Count header plus its lines, each with the product's name/sku for display. */
+  async getStockCountWithLines(id: string, tenantId: string) {
+    const count = await this.getStockCount(id, tenantId); // tenant-scoped, 404 otherwise
+    const lines = await this.db
+      .select()
+      .from(schema.stockCountLines)
+      .where(eq(schema.stockCountLines.stockCountId, id));
+    if (lines.length === 0) return { ...count, lines: [] };
+
+    // The products are tenant-filtered too: a line must never surface a product from another
+    // tenant even if one was somehow linked (the lines table carries no tenant column).
+    const products = await this.db
+      .select({
+        id: schema.inventoryProducts.id,
+        name: schema.inventoryProducts.name,
+        sku: schema.inventoryProducts.sku,
+      })
+      .from(schema.inventoryProducts)
+      .where(
+        and(
+          eq(schema.inventoryProducts.tenantId, tenantId),
+          inArray(
+            schema.inventoryProducts.id,
+            lines.map((l: any) => l.inventoryProductId)
+          )
+        )
+      );
+    const byId = new Map<string, { name: string; sku: string | null }>(
+      products.map((p: any) => [p.id, p])
+    );
+    return {
+      ...count,
+      lines: lines
+        .filter((l: any) => byId.has(l.inventoryProductId))
+        .map((l: any) => ({
+          id: l.id,
+          inventoryProductId: l.inventoryProductId,
+          name: byId.get(l.inventoryProductId)!.name,
+          sku: byId.get(l.inventoryProductId)!.sku ?? null,
+          systemQuantity: l.systemQuantity,
+          countedQuantity: l.countedQuantity,
+          variance: l.variance,
+          note: l.note ?? null,
+        }))
+        .sort((a: any, b: any) => a.name.localeCompare(b.name)),
+    };
+  }
+
+  /** draft -> in_progress. The UPDATE is the guard, so two starts cannot both win. */
+  async startStockCount(id: string, tenantId: string) {
+    const where = and(
+      eq(schema.stockCounts.id, id),
+      eq(schema.stockCounts.tenantId, tenantId),
+      eq(schema.stockCounts.status, 'draft')
+    );
+    const [row] = await this.db
+      .update(schema.stockCounts)
+      .set({ status: 'in_progress', countedAt: new Date() })
+      .where(where)
+      .returning();
+    if (!row) {
+      throw new NotFoundException('Stock count not found or cannot be started');
+    }
+    return row;
+  }
+
   async listStockCounts(
     tenantId: string,
     params?: {
@@ -1829,40 +1895,70 @@ export class InventoryService {
     data: {
       inventoryProductId: string;
       countedQuantity: number;
-      systemQuantity?: number;
+      note?: string;
     }
   ) {
-    // stockCountLines has no tenantId column of its own — verify the parent
-    // stock count belongs to this tenant before writing the line.
-    await this.getStockCount(stockCountId, tenantId);
-    await this.ensureInventoryProduct(this.db, data.inventoryProductId, tenantId);
+    return this.db.transaction(async (tx: any) => {
+      // Lock the count so complete/post cannot slip in between the status check and the write.
+      // stockCountLines has no tenantId column of its own: the parent's tenant filter is what
+      // scopes the line.
+      const [count] = await tx
+        .select()
+        .from(schema.stockCounts)
+        .where(
+          and(eq(schema.stockCounts.id, stockCountId), eq(schema.stockCounts.tenantId, tenantId))
+        )
+        .for('update');
+      if (!count) {
+        throw new NotFoundException('Stock count not found');
+      }
+      if (count.status !== 'in_progress') {
+        throw new ConflictException('Stock count is not in progress');
+      }
+      await this.ensureInventoryProduct(tx, data.inventoryProductId, tenantId);
 
-    const variance =
-      data.systemQuantity !== undefined ? data.countedQuantity - data.systemQuantity : undefined;
+      // The book quantity comes from the stock levels of THIS count's warehouse, never from the
+      // client: a caller-supplied figure would let a counter pick the variance that gets posted
+      // as a stock correction. No level row yet means nothing on hand.
+      const [level] = await tx
+        .select({ quantityOnHand: schema.inventoryLevels.quantityOnHand })
+        .from(schema.inventoryLevels)
+        .where(
+          and(
+            eq(schema.inventoryLevels.tenantId, tenantId),
+            eq(schema.inventoryLevels.warehouseId, count.warehouseId),
+            eq(schema.inventoryLevels.inventoryProductId, data.inventoryProductId)
+          )
+        );
+      const systemQuantity = this.num(level?.quantityOnHand ?? 0);
+      const variance = data.countedQuantity - systemQuantity;
 
-    const [row] = await this.db
-      .insert(schema.stockCountLines)
-      .values({
-        id: lineId,
-        stockCountId,
-        inventoryProductId: data.inventoryProductId,
-        systemQuantity: data.systemQuantity !== undefined ? String(data.systemQuantity) : '0',
-        countedQuantity: String(data.countedQuantity),
-        variance: variance !== undefined ? String(variance) : undefined,
-      })
-      .onConflictDoUpdate({
-        target: [schema.stockCountLines.stockCountId, schema.stockCountLines.inventoryProductId],
-        set: {
+      const [row] = await tx
+        .insert(schema.stockCountLines)
+        .values({
+          id: lineId,
+          stockCountId,
+          inventoryProductId: data.inventoryProductId,
+          systemQuantity: String(systemQuantity),
           countedQuantity: String(data.countedQuantity),
-          ...(data.systemQuantity !== undefined
-            ? { systemQuantity: String(data.systemQuantity) }
-            : {}),
-          ...(variance !== undefined ? { variance: String(variance) } : {}),
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-    return row;
+          variance: String(variance),
+          note: data.note,
+        })
+        .onConflictDoUpdate({
+          target: [schema.stockCountLines.stockCountId, schema.stockCountLines.inventoryProductId],
+          // Re-counting refreshes the book figure too, so counted and system are read at the
+          // same moment and the variance stays meaningful.
+          set: {
+            systemQuantity: String(systemQuantity),
+            countedQuantity: String(data.countedQuantity),
+            variance: String(variance),
+            ...(data.note !== undefined ? { note: data.note } : {}),
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+      return row;
+    });
   }
 
   async completeStockCount(id: string, tenantId: string) {

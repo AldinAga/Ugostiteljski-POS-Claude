@@ -5,6 +5,7 @@ import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  Max,
   IsObject,
   IsOptional,
   IsString,
@@ -799,8 +800,12 @@ export class SetStockCountLineDto {
   @IsUUID()
   inventoryProductId!: string;
 
+  // The book quantity is deliberately absent: the server reads it from the stock levels, and
+  // the global ValidationPipe (forbidNonWhitelisted) rejects a body that still sends one.
   @ApiProperty({ description: 'Physically counted quantity' })
   @IsNumber()
+  @Min(0)
+  @Max(999999999999) // inside numeric(20,6); a larger value would be a 500, not a 400
   countedQuantity!: number;
 
   @ApiPropertyOptional()
