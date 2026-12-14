@@ -28,6 +28,10 @@ WATCH_LOG="${WATCH_LOG:-/volume1/ci/pos/watch.log}"
 WATCH_HOST="${WATCH_HOST:-192.168.1.199}"
 WATCH_DISK_PATH="${WATCH_DISK_PATH:-/volume1}"
 WATCH_BACKUP_MAX_HOURS="${WATCH_BACKUP_MAX_HOURS:-24}"
+# Secret ntfy topic lives on the NAS only, never in the repo; an already exported value wins.
+if [ -z "${WATCH_NOTIFY_URL:-}" ] && [ -r "${WATCH_ENV:-/volume1/ci/pos/watch.env}" ]; then
+  . "${WATCH_ENV:-/volume1/ci/pos/watch.env}"
+fi
 WATCH_NOTIFY_URL="${WATCH_NOTIFY_URL:-}"
 WATCH_URLS="${WATCH_URLS:-13000/api/v1/health/live 13100/admin 13100/kasa/ 13100/kuhinja/ 13001 13005 13006 18081 18082 4100/v1/keys}"
 
