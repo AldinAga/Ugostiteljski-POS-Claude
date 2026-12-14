@@ -935,11 +935,31 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     });
 
     it.each([
-      ['item_added on a sibling-location order', 'order.item_added.offline', () => item(ORDER_SIBLING)],
-      ['sent_to_kitchen on a sibling-location order', 'order.sent_to_kitchen.offline', () => ({ clientOrderId: ORDER_SIBLING, itemIds: [randomUUID()] })],
-      ['payment on a sibling-location order', 'order.payment_recorded.offline', () => pay(ORDER_SIBLING)],
-      ['payment claiming a sibling locationId', 'order.payment_recorded.offline', () => pay(ORDER_OWN, { locationId: LOCATION_A2 })],
-      ['payment into a sibling-location cash session', 'order.payment_recorded.offline', () => pay(ORDER_OWN, { cashSessionId: SESSION_SIBLING })],
+      [
+        'item_added on a sibling-location order',
+        'order.item_added.offline',
+        () => item(ORDER_SIBLING),
+      ],
+      [
+        'sent_to_kitchen on a sibling-location order',
+        'order.sent_to_kitchen.offline',
+        () => ({ clientOrderId: ORDER_SIBLING, itemIds: [randomUUID()] }),
+      ],
+      [
+        'payment on a sibling-location order',
+        'order.payment_recorded.offline',
+        () => pay(ORDER_SIBLING),
+      ],
+      [
+        'payment claiming a sibling locationId',
+        'order.payment_recorded.offline',
+        () => pay(ORDER_OWN, { locationId: LOCATION_A2 }),
+      ],
+      [
+        'payment into a sibling-location cash session',
+        'order.payment_recorded.offline',
+        () => pay(ORDER_OWN, { cashSessionId: SESSION_SIBLING }),
+      ],
     ])('refuses %s (422), audits it and applies nothing', async (_n, type, payload) => {
       const e = ev(type, payload());
       const res = await httpCall(app, 'POST', SYNC, e, auth());
@@ -950,13 +970,27 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       expect(paymentService.capturePayment).not.toHaveBeenCalled();
       expect(inboxRows().some((r) => r.eventId === e.eventId)).toBe(false);
       expect(
-        store._table(schema.auditLogs).some((a: Row) => a.resourceId === e.eventId && a.action === 'sync.event_rejected')
+        store
+          ._table(schema.auditLogs)
+          .some((a: Row) => a.resourceId === e.eventId && a.action === 'sync.event_rejected')
       ).toBe(true);
     });
 
     it('still applies the same events on the device own location (positive control)', async () => {
-      const a = await httpCall(app, 'POST', SYNC, ev('order.item_added.offline', item(ORDER_OWN)), auth());
-      const b = await httpCall(app, 'POST', SYNC, ev('order.payment_recorded.offline', pay(ORDER_OWN)), auth());
+      const a = await httpCall(
+        app,
+        'POST',
+        SYNC,
+        ev('order.item_added.offline', item(ORDER_OWN)),
+        auth()
+      );
+      const b = await httpCall(
+        app,
+        'POST',
+        SYNC,
+        ev('order.payment_recorded.offline', pay(ORDER_OWN)),
+        auth()
+      );
       expect(a.status).toBe(200);
       expect(b.status).toBe(200);
       expect(orderService.addItem).toHaveBeenCalledTimes(1);
