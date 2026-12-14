@@ -85,7 +85,7 @@ function StatusLine({ data }: { data: StornoThreshold }) {
   const status = thresholdStatus(data);
   const requested = formatDinars(data.thresholdMinor);
   if (status === 'default') {
-    return <p>Nije podešeno: važi 0 (svaki storno traži šefa).</p>;
+    return <p>Nije podešeno: svaki storno traži šefa.</p>;
   }
   const applied = status === 'applied';
   return (
@@ -98,9 +98,7 @@ function StatusLine({ data }: { data: StornoThreshold }) {
           applied ? 'text-green-700 dark:text-green-400' : 'text-amber-700 dark:text-amber-400'
         }
       >
-        {applied
-          ? 'Primenjeno na kasi.'
-          : 'Zahtev je primljen, kasa još čeka. Prikaz se osvežava sam čim kasa potvrdi.'}
+        {applied ? 'Primenjeno na kasi.' : 'Čeka kasu. Prikaz se osvežava sam čim kasa potvrdi.'}
       </p>
     </>
   );

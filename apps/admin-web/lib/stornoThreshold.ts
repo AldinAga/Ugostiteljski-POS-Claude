@@ -2,14 +2,8 @@ import { PERMISSIONS } from '@/lib/permissions';
 import { formatMinorAmount } from '@/lib/money';
 import type { StornoThreshold, StornoThresholdStatus } from '@/types/storno';
 
-/**
- * Who may change the threshold. DRAFT contract: settings.manage OR the new
- * pos.fiscal.settings.manage. Replace here once the final cloud contract lands.
- */
-export const STORNO_THRESHOLD_MANAGE_KEYS: readonly string[] = [
-  PERMISSIONS.SETTINGS_MANAGE,
-  'pos.fiscal.settings.manage',
-];
+/** Who may change the threshold: the cloud PUT requires settings.manage only. */
+export const STORNO_THRESHOLD_MANAGE_KEYS: readonly string[] = [PERMISSIONS.SETTINGS_MANAGE];
 
 /** Server-side upper bound (int4). */
 export const MAX_THRESHOLD_MINOR = 2147483647;
@@ -86,12 +80,16 @@ export function describeStornoError(err: unknown): string {
   const status = e?.status;
   const message = e?.message ?? '';
   if (status === 403) {
-    if (/module|licence/i.test(message)) {
-      return 'Modul fiskalizacije je isključen za vaš paket ili lokaciju, pa se prag storna ne može podešavati. Uključite modul u odeljku Moduli.';
+    // The cloud guard is @RequireModule('fiscalization'); other modules' 403s are not ours.
+    if (/fiscalization/i.test(message)) {
+      return 'Modul „fiskalizacija“ (fiscalization) je isključen, pa se prag storna ne može podešavati. Uključite modul u odeljku Moduli.';
     }
     return 'Nemate ovlaštenje za prag storna.';
   }
-  if (status === 400) return `Server je odbio vrednost${message ? `: ${message}` : '.'}`;
+  if (status === 400)
+    return `Server nije prihvatio vrednost. Unesite iznos od 0 do ${formatDinars(MAX_THRESHOLD_MINOR)}.`;
+  if (status === 404)
+    return 'Lokacija nije pronađena. Osvežite stranicu i izaberite lokaciju ponovo.';
   if (status === undefined) return 'Nema veze sa serverom. Proverite mrežu i pokušajte ponovo.';
   return message || 'Operacija nije uspela.';
 }

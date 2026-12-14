@@ -1,5 +1,5 @@
 // Storno approval threshold per location (cloud-api fiscal module).
-// DRAFT contract (chat 9): keep every field of the wire shape here so the final contract is a one-file fix.
+// Wire shape of the cloud fiscal module (@RequireModule('fiscalization'), JWT).
 
 /** GET/PUT /fiscal/storno-approval-threshold response. Money is integer minor units (para). */
 export interface StornoThreshold {
@@ -15,7 +15,7 @@ export interface StornoThreshold {
   updatedBy: string | null;
 }
 
-/** PUT body. Unknown fields are rejected (400) by the server. */
+/** PUT body: thresholdMinor is an int 0..2147483647; bad body is 400, foreign location 404. */
 export interface UpdateStornoThresholdBody {
   locationId: string;
   thresholdMinor: number;

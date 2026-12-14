@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   MAX_THRESHOLD_MINOR,
+  STORNO_THRESHOLD_MANAGE_KEYS,
   describeStornoError,
   formatDinars,
   parseDinarsToMinor,
@@ -63,10 +64,20 @@ describe('formatDinars / thresholdStatus / describeStornoError', () => {
     expect(thresholdStatus({ ...base, appliedVersion: 1 })).toBe('pending'));
   it('equal appliedVersion is applied', () =>
     expect(thresholdStatus({ ...base, appliedVersion: 2 })).toBe('applied'));
-  it('module-off 403 is explained', () =>
+  it('fiscalization-module-off 403 is explained', () =>
     expect(
-      describeStornoError({ status: 403, message: "Module 'fiscal' is disabled for this tenant" })
-    ).toMatch(/Modul/));
+      describeStornoError({ status: 403, message: "Module 'fiscalization' is disabled" })
+    ).toMatch(/Modul „fiskalizacija“/));
+  it('another module 403 is a permission message, not the fiscalization one', () =>
+    expect(describeStornoError({ status: 403, message: "Module 'kds' is disabled" })).toMatch(
+      /ovlaštenje/
+    ));
+  it('404 foreign location', () =>
+    expect(describeStornoError({ status: 404, message: 'Not Found' })).toMatch(/Lokacija nije/));
+  it('400 ignores the English server text', () =>
+    expect(describeStornoError({ status: 400, message: 'xyz-english' })).not.toMatch(/xyz/));
+  it('only settings.manage may save', () =>
+    expect(STORNO_THRESHOLD_MANAGE_KEYS).toEqual(['settings.manage']));
   it('plain 403 is a permission message', () =>
     expect(describeStornoError({ status: 403, message: 'Forbidden' })).toMatch(/ovlaštenje/));
   it('network error', () => expect(describeStornoError(new TypeError('x'))).toMatch(/veze/));

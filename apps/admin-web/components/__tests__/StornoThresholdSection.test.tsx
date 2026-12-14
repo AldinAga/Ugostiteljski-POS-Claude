@@ -39,14 +39,14 @@ describe('StornoThresholdSection', () => {
   it('shows default state for version 0', async () => {
     show({ ...row, thresholdMinor: 0, version: 0 });
     render(<StornoThresholdSection />);
-    expect(await screen.findByText(/Nije podešeno: važi 0/)).toBeTruthy();
+    expect(await screen.findByText(/Nije podešeno: svaki storno traži šefa/)).toBeTruthy();
     expect(screen.queryByText(/Primenjeno na kasi/)).toBeNull();
   });
 
   it('shows pending vs applied', async () => {
     show(row);
     const { unmount } = render(<StornoThresholdSection />);
-    expect(await screen.findByText(/kasa još čeka/)).toBeTruthy();
+    expect(await screen.findByText(/Čeka kasu/)).toBeTruthy();
     expect(screen.getByText('1.500,00 din.')).toBeTruthy();
     unmount();
     show({ ...row, appliedVersion: 2 });
@@ -71,14 +71,16 @@ describe('StornoThresholdSection', () => {
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
-  it('shows server error in Serbian', async () => {
+  it.each([
+    [403, "Module 'fiscalization' is disabled", /Modul „fiskalizacija“/],
+    [404, 'Not Found', /Lokacija nije pronađena/],
+    [400, 'thresholdMinor must be an integer', /Unesite iznos od 0 do/],
+  ])('shows server error %i in Serbian', async (status, message, expected) => {
     show(row);
-    mutateAsync.mockRejectedValue(
-      Object.assign(new Error("Module 'fiscal' is disabled"), { status: 403 })
-    );
+    mutateAsync.mockRejectedValue(Object.assign(new Error(message), { status }));
     render(<StornoThresholdSection />);
     fireEvent.click(await screen.findByRole('button', { name: 'Sačuvaj prag' }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Modul fiskalizacije/);
+    expect((await screen.findByRole('alert')).textContent).toMatch(expected);
   });
 
   it('is read-only without permission', async () => {
