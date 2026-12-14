@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useModalFocus } from '@/hooks/useModalFocus';
 
 interface ConfirmOptions {
   title: string;
@@ -29,25 +30,14 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
-  // Roditelj prosleđuje novu funkciju pri svakom renderu; efekat sme da se izvrši samo jednom,
-  // inače bi se fokus vraćao na "Odustani" i gubio dugme koje je otvorilo dijalog.
-  const onCancelRef = useRef(onCancel);
-  onCancelRef.current = onCancel;
-
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    cancelRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancelRef.current();
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      opener?.focus?.();
-    };
-  }, []);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Focus starts on "Odustani" (safer choice), is trapped inside, Escape cancels, opener regains focus.
+  useModalFocus(panelRef, onCancel, cancelRef);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div
+        ref={panelRef}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-title"

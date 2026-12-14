@@ -189,6 +189,13 @@ function orderKeyFor(invoiceType: InvoiceType, orderId: string): string {
     : orderId;
 }
 
+/** A profile id that is already used by another tenant or location. */
+export class FiscalProfileOwnershipError extends Error {
+  constructor(readonly profileId: string) {
+    super(`Fiscal profile ${profileId} belongs to another tenant or location`);
+  }
+}
+
 export class FiscalizationService {
   private readonly db: Database.Database;
   private readonly logger: Logger;
@@ -716,7 +723,7 @@ export class FiscalizationService {
       storno_approval_threshold_minor?: number;
     }
   ): FiscalProfileRow {
-    this.db
+    const result = this.db
       .prepare(
         `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, base_url, api_key_ref, pfr_type, business_name, tin, active, fiscal_compliance_mode, storno_approval_threshold_minor)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0))
@@ -725,7 +732,9 @@ export class FiscalizationService {
            pfr_type = excluded.pfr_type, business_name = excluded.business_name, tin = excluded.tin,
            active = excluded.active, fiscal_compliance_mode = excluded.fiscal_compliance_mode,
            storno_approval_threshold_minor = COALESCE(?, storno_approval_threshold_minor),
-           updated_at = datetime('now')`
+           updated_at = datetime('now')
+         WHERE fiscal_profiles.tenant_id = excluded.tenant_id
+           AND fiscal_profiles.location_id = excluded.location_id`
       )
       .run(
         profile.id,
@@ -744,6 +753,9 @@ export class FiscalizationService {
         profile.storno_approval_threshold_minor ?? null,
         profile.storno_approval_threshold_minor ?? null
       );
+    // The id is the client's choice, so an id that already belongs to ANOTHER tenant or location
+    // must not be overwritten: the WHERE above turns that into a no-op, which is refused here.
+    if (result.changes === 0) throw new FiscalProfileOwnershipError(profile.id);
     // Evict the memoised provider instance: base_url / api_key_ref / provider may all have
     // changed, and a stale instance would keep talking to the old backend (or keep issuing
     // MOCK- invoices after a switch to real fiscalization) until the process restarted.
