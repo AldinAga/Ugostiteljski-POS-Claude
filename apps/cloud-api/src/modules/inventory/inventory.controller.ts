@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { InventoryService } from './inventory.service';
+import { UpdatePurchaseOrderDto } from './inventory.dto';
 
 /**
  * `/inventory` — sve rute su tenant-scoped preko normalnog
@@ -574,14 +575,7 @@ export class InventoryController {
   })
   updatePurchaseOrder(
     @Param('id') id: string,
-    @Body()
-    data: {
-      supplierId?: string;
-      warehouseId?: string;
-      expectedDeliveryDate?: Date;
-      note?: string;
-      status?: string;
-    },
+    @Body() data: UpdatePurchaseOrderDto,
     @Req() request: any
   ) {
     return this.inventoryService.updatePurchaseOrder(id, request.tenantId, data);
@@ -662,7 +656,6 @@ export class InventoryController {
       warehouseId: string;
       purchaseOrderId?: string;
       supplierId?: string;
-      status?: string;
       totalMinor: number;
     },
     @Req() request: any
