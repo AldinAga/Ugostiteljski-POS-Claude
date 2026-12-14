@@ -53,3 +53,45 @@ export function makeAssertion(keys: TestKeyPair, overrides: AssertionOverrides =
   const signature = sign(null, Buffer.from(message, 'utf8'), keys.privateKey).toString('base64');
   return Buffer.from(JSON.stringify({ payload, signature }), 'utf8').toString('base64url');
 }
+
+/**
+ * Written out literally for the same reason as SIGNING_PREFIX_LITERAL: cloud-api's spec pins the
+ * identical string, so the two sides agree through the specs and not through a shared constant.
+ */
+export const APPROVAL_SIGNING_PREFIX_LITERAL = 'pos.approval_assertion.v1\n';
+
+export interface ApprovalOverrides {
+  typ?: string;
+  v?: number;
+  tenant_id?: string;
+  approver_id?: string;
+  requester_id?: string;
+  action?: string;
+  document_id?: string;
+  issued_at?: string;
+  expires_at?: string;
+  nonce?: string;
+  /** Sign with a prefix other than the approval one (cross-protocol signature reuse). */
+  prefix?: string;
+}
+
+/** Test-only issuer of the supervisor approval token (cloud-api: issueApproval). */
+export function makeApproval(keys: TestKeyPair, overrides: ApprovalOverrides = {}): string {
+  const now = Date.now();
+  const payload = {
+    typ: overrides.typ ?? 'pos.approval_assertion',
+    v: overrides.v ?? 1,
+    tenant_id: overrides.tenant_id ?? 'tenant-unset',
+    approver_id: overrides.approver_id ?? 'approver-unset',
+    requester_id: overrides.requester_id ?? 'requester-unset',
+    action: overrides.action ?? 'fiscal.refund',
+    document_id: overrides.document_id ?? 'doc-unset',
+    issued_at: overrides.issued_at ?? new Date(now - 5_000).toISOString(),
+    expires_at: overrides.expires_at ?? new Date(now + 120_000).toISOString(),
+    nonce: overrides.nonce ?? randomUUID(),
+    key_id: 'test-key',
+  };
+  const message = (overrides.prefix ?? APPROVAL_SIGNING_PREFIX_LITERAL) + canonicalize(payload);
+  const signature = sign(null, Buffer.from(message, 'utf8'), keys.privateKey).toString('base64');
+  return Buffer.from(JSON.stringify({ payload, signature }), 'utf8').toString('base64url');
+}

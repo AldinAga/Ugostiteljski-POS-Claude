@@ -14,6 +14,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../stores/ThemeContext';
+import { useBackToTop } from '../components/BackToTop';
 import { useAuth } from '../stores/AuthContext';
 import { Card } from '../components/Card';
 import { StatCard } from '../components/StatCard';
@@ -69,6 +70,7 @@ type DashboardNavigation = CompositeNavigationProp<
 
 export function DashboardScreen() {
   const { theme } = useTheme();
+  const { scrollProps, button } = useBackToTop();
   // The dashboard hides the tab header (its greeting is the header), so it
   // owns the status-bar inset itself.
   const insets = useSafeAreaInsets();
@@ -201,6 +203,7 @@ export function DashboardScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <ScrollView
+        {...scrollProps}
         style={styles.scrollView}
         refreshControl={
           <RefreshControl
@@ -421,6 +424,7 @@ export function DashboardScreen() {
           )}
         </View>
       </ScrollView>
+      {button}
     </View>
   );
 }

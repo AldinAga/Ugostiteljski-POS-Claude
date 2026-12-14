@@ -10,6 +10,7 @@ import {
 } from '../../core/device-auth.js';
 import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import {
+  makeApproval,
   makeAssertion,
   makeKeyPair,
   type TestKeyPair,
@@ -61,8 +62,10 @@ function addDevice(db: Database.Database, id: string, tenant: string, location: 
      VALUES (?, 'site-flows', ?, ?, ?, ?, 'active')`
   ).run(id, id, sha256Hex(credential), tenant, location);
   db.prepare(
-    `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, active)
-     VALUES (?, ?, ?, 'mock', 1)`
+    // A threshold no sale reaches: these flow tests are about refund mechanics, not approval. The
+    // approval rules (threshold 0 is the production default) are in 'storno supervisor approval'.
+    `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, active, storno_approval_threshold_minor)
+     VALUES (?, ?, ?, 'mock', 1, 2000000000)`
   ).run(`profile-${id}`, tenant, location);
   return { 'x-device-id': id, 'x-device-credential': credential };
 }
@@ -123,6 +126,17 @@ function makeHarness(): Harness {
   });
   registerFiscalRoutes(app, service, logger, verifier);
   return { db, app, service, headers, emp, keys, requests, failures, gate, other, otherLocation };
+}
+
+function addDeviceNoProfile(h: Harness): Record<string, string> {
+  const credential = generateDeviceCredential();
+  h.db
+    .prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+       VALUES ('dev-noprofile', 'site-flows', 'dev-noprofile', ?, 'tenant-np', 'loc-np', 'active')`
+    )
+    .run(sha256Hex(credential));
+  return { 'x-device-id': 'dev-noprofile', 'x-device-credential': credential };
 }
 
 function saleBody(orderId: string, extra: Record<string, unknown> = {}) {
@@ -743,7 +757,7 @@ describe('fiscal till flows (gateway)', () => {
       expect(index?.sql).toContain('tenant_id, location_id, created_at');
       expect(
         (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
-      ).toBe(25);
+      ).toBe(26);
       db.close();
     });
   });
@@ -938,9 +952,226 @@ describe('fiscal till flows (gateway)', () => {
       });
       expect(
         (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
-      ).toBe(25);
+      ).toBe(26);
       expect(() => runMigrations(db)).not.toThrow();
       db.close();
+    });
+  });
+
+  describe('storno supervisor approval', () => {
+    const profile = (threshold: number) =>
+      h.db
+        .prepare(
+          'UPDATE fiscal_profiles SET storno_approval_threshold_minor = ? WHERE tenant_id = ? AND location_id = ?'
+        )
+        .run(threshold, TENANT, LOCATION);
+    const approval = (docId: string, over: Parameters<typeof makeApproval>[1] = {}) =>
+      makeApproval(h.keys, {
+        tenant_id: TENANT,
+        approver_id: 'sup-1',
+        requester_id: 'emp-1',
+        document_id: docId,
+        ...over,
+      });
+    const refund = (docId: string, token?: string, headers = h.emp) =>
+      h.app.inject({
+        method: 'POST',
+        url: `/fiscal/invoices/${docId}/refund`,
+        headers: token ? { ...headers, 'x-approval-assertion': token } : headers,
+      });
+    const refunds = () => count("transaction_type = 'Refund'");
+    async function sale10000(orderId = 'order-1') {
+      const original = await sale(orderId);
+      profile(0); // production default: every storno needs approval
+      return original;
+    }
+
+    it('refuses a storno with no approval (403 APPROVAL_REQUIRED) and issues nothing', async () => {
+      const original = await sale10000();
+      const before = h.requests.length;
+      const res = await refund(original.id);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('APPROVAL_REQUIRED');
+      expect(res.json().error).toMatch(/supervizor/i);
+      expect(refunds()).toBe(0);
+      expect(h.requests.length).toBe(before);
+    });
+
+    it('issues the storno with a valid approval and records the approver on the document and the event', async () => {
+      const original = await sale10000();
+      const token = approval(original.id);
+      const res = await refund(original.id, token);
+      expect(res.statusCode).toBe(201);
+      const row = h.db
+        .prepare(
+          "SELECT employee_id, approved_by_employee_id, approval_assertion FROM fiscal_documents WHERE transaction_type = 'Refund'"
+        )
+        .get() as any;
+      expect(row).toEqual({
+        employee_id: 'emp-1',
+        approved_by_employee_id: 'sup-1',
+        approval_assertion: token,
+      });
+      const event = JSON.parse(
+        (
+          h.db
+            .prepare(
+              "SELECT payload FROM outbox WHERE event_type = 'fiscal.document.created' AND aggregate_id = ?"
+            )
+            .get(res.json().document.id) as { payload: string }
+        ).payload
+      );
+      expect(event).toMatchObject({ approved_by_employee_id: 'sup-1', approval_assertion: token });
+    });
+
+    it('lets the supervisor approve their own storno', async () => {
+      const original = await sale10000();
+      const res = await refund(original.id, approval(original.id, { approver_id: 'emp-1' }));
+      expect(res.statusCode).toBe(201);
+    });
+
+    it.each([
+      ['another document', (_id: string) => approval('some-other-doc')],
+      ['another cashier', (id: string) => approval(id, { requester_id: 'emp-2' })],
+      ['another tenant', (id: string) => approval(id, { tenant_id: 'tenant-other' })],
+      [
+        'an expired token',
+        (id: string) => approval(id, { expires_at: new Date(Date.now() - 1000).toISOString() }),
+      ],
+      [
+        'a wrong signature domain',
+        (id: string) => approval(id, { prefix: 'pos.employee_assertion.v1\n' }),
+      ],
+      ['garbage', () => 'not-a-token'],
+    ])('refuses a token for %s with 403 APPROVAL_INVALID and issues nothing', async (_n, make) => {
+      const original = await sale10000();
+      const res = await refund(original.id, make(original.id));
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('APPROVAL_INVALID');
+      expect(refunds()).toBe(0);
+    });
+
+    it('is single use: replaying a token is refused before the storno is even looked at', async () => {
+      const original = await sale10000();
+      const token = approval(original.id);
+      expect((await refund(original.id, token)).statusCode).toBe(201);
+      const again = await refund(original.id, token);
+      expect(again.statusCode).toBe(403);
+      expect(again.json().code).toBe('APPROVAL_INVALID');
+    });
+
+    it('needs approval only ABOVE the threshold: equal passes without one, one minor unit less does not', async () => {
+      const original = await sale(); // total 10000
+      profile(10000);
+      expect((await refund(original.id)).statusCode).toBe(201);
+      expect(
+        h.db
+          .prepare(
+            "SELECT approved_by_employee_id AS a FROM fiscal_documents WHERE transaction_type = 'Refund'"
+          )
+          .get()
+      ).toEqual({ a: null });
+
+      const second = await sale('order-2');
+      profile(9999);
+      const res = await refund(second.id);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('APPROVAL_REQUIRED');
+    });
+
+    it('does not say a document exists: an unknown or foreign id is 404 with or without approval', async () => {
+      const original = await sale10000();
+      expect((await refund('nope')).statusCode).toBe(404);
+      expect((await refund(original.id, undefined, h.other)).statusCode).toBe(404);
+      expect((await refund(original.id, undefined, h.otherLocation)).statusCode).toBe(404);
+    });
+
+    it('still demands the employee assertion first (a till with no cashier gets EMPLOYEE_REQUIRED)', async () => {
+      const original = await sale10000();
+      const res = await refund(original.id, approval(original.id), h.headers);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('EMPLOYEE_REQUIRED');
+    });
+
+    it('applies to a cashier holding the refund key only: copy needs no approval', async () => {
+      const original = await sale10000();
+      expect((await post(`/fiscal/invoices/${original.id}/copy`)).statusCode).toBe(201);
+    });
+
+    it('keeps the threshold per location and does not leak it across tenants in GET /fiscal/profiles', async () => {
+      await sale10000();
+      const res = await h.app.inject({
+        method: 'GET',
+        url: '/fiscal/profiles',
+        headers: h.headers,
+      });
+      expect(res.json().stornoApprovalThresholdMinor).toBe(0);
+      expect(res.json().profiles).toHaveLength(1);
+      expect(res.json().profiles[0].storno_approval_threshold_minor).toBe(0);
+    });
+
+    it('a location with no profile gets FISCAL_PROFILE_NOT_CONFIGURED, not a request for approval it could never use', async () => {
+      const original = await sale10000();
+      h.db.prepare('DELETE FROM fiscal_profiles').run();
+      const res = await refund(original.id);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('FISCAL_PROFILE_NOT_CONFIGURED');
+    });
+
+    it('with no profile the threshold is 0 too (the effective value is fail-closed)', async () => {
+      const res = await h.app.inject({
+        method: 'GET',
+        url: '/fiscal/profiles',
+        headers: addDeviceNoProfile(h),
+      });
+      expect(res.json().stornoApprovalThresholdMinor).toBe(0);
+    });
+
+    describe('POST /fiscal/profiles stornoApprovalThresholdMinor', () => {
+      // Writing a profile needs a manager's assertion; the till's own cashier (refund/copy keys
+      // only) is refused, which inbound-auth.test.ts pins.
+      const managerHeaders = () => ({
+        ...h.headers,
+        'x-employee-assertion': makeAssertion(h.keys, {
+          tenant_id: TENANT,
+          employee_id: 'mgr-1',
+          permissions: ['settings.manage'],
+        }),
+      });
+      const upsert = (payload: Record<string, unknown>) =>
+        h.app.inject({
+          method: 'POST',
+          url: '/fiscal/profiles',
+          headers: managerHeaders(),
+          payload,
+        });
+      const stored = () =>
+        (
+          h.db
+            .prepare(
+              'SELECT storno_approval_threshold_minor AS t FROM fiscal_profiles WHERE id = ?'
+            )
+            .get('profile-dev-main') as { t: number }
+        ).t;
+
+      it('stores a non-negative integer', async () => {
+        expect(
+          (await upsert({ id: 'profile-dev-main', stornoApprovalThresholdMinor: 500000 }))
+            .statusCode
+        ).toBe(201);
+        expect(stored()).toBe(500000);
+      });
+
+      it('keeps the stored value when the field is omitted (an unrelated profile edit must not reset it)', async () => {
+        await upsert({ id: 'profile-dev-main', stornoApprovalThresholdMinor: 500000 });
+        await upsert({ id: 'profile-dev-main', businessName: 'Kafana' });
+        expect(stored()).toBe(500000);
+      });
+
+      it.each([-1, 1.5, 2 ** 31, 'abc'])('rejects %p', async (value) => {
+        const res = await upsert({ id: 'profile-dev-main', stornoApprovalThresholdMinor: value });
+        expect(res.statusCode).toBe(400);
+      });
     });
   });
 });

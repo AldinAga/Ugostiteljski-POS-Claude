@@ -1,5 +1,7 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
+import { isBlockedIPv4, isBlockedIPv6 } from '@pos/contracts';
 
 export type LookupAll = (host: string) => Promise<Array<{ address: string; family: number }>>;
 
@@ -8,46 +10,16 @@ export const defaultLookup: LookupAll = (host) => dnsLookup(host, { all: true, v
 /** True when the IP literal is loopback, private, link-local, CGNAT, multicast, unspecified or reserved. */
 export function isBlockedAddress(ip: string): boolean {
   const v = ip.replace(/^\[|\]$/g, '').toLowerCase();
-  if (isIP(v) === 4) return isBlockedV4(v);
+  if (isIP(v) === 4) return isBlockedIPv4(v);
   if (isIP(v) !== 6) return true; // unparseable: fail closed
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
-  if (mapped?.[1]) return isBlockedV4(mapped[1]);
-  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v);
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1]!, 16);
-    const lo = parseInt(mappedHex[2]!, 16);
-    return isBlockedV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-  }
-  if (v === '::' || v === '::1') return true;
-  const first = parseInt(v.split(':')[0] || '0', 16);
-  return (
-    (first & 0xfe00) === 0xfc00 || // fc00::/7 ULA
-    (first & 0xffc0) === 0xfe80 || // fe80::/10 link-local
-    (first & 0xff00) === 0xff00 // ff00::/8 multicast
-  );
-}
-
-function isBlockedV4(ip: string): boolean {
-  const [a, b] = ip.split('.').map(Number) as [number, number];
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 192 && b === 0) ||
-    (a === 198 && (b === 18 || b === 19)) ||
-    a >= 224
-  );
+  return isBlockedIPv6(v);
 }
 
 /**
  * Returns a human-readable refusal reason, or null if the URL may be fetched.
  * Never includes the URL (it may carry a token) — only the host class.
- * shortcut: fetch re-resolves DNS itself, so a rebind between this check and the
- * connect is still possible; closing it needs an undici dispatcher with a pinned lookup.
+ * This is the early, readable refusal. The check that closes DNS rebinding is
+ * createPinnedFetch: it validates the address the socket actually connects to.
  */
 export async function checkOutboundUrl(
   rawUrl: string,
@@ -60,6 +32,7 @@ export async function checkOutboundUrl(
     return 'Webhook URL is not a valid URL';
   }
   if (url.protocol !== 'https:') return 'Webhook URL must use https';
+  if (url.username || url.password) return 'Webhook URL must not contain credentials';
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (isIP(host)) {
     return isBlockedAddress(host) ? 'Webhook host is a private or internal address' : null;
@@ -91,4 +64,111 @@ export function describeNetworkError(error: unknown): string {
   const code = e?.code ?? e?.cause?.code;
   const name = e?.name ?? 'Error';
   return code ? `${name} ${code}` : name;
+}
+
+const MAX_RESPONSE_BYTES = 64 * 1024;
+
+/**
+ * Socket lookup that validates every address and connects to one of them. Node 20+
+ * calls it with { all: true } (autoSelectFamily) and wants an array; older callers want
+ * a single address — answering the wrong shape fails every connect.
+ */
+export function createPinnedLookup(lookup: LookupAll) {
+  return (
+    name: string,
+    opts: { all?: boolean } | undefined,
+    cb: (err: NodeJS.ErrnoException | null, address: any, family?: number) => void
+  ): void => {
+    const resolveAll = isIP(name)
+      ? Promise.resolve([{ address: name, family: isIP(name) }])
+      : lookup(name);
+    resolveAll.then(
+      (addrs) => {
+        if (addrs.length === 0 || addrs.some((a) => isBlockedAddress(a.address))) {
+          cb(Object.assign(new Error('blocked address'), { code: 'ESSRFBLOCKED' }), '', 0);
+        } else if (opts?.all) {
+          cb(
+            null,
+            addrs.map(({ address, family }) => ({ address, family }))
+          );
+        } else {
+          cb(null, addrs[0]!.address, addrs[0]!.family);
+        }
+      },
+      (e) => cb(e as NodeJS.ErrnoException, '', 0)
+    );
+  };
+}
+
+/**
+ * fetch-compatible POST for webhook delivery that cannot be DNS-rebound.
+ *
+ * checkOutboundUrl resolves the host once and plain fetch resolves it again, so a
+ * name that answers public first and 127.0.0.1 second passes the check and then
+ * connects internally. Here the socket's own lookup does the validation, and the
+ * address it returns is the address it connects to — there is no second resolution.
+ * shortcut: handles only what the webhook provider sends (string body, headers
+ * object, abort signal, no redirects); widen it before reusing it for anything else.
+ */
+export function createPinnedFetch(lookup: LookupAll = defaultLookup): typeof fetch {
+  return (async (input: unknown, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    if (url.protocol !== 'https:') throw new Error('Pinned fetch requires https');
+    if (url.username || url.password) throw new Error('Pinned fetch refuses URL credentials');
+    // Node never calls `lookup` for an IP literal, so the connect-time hook cannot see it.
+    const literal = url.hostname.replace(/^\[|\]$/g, '');
+    if (isIP(literal) && isBlockedAddress(literal)) {
+      throw Object.assign(new Error('blocked address'), { code: 'ESSRFBLOCKED' });
+    }
+    return new Promise<Response>((resolve, reject) => {
+      const req = httpsRequest(
+        url,
+        {
+          method: init.method ?? 'POST',
+          headers: init.headers as Record<string, string>,
+          signal: init.signal ?? undefined,
+          lookup: createPinnedLookup(lookup),
+          // Own agent: the global one can route through HTTPS_PROXY, and a proxy resolves the
+          // target itself, which would skip the address check entirely.
+          agent: new HttpsAgent(),
+        } as Parameters<typeof httpsRequest>[1],
+        (res) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          let settled = false;
+          const status = res.statusCode ?? 0;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            const noBody = status === 204 || status === 205 || status === 304;
+            resolve(new Response(noBody ? null : Buffer.concat(chunks), { status }));
+          };
+          res.on('data', (c: Buffer) => {
+            chunks.push(c);
+            size += c.length;
+            // The provider reads a few hundred characters; a hostile endpoint must not stream more.
+            if (size > MAX_RESPONSE_BYTES) {
+              finish();
+              res.destroy();
+            }
+          });
+          res.on('end', finish);
+          res.on('close', () => {
+            if (!settled)
+              reject(Object.assign(new Error('response closed early'), { code: 'ECONNRESET' }));
+          });
+          res.on('error', (e) => {
+            if (!settled) reject(e);
+          });
+        }
+      );
+      req.on('error', reject);
+      if (init.body != null) {
+        const body = init.body as string;
+        req.setHeader('content-length', Buffer.byteLength(body));
+        req.write(body);
+      }
+      req.end();
+    });
+  }) as typeof fetch;
 }

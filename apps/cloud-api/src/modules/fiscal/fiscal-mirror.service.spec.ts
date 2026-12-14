@@ -89,6 +89,7 @@ describe('FiscalMirrorService: events refused before any query', () => {
       { order_id: 'advance:' + 'a'.repeat(8) },
     ],
     ['a non-uuid employee id', { employee_id: 'emp-1' }],
+    ['a non-uuid approver id', { approved_by_employee_id: 'mgr-1' }],
   ])('rejects %s', async (_name, o) => {
     const res = await apply(created(o as Record<string, unknown>));
     expect(res).toMatchObject({ result: 'rejected' });

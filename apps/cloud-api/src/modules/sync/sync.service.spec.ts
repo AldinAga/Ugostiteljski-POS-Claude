@@ -1583,4 +1583,95 @@ describe('SyncService', () => {
       });
     });
   });
+
+  describe('fiscal storno approval carried in a fiscal.document.created event', () => {
+    const LOCATION = '22222222-2222-4222-8222-222222222222';
+    const event = (payload: Record<string, unknown>): SyncEventDto => ({
+      ...dto,
+      eventType: 'fiscal.document.created',
+      payload: { tenant_id: AUTHENTICATED_TENANT, location_id: LOCATION, ...payload },
+    });
+    const ingest = (e: SyncEventDto) => {
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValue({ values: chain.values });
+      return service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, e, LOCATION);
+    };
+    const sentToMirror = () => fiscalMirror.apply.mock.calls[0][2] as Record<string, unknown>;
+    const approvalFor = async (approver: string, requester: string) =>
+      (
+        await assertions.issueApproval({
+          tenantId: AUTHENTICATED_TENANT,
+          approverId: approver,
+          requesterId: requester,
+          documentId: 'orig-1',
+        })
+      ).approval;
+
+    it('hands the mirror the approver once the token verifies for that approver and requester', async () => {
+      const approval = await approvalFor(MANAGER, WAITER);
+      await ingest(
+        event({
+          employee_id: WAITER,
+          approved_by_employee_id: MANAGER,
+          approval_assertion: approval,
+        })
+      );
+      expect(sentToMirror()).toMatchObject({ approved_by_employee_id: MANAGER });
+    });
+
+    it('never hands the mirror (or the inbox) the raw approval token', async () => {
+      const approval = await approvalFor(MANAGER, WAITER);
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValue({ values: chain.values });
+      await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        event({
+          employee_id: WAITER,
+          approved_by_employee_id: MANAGER,
+          approval_assertion: approval,
+        }),
+        LOCATION
+      );
+      expect(sentToMirror()).not.toHaveProperty('approval_assertion');
+      expect(JSON.stringify(chain.values.mock.calls)).not.toContain(approval);
+    });
+
+    it.each([
+      ['a token for another approver', () => approvalFor(WAITER, WAITER)],
+      ['a token for another requester', () => approvalFor(MANAGER, MANAGER)],
+      ['no token at all', async () => undefined],
+      ['garbage', async () => 'not-a-token'],
+    ])('drops the approver (stores none) for %s', async (_n, token) => {
+      await ingest(
+        event({
+          employee_id: WAITER,
+          approved_by_employee_id: MANAGER,
+          ...(token ? { approval_assertion: await token() } : {}),
+        })
+      );
+      expect(sentToMirror().approved_by_employee_id).toBeNull();
+    });
+
+    it('still mirrors the document, without an approver, when the verifier itself throws', async () => {
+      const approval = await approvalFor(MANAGER, WAITER);
+      jest.spyOn(assertions, 'verifyApproval').mockImplementation(() => {
+        throw new Error('no signing key');
+      });
+      await ingest(
+        event({
+          employee_id: WAITER,
+          approved_by_employee_id: MANAGER,
+          approval_assertion: approval,
+        })
+      );
+      expect(fiscalMirror.apply).toHaveBeenCalledTimes(1);
+      expect(sentToMirror().approved_by_employee_id).toBeNull();
+    });
+
+    it('leaves an event with no approver alone', async () => {
+      await ingest(event({ employee_id: WAITER }));
+      expect(sentToMirror().approved_by_employee_id ?? null).toBeNull();
+    });
+  });
 });

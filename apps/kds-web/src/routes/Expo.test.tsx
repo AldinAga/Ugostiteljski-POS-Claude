@@ -1,0 +1,117 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { ExpoOrder } from '@/types/kds';
+
+const sync = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+vi.mock('@/hooks/useExpoSync', () => ({ useExpoSync: () => sync.value }));
+
+import { Expo } from './Expo';
+import { useSettingsStore } from '@/stores/settingsStore';
+
+function order(id: string, over: Partial<ExpoOrder> = {}): ExpoOrder {
+  return {
+    orderId: id,
+    orderNumber: id,
+    status: 'sent',
+    tableId: id,
+    tableName: `Sto ${id}`,
+    areaName: null,
+    stations: [],
+    overallState: 'IN_PROGRESS',
+    allReady: false,
+    oldestQueuedAt: '2026-12-08T10:00:00Z',
+    allReadyAt: null,
+    ...over,
+  };
+}
+
+function setSync(over: Record<string, unknown>) {
+  sync.value = { orders: [], error: null, loading: false, lastUpdatedAt: 1, ...over };
+}
+
+function renderExpo() {
+  return render(
+    <MemoryRouter>
+      <Expo />
+    </MemoryRouter>
+  );
+}
+
+beforeEach(() => {
+  useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
+  setSync({});
+});
+
+describe('Expo', () => {
+  it('sorts ready orders first, then oldest first', () => {
+    setSync({
+      orders: [
+        order('A', { oldestQueuedAt: '2026-12-08T10:05:00Z' }),
+        order('B', { oldestQueuedAt: '2026-12-08T10:01:00Z' }),
+        order('C', { oldestQueuedAt: '2026-12-08T10:09:00Z', allReady: true }),
+        order('D', { oldestQueuedAt: '2026-12-08T10:03:00Z', allReady: true }),
+      ],
+    });
+    renderExpo();
+    const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    expect(titles).toEqual(['Sto D', 'Sto C', 'Sto B', 'Sto A']);
+    expect(screen.getAllByText('SVE SPREMNO')).toHaveLength(2);
+  });
+
+  it('keeps a deterministic order when one timestamp is invalid', () => {
+    setSync({
+      orders: [
+        order('A', { oldestQueuedAt: '2026-12-08T10:05:00Z' }),
+        order('X', { oldestQueuedAt: 'garbage' }),
+        order('B', { oldestQueuedAt: '2026-12-08T10:01:00Z' }),
+        order('R', { oldestQueuedAt: '2026-12-08T10:09:00Z', allReady: true }),
+      ],
+    });
+    renderExpo();
+    const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    // Invalid counts as oldest, so it sits after ready orders but before dated ones.
+    expect(titles).toEqual(['Sto R', 'Sto X', 'Sto B', 'Sto A']);
+  });
+
+  it('shows the empty state', () => {
+    renderExpo();
+    expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();
+    expect(screen.getByText('Povezano')).toBeInTheDocument();
+  });
+
+  it('shows loading before the first response', () => {
+    setSync({ loading: true, lastUpdatedAt: null });
+    renderExpo();
+    expect(screen.getByText('Učitavanje…')).toBeInTheDocument();
+  });
+
+  it('keeps orders and shows the error banner when a poll fails', () => {
+    setSync({ orders: [order('A')], error: 'Nema veze sa serverom.' });
+    renderExpo();
+    expect(screen.getByRole('alert')).toHaveTextContent('Nema veze sa serverom.');
+    expect(screen.getByText('Sto A')).toBeInTheDocument();
+    expect(screen.getByText('Bez veze')).toBeInTheDocument();
+  });
+
+  it('asks for a location when none is set', () => {
+    useSettingsStore.setState({ locationId: '' });
+    renderExpo();
+    expect(screen.getByText('Nije podešena lokacija')).toBeInTheDocument();
+  });
+
+  it('keeps a Nazad link to the dashboard on a gateway screen', () => {
+    vi.stubEnv('VITE_SERVED_BY_GATEWAY', '1');
+    try {
+      renderExpo();
+      expect(screen.getByRole('link', { name: /Nazad/ })).toHaveAttribute('href', '/dashboard');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('shows a back link to the dashboard outside the gateway', () => {
+    renderExpo();
+    expect(screen.getByLabelText('Nazad na stanice')).toHaveAttribute('href', '/dashboard');
+  });
+});

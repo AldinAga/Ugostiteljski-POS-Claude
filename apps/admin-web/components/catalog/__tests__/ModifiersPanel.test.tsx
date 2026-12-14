@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const { updateFn, deleteGroupFn, createFn } = vi.hoisted(() => ({
   updateFn: vi.fn(() => Promise.resolve()),
@@ -42,25 +42,37 @@ describe('ModifiersPanel', () => {
   });
 
   it('Sakrij šalje PATCH isActive:false bez potvrde i bez brisanja', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm');
     render(<ModifiersPanel />);
     fireEvent.click(screen.getByRole('button', { name: /^Sakrij/ }));
     await waitFor(() =>
       expect(updateFn).toHaveBeenCalledWith({ id: 'g1', data: { isActive: false } })
     );
     expect(deleteGroupFn).not.toHaveBeenCalled();
-    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
-  it('Trajno obriši traži potvrdu; odbijanje ne briše', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('Trajno obriši otvara dijalog; Odustani i Escape ne brišu, potvrda briše', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
     render(<ModifiersPanel />);
-    fireEvent.click(screen.getByRole('button', { name: /Trajno obriši/ }));
-    expect(confirmSpy).toHaveBeenCalled();
+    const open = () => fireEvent.click(screen.getByRole('button', { name: /Trajno obriši/ }));
+
+    open();
+    let dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText(/Pečenost/)).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Odustani' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Odustani' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    open();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(deleteGroupFn).not.toHaveBeenCalled();
-    confirmSpy.mockReturnValue(true);
-    fireEvent.click(screen.getByRole('button', { name: /Trajno obriši/ }));
+
+    open();
+    dialog = screen.getByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Trajno obriši' }));
     await waitFor(() => expect(deleteGroupFn).toHaveBeenCalledWith('g1'));
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it('min > max prikazuje grešku i ne šalje zahtev', () => {
@@ -76,5 +88,54 @@ describe('ModifiersPanel', () => {
     fireEvent.submit(form);
     expect(screen.getByRole('alert').textContent).toMatch(/ne može biti veći/);
     expect(createFn).not.toHaveBeenCalled();
+  });
+
+  it('izmena grupe: "Neograničeno" šalje maxSelect: null, a broj šalje broj', async () => {
+    render(<ModifiersPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Uredi grupu Pečenost' }));
+    const form = screen.getByRole('form', { name: 'Izmena grupe Pečenost' });
+    const max = screen.getByLabelText('Najviše izbora') as HTMLInputElement;
+
+    // Sporo slanje: forma se zatvara tek kad se zahtev razreši, što je realan slučaj na mreži.
+    updateFn.mockImplementationOnce(() => new Promise((r) => setTimeout(r, 40)));
+    fireEvent.click(screen.getByLabelText('Neograničeno'));
+    expect(max.disabled).toBe(true);
+    fireEvent.submit(form);
+    await waitFor(() =>
+      expect(updateFn).toHaveBeenCalledWith({
+        id: 'g1',
+        data: expect.objectContaining({ maxSelect: null }),
+      })
+    );
+
+    updateFn.mockClear();
+    // Forma se zatvara tek kad se zahtev razreši; dugme "Uredi" postoji tek posle toga.
+    await waitFor(() =>
+      expect(screen.queryByRole('form', { name: 'Izmena grupe Pečenost' })).toBeNull()
+    );
+    // Mock grupa ima maxSelect 1, pa se forma ponovo otvara sa isključenim "Neograničeno".
+    fireEvent.click(screen.getByRole('button', { name: 'Uredi grupu Pečenost' }));
+    fireEvent.change(screen.getByLabelText('Najviše izbora'), { target: { value: '4' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Izmena grupe Pečenost' }));
+    await waitFor(() =>
+      expect(updateFn).toHaveBeenCalledWith({
+        id: 'g1',
+        data: expect.objectContaining({ maxSelect: 4 }),
+      })
+    );
+  });
+
+  it('nova grupa: "Neograničeno" šalje maxSelect: null', async () => {
+    render(<ModifiersPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Nova grupa' }));
+    const set = (label: RegExp, v: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value: v } });
+    set(/Naziv grupe/, 'Dodaci');
+    set(/Šifra/, 'dodaci');
+    fireEvent.click(screen.getByLabelText('Neograničeno'));
+    fireEvent.submit(screen.getByRole('form', { name: 'Nova grupa modifikatora' }));
+    await waitFor(() =>
+      expect(createFn).toHaveBeenCalledWith(expect.objectContaining({ maxSelect: null }))
+    );
   });
 });

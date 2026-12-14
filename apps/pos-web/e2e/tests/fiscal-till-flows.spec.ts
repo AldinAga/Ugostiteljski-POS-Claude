@@ -205,3 +205,87 @@ test('Avans: issue under its own advance key, listed afterwards, never a real or
   await expect(panel.getByRole('heading', { name: 'Avansi' })).toBeVisible();
   await expect(panel).toContainText('Avans — ABCD1234-ABCD1234-42');
 });
+
+test.describe('Storno supervisor approval (threshold 0: every storno)', () => {
+  async function openDialog(page: import('@playwright/test').Page) {
+    const panel = await openPanel(page);
+    await panel.getByRole('button', { name: 'Storno', exact: true }).click();
+    return page.getByRole('dialog', { name: 'Storno računa' });
+  }
+
+  test('a supervisor PIN is checked in the cloud, the approval travels to the gateway, and the PIN does not', async ({
+    page,
+    backend,
+  }) => {
+    backend.scenario.permissions = [...BASE, 'pos.payments.refund'];
+    backend.scenario.stornoApprovalThresholdMinor = 0;
+    const dialog = await openDialog(page);
+    await expect(dialog).toContainText('Unesite PIN supervizora');
+    await expect(dialog.getByRole('button', { name: 'Storniraj', exact: true })).toBeDisabled();
+
+    await dialog.getByLabel('PIN supervizora').fill('4821');
+    await dialog.getByRole('button', { name: 'Storniraj', exact: true }).click();
+    await expect(dialog.getByRole('status').first()).toContainText('Storno račun izdat.');
+
+    const [check] = backend.matching('POST', '/auth/approval-assertion');
+    expect(jsonBody(check)).toEqual({
+      pin: '4821',
+      documentId: 'ffffffff-ffff-4fff-8fff-ffffffffff01',
+    });
+    const [refund] = backend.matching(
+      'POST',
+      '/fiscal/invoices/ffffffff-ffff-4fff-8fff-ffffffffff01/refund'
+    );
+    expect(refund.headers['x-approval-assertion']).toBe(
+      'e2e-approval.ffffffff-ffff-4fff-8fff-ffffffffff01'
+    );
+    // The PIN never reaches the gateway.
+    expect(JSON.stringify(refund)).not.toContain('4821');
+  });
+
+  test('a wrong PIN is refused, nothing reaches the gateway, and the cashier can try again', async ({
+    page,
+    backend,
+  }) => {
+    backend.scenario.permissions = [...BASE, 'pos.payments.refund'];
+    backend.scenario.stornoApprovalThresholdMinor = 0;
+    const dialog = await openDialog(page);
+    await dialog.getByLabel('PIN supervizora').fill('1111');
+    await dialog.getByRole('button', { name: 'Storniraj', exact: true }).click();
+    await expect(dialog).toContainText('PIN nije prihvaćen ili ta osoba ne može da odobri storno.');
+    expect(
+      backend.matching('POST', '/fiscal/invoices/ffffffff-ffff-4fff-8fff-ffffffffff01/refund')
+    ).toHaveLength(0);
+
+    await dialog.getByLabel('PIN supervizora').fill('4821');
+    await dialog.getByRole('button', { name: 'Storniraj', exact: true }).click();
+    await expect(dialog.getByRole('status').first()).toContainText('Storno račun izdat.');
+  });
+
+  test('with the cloud unreachable the storno is refused with an honest message', async ({
+    page,
+    backend,
+  }) => {
+    backend.scenario.permissions = [...BASE, 'pos.payments.refund'];
+    backend.scenario.stornoApprovalThresholdMinor = 0;
+    backend.scenario.approval = 'cloud-unreachable';
+    const dialog = await openDialog(page);
+    await dialog.getByLabel('PIN supervizora').fill('4821');
+    await dialog.getByRole('button', { name: 'Storniraj', exact: true }).click();
+    await expect(dialog).toContainText('Odobrenje supervizora nije moguće bez veze sa oblakom.');
+    await expect(dialog).not.toContainText('Storno račun izdat.');
+    expect(
+      backend.matching('POST', '/fiscal/invoices/ffffffff-ffff-4fff-8fff-ffffffffff01/refund')
+    ).toHaveLength(0);
+  });
+
+  test('a total at or under the threshold needs no supervisor', async ({ page, backend }) => {
+    backend.scenario.permissions = [...BASE, 'pos.payments.refund'];
+    backend.scenario.stornoApprovalThresholdMinor = 12000;
+    const dialog = await openDialog(page);
+    await expect(dialog.getByLabel('PIN supervizora')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Storniraj', exact: true }).click();
+    await expect(dialog.getByRole('status').first()).toContainText('Storno račun izdat.');
+    expect(backend.matching('POST', '/auth/approval-assertion')).toHaveLength(0);
+  });
+});

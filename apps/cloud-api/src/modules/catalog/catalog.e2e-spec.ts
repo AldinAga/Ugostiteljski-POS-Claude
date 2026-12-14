@@ -467,6 +467,9 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
       const header = req.headers['x-tenant-id'];
       const resolved = Array.isArray(header) ? header[0] : header;
       req.tenantId = resolved || TENANT;
+      // Stands in for JwtAuthGuard marking a QR-guest session (request.guestTableId).
+      const guestTable = req.headers['x-test-guest-table'];
+      if (guestTable) req.guestTableId = Array.isArray(guestTable) ? guestTable[0] : guestTable;
       next();
     });
     app.setGlobalPrefix('api/v1');
@@ -658,6 +661,18 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
       });
       // The list attaches modifier groups (empty: this product has no links).
       expect(res.body.data[0].modifierGroups).toEqual([]);
+      expect(res.body.data[0].assignedModifierGroupIds).toEqual([]);
+    });
+
+    it('GET /products — QR gost ne dobija assignedModifierGroupIds, ostalo ostaje isto', async () => {
+      const staff = await httpCall(app, 'GET', `${BASE}/products?page=1&limit=20`);
+      const guest = await httpCall(app, 'GET', `${BASE}/products?page=1&limit=20`, undefined, {
+        'x-test-guest-table': 'table-1',
+      });
+      expect(guest.status).toBe(200);
+      expect(guest.body.data[0]).not.toHaveProperty('assignedModifierGroupIds');
+      const { assignedModifierGroupIds: _staffOnly, ...staffRest } = staff.body.data[0];
+      expect(guest.body.data[0]).toEqual(staffRest);
     });
 
     it('GET /products/:id — vraća proizvod sa varijantama i grupama', async () => {

@@ -16,6 +16,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { isIP } from 'node:net';
+import { isBlockedIPv4, isBlockedIPv6 } from '@pos/contracts';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 const SEVERITIES = ['info', 'warning', 'high', 'critical'] as const;
@@ -104,31 +105,14 @@ export function isPublicWebhookUrl(raw: unknown): boolean {
     return false;
   }
   if (u.protocol !== 'https:') return false;
-  const host = u.hostname.replace(/^[|]$/g, '').toLowerCase();
+  // userinfo would become an Authorization header on delivery, and hides the real host in logs.
+  if (u.username || u.password) return false;
+  // URL keeps the brackets on an IPv6 host; without stripping them isIP() never matched and
+  // IPv6 literals were only rejected by accident (no dot in the host).
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   const kind = isIP(host);
-  if (kind === 4) {
-    const [a, b] = host.split('.').map(Number) as [number, number];
-    return !(
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || b === 0)) ||
-      (a === 198 && (b === 18 || b === 19))
-    );
-  }
-  if (kind === 6) {
-    if (host === '::' || host === '::1' || host.startsWith('::ffff:')) return false;
-    const first = parseInt(host.split(':')[0] || '0', 16);
-    return !(
-      (first & 0xfe00) === 0xfc00 ||
-      (first & 0xffc0) === 0xfe80 ||
-      (first & 0xff00) === 0xff00
-    );
-  }
+  if (kind === 4) return !isBlockedIPv4(host);
+  if (kind === 6) return !isBlockedIPv6(host);
   return (
     host.includes('.') &&
     !host.endsWith('.localhost') &&

@@ -53,7 +53,7 @@ export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
                 ? need
                   ? 'Izaberite jedno'
                   : 'Opciono'
-                : `Do ${group.maxSelect}${need ? ` · najmanje ${Math.max(group.minSelect, 1)}` : ''}`;
+                : `${group.maxSelect === null ? 'Bez ograničenja' : `Do ${group.maxSelect}`}${need ? ` · najmanje ${Math.max(group.minSelect, 1)}` : ''}`;
             return (
               <section
                 key={group.id}
@@ -67,7 +67,11 @@ export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
                     .sort((a, b) => a.displayOrder - b.displayOrder)
                     .map((m) => {
                       const on = chosen.includes(m.id);
-                      const full = !on && group.maxSelect > 1 && chosen.length >= group.maxSelect;
+                      const full =
+                        !on &&
+                        group.maxSelect !== null &&
+                        group.maxSelect > 1 &&
+                        chosen.length >= group.maxSelect;
                       return (
                         <button
                           key={m.id}
