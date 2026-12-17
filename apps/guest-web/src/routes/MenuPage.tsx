@@ -7,6 +7,7 @@ import { useSessionStore } from '@/stores/session';
 import { useCatalogStore, type Category, type Product } from '@/stores/catalog';
 import { useCartStore } from '@/stores/cart';
 import { formatMinor } from '@/utils/money';
+import { useT } from '@/i18n';
 
 function PlusIcon() {
   return (
@@ -39,7 +40,15 @@ function ChevronUpIcon({ className }: { className?: string }) {
 }
 
 /** Cart bottom sheet; its own component so the focus trap mounts and unmounts with it. */
-function CartSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+function CartSheet({
+  onClose,
+  label,
+  children,
+}: {
+  onClose: () => void;
+  label: string;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useDialogA11y(ref, onClose);
   return (
@@ -51,7 +60,7 @@ function CartSheet({ onClose, children }: { onClose: () => void; children: React
         className="cart-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label="Korpa"
+        aria-label={label}
       >
         <div className="cart-sheet-handle" aria-hidden="true" />
         {children}
@@ -61,6 +70,7 @@ function CartSheet({ onClose, children }: { onClose: () => void; children: React
 }
 
 export function MenuPage() {
+  const { t } = useT();
   const navigate = useNavigate();
   const session = useSessionStore((state) => state.session);
   const {
@@ -155,7 +165,7 @@ export function MenuPage() {
 
   function handleAdd(product: Product, options?: { modifiers?: CartModifier[]; note?: string }) {
     addProduct(product, options);
-    setAnnouncement(`Dodato u korpu: ${product.name}`);
+    setAnnouncement(t('cart.added', { name: product.name }));
     setBumpedProductId(product.id);
     setCartBump(true);
     if (bumpTimer.current) clearTimeout(bumpTimer.current);
@@ -207,12 +217,12 @@ export function MenuPage() {
         <div className="banner banner--error" role="alert">
           {cartError}
           <button type="button" className="banner-dismiss" onClick={clearError}>
-            U redu
+            {t('menu.ok')}
           </button>
         </div>
       )}
 
-      <div className="category-scroll" role="tablist" aria-label="Kategorije menija">
+      <div className="category-scroll" role="tablist" aria-label={t('menu.categories')}>
         {categories.map((category) => {
           const active = selectedCategoryId === category.id;
           return (
@@ -234,7 +244,7 @@ export function MenuPage() {
       </div>
 
       <div className="product-grid">
-        {catalogLoading && !loaded && <p className="guest-empty">Učitavanje menija…</p>}
+        {catalogLoading && !loaded && <p className="guest-empty">{t('menu.loading')}</p>}
         {visibleProducts.map((product) => {
           const category = product.categoryId ? categoriesById.get(product.categoryId) : null;
           const hasOptions = sortedGroups(product.modifierGroups).length > 0;
@@ -255,7 +265,7 @@ export function MenuPage() {
                     <button
                       type="button"
                       onClick={() => changeQuantity(cartItem.id, -1)}
-                      aria-label={`Umanji ${product.name}`}
+                      aria-label={t('menu.decrease', { name: product.name })}
                     >
                       −
                     </button>
@@ -263,7 +273,7 @@ export function MenuPage() {
                     <button
                       type="button"
                       onClick={() => handleAdd(product)}
-                      aria-label={`Uvećaj ${product.name}`}
+                      aria-label={t('menu.increase', { name: product.name })}
                     >
                       +
                     </button>
@@ -273,7 +283,7 @@ export function MenuPage() {
                     type="button"
                     className={`product-card-add${bumpedProductId === product.id ? ' product-card-add--bump' : ''}`}
                     onClick={() => (hasOptions ? setOptionsProduct(product) : handleAdd(product))}
-                    aria-label={`Dodaj ${product.name}`}
+                    aria-label={t('menu.add', { name: product.name })}
                   >
                     <PlusIcon />
                   </button>
@@ -288,9 +298,7 @@ export function MenuPage() {
             </div>
           );
         })}
-        {loaded && visibleProducts.length === 0 && (
-          <p className="guest-empty">Nema artikala u ovoj kategoriji.</p>
-        )}
+        {loaded && visibleProducts.length === 0 && <p className="guest-empty">{t('menu.empty')}</p>}
       </div>
 
       {itemCount > 0 && (
@@ -299,19 +307,19 @@ export function MenuPage() {
           className={`cart-pill${cartBump ? ' cart-pill--bump' : ''}`}
           onClick={() => setCartOpen(true)}
           aria-haspopup="dialog"
-          aria-label={`Vaša korpa, ${itemCount} stavki, ${formatMinor(totalMinor, currency)}`}
+          aria-label={`${t('cart.pill')}: ${t('cart.pillCount', { count: itemCount })}, ${formatMinor(totalMinor, currency)}`}
         >
           <span className="cart-pill-badge">{itemCount}</span>
-          <span className="cart-pill-label">Vaša korpa</span>
+          <span className="cart-pill-label">{t('cart.pill')}</span>
           <span className="cart-pill-total">{formatMinor(totalMinor, currency)}</span>
           <ChevronUpIcon className="cart-pill-chevron" />
         </button>
       )}
 
       {cartOpen && (
-        <CartSheet onClose={() => setCartOpen(false)}>
+        <CartSheet onClose={() => setCartOpen(false)} label={t('cart.dialog')}>
           <>
-            <h2 className="cart-sheet-title">Vaša narudžbina</h2>
+            <h2 className="cart-sheet-title">{t('cart.title')}</h2>
 
             <div className="guest-cart-items">
               {items.map((item) => (
@@ -329,7 +337,7 @@ export function MenuPage() {
                       type="button"
                       className="quantity-step-button"
                       onClick={() => changeQuantity(item.id, -1)}
-                      aria-label={`Umanji ${item.productName}`}
+                      aria-label={t('menu.decrease', { name: item.productName })}
                     >
                       −
                     </button>
@@ -338,7 +346,7 @@ export function MenuPage() {
                       type="button"
                       className="quantity-step-button"
                       onClick={() => changeQuantity(item.id, 1)}
-                      aria-label={`Uvećaj ${item.productName}`}
+                      aria-label={t('menu.increase', { name: item.productName })}
                     >
                       +
                     </button>
@@ -351,8 +359,8 @@ export function MenuPage() {
                     className="guest-cart-item-note"
                     type="text"
                     maxLength={200}
-                    placeholder="Napomena (opciono)"
-                    aria-label={`Napomena za ${item.productName}`}
+                    placeholder={t('cart.notePlaceholder')}
+                    aria-label={t('cart.noteFor', { name: item.productName })}
                     value={item.note}
                     onChange={(e) => setNote(item.id, e.target.value)}
                   />
@@ -367,8 +375,8 @@ export function MenuPage() {
               onClick={() => void submitOrder()}
             >
               {isSubmitting
-                ? 'Slanje…'
-                : `Pošalji narudžbinu (${itemCount}) · ${formatMinor(totalMinor, currency)}`}
+                ? t('cart.sending')
+                : t('cart.submit', { count: itemCount, total: formatMinor(totalMinor, currency) })}
             </button>
           </>
         </CartSheet>

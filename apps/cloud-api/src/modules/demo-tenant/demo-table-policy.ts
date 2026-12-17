@@ -71,6 +71,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   idempotency_keys: reset(),
   sync_inbox_events: reset(),
   fiscal_documents: reset(),
+  fiscal_location_settings: reset(),
   roles: reset(),
   employees: reset(),
   tax_profiles: reset(),
@@ -124,6 +125,9 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   purchase_order_lines: reset(child('purchase_order_id', 'purchase_orders')),
   stock_receipt_lines: reset(child('stock_receipt_id', 'stock_receipts')),
   stock_count_lines: reset(child('stock_count_id', 'stock_counts')),
+  // COGS snapshot (migration 0058): business data derived from demo sales, regenerated with them.
+  order_item_cogs: reset(),
+  order_item_cogs_lines: reset(),
 };
 
 /**
@@ -142,6 +146,8 @@ export const DEMO_RESET_DELETE_ORDER: readonly string[] = [
   'cash_movements',
   'payments',
   'cash_sessions',
+  'order_item_cogs_lines',
+  'order_item_cogs',
   'order_item_modifiers',
   'order_status_history',
   'order_items',
@@ -155,6 +161,7 @@ export const DEMO_RESET_DELETE_ORDER: readonly string[] = [
   'idempotency_keys',
   'sync_inbox_events',
   'fiscal_documents',
+  'fiscal_location_settings',
   'inventory_movements',
   'stock_receipt_lines',
   'stock_receipts',
