@@ -24,6 +24,23 @@ function ensureCtx(): AudioContext | null {
   }
 }
 
+/**
+ * Browser autoplay policy: an AudioContext made (or resumed) outside a user gesture stays
+ * suspended, so the first new-order beep after a cold start would be silent. Unlock it on the
+ * first tap/key press; the cook always touches the screen once before a ticket arrives.
+ * Returns the cleanup that removes the listeners.
+ */
+export function installAudioUnlock(): () => void {
+  const events = ['pointerdown', 'keydown', 'touchstart'] as const;
+  const unlock = () => {
+    ensureCtx();
+    remove();
+  };
+  const remove = () => events.forEach((e) => window.removeEventListener(e, unlock));
+  events.forEach((e) => window.addEventListener(e, unlock, { passive: true }));
+  return remove;
+}
+
 /** Kratki dvotonski "bip" za novu narudžbu. */
 export function playNewOrderSound(): void {
   const ctx = ensureCtx();

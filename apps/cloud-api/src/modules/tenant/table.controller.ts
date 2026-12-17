@@ -70,8 +70,9 @@ export class TableController {
   @ApiResponse({ status: 200, description: 'Signed token for POST /guest/session' })
   @ApiResponse({ status: 404, description: 'Table not found' })
   async getQrToken(@Param('id') id: string, @Req() request: any) {
-    await this.tableService.findById(id, request.tenantId);
-    return { token: this.guestQrToken.signTableToken(id) };
+    // findById throws NotFoundException for a foreign id, so signing is unreachable then.
+    const table = await this.tableService.findById(id, request.tenantId);
+    return { token: this.guestQrToken.signTableToken(table.id) };
   }
 
   @Put(':id/status')

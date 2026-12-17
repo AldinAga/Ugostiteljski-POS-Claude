@@ -1496,7 +1496,7 @@ describe('Tenant isolation — real SQL', () => {
     });
 
     it('does not return another tenant area fetched by its id', async () => {
-      await expect(areas.findById(b.areaId, a.tenantId)).resolves.toBeUndefined();
+      await expect(areas.findById(b.areaId, a.tenantId)).rejects.toBeInstanceOf(NotFoundException);
       await expect(areas.findById(b.areaId, b.tenantId)).resolves.toMatchObject({
         id: b.areaId,
       });
@@ -1508,9 +1508,9 @@ describe('Tenant isolation — real SQL', () => {
     // the same change and an unasserted fix is how the next one gets undone.
 
     it('does not let one tenant rename another tenant area', async () => {
-      await expect(
-        areas.update(b.areaId, { name: 'Preuzeto' }, a.tenantId)
-      ).resolves.toBeUndefined();
+      await expect(areas.update(b.areaId, { name: 'Preuzeto' }, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
 
       // The returned undefined is not by itself proof: assert the row.
       const untouched = await areas.findById(b.areaId, b.tenantId);
@@ -1520,7 +1520,7 @@ describe('Tenant isolation — real SQL', () => {
     it('does not let one tenant deactivate another tenant area', async () => {
       // delete() is a soft delete and returns nothing either way, so the row
       // is the only witness there is.
-      await areas.delete(b.areaId, a.tenantId);
+      await expect(areas.delete(b.areaId, a.tenantId)).rejects.toBeInstanceOf(NotFoundException);
 
       const survivor = await areas.findById(b.areaId, b.tenantId);
       expect(survivor.isActive).toBe(true);
@@ -1554,7 +1554,9 @@ describe('Tenant isolation — real SQL', () => {
     // service that mentioned tenantId nowhere at all.
 
     it('does not return another tenant table fetched by its id', async () => {
-      await expect(tablesService.findById(b.tableId, a.tenantId)).resolves.toBeUndefined();
+      await expect(tablesService.findById(b.tableId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
       await expect(tablesService.findById(b.tableId, b.tenantId)).resolves.toMatchObject({
         id: b.tableId,
       });
@@ -1583,7 +1585,7 @@ describe('Tenant isolation — real SQL', () => {
       // has to be able to do it.
       await expect(
         tablesService.updateStatus(b.tableId, 'occupied', a.tenantId)
-      ).resolves.toBeUndefined();
+      ).rejects.toBeInstanceOf(NotFoundException);
 
       const untouched = await tablesService.findById(b.tableId, b.tenantId);
       expect(untouched.status).toBe('available');
@@ -1592,14 +1594,16 @@ describe('Tenant isolation — real SQL', () => {
     it('does not let one tenant rename another tenant table', async () => {
       await expect(
         tablesService.update(b.tableId, { name: 'Preuzeto' }, a.tenantId)
-      ).resolves.toBeUndefined();
+      ).rejects.toBeInstanceOf(NotFoundException);
 
       const untouched = await tablesService.findById(b.tableId, b.tenantId);
       expect(untouched.name).toBe('Sto b');
     });
 
     it('does not let one tenant deactivate another tenant table', async () => {
-      await tablesService.delete(b.tableId, a.tenantId);
+      await expect(tablesService.delete(b.tableId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
 
       const survivor = await tablesService.findById(b.tableId, b.tenantId);
       expect(survivor.isActive).toBe(true);
@@ -1623,14 +1627,16 @@ describe('Tenant isolation — real SQL', () => {
     it('does not let one tenant rename another tenant location', async () => {
       await expect(
         locations.update(b.locationId, { name: 'Preuzeta lokacija' }, a.tenantId)
-      ).resolves.toBeUndefined();
+      ).rejects.toBeInstanceOf(NotFoundException);
 
       const untouched = await locations.findById(b.locationId, b.tenantId);
       expect(untouched.name).toBe('Location b');
     });
 
     it('does not let one tenant deactivate another tenant location', async () => {
-      await locations.delete(b.locationId, a.tenantId);
+      await expect(locations.delete(b.locationId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
 
       const survivor = await locations.findById(b.locationId, b.tenantId);
       expect(survivor.isActive).toBe(true);
@@ -1652,17 +1658,19 @@ describe('Tenant isolation — real SQL', () => {
     it('does not let one tenant rename another tenant legal entity', async () => {
       await expect(
         legalEntities.update(b.legalEntityId, { name: 'Preuzeto' }, a.tenantId)
-      ).resolves.toBeUndefined();
+      ).rejects.toBeInstanceOf(NotFoundException);
 
       const untouched = await legalEntities.findById(b.legalEntityId, b.tenantId);
       expect(untouched.name).toBe('LE b');
     });
 
     it('does not let one tenant delete another tenant legal entity', async () => {
-      await legalEntities.delete(b.legalEntityId, a.tenantId);
+      await expect(legalEntities.delete(b.legalEntityId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
 
-      // Still there — the scoped existence check inside delete() returned
-      // early rather than reaching the (unscoped) linked-locations check or
+      // Still there — the scoped existence check inside delete() threw
+      // before reaching the (unscoped) linked-locations check or
       // the DELETE statement.
       const survivor = await legalEntities.findById(b.legalEntityId, b.tenantId);
       expect(survivor.id).toBe(b.legalEntityId);

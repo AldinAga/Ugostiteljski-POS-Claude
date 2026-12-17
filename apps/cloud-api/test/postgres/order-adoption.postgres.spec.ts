@@ -200,7 +200,7 @@ describe('Order adoption by a Site Gateway on Postgres', () => {
     await orders.addItem(
       s.order.id,
       { productName: 'Pivo', quantity: 1, unitPriceMinor: 30000 },
-      { tenantId: s.tenant.id, priceSource: 'caller', guest: true }
+      { tenantId: s.tenant.id, priceSource: 'caller', guestTableId: s.table1.id }
     );
     await expect(
       adoption.adoptForDevice(s.scope, s.order.id, {
@@ -288,7 +288,7 @@ describe('Order adoption by a Site Gateway on Postgres', () => {
       orders.addItem(
         s.order.id,
         { productName: 'Pivo', quantity: 1, unitPriceMinor: 30000 },
-        { tenantId: s.tenant.id, priceSource: 'caller', guest: true }
+        { tenantId: s.tenant.id, priceSource: 'caller', guestTableId: s.table1.id }
       );
     await expect(asGuest()).resolves.toBeTruthy(); // positive control
 
@@ -296,7 +296,10 @@ describe('Order adoption by a Site Gateway on Postgres', () => {
 
     await expect(asGuest()).rejects.toThrow(GUEST_ORDER_ADOPTED_MESSAGE);
     await expect(
-      orders.sendItemsToKitchen(s.order.id, undefined, { tenantId: s.tenant.id, guest: true })
+      orders.sendItemsToKitchen(s.order.id, undefined, {
+        tenantId: s.tenant.id,
+        guestTableId: s.table1.id,
+      })
     ).rejects.toThrow(GUEST_ORDER_ADOPTED_MESSAGE);
     await expect(
       orders.addItem(
