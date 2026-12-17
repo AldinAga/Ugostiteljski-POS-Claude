@@ -5,12 +5,10 @@ import { useAuthStore } from '@/stores/auth-store';
 import {
   useCancelPurchaseOrder,
   useCreatePurchaseOrder,
-  useCreateStockCount,
   useInventoryProducts,
   usePurchaseOrders,
   useReceivePurchaseOrder,
   useReorderReport,
-  useStockCounts,
   useStockReceipts,
   useSubmitPurchaseOrder,
   useSuppliers,
@@ -28,6 +26,7 @@ import {
 } from '@/lib/procurementMessages';
 import type { PurchaseOrder } from '@/types';
 import type { ReceiveSubmit } from '@/types/procurement';
+import StockCountsTab from '@/components/stockcount/StockCountsTab';
 import ReorderSuggestions from '@/components/procurement/ReorderSuggestions';
 import { PageHeader } from '@/components/PageHeader';
 import { formatMinorAmount } from '@/lib/money';
@@ -73,7 +72,6 @@ export default function ProcurementPage() {
   const receiptsQuery = useStockReceipts(tenantId, undefined, {
     enabled: enabled && tab === 'receipts',
   });
-  const countsQuery = useStockCounts(tenantId, undefined, { enabled: enabled && tab === 'counts' });
   const reorderQuery = useReorderReport(tenantId, undefined, {
     enabled: enabled && tab === 'reorder',
   });
@@ -82,7 +80,6 @@ export default function ProcurementPage() {
   const submitPo = useSubmitPurchaseOrder();
   const receivePo = useReceivePurchaseOrder();
   const cancelPo = useCancelPurchaseOrder();
-  const createCount = useCreateStockCount();
 
   const products = useMemo(() => productsQuery.data?.data ?? [], [productsQuery.data]);
   const orders = ordersQuery.data ?? [];
@@ -429,47 +426,7 @@ export default function ProcurementPage() {
       )}
 
       {tab === 'counts' && (
-        <div className="space-y-4 admin-card p-6">
-          {canCreateCount && (
-            <form
-              className="flex flex-wrap gap-2"
-              onSubmit={async (event) => {
-                event.preventDefault();
-                const form = new FormData(event.currentTarget);
-                const warehouseId = String(form.get('warehouseId') ?? '');
-                if (!warehouseId) return;
-                await createCount.mutateAsync({ tenantId, warehouseId });
-              }}
-            >
-              <select
-                name="warehouseId"
-                aria-label="Skladište za popis"
-                className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-              >
-                <option value="">Skladište za popis</option>
-                {warehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-              <button type="submit" className="btn-primary">
-                Novi popis
-              </button>
-            </form>
-          )}
-          {(countsQuery.data ?? []).length === 0 ? (
-            <p className="text-center text-gray-500">Nema popisa zaliha.</p>
-          ) : (
-            <ul className="space-y-2">
-              {(countsQuery.data ?? []).map((count) => (
-                <li key={count.id} className="rounded border px-3 py-2 dark:border-gray-700">
-                  {count.id.slice(0, 8)} · {count.status}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <StockCountsTab tenantId={tenantId} warehouses={warehouses} canEdit={canCreateCount} />
       )}
 
       {tab === 'reorder' &&
