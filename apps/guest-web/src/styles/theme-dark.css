@@ -1,0 +1,41 @@
+/*
+ * Dark palette: follows the phone's setting only (no admin option, no manual switch).
+ * Imported at the TOP of index.css (@import must come first), so it is parsed BEFORE the light
+ * :root block; `:root:root` raises specificity so it still wins there regardless of order.
+ *
+ * Every text/surface pair is checked by src/styles/theme-contrast.test.ts -- change a value
+ * here and that test tells you if a pair fell under 4.5:1 (text) or 3:1 (control outlines).
+ * Tenant accent: useApplyBranding supplies --tenant-*-dark values already lightened to pass
+ * on these surfaces; the fallbacks below are the default saffron.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:root {
+    --color-bg-primary: #121316;
+    --color-bg-secondary: #1b1c20;
+    --color-bg-tertiary: #26272c;
+    --color-text-primary: #f2f1ed;
+    --color-text-secondary: #b7bbc2;
+    --color-text-muted: #a0a5ad;
+    --color-border: #34363c;
+    --color-border-strong: #8a9099;
+
+    --color-accent: var(--tenant-accent-dark, #f5a524);
+    --color-accent-soft: var(--tenant-accent-soft-dark, #3b2a0c);
+    --color-accent-text: var(--tenant-accent-text-dark, #f7b955);
+
+    --color-success: #5fd68a;
+    --color-info: #6cb0f5;
+    --color-warning: #f6b26b;
+    --color-danger: #ff8080;
+
+    --color-backdrop: rgba(0, 0, 0, 0.65);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+    --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.55);
+    --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.65);
+  }
+
+  /* Logos are often dark-on-transparent PNGs; a light plate keeps them readable. */
+  .logo-mark-image {
+    background: #ffffff;
+  }
+}
