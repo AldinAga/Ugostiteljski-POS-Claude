@@ -55,7 +55,12 @@ class DenyGate implements PreconditionGate {
   }
 }
 
-describe('UpdateManagerService', () => {
+// Every test runs the real installer against a temp dir, so it is bound by filesystem latency, not
+// logic (~50 ms idle). Measured with 18 busy loops on 6 cores: single fs.cp / fs.rm / mkdtemp calls
+// stalled 4-6 s (libuv threadpool starved), which sank the 5 s default on a loaded CI runner
+// (run 49277272641). Faking the fs would stop testing the installer, so the budget is widened
+// instead; a real hang still fails, just after 30 s.
+describe('UpdateManagerService', { timeout: 30_000 }, () => {
   let root: string;
   let layout: InstallLayout;
   let keyPair: { publicKey: string; privateKey: string };
@@ -64,11 +69,11 @@ describe('UpdateManagerService', () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'update-manager-test-'));
     layout = { installsRoot: root };
     keyPair = generateKeyPair();
-  });
+  }, 30_000);
 
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
-  });
+  }, 30_000);
 
   function makeManifest(
     bundleBytes: Buffer,
@@ -271,20 +276,18 @@ describe('UpdateManagerService', () => {
     expect(controller.restartCount).toBe(0);
   });
 
-  it('pins the disk gate at exactly 3x the bundle: 3x-1 defers, 3x proceeds', async () => {
-    // The test bundle is 15 B, so the threshold is 45 B; factor 2 or 4 moves it and fails one side.
-    const run = async (free: number) => {
-      const seams = await setupV1AndV2();
-      const { manager } = managerFor(seams, free);
-      return manager.checkForUpdate();
-    };
-    expect(await run(44)).toMatchObject({
-      status: 'skipped',
-      reason: expect.stringMatching(/44 B slobodno, potrebno 45 B/),
-    });
-    await fs.rm(root, { recursive: true, force: true });
-    await fs.mkdir(root, { recursive: true });
-    expect(await run(45)).toEqual({ status: 'restarting', version: '2.0.0' });
+  // The test bundle is 15 B, so the threshold is 45 B; factor 2 or 4 moves it and fails one side.
+  // Two cases, not two full setups in one test, so each gets its own time budget.
+  it.each([
+    [
+      '3x-1 defers',
+      44,
+      { status: 'skipped', reason: expect.stringMatching(/44 B slobodno, potrebno 45 B/) },
+    ],
+    ['3x proceeds', 45, { status: 'restarting', version: '2.0.0' }],
+  ])('pins the disk gate at exactly 3x the bundle: %s', async (_name, free, expected) => {
+    const { manager } = managerFor(await setupV1AndV2(), free);
+    expect(await manager.checkForUpdate()).toEqual(expected);
   });
 
   it('rejects an update whose manifest signature does not verify, without touching the install', async () => {
