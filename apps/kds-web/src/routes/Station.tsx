@@ -6,6 +6,7 @@ import { useBoardSync } from '@/hooks/useBoardSync';
 import { useFullscreen } from '@/hooks/useFullscreen';
 import { useInterval } from '@/hooks/useInterval';
 import { OrderCard } from '@/components/OrderCard';
+import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { staleLabel } from '@/utils/staleLabel';
 import styles from './Station.module.css';
@@ -68,6 +69,7 @@ export function Station() {
 
   return (
     <div className={styles.page}>
+      <NewOrderAnnouncer />
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
           {!gateway && (
