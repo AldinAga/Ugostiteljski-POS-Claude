@@ -38,7 +38,8 @@ const MAX_VERSION = 2147483647;
 
 /** A body the gateway cannot trust is refused whole: a wrong threshold is worse than an old one. */
 function readPending(body: unknown): PendingStornoThreshold | null {
-  if (!body || typeof body !== 'object') throw new Error(`Cloud GET ${PATH}/pending: unreadable body`);
+  if (!body || typeof body !== 'object')
+    throw new Error(`Cloud GET ${PATH}/pending: unreadable body`);
   const { pending } = body as { pending?: unknown };
   if (pending === null) return null;
   if (!pending || typeof pending !== 'object') {

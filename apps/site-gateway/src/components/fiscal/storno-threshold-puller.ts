@@ -108,7 +108,10 @@ export class StornoThresholdPuller {
       pending = await this.client.pending();
     } catch (error) {
       // The last applied value stays; the next tick asks again.
-      this.logger.warn({ err: error }, 'Storno threshold puller could not reach the cloud; will retry');
+      this.logger.warn(
+        { err: error },
+        'Storno threshold puller could not reach the cloud; will retry'
+      );
       return;
     }
     if (!pending || this.settledVersions.has(pending.version)) return;

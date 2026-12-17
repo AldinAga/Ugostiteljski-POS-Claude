@@ -18,12 +18,19 @@ import { StornoThresholdPuller } from './storno-threshold-puller.js';
 
 function makeLogger() {
   const lines: Array<{ level: string; args: unknown[] }> = [];
-  const rec = (level: string) => (...args: unknown[]) => {
-    lines.push({ level, args });
-  };
+  const rec =
+    (level: string) =>
+    (...args: unknown[]) => {
+      lines.push({ level, args });
+    };
   return {
     lines,
-    logger: { info: rec('info'), warn: rec('warn'), error: rec('error'), debug: rec('debug') } as any,
+    logger: {
+      info: rec('info'),
+      warn: rec('warn'),
+      error: rec('error'),
+      debug: rec('debug'),
+    } as any,
   };
 }
 
@@ -94,7 +101,12 @@ describe('StornoThresholdPuller', () => {
         .get(id) as { v: number }
     ).v;
   const pullerFor = (cloud: ReturnType<typeof makeCloud>, tenantId?: string) =>
-    new StornoThresholdPuller({ client: cloud.client, store: service, logger: log.logger, tenantId });
+    new StornoThresholdPuller({
+      client: cloud.client,
+      store: service,
+      logger: log.logger,
+      tenantId,
+    });
 
   it('writes the offered threshold, then acknowledges exactly that version', async () => {
     profile('p1', 't1', 'l1', 1000);
@@ -106,7 +118,9 @@ describe('StornoThresholdPuller', () => {
     expect(cloud.client.acknowledge).toHaveBeenCalledTimes(1);
     expect(cloud.client.acknowledge).toHaveBeenCalledWith(3);
     // The audit line carries who changed what: version, location, old and new value.
-    const audit = log.lines.find((l) => (l.args[0] as any)?.audit === 'fiscal_storno_threshold_applied');
+    const audit = log.lines.find(
+      (l) => (l.args[0] as any)?.audit === 'fiscal_storno_threshold_applied'
+    );
     expect(audit?.args[0]).toMatchObject({
       locationId: 'l1',
       version: 3,
@@ -182,7 +196,9 @@ describe('StornoThresholdPuller', () => {
     await puller.tick();
     expect(threshold('p1')).toBe(9000);
     expect(cloud.client.acknowledge).toHaveBeenCalledTimes(1);
-    expect(log.lines.some((l) => l.level === 'error' && String(l.args[1]).includes('newer'))).toBe(true);
+    expect(log.lines.some((l) => l.level === 'error' && String(l.args[1]).includes('newer'))).toBe(
+      true
+    );
   });
 
   it('a 404 is logged and the version is not applied again', async () => {
@@ -194,7 +210,9 @@ describe('StornoThresholdPuller', () => {
     await puller.tick();
     await puller.tick();
     expect(cloud.client.acknowledge).toHaveBeenCalledTimes(1);
-    expect(log.lines.some((l) => l.level === 'error' && String(l.args[1]).includes('does not know'))).toBe(true);
+    expect(
+      log.lines.some((l) => l.level === 'error' && String(l.args[1]).includes('does not know'))
+    ).toBe(true);
   });
 
   it('a failing local write leaves the version unacknowledged', async () => {
@@ -206,7 +224,11 @@ describe('StornoThresholdPuller', () => {
         throw new Error('database is locked');
       },
     };
-    await new StornoThresholdPuller({ client: cloud.client, store: broken, logger: log.logger }).tick();
+    await new StornoThresholdPuller({
+      client: cloud.client,
+      store: broken,
+      logger: log.logger,
+    }).tick();
     expect(cloud.client.acknowledge).not.toHaveBeenCalled();
     expect(threshold('p1')).toBe(1000);
   });
@@ -228,7 +250,10 @@ describe('HttpStornoThresholdClient', () => {
     await clientWith(fetchImpl as any).pending();
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('http://cloud.test/api/v1/fiscal/storno-approval-threshold/pending');
-    expect(init.headers).toMatchObject({ 'x-device-id': 'dev-1', 'x-device-credential': 'secret-cred' });
+    expect(init.headers).toMatchObject({
+      'x-device-id': 'dev-1',
+      'x-device-credential': 'secret-cred',
+    });
     expect(init.body).toBeUndefined();
   });
 
@@ -245,6 +270,7 @@ describe('HttpStornoThresholdClient', () => {
   it.each([
     ['negative amount', { locationId: 'l1', thresholdMinor: -1, version: 1 }],
     ['fractional amount', { locationId: 'l1', thresholdMinor: 1.5, version: 1 }],
+    ['amount past 2^53', { locationId: 'l1', thresholdMinor: 2 ** 53, version: 1 }],
     ['zero version', { locationId: 'l1', thresholdMinor: 1, version: 0 }],
     ['version past int32', { locationId: 'l1', thresholdMinor: 1, version: 2147483648 }],
     ['empty location', { locationId: '', thresholdMinor: 1, version: 1 }],
