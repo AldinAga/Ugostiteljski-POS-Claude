@@ -20,6 +20,11 @@ export interface AllLocationsReport {
   locations: LocationComparisonRow[];
   /** One row per business day, summed over every location, newest first. */
   days: DailySalesRow[];
+  /**
+   * Locations whose series could not be loaded (403, network, ...). Their sales
+   * are NOT in totals/days, so the UI must say the sum is partial.
+   */
+  unavailable: Array<{ locationId: string; locationName: string }>;
 }
 
 /**
@@ -29,7 +34,10 @@ export interface AllLocationsReport {
  * same data admin-web's /locations/compare page reads from /owner/dashboard.
  * Everything stays in integer minor units; shares are the only ratios.
  */
-export function buildAllLocationsReport(entries: LocationDailyRows[]): AllLocationsReport {
+export function buildAllLocationsReport(
+  entries: LocationDailyRows[],
+  unavailable: AllLocationsReport['unavailable'] = []
+): AllLocationsReport {
   const dayMap = new Map<string, DailySalesRow>();
   for (const { rows } of entries) {
     for (const row of rows) {
@@ -61,5 +69,33 @@ export function buildAllLocationsReport(entries: LocationDailyRows[]): AllLocati
     // Array.prototype.sort is stable, so equal revenue keeps the given order.
     .sort((a, b) => b.totals.grossRevenueMinor - a.totals.grossRevenueMinor);
 
-  return { totals, locations, days };
+  return { totals, locations, days, unavailable };
+}
+
+/**
+ * Splits per-location fetch results into loaded series and failed locations.
+ * One location the owner cannot read must not blank the whole report, but the
+ * result must never look complete: failures are returned so the screen can
+ * flag the sum as partial. If EVERY location failed there is nothing honest to
+ * show, so the first error is rethrown (keeps the screen's error/403 handling).
+ */
+export function settleLocationReports(
+  locations: Array<{ id: string; name: string }>,
+  results: PromiseSettledResult<DailySalesRow[]>[]
+): { entries: LocationDailyRows[]; unavailable: AllLocationsReport['unavailable'] } {
+  const entries: LocationDailyRows[] = [];
+  const unavailable: AllLocationsReport['unavailable'] = [];
+  results.forEach((result, i) => {
+    const { id, name } = locations[i];
+    if (result.status === 'fulfilled') {
+      entries.push({ locationId: id, locationName: name, rows: result.value });
+    } else {
+      unavailable.push({ locationId: id, locationName: name });
+    }
+  });
+  if (entries.length === 0 && results.length > 0) {
+    const first = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    throw first?.reason ?? new Error('Nijedna lokacija nije dostupna.');
+  }
+  return { entries, unavailable };
 }

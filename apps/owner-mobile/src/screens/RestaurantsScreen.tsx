@@ -17,6 +17,7 @@ import { RestaurantListItem } from '../types';
 import { formatCurrency } from '../utils';
 import { useResource } from '../hooks/useResource';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
+import { MIN_TOUCH_TARGET } from '../utils/contrast';
 import { NotEntitledState } from '../components/ScreenState';
 
 export function RestaurantsScreen() {
@@ -89,10 +90,11 @@ export function RestaurantsScreen() {
             styles.searchInput,
             {
               backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
+              borderColor: theme.colors.inputBorder,
               color: theme.colors.text,
             },
           ]}
+          accessibilityLabel="Pretraga restorana"
           placeholder="Pretraži restorane..."
           placeholderTextColor={theme.colors.textSecondary}
           value={search}
@@ -114,8 +116,19 @@ export function RestaurantsScreen() {
 
       {error ? (
         <View style={styles.errorBanner}>
-          <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
-          <TouchableOpacity onPress={() => void res.reload()}>
+          <Text
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={[styles.errorText, { color: theme.colors.error }]}
+          >
+            {error}
+          </Text>
+          <TouchableOpacity
+            style={styles.retryTarget}
+            onPress={() => void res.reload()}
+            accessibilityRole="button"
+            accessibilityLabel="Pokušaj ponovo"
+          >
             <Text style={[styles.retryText, { color: theme.colors.accentText }]}>
               Pokušaj ponovo
             </Text>
@@ -232,6 +245,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  retryTarget: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' },
   errorBanner: {
     paddingHorizontal: 16,
     paddingBottom: 8,

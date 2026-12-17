@@ -1,6 +1,7 @@
 import React from 'react';
 import { ScrollView, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
+import { MIN_TOUCH_TARGET } from '../utils/contrast';
 
 export interface ChipOption<T extends string> {
   value: T;
@@ -78,7 +79,7 @@ const styles = StyleSheet.create({
   },
   chip: {
     paddingHorizontal: 14,
-    minHeight: 36,
+    minHeight: MIN_TOUCH_TARGET,
     justifyContent: 'center',
     borderRadius: 18,
     borderWidth: 1,

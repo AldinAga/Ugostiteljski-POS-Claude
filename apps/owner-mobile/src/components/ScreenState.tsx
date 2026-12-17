@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
+import { MIN_TOUCH_TARGET } from '../utils/contrast';
 
 /**
  * The three non-data states every data-backed screen in this app owes the
@@ -115,6 +116,7 @@ export function InlineErrorBanner({ message, onRetry }: ErrorStateProps) {
       <Text style={[styles.bannerText, { color: theme.colors.error }]}>{message}</Text>
       {onRetry ? (
         <TouchableOpacity
+          style={styles.bannerRetryTarget}
           onPress={onRetry}
           accessibilityRole="button"
           accessibilityLabel="Pokušaj ponovo"
@@ -151,7 +153,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 8,
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
+    justifyContent: 'center',
+  },
+  bannerRetryTarget: {
+    minHeight: MIN_TOUCH_TARGET,
     justifyContent: 'center',
   },
   retryButtonText: {
