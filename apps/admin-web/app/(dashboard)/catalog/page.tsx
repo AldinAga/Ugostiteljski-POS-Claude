@@ -39,11 +39,13 @@ import type {
   CreateProductDto,
   UpdateProductDto,
   Product,
+  RefundDisposition,
 } from '@/types';
 
 import { formatMinorMoney } from '@/lib/money';
 import { ModifiersPanel } from '@/components/catalog/ModifiersPanel';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { COGS_ENABLED } from '@/lib/cogsFlag';
 import { useModalFocus } from '@/hooks/useModalFocus';
 import { useModifierGroups, useSyncProductModifierGroups } from '@/hooks/useModifiers';
 import { assignedGroupIds, diffGroupIds, modifierErrorMessage } from '@/lib/modifiers';
@@ -871,6 +873,14 @@ function ProductFormModal({
     const allergensStr = String(form.get('allergens') ?? '').trim();
     const tagsStr = String(form.get('tags') ?? '').trim();
     const kitchenStation = String(form.get('kitchenStation') ?? '').trim();
+    // Flag off: the field is not rendered and the payload stays exactly as before.
+    // ASSUMPTION until the chat 9 contract: camelCase `refundDisposition`, like the other product fields.
+    const disposition: { refundDisposition?: RefundDisposition } = COGS_ENABLED
+      ? {
+          refundDisposition:
+            form.get('refundDisposition') === 'restocked' ? 'restocked' : 'written_off',
+        }
+      : {};
 
     if (!name) {
       setError('Naziv je obavezan.');
@@ -907,6 +917,7 @@ function ProductFormModal({
           allergens,
           tags,
           kitchenStation: kitchenStation || undefined,
+          ...disposition,
         });
       } else {
         const created = (await onCreate({
@@ -917,6 +928,7 @@ function ProductFormModal({
           allergens,
           tags,
           kitchenStation: kitchenStation || undefined,
+          ...disposition,
         })) as { id: string } | undefined;
         productId = created?.id;
         const file = fileInputRef.current?.files?.[0];
@@ -1107,6 +1119,40 @@ function ProductFormModal({
               className={inputClass}
             />
           </div>
+          {COGS_ENABLED && (
+            <fieldset className="sm:col-span-2">
+              <legend className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Ishod robe pri stornu
+              </legend>
+              {(
+                [
+                  ['written_off', 'Otpis', 'Vraćeno jelo ne ide na zalihu (hrana).'],
+                  [
+                    'restocked',
+                    'Nazad na zalihu',
+                    'Pakovana roba se vraća na zalihu po snimljenoj ceni.',
+                  ],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <label
+                  key={value}
+                  className="flex min-h-10 items-start gap-2 py-1 text-sm text-gray-800 dark:text-gray-200"
+                >
+                  <input
+                    type="radio"
+                    name="refundDisposition"
+                    value={value}
+                    defaultChecked={(product?.refundDisposition ?? 'written_off') === value}
+                    className={`mt-0.5 h-5 w-5 ${focusRing}`}
+                  />
+                  <span>
+                    {label}
+                    <span className="block text-xs text-gray-500 dark:text-gray-400">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <fieldset className="sm:col-span-2">
             <legend className="mb-1 text-xs text-gray-500 dark:text-gray-400">
               Modifikatori (grupe opcija)
