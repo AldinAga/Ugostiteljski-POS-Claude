@@ -4,6 +4,9 @@ Owner decision 2026-12-09: the CI security gate stays green with these findings 
 dependencies are updated in a separate round with a full build and test pass. Nothing here is fixed;
 each row is a known, accepted exposure.
 
+Deadline (owner decision 2026-12-17): every row is removed **before production, in December 2026**. The
+order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrades-plan.md).
+
 - Source: `pnpm audit --json` with `pnpm.auditConfig.ignoreCves` emptied, on the lockfile of branch ci/nas-runner.
 - Allowed by CVE: the `ignoreCves` list in the root `package.json`.
 - Allowed by step: the "Audit development dependencies" step in `.github/workflows/ci.yml` runs with

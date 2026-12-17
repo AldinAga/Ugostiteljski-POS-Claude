@@ -9,8 +9,8 @@ Baseline: `master` at `e9651284` (2026-12-17), lockfile as resolved there plus P
 ## Deadlines
 
 The allowlist has no per-item deadline. The owner decision of 2026-12-09 deferred the work to "a separate
-round with a full build and test pass". On 2026-12-17 the owner set the deadline for all six upgrades:
-**before production, in December 2026**. Each upgrade is its own pull request and removes its entries
+round with a full build and test pass". On 2026-12-17 the owner set the deadline for every upgrade in this plan (six packages, plus Vite 6 added
+the same day): **before production, in December 2026**. Each upgrade is its own pull request and removes its entries
 from the allowlist in the same change. The order below is the order of the pull requests.
 
 | Order | Items                                                              | Deadline                   |
@@ -19,6 +19,7 @@ from the allowlist in the same change. The order below is the order of the pull 
 | 2     | zod 4 and the unused copy in admin-web                             | before production, 2026-12 |
 | 3     | testcontainers to devDependencies, undici and busboy               | before production, 2026-12 |
 | 4     | tar 8 and image-size 2 (Expo/RN chain, checked with `expo export`) | before production, 2026-12 |
+| 5     | Vite 6 with a newer vitest (after 1 and 2, same web apps)          | before production, 2026-12 |
 
 ## Summary
 
@@ -165,6 +166,42 @@ that calls it:
 
 **Not verified:** whether `@expo/cli` 0.18 and Metro work with `tar` 8 and `image-size` 2. That is what
 step 1 finds out. Neither was tested.
+
+## 5. Vite 5.4.21 to 6.4.6 or newer, with a newer vitest
+
+Added on 2026-12-17 after GHSA-p4f5-76q4-ffq7 (CVE-2026-140097, critical: a network-exposed Vite
+development server permits remote code execution) appeared. It affects `>=4.0.0 <6.4.6` and is fixed
+only from 6.4.6, so there is no patched 5.x release. It is allowed in `audit-exceptions.md` until this
+upgrade lands, together with the other dev-server advisories for Vite that are already there.
+
+**Who:** `vite` 5.4.21 is resolved for the whole workspace. In pos-web, kds-web and guest-web it is the
+dev server and the production bundler (`vite`, `vite build`). In admin-web, which is a Next.js app, it
+arrives only through `vitest` 1.6.1 and `@vitejs/plugin-react` 4.7.0 for tests. 86 audit paths reach it
+in total (the three the CI log lists first go through `@vitejs/plugin-react`, `vitest` and `vite-node`).
+
+**Where it runs:** the dev server runs only on a developer machine. Production serves the output of
+`vite build`. The advisory concerns the dev server, so it is not reachable in a deployed app. Note that
+pos-web sets `server.host: true`, which makes its dev server reachable from the local network: do not
+run it on an untrusted network until this upgrade lands.
+
+**Break risk: medium to high.** `vitest` 1.x belongs to Vite 5, so Vite 6 needs a newer vitest, and
+that touches the test setup of every web app. The build config of pos-web also loads
+`vite-plugin-pwa` and `@vitejs/plugin-react`.
+
+**Plan:**
+
+1. Do it after upgrades 1 and 2: they change the same three SPAs and the config package, and a failing
+   test is easier to attribute when only one of them changed.
+2. Move `vite` to 6.4.6 or newer and `vitest` (and `@vitest/coverage-v8`, `@vitest/ui` if present) to
+   a release that supports it, in all web apps and `packages/*` that declare them, in one PR.
+3. Run `npx vitest run` and `npm run build` in pos-web, kds-web, guest-web, admin-web and the packages;
+   `npm run test:browser` in pos-web where Playwright browsers are installed.
+4. Remove the Vite and vitest CVE ids that the audit no longer reports from `ignoreCves` and
+   `audit-exceptions.md`.
+
+**Not verified:** whether the installed `vite-plugin-pwa`, `@vitejs/plugin-react` and
+`vite-plugin-*` versions support Vite 6; which vitest release is the smallest that works with it; how
+many test files need changes. None of this was run.
 
 ## After each upgrade
 
