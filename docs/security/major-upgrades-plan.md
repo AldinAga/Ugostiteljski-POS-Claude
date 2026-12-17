@@ -8,15 +8,17 @@ Baseline: `master` at `e9651284` (2026-12-17), lockfile as resolved there plus P
 
 ## Deadlines
 
-The allowlist has no per-item deadline. The only date on record is the owner decision of 2026-12-09
-("updated in a separate round with a full build and test pass"). The dates below are therefore
-**proposals**, not decisions; the owner confirms or changes them.
+The allowlist has no per-item deadline. The owner decision of 2026-12-09 deferred the work to "a separate
+round with a full build and test pass". On 2026-12-17 the owner set the deadline for all six upgrades:
+**before production, in December 2026**. Each upgrade is its own pull request and removes its entries
+from the allowlist in the same change. The order below is the order of the pull requests.
 
-| Wave | Items                                                     | Proposed target |
-| ---- | --------------------------------------------------------- | --------------- |
-| 1    | react-router 7, zod cleanup, testcontainers move          | 2027-01-31      |
-| 2    | undici / @fastify/busboy (if wave 1 did not remove them)  | 2027-02-28      |
-| 3    | tar 8 and image-size 2 (both come with the Expo/RN chain) | 2027-03-31      |
+| Order | Items                                                              | Deadline                   |
+| ----- | ------------------------------------------------------------------ | -------------------------- |
+| 1     | react-router 7                                                     | before production, 2026-12 |
+| 2     | zod 4 and the unused copy in admin-web                             | before production, 2026-12 |
+| 3     | testcontainers to devDependencies, undici and busboy               | before production, 2026-12 |
+| 4     | tar 8 and image-size 2 (Expo/RN chain, checked with `expo export`) | before production, 2026-12 |
 
 ## Summary
 
@@ -107,7 +109,7 @@ replaced with the string issue codes zod 4 prefers.
    run `npx jest` in cloud-api (after building `module-registry` and `contracts`), `npx vitest run` in
    cloud-worker and packages/config.
 3. The `owner-mobile` copy disappears or stays only through Expo; if it stays, the allowlist entry stays
-   until wave 3.
+   until upgrade 4.
 
 **Not verified:** every zod 3 to 4 behavioural difference (default handling, coercion of empty strings,
 error message text). Config tests exist and should catch changed messages; they were not run.
@@ -139,7 +141,7 @@ Both come from the mobile toolchain and neither runs inside the shipped app.
 **tar.** Path: `owner-mobile > expo ~51 > @expo/cli > tar`. 25 allowlist rows, all about reading or
 extracting tar archives (path traversal, symlink escape, memory exhaustion). It runs when the Expo CLI
 unpacks an archive on a developer or CI machine. Reachable only if that archive is untrusted. The mobile
-app binary does not contain it. The 2026-12-09 decision to keep 6.2.1 stands until this wave.
+app binary does not contain it. The 2026-12-09 decision to keep 6.2.1 stands until this upgrade.
 
 **image-size.** Paths: `owner-mobile > react-native > @react-native/community-cli-plugin > metro >
 image-size`, and the same chain from `packages/ui-mobile` through `react-native-safe-area-context`. It
@@ -159,12 +161,12 @@ that calls it:
 1. Try each override on a branch and run `npx expo export` (or the project's existing mobile build
    command) plus `npx expo prebuild --no-install` if used. Keep it only if both build.
 2. If either fails, leave the allowlist entry and plan the Expo SDK upgrade instead.
-3. Do not mix this with waves 1 and 2: failures here are build-tool failures and should not block them.
+3. Do not mix this with upgrades 1 to 3: failures here are build-tool failures and should not block them.
 
 **Not verified:** whether `@expo/cli` 0.18 and Metro work with `tar` 8 and `image-size` 2. That is what
 step 1 finds out. Neither was tested.
 
-## After each wave
+## After each upgrade
 
 - Delete the matching CVE ids from `pnpm.auditConfig.ignoreCves` in the root `package.json` and the rows
   from `audit-exceptions.md`, in the same PR.
