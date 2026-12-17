@@ -2,15 +2,21 @@ import { useEffect } from 'react';
 import { useSessionStore } from '@/stores/session';
 import { deriveAccentPalette } from '@/utils/color';
 
+// Theme-independent tokens are set directly. The three that differ between the light and dark
+// theme go through --tenant-* inputs instead: styles/index.css and theme-dark.css pick the right
+// one per prefers-color-scheme, which an inline :root override of --color-accent* could not.
 const OVERRIDDEN_PROPERTIES = [
-  '--color-accent',
   '--color-accent-fill',
   '--color-accent-fill-hover',
   '--color-accent-fill-top',
   '--color-accent-fill-top-submit',
-  '--color-accent-soft',
-  '--color-accent-text',
   '--color-on-accent',
+  '--tenant-accent',
+  '--tenant-accent-soft',
+  '--tenant-accent-text',
+  '--tenant-accent-dark',
+  '--tenant-accent-soft-dark',
+  '--tenant-accent-text-dark',
 ] as const;
 
 /**
@@ -36,15 +42,18 @@ export function useApplyBranding() {
       return;
     }
 
-    root.style.setProperty('--color-accent', palette.accent);
+    root.style.setProperty('--tenant-accent', palette.accent);
+    root.style.setProperty('--tenant-accent-soft', palette.accentSoft);
+    root.style.setProperty('--tenant-accent-text', palette.accentText);
+    root.style.setProperty('--tenant-accent-dark', palette.accentDark);
+    root.style.setProperty('--tenant-accent-soft-dark', palette.accentSoftDark);
+    root.style.setProperty('--tenant-accent-text-dark', palette.accentTextDark);
     root.style.setProperty('--color-accent-fill', palette.accentFill);
     root.style.setProperty('--color-accent-fill-hover', palette.accentFillHover);
-    root.style.setProperty('--color-accent-soft', palette.accentSoft);
     // The palette picks on-accent text with readableTextColor and keeps the fill flat (the
     // gradient's lighter stops equal the fill), so contrast holds over the whole control.
     root.style.setProperty('--color-accent-fill-top', palette.accentFillTop);
     root.style.setProperty('--color-accent-fill-top-submit', palette.accentFillTop);
-    root.style.setProperty('--color-accent-text', palette.accentText);
     root.style.setProperty('--color-on-accent', palette.onAccent);
 
     return () => {

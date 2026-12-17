@@ -2,11 +2,13 @@ import { useNavigate } from 'react-router-dom';
 import { Logo } from '@/components';
 import { useSessionStore } from '@/stores/session';
 import { useCartStore } from '@/stores/cart';
+import { OrderStatusTracker } from '@/orderStatus/OrderStatusTracker';
 
 export function ConfirmationPage() {
   const navigate = useNavigate();
   const session = useSessionStore((state) => state.session);
   const reset = useCartStore((state) => state.reset);
+  const lastOrderId = useCartStore((state) => state.lastOrderId);
 
   if (!session) {
     navigate('/', { replace: true });
@@ -27,6 +29,7 @@ export function ConfirmationPage() {
       />
       <h1 className="confirmation-title">Poslato u kuhinju!</h1>
       <p>{session.tableLabel} — vaša narudžbina stiže uskoro.</p>
+      <OrderStatusTracker orderId={lastOrderId} />
       <button type="button" className="guest-submit-button" onClick={handleOrderMore}>
         Naruči još
       </button>

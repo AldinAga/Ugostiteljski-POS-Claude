@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { InventoryService } from './inventory.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -196,6 +197,8 @@ describe('InventoryService', () => {
         isTracked: true,
       };
 
+      // ensureUom's tenant-scoped lookup resolves via the shared query-chain result.
+      mockDb.__queryResult = [{ id: 'uom-123', tenantId: 'tenant-123' }];
       mockDb.returning.mockResolvedValueOnce([{ id: 'test-prod-1', ...createData }]);
       await service['createInventoryProduct'](createData);
 
@@ -652,12 +655,14 @@ describe('InventoryService', () => {
         );
       });
 
-      it('does NOT re-fire when an already-submitted order is submitted again (not a new crossing)', async () => {
+      it('refuses a re-submit with 409 and fires nothing: only a draft can be claimed', async () => {
+        // The conditional UPDATE matches no row; the follow-up read names the blocking status.
         mockDb.__queryResult = [{ status: 'submitted' }];
-        mockDb.returning.mockResolvedValueOnce([{ ...ORDER_ROW, status: 'submitted' }]);
+        mockDb.returning.mockResolvedValueOnce([]);
 
-        await service['submitPurchaseOrder'](PO, TENANT);
-
+        await expect(service['submitPurchaseOrder'](PO, TENANT)).rejects.toBeInstanceOf(
+          ConflictException
+        );
         expect(mockNotifications.raiseEvent).not.toHaveBeenCalled();
       });
 

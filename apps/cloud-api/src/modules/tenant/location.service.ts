@@ -121,14 +121,18 @@ export class LocationService {
       .set({ ...data, updatedAt: new Date() })
       .where(and(eq(schema.locations.id, id), eq(schema.locations.tenantId, tenantId)))
       .returning();
+    // An empty RETURNING means the id is foreign or nonexistent: say so instead of a blank 200.
+    if (!location) throw new NotFoundException('Location not found');
     return location;
   }
 
   async delete(id: string, tenantId: string) {
     // Soft delete via isActive flag
-    await this.db
+    const [deactivated] = await this.db
       .update(schema.locations)
       .set({ isActive: false, updatedAt: new Date() })
-      .where(and(eq(schema.locations.id, id), eq(schema.locations.tenantId, tenantId)));
+      .where(and(eq(schema.locations.id, id), eq(schema.locations.tenantId, tenantId)))
+      .returning({ id: schema.locations.id });
+    if (!deactivated) throw new NotFoundException('Location not found');
   }
 }

@@ -7,7 +7,7 @@ import { boardApi } from '@/api/endpoints';
 import { WS_MESSAGE_TYPES } from '@/utils/constants';
 import { logger } from '@/utils/logger';
 import { proxiedWsUrl } from '@/utils/sessionAuth';
-import { playNewOrderSound, playAlertSound } from '@/utils/sound';
+import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
 import { BoardResponse } from '@/types/kds';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
@@ -60,6 +60,10 @@ export function useBoardSync(): void {
     } catch (err) {
       logger.warn('Učitavanje board-a nije uspjelo', err);
       setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
+      // With the WS down the poll is the only feed. Its earlier success left isConnected true, so
+      // without this the header would say "Povezano" over a board that can no longer refresh.
+      // With the WS delivering, a failed safety-net poll says nothing about freshness.
+      if (!useKDSStore.getState().wsConnected) useKDSStore.getState().setConnected(false);
     }
   }, []);
 
@@ -128,16 +132,16 @@ export function useBoardSync(): void {
 
     const onBoardChanged = (e: Event) => {
       const { incoming } = (e as CustomEvent<{ incoming: unknown[] }>).detail;
-      if (incoming.length > 0 && soundRef.current) {
-        playNewOrderSound();
-      } else if (incoming.length > 0) {
-        playAlertSound();
-      }
+      // Switch off means silence: this used to fall back to the alert tone, so a kitchen that
+      // turned the sound off still got beeped at.
+      if (incoming.length > 0 && soundRef.current) playNewOrderSound();
     };
 
     window.addEventListener('kds:ws-message', onWsMessage);
     window.addEventListener('kds:board-changed', onBoardChanged);
+    const removeUnlock = installAudioUnlock();
     return () => {
+      removeUnlock();
       window.removeEventListener('kds:ws-message', onWsMessage);
       window.removeEventListener('kds:board-changed', onBoardChanged);
       if (refetchTimer) clearTimeout(refetchTimer);
