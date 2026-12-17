@@ -53,7 +53,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const key = (k: string, shiftKey = false) =>
   act(() => {
     document.activeElement?.dispatchEvent(
-      new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true }),
+      new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true })
     );
   });
 
