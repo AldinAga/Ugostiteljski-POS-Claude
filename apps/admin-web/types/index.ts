@@ -857,7 +857,7 @@ export type AnalyticsReportType =
 
 /** UI tab state — odvojen od `AnalyticsReportType` (export ključevi). */
 export type ReportTab =
-  'daily' | 'by-item' | 'by-employee' | 'by-method' | 'cash' | 'kds' | 'margin' | 'labor';
+  'daily' | 'by-item' | 'by-employee' | 'by-method' | 'cash' | 'kds' | 'margin' | 'cogs' | 'labor';
 
 export interface MarginByItemRow {
   productId: string | null;
