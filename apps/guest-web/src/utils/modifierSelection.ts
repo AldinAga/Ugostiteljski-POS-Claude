@@ -10,8 +10,27 @@ export interface CartModifier {
   priceDeltaMinor: number;
 }
 
+/**
+ * A group can hold the same option more than once (the demo menu on staging has every option 4x,
+ * each a separate row). A guest cannot tell them apart, so options with the same name and price
+ * collapse to the first one. Which row is sent does not matter: the server prices by id.
+ */
+function uniqueOptions(g: ProductModifierGroup): ProductModifierGroup {
+  const seen = new Set<string>();
+  const modifiers = [...g.modifiers]
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .filter((m) => {
+      const k = `${m.name.trim().toLowerCase()}|${m.priceDeltaMinor}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  return { ...g, modifiers };
+}
+
 export function sortedGroups(groups: ProductModifierGroup[] | undefined): ProductModifierGroup[] {
   return [...(groups ?? [])]
+    .map(uniqueOptions)
     .filter((g) => g.modifiers.length > 0)
     .sort((a, b) => a.displayOrder - b.displayOrder);
 }
