@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useT } from '@/i18n';
 
 /**
  * Mount once in App so guests can return to the top from any route.
@@ -6,6 +7,7 @@ import { useEffect, useState } from 'react';
  * @author Ald1n <https://ald1n.com>
  */
 export function BackToTop() {
+  const { t } = useT();
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -35,7 +37,7 @@ export function BackToTop() {
   };
 
   return (
-    <button type="button" className="back-to-top" aria-label="Nazad na vrh" onClick={handleClick}>
+    <button type="button" className="back-to-top" aria-label={t('backToTop')} onClick={handleClick}>
       <svg
         viewBox="0 0 24 24"
         fill="none"

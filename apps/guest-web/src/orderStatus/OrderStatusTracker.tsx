@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 import './orderStatus.css';
+import { useT } from '@/i18n';
 import {
-  ORDER_STATUS_TITLE,
   STEPS,
-  STEP_ANNOUNCEMENTS,
-  STEP_LABELS,
+  announceKey,
+  stepLabelKey,
   startOrderStatusPolling,
   useOrderStatusStore,
   type OrderProgress,
@@ -12,10 +12,11 @@ import {
 
 /** Presentational part, kept free of the store so it renders (and is tested) statically. */
 export function OrderStatusView({ step }: { step: OrderProgress | null }) {
+  const { t } = useT();
   if (!step) return null;
   const currentIndex = step === 'cancelled' ? -1 : STEPS.indexOf(step);
   return (
-    <section className="order-status" aria-label={ORDER_STATUS_TITLE}>
+    <section className="order-status" aria-label={t('orderStatus.title')}>
       {step !== 'cancelled' && (
         <ol className="order-status-steps">
           {STEPS.map((s, i) => (
@@ -27,7 +28,7 @@ export function OrderStatusView({ step }: { step: OrderProgress | null }) {
               <span className="order-status-dot" aria-hidden="true">
                 {i <= currentIndex ? '✓' : i + 1}
               </span>
-              <span className="order-status-label">{STEP_LABELS[s]}</span>
+              <span className="order-status-label">{t(stepLabelKey(s))}</span>
             </li>
           ))}
         </ol>
@@ -38,7 +39,7 @@ export function OrderStatusView({ step }: { step: OrderProgress | null }) {
         className={`order-status-announce${step === 'cancelled' ? ' is-cancelled' : ''}`}
         aria-live="polite"
       >
-        {STEP_ANNOUNCEMENTS[step]}
+        {t(announceKey(step))}
       </p>
     </section>
   );
