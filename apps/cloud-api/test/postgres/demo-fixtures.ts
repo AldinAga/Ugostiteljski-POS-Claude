@@ -109,6 +109,9 @@ export async function fillEveryTenantTable(
     invoiceNumber: `FX-${u().slice(0, 8)}`,
     issuedAt: now,
   });
+  await db
+    .insert(schema.fiscalLocationSettings)
+    .values({ tenantId, locationId, stornoApprovalThresholdMinor: 5000, version: 1 });
   await db.insert(schema.discounts).values({ tenantId, name: 'Popust', orderId: order.id });
   await db.insert(schema.shiftRosterEntries).values({
     tenantId,
