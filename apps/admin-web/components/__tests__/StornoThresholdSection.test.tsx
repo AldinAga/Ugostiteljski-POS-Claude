@@ -83,6 +83,16 @@ describe('StornoThresholdSection', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(expected);
   });
 
+  it('follows the admin a11y rules: min-h-10 controls, no dim or gray-400 text', async () => {
+    show(row);
+    const { container } = render(<StornoThresholdSection />);
+    await screen.findByLabelText(/Prag u dinarima/);
+    const controls = container.querySelectorAll('button, input, select');
+    expect(controls.length).toBeGreaterThan(1);
+    controls.forEach((el) => expect(el.className).toContain('min-h-10'));
+    expect(container.innerHTML).not.toMatch(/text-gray-400|opacity-(60|70)/);
+  });
+
   it('is read-only without permission', async () => {
     canEdit.mockReturnValue(false);
     show(row);
