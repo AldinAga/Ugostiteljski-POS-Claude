@@ -30,6 +30,8 @@ import {
 } from '@/components/reports/ReportCharts';
 import { PaymentsByMethodReport } from '@/components/reports/PaymentsByMethodReport';
 import { formatIsoDate, formatMinorAmount, formatShare } from '@/lib/money';
+import { CogsMarginPanel } from '@/components/reports/CogsMarginReport';
+import { COGS_ENABLED } from '@/lib/cogsFlag';
 import { PageHeader } from '@/components/PageHeader';
 import type { AnalyticsReportType, ReportTab } from '@/types';
 
@@ -101,6 +103,7 @@ const ALL_TABS: { key: ReportTab; label: string }[] = [
   { key: 'cash', label: 'Gotovinska rekonsilijacija' },
   { key: 'kds', label: 'KDS performanse' },
   { key: 'margin', label: 'Margina i nabavna varijansa' },
+  { key: 'cogs', label: 'Marža' },
   { key: 'labor', label: 'Rad (sati, kašnjenje, trošak)' },
 ];
 
@@ -379,7 +382,7 @@ function ReportsView() {
       </form>
 
       <div role="tablist" aria-label="Vrste izveštaja" className="mb-6 flex flex-wrap gap-2">
-        {ALL_TABS.map(({ key, label }) => (
+        {ALL_TABS.filter(({ key }) => key !== 'cogs' || COGS_ENABLED).map(({ key, label }) => (
           <button
             key={key}
             type="button"
@@ -388,7 +391,7 @@ function ReportsView() {
             aria-selected={tab === key}
             aria-controls={`reports-panel-${key}`}
             onClick={() => setTab(key)}
-            className={`rounded-lg px-3 py-2 text-sm ${
+            className={`min-h-10 rounded-lg px-3 py-2 text-sm ${
               tab === key
                 ? 'bg-primary-500 text-on-primary press'
                 : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -1002,6 +1005,10 @@ function ReportsView() {
             )}
           </div>
         </div>
+      )}
+
+      {COGS_ENABLED && tab === 'cogs' && (
+        <CogsMarginPanel locationId={effectiveLocationId} from={from} to={to} />
       )}
 
       {tab === 'margin' && (
