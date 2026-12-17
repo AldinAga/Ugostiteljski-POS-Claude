@@ -590,3 +590,103 @@ describe('runResource not-entitled', () => {
     expect(calls.error).toEqual(['Greska']);
   });
 });
+
+describe('runResource — cached data stays labelled until a real success', () => {
+  const serverDown = { response: { status: 503 }, message: 'Service Unavailable' };
+  const networkDown = { code: 'ERR_NETWORK', message: 'Network Error' };
+
+  it('cache + network down: shows the cached data, banner on, no error', async () => {
+    writeSnapshot('k', ['stari'], 1000);
+    const { state, sink } = createSink<string[]>();
+    await runResource({
+      key: 'k',
+      load: () => Promise.reject(networkDown),
+      errorMessage: 'greska',
+      mode: 'initial',
+      gate: openGate(),
+      sink,
+    });
+    expect(state.data).toEqual(['stari']);
+    expect(state.lastUpdatedAt).toBe(1000);
+    expect(state.offline).toBe(true);
+    expect(state.error).toBeNull();
+  });
+
+  it('cache + API error (5xx): still banner, never passed off as fresh', async () => {
+    writeSnapshot('k', ['stari'], 1000);
+    const { state, sink } = createSink<string[]>();
+    await runResource({
+      key: 'k',
+      load: () => Promise.reject(serverDown),
+      errorMessage: 'greska',
+      mode: 'refresh',
+      gate: openGate(),
+      sink,
+    });
+    expect(state.data).toEqual(['stari']);
+    expect(state.offline).toBe(true);
+    expect(state.error).toBeNull();
+  });
+
+  it('no cache + network down: keeps the existing error message, no data', async () => {
+    const { state, sink } = createSink<string[]>();
+    await runResource({
+      key: 'k',
+      load: () => Promise.reject(networkDown),
+      errorMessage: 'greska',
+      mode: 'initial',
+      gate: openGate(),
+      sink,
+    });
+    expect(state.data).toBeNull();
+    expect(state.error).toBe('Nema internet konekcije i nema sačuvanih podataka.');
+  });
+
+  it('no cache + API error: keeps the screen error message', async () => {
+    const { state, sink } = createSink<string[]>();
+    await runResource({
+      key: 'k',
+      load: () => Promise.reject(serverDown),
+      errorMessage: 'greska',
+      mode: 'initial',
+      gate: openGate(),
+      sink,
+    });
+    expect(state.data).toBeNull();
+    expect(state.offline).toBe(false);
+    expect(state.error).toBe('greska');
+  });
+
+  it('a later success clears the banner and replaces the data', async () => {
+    writeSnapshot('k', ['stari'], 1000);
+    const { state, sink } = createSink<string[]>();
+    const gate = openGate();
+    await runResource({
+      key: 'k',
+      load: () => Promise.reject(networkDown),
+      errorMessage: 'greska',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+    expect(state.offline).toBe(true);
+    await runResource({
+      key: 'k',
+      load: () => Promise.resolve(['novi']),
+      errorMessage: 'greska',
+      mode: 'refresh',
+      gate,
+      sink,
+      now: () => 5000,
+    });
+    expect(state.offline).toBe(false);
+    expect(state.data).toEqual(['novi']);
+    expect(state.lastUpdatedAt).toBe(5000);
+  });
+});
+
+function openGate(): CommitGate {
+  const gate = new CommitGate();
+  gate.open();
+  return gate;
+}

@@ -81,6 +81,11 @@ export function formatClock(timestamp: number | string | Date): string {
   return `${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
 }
 
+/** "20:14" — the banner label for cached data. */
+export function formatClockShort(timestamp: number): string {
+  return formatClock(timestamp).slice(0, 5);
+}
+
 export interface DescribeFreshnessOptions {
   /** Epoch-ms of the last SUCCESSFUL fetch, or null if nothing loaded yet. */
   lastUpdatedAt: number | null;
@@ -102,13 +107,13 @@ export function describeFreshness({
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
 }: DescribeFreshnessOptions): Freshness {
   if (offline) {
+    if (lastUpdatedAt === null) {
+      return { state: 'offline', label: 'OFFLINE PODACI', detail: 'Nema keširanih podataka' };
+    }
     return {
       state: 'offline',
-      label: 'OFFLINE PODACI',
-      detail:
-        lastUpdatedAt === null
-          ? 'Nema keširanih podataka'
-          : `Poslednje ažuriranje: ${formatClock(lastUpdatedAt)}`,
+      label: `Podaci od ${formatClockShort(lastUpdatedAt)}`,
+      detail: 'Prikazani su poslednji učitani podaci, do sledećeg uspešnog osvežavanja.',
     };
   }
 

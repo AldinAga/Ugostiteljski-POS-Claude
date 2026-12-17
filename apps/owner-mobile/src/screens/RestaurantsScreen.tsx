@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -15,57 +15,31 @@ import { useBackToTop } from '../components/BackToTop';
 import { restaurantsApi } from '../api/restaurantsApi';
 import { RestaurantListItem } from '../types';
 import { formatCurrency } from '../utils';
-import { classifyApiError } from '../api/apiErrors';
+import { useResource } from '../hooks/useResource';
+import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { NotEntitledState } from '../components/ScreenState';
 
 export function RestaurantsScreen() {
   const { theme } = useTheme();
   const { scrollProps, button } = useBackToTop();
-  const [restaurants, setRestaurants] = useState<RestaurantListItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [notEntitled, setNotEntitled] = useState(false);
+  // The term the list was last loaded for; typing alone must not refetch.
+  const [submitted, setSubmitted] = useState('');
 
-  const loadRestaurants = useCallback(async (searchTerm?: string) => {
-    try {
-      setError(null);
-      const result = await restaurantsApi.list({
-        search: searchTerm || undefined,
-        pageSize: 50,
-      });
-      setRestaurants(result.items);
-      setNotEntitled(false);
-    } catch (err) {
-      if (classifyApiError(err) === 'not_entitled') {
-        // Same rule as useResource: a plan gate is not a retryable error, and
-        // the previous list must not stay on screen as if it were current.
-        setRestaurants([]);
-        setNotEntitled(true);
-        return;
-      }
-      console.error('Failed to load restaurants:', err);
-      setError('Nije moguće učitati restorane.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const res = useResource<RestaurantListItem[]>({
+    key: `restaurants:${submitted}`,
+    errorMessage: 'Nije moguće učitati restorane.',
+    load: async () =>
+      (await restaurantsApi.list({ search: submitted || undefined, pageSize: 50 })).items,
+  });
+  const restaurants = res.data ?? [];
+  const loading = res.loading;
+  const refreshing = res.refreshing;
+  const error = res.error;
+  const notEntitled = res.notEntitled;
 
-  useEffect(() => {
-    void loadRestaurants();
-  }, [loadRestaurants]);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await loadRestaurants(search);
-  }, [loadRestaurants, search]);
-
-  const onSearchSubmit = useCallback(() => {
-    setLoading(true);
-    void loadRestaurants(search);
-  }, [loadRestaurants, search]);
+  const onRefresh = useCallback(() => res.refresh(), [res]);
+  const onSearchSubmit = useCallback(() => setSubmitted(search.trim()), [search]);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -136,10 +110,12 @@ export function RestaurantsScreen() {
         </TouchableOpacity>
       </View>
 
+      <DataFreshnessBar lastUpdatedAt={res.lastUpdatedAt} offline={res.offline} />
+
       {error ? (
         <View style={styles.errorBanner}>
           <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
-          <TouchableOpacity onPress={() => void loadRestaurants(search)}>
+          <TouchableOpacity onPress={() => void res.reload()}>
             <Text style={[styles.retryText, { color: theme.colors.accentText }]}>
               Pokušaj ponovo
             </Text>
