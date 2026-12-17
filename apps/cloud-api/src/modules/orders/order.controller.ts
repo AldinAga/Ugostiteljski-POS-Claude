@@ -102,7 +102,7 @@ export class OrderController {
       priceSource: 'catalog',
       discountAllowed,
       // From the token claim, never the body: a guest may not add to an order a till adopted.
-      guest: !!request.guestTableId,
+      guestTableId: request.guestTableId,
     });
   }
 
@@ -123,7 +123,7 @@ export class OrderController {
       tenantId: request.tenantId,
       employeeId: body.employeeId,
       expectedRevision: body.expectedRevision,
-      guest: !!request.guestTableId,
+      guestTableId: request.guestTableId,
     });
   }
 

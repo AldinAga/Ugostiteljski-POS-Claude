@@ -692,14 +692,16 @@ export interface StockCount {
 
 export interface StockCountLine {
   id: string;
-  stockCountId: string;
+  stockCountId?: string;
+  name?: string;
+  sku?: string | null;
   inventoryProductId: string;
   systemQuantity: string | number;
   countedQuantity?: string | number | null;
   variance?: string | number | null;
   note?: string | null;
-  createdAt: string;
-  updatedAt: string;
+  createdAt?: string;
+  updatedAt?: string;
   inventoryProduct?: InventoryProduct;
 }
 

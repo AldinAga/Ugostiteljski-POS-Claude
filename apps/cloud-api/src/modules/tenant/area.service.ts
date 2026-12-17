@@ -91,6 +91,7 @@ export class AreaService {
         )
       )
       .limit(1);
+    if (!area) throw new NotFoundException('Area not found');
     return area;
   }
 
@@ -141,11 +142,12 @@ export class AreaService {
         )
       )
       .returning();
+    if (!area) throw new NotFoundException('Area not found');
     return area;
   }
 
   async delete(id: string, tenantId: string) {
-    await this.db
+    const rows = await this.db
       .update(schema.areas)
       .set({ isActive: false, updatedAt: new Date() })
       .where(
@@ -153,6 +155,9 @@ export class AreaService {
           eq(schema.areas.id, id),
           inArray(schema.areas.locationId, this.tenantLocationIds(tenantId))
         )
-      );
+      )
+      .returning({ id: schema.areas.id });
+    // A foreign id matches no row; 404 instead of a silent 204.
+    if (rows.length === 0) throw new NotFoundException('Area not found');
   }
 }

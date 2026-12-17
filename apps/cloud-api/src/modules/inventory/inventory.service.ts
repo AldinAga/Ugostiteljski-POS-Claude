@@ -120,6 +120,26 @@ export class InventoryService {
     }
   }
 
+  private async ensureLocation(id: string, tenantId: string) {
+    const [row] = await this.db
+      .select({ id: schema.locations.id })
+      .from(schema.locations)
+      .where(and(eq(schema.locations.id, id), eq(schema.locations.tenantId, tenantId)));
+    if (!row) {
+      throw new NotFoundException('Location not found');
+    }
+  }
+
+  // The generic update endpoints take an untyped body (no DTO), so spreading it into
+  // .set() let a caller rewrite tenant_id / id / status. Copy only the named columns.
+  private pick<T extends object, K extends keyof T>(data: T, keys: readonly K[]): Partial<T> {
+    const out: Partial<T> = {};
+    for (const key of keys) {
+      if (data[key] !== undefined) out[key] = data[key];
+    }
+    return out;
+  }
+
   private async ensureUom(id: string, tenantId: string) {
     const [row] = await this.db
       .select()
@@ -170,7 +190,7 @@ export class InventoryService {
     const [row] = await this.db
       .update(schema.unitsOfMeasure)
       .set({
-        ...data,
+        ...this.pick(data, ['name', 'abbreviation', 'isBaseUnit', 'isActive']),
         conversionFactorToBase:
           data.conversionFactorToBase !== undefined
             ? String(data.conversionFactorToBase)
@@ -206,6 +226,7 @@ export class InventoryService {
     locationId?: string;
     isActive?: boolean;
   }) {
+    if (data.locationId) await this.ensureLocation(data.locationId, data.tenantId);
     try {
       const [row] = await this.db
         .insert(schema.warehouses)
@@ -254,8 +275,13 @@ export class InventoryService {
       isActive?: boolean;
     }
   ) {
+    if (data.locationId) await this.ensureLocation(data.locationId, tenantId);
     const where = and(eq(schema.warehouses.id, id), eq(schema.warehouses.tenantId, tenantId));
-    const [row] = await this.db.update(schema.warehouses).set(data).where(where).returning();
+    const [row] = await this.db
+      .update(schema.warehouses)
+      .set(this.pick(data, ['name', 'code', 'locationId', 'isActive']))
+      .where(where)
+      .returning();
     if (!row) {
       throw new NotFoundException('Warehouse not found');
     }
@@ -334,7 +360,15 @@ export class InventoryService {
     }
   ) {
     const where = and(eq(schema.suppliers.id, id), eq(schema.suppliers.tenantId, tenantId));
-    const [row] = await this.db.update(schema.suppliers).set(data).where(where).returning();
+    // `phone` is the API name; the column is contact_phone (the raw spread dropped it silently).
+    const [row] = await this.db
+      .update(schema.suppliers)
+      .set({
+        ...this.pick(data, ['name', 'code', 'contactEmail', 'address']),
+        contactPhone: data.phone,
+      })
+      .where(where)
+      .returning();
     if (!row) {
       throw new NotFoundException('Supplier not found');
     }
@@ -369,6 +403,7 @@ export class InventoryService {
     isPerishable?: boolean;
     isTracked?: boolean;
   }) {
+    await this.ensureUom(data.unitOfMeasureId, data.tenantId);
     const [row] = await this.db
       .insert(schema.inventoryProducts)
       .values({
@@ -462,6 +497,7 @@ export class InventoryService {
       isTracked?: boolean;
     }
   ) {
+    if (data.unitOfMeasureId) await this.ensureUom(data.unitOfMeasureId, tenantId);
     const where = and(
       eq(schema.inventoryProducts.id, id),
       eq(schema.inventoryProducts.tenantId, tenantId)
@@ -469,7 +505,19 @@ export class InventoryService {
     const [row] = await this.db
       .update(schema.inventoryProducts)
       .set({
-        ...data,
+        ...this.pick(data, [
+          'name',
+          'sku',
+          'barcode',
+          'category',
+          'description',
+          'purchasePriceMinor',
+          'defaultCostMinor',
+          'unitOfMeasureId',
+          'isActive',
+          'isPerishable',
+          'isTracked',
+        ]),
         reorderLevel: data.reorderLevel !== undefined ? String(data.reorderLevel) : undefined,
       })
       .where(where)
@@ -1284,24 +1332,52 @@ export class InventoryService {
     data: {
       supplierId?: string;
       warehouseId?: string;
-      expectedDeliveryDate?: Date;
+      expectedDeliveryDate?: Date | string;
       note?: string;
-      status?: string;
     }
   ) {
-    const where = and(
-      eq(schema.purchaseOrders.id, id),
-      eq(schema.purchaseOrders.tenantId, tenantId)
-    );
+    if (data.supplierId) await this.ensureSupplier(this.db, data.supplierId, tenantId);
+    if (data.warehouseId) await this.ensureWarehouse(this.db, data.warehouseId, tenantId);
+
+    // Status is never writable here (submit / receive / cancel own the transitions), and
+    // only a draft is editable — the status predicate in the UPDATE is the guard.
     const [order] = await this.db
       .update(schema.purchaseOrders)
-      .set(data as Partial<typeof schema.purchaseOrders.$inferInsert>)
-      .where(where)
+      .set({
+        ...this.pick(data, ['supplierId', 'warehouseId', 'note']),
+        expectedDeliveryDate:
+          data.expectedDeliveryDate !== undefined ? new Date(data.expectedDeliveryDate) : undefined,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(schema.purchaseOrders.id, id),
+          eq(schema.purchaseOrders.tenantId, tenantId),
+          eq(schema.purchaseOrders.status, 'draft')
+        )
+      )
       .returning();
     if (!order) {
-      throw new NotFoundException('Purchase order not found');
+      await this.throwPurchaseOrderNotDraft(id, tenantId, 'edited');
     }
     return order;
+  }
+
+  /** Called when a draft-only claim matched no row: 404 if the order is not this
+   *  tenant's, otherwise 409 naming the status that blocked it. */
+  private async throwPurchaseOrderNotDraft(
+    id: string,
+    tenantId: string,
+    action: string
+  ): Promise<never> {
+    const [existing] = await this.db
+      .select({ status: schema.purchaseOrders.status })
+      .from(schema.purchaseOrders)
+      .where(and(eq(schema.purchaseOrders.id, id), eq(schema.purchaseOrders.tenantId, tenantId)));
+    if (!existing) throw new NotFoundException('Purchase order not found');
+    throw new ConflictException(
+      `Purchase order cannot be ${action} in status '${existing.status}' (only a draft)`
+    );
   }
 
   async deletePurchaseOrder(id: string, tenantId: string) {
@@ -1317,47 +1393,38 @@ export class InventoryService {
   }
 
   async submitPurchaseOrder(id: string, tenantId: string) {
-    const where = and(
-      eq(schema.purchaseOrders.id, id),
-      eq(schema.purchaseOrders.tenantId, tenantId)
-    );
-    // Read the prior status BEFORE the update purely so the notification
-    // producer below can distinguish a real "now awaiting receipt" CROSSING
-    // from a re-submit of an order that was already submitted (this UPDATE's
-    // WHERE deliberately has no status predicate — that pre-existing behavior
-    // is left untouched). Mirrors raiseStockThresholdEvents' crossing
-    // discipline: only an actual transition raises an alert.
-    const [before] = await this.db
-      .select({ status: schema.purchaseOrders.status })
-      .from(schema.purchaseOrders)
-      .where(where);
-
+    // Claim draft -> submitted in the UPDATE itself. Without the status predicate a
+    // received or cancelled order could be re-submitted and then received again.
     const [order] = await this.db
       .update(schema.purchaseOrders)
       .set({ status: 'submitted', orderedAt: new Date() })
-      .where(where)
+      .where(
+        and(
+          eq(schema.purchaseOrders.id, id),
+          eq(schema.purchaseOrders.tenantId, tenantId),
+          eq(schema.purchaseOrders.status, 'draft')
+        )
+      )
       .returning();
     if (!order) {
-      throw new NotFoundException('Purchase order not found');
+      await this.throwPurchaseOrderNotDraft(id, tenantId, 'submitted');
     }
 
-    if (before?.status !== 'submitted') {
-      await this.raiseProcurementEvent({
-        tenantId,
-        eventType: 'procurement.po_awaiting_receipt',
-        dedupKey: `procurement.po_awaiting_receipt:${id}`,
-        locationId: order.locationId ?? undefined,
-        title: `Narudžbenica #${order.orderNumber} čeka prijem`,
-        body: `Narudžbenica #${order.orderNumber} je poslata dobavljaču i čeka prijem robe.`,
-        payload: {
-          purchaseOrderId: id,
-          orderNumber: order.orderNumber,
-          supplierId: order.supplierId,
-          warehouseId: order.warehouseId,
-          expectedDeliveryDate: order.expectedDeliveryDate ?? null,
-        },
-      });
-    }
+    await this.raiseProcurementEvent({
+      tenantId,
+      eventType: 'procurement.po_awaiting_receipt',
+      dedupKey: `procurement.po_awaiting_receipt:${id}`,
+      locationId: order.locationId ?? undefined,
+      title: `Narudžbenica #${order.orderNumber} čeka prijem`,
+      body: `Narudžbenica #${order.orderNumber} je poslata dobavljaču i čeka prijem robe.`,
+      payload: {
+        purchaseOrderId: id,
+        orderNumber: order.orderNumber,
+        supplierId: order.supplierId,
+        warehouseId: order.warehouseId,
+        expectedDeliveryDate: order.expectedDeliveryDate ?? null,
+      },
+    });
 
     return order;
   }
@@ -1639,10 +1706,22 @@ export class InventoryService {
     warehouseId: string;
     purchaseOrderId?: string;
     supplierId?: string;
-    status?: string;
     totalMinor: number;
   }) {
     await this.ensureWarehouse(this.db, data.warehouseId, data.tenantId);
+    if (data.supplierId) await this.ensureSupplier(this.db, data.supplierId, data.tenantId);
+    if (data.purchaseOrderId) {
+      const [po] = await this.db
+        .select({ id: schema.purchaseOrders.id })
+        .from(schema.purchaseOrders)
+        .where(
+          and(
+            eq(schema.purchaseOrders.id, data.purchaseOrderId),
+            eq(schema.purchaseOrders.tenantId, data.tenantId)
+          )
+        );
+      if (!po) throw new NotFoundException('Purchase order not found');
+    }
     const receiptNumber = await this.nextStockReceiptNumber(data.tenantId);
     const [row] = await this.db
       .insert(schema.stockReceipts)
@@ -1653,7 +1732,8 @@ export class InventoryService {
         purchaseOrderId: data.purchaseOrderId,
         supplierId: data.supplierId,
         receiptNumber,
-        status: (data.status as typeof schema.stockReceipts.$inferInsert.status) ?? 'draft',
+        // Always a draft: postStockReceipt is the only way to 'posted'.
+        status: 'draft',
         totalMinor: data.totalMinor,
         receivedAt: new Date(),
       })
@@ -1723,6 +1803,72 @@ export class InventoryService {
     return row;
   }
 
+  /** Count header plus its lines, each with the product's name/sku for display. */
+  async getStockCountWithLines(id: string, tenantId: string) {
+    const count = await this.getStockCount(id, tenantId); // tenant-scoped, 404 otherwise
+    const lines = await this.db
+      .select()
+      .from(schema.stockCountLines)
+      .where(eq(schema.stockCountLines.stockCountId, id));
+    if (lines.length === 0) return { ...count, lines: [] };
+
+    // The products are tenant-filtered too: a line must never surface a product from another
+    // tenant even if one was somehow linked (the lines table carries no tenant column).
+    const products = await this.db
+      .select({
+        id: schema.inventoryProducts.id,
+        name: schema.inventoryProducts.name,
+        sku: schema.inventoryProducts.sku,
+      })
+      .from(schema.inventoryProducts)
+      .where(
+        and(
+          eq(schema.inventoryProducts.tenantId, tenantId),
+          inArray(
+            schema.inventoryProducts.id,
+            lines.map((l: any) => l.inventoryProductId)
+          )
+        )
+      );
+    const byId = new Map<string, { name: string; sku: string | null }>(
+      products.map((p: any) => [p.id, p])
+    );
+    return {
+      ...count,
+      lines: lines
+        .filter((l: any) => byId.has(l.inventoryProductId))
+        .map((l: any) => ({
+          id: l.id,
+          inventoryProductId: l.inventoryProductId,
+          name: byId.get(l.inventoryProductId)!.name,
+          sku: byId.get(l.inventoryProductId)!.sku ?? null,
+          systemQuantity: l.systemQuantity,
+          countedQuantity: l.countedQuantity,
+          variance: l.variance,
+          note: l.note ?? null,
+        }))
+        .sort((a: any, b: any) => a.name.localeCompare(b.name)),
+    };
+  }
+
+  /** draft -> in_progress. The UPDATE is the guard, so two starts cannot both win. */
+  async startStockCount(id: string, tenantId: string) {
+    const where = and(
+      eq(schema.stockCounts.id, id),
+      eq(schema.stockCounts.tenantId, tenantId),
+      eq(schema.stockCounts.status, 'draft')
+    );
+    const [row] = await this.db
+      .update(schema.stockCounts)
+      .set({ status: 'in_progress', countedAt: new Date() })
+      .where(where)
+      .returning();
+    if (!row) {
+      throw new NotFoundException('Stock count not found or cannot be started');
+    }
+    return row;
+  }
+
   async listStockCounts(
     tenantId: string,
     params?: {
@@ -1749,40 +1895,70 @@ export class InventoryService {
     data: {
       inventoryProductId: string;
       countedQuantity: number;
-      systemQuantity?: number;
+      note?: string;
     }
   ) {
-    // stockCountLines has no tenantId column of its own — verify the parent
-    // stock count belongs to this tenant before writing the line.
-    await this.getStockCount(stockCountId, tenantId);
-    await this.ensureInventoryProduct(this.db, data.inventoryProductId, tenantId);
+    return this.db.transaction(async (tx: any) => {
+      // Lock the count so complete/post cannot slip in between the status check and the write.
+      // stockCountLines has no tenantId column of its own: the parent's tenant filter is what
+      // scopes the line.
+      const [count] = await tx
+        .select()
+        .from(schema.stockCounts)
+        .where(
+          and(eq(schema.stockCounts.id, stockCountId), eq(schema.stockCounts.tenantId, tenantId))
+        )
+        .for('update');
+      if (!count) {
+        throw new NotFoundException('Stock count not found');
+      }
+      if (count.status !== 'in_progress') {
+        throw new ConflictException('Stock count is not in progress');
+      }
+      await this.ensureInventoryProduct(tx, data.inventoryProductId, tenantId);
 
-    const variance =
-      data.systemQuantity !== undefined ? data.countedQuantity - data.systemQuantity : undefined;
+      // The book quantity comes from the stock levels of THIS count's warehouse, never from the
+      // client: a caller-supplied figure would let a counter pick the variance that gets posted
+      // as a stock correction. No level row yet means nothing on hand.
+      const [level] = await tx
+        .select({ quantityOnHand: schema.inventoryLevels.quantityOnHand })
+        .from(schema.inventoryLevels)
+        .where(
+          and(
+            eq(schema.inventoryLevels.tenantId, tenantId),
+            eq(schema.inventoryLevels.warehouseId, count.warehouseId),
+            eq(schema.inventoryLevels.inventoryProductId, data.inventoryProductId)
+          )
+        );
+      const systemQuantity = this.num(level?.quantityOnHand ?? 0);
+      const variance = data.countedQuantity - systemQuantity;
 
-    const [row] = await this.db
-      .insert(schema.stockCountLines)
-      .values({
-        id: lineId,
-        stockCountId,
-        inventoryProductId: data.inventoryProductId,
-        systemQuantity: data.systemQuantity !== undefined ? String(data.systemQuantity) : '0',
-        countedQuantity: String(data.countedQuantity),
-        variance: variance !== undefined ? String(variance) : undefined,
-      })
-      .onConflictDoUpdate({
-        target: [schema.stockCountLines.stockCountId, schema.stockCountLines.inventoryProductId],
-        set: {
+      const [row] = await tx
+        .insert(schema.stockCountLines)
+        .values({
+          id: lineId,
+          stockCountId,
+          inventoryProductId: data.inventoryProductId,
+          systemQuantity: String(systemQuantity),
           countedQuantity: String(data.countedQuantity),
-          ...(data.systemQuantity !== undefined
-            ? { systemQuantity: String(data.systemQuantity) }
-            : {}),
-          ...(variance !== undefined ? { variance: String(variance) } : {}),
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-    return row;
+          variance: String(variance),
+          note: data.note,
+        })
+        .onConflictDoUpdate({
+          target: [schema.stockCountLines.stockCountId, schema.stockCountLines.inventoryProductId],
+          // Re-counting refreshes the book figure too, so counted and system are read at the
+          // same moment and the variance stays meaningful.
+          set: {
+            systemQuantity: String(systemQuantity),
+            countedQuantity: String(data.countedQuantity),
+            variance: String(variance),
+            ...(data.note !== undefined ? { note: data.note } : {}),
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+      return row;
+    });
   }
 
   async completeStockCount(id: string, tenantId: string) {
