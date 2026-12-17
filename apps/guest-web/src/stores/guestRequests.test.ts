@@ -5,13 +5,8 @@ vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
-import {
-  GUEST_REQUEST_ERROR,
-  buttonLabel,
-  hasOpenRequest,
-  phaseOf,
-  useGuestRequestStore,
-} from './guestRequests';
+import { setLang } from '@/i18n';
+import { buttonLabel, hasOpenRequest, phaseOf, useGuestRequestStore } from './guestRequests';
 
 const post = apiClient.post as unknown as ReturnType<typeof vi.fn>;
 const get = apiClient.get as unknown as ReturnType<typeof vi.fn>;
@@ -37,6 +32,7 @@ const row = (over: Record<string, unknown>) => ({
 
 describe('guest request store', () => {
   beforeEach(() => {
+    setLang('sr');
     useGuestRequestStore.getState().reset();
     post.mockReset();
     get.mockReset();
@@ -84,7 +80,7 @@ describe('guest request store', () => {
     post.mockRejectedValueOnce(httpError(503));
     await useGuestRequestStore.getState().send('request_bill');
     const s = useGuestRequestStore.getState();
-    expect(s.errors.request_bill).toBe(GUEST_REQUEST_ERROR);
+    expect(s.errors.request_bill).toBe('Nije uspelo — pokušajte ponovo');
     expect(phaseOf(s, 'request_bill')).toBe('idle');
 
     post.mockResolvedValueOnce(row({ type: 'request_bill' }));

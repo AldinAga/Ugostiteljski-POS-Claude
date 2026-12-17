@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
+import { t } from '@/i18n';
 
 export interface Category {
   id: string;
@@ -72,11 +73,9 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
         }),
       ]);
       set({ categories, products: productsPage.data, isLoading: false, loaded: true });
-    } catch (err) {
-      set({
-        isLoading: false,
-        error: err instanceof Error ? err.message : 'Neuspešno učitavanje menija.',
-      });
+    } catch {
+      // Axios's own message is English and not for guests; show the translated generic one.
+      set({ isLoading: false, error: t('menu.loadFailed') });
     }
   },
 }));

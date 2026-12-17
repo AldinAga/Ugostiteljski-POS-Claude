@@ -1,3 +1,5 @@
+import { useT } from '@/i18n';
+
 /**
  * App logomark: a rounded badge with a fork/knife glyph plus the wordmark, used as the
  * DEFAULT when a tenant has not uploaded their own logo (admin-web Settings > Organizacija).
@@ -18,12 +20,13 @@ export function Logo({
   /** Replaces the default "Ugostiteljski POS" wordmark text when the tenant is known. */
   tenantName?: string;
 }) {
+  const { t } = useT();
   return (
     <span className={`logo${className ? ` ${className}` : ''}`}>
       {logoUrl ? (
         <img
           src={logoUrl}
-          alt={tenantName ? `${tenantName} logo` : 'Logo restorana'}
+          alt={tenantName ? t('logo.altNamed', { name: tenantName }) : t('logo.alt')}
           className="logo-mark logo-mark-image"
         />
       ) : (
