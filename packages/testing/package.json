@@ -58,8 +58,8 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "@testcontainers/postgresql": "^10.13.2",
-    "testcontainers": "^10.13.2",
+    "@testcontainers/postgresql": "^11.14.0",
+    "testcontainers": "^11.14.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^20.14.10",
     "@types/pg": "^8.11.10",
