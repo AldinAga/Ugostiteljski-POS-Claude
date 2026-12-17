@@ -1600,7 +1600,9 @@ export const unitsOfMeasure = pgTable(
     name: varchar('name', { length: 150 }).notNull(),
     abbreviation: varchar('abbreviation', { length: 20 }).notNull(),
     type: unitTypeEnum('type').notNull().default('count'),
-    // Self-reference for unit conversion: 1 base unit == conversionFactorToBase of this unit.
+    // Self-reference for unit conversion: ONE of this unit equals conversionFactorToBase of the base
+    // unit (gram: 0.001 of kilogram), so quantity in base = quantity * factor. Confirmed on the
+    // demo seed and on staging (G 0.001 -> KG, ML 0.001 -> L).
     // Plain uuid (no inline FK) to avoid a TypeScript circular-inference cycle; linked via relations.
     baseUnitId: uuid('base_unit_id'),
     conversionFactorToBase: numeric('conversion_factor_to_base', { precision: 20, scale: 6 }),
