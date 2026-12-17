@@ -393,6 +393,20 @@
       "when": 1790300000000,
       "tag": "0055_modifier_group_unlimited_max_select",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1790500000000,
+      "tag": "0057_inventory_levels_average_cost_micro",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1790600000000,
+      "tag": "0058_order_item_cogs",
+      "breakpoints": true
     }
   ]
 }

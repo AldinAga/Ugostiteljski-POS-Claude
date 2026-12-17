@@ -855,5 +855,49 @@ export async function writeDemoScenario(
     }))
   );
 
+  // One COGS snapshot (migration 0058) so the demo's margin screens have a costed row to show:
+  // the first item of the first closed order, one unit of the first stock item at its cost.
+  // A fixed illustration, not derived from a recipe.
+  const cogsOrder = s.orders.find((o) => o.status === 'closed' && o.items.length > 0);
+  const cogsStock = s.inventory.items[0];
+  if (cogsOrder && cogsStock) {
+    const it = cogsOrder.items[0]!;
+    const cogsId = key('cogs', it.key);
+    await insert(schema.orderItemCogs, 'order_item_cogs', [
+      {
+        id: cogsId,
+        tenantId,
+        locationId,
+        orderId: key('order', cogsOrder.key),
+        orderItemId: key('item', it.key),
+        kind: 'sale',
+        productId: key('prod', it.productKey),
+        productName: it.productName,
+        quantitySold: it.quantity,
+        businessDate,
+        employeeId: key('emp', cogsOrder.employeeKey),
+        costStatus: 'costed',
+        cogsMinor: BigInt(cogsStock.costMinor) * BigInt(it.quantity),
+        occurredAt: cogsOrder.closedAt ?? ts,
+        createdAt: ts,
+      },
+    ]);
+    await insert(schema.orderItemCogsLines, 'order_item_cogs_lines', [
+      {
+        id: key('cogsline', it.key),
+        tenantId,
+        cogsId,
+        inventoryProductId: key('inv', cogsStock.key),
+        inventoryProductName: cogsStock.name,
+        warehouseId,
+        quantityConsumed: String(it.quantity),
+        quantityPerUnit: '1',
+        unitCostMicro: BigInt(cogsStock.costMinor) * 1_000_000n,
+        costBasis: 'average',
+        costMicro: BigInt(cogsStock.costMinor) * BigInt(it.quantity) * 1_000_000n,
+      },
+    ]);
+  }
+
   return { counts };
 }
