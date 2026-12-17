@@ -17,7 +17,7 @@ from the allowlist in the same change. The order below is the order of the pull 
 | ----- | ------------------------------------------------------------------ | -------------------------- |
 | 1     | react-router 7                                                     | before production, 2026-12 |
 | 2     | zod 4 and the unused copy in admin-web                             | before production, 2026-12 |
-| 3     | testcontainers to devDependencies, undici and busboy               | before production, 2026-12 |
+| 3     | undici and busboy via testcontainers 11 (done in #113)             | done 2026-12-17            |
 | 4     | tar 8 and image-size 2 (Expo/RN chain, checked with `expo export`) | before production, 2026-12 |
 | 5     | Vite 6 with a newer vitest (after 1 and 2, same web apps)          | before production, 2026-12 |
 
@@ -26,17 +26,15 @@ from the allowlist in the same change. The order below is the order of the pull 
 How to read it: "prod runtime" means code that runs inside a deployed service or inside the browser of a
 user. "Build tool" means a CLI that runs on a developer or CI machine and is never shipped.
 
-| Package         | Resolved now | Fixed in | Allowlist rows | Who pulls it in (prod dependency graph)                                                               | Where it runs              | Vulnerable code reachable?                                         | Break risk | Order |
-| --------------- | ------------ | -------- | -------------- | ----------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------ | ---------- | ----- |
-| react-router    | 6.30.6       | 7.18.3   | 4              | `react-router-dom` in pos-web, kds-web, guest-web                                                     | prod runtime (browser)     | Partly: the trailing-slash ReDoS yes (any URL), the other three no | low        | 1     |
-| zod             | 3.25.76      | 4.6.6    | 1              | direct in cloud-api, cloud-worker, packages/config (admin-web declares it, never imports it)          | prod runtime (server boot) | No: only startup config validation, no collection schemas          | low        | 2     |
-| undici          | 5.29.0       | 6.29.1   | 16             | `packages/testing` > `testcontainers` (the 7.30.1 in site-gateway is already patched)                 | test run only              | No production path                                                 | low        | 3     |
-| @fastify/busboy | 2.1.1        | 3.2.2    | 2              | only through the same `testcontainers > undici` path                                                  | test run only              | No production path                                                 | low        | 3     |
-| tar             | 6.2.1        | 8.0.2    | 25             | owner-mobile > `expo` > `@expo/cli`                                                                   | build tool                 | Only if someone extracts an untrusted archive with the Expo CLI    | medium     | 4     |
-| image-size      | 1.2.1        | 2.0.3    | 2              | owner-mobile and packages/ui-mobile > `react-native` > `@react-native/community-cli-plugin` > `metro` | build tool                 | Only if a malicious image is added to the app's assets and bundled | medium     | 4     |
+| Package      | Resolved now | Fixed in | Allowlist rows | Who pulls it in (prod dependency graph)                                                               | Where it runs              | Vulnerable code reachable?                                         | Break risk | Order |
+| ------------ | ------------ | -------- | -------------- | ----------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------ | ---------- | ----- |
+| react-router | 6.30.6       | 7.18.3   | 4              | `react-router-dom` in pos-web, kds-web, guest-web                                                     | prod runtime (browser)     | Partly: the trailing-slash ReDoS yes (any URL), the other three no | low        | 1     |
+| zod          | 3.25.76      | 4.6.6    | 1              | direct in cloud-api, cloud-worker, packages/config (admin-web declares it, never imports it)          | prod runtime (server boot) | No: only startup config validation, no collection schemas          | low        | 2     |
+| tar          | 6.2.1        | 8.0.2    | 25             | owner-mobile > `expo` > `@expo/cli`                                                                   | build tool                 | Only if someone extracts an untrusted archive with the Expo CLI    | medium     | 4     |
+| image-size   | 1.2.1        | 2.0.3    | 2              | owner-mobile and packages/ui-mobile > `react-native` > `@react-native/community-cli-plugin` > `metro` | build tool                 | Only if a malicious image is added to the app's assets and bundled | medium     | 4     |
 
-Row counts come from the table in `audit-exceptions.md`. Together these six packages account for 50 of
-its rows.
+Row counts come from the table in `audit-exceptions.md`. Together these four packages account for 32 of
+its rows. `undici` and `@fastify/busboy` (18 rows) left the table with #113, see section 3.
 
 ## How the "who pulls it in" column was produced
 
@@ -125,15 +123,14 @@ is test infrastructure. The `undici` 7.30.1 that `apps/site-gateway` resolves th
 **Exploitability: none in production.** The vulnerable code runs only when someone runs the test suites
 that use `@pos/testing`.
 
-**Break risk: low.** Two options, in order of preference:
+**Break risk: low.**
 
-1. Move `testcontainers` and `@testcontainers/postgresql` in `packages/testing` from `dependencies` to
-   `devDependencies`. They are test tools; `pnpm audit --prod` would then stop seeing them. This changes
-   what an install with `--prod` includes; check that no deployment image installs `packages/testing`.
-2. Upgrade `testcontainers` to a release whose `undici` is at least 6.29.1.
-
-**Not verified:** which `testcontainers` release first depends on a patched `undici`. Look it up before
-choosing option 2. Option 1 does not depend on it.
+**Done in #113 (master 4a5da7df).** `testcontainers` and `@testcontainers/postgresql` in
+`packages/testing` moved to `devDependencies` and went from `^10.13.2` to `^11.14.0`. Moving them alone was
+not enough: the dev audit (`pnpm audit --audit-level=high`) still walks dev dependencies and the allowlist is
+shared, so the 18 CVE ids could only be removed once `undici` itself was patched. `testcontainers` 11.14
+depends on `undici ^7.24.5`, which needs no `@fastify/busboy`. Version 12 needs Node 22.22 or newer and CI
+runs Node 20. Nothing in the repository imports `testcontainers` yet, so the major bump changed no code.
 
 ## 4. tar 6.2.1 to 8.0.2 and image-size 1.2.1 to 2.0.3
 
