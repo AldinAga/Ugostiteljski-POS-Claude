@@ -3389,3 +3389,41 @@ export const fiscalDocuments = pgTable(
     ),
   ]
 );
+
+// Per-location fiscal settings the cloud owns and a site gateway pulls (migration 0056). Today:
+// the storno amount above which the gateway demands a supervisor PIN. `version` counts every
+// admin write; the gateway acknowledges the version it stored (`appliedVersion`), so the admin
+// UI can say whether the till already enforces the number it shows. No row means threshold 0.
+export const fiscalLocationSettings = pgTable(
+  'fiscal_location_settings',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id, { onDelete: 'cascade' }),
+    stornoApprovalThresholdMinor: integer('storno_approval_threshold_minor').notNull().default(0),
+    version: integer('version').notNull().default(0),
+    // No FK: informational, and the employee may be deactivated or removed later.
+    updatedBy: uuid('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    appliedVersion: integer('applied_version'),
+    appliedAt: timestamp('applied_at', { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({
+      name: 'fiscal_location_settings_pk',
+      columns: [table.tenantId, table.locationId],
+    }),
+    check(
+      'fiscal_location_settings_threshold_chk',
+      sql`${table.stornoApprovalThresholdMinor} BETWEEN 0 AND 2147483647`
+    ),
+    check('fiscal_location_settings_version_chk', sql`${table.version} >= 0`),
+    check(
+      'fiscal_location_settings_applied_chk',
+      sql`${table.appliedVersion} IS NULL OR (${table.appliedVersion} >= 1 AND ${table.appliedVersion} <= ${table.version})`
+    ),
+  ]
+);
