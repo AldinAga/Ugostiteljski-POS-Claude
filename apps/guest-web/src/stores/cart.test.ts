@@ -5,6 +5,7 @@ vi.mock('@/api/client', () => ({ apiClient: { post: (...a: unknown[]) => post(..
 
 const { useCartStore } = await import('./cart');
 const { useSessionStore } = await import('./session');
+const { setLang } = await import('@/i18n');
 
 const ADOPTED = 'Porudžbinu sada vodi konobar — pozovite konobara';
 
@@ -18,6 +19,7 @@ function conflict(message: string) {
 describe('guest cart submit', () => {
   beforeEach(() => {
     post.mockReset();
+    setLang('sr');
     useCartStore.setState({ items: [], isSubmitting: false, error: null, lastOrderId: null });
     useSessionStore.setState({
       session: {

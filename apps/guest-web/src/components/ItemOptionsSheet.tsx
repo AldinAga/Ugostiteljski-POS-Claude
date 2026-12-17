@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Product } from '@/stores/catalog';
 import { formatMinor } from '@/utils/money';
+import { useT } from '@/i18n';
 import {
   defaultSelection,
   modifierDeltaMinor,
@@ -20,6 +21,7 @@ interface Props {
 
 /** Bottom sheet: the guest's choices (size, milk, extras) and a note for the kitchen. */
 export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
+  const { t } = useT();
   const groups = useMemo(() => sortedGroups(product.modifierGroups), [product]);
   const [selection, setSelection] = useState(() => defaultSelection(groups));
   const [note, setNote] = useState('');
@@ -51,9 +53,9 @@ export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
             const hint =
               group.maxSelect === 1
                 ? need
-                  ? 'Izaberite jedno'
-                  : 'Opciono'
-                : `${group.maxSelect === null ? 'Bez ograničenja' : `Do ${group.maxSelect}`}${need ? ` · najmanje ${Math.max(group.minSelect, 1)}` : ''}`;
+                  ? t('options.pickOne')
+                  : t('options.optional')
+                : `${group.maxSelect === null ? t('options.unlimited') : t('options.upTo', { max: group.maxSelect })}${need ? ` · ${t('options.atLeast', { min: Math.max(group.minSelect, 1) })}` : ''}`;
             return (
               <section
                 key={group.id}
@@ -98,14 +100,14 @@ export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
 
           <section className="option-group">
             <label className="option-group-title" htmlFor="guest-item-note">
-              Napomena <span className="option-group-hint">Opciono</span>
+              {t('options.note')} <span className="option-group-hint">{t('options.optional')}</span>
             </label>
             <input
               id="guest-item-note"
               className="option-note-input"
               type="text"
               maxLength={200}
-              placeholder="npr. bez luka, alergija na orahe"
+              placeholder={t('options.notePlaceholder')}
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
@@ -114,11 +116,11 @@ export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
 
         {tried && unmet.length > 0 && (
           <p className="option-error" role="alert">
-            Izaberite obavezne opcije.
+            {t('options.required')}
           </p>
         )}
         <button type="button" className="guest-submit-button" onClick={submit}>
-          Dodaj · {formatMinor(unit, currency)}
+          {t('options.add', { price: formatMinor(unit, currency) })}
         </button>
       </div>
     </>
