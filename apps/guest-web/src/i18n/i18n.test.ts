@@ -31,6 +31,19 @@ describe('translate', () => {
     expect(translate('en', 'menu.add', {})).toBe('Add {name}');
   });
 
+  it.each(['cart.added', 'cart.dialog', 'cart.pill', 'cart.pillCount', 'cart.title'] as const)(
+    'a11y key %s exists in every language and differs per language',
+    (key) => {
+      const texts = LANGS.map((l) => translate(l, key, { name: 'X', count: 2 }));
+      texts.forEach((x) => expect(x.trim()).not.toBe(''));
+      expect(translate('sr', 'cart.added', { name: 'Pizza' })).toBe('Dodato u korpu: Pizza');
+      expect(translate('en', 'cart.added', { name: 'Pizza' })).toBe('Added to cart: Pizza');
+      expect(translate('de', 'cart.added', { name: 'Pizza' })).toBe(
+        'Zum Warenkorb hinzugefügt: Pizza'
+      );
+    }
+  );
+
   it('picks the plural form by count', () => {
     expect(translate('sr', 'cart.pillCount', { count: 1 })).toBe('1 stavka u korpi');
     expect(translate('sr', 'cart.pillCount', { count: 3 })).toBe('3 stavke u korpi');
