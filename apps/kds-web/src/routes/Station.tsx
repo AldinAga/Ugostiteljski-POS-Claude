@@ -6,7 +6,9 @@ import { useBoardSync } from '@/hooks/useBoardSync';
 import { useFullscreen } from '@/hooks/useFullscreen';
 import { useInterval } from '@/hooks/useInterval';
 import { OrderCard } from '@/components/OrderCard';
+import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
+import { staleLabel } from '@/utils/staleLabel';
 import styles from './Station.module.css';
 
 export function Station() {
@@ -67,6 +69,7 @@ export function Station() {
 
   return (
     <div className={styles.page}>
+      <NewOrderAnnouncer />
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
           {!gateway && (
@@ -113,6 +116,12 @@ export function Station() {
           Stavke: <strong>{totalItems}</strong>
         </span>
         {error && <span className={styles.errorText}>{error}</span>}
+        {/* Orders stay on screen while offline; this tells the kitchen how old they are. */}
+        {!isConnected && lastUpdatedAt !== null && (
+          <span className={styles.errorText} role="status">
+            {staleLabel(lastUpdatedAt)}
+          </span>
+        )}
       </div>
 
       {!ready ? (

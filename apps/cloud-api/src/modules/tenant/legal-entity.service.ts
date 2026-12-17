@@ -1,4 +1,4 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, ConflictException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc } from 'drizzle-orm';
 
@@ -128,6 +128,7 @@ export class LegalEntityService {
       .set({ ...data, updatedAt: new Date() })
       .where(and(eq(schema.legalEntities.id, id), eq(schema.legalEntities.tenantId, tenantId)))
       .returning();
+    if (!entity) throw new NotFoundException('Legal entity not found');
     return entity;
   }
 
@@ -135,7 +136,7 @@ export class LegalEntityService {
     // Scoped existence check first: a cross-tenant id must not even confirm
     // whether the row exists, let alone whether it has linked locations.
     const entity = await this.findById(id, tenantId);
-    if (!entity) return;
+    if (!entity) throw new NotFoundException('Legal entity not found');
 
     // Check if any locations reference this legal entity
     const linkedLocations = await this.db
@@ -145,7 +146,9 @@ export class LegalEntityService {
       .limit(1);
 
     if (linkedLocations.length > 0) {
-      throw new Error('Cannot delete legal entity: locations are still associated with it');
+      throw new ConflictException(
+        'Cannot delete legal entity: locations are still associated with it'
+      );
     }
 
     // The DELETE itself also carries the tenant predicate — defence in depth

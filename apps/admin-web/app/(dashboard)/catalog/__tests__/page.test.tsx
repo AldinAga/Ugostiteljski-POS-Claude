@@ -71,6 +71,34 @@ describe('CatalogPage pristupačnost', () => {
     expect(screen.getByLabelText('Slika proizvoda')).toBeTruthy();
   });
 
+  it('modal proizvoda prebacuje fokus unutra, drži Tab u krugu, Escape zatvara i vraća fokus', () => {
+    render(<CatalogPage />);
+    const opener = screen.getByRole('button', { name: /Novi proizvod/ });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole('dialog', { name: 'Novi proizvod' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const buttons = within(dialog).getAllByRole('button');
+    const last = buttons[buttons.length - 1];
+    last.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(last);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('dugme Zatvori u modalu ima cilj dodira od najmanje 40px', () => {
+    render(<CatalogPage />);
+    fireEvent.click(screen.getByRole('button', { name: /Novi proizvod/ }));
+    const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Zatvori' });
+    expect(close.className).toMatch(/\bh-10\b/);
+    expect(close.className).toMatch(/\bw-10\b/);
+  });
+
   it('greška učitavanja ima role=alert', () => {
     state.error = true;
     render(<CatalogPage />);

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAS: podizanje staginga posle restarta</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --ink:#1b2230; --mute:#5b6577; --brand:#2f6df6; --ok:#1f9d61; --warn:#d9822b; --line:#e3e7ef; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12151c; --card:#1b2030; --ink:#eef1f7; --mute:#9aa4b8; --line:#2b3246; --brand:#6f9bff; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:18px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 96px; }
+  h1 { font-size:2rem; margin:0 0 8px; }
+  .lead { color:var(--mute); margin:0 0 28px; }
+  .step { display:grid; grid-template-columns:56px 1fr; gap:16px; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:20px; margin:0 0 16px; }
+  .num { width:56px; height:56px; border-radius:50%; background:var(--brand); color:#fff; display:grid; place-items:center; font-weight:700; font-size:1.5rem; }
+  .step h2 { margin:0 0 6px; font-size:1.2rem; }
+  .step p { margin:0; }
+  .pic { font-size:2.4rem; line-height:1; margin:0 0 6px; }
+  code, .box { font-family:ui-monospace, Consolas, monospace; background:rgba(127,127,127,.15); border-radius:8px; padding:2px 8px; }
+  .box { display:block; margin:10px 0 0; padding:12px 14px; word-break:break-all; user-select:all; }
+  .done { background:var(--ok); color:#fff; border-radius:18px; padding:18px 20px; margin-top:24px; }
+  .note { border-left:5px solid var(--warn); background:var(--card); border-radius:10px; padding:12px 16px; margin-top:24px; color:var(--mute); }
+  #top { position:fixed; right:max(16px, env(safe-area-inset-right)); bottom:max(16px, env(safe-area-inset-bottom)); width:52px; height:52px; border-radius:50%; border:0; background:var(--brand); color:#fff; font-size:1.4rem; cursor:pointer; opacity:0; pointer-events:none; transition:opacity .2s; }
+  #top.show { opacity:1; pointer-events:auto; }
+  #top:focus-visible { outline:3px solid var(--ink); outline-offset:3px; }
+  @media (prefers-reduced-motion: reduce) { #top { transition:none; } html { scroll-behavior:auto; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>🔌 Posle restarta NAS-a sve samo krene</h1>
+  <p class="lead">Dva dana nije radila provera licence, jer se tri programa nisu sama upalila. Ovaj zadatak ih pali redom, svaki put kad se NAS upali. Treba vam pet minuta u DSM-u.</p>
+
+  <section class="step"><div class="num">1</div><div>
+    <div class="pic">🖥️</div><h2>Otvorite DSM</h2>
+    <p>Prijavite se kao administrator. Otvorite <b>Control Panel</b>, pa <b>Task Scheduler</b>.</p>
+  </div></section>
+
+  <section class="step"><div class="num">2</div><div>
+    <div class="pic">➕</div><h2>Napravite novi zadatak</h2>
+    <p>Kliknite <b>Create</b>, pa <b>Triggered Task</b>, pa <b>User-defined script</b>.</p>
+  </div></section>
+
+  <section class="step"><div class="num">3</div><div>
+    <div class="pic">✏️</div><h2>Podesite ime i okidač</h2>
+    <p>Ime: <code>Staging boot start</code>. Korisnik: <code>root</code>. Događaj: <b>Boot-up</b>. Uključeno: <b>Enabled</b>.</p>
+  </div></section>
+
+  <section class="step"><div class="num">4</div><div>
+    <div class="pic">📋</div><h2>Upišite naredbu</h2>
+    <p>Na kartici <b>Task Settings</b>, u polje <b>User-defined script</b>, nalepite jednu liniju:</p>
+    <span class="box">bash /volume1/ci/pos/src/infrastructure/nas/boot-start.sh &gt;&gt; /volume1/ci/pos/boot-start.log 2&gt;&amp;1</span>
+  </div></section>
+
+  <section class="step"><div class="num">5</div><div>
+    <div class="pic">▶️</div><h2>Probajte jednom</h2>
+    <p>Desni klik na zadatak, pa <b>Run</b>. Posle par minuta u <code>/volume1/ci/pos/boot-start.log</code> piše <code>staging stack is up</code>.</p>
+  </div></section>
+
+  <div class="done">✅ Gotovo. Posle sledećeg restarta NAS-a staging se sam digne, i to redom: prvo Centralni admin, pa kasa i kuhinja.</div>
+
+  <div class="note">Skripta samo pali kontejnere koji već postoje. Ništa ne gradi, ne briše i ne menja podatke. Ako neki kontejner ne krene, upiše njegovo ime u log i završi sa greškom. Skripta stiže na NAS sledećim deploy-om; do tada je nema u <code>/volume1/ci/pos/src</code>.</div>
+</main>
+
+<button id="top" type="button" aria-label="Nazad na vrh">↑</button>
+<script>
+  var b = document.getElementById('top');
+  addEventListener('scroll', function () { b.classList.toggle('show', scrollY > innerHeight * 0.8); }, { passive: true });
+  b.addEventListener('click', function () {
+    var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });
+  });
+</script>
+</body>
+</html>

@@ -9,6 +9,7 @@ import {
   Req,
   HttpCode,
   HttpStatus,
+  NotFoundException,
 } from '@nestjs/common';
 import { LegalEntityService } from './legal-entity.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
@@ -58,7 +59,9 @@ export class LegalEntityController {
   @ApiResponse({ status: 200, description: 'Legal entity found' })
   @ApiResponse({ status: 404, description: 'Legal entity not found' })
   async findById(@Req() request: any, @Param('id') id: string) {
-    return this.legalEntityService.findById(id, tenantOf(request));
+    const entity = await this.legalEntityService.findById(id, tenantOf(request));
+    if (!entity) throw new NotFoundException('Legal entity not found');
+    return entity;
   }
 
   @Put(':id')

@@ -33,6 +33,7 @@ export function useWebSocket(options: UseWebSocketOptions) {
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectingRef = useRef(false);
   const stoppedRef = useRef(false);
+  const generationRef = useRef(0);
   const onOpenRef = useRef(options.onOpen);
   onOpenRef.current = options.onOpen;
 
@@ -62,9 +63,13 @@ export function useWebSocket(options: UseWebSocketOptions) {
     };
 
     connectingRef.current = true;
+    const generation = generationRef.current;
     try {
       const { socket: ws, ticket } = await openAuthenticatedWebSocket(url);
-      if (stoppedRef.current) {
+      // A cleanup + re-run (StrictMode, url change) while the ticket was in flight flips
+      // stoppedRef back to false, so it alone cannot tell this fetch is stale: it would install
+      // a second live socket next to the new one and double every board message.
+      if (stoppedRef.current || generation !== generationRef.current) {
         ws.close();
         return;
       }
@@ -104,6 +109,7 @@ export function useWebSocket(options: UseWebSocketOptions) {
     } catch (error) {
       // Ticket issuance and socket construction use the socket backoff too.
       console.error('[KDS WS] Connection failed:', error);
+      if (generation !== generationRef.current) return; // superseded; the new connect owns state
       setConnected(false);
       setWsConnected(false);
       scheduleReconnect();
@@ -114,6 +120,7 @@ export function useWebSocket(options: UseWebSocketOptions) {
 
   const disconnect = useCallback(() => {
     stoppedRef.current = true;
+    generationRef.current += 1;
     connectingRef.current = false;
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
     reconnectTimerRef.current = null;
