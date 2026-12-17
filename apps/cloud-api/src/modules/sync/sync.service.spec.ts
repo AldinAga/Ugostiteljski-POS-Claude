@@ -128,6 +128,11 @@ describe('SyncService', () => {
   let managerAssertion: string;
   let waiterAssertion: string;
   let foreignAssertion: string;
+  let ingestSpy: jest.SpyInstance;
+  let defaultLocation = 'loc-default';
+  const realIngest = SyncService.prototype.ingestEvent;
+
+  afterEach(() => ingestSpy.mockRestore());
 
   /** The event as the gateway sends it: the verified assertion inside, occurredAt = void time. */
   function signed(event: SyncEventDto, assertion = managerAssertion): SyncEventDto {
@@ -160,7 +165,26 @@ describe('SyncService', () => {
   };
 
   beforeEach(async () => {
-    db = { insert: jest.fn() };
+    db = {
+      insert: jest.fn(),
+      // The order / cash session the location scope looks up: at the device's own location.
+      select: jest.fn(() => ({
+        from: () => ({ where: () => ({ limit: async () => [{ locationId: defaultLocation }] }) }),
+      })),
+    };
+    // Tests that are not about scoping call ingestEvent with three arguments; give them a bound
+    // device whose location matches the event's own. A fourth argument (even undefined) is passed
+    // through untouched, which is how the scope tests below state their device explicitly.
+    ingestSpy = jest.spyOn(SyncService.prototype, 'ingestEvent').mockImplementation(function (
+      this: SyncService,
+      ...args: any[]
+    ) {
+      if (args.length < 4) {
+        defaultLocation = (args[2]?.payload as any)?.locationId ?? 'loc-default';
+        args[3] = defaultLocation;
+      }
+      return (realIngest as any).apply(this, args);
+    });
     orderService = makeOrderService();
     paymentService = makePaymentService();
     assertions = makeAssertions();
@@ -1338,7 +1362,10 @@ describe('SyncService', () => {
         const voidMock = jest.fn().mockRejectedValueOnce(new PaymentNotFoundError());
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
         service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
-        const where = jest.fn(() => ({ limit: jest.fn().mockResolvedValue(orderRows) }));
+        // The order sits at the device's location, as the location scope reads it first.
+        const where = jest.fn(() => ({
+          limit: jest.fn(async () => orderRows.map((r) => ({ ...r, locationId: defaultLocation }))),
+        }));
         db.select = jest.fn(() => ({ from: jest.fn(() => ({ where })) }));
         return { where };
       }
@@ -1672,6 +1699,141 @@ describe('SyncService', () => {
     it('leaves an event with no approver alone', async () => {
       await ingest(event({ employee_id: WAITER }));
       expect(sentToMirror().approved_by_employee_id ?? null).toBeNull();
+    });
+  });
+
+  /**
+   * Location scope (both voids, and a device bound to no location). The check runs before the
+   * void's own authorization, so these events need no signed assertion: a refusal here means the
+   * void was never reached.
+   */
+  describe('location scope of offline events', () => {
+    const DEVICE_LOCATION = '22222222-2222-4222-8222-222222222222';
+    const OTHER_LOCATION = '88888888-8888-4888-8888-888888888888';
+    const ORDER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const event = (eventType: string, payload: Record<string, unknown>): SyncEventDto => ({
+      eventId: crypto.randomUUID(),
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: ORDER,
+      eventType,
+      occurredAt: new Date().toISOString(),
+      payload: { clientOrderId: ORDER, ...payload },
+    });
+    const voidPaymentEvent = () =>
+      event('order.payment_voided.offline', {
+        clientPaymentId: crypto.randomUUID(),
+        employeeId: MANAGER,
+      });
+    const voidItemEvent = () =>
+      event('order.item_voided.offline', {
+        clientItemId: crypto.randomUUID(),
+        employeeId: MANAGER,
+      });
+    const orderAt = (locationId: string) =>
+      (db.select = jest.fn(() => ({
+        from: () => ({ where: () => ({ limit: async () => [{ locationId }] }) }),
+      })));
+
+    let voidPayment: jest.Mock;
+    let voidItem: jest.Mock;
+    beforeEach(() => {
+      voidPayment = jest.fn();
+      voidItem = jest.fn();
+      orderService = { ...makeOrderService(), voidItem } as any;
+      paymentService = { ...makePaymentService(), voidPayment } as any;
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+    });
+
+    it.each([
+      ['payment void', voidPaymentEvent],
+      ['item void', voidItemEvent],
+    ])(
+      'refuses a %s on an order of a sibling location (422), audited, nothing voided',
+      async (_n, make) => {
+        orderAt(OTHER_LOCATION);
+        const audit = expectAuditOnRefusal();
+        const e = signed(make());
+
+        await expect(
+          service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, e, DEVICE_LOCATION)
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+
+        expect(voidPayment).not.toHaveBeenCalled();
+        expect(voidItem).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'sync.event_rejected',
+            resourceId: e.eventId,
+            metadata: expect.objectContaining({
+              reason: expect.stringContaining('order location'),
+            }),
+          })
+        );
+      }
+    );
+
+    it.each([
+      ['payment void', voidPaymentEvent],
+      ['item void', voidItemEvent],
+    ])('refuses a %s that names a sibling locationId in its payload', async (_n, make) => {
+      orderAt(DEVICE_LOCATION);
+      expectAuditOnRefusal();
+      const e = signed(make());
+      e.payload = { ...e.payload, locationId: OTHER_LOCATION };
+
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, e, DEVICE_LOCATION)
+      ).rejects.toBeInstanceOf(UnprocessableEntityException);
+      expect(voidPayment).not.toHaveBeenCalled();
+      expect(voidItem).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['order.item_added.offline', { clientItemId: crypto.randomUUID(), productName: 'Kafa' }],
+      ['order.sent_to_kitchen.offline', { itemIds: [crypto.randomUUID()] }],
+      ['order.payment_recorded.offline', { clientPaymentId: crypto.randomUUID(), amountMinor: 1 }],
+      ['order.payment_voided.offline', { clientPaymentId: crypto.randomUUID() }],
+      ['order.item_voided.offline', { clientItemId: crypto.randomUUID() }],
+      ['fiscal.document.created', { invoice_number: 'x' }],
+    ])(
+      'refuses %s from a device bound to no location (422), audited, nothing applied',
+      async (type, payload) => {
+        const audit = expectAuditOnRefusal();
+        const e = event(type, payload);
+
+        await expect(
+          service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, e, undefined)
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+
+        expect(orderService.addItem).not.toHaveBeenCalled();
+        expect(orderService.sendItemsToKitchen).not.toHaveBeenCalled();
+        expect(paymentService.capturePayment).not.toHaveBeenCalled();
+        expect(voidPayment).not.toHaveBeenCalled();
+        expect(voidItem).not.toHaveBeenCalled();
+        expect(fiscalMirror.apply).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'sync.event_rejected',
+            metadata: expect.objectContaining({
+              reason: 'the authenticated device is not bound to a location',
+            }),
+          })
+        );
+      }
+    );
+
+    it('still lets a device bound to no location create an order', async () => {
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        event('order.created.offline', { locationId: DEVICE_LOCATION }),
+        undefined
+      );
+      expect(result.status).toBe('accepted');
+      expect(orderService.create).toHaveBeenCalledTimes(1);
     });
   });
 });
