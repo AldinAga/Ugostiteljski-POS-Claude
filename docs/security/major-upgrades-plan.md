@@ -1,0 +1,173 @@
+# Major upgrades that hold the audit allowlist
+
+Companion to [`audit-exceptions.md`](./audit-exceptions.md). That file lists what is allowed through the
+CI security gate; this one says what it takes to stop allowing it, in which order, and how much each item
+actually exposes us today. Nothing in this document changes a package.
+
+Baseline: `master` at `e9651284` (2026-12-17), lockfile as resolved there plus PR #105 (semver override).
+
+## Deadlines
+
+The allowlist has no per-item deadline. The only date on record is the owner decision of 2026-12-09
+("updated in a separate round with a full build and test pass"). The dates below are therefore
+**proposals**, not decisions; the owner confirms or changes them.
+
+| Wave | Items                                                     | Proposed target |
+| ---- | --------------------------------------------------------- | --------------- |
+| 1    | react-router 7, zod cleanup, testcontainers move          | 2027-01-31      |
+| 2    | undici / @fastify/busboy (if wave 1 did not remove them)  | 2027-02-28      |
+| 3    | tar 8 and image-size 2 (both come with the Expo/RN chain) | 2027-03-31      |
+
+## Summary
+
+How to read it: "prod runtime" means code that runs inside a deployed service or inside the browser of a
+user. "Build tool" means a CLI that runs on a developer or CI machine and is never shipped.
+
+| Package         | Resolved now | Fixed in | Allowlist rows | Who pulls it in (prod dependency graph)                                                               | Where it runs              | Vulnerable code reachable?                                         | Break risk | Order |
+| --------------- | ------------ | -------- | -------------- | ----------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------ | ---------- | ----- |
+| react-router    | 6.30.6       | 7.18.3   | 4              | `react-router-dom` in pos-web, kds-web, guest-web                                                     | prod runtime (browser)     | Partly: the trailing-slash ReDoS yes (any URL), the other three no | low        | 1     |
+| zod             | 3.25.76      | 4.6.6    | 1              | direct in cloud-api, cloud-worker, packages/config (admin-web declares it, never imports it)          | prod runtime (server boot) | No: only startup config validation, no collection schemas          | low        | 2     |
+| undici          | 5.29.0       | 6.29.1   | 16             | `packages/testing` > `testcontainers` (the 7.30.1 in site-gateway is already patched)                 | test run only              | No production path                                                 | low        | 3     |
+| @fastify/busboy | 2.1.1        | 3.2.2    | 2              | only through the same `testcontainers > undici` path                                                  | test run only              | No production path                                                 | low        | 3     |
+| tar             | 6.2.1        | 8.0.2    | 25             | owner-mobile > `expo` > `@expo/cli`                                                                   | build tool                 | Only if someone extracts an untrusted archive with the Expo CLI    | medium     | 4     |
+| image-size      | 1.2.1        | 2.0.3    | 2              | owner-mobile and packages/ui-mobile > `react-native` > `@react-native/community-cli-plugin` > `metro` | build tool                 | Only if a malicious image is added to the app's assets and bundled | medium     | 4     |
+
+Row counts come from the table in `audit-exceptions.md`. Together these six packages account for 50 of
+its rows.
+
+## How the "who pulls it in" column was produced
+
+`pnpm-lock.yaml` was walked from every workspace importer's `dependencies` and `optionalDependencies`
+(not `devDependencies`) through the `snapshots` graph, taking the shortest path to each package. That is
+the same scope as `pnpm audit --prod`. Usage claims were then checked in source with grep. Nothing here
+was run: no install, build or test.
+
+## 1. react-router 6.30.6 to 7.18.3
+
+**Who:** pos-web, kds-web, guest-web, each through `react-router-dom ^6.26.0`.
+
+**What the apps use.** Only the declarative API: `BrowserRouter`, `Routes`, `Route`, `Navigate`,
+`useLocation`, `useNavigate`. No `Link` import was found. No data router (`createBrowserRouter`, `RouterProvider`, loaders,
+actions, `redirect()`), no server rendering, no `future` flags set. Every `Navigate` target found is a
+literal path (`/`, `/login`, `/pairing`, `/tables`, `/dashboard`).
+
+**Exploitability, per advisory:**
+
+- CVE-2026-139998, ReDoS in `matchPath` / `matchRoutes` trailing-slash handling (high). Reachable: the
+  browser matches the current URL on every navigation. Impact is limited to the visitor's own tab
+  hanging on a crafted link. guest-web is the public-facing one (guests open it from a QR code), the
+  other two run on paired devices.
+- CVE-2026-53666, `deserializeErrors()` in SSR hydration (moderate). Not reachable: no SSR.
+- CVE-2026-139997, open redirect via tab character in `redirect()` paths (moderate). Not reachable: no
+  `redirect()` calls, no data router.
+- CVE-2026-53669, open redirect via backslash in `<Link>` and `useNavigate` (moderate). No `Link` import
+  was found, and no user-controlled target was found in the `Navigate` calls (all literals). Not verified
+  for every `navigate(...)` call.
+
+**Break risk: low.** The API surface above is unchanged between 6 and 7. `react-router-dom` remains
+available in 7 as a re-export, so imports need not change. CI runs Node 20, which is what 7 expects; all
+three apps are on React 18.3.1.
+
+**Plan:**
+
+1. In 6.30.x, turn on the `future` flags for the v7 behaviours on `BrowserRouter` and run each app's
+   suite. This changes behaviour without a major bump and shows what 7 will change.
+2. Bump `react-router-dom` to 7.18.3 in the three apps in one PR.
+3. Run `npx vitest run` in each app, `npm run test:browser` in pos-web, and open the guest QR flow
+   (`/t/:token`, `/meni`, `/poslato`) on staging.
+4. Remove the four react-router CVEs from `ignoreCves` and the rows from `audit-exceptions.md`.
+
+**Not verified:** the exact behaviour differences between 6.30 and 7 for relative splat paths and
+transitions; step 1 exists to find them.
+
+## 2. zod 3.25.76 to 4.6.6
+
+**Who:** `apps/cloud-api`, `apps/cloud-worker`, `packages/config` import it directly.
+`apps/admin-web` lists it in `package.json` but no file imports it. `owner-mobile` also resolves a copy
+through `expo > babel-preset-expo > babel-plugin-react-compiler`, which is a build-time Babel plugin.
+
+**What it is used for.** Startup configuration validation only, in four files:
+`apps/cloud-api/src/config/config.schema.ts`, `apps/cloud-worker/src/config/index.ts`,
+`packages/config/src/env.ts` and `packages/config/src/validation.ts` (plus the test and the site-gateway
+installer bundle script). The schemas use `string`, `number`, `boolean`, `enum`, `object`, `coerce`,
+`refine`, `superRefine` and `parse`. HTTP request bodies are not validated with zod.
+
+**Exploitability: none today.** CVE-2023-54404 is memory exhaustion while validating oversized
+constrained collections. The config schemas define no array, set, record or map, and their input is the
+process environment, which an attacker does not control.
+
+**Break risk: low.** Four source files and their tests. The one zod 4 detail visible in the code is
+`z.ZodIssueCode` inside `superRefine` in `apps/cloud-worker/src/config/index.ts`, which should be
+replaced with the string issue codes zod 4 prefers.
+
+**Plan:**
+
+1. Remove the unused `zod` dependency from `apps/admin-web` (no behaviour change, one fewer path).
+2. Upgrade `zod` in cloud-api, cloud-worker and packages/config to 4.x in one PR, fix the four files,
+   run `npx jest` in cloud-api (after building `module-registry` and `contracts`), `npx vitest run` in
+   cloud-worker and packages/config.
+3. The `owner-mobile` copy disappears or stays only through Expo; if it stays, the allowlist entry stays
+   until wave 3.
+
+**Not verified:** every zod 3 to 4 behavioural difference (default handling, coercion of empty strings,
+error message text). Config tests exist and should catch changed messages; they were not run.
+
+## 3. undici 5.29.0 and @fastify/busboy 2.1.1
+
+**Who:** both arrive only through `packages/testing > testcontainers ^10.13.2 > undici > @fastify/busboy`.
+`@pos/testing` is not a dependency of any app or package (only its own files reference the name), and it
+is test infrastructure. The `undici` 7.30.1 that `apps/site-gateway` resolves through
+`@fastify/http-proxy` is outside every advisory range in the table.
+
+**Exploitability: none in production.** The vulnerable code runs only when someone runs the test suites
+that use `@pos/testing`.
+
+**Break risk: low.** Two options, in order of preference:
+
+1. Move `testcontainers` and `@testcontainers/postgresql` in `packages/testing` from `dependencies` to
+   `devDependencies`. They are test tools; `pnpm audit --prod` would then stop seeing them. This changes
+   what an install with `--prod` includes; check that no deployment image installs `packages/testing`.
+2. Upgrade `testcontainers` to a release whose `undici` is at least 6.29.1.
+
+**Not verified:** which `testcontainers` release first depends on a patched `undici`. Look it up before
+choosing option 2. Option 1 does not depend on it.
+
+## 4. tar 6.2.1 to 8.0.2 and image-size 1.2.1 to 2.0.3
+
+Both come from the mobile toolchain and neither runs inside the shipped app.
+
+**tar.** Path: `owner-mobile > expo ~51 > @expo/cli > tar`. 25 allowlist rows, all about reading or
+extracting tar archives (path traversal, symlink escape, memory exhaustion). It runs when the Expo CLI
+unpacks an archive on a developer or CI machine. Reachable only if that archive is untrusted. The mobile
+app binary does not contain it. The 2026-12-09 decision to keep 6.2.1 stands until this wave.
+
+**image-size.** Paths: `owner-mobile > react-native > @react-native/community-cli-plugin > metro >
+image-size`, and the same chain from `packages/ui-mobile` through `react-native-safe-area-context`. It
+reads image headers when Metro bundles assets. The two advisories are infinite loops in JXL, HEIF and
+ICNS parsers. Reachable only if a file of those types is added to the app's assets.
+
+**Break risk: medium.** Both are pinned by the Expo SDK 51 and React Native 0.74 toolchain, so the clean
+fix is to move owner-mobile to a newer Expo SDK, which is a project of its own (native modules, EAS
+build, device testing). A `pnpm.overrides` shortcut is possible for each but each can break the tool
+that calls it:
+
+- `tar@<7` to `>=8` can break `@expo/cli` if it uses the old default export or removed functions.
+- `image-size@<2.0.3` to `>=2.0.3` can break Metro if it calls the old default export.
+
+**Plan:**
+
+1. Try each override on a branch and run `npx expo export` (or the project's existing mobile build
+   command) plus `npx expo prebuild --no-install` if used. Keep it only if both build.
+2. If either fails, leave the allowlist entry and plan the Expo SDK upgrade instead.
+3. Do not mix this with waves 1 and 2: failures here are build-tool failures and should not block them.
+
+**Not verified:** whether `@expo/cli` 0.18 and Metro work with `tar` 8 and `image-size` 2. That is what
+step 1 finds out. Neither was tested.
+
+## After each wave
+
+- Delete the matching CVE ids from `pnpm.auditConfig.ignoreCves` in the root `package.json` and the rows
+  from `audit-exceptions.md`, in the same PR.
+- Re-run `pnpm audit --prod` and compare: any id that still appears was not removed by the upgrade.
+- Before merging, run `pnpm audit --prod` with `ignoreCves` emptied (a temporary edit, not committed) to
+  confirm the new list is exactly what is left.
