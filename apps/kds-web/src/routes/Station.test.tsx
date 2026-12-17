@@ -42,14 +42,15 @@ describe('Station offline', () => {
     } as never);
     renderStation();
     expect(screen.getByText('Bez veze')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(/zastarjeli.*10:15:30/);
+    // Station also renders the sr-only new-order announcer (role=status), so target the stale notice by text.
+    expect(screen.getByText(/zastarjeli/)).toHaveTextContent(/zastarjeli.*10:15:30/);
     expect(screen.getByText('#1')).toBeInTheDocument();
   });
 
   it('shows no stale notice while connected', () => {
     useKDSStore.setState({ isConnected: true, lastUpdatedAt: Date.now() } as never);
     renderStation();
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/zastarjeli/)).toBeNull();
   });
 });
 

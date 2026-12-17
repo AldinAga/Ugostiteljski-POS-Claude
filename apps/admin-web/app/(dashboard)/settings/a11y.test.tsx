@@ -39,8 +39,16 @@ vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (select: (s: unknown) => unknown) =>
     select({ user: { tenantId: 't' }, permissionsLoaded: true }),
 }));
-vi.mock('@/components/PermissionGate', () => ({ usePermission: () => true }));
+vi.mock('@/components/PermissionGate', () => ({
+  usePermission: () => true,
+  useAnyPermission: () => true,
+}));
 vi.mock('@/components/PageHeader', () => ({ PageHeader: () => null }));
+// The real StornoThresholdSection renders; only its data hook is replaced (it needs a QueryClient).
+vi.mock('@/hooks/useStornoThreshold', () => ({
+  useStornoThreshold: () => ({ data: undefined, isLoading: false, isError: false }),
+  useSaveStornoThreshold: () => idle,
+}));
 
 import { ModuleTogglesSection } from './ModulesSection';
 import SettingsPage from './page';

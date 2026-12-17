@@ -5,8 +5,8 @@
   "type": "module",
   "description": "POS terminal touchscreen web application (React + Vite + PWA)",
   "scripts": {
-    "dev": "node ../../scripts/sync-menu-images.mjs && vite",
-    "build": "node ../../scripts/sync-menu-images.mjs && tsc --noEmit && vite build",
+    "dev": "node ../../scripts/sync-menu-images.mjs pos-web && vite",
+    "build": "node ../../scripts/sync-menu-images.mjs pos-web && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

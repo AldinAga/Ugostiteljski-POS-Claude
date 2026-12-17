@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
 import { Logo } from '@/components';
+import { useT } from '@/i18n';
 import { useSessionStore, type GuestSession } from '@/stores/session';
 
 /**
@@ -13,11 +14,15 @@ export function RedeemPage() {
   const { token } = useParams<{ token: string }>();
   const navigate = useNavigate();
   const setSession = useSessionStore((state) => state.setSession);
-  const [error, setError] = useState<string | null>(null);
+  const { t } = useT();
+  // Keys, not text, so the message follows a language switch made while it is on screen.
+  const [error, setError] = useState<
+    'redeem.invalid' | 'redeem.tableUnavailable' | 'redeem.failed' | null
+  >(null);
 
   useEffect(() => {
     if (!token) {
-      setError('Nevažeći QR kod.');
+      setError('redeem.invalid');
       return;
     }
     let cancelled = false;
@@ -31,11 +36,7 @@ export function RedeemPage() {
       .catch((err) => {
         if (cancelled) return;
         const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-        setError(
-          status === 404
-            ? 'Ovaj sto trenutno nije dostupan. Pozovite osoblje.'
-            : 'Skeniranje nije uspelo. Pokušajte ponovo ili pozovite osoblje.'
-        );
+        setError(status === 404 ? 'redeem.tableUnavailable' : 'redeem.failed');
       });
     return () => {
       cancelled = true;
@@ -47,10 +48,10 @@ export function RedeemPage() {
       <Logo wordmark={false} />
       {error ? (
         <p className="redeem-error" role="alert">
-          {error}
+          {t(error)}
         </p>
       ) : (
-        <p>Povezivanje…</p>
+        <p>{t('redeem.connecting')}</p>
       )}
     </div>
   );

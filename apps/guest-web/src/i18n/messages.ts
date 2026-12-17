@@ -1,0 +1,236 @@
+export type Lang = 'sr' | 'en' | 'de';
+export const LANGS: readonly Lang[] = ['sr', 'en', 'de'];
+
+/**
+ * UI strings only. Dish, category and modifier names come from the restaurant's catalog and
+ * are never translated here. Plural keys use the Intl.PluralRules categories as suffixes
+ * (`_one`, `_few`, `_other`); `{name}` placeholders are filled by t().
+ */
+const sr = {
+  'lang.label': 'Jezik',
+  'lang.sr': 'Srpski',
+  'lang.en': 'English',
+  'lang.de': 'Deutsch',
+
+  'landing.scan': 'Skenirajte QR kod na stolu da biste videli meni.',
+
+  'redeem.invalid': 'Nevažeći QR kod.',
+  'redeem.tableUnavailable': 'Ovaj sto trenutno nije dostupan. Pozovite osoblje.',
+  'redeem.failed': 'Skeniranje nije uspelo. Pokušajte ponovo ili pozovite osoblje.',
+  'redeem.connecting': 'Povezivanje…',
+
+  'confirm.title': 'Poslato u kuhinju!',
+  'confirm.body': '{table} — vaša narudžbina stiže uskoro.',
+  'confirm.orderMore': 'Naruči još',
+
+  'orderStatus.title': 'Status narudžbine',
+  'orderStatus.step.received': 'Primljeno',
+  'orderStatus.step.preparing': 'U pripremi',
+  'orderStatus.step.ready': 'Spremno',
+  'orderStatus.announce.received': 'Narudžbina je primljena u kuhinji.',
+  'orderStatus.announce.preparing': 'Vaša narudžbina je u pripremi.',
+  'orderStatus.announce.ready': 'Spremno je! Konobar je donosi.',
+  'orderStatus.announce.cancelled': 'Narudžbina je otkazana. Pozovite konobara za pomoć.',
+
+  'menu.categories': 'Kategorije menija',
+  'menu.loading': 'Učitavanje menija…',
+  'menu.loadFailed': 'Neuspešno učitavanje menija.',
+  'menu.empty': 'Nema artikala u ovoj kategoriji.',
+  'menu.ok': 'U redu',
+  'menu.add': 'Dodaj {name}',
+  'menu.increase': 'Uvećaj {name}',
+  'menu.decrease': 'Umanji {name}',
+
+  'cart.pill': 'Vaša korpa',
+  'cart.pillCount': '{count} stavki u korpi',
+  'cart.pillCount_one': '{count} stavka u korpi',
+  'cart.pillCount_few': '{count} stavke u korpi',
+  'cart.pillCount_other': '{count} stavki u korpi',
+  'cart.dialog': 'Korpa',
+  'cart.title': 'Vaša narudžbina',
+  'cart.notePlaceholder': 'Napomena (opciono)',
+  'cart.noteFor': 'Napomena za {name}',
+  'cart.sending': 'Slanje…',
+  'cart.submit': 'Pošalji narudžbinu ({count}) · {total}',
+  'cart.submitFailed': 'Slanje narudžbine nije uspelo.',
+
+  'options.pickOne': 'Izaberite jedno',
+  'options.optional': 'Opciono',
+  'options.unlimited': 'Bez ograničenja',
+  'options.upTo': 'Do {max}',
+  'options.atLeast': 'najmanje {min}',
+  'options.note': 'Napomena',
+  'options.notePlaceholder': 'npr. bez luka, alergija na orahe',
+  'options.required': 'Izaberite obavezne opcije.',
+  'options.add': 'Dodaj · {price}',
+
+  'request.group': 'Pozovite osoblje',
+  'request.sending': 'Šaljem…',
+  'request.waiterCalled': 'Konobar je pozvan',
+  'request.billRequested': 'Račun je zatražen',
+  'request.waiterComing': 'Konobar dolazi',
+  'request.callWaiter': 'Pozovi konobara',
+  'request.requestBill': 'Zatraži račun',
+  'request.error': 'Nije uspelo — pokušajte ponovo',
+
+  backToTop: 'Nazad na vrh',
+  'footer.developedBy': 'Developed by:',
+  'demo.label': 'Demo restoran — podaci nisu stvarni',
+  'logo.alt': 'Logo restorana',
+  'logo.altNamed': '{name} logo',
+} as const;
+
+export type MessageKey = keyof typeof sr;
+
+const en: Record<MessageKey, string> = {
+  'lang.label': 'Language',
+  'lang.sr': 'Srpski',
+  'lang.en': 'English',
+  'lang.de': 'Deutsch',
+
+  'landing.scan': 'Scan the QR code on your table to see the menu.',
+
+  'redeem.invalid': 'Invalid QR code.',
+  'redeem.tableUnavailable': 'This table is not available right now. Please call the staff.',
+  'redeem.failed': 'Scanning failed. Please try again or call the staff.',
+  'redeem.connecting': 'Connecting…',
+
+  'confirm.title': 'Sent to the kitchen!',
+  'confirm.body': '{table} — your order will arrive soon.',
+  'confirm.orderMore': 'Order more',
+
+  'orderStatus.title': 'Order status',
+  'orderStatus.step.received': 'Received',
+  'orderStatus.step.preparing': 'Preparing',
+  'orderStatus.step.ready': 'Ready',
+  'orderStatus.announce.received': 'Your order has been received in the kitchen.',
+  'orderStatus.announce.preparing': 'Your order is being prepared.',
+  'orderStatus.announce.ready': 'It is ready! The waiter is bringing it.',
+  'orderStatus.announce.cancelled': 'The order was cancelled. Please call the waiter for help.',
+
+  'menu.categories': 'Menu categories',
+  'menu.loading': 'Loading menu…',
+  'menu.loadFailed': 'Could not load the menu.',
+  'menu.empty': 'No items in this category.',
+  'menu.ok': 'OK',
+  'menu.add': 'Add {name}',
+  'menu.increase': 'Increase {name}',
+  'menu.decrease': 'Decrease {name}',
+
+  'cart.pill': 'Your cart',
+  'cart.pillCount': '{count} items in cart',
+  'cart.pillCount_one': '{count} item in cart',
+  'cart.pillCount_few': '{count} items in cart',
+  'cart.pillCount_other': '{count} items in cart',
+  'cart.dialog': 'Cart',
+  'cart.title': 'Your order',
+  'cart.notePlaceholder': 'Note (optional)',
+  'cart.noteFor': 'Note for {name}',
+  'cart.sending': 'Sending…',
+  'cart.submit': 'Send order ({count}) · {total}',
+  'cart.submitFailed': 'Could not send the order.',
+
+  'options.pickOne': 'Choose one',
+  'options.optional': 'Optional',
+  'options.unlimited': 'No limit',
+  'options.upTo': 'Up to {max}',
+  'options.atLeast': 'at least {min}',
+  'options.note': 'Note',
+  'options.notePlaceholder': 'e.g. no onions, nut allergy',
+  'options.required': 'Please choose the required options.',
+  'options.add': 'Add · {price}',
+
+  'request.group': 'Call the staff',
+  'request.sending': 'Sending…',
+  'request.waiterCalled': 'Waiter called',
+  'request.billRequested': 'Bill requested',
+  'request.waiterComing': 'Waiter is coming',
+  'request.callWaiter': 'Call waiter',
+  'request.requestBill': 'Request bill',
+  'request.error': 'Failed — please try again',
+
+  backToTop: 'Back to top',
+  'footer.developedBy': 'Developed by:',
+  'demo.label': 'Demo restaurant — data is not real',
+  'logo.alt': 'Restaurant logo',
+  'logo.altNamed': '{name} logo',
+};
+
+const de: Record<MessageKey, string> = {
+  'lang.label': 'Sprache',
+  'lang.sr': 'Srpski',
+  'lang.en': 'English',
+  'lang.de': 'Deutsch',
+
+  'landing.scan': 'Scannen Sie den QR-Code auf Ihrem Tisch, um die Speisekarte zu sehen.',
+
+  'redeem.invalid': 'Ungültiger QR-Code.',
+  'redeem.tableUnavailable':
+    'Dieser Tisch ist gerade nicht verfügbar. Bitte rufen Sie das Personal.',
+  'redeem.failed':
+    'Scannen fehlgeschlagen. Bitte versuchen Sie es erneut oder rufen Sie das Personal.',
+  'redeem.connecting': 'Verbindung wird hergestellt…',
+
+  'confirm.title': 'An die Küche gesendet!',
+  'confirm.body': '{table} — Ihre Bestellung kommt gleich.',
+  'confirm.orderMore': 'Mehr bestellen',
+
+  'orderStatus.title': 'Bestellstatus',
+  'orderStatus.step.received': 'Erhalten',
+  'orderStatus.step.preparing': 'In Zubereitung',
+  'orderStatus.step.ready': 'Fertig',
+  'orderStatus.announce.received': 'Ihre Bestellung ist in der Küche eingegangen.',
+  'orderStatus.announce.preparing': 'Ihre Bestellung wird zubereitet.',
+  'orderStatus.announce.ready': 'Fertig! Der Kellner bringt sie.',
+  'orderStatus.announce.cancelled':
+    'Die Bestellung wurde storniert. Bitte rufen Sie den Kellner zu Hilfe.',
+
+  'menu.categories': 'Kategorien der Speisekarte',
+  'menu.loading': 'Speisekarte wird geladen…',
+  'menu.loadFailed': 'Die Speisekarte konnte nicht geladen werden.',
+  'menu.empty': 'Keine Artikel in dieser Kategorie.',
+  'menu.ok': 'OK',
+  'menu.add': '{name} hinzufügen',
+  'menu.increase': '{name} erhöhen',
+  'menu.decrease': '{name} verringern',
+
+  'cart.pill': 'Ihr Warenkorb',
+  'cart.pillCount': '{count} Artikel im Warenkorb',
+  'cart.pillCount_one': '{count} Artikel im Warenkorb',
+  'cart.pillCount_few': '{count} Artikel im Warenkorb',
+  'cart.pillCount_other': '{count} Artikel im Warenkorb',
+  'cart.dialog': 'Warenkorb',
+  'cart.title': 'Ihre Bestellung',
+  'cart.notePlaceholder': 'Notiz (optional)',
+  'cart.noteFor': 'Notiz für {name}',
+  'cart.sending': 'Wird gesendet…',
+  'cart.submit': 'Bestellung senden ({count}) · {total}',
+  'cart.submitFailed': 'Die Bestellung konnte nicht gesendet werden.',
+
+  'options.pickOne': 'Eine Option wählen',
+  'options.optional': 'Optional',
+  'options.unlimited': 'Unbegrenzt',
+  'options.upTo': 'Bis zu {max}',
+  'options.atLeast': 'mindestens {min}',
+  'options.note': 'Notiz',
+  'options.notePlaceholder': 'z. B. ohne Zwiebeln, Nussallergie',
+  'options.required': 'Bitte wählen Sie die erforderlichen Optionen.',
+  'options.add': 'Hinzufügen · {price}',
+
+  'request.group': 'Personal rufen',
+  'request.sending': 'Wird gesendet…',
+  'request.waiterCalled': 'Kellner wurde gerufen',
+  'request.billRequested': 'Rechnung angefordert',
+  'request.waiterComing': 'Kellner kommt',
+  'request.callWaiter': 'Kellner rufen',
+  'request.requestBill': 'Rechnung anfordern',
+  'request.error': 'Fehlgeschlagen — bitte erneut versuchen',
+
+  backToTop: 'Nach oben',
+  'footer.developedBy': 'Developed by:',
+  'demo.label': 'Demo-Restaurant — Daten sind nicht echt',
+  'logo.alt': 'Restaurant-Logo',
+  'logo.altNamed': '{name} Logo',
+};
+
+export const MESSAGES: Record<Lang, Record<MessageKey, string>> = { sr, en, de };
