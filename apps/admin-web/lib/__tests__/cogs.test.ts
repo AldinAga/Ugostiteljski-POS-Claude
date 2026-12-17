@@ -68,10 +68,50 @@ describe('summarizeCogs', () => {
   });
 });
 
+describe('summarizeCogs — revenue-weighted estimate share', () => {
+  it('weights by revenue, not by row count (a plain average would give 50 %)', () => {
+    const s = summarizeCogs([
+      row({ revenueMinor: 90000, estimatedShareBps: 1000 }),
+      row({ revenueMinor: 10000, estimatedShareBps: 9000, costStatus: 'estimated' }),
+      // unknown-cost rows never take part in the share
+      row({
+        revenueMinor: 500000,
+        cogsNetMinor: null,
+        marginMinor: null,
+        estimatedShareBps: 10000,
+      }),
+    ]);
+    expect(s.estimatedShareBps).toBe(1800);
+  });
+  it('keeps a zero-revenue known row from dividing by zero', () => {
+    const s = summarizeCogs([row({ revenueMinor: 0, cogsNetMinor: 500, marginMinor: -500 })]);
+    expect(s.marginPctBps).toBeNull();
+    expect(s.estimatedShareBps).toBeNull();
+  });
+});
+
 describe('partitionCogsRows', () => {
-  it('keeps legacy rows apart from snapshot rows', () => {
-    const p = partitionCogsRows([row({}), row({ costStatus: 'legacy', groupKey: 'l' })]);
-    expect(p.snapshot).toHaveLength(1);
-    expect(p.legacy.map((r) => r.groupKey)).toEqual(['l']);
+  const rows = [
+    row({ groupKey: 'a', revenueMinor: 100 }),
+    row({ groupKey: 'l1', revenueMinor: 200, costStatus: 'legacy' }),
+    row({ groupKey: 'b', revenueMinor: 300, costStatus: 'estimated' }),
+    row({ groupKey: 'p', revenueMinor: 400, costStatus: 'pending' }),
+    row({ groupKey: 'l2', revenueMinor: 500, costStatus: 'legacy' }),
+    row({ groupKey: 'c', revenueMinor: 600, cogsNetMinor: null, costStatus: 'no_recipe' }),
+  ];
+  const sum = (rs: CogsReportRow[]) => rs.reduce((t, r) => t + r.revenueMinor, 0);
+
+  it('splits legacy from snapshot rows', () => {
+    const p = partitionCogsRows(rows);
+    expect(p.legacy.map((r) => r.groupKey)).toEqual(['l1', 'l2']);
+    expect(p.snapshot.some((r) => r.costStatus === 'legacy')).toBe(false);
+  });
+  it('keeps the original order inside each side', () => {
+    expect(partitionCogsRows(rows).snapshot.map((r) => r.groupKey)).toEqual(['a', 'b', 'p', 'c']);
+  });
+  it('loses and duplicates nothing (count and revenue are preserved)', () => {
+    const p = partitionCogsRows(rows);
+    expect(p.snapshot.length + p.legacy.length).toBe(rows.length);
+    expect(sum(p.snapshot) + sum(p.legacy)).toBe(sum(rows));
   });
 });

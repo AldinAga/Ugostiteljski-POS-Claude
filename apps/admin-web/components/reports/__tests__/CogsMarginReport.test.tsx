@@ -135,9 +135,30 @@ describe('CogsMarginReport', () => {
     expect(card.textContent).toContain('—');
   });
 
+  it('shows the revenue-weighted estimate share in its card', () => {
+    render(
+      <CogsMarginReport
+        state={ready(
+          report([
+            row({ groupKey: 'a', revenueMinor: 90000, estimatedShareBps: 1000 }),
+            row({
+              groupKey: 'b',
+              revenueMinor: 10000,
+              estimatedShareBps: 9000,
+              costStatus: 'estimated',
+            }),
+          ])
+        )}
+      />
+    );
+    expect(screen.getByTestId('cogs-card-estimated').textContent).toContain('18,00 %');
+  });
+
   it('shows an empty state for a report with no rows', () => {
     render(<CogsMarginReport state={ready(report([]))} />);
     expect(screen.getByText(/Nema zatvorenih računa/)).toBeTruthy();
+    expect(screen.queryByTestId('cogs-card-revenue')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 
   it('shows "unavailable" with no figures while the endpoint does not exist', () => {
