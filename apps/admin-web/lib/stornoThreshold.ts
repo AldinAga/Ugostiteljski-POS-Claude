@@ -82,9 +82,9 @@ export function describeStornoError(err: unknown): string {
   if (status === 403) {
     // The cloud guard is @RequireModule('fiscalization'); other modules' 403s are not ours.
     if (/fiscalization/i.test(message)) {
-      return 'Modul „fiskalizacija“ (fiscalization) je isključen, pa se prag storna ne može podešavati. Uključite modul u odeljku Moduli.';
+      return 'Modul „fiskalizacija“ (fiscalization) nije uključen za vaš paket ili lokaciju, pa se prag storna ne može podešavati. Uključite modul u odeljku Moduli.';
     }
-    return 'Nemate ovlaštenje za prag storna.';
+    return 'Nemate ovlaštenje za prag storna (potrebno je settings.manage).';
   }
   if (status === 400)
     return `Server nije prihvatio vrednost. Unesite iznos od 0 do ${formatDinars(MAX_THRESHOLD_MINOR)}.`;

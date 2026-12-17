@@ -68,6 +68,15 @@ describe('formatDinars / thresholdStatus / describeStornoError', () => {
     expect(
       describeStornoError({ status: 403, message: "Module 'fiscalization' is disabled" })
     ).toMatch(/Modul „fiskalizacija“/));
+  it.each([
+    "Module 'fiscalization' is not entitled for this tenant",
+    "Module 'fiscalization' requires dependency 'x', which is not entitled for this tenant",
+    "Module 'fiscalization' is disabled for this location",
+  ])('real cloud guard message %s is the module-off text', (message) =>
+    expect(describeStornoError({ status: 403, message })).toMatch(/nije uključen/)
+  );
+  it('plain 403 names settings.manage', () =>
+    expect(describeStornoError({ status: 403, message: 'Forbidden' })).toMatch(/settings\.manage/));
   it('another module 403 is a permission message, not the fiscalization one', () =>
     expect(describeStornoError({ status: 403, message: "Module 'kds' is disabled" })).toMatch(
       /ovlaštenje/
