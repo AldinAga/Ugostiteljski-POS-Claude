@@ -115,7 +115,6 @@
   border: 2px solid var(--color-border-strong);
   border-radius: var(--radius-md);
   color: var(--color-text-primary);
-  outline: none;
 }
 
 .hint {

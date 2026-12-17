@@ -146,7 +146,7 @@ export function MenuPage() {
   const hasHeroPhoto = Boolean(branding?.backgroundImageUrl);
 
   return (
-    <div className="guest-screen guest-screen--with-requests">
+    <main className="guest-screen guest-screen--with-requests">
       {/* Restaurant's own cover photo (admin-web Settings > Organizacija), Wolt/Glovo-style --
           shown as a hero banner above the menu rather than tiled behind the whole scrollable
           page, which would fight with card/text legibility further down. Absent for a tenant
@@ -298,15 +298,6 @@ export function MenuPage() {
                         {item.modifiers.map((m) => m.name).join(', ')}
                       </span>
                     )}
-                    <input
-                      className="guest-cart-item-note"
-                      type="text"
-                      maxLength={200}
-                      placeholder={t('cart.notePlaceholder')}
-                      aria-label={t('cart.noteFor', { name: item.productName })}
-                      value={item.note}
-                      onChange={(e) => setNote(item.id, e.target.value)}
-                    />
                   </span>
                   <div className="guest-cart-item-controls">
                     <button
@@ -330,6 +321,16 @@ export function MenuPage() {
                   <span className="guest-cart-item-price">
                     {formatMinor(item.quantity * item.unitPriceMinor, currency)}
                   </span>
+                  {/* Own full-width row: inside the name column it was squeezed to a few characters. */}
+                  <input
+                    className="guest-cart-item-note"
+                    type="text"
+                    maxLength={200}
+                    placeholder={t('cart.notePlaceholder')}
+                    aria-label={t('cart.noteFor', { name: item.productName })}
+                    value={item.note}
+                    onChange={(e) => setNote(item.id, e.target.value)}
+                  />
                 </div>
               ))}
             </div>
@@ -359,6 +360,6 @@ export function MenuPage() {
         />
       )}
       <GuestRequestBar />
-    </div>
+    </main>
   );
 }

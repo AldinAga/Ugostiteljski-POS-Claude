@@ -209,7 +209,7 @@ function StaffView() {
       />
 
       <div className="mb-4">
-        <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+        <label className="flex min-h-10 items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
           <input
             type="checkbox"
             checked={activeOnly}
@@ -260,7 +260,7 @@ function StaffView() {
           </button>
           <button
             type="button"
-            className="text-primary-600 hover:underline"
+            className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
             onClick={() => openPin(pinFor)}
           >
             Otkaži
@@ -434,14 +434,14 @@ function StaffView() {
                     <div className="flex justify-end gap-3">
                       <button
                         type="button"
-                        className="text-primary-600 hover:underline"
+                        className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
                         onClick={() => openEdit(employee)}
                       >
                         Uredi
                       </button>
                       <button
                         type="button"
-                        className="text-primary-600 hover:underline"
+                        className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
                         onClick={() => openPin(employee)}
                       >
                         Postavi PIN
@@ -449,7 +449,7 @@ function StaffView() {
                       {canManageRoles && (
                         <button
                           type="button"
-                          className="text-primary-600 hover:underline"
+                          className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
                           onClick={() =>
                             setRolesFor(rolesFor?.id === employee.id ? null : employee)
                           }
@@ -460,7 +460,7 @@ function StaffView() {
                       )}
                       <button
                         type="button"
-                        className="text-red-600 hover:underline"
+                        className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
                         onClick={() => onToggleActive(employee)}
                       >
                         {employee.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
@@ -521,7 +521,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
         <button
           type="button"
           onClick={onClose}
-          className="text-sm text-gray-500 hover:underline"
+          className="inline-flex min-h-10 items-center rounded px-2 text-sm text-gray-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-gray-300 dark:focus-visible:ring-primary-500"
           aria-label="Zatvori uloge"
         >
           Zatvori
@@ -552,12 +552,16 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
               <li key={role.id} className="flex items-center justify-between gap-4">
                 <span className="text-sm text-gray-700 dark:text-gray-200">
                   {role.name}
-                  {role.isSystem && <span className="ml-2 text-xs text-gray-400">(sistemska)</span>}
+                  {role.isSystem && (
+                    <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">
+                      (sistemska)
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
                   onClick={() => onToggle(role.id, isAssigned)}
-                  className={`rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
+                  className={`min-h-10 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                     isAssigned
                       ? 'border-red-300 text-red-600'
                       : 'border-gray-300 text-primary-600 dark:border-gray-600'

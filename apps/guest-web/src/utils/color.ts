@@ -83,13 +83,28 @@ function fillForReadableText(hex: string): string {
 }
 
 /** Darkens `hex` until it reaches AA against EVERY background in `backgrounds` (the worst one
- *  decides). There is no dark theme in guest-web, so text colours only ever need darkening. */
+ *  decides). Light theme only; the dark theme counterpart is lightenUntilReadableOn. */
 function darkenUntilReadableOn(hex: string, backgrounds: string[]): string {
   let current = hex;
   for (let i = 0; i < 40; i++) {
     const worst = Math.min(...backgrounds.map((bg) => contrastRatio(current, bg) ?? Infinity));
     if (worst >= MIN_CONTRAST) return current;
     current = darken(current, 0.05);
+  }
+  return current;
+}
+
+// Dark theme surfaces (styles/theme-dark.css): tertiary is the lightest of them, so a colour
+// that passes on it passes on the page and card backgrounds too.
+const LIGHTEST_DARK_SURFACE = '#26272c';
+
+/** Lightens `hex` until it reaches `min` contrast against EVERY background (the worst decides). */
+function lightenUntilReadableOn(hex: string, backgrounds: string[], min: number): string {
+  let current = hex;
+  for (let i = 0; i < 40; i++) {
+    const worst = Math.min(...backgrounds.map((bg) => contrastRatio(current, bg) ?? Infinity));
+    if (worst >= min) return current;
+    current = lighten(current, 0.06);
   }
   return current;
 }
@@ -115,7 +130,17 @@ export function deriveAccentPalette(primaryColor: string) {
     accentFillHover = lighten(accentFill, 0.12);
   }
   const accentSoft = lighten(primaryColor, 0.85);
+  // Dark theme: a deep tint of the tenant colour as surface, accent text lightened to AA on it
+  // and on the lightest dark surface, ring colour lightened to 3:1 (non-text minimum).
+  const accentSoftDark = darken(primaryColor, 0.8);
   return {
+    accentDark: lightenUntilReadableOn(primaryColor, [LIGHTEST_DARK_SURFACE], 3),
+    accentSoftDark,
+    accentTextDark: lightenUntilReadableOn(
+      primaryColor,
+      [LIGHTEST_DARK_SURFACE, accentSoftDark],
+      MIN_CONTRAST
+    ),
     accent: primaryColor,
     accentFill,
     accentFillTop: accentFill,

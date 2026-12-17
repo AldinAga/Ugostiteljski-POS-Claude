@@ -106,6 +106,8 @@ describe('InventoryService — foreign warehouse/product ids (real Postgres)', (
       tenantId: a.tenantId,
       warehouseId: a.warehouseId,
     });
+    // set-line only works on a count in progress; start it so the FK guard is what rejects.
+    await service.startStockCount(count.id, a.tenantId);
     await expect(
       service.setStockCountLine(count.id, crypto.randomUUID(), a.tenantId, {
         inventoryProductId: b.productId,

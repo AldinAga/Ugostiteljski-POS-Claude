@@ -23,6 +23,15 @@ const sr = {
   'confirm.body': '{table} — vaša narudžbina stiže uskoro.',
   'confirm.orderMore': 'Naruči još',
 
+  'orderStatus.title': 'Status narudžbine',
+  'orderStatus.step.received': 'Primljeno',
+  'orderStatus.step.preparing': 'U pripremi',
+  'orderStatus.step.ready': 'Spremno',
+  'orderStatus.announce.received': 'Narudžbina je primljena u kuhinji.',
+  'orderStatus.announce.preparing': 'Vaša narudžbina je u pripremi.',
+  'orderStatus.announce.ready': 'Spremno je! Konobar je donosi.',
+  'orderStatus.announce.cancelled': 'Narudžbina je otkazana. Pozovite konobara za pomoć.',
+
   'menu.categories': 'Kategorije menija',
   'menu.loading': 'Učitavanje menija…',
   'menu.loadFailed': 'Neuspešno učitavanje menija.',
@@ -90,6 +99,15 @@ const en: Record<MessageKey, string> = {
   'confirm.body': '{table} — your order will arrive soon.',
   'confirm.orderMore': 'Order more',
 
+  'orderStatus.title': 'Order status',
+  'orderStatus.step.received': 'Received',
+  'orderStatus.step.preparing': 'Preparing',
+  'orderStatus.step.ready': 'Ready',
+  'orderStatus.announce.received': 'Your order has been received in the kitchen.',
+  'orderStatus.announce.preparing': 'Your order is being prepared.',
+  'orderStatus.announce.ready': 'It is ready! The waiter is bringing it.',
+  'orderStatus.announce.cancelled': 'The order was cancelled. Please call the waiter for help.',
+
   'menu.categories': 'Menu categories',
   'menu.loading': 'Loading menu…',
   'menu.loadFailed': 'Could not load the menu.',
@@ -156,6 +174,16 @@ const de: Record<MessageKey, string> = {
   'confirm.title': 'An die Küche gesendet!',
   'confirm.body': '{table} — Ihre Bestellung kommt gleich.',
   'confirm.orderMore': 'Mehr bestellen',
+
+  'orderStatus.title': 'Bestellstatus',
+  'orderStatus.step.received': 'Erhalten',
+  'orderStatus.step.preparing': 'In Zubereitung',
+  'orderStatus.step.ready': 'Fertig',
+  'orderStatus.announce.received': 'Ihre Bestellung ist in der Küche eingegangen.',
+  'orderStatus.announce.preparing': 'Ihre Bestellung wird zubereitet.',
+  'orderStatus.announce.ready': 'Fertig! Der Kellner bringt sie.',
+  'orderStatus.announce.cancelled':
+    'Die Bestellung wurde storniert. Bitte rufen Sie den Kellner zu Hilfe.',
 
   'menu.categories': 'Kategorien der Speisekarte',
   'menu.loading': 'Speisekarte wird geladen…',
