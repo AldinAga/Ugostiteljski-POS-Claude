@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
+import { t, useLangStore } from '@/i18n';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import type { Product } from '@/stores/catalog';
 import { modifierDeltaMinor, type CartModifier } from '@/utils/modifierSelection';
@@ -168,7 +169,10 @@ export const useCartStore = create<CartState>((set, get) => ({
       // The server's own (Serbian) sentence when it gave one -- e.g. „Porudžbinu sada vodi
       // konobar — pozovite konobara“ once a till has taken the table over; the "Pozovi
       // konobara" button keeps working. Axios's own English text is never shown to a guest.
-      set({ isSubmitting: false, error: serverMessage(err) ?? 'Slanje narudžbine nije uspelo.' });
+      // The server's sentences are Serbian only and carry no code to map, so other languages get
+      // the generic text rather than a Serbian sentence in the middle of an English page.
+      const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
+      set({ isSubmitting: false, error: fromServer ?? t('cart.submitFailed') });
     }
   },
 

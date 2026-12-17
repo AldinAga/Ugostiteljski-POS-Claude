@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Guest-facing QR menu + self-service ordering web app (React + Vite)",
   "scripts": {
-    "dev": "node ../../scripts/sync-menu-images.mjs && vite",
-    "build": "node ../../scripts/sync-menu-images.mjs && tsc --noEmit && vite build",
+    "dev": "node ../../scripts/sync-menu-images.mjs guest-web && vite",
+    "build": "node ../../scripts/sync-menu-images.mjs guest-web && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
