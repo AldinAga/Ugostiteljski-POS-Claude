@@ -1,0 +1,31 @@
+{
+  "ci": {
+    "collect": {
+      "startServerCommand": "node lighthouse/mock-server.mjs 4173",
+      "startServerReadyPattern": "mock-server ready",
+      "url": ["http://localhost:4173/t/lighthouse"],
+      "numberOfRuns": 3
+    },
+    "assert": {
+      "assertions": {
+        "categories:accessibility": [
+          "error",
+          { "minScore": 0.95, "aggregationMethod": "median-run" }
+        ],
+        "categories:performance": [
+          "error",
+          { "minScore": 0.85, "aggregationMethod": "median-run" }
+        ],
+        "resource-summary:script:size": [
+          "error",
+          { "maxNumericValue": 122880, "aggregationMethod": "median-run" }
+        ],
+        "resource-summary:total:size": [
+          "error",
+          { "maxNumericValue": 450000, "aggregationMethod": "median-run" }
+        ]
+      }
+    },
+    "upload": { "target": "filesystem", "outputDir": "lighthouse/results" }
+  }
+}
