@@ -54,6 +54,8 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     // The stock level now carries the counted quantity: the "Sistem" column was re-read.
     await expect(coffee.getByRole('cell').nth(1)).toHaveText('7');
     await expect(milk.getByRole('cell').nth(1)).toHaveText('5');
+    // Posting moved on-hand to the counted figure; that is not a system-quantity mismatch.
+    await expect(page.getByText(/ne poklapa se/)).toHaveCount(0);
     await shot('popis-proknjizen');
 
     expect(backend.callsTo('stock-counts').filter((c) => c.startsWith('P'))).toEqual([
