@@ -104,6 +104,23 @@ describe('Default warehouse (Postgres)', () => {
     });
   });
 
+  it('backfill leaves a location that already has a default alone instead of violating the index', async () => {
+    const t = await tenantWithLocations(1);
+    const staleDefault = await t.wh(t.locs[0]!, { isDefault: true, isActive: false });
+    const active = await t.wh(t.locs[0]!);
+    const backfill = readFileSync(
+      join(__dirname, '..', '..', 'src', 'database', 'migrations', '0059_warehouse_default.sql'),
+      'utf8'
+    )
+      .split('--> statement-breakpoint')[2]!
+      .trim();
+
+    await db.execute(sql.raw(backfill));
+
+    expect(await isDefault(staleDefault.id)).toBe(true);
+    expect(await isDefault(active.id)).toBe(false);
+  });
+
   it('allows one default per location and refuses a second', async () => {
     const t = await tenantWithLocations(2);
     await t.wh(t.locs[0]!, { isDefault: true });

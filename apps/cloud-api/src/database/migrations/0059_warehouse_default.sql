@@ -24,6 +24,10 @@ SET "is_default" = true
 WHERE w."is_active"
   AND NOT w."is_default"
   AND w."location_id" IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM "warehouses" AS d
+    WHERE d."tenant_id" = w."tenant_id" AND d."location_id" = w."location_id" AND d."is_default"
+  )
   AND (
     SELECT count(*) FROM "warehouses" AS x
     WHERE x."tenant_id" = w."tenant_id" AND x."location_id" = w."location_id" AND x."is_active"
