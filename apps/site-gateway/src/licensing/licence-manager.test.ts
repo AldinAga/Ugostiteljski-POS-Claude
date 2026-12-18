@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { runMigrations } from '../database/migrate.js';
 import { ParentDouble } from '../test-support/parent-double.js';
 import { HardLockManager } from '../components/hard-lock.js';
@@ -48,6 +49,7 @@ function gateway(
   opts: {
     fetchImpl?: typeof fetch;
     rootKeySet?: ReturnType<ParentDouble['rootKeySet']> | null;
+    rootKeySetError?: string | null;
     clock?: () => Date;
     database?: Database.Database;
   } = {}
@@ -64,6 +66,7 @@ function gateway(
     store,
     client,
     rootKeySet: opts.rootKeySet === undefined ? double.rootKeySet() : opts.rootKeySet,
+    rootKeySetError: opts.rootKeySetError,
     logger,
     version: '1.4.0',
     now: clockFn,
@@ -531,6 +534,35 @@ describe('hard lock unlocks only on explicit states (review M6)', () => {
   });
 });
 
+describe('an invalid pinned root key set', () => {
+  const ERROR = 'CENTRAL_ADMIN_ROOT_KEYSET nije ispravan skup ključeva (potpis: bad_signature).';
+
+  it('locks an activated gateway as root_keyset_invalid, with a message that names the setting', async () => {
+    await activated();
+    const restarted = gateway({ rootKeySet: null, rootKeySetError: ERROR });
+    expect(restarted.licence.evaluate()).toMatchObject({
+      state: 'INVALID',
+      reason: 'root_keyset_invalid',
+    });
+    const lock = await restarted.hardLock.forceRefresh();
+    expect(lock.isLocked).toBe(true);
+    expect(lock.reason).toMatch(/CENTRAL_ADMIN_ROOT_KEYSET/);
+  });
+
+  it('keeps no_trusted_keys for a pin that was never set', async () => {
+    await activated();
+    const restarted = gateway({ rootKeySet: null });
+    expect(restarted.licence.evaluate().reason).toBe('no_trusted_keys');
+  });
+
+  it('tells activation why the pin was refused, and keeps the code', async () => {
+    const g = gateway({ rootKeySet: null, rootKeySetError: ERROR });
+    const outcome = await g.licence.activate(double.issueActivationCode());
+    expect(outcome).toEqual({ ok: false, retryable: true, message: ERROR });
+    expect(double.calls).toHaveLength(0);
+  });
+});
+
 describe('parseRootKeySet', () => {
   it('accepts the GET /v1/keys output as is, raw JSON or base64', () => {
     const envelope = double.rootKeySetEnvelope();
@@ -546,5 +578,62 @@ describe('parseRootKeySet', () => {
     expect(() => parseRootKeySet('{"hello":1}')).toThrow(/CENTRAL_ADMIN_ROOT_KEYSET/);
     expect(parseRootKeySet(undefined)).toBeNull();
     expect(parseRootKeySet('  ')).toBeNull();
+  });
+
+  describe('a pin copied from /v1/keys after a rotation', () => {
+    // The newest set is signed by the previous key, which that same set already retires.
+    const rotated = () => {
+      double.rotateKey();
+      return JSON.parse(JSON.stringify(double.latestKeySetEnvelope()));
+    };
+
+    it('is accepted: its signer is a key of the set itself', () => {
+      const envelope = rotated();
+      expect(envelope.payload.keys.find((k: any) => k.key_id === envelope.key_id).active_until).not.toBeNull();
+      expect(parseRootKeySet(JSON.stringify(envelope))).toEqual({
+        issued_at: envelope.payload.issued_at,
+        keys: envelope.payload.keys,
+      });
+    });
+
+    it('lets the gateway activate and run a VALID licence', async () => {
+      const g = gateway({ rootKeySet: parseRootKeySet(JSON.stringify(rotated())) });
+      expect(await g.licence.activate(double.issueActivationCode())).toMatchObject({ ok: true });
+      expect(g.licence.evaluate().state).toBe('VALID');
+    });
+
+    it('is refused when signed by a key that is not in the set', () => {
+      const envelope = rotated();
+      const forger = generateSigningKeyPair();
+      const forged = signKeySet(envelope.payload, {
+        keyId: 'forger',
+        privateKeyPem: forger.privateKeyPem,
+      });
+      expect(() => parseRootKeySet(JSON.stringify(forged))).toThrow(/unknown_key/);
+    });
+
+    it('is refused when the signature was made by another key than the named signer', () => {
+      const envelope = rotated();
+      const forger = generateSigningKeyPair();
+      const forged = signKeySet(envelope.payload, {
+        keyId: envelope.key_id,
+        privateKeyPem: forger.privateKeyPem,
+      });
+      expect(() => parseRootKeySet(JSON.stringify(forged))).toThrow(/bad_signature/);
+    });
+
+    it('is refused when the signature is damaged', () => {
+      const envelope = rotated();
+      const sig: string = envelope.signature;
+      envelope.signature = (sig[0] === 'A' ? 'B' : 'A') + sig.slice(1);
+      expect(() => parseRootKeySet(JSON.stringify(envelope))).toThrow(/bad_signature/);
+    });
+
+    it('is refused when the content was changed after signing', () => {
+      const envelope = rotated();
+      envelope.payload.keys[envelope.payload.keys.length - 1].public_key =
+        generateSigningKeyPair().publicKey;
+      expect(() => parseRootKeySet(JSON.stringify(envelope))).toThrow(/bad_signature/);
+    });
   });
 });

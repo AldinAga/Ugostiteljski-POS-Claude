@@ -75,6 +75,8 @@ export interface LicenceManagerOptions {
   client: LicenceClient | null;
   /** CENTRAL_ADMIN_ROOT_KEYSET, parsed. Null = nothing can be verified, so nothing is trusted. */
   rootKeySet: KeySet | null;
+  /** Why CENTRAL_ADMIN_ROOT_KEYSET was refused, when it was set but invalid (not when unset). */
+  rootKeySetError?: string | null;
   logger: Logger;
   /** Sent in the heartbeat. */
   version: string;
@@ -130,9 +132,14 @@ export function parseRootKeySet(raw: string | undefined | null): KeySet | null {
   }
   let keySet: KeySet;
   if (parsed?.payload?.type === 'keyset') {
+    // A set copied after a rotation is signed by the previous key, which that very set already
+    // retires (active_until set), so acceptKeySet's rule 4 would refuse it. The pin is its own
+    // trust anchor: all that is checked is that the named signer is one of ITS keys and the
+    // signature holds. Opening active_until only here; the key time window still applies.
+    const own = Array.isArray(parsed.payload.keys) ? parsed.payload.keys : [];
     const self = acceptKeySet(parsed, {
       issued_at: '1970-01-01T00:00:00Z',
-      keys: Array.isArray(parsed.payload.keys) ? parsed.payload.keys : [],
+      keys: own.map((k: any) => ({ ...k, active_until: null })),
     });
     if (!self.ok) return fail(`potpis: ${self.reason}`);
     keySet = self.keySet;
@@ -170,6 +177,7 @@ export class LicenceManager {
   private readonly store: LicenceStore;
   private readonly client: LicenceClient | null;
   private readonly rootKeySet: KeySet | null;
+  private readonly rootKeySetError: string | null;
   private readonly logger: Logger;
   private readonly version: string;
   private readonly now: () => Date;
@@ -186,6 +194,7 @@ export class LicenceManager {
     this.store = options.store;
     this.client = options.client;
     this.rootKeySet = options.rootKeySet;
+    this.rootKeySetError = options.rootKeySetError ?? null;
     this.logger = options.logger;
     this.version = options.version.slice(0, 64) || '0.0.0';
     this.now = options.now ?? (() => new Date());
@@ -255,7 +264,12 @@ export class LicenceManager {
     if (!record.installationId) return { evaluation: null, reason: 'not_activated' };
     if (!record.envelope) return { evaluation: null, reason: 'no_licence' };
     const keySet = this.trustedKeySet();
-    if (!keySet) return { evaluation: null, reason: 'no_trusted_keys' };
+    if (!keySet) {
+      return {
+        evaluation: null,
+        reason: this.rootKeySetError ? 'root_keyset_invalid' : 'no_trusted_keys',
+      };
+    }
     let memory: VerifierMemory;
     let evaluation: LicenseEvaluation;
     try {
@@ -368,7 +382,9 @@ export class LicenceManager {
       secret = { ...secret, pendingActivationCode: trimmed };
       this.store.writeSecret(secret);
 
-      if (!this.rootKeySet) return this.activationFailed(MSG_NO_ROOT, true);
+      if (!this.rootKeySet) {
+        return this.activationFailed(this.rootKeySetError ?? MSG_NO_ROOT, true);
+      }
       if (!this.client) return this.activationFailed(MSG_NO_URL, true);
 
       let response;

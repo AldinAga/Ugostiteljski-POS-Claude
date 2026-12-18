@@ -135,10 +135,12 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // The licence: this gateway is an on-prem installation of Centralni admin (phase 2). It runs
   // on the stored signed licence offline; the parent only refreshes it.
   let rootKeySet = null;
+  let rootKeySetError: string | null = null;
   try {
     rootKeySet = parseRootKeySet(config.CENTRAL_ADMIN_ROOT_KEYSET);
   } catch (err) {
-    logger.error((err as Error).message);
+    rootKeySetError = (err as Error).message;
+    logger.error(rootKeySetError);
   }
   if (!rootKeySet) {
     logger.warn(
@@ -167,6 +169,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     store: licenceStore,
     client: licenceClient,
     rootKeySet,
+    rootKeySetError,
     logger,
     version: config.UPDATE_CURRENT_VERSION ?? '0.0.0',
     safeModeAllowed: hardLockAllowlist(config),
