@@ -48,7 +48,14 @@ export interface CogsMarginReport {
     revenueMinor: string;
     byStatus: Record<string, { items: number; revenueMinor: string }>;
   };
-  coverageWarning: { itemsWithoutCost: number; revenueWithoutCostShareBps: number } | null;
+  coverageWarning: {
+    itemsWithoutCost: number;
+    revenueWithoutCostShareBps: number;
+    /** Refund documents smaller than their bill: no items, so no cost was reversed for them. */
+    partialRefunds?: { documents: number; amountMinor: string };
+  } | null;
+  /** Cost of goods reversed by a full-bill storno and written off (not restocked). */
+  refundWriteOffMinor?: string;
 }
 
 const STATUSES: MarginCostStatus[] = [
@@ -261,11 +268,53 @@ export class CogsMarginService {
       group by 1, 3
     `);
 
-    return buildCogsMarginReport(result.rows as MarginAggRow[], {
+    const report = buildCogsMarginReport(result.rows as MarginAggRow[], {
       groupBy,
       currency: found[0] ?? 'RSD',
       from,
       to,
     });
+
+    // A refund document smaller than its bill carries no item list, so no cost is reversed for it.
+    // It is counted here instead of being silently ignored (spec 3.2).
+    const partial = await this.db.execute(sql`
+      select count(*)::int as documents, coalesce(sum(f.total_amount_minor), 0)::text as amount_minor
+      from fiscal_documents f
+      join orders o on o.id = f.order_id and o.tenant_id = f.tenant_id
+      where f.tenant_id = ${tenantId}
+        and f.location_id = ${locationId}
+        and f.transaction_type = 'Refund'
+        and f.status = 'succeeded'
+        ${dateFrom} ${dateTo}
+        and not exists (
+          select 1 from order_item_cogs r
+          where r.tenant_id = ${tenantId} and r.order_id = o.id and r.kind = 'reversal'
+        )
+    `);
+    const p = (partial.rows as Array<{ documents: number; amount_minor: string }>)[0];
+    const partialDocs = Number(p?.documents ?? 0);
+    if (partialDocs > 0) {
+      report.coverageWarning = {
+        itemsWithoutCost: report.coverageWarning?.itemsWithoutCost ?? 0,
+        revenueWithoutCostShareBps: report.coverageWarning?.revenueWithoutCostShareBps ?? 0,
+        partialRefunds: { documents: partialDocs, amountMinor: p!.amount_minor },
+      };
+    }
+
+    // Cost of goods that was reversed but written off, not restocked: a real loss, shown apart.
+    const writeOff = await this.db.execute(sql`
+      select coalesce(-sum(r.cogs_minor), 0)::text as amount_minor
+      from order_item_cogs r
+      join orders o on o.id = r.order_id and o.tenant_id = r.tenant_id
+      where r.tenant_id = ${tenantId}
+        and r.location_id = ${locationId}
+        and r.kind = 'reversal'
+        and r.disposition = 'written_off'
+        ${dateFrom} ${dateTo}
+    `);
+    report.refundWriteOffMinor = String(
+      (writeOff.rows as Array<{ amount_minor: string }>)[0]?.amount_minor ?? '0'
+    );
+    return report;
   }
 }
