@@ -662,7 +662,10 @@ jobs:
   #############################################################################
   browser:
     name: Browser tests (pos-web / Playwright)
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: that label is moving to Ubuntu 26.04, where another project's Playwright
+    # (1.55.1) could no longer install Chromium and its e2e job failed. We have not run ours on 26.04.
+    # Move back to ubuntu-latest once a run on ubuntu-26.04 passes `playwright install --with-deps`.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     needs: [setup]
     steps:
@@ -748,7 +751,8 @@ jobs:
   #############################################################################
   browser-admin:
     name: Browser tests (admin-web / Playwright)
-    runs-on: ubuntu-latest
+    # Pinned for the same reason as the pos-web browser job: see the comment there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     needs: [setup]
     steps:
