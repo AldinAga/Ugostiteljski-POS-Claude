@@ -544,10 +544,18 @@ export const products = pgTable(
     displayOrder: integer('display_order').notNull().default(0),
     metadata: jsonb('metadata').notNull().default({}),
     isActive: boolean('is_active').notNull().default(true),
+    // Outcome of the goods on a full-bill storno (migration 0060): 'written_off' | 'restocked'.
+    refundDisposition: varchar('refund_disposition', { length: 20 })
+      .notNull()
+      .default('written_off'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    refundDispositionChk: check(
+      'products_refund_disposition_chk',
+      sql`${table.refundDisposition} IN ('written_off', 'restocked')`
+    ),
     tenantIdx: index('products_tenant_idx').on(table.tenantId),
     categoryIdx: index('products_category_idx').on(table.categoryId),
     skuIdx: uniqueIndex('products_tenant_sku_idx').on(table.tenantId, table.sku),
