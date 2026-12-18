@@ -67,6 +67,9 @@ function Card({
 }
 
 function CostCell({ row }: { row: CogsReportRow }) {
+  if (row.cogsNetMinor === null && row.costStatus === 'legacy') {
+    return <span className="text-xs text-gray-700 dark:text-gray-300">nema snimka troška</span>;
+  }
   if (row.cogsNetMinor === null) {
     return <span className="text-xs text-amber-800 dark:text-amber-300">{UNKNOWN_COST}</span>;
   }
@@ -176,6 +179,17 @@ function ReadyReport({ report, groupColumn }: { report: CogsReport; groupColumn:
           nad stavkama sa poznatim troškom.
         </p>
       )}
+      {warning?.partialRefunds && (
+        <p
+          role="status"
+          data-testid="cogs-partial-refunds"
+          className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-400/40 dark:bg-amber-400/10 dark:text-amber-200"
+        >
+          Delimični povraćaji: {warning.partialRefunds.documents} dokumenata na ukupno{' '}
+          {formatMinorAmount(warning.partialRefunds.amountMinor)} {report.currency} nema stavki, pa
+          trošak za njih nije storniran i marža može biti potcenjena.
+        </p>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Card
@@ -203,6 +217,17 @@ function ReadyReport({ report, groupColumn }: { report: CogsReport; groupColumn:
           note="prihoda sa troškom koji je procena"
         />
       </div>
+
+      {report.refundWriteOffMinor !== null && (
+        <div data-testid="cogs-writeoff">
+          <Card
+            testId="cogs-card-writeoff"
+            label="Otpisana roba (storno bez povratka na stanje)"
+            value={formatMinorAmount(report.refundWriteOffMinor)}
+            note={`${report.currency} · gubitak, nije u trošku prodaje iznad`}
+          />
+        </div>
+      )}
 
       {snapshot.length > 0 && (
         <RowsTable
@@ -262,7 +287,7 @@ export function CogsMarginReport({
     case 'error':
       return (
         <p role="alert" className="py-6 text-center text-red-700 dark:text-red-400">
-          Nije moguće učitati izveštaj.
+          {state.message}
         </p>
       );
     case 'ready':
