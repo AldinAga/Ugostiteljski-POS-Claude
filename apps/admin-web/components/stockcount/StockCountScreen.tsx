@@ -96,9 +96,15 @@ export default function StockCountScreen({
     () => new Map((levels.data ?? []).map((i) => [i.inventoryProductId, i.onHand])),
     [levels.data]
   );
-  const mismatched = Object.entries(saved).filter(([id, s]) =>
-    systemQuantityMismatch(s.system, onHandById.get(id))
-  );
+  // Not once posted: posting itself moves on-hand to the counted figure, so afterwards the
+  // saved system quantity legitimately differs from the live stock and is no longer a warning.
+  // `completed` stays compared: that check is what disables the post button.
+  const counting = status !== 'posted' && status !== 'cancelled';
+  const mismatched = counting
+    ? Object.entries(saved).filter(([id, s]) =>
+        systemQuantityMismatch(s.system, onHandById.get(id))
+      )
+    : [];
   const savedCount = Object.keys(saved).length;
   const changed = Object.entries(saved).filter(
     ([id, s]) => countVariance(s.counted, onHandById.get(id)) !== 0

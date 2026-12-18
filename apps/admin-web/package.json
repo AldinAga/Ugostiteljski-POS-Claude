@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "clean": "rm -rf .next dist node_modules"
+    "clean": "rm -rf .next dist node_modules",
+    "test:browser": "playwright test",
+    "test:browser:typecheck": "tsc -p e2e/tsconfig.json --noEmit"
   },
   "dependencies": {
     "@pos/api-client": "workspace:*",
@@ -31,6 +33,7 @@
     "zustand": "^4.5.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.62.1",
     "@testing-library/react": "^16",
     "@types/node": "^20.14.10",
     "@types/qrcode": "1.5.5",
