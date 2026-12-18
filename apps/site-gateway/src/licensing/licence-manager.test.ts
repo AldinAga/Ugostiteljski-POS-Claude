@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
+import { EMPTY_MEMORY, evaluateLicense, generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { runMigrations } from '../database/migrate.js';
 import { ParentDouble } from '../test-support/parent-double.js';
 import { HardLockManager } from '../components/hard-lock.js';
@@ -635,5 +635,50 @@ describe('parseRootKeySet', () => {
         generateSigningKeyPair().publicKey;
       expect(() => parseRootKeySet(JSON.stringify(envelope))).toThrow(/bad_signature/);
     });
+  });
+});
+
+describe('a bare { issued_at, keys } pin after a key change', () => {
+  const INSTALLATION = '99999999-9999-4999-8999-999999999999';
+  const verdict = (pin: unknown, envelope: ReturnType<ParentDouble['signFor']>) =>
+    evaluateLicense({
+      envelope,
+      installationId: INSTALLATION,
+      keySet: parseRootKeySet(JSON.stringify(pin))!,
+      memory: EMPTY_MEMORY,
+      now: now(),
+    });
+  const bare = (set: { payload: { issued_at: string; keys: unknown } }) => ({
+    issued_at: set.payload.issued_at,
+    keys: set.payload.keys,
+  });
+
+  it('after a rotation: validates the licence signed by the old key and the one by the new', () => {
+    const a = double.signFor(INSTALLATION);
+    nowMs += HOUR;
+    double.rotateKey();
+    const b = double.signFor(INSTALLATION);
+    const pin = bare(double.latestKeySetEnvelope());
+    expect(verdict(pin, a).state).toBe('VALID');
+    expect(verdict(pin, b).state).toBe('VALID');
+  });
+
+  it('after a revocation: the new key validates, a licence issued after the old key ended is unknown_key', () => {
+    const a = double.signFor(INSTALLATION);
+    nowMs += HOUR;
+    double.rotateKey();
+    const b = double.signFor(INSTALLATION);
+    const pin = bare(double.latestKeySetEnvelope()) as { issued_at: string; keys: any[] };
+    // Revoked: the old key stopped signing before licence A was issued.
+    const revoked = {
+      ...pin,
+      keys: pin.keys.map((k) =>
+        k.active_until === null
+          ? k
+          : { ...k, active_until: new Date(Date.parse(a.payload.issued_at) - HOUR).toISOString() }
+      ),
+    };
+    expect(verdict(revoked, b).state).toBe('VALID');
+    expect(verdict(revoked, a)).toMatchObject({ state: 'INVALID', reason: 'unknown_key' });
   });
 });
