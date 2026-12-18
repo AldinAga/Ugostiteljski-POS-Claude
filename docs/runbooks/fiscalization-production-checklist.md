@@ -22,16 +22,16 @@ proves wiring and rules, not the PFR.
 
 ## Owner (decisions and things only the owner can obtain)
 
-| Item | State | Evidence |
-|---|---|---|
-| Choose the PFR product (L-PFR or V-PFR), where it runs, its address and port | unknown | design spec: hardware "not available in this environment" |
-| Registration of the restaurant and the device with the Tax Administration, PIB | unknown whether started | design spec lines 3-9; production-deployment.md |
-| Certified PFR and the API key issued for that device | unknown who issues, where it is kept | `http-provider.ts` reads the key from the env var named in `api_key_ref` |
-| Real tax labels and rates for this restaurant | unknown | the till sends one fixed label (`VITE_DEFAULT_TAX_LABEL`, default `Đ`) for every item |
-| Whether the Tax Administration asks for an archive of the device journal, and for how long | unknown | gateway keeps SQLite snapshots (default every 6 h, 14 kept, same disk); the device journal is not stored |
-| EUR cash handling | waiting for the accountant | no EUR concept in the fiscal code |
-| Whether e-invoicing (SEF) applies to this restaurant | unknown, the repository has no SEF code and the review found no mention | ask the accountant; do not assume it is part of the till receipt flow |
-| Z/X daily or periodic reports: required or not | unknown | no Z/X code exists; only cloud analytics of the mirror |
+| Item                                                                                       | State                                                                   | Evidence                                                                                                 |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Choose the PFR product (L-PFR or V-PFR), where it runs, its address and port               | unknown                                                                 | design spec: hardware "not available in this environment"                                                |
+| Registration of the restaurant and the device with the Tax Administration, PIB             | unknown whether started                                                 | design spec lines 3-9; production-deployment.md                                                          |
+| Certified PFR and the API key issued for that device                                       | unknown who issues, where it is kept                                    | `http-provider.ts` reads the key from the env var named in `api_key_ref`                                 |
+| Real tax labels and rates for this restaurant                                              | unknown                                                                 | the till sends one fixed label (`VITE_DEFAULT_TAX_LABEL`, default `Đ`) for every item                    |
+| Whether the Tax Administration asks for an archive of the device journal, and for how long | unknown                                                                 | gateway keeps SQLite snapshots (default every 6 h, 14 kept, same disk); the device journal is not stored |
+| EUR cash handling                                                                          | waiting for the accountant                                              | no EUR concept in the fiscal code                                                                        |
+| Whether e-invoicing (SEF) applies to this restaurant                                       | unknown, the repository has no SEF code and the review found no mention | ask the accountant; do not assume it is part of the till receipt flow                                    |
+| Z/X daily or periodic reports: required or not                                             | unknown                                                                 | no Z/X code exists; only cloud analytics of the mirror                                                   |
 
 ## Us (development work, in the order it should happen)
 
