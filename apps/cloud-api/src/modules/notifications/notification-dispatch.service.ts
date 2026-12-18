@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, eq, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -15,7 +15,10 @@ import type { NotificationQueueProvider } from './providers/queue-provider.inter
 import { BullMqNotificationQueueProvider } from './providers/bullmq-queue.provider';
 import { NoopNotificationQueueProvider } from './providers/noop-queue.provider';
 import type { BusinessEvent } from './notification-rule-engine.service';
-import { demoBlockedReason, isDemoMailAllowed } from './demo-external-effects';
+import { demoBlockedReason, demoMailRecipient, type DemoBlockState } from '@pos/contracts';
+
+/** Canonical DEMO_MAIL_ALLOWLIST address (string) or null when demo e-mail is off. */
+export const DEMO_MAIL_ALLOWLIST = 'DEMO_MAIL_ALLOWLIST';
 
 export const NOTIFICATION_QUEUE_PROVIDER = 'NOTIFICATION_QUEUE_PROVIDER';
 
@@ -55,7 +58,11 @@ export class NotificationDispatchService {
 
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
-    @Inject(NOTIFICATION_QUEUE_PROVIDER) private readonly queueProvider: NotificationQueueProvider
+    @Inject(NOTIFICATION_QUEUE_PROVIDER) private readonly queueProvider: NotificationQueueProvider,
+    // Validated, canonical DEMO_MAIL_ALLOWLIST (see config). null = a demo sends no e-mail.
+    @Optional()
+    @Inject(DEMO_MAIL_ALLOWLIST)
+    private readonly demoMailAllowlist: string | null = null
   ) {}
 
   /**
@@ -96,7 +103,11 @@ export class NotificationDispatchService {
 
     // Read from the database by the event's tenant (never from client input), in the
     // decision path itself, so a demo tenant cannot reach a real provider via any caller.
-    const isDemo = await this.isDemoTenant(event.tenantId);
+    // Only looked up when an external channel is in play: in-app has no external effect and
+    // must keep working for every tenant even if this lookup fails.
+    const gate = evaluation.channels.some((c) => c !== 'in_app')
+      ? await this.externalGate(event.tenantId)
+      : null;
 
     // Webhook is resolved and delivered ONCE per event, before the
     // per-employee loop and outside it.
@@ -110,7 +121,7 @@ export class NotificationDispatchService {
     // keyed by (employee, channel), and there is no employee here to key on.
     // The endpoint row's `enabled` column is this channel's switch.
     if (evaluation.channels.includes('webhook')) {
-      const webhookOutcome = await this.deliverWebhook(event, evaluation, isDemo);
+      const webhookOutcome = await this.deliverWebhook(event, evaluation, gate);
       if (webhookOutcome) outcomes.push(webhookOutcome);
     }
 
@@ -129,7 +140,7 @@ export class NotificationDispatchService {
           ));
         if (!allowed) continue;
 
-        const outcome = await this.deliverOne(event, evaluation, employeeId, channel, isDemo);
+        const outcome = await this.deliverOne(event, evaluation, employeeId, channel, gate);
         outcomes.push(outcome);
       }
     }
@@ -151,7 +162,7 @@ export class NotificationDispatchService {
   private async deliverWebhook(
     event: BusinessEvent,
     evaluation: RuleEvaluationResult,
-    isDemo: boolean
+    gate: DemoBlockState | null
   ): Promise<DispatchOutcome | undefined> {
     const [endpoint] = await this.db
       .select({
@@ -187,7 +198,7 @@ export class NotificationDispatchService {
       })
       .returning();
 
-    if (isDemo) return this.failDemoBlocked(delivery.id, 'webhook');
+    if (gate) return this.failBlocked(delivery.id, 'webhook', gate);
 
     const result = await this.queueProvider.enqueue({
       channel: 'webhook',
@@ -226,27 +237,48 @@ export class NotificationDispatchService {
     return { channel: 'webhook', status: 'queued', deliveryId: delivery.id };
   }
 
-  private async isDemoTenant(tenantId: string): Promise<boolean> {
-    const [row] = await this.db
-      .select({ isDemo: schema.tenants.isDemo })
-      .from(schema.tenants)
-      .where(eq(schema.tenants.id, tenantId))
-      .limit(1);
-    return row?.isDemo === true;
+  /**
+   * null = live tenant, external channels proceed. 'demo' = tenants.is_demo. 'unknown' = the
+   * tenant row is missing or the lookup threw: fail closed, so the external channels are
+   * blocked (honest failed rows) instead of being treated as a live tenant.
+   */
+  private async externalGate(tenantId: string): Promise<DemoBlockState | null> {
+    try {
+      const [row] = await this.db
+        .select({ isDemo: schema.tenants.isDemo })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, tenantId))
+        .limit(1);
+      if (!row) {
+        this.logger.warn(
+          `Tenant ${tenantId} not found while dispatching; external channels blocked.`
+        );
+        return 'unknown';
+      }
+      return row.isDemo === true ? 'demo' : null;
+    } catch (error) {
+      this.logger.error(
+        `is_demo lookup failed for tenant ${tenantId}; external channels blocked: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+      return 'unknown';
+    }
   }
 
-  /** Terminal, honest outcome for a delivery a demo tenant is not allowed to send. */
-  private async failDemoBlocked(
+  /** Terminal, honest outcome for a delivery that must not leave the system. */
+  private async failBlocked(
     deliveryId: string,
     channel: NotificationChannel,
+    state: DemoBlockState,
     employeeId?: string
   ): Promise<DispatchOutcome> {
-    const error = demoBlockedReason(channel);
+    const error = demoBlockedReason(channel, state);
     await this.db
       .update(schema.notificationDeliveries)
       .set({ status: 'failed', failedAt: new Date(), error })
       .where(eq(schema.notificationDeliveries.id, deliveryId));
-    this.logger.warn(`Demo tenant: ${channel} delivery ${deliveryId} blocked, nothing sent.`);
+    this.logger.warn(`${channel} delivery ${deliveryId} blocked (${state}), nothing sent.`);
     return { ...(employeeId ? { employeeId } : {}), channel, status: 'failed', deliveryId, error };
   }
 
@@ -281,7 +313,7 @@ export class NotificationDispatchService {
     evaluation: RuleEvaluationResult,
     employeeId: string,
     channel: NotificationChannel,
-    isDemo: boolean
+    gate: DemoBlockState | null
   ): Promise<DispatchOutcome> {
     const now = new Date();
     const [delivery] = await this.db
@@ -334,8 +366,13 @@ export class NotificationDispatchService {
         };
       }
 
-      if (isDemo && !isDemoMailAllowed(employee.email)) {
-        return this.failDemoBlocked(delivery.id, 'email', employeeId);
+      // For a demo the provider gets the CANONICAL allowlist address, never the employee's
+      // own string. An unknown tenant state has no exception.
+      let to = employee.email;
+      if (gate) {
+        const allowed = gate === 'demo' ? demoMailRecipient(to, this.demoMailAllowlist) : null;
+        if (!allowed) return this.failBlocked(delivery.id, 'email', gate, employeeId);
+        to = allowed;
       }
 
       const result = await this.queueProvider.enqueue({
@@ -347,7 +384,7 @@ export class NotificationDispatchService {
         title: event.title,
         body: event.body ?? '',
         data: { eventType: event.eventType, severity: evaluation.severity, ...event.payload },
-        to: employee.email,
+        to,
       });
 
       if (!result.queued) {
@@ -380,7 +417,7 @@ export class NotificationDispatchService {
     }
 
     // channel === 'push'
-    if (isDemo) return this.failDemoBlocked(delivery.id, 'push', employeeId);
+    if (gate) return this.failBlocked(delivery.id, 'push', gate, employeeId);
 
     const tokens = await this.db
       .select()

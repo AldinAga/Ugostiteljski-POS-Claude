@@ -3,6 +3,7 @@ import type {
   ActivePushToken,
   DeliveryScope,
   DeliveryStore,
+  TenantDemoState,
   WorkerDeliveryStatus,
 } from './delivery.store.js';
 import type { EmailDeliveryResult, EmailMessage, EmailProvider } from './email.types.js';
@@ -101,9 +102,21 @@ export class FakeDeliveryStore implements DeliveryStore {
 
   /** tenant ids treated as is_demo. */
   readonly demoTenants = new Set<string>();
+  /** tenant ids with no tenants row at all (default: every tenant exists). */
+  readonly missingTenants = new Set<string>();
 
-  async isDemoTenant(tenantId: string): Promise<boolean> {
-    return this.demoTenants.has(tenantId);
+  async getTenantDemoState(tenantId: string): Promise<TenantDemoState> {
+    if (this.missingTenants.has(tenantId)) return 'missing';
+    return this.demoTenants.has(tenantId) ? 'demo' : 'live';
+  }
+
+  async markFailedIfQueued(scope: DeliveryScope, error: string): Promise<boolean> {
+    const row = this.scoped(scope);
+    if (!row || row.status !== 'queued') return false;
+    row.status = 'failed';
+    row.failedAt = new Date();
+    row.error = error;
+    return true;
   }
 
   async listActiveTokens(tenantId: string, employeeId: string): Promise<ActivePushToken[]> {

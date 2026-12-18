@@ -1,7 +1,8 @@
 import { UnrecoverableError } from 'bullmq';
 import type { Logger } from 'pino';
 import { JobProcessor } from '../queue/processor.js';
-import { JOB_TYPES, QUEUE_NAMES, pushConfig } from '../config/index.js';
+import { demoBlockedReason, demoMailRecipient } from '@pos/contracts';
+import { JOB_TYPES, QUEUE_NAMES, demoMailConfig, pushConfig } from '../config/index.js';
 import { logger as rootLogger } from '../config/logger.js';
 import { getDb } from '../db/index.js';
 import {
@@ -120,6 +121,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
   private readonly provider: PushProvider;
   private readonly emailProvider: EmailProvider;
   private readonly webhookProvider: WebhookProvider;
+  private readonly demoMailAllowlist: string | null;
   private readonly store: DeliveryStore | null;
   /**
    * Absent by default ON PURPOSE: constructing a BullMQ Queue here would open
@@ -142,10 +144,19 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
       store?: DeliveryStore | null;
       logger?: Logger;
       receiptScheduler?: ReceiptScheduler;
+      /** Canonical DEMO_MAIL_ALLOWLIST address; defaults to the validated env value. */
+      demoMailAllowlist?: string | null;
     } = {}
   ) {
     super();
     this.log = options.logger ?? rootLogger.child({ worker: 'NotificationWorker' });
+    this.demoMailAllowlist =
+      options.demoMailAllowlist !== undefined
+        ? options.demoMailAllowlist
+        : demoMailConfig.allowlist;
+    if (options.demoMailAllowlist === undefined && demoMailConfig.problem) {
+      this.log.error(demoMailConfig.problem);
+    }
     this.provider = options.provider ?? createPushProvider();
     this.emailProvider = options.emailProvider ?? createEmailProvider();
     this.webhookProvider = options.webhookProvider ?? createWebhookProvider();
@@ -159,7 +170,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
   }
 
   async process(payload: NotificationPayload, metadata: JobMetadata): Promise<NotificationResult> {
-    await this.refuseDemoTenant(payload, metadata);
+    payload = await this.refuseDemoTenant(payload, metadata);
 
     if (payload.channel === 'email') {
       return this.processEmail(payload, metadata);
@@ -264,36 +275,39 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
   private async refuseDemoTenant(
     payload: NotificationPayload,
     metadata: JobMetadata
-  ): Promise<void> {
-    if (!this.store || !['push', 'email', 'webhook'].includes(payload.channel)) return;
-    if (!(await this.store.isDemoTenant(payload.tenant_id))) return;
+  ): Promise<NotificationPayload> {
+    if (!this.store || !['push', 'email', 'webhook'].includes(payload.channel)) return payload;
+    // A throwing lookup propagates: nothing was sent and BullMQ retries (fail closed).
+    const state = await this.store.getTenantDemoState(payload.tenant_id);
+    if (state === 'live') return payload;
 
-    const to = payload.transport?.to;
-    const allowed = process.env.DEMO_MAIL_ALLOWLIST?.trim().toLowerCase();
-    if (
-      payload.channel === 'email' &&
-      allowed &&
-      typeof to === 'string' &&
-      to.trim().toLowerCase() === allowed
-    ) {
-      return;
+    // Only a known demo tenant gets the e-mail exception, and then the provider is handed the
+    // canonical allowlist address, never the job's own string.
+    if (state === 'demo' && payload.channel === 'email') {
+      const to = payload.transport?.to;
+      const allowed = typeof to === 'string' ? demoMailRecipient(to, this.demoMailAllowlist) : null;
+      if (allowed) return { ...payload, transport: { ...payload.transport, to: allowed } };
     }
 
-    const error = `Demo tenant: ${payload.channel} delivery is blocked and nothing was sent (DEMO_MAIL_ALLOWLIST permits e-mail to one owner-approved address only).`;
+    const error = demoBlockedReason(payload.channel, state === 'demo' ? 'demo' : 'unknown');
     const deliveryId =
       payload.transport?.notificationDeliveryId ??
       (payload.channel === 'push' ? metadata.job_id : undefined);
-    if (deliveryId) {
-      await this.store.markFailed(
-        {
-          deliveryId,
-          tenantId: payload.tenant_id,
-          employeeId: payload.recipient_id ?? undefined,
-        },
-        error
-      );
-    }
-    this.log.warn({ delivery_id: deliveryId, channel: payload.channel }, error);
+    // Claim, don't overwrite: a row already sent/delivered/failed by another attempt stays.
+    const claimed = deliveryId
+      ? await this.store.markFailedIfQueued(
+          {
+            deliveryId,
+            tenantId: payload.tenant_id,
+            employeeId: payload.recipient_id ?? undefined,
+          },
+          error
+        )
+      : false;
+    this.log.warn(
+      { delivery_id: deliveryId, channel: payload.channel, state, row_failed: claimed },
+      error
+    );
     throw new UnrecoverableError(error);
   }
 
