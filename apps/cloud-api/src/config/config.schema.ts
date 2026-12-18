@@ -90,7 +90,13 @@ export const configSchema = z.object({
   // theirs again.
   pinLookup: z.object({
     key: z
-      .string({ required_error: 'PIN_LOOKUP_KEY is required (at least 32 characters)' })
+      // zod 4 replaced `required_error` with `error`; only a missing value gets this message.
+      .string({
+        error: (issue) =>
+          issue.input === undefined
+            ? 'PIN_LOOKUP_KEY is required (at least 32 characters)'
+            : undefined,
+      })
       .min(32, 'PIN_LOOKUP_KEY must be at least 32 characters'),
   }),
 

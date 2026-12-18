@@ -132,14 +132,14 @@ export const envSchema = z
     if (data.EMAIL_PROVIDER === 'http') {
       if (!data.EMAIL_API_URL) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'EMAIL_API_URL is required when EMAIL_PROVIDER=http',
           path: ['EMAIL_API_URL'],
         });
       }
       if (!data.EMAIL_FROM) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'EMAIL_FROM is required when EMAIL_PROVIDER=http',
           path: ['EMAIL_FROM'],
         });
