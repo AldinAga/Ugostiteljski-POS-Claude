@@ -83,17 +83,29 @@ Pored tenanta pravljenog skriptom postoji i stari "seed" demo tenant (`slug demo
 6. **UI u centralnom adminu** (chat 2) i oznaka u owner-mobile (chat 7).
 7. **Demo scenario sa split plaćanjem** (zavisi od B), da prodajna prezentacija pokazuje deljenje računa.
 
-### A.6 Predlog podele na PR-ove (demo)
+### A.6 i B.6 Redosled PR-ova (odluke vlasnika 2026-12-18)
 
-| # | PR | Opseg | Chat | Redosled |
-|---|---|---|---|---|
-| A1 | Prod guard seeda + test | `seed.ts`, deploy provera | 9 (cloud-api), pregled 13 | prvi, mali |
-| A2 | Server-side guard za spoljne efekte demoa (notifikacije, webhook, delivery) + test da demo nikad ne dobije `sent` | cloud-api producenti, worker payload | 9 | posle A1 |
-| A3 | Reset briše integracione konfiguracije demoa; ažuriran `demo-table-policy` i postgres test | `demo-table-policy.ts`, spec | 9 | uz A2 |
-| A4 | Fiskal: `isDemo` do gateway-a ili odbijanje `http` profila za demo | cloud-api profil sync + gateway | 9 + 5 | posle A2, dva PR-a (po repou/paketu) |
-| A5 | Demo scenario: porudžbine sa više plaćanja (cash + card) | `build-demo-scenario.ts`, writer, test | 9 | posle B2 |
-| A6 | UI "Demo restorani" (list, create, reset, remove) | centralni admin | 2 | nezavisno, posle A2 |
-| A7 | DEMO oznaka u owner-mobile + isključenje iz zbirnog izveštaja | owner-mobile, owner.service | 7 + 9 | poslednji |
+Odluke: kartica ostaje evidencija (bez procesora); podela po stavkama ide pre produkcije; demo sme da šalje e-mail samo na
+jednu adresu koju vlasnik zadaje konfiguracijom, a push, webhook i fiskal ostaju blokirani; prvo ide bezbednost demoa.
+
+| Red | PR | Opseg | Dodela |
+|---|---|---|---|
+| 1 | A1 | Prod guard seeda (`seed.ts` odbija `APP_ENV=production`) + test | chat 9 |
+| 2 | A2 | Server-side guard za demo tenant: push, webhook, delivery i fiskalna sinhronizacija blokirani i beleže "demo, preskočeno" (nikad `sent`); e-mail ide samo na adresu iz konfiguracije (npr. `DEMO_EMAIL_ALLOWED_ADDRESS`), a bez nje se ne šalje. `is_demo` se čita u istom upitu koji bira primaoca | chat 9 |
+| 3 | A3 | Reset briše `notification_webhook_endpoints` i `delivery_platform_configs` demoa; `demo-table-policy.ts` i postgres test | chat 9 |
+| 4 | B1 | Trka u idempotentnom `capturePayment` (`payment.service.ts:174`) + test na pravom Postgresu | chat 9 |
+| 5 | B2 | Podela po stavkama, backend: alokacije po `orderItemId` u cloud capture-u, sync događaju i validaciji zbira | cloud chat 9, gateway chat 3 (SQLite kolone i događaj, prvi), dva PR-a |
+| 6 | B3 | Podela po stavkama, kasa: UI izbora stavki i račun po osobi (zavisi od odgovora knjigovođe, pitanje 3) | chat 4 (kasa), fiskalni deo chat 5 |
+| 7 | B6' | Kasir potvrđuje karticu (eksplicitna potvrda "prošlo na terminalu" umesto automatskog uspeha) i usaglašavanje na kraju smene sa izveštajem terminala (unos zbira kartica, razlika se beleži kao u `raiseCashDifferenceEvent`) | cloud chat 9, UI chat 4, prikaz owner chat 7 |
+| 8 | A4 | Fiskal: `isDemo` do gateway-a ili odbijanje `http` profila za demo | chat 5 |
+| 9 | A5 | Demo scenario sa više plaćanja i podelom po stavkama | chat 9 |
+| 10 | A6 | UI "Demo restorani" u centralnom adminu | chat 2 |
+| 11 | A7 | DEMO oznaka u owner-mobile i isključenje iz zbirnog izveštaja | chat 7 + 9 |
+| 12 | B5 | Povraćaj posle zatvaranja (`refunded`/`partially_refunded`) | chat 9 + 5 |
+| 13 | B8 | Fiskalni račun po osobi (samo uz odgovor knjigovođe; u B3 je ovo isti odgovor) | chat 5 + 4 |
+| 14 | B9 | Test vodič i uputstvo za split i karticu | chat 12 |
+
+ODLOŽENO: B4 bakšiš; B6 i B7 (interfejs terminala i procesor), zamenjeni sa B6'.
 
 ---
 
@@ -171,35 +183,21 @@ tržišni rizik: kasir može da evidentira karticu koja nije prošla, a fiskalni
 6. **Fiskal i storno.** Zatvoren račun se ne stornira iz `payments` modula (409, `payment.service.ts:1237-1240`), što je dobro; ali nema toka kojim bi kasir vratio deo plaćanja, samo potpuni fiskalni storno.
 7. **Odnos gateway i cloud ukupnog iznosa.** Gateway računa zbir stavki, cloud `orders.total_minor` (rizik iz septembarskog dizajna §5). Nije proveren u ovom pregledu [NEPROVERENO].
 
-### B.6 Predlog podele na PR-ove (kartica/split)
+## C. Pitanja za vlasnika (odgovori od 2026-12-18)
 
-Prvo zatvoriti ono što je delimično, pa tek onda integraciju.
+1. Kartica: **"Ostaje evidencija"**. Kasir potvrđuje, kontrola protiv izveštaja terminala na kraju smene, bez integracije sa procesorom (B6' umesto B6/B7).
+2. Podela po stavkama: **"Da, pre produkcije"** (B2/B3).
+3. Račun po osobi (fiskal): traži odgovor knjigovođe, vidi ispod. Do odgovora B3 radi samo izbor stavki uz jedan fiskalni račun za sto.
+4. Demo: **"Samo na moju adresu"**. E-mail samo na jednu adresu iz konfiguracije; push, webhook i fiskal blokirani (A2).
+5. Redosled: **"Prvo demo bezbednost"** (A1 do A3, pa B1 do B3).
+6. Bakšiš: odloženo, nije u ovom talasu.
+7. Još otvoreno: da li demo treba odvojen domen i bazu; da li chat 3 vodi site-gateway (po dodeli da) a chat 5 samo fiskal; vrednost adrese za `DEMO_EMAIL_ALLOWED_ADDRESS`.
 
-| # | PR | Opseg | Chat | Redosled |
-|---|---|---|---|---|
-| B1 | Ispravka hvatanja trke idempotentnog `capturePayment` + test na pravom Postgresu | `payment.service.ts:174` | 9 | prvi, mali |
-| B2 | Podela po stavkama: alokacije po `orderItemId` kroz gateway i cloud (kolone, događaj, validacija zbira) | gateway migracija + cloud capture + sync | 5 (gateway) + 9 (cloud), dva PR-a, gateway prvi | posle B1 |
-| B3 | POS UI za podelu po stavkama | `AddPaymentPanel`, `PaymentPage` | 4 (kasa) | posle B2 |
-| B4 | Bakšiš u POS UI (polje već postoji u API-ju) | `AddPaymentPanel`, fiskal tender za bakšiš [NEPROVERENO: pravilo] | 4 | nezavisno |
-| B5 | Povraćaj posle zatvaranja: `refunded` / `partially_refunded` iz tokova fiskalnog storna, cash movement `refund`, audit | `payment.service.ts`, fiscal mirror | 9 + 5 | posle B1 |
-| B6 | Interfejs `CardTerminalProvider` sa `Noop` i `Mock` implementacijom; stanja `authorized` / `failed` / `uncertain`; račun se ne zatvara bez potvrde | cloud-api + gateway + POS UI | 9 + 5 + 4, odluka vlasnika pre početka | tek posle odgovora na pitanja 1 i 2 |
-| B7 | Konkretan procesor (zavisi od banke) | | po odluci | poslednji |
-| B8 | Fiskalni račun po osobi | `fiscal-routes.ts`, POS | 5 + 4 | samo ako računovođa potvrdi |
-| B9 | Docs i test vodič (ilustrovan HTML) za split i karticu, ažuriranje uputstva | `docs/prezentacija`, `docs/test-guides` | 12 | uz B3 |
+### Pitanje za knjigovođu (pitanje 3)
 
----
+Nađen je samo ovaj dokument koji ga pominje; zasebnog dokumenta sa pitanjima za knjigovođu nema u ovom repou ni u `D:\Claude\Admin Panel` (pretraga `*.md` po "knjigovođ|računovođ" nije dala takav dokument). Ako vlasnik vodi listu negde drugde, pitanje treba dodati tamo kao pitanje 3. Tekst:
 
-## C. Otvorena pitanja za vlasnika
-
-1. Da li kartica treba da ostane "evidentirana sa terminala" (kao danas), ili ide integracija sa procesorom? Ako ide, koja banka/procesor i da li terminal ostaje odvojen uređaj?
-2. Da li prihvatate da kasir ručno potvrđuje karticu dok integracije nema (rizik B.2), uz obaveznu kontrolu protiv izveštaja terminala na kraju smene?
-3. Fiskal: jedan račun sa mešovitim tenderima za ceo sto, ili račun po gostu? Septembarski dizajn traži potvrdu računovođe, a ja u kodu ne vidim da je data.
-4. Podela po stavkama: da li je potrebna ili je dovoljno "po iznosu / na N jednakih delova"?
-5. Bakšiš: da li postoji u ponudi, i kako se fiskalizuje?
-6. Demo: ko ga pravi i gde (centralni admin, skripta na NAS-u), i da li demo sme ikad da šalje stvarne e-mailove, push ili webhook, ili je odgovor striktno ne (preporuka)?
-7. Da li demo treba odvojen domen i odvojena baza, ili je tenant sa flagom dovoljan?
-8. Da li chat 5 pokriva site-gateway (kako je u zadatku), ili samo fiskalizaciju (kako piše tabla)?
-9. Redosled: ide li prvo demo (A1 do A3, manji, bezbednosni), pa split po stavkama, pa terminal?
+> Kada se račun za sto plaća kombinacijom (gotovina i kartica) i deli među gostima: da li je dozvoljen jedan fiskalni račun sa više načina plaćanja za ceo sto, ili svaki gost mora dobiti poseban fiskalni račun za svoj deo (stavke ili iznos)? Ako poseban, kako se deli porez za stavku koju plaćaju dvoje?
 
 ## D. Šta nije provereno
 
