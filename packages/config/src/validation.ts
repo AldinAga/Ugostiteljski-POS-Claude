@@ -18,18 +18,26 @@ export interface ConfigError {
 
 // ─── Error Formatting ─────────────────────────────────────────────────────────
 
+// zod 4 dropped `issue.received`; the offending value is available as `issue.input` when the
+// schema is parsed with `reportInput: true` (see validateConfig), so the type name is rebuilt here.
+function receivedType(input: unknown): string {
+  if (input === null) return 'null';
+  if (Array.isArray(input)) return 'array';
+  return typeof input;
+}
+
 function formatZodError(error: z.ZodError): ConfigError[] {
   return error.issues.map((issue) => {
     const path = issue.path.join('.') || 'root';
 
     let code: ConfigError['code'] = 'invalid';
-    if (issue.code === z.ZodIssueCode.invalid_type && issue.received === 'undefined') {
+    if (issue.code === 'invalid_type' && issue.input === undefined) {
       code = 'missing';
     }
 
     let suggestion: string | undefined;
-    if (issue.code === z.ZodIssueCode.invalid_type) {
-      suggestion = `Expected ${issue.expected}, received ${issue.received}`;
+    if (issue.code === 'invalid_type') {
+      suggestion = `Expected ${issue.expected}, received ${receivedType(issue.input)}`;
     }
 
     return {
@@ -53,7 +61,7 @@ export function validateConfig<T extends z.ZodSchema>(
 ): ValidationResult<z.infer<T>> {
   const { failFast = true } = options ?? {};
 
-  const result = schema.safeParse(input);
+  const result = schema.safeParse(input, { reportInput: true });
 
   if (result.success) {
     return {
