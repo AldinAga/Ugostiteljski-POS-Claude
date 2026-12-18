@@ -423,6 +423,25 @@ CREATE TABLE IF NOT EXISTS local_payments (
 
 CREATE INDEX IF NOT EXISTS idx_local_payments_order ON local_payments(local_order_id);
 CREATE INDEX IF NOT EXISTS idx_local_payments_created ON local_payments(created_at);
+
+-- v27: split by item. A payment may be allocated to order items (one payment, many items; one
+-- item, many payments when guests share it). The allocations of a payment sum to its amount and
+-- an item is never allocated past its line total -- both enforced in recordPayment's transaction.
+-- Rows of a voided payment stay for audit and stop counting (joins filter on status = 'captured').
+-- Travels to the cloud inside the order.payment_recorded.offline outbox event. New table, so no
+-- ALTER step is needed.
+CREATE TABLE IF NOT EXISTS local_payment_allocations (
+  id TEXT PRIMARY KEY,
+  payment_id TEXT NOT NULL REFERENCES local_payments(id),
+  local_order_id TEXT NOT NULL REFERENCES local_orders(id),
+  order_item_id TEXT NOT NULL REFERENCES local_order_items(id),
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (payment_id, order_item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_payment_allocations_item ON local_payment_allocations(order_item_id);
+CREATE INDEX IF NOT EXISTS idx_local_payment_allocations_order ON local_payment_allocations(local_order_id);
 -- v20: a new till or kitchen screen asks this gateway to be approved (instead of typing a code).
 -- The owner approves it in the cloud admin; the gateway relays the request up and the outcome
 -- back. Only the SHA-256 of the secret the device polls with is stored -- the secret itself and

@@ -166,7 +166,10 @@ export type PaymentGuardCode =
   | 'PAYMENT_NOT_FOUND'
   | 'PAYMENT_ID_CONFLICT'
   | 'ITEM_NOT_FOUND'
-  | 'ITEM_VOID_BELOW_PAID';
+  | 'ITEM_VOID_BELOW_PAID'
+  | 'ALLOCATION_MISMATCH'
+  | 'ALLOCATION_ITEM_INVALID'
+  | 'ITEM_ALREADY_PAID';
 
 /**
  * Business-rule refusal from recordPayment/voidPayment/addItem/voidItem. The route maps it to
@@ -235,6 +238,22 @@ export interface RecordLocalPaymentInput {
   reference?: string;
   employeeId?: string;
   cashSessionId?: string;
+  /**
+   * Split by item: what part of this payment settles which item. Sums to `amountMinor` (the tip
+   * is not allocated). Omitted = a plain amount payment, as before.
+   */
+  allocations?: PaymentAllocationInput[];
+}
+
+export interface PaymentAllocationInput {
+  orderItemId: string;
+  amountMinor: number;
+}
+
+export interface ItemBalance {
+  itemId: string;
+  lineTotalMinor: number;
+  allocatedMinor: number;
 }
 
 export interface LocalOrderWithPayment {
@@ -853,6 +872,12 @@ export class LocalOrderService {
         wasSent,
         employeeAssertion: input.employeeAssertion,
       };
+      if (this.getAllocatedMinor(itemId) > 0) {
+        throw new PaymentGuardError(
+          'ITEM_ALREADY_PAID',
+          'Stavka je već plaćena — prvo stornirajte uplatu'
+        );
+      }
       const newTotal = summary.totalMinor - current.line_total_minor;
       if (summary.paidMinor > newTotal) {
         throw new PaymentGuardError(
@@ -1008,6 +1033,25 @@ export class LocalOrderService {
     const methodType = input.methodType ?? 'cash';
     const tipMinor = input.tipMinor ?? 0;
     const currency = input.currency ?? order.currency;
+    const allocations = input.allocations ?? [];
+    // Shape checks need no database; the checks that read item state run in the transaction.
+    if (allocations.length) {
+      const seen = new Set<string>();
+      let sum = 0;
+      for (const a of allocations) {
+        if (!Number.isInteger(a.amountMinor) || a.amountMinor <= 0 || seen.has(a.orderItemId)) {
+          throw new PaymentGuardError('ALLOCATION_MISMATCH', 'Raspodela po stavkama nije ispravna');
+        }
+        seen.add(a.orderItemId);
+        sum += a.amountMinor;
+      }
+      if (sum !== input.amountMinor) {
+        throw new PaymentGuardError(
+          'ALLOCATION_MISMATCH',
+          'Zbir raspodele po stavkama mora biti jednak iznosu uplate'
+        );
+      }
+    }
 
     const outboxPayload = {
       clientOrderId: orderId,
@@ -1021,6 +1065,8 @@ export class LocalOrderService {
       reference: input.reference ?? null,
       employeeId: input.employeeId ?? null,
       cashSessionId: input.cashSessionId ?? null,
+      // Only when present: the cloud falls back to one whole-amount allocation without it.
+      ...(allocations.length ? { allocations } : {}),
     };
 
     const runInTransaction = this.db.transaction(() => {
@@ -1058,6 +1104,23 @@ export class LocalOrderService {
           input.employeeId ?? null,
           input.cashSessionId ?? null
         );
+
+      const insertAllocation = this.db.prepare(
+        `INSERT INTO local_payment_allocations (id, payment_id, local_order_id, order_item_id, amount_minor)
+         VALUES (?, ?, ?, ?, ?)`
+      );
+      for (const a of allocations) {
+        // Read in this transaction: item status and what other live payments already took.
+        const item = this.getItemById(a.orderItemId);
+        if (!item || item.local_order_id !== orderId || item.status === 'voided') {
+          throw new PaymentGuardError('ALLOCATION_ITEM_INVALID', 'Stavka nije na ovom računu');
+        }
+        const alreadyMinor = this.getAllocatedMinor(a.orderItemId);
+        if (alreadyMinor + a.amountMinor > item.line_total_minor) {
+          throw new PaymentGuardError('ITEM_ALREADY_PAID', 'Stavka je već plaćena');
+        }
+        insertAllocation.run(randomUUID(), id, orderId, a.orderItemId, a.amountMinor);
+      }
 
       this.db
         .prepare(
@@ -1200,6 +1263,44 @@ export class LocalOrderService {
       closed: order.closed_at !== null && order.closed_at !== undefined,
       payments,
     };
+  }
+
+  /** Live (captured-payment) allocations of one item, in minor units. */
+  private getAllocatedMinor(itemId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(pa.amount_minor), 0) AS sum
+         FROM local_payment_allocations pa JOIN local_payments p ON p.id = pa.payment_id
+         WHERE pa.order_item_id = ? AND p.status = 'captured'`
+      )
+      .get(itemId) as { sum: number };
+    return row.sum;
+  }
+
+  /** What each live item of the bill has been paid so far by allocated payments. */
+  getItemBalances(orderId: string): ItemBalance[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT i.id AS itemId, i.line_total_minor AS lineTotalMinor,
+                  COALESCE((SELECT SUM(pa.amount_minor) FROM local_payment_allocations pa
+                            JOIN local_payments p ON p.id = pa.payment_id
+                            WHERE pa.order_item_id = i.id AND p.status = 'captured'), 0) AS allocatedMinor
+           FROM local_order_items i
+           WHERE i.local_order_id = ? AND i.status <> 'voided'
+           ORDER BY i.created_at ASC, i.rowid ASC`
+        )
+        .all(orderId) as ItemBalance[]
+    );
+  }
+
+  getAllocations(paymentId: string): PaymentAllocationInput[] {
+    return this.db
+      .prepare(
+        `SELECT order_item_id AS orderItemId, amount_minor AS amountMinor
+         FROM local_payment_allocations WHERE payment_id = ? ORDER BY rowid`
+      )
+      .all(paymentId) as PaymentAllocationInput[];
   }
 
   getPayments(orderId: string): LocalPaymentRow[] {
