@@ -814,10 +814,11 @@ export class OrderService {
       expectedRevision?: number;
       /**
        * Manager override to close a bill that is not fully paid. The CALLER must have verified
-       * orders.force_close for the authenticated principal (`actorId`, never a body field); the
-       * reason is mandatory and lands in order_status_history and audit_logs.
+       * orders.force_close (the route guard does) and pass the AUTHENTICATED principal as
+       * `employeeId`, never a body field; the reason is mandatory and lands in
+       * order_status_history and audit_logs.
        */
-      forceClose?: { reason: string; actorId?: string };
+      forceClose?: { reason: string };
     }
   ) {
     const { tenantId, employeeId, note, expectedRevision, forceClose } = opts;
@@ -852,7 +853,7 @@ export class OrderService {
           tenantId,
           inventory: this.inventory,
           requirePayment: false,
-          force: !!forceClose,
+          force: forceClose ? { reason: forceReason as string } : undefined,
         });
         if (!closed) {
           // Lost the claim: either it was closed/ended meanwhile (a concurrent close won -- same
@@ -866,31 +867,56 @@ export class OrderService {
             'Račun nije plaćen u celosti — naplatite ga, ili ga prinudno zatvorite uz dozvolu i razlog'
           );
         }
-        await this.recordStatus(
-          tx,
-          orderId,
-          fromStatus as any,
-          'closed',
-          forceClose?.actorId ?? employeeId,
-          forceClose ? `Prinudno zatvaranje bez uplate: ${forceReason}` : note
-        );
-        if (forceClose) {
+        // Everything below reads the row the claim RETURNED, not the earlier unlocked read. A throw
+        // rolls the whole transaction back, claim and stock consumption included.
+        const total = Number(closed.totalMinor);
+        const paid = Number(closed.paidMinor);
+        if (forceClose && total > 0 && paid >= total) {
+          throw new ConflictException(
+            'Račun je već plaćen — prinudno zatvaranje nije potrebno, zatvorite ga običnim putem'
+          );
+        }
+        // A total of 0 is a settled bill only when something was actually served and comped /
+        // voided: an empty "sent" bill (send-to-kitchen with no items) is not revenue-neutral, it
+        // is nothing. Needs at least one live line, or the manager override with a reason.
+        const zero = total === 0 && !forceClose;
+        if (zero) {
+          const [live] = await tx
+            .select({ id: schema.orderItems.id })
+            .from(schema.orderItems)
+            .where(
+              and(
+                eq(schema.orderItems.orderId, orderId),
+                sql`${schema.orderItems.status} <> 'voided'`
+              )
+            )
+            .limit(1);
+          if (!live) {
+            throw new ConflictException(
+              'Račun nema nijednu aktivnu stavku — poništite ga ili ga prinudno zatvorite uz razlog'
+            );
+          }
+        }
+        const action = forceClose ? 'order.force_close' : zero ? 'order.close_zero' : null;
+        const historyNote = forceClose
+          ? `Prinudno zatvaranje bez uplate: ${forceReason}`
+          : zero
+            ? 'Zatvaranje računa sa totalom 0 bez uplate'
+            : note;
+        await this.recordStatus(tx, orderId, fromStatus as any, 'closed', employeeId, historyNote);
+        if (action) {
           await tx.insert(schema.auditLogs).values({
             id: crypto.randomUUID(),
             tenantId,
             actorType: 'employee',
-            actorId: forceClose.actorId ?? null,
-            action: 'order.force_close',
+            actorId: employeeId ?? null,
+            action,
             resourceType: 'order',
             resourceId: orderId,
-            locationId: order.locationId,
-            before: {
-              status: fromStatus,
-              totalMinor: order.totalMinor,
-              paidMinor: order.paidMinor,
-            },
+            locationId: closed.locationId,
+            before: { status: fromStatus, totalMinor: total, paidMinor: paid },
             after: { status: 'closed' },
-            metadata: { reason: forceReason },
+            metadata: forceClose ? { reason: forceReason } : { reason: historyNote },
             createdAt: now,
           });
         }
@@ -898,10 +924,24 @@ export class OrderService {
         return this.getOrderDetail(orderId, tx, tenantId);
       }
 
-      await tx
+      // The UPDATE is the guard: it only applies if the row is still in the status we validated the
+      // transition against, so two concurrent changes cannot both pass a stale read.
+      const [moved] = await tx
         .update(schema.orders)
         .set({ status: toStatus as any, updatedAt: now })
-        .where(eq(schema.orders.id, orderId));
+        .where(
+          and(
+            eq(schema.orders.id, orderId),
+            eq(schema.orders.tenantId, tenantId),
+            eq(schema.orders.status, fromStatus as any)
+          )
+        )
+        .returning({ id: schema.orders.id });
+      if (!moved) {
+        throw new ConflictException(
+          'Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
+        );
+      }
 
       await this.recordStatus(tx, orderId, fromStatus as any, toStatus as any, employeeId, note);
 
@@ -1279,7 +1319,7 @@ export class OrderService {
       tenantId: string;
       employeeId?: string;
       expectedRevision?: number;
-      forceClose?: { reason: string; actorId?: string };
+      forceClose?: { reason: string };
     }
   ) {
     const { tenantId, employeeId, expectedRevision, forceClose } = opts;

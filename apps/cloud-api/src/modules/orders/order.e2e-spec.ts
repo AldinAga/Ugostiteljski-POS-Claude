@@ -785,36 +785,41 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
       expect(tableRow().status).toBe('occupied');
     });
 
-    it('prinudno zatvaranje: konobar bez dozvole → 403', async () => {
+    it.each(['cancelled', 'voided'])(
+      'PATCH status → %s je odbijen na ovoj ruti (403), račun ostaje netaknut',
+      async (status) => {
+        const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status });
+        expect(res.status).toBe(403);
+        expect(orderRow().status).not.toBe(status);
+      }
+    );
+
+    it('PATCH status: nepoznat status (nije u enumu) → 400 na validaciji', async () => {
+      const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'bogus' });
+      expect(res.status).toBe(400);
+    });
+
+    it('POST /force-close: bez razloga → 400, ništa se ne menja', async () => {
+      for (const body of [{}, { reason: '' }]) {
+        const res = await httpCall(app, 'POST', `${BASE}/${orderId}/force-close`, body, {
+          'x-test-employee-id': MANAGER,
+        });
+        expect(res.status).toBe(400);
+      }
+      expect(orderRow().status).not.toBe('closed');
+    });
+
+    it('body.employeeId se ne koristi kao glumac: nepoznat UUID u telu ne daje 500', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/${orderId}/close`, { employeeId: UNKNOWN });
+      expect(res.status).toBe(409);
+    });
+
+    it('POST /force-close — menadžer sa razlogom zatvara račun, oslobađa sto, beleži audit', async () => {
       const res = await httpCall(
         app,
         'POST',
-        `${BASE}/${orderId}/close`,
-        { force: true, forceReason: 'gost otišao' },
-        { 'x-test-employee-id': EMPLOYEE }
-      );
-      expect(res.status).toBe(403);
-      expect(orderRow().status).not.toBe('closed');
-    });
-
-    it('prinudno zatvaranje: menadžer bez razloga → 400', async () => {
-      const res = await httpCall(
-        app,
-        'PATCH',
-        `${BASE}/${orderId}/status`,
-        { status: 'closed', force: true },
-        { 'x-test-employee-id': MANAGER }
-      );
-      expect(res.status).toBe(400);
-      expect(orderRow().status).not.toBe('closed');
-    });
-
-    it('PATCH /orders/:id/status — menadžer sa razlogom zatvara račun, oslobađa sto, beleži audit', async () => {
-      const res = await httpCall(
-        app,
-        'PATCH',
-        `${BASE}/${orderId}/status`,
-        { status: 'closed', force: true, forceReason: 'gost otišao bez plaćanja' },
+        `${BASE}/${orderId}/force-close`,
+        { reason: 'gost otišao bez plaćanja' },
         { 'x-test-employee-id': MANAGER }
       );
       expect(res.status).toBe(200);
@@ -833,8 +838,8 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     });
   });
 
-  it('PATCH /orders/:id/status — nedozvoljen prelaz (closed → cancelled) → 400', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'cancelled' });
+  it('PATCH /orders/:id/status — zatvorena narudžba se ne vraća unazad (closed → open) → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'open' });
     expect(res.status).toBe(400);
   });
 

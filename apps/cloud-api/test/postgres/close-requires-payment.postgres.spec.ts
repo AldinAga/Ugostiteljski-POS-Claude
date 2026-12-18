@@ -1,4 +1,5 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { RoleService } from '../../src/modules/auth/role.service';
 import { Pool } from 'pg';
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
 import * as schema from '../../src/database/schema';
@@ -99,13 +100,13 @@ describe('Closing a bill requires payment (Postgres)', () => {
     (await db.select().from(schema.tables).where(eq(schema.tables.id, s.tableId)))[0].status;
   const history = (id: string) =>
     db.select().from(schema.orderStatusHistory).where(eq(schema.orderStatusHistory.orderId, id));
-  const audits = (id: string) =>
+  const audits = (id: string, action = 'order.force_close') =>
     db
       .select()
       .from(schema.auditLogs)
-      .where(
-        and(eq(schema.auditLogs.resourceId, id), eq(schema.auditLogs.action, 'order.force_close'))
-      );
+      .where(and(eq(schema.auditLogs.resourceId, id), eq(schema.auditLogs.action, action)));
+  const addItem = (orderId: string, status: 'pending' | 'voided' = 'pending') =>
+    db.insert(schema.orderItems).values({ orderId, productName: 'Kafa', status, quantity: 1 });
 
   it('refuses to close an unpaid bill with 409 and writes nothing', async () => {
     const s = await seed();
@@ -148,14 +149,85 @@ describe('Closing a bill requires payment (Postgres)', () => {
     expect(await history(id)).toHaveLength(1);
   });
 
-  it('closes a bill with total 0 (comped / emptied) without a payment', async () => {
+  it('closes a comped bill (total 0 with a live line) and audits it as order.close_zero', async () => {
     const s = await seed();
     const id = await bill(s, 0, 0);
+    await addItem(id);
+    await addItem(id, 'voided');
 
-    const res = await orders.changeStatus(id, 'closed', { tenantId: s.tenantId });
+    const res = await orders.changeStatus(id, 'closed', {
+      tenantId: s.tenantId,
+      employeeId: s.managerId,
+    });
 
     expect(res.status).toBe('closed');
     expect(consume).toHaveBeenCalledTimes(1);
+    const [h] = await history(id);
+    expect(h.note).toContain('total');
+    expect(h.employeeId).toBe(s.managerId);
+    const [a] = await audits(id, 'order.close_zero');
+    expect(a).toMatchObject({ actorId: s.managerId, tenantId: s.tenantId });
+    expect(await audits(id)).toHaveLength(0);
+  });
+
+  it('refuses to close an EMPTY sent bill (no line, or only voided lines) without force', async () => {
+    const s = await seed();
+    const empty = await bill(s, 0, 0);
+    const onlyVoided = await bill(s, 0, 0);
+    await addItem(onlyVoided, 'voided');
+
+    for (const id of [empty, onlyVoided]) {
+      await expect(orders.closeOrder(id, { tenantId: s.tenantId })).rejects.toMatchObject({
+        status: 409,
+      });
+      expect((await row(id)).status).toBe('sent');
+      expect(await audits(id, 'order.close_zero')).toHaveLength(0);
+    }
+    // The rollback took the claim's stock consumption with it only if nothing was committed.
+    expect(await history(empty)).toHaveLength(0);
+    expect(await tableStatus(s)).toBe('occupied');
+  });
+
+  it('an empty bill CAN be closed by the manager override, with a reason', async () => {
+    const s = await seed();
+    const id = await bill(s, 0, 0);
+
+    const res = await orders.closeOrder(id, {
+      tenantId: s.tenantId,
+      employeeId: s.managerId,
+      forceClose: { reason: 'Prazan račun, greška' },
+    });
+
+    expect(res.status).toBe('closed');
+    expect(await audits(id)).toHaveLength(1);
+  });
+
+  it('a force close of an ALREADY PAID bill is refused: the override is for unpaid money only', async () => {
+    const s = await seed();
+    const id = await bill(s, 1000, 1000);
+
+    await expect(
+      orders.closeOrder(id, {
+        tenantId: s.tenantId,
+        employeeId: s.managerId,
+        forceClose: { reason: 'x' },
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await row(id)).status).toBe('sent');
+    expect(await audits(id)).toHaveLength(0);
+    expect(await history(id)).toHaveLength(0);
+  });
+
+  it('closeOrderIfFullyPaid refuses a force without a reason (type and runtime)', async () => {
+    const s = await seed();
+    const id = await bill(s, 1000, 0);
+
+    await expect(
+      db.transaction((tx) =>
+        closeOrderIfFullyPaid(tx, { orderId: id, tenantId: s.tenantId, force: { reason: ' ' } })
+      )
+    ).rejects.toMatchObject({ status: 400 });
+    expect((await row(id)).status).toBe('sent');
   });
 
   it('a force close needs a reason, even when the caller holds the permission', async () => {
@@ -166,7 +238,8 @@ describe('Closing a bill requires payment (Postgres)', () => {
       await expect(
         orders.closeOrder(id, {
           tenantId: s.tenantId,
-          forceClose: { reason, actorId: s.managerId },
+          employeeId: s.managerId,
+          forceClose: { reason },
         })
       ).rejects.toMatchObject({ status: 400 });
     }
@@ -179,7 +252,8 @@ describe('Closing a bill requires payment (Postgres)', () => {
 
     const res = await orders.closeOrder(id, {
       tenantId: s.tenantId,
-      forceClose: { reason: 'Gost otišao bez plaćanja', actorId: s.managerId },
+      employeeId: s.managerId,
+      forceClose: { reason: 'Gost otišao bez plaćanja' },
     });
 
     expect(res.status).toBe('closed');
@@ -211,7 +285,8 @@ describe('Closing a bill requires payment (Postgres)', () => {
     await expect(
       orders.closeOrder(id, {
         tenantId: s.tenantId,
-        forceClose: { reason: 'x', actorId: s.managerId },
+        employeeId: s.managerId,
+        forceClose: { reason: 'x' },
       })
     ).rejects.toMatchObject({ status: 400 });
     expect((await row(id)).status).toBe('cancelled');
@@ -226,7 +301,8 @@ describe('Closing a bill requires payment (Postgres)', () => {
     await expect(
       orders.closeOrder(id, {
         tenantId: a.tenantId,
-        forceClose: { reason: 'x', actorId: a.managerId },
+        employeeId: a.managerId,
+        forceClose: { reason: 'x' },
       })
     ).rejects.toMatchObject({ status: 404 });
     expect((await row(id)).status).toBe('sent');
@@ -240,9 +316,96 @@ describe('Closing a bill requires payment (Postgres)', () => {
     await expect(
       orders.changeStatus(id, 'cancelled', {
         tenantId: s.tenantId,
-        forceClose: { reason: 'x', actorId: s.managerId },
+        employeeId: s.managerId,
+        forceClose: { reason: 'x' },
       })
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('a plain status change is a claim on the status it validated: a row moved meanwhile gives 409, not a blind overwrite', async () => {
+    const s = await seed();
+    const id = await bill(s, 1000, 0);
+    // The service reads 'sent'; the row is 'served' by the time its UPDATE runs.
+    const real = orders as any;
+    const original = real.ensureOrder.bind(real);
+    real.ensureOrder = async (...args: any[]) => {
+      const order = await original(...args);
+      await db.update(schema.orders).set({ status: 'served' }).where(eq(schema.orders.id, id));
+      return order;
+    };
+
+    await expect(
+      orders.changeStatus(id, 'in_progress', { tenantId: s.tenantId })
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await row(id)).status).toBe('served');
+    expect(await history(id)).toHaveLength(0);
+  });
+
+  it('the status claim is tenant-scoped in the UPDATE itself', async () => {
+    const a = await seed();
+    const b = await seed();
+    const id = await bill(b, 1000, 0);
+
+    await expect(
+      orders.changeStatus(id, 'cancelled', { tenantId: a.tenantId })
+    ).rejects.toMatchObject({ status: 404 });
+    expect((await row(id)).status).toBe('sent');
+  });
+
+  it('migration 0062 grants orders.force_close to NO role, whatever its name', async () => {
+    const s = await seed();
+    const [role] = await db
+      .insert(schema.roles)
+      .values({ tenantId: s.tenantId, name: 'Manager', isSystem: false })
+      .returning();
+    const { readMigrationFiles } = await import('./db');
+    const m = readMigrationFiles().find((f) => f.tag === '0062_orders_force_close_permission')!;
+    for (const stmt of m.statements) await db.execute(sql.raw(stmt));
+
+    const granted = await db
+      .select()
+      .from(schema.rolePermissions)
+      .where(
+        and(
+          eq(schema.rolePermissions.roleId, role.id),
+          eq(schema.rolePermissions.permissionKey, 'orders.force_close')
+        )
+      );
+    expect(granted).toHaveLength(0);
+    const [r] = await db.select().from(schema.roles).where(eq(schema.roles.id, role.id));
+    expect(r.permissions).not.toHaveProperty('orders.force_close');
+    const [cat] = await db
+      .select()
+      .from(schema.permissions)
+      .where(eq(schema.permissions.key, 'orders.force_close'));
+    expect(cat).toBeDefined();
+  });
+
+  it('revoking a permission removes it from the junction AND the roles.permissions blob', async () => {
+    const s = await seed();
+    const [role] = await db
+      .insert(schema.roles)
+      .values({
+        tenantId: s.tenantId,
+        name: 'Custom',
+        isSystem: false,
+        permissions: { 'orders.force_close': true, 'orders.send': true },
+      })
+      .returning();
+    await db
+      .insert(schema.rolePermissions)
+      .values({ roleId: role.id, permissionKey: 'orders.force_close' });
+
+    await new RoleService(db as any).revokePermission(role.id, 'orders.force_close', s.tenantId);
+
+    const [r] = await db.select().from(schema.roles).where(eq(schema.roles.id, role.id));
+    expect(r.permissions).toEqual({ 'orders.send': true });
+    expect(
+      await db
+        .select()
+        .from(schema.rolePermissions)
+        .where(eq(schema.rolePermissions.roleId, role.id))
+    ).toHaveLength(0);
   });
 
   describe('concurrency (real server)', () => {

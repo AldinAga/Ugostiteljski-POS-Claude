@@ -1,120 +1,96 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
 import { PERMISSION_KEY } from '../../common/guards/permissions.decorator';
 import { OrderController } from './order.controller';
 
 /**
- * Closing an unpaid bill is a manager override (orders.force_close). The route guard keeps
- * orders.send (waiter, QR guest role); the override permission is resolved here for the
- * AUTHENTICATED employee, never body.employeeId, and OrderService does the claim.
+ * Ending a bill from the controller: /close and /status -> closed claim the payment (service),
+ * /force-close is the manager override behind its OWN permission, /status refuses the protected
+ * endings. The actor is always the authenticated employee, never body.employeeId.
  */
-describe('OrderController close / status -> closed', () => {
+describe('OrderController close / force-close / status', () => {
   const PRINCIPAL = 'emp-principal';
   const BODY_EMPLOYEE = 'emp-from-body';
   const request = { tenantId: 't1', employeeId: PRINCIPAL };
 
-  function controllerWith(grants: Set<string>) {
+  function build() {
     const orderService = {
       closeOrder: jest.fn().mockResolvedValue({ id: 'o1' }),
       changeStatus: jest.fn().mockResolvedValue({ id: 'o1' }),
+      cancelOrder: jest.fn().mockResolvedValue({ id: 'o1' }),
     };
-    const rbac = {
-      canAccess: jest.fn(async (t: string, e: string, k: string) => grants.has(`${t}|${e}|${k}`)),
-    };
-    return {
-      controller: new OrderController(orderService as any, rbac as any),
-      orderService,
-      rbac,
-    };
+    return { controller: new OrderController(orderService as any, {} as any), orderService };
   }
 
-  const manager = () => controllerWith(new Set([`t1|${PRINCIPAL}|orders.force_close`]));
-  const waiter = () => controllerWith(new Set());
+  it('the route guards: close/status keep orders.send, force-close asks orders.force_close ALONE', () => {
+    const key = (fn: unknown) => Reflect.getMetadata(PERMISSION_KEY, fn as object);
+    expect(key(OrderController.prototype.close)).toBe('orders.send');
+    expect(key(OrderController.prototype.changeStatus)).toBe('orders.send');
+    expect(key(OrderController.prototype.cancel)).toBe('orders.cancel_order');
+    // Not orders.send: a manager role need not hold it, and a waiter's orders.send opens nothing.
+    expect(key(OrderController.prototype.forceClose)).toBe('orders.force_close');
+  });
 
-  it('a plain close asks for no extra permission and passes no force', async () => {
-    const { controller, orderService, rbac } = waiter();
+  it('close passes the token principal, not body.employeeId, and no force', async () => {
+    const { controller, orderService } = build();
 
     await controller.close('o1', { employeeId: BODY_EMPLOYEE } as any, request);
 
-    expect(rbac.canAccess).not.toHaveBeenCalled();
-    expect(orderService.closeOrder).toHaveBeenCalledWith(
-      'o1',
-      expect.objectContaining({ tenantId: 't1', forceClose: undefined })
-    );
+    const arg = orderService.closeOrder.mock.calls[0][1];
+    expect(arg).toMatchObject({ tenantId: 't1', employeeId: PRINCIPAL });
+    expect(arg.forceClose).toBeUndefined();
   });
 
-  it('a waiter asking for force gets 403 and the service is never called', async () => {
-    const { controller, orderService } = waiter();
+  it('status -> closed passes the token principal, not body.employeeId', async () => {
+    const { controller, orderService } = build();
 
-    await expect(
-      controller.close('o1', { force: true, forceReason: 'x' } as any, request)
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(
-      controller.changeStatus(
-        'o1',
-        { status: 'closed', force: true, forceReason: 'x' } as any,
-        request
-      )
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(orderService.closeOrder).not.toHaveBeenCalled();
-    expect(orderService.changeStatus).not.toHaveBeenCalled();
-  });
-
-  it('the permission is read for the authenticated employee, not the body employee', async () => {
-    // Only the body employee holds it: must not matter.
-    const { controller } = controllerWith(new Set([`t1|${BODY_EMPLOYEE}|orders.force_close`]));
-
-    await expect(
-      controller.close(
-        'o1',
-        { force: true, forceReason: 'x', employeeId: BODY_EMPLOYEE } as any,
-        request
-      )
-    ).rejects.toBeInstanceOf(ForbiddenException);
-  });
-
-  it('a manager without a reason gets 400', async () => {
-    const { controller, orderService } = manager();
-
-    for (const forceReason of [undefined, '', '  ']) {
-      await expect(
-        controller.close('o1', { force: true, forceReason } as any, request)
-      ).rejects.toBeInstanceOf(BadRequestException);
-    }
-    expect(orderService.closeOrder).not.toHaveBeenCalled();
-  });
-
-  it('a manager with a reason passes the trimmed reason and the principal to the service', async () => {
-    const { controller, orderService } = manager();
-
-    await controller.close(
-      'o1',
-      { force: true, forceReason: '  gost otišao ', employeeId: BODY_EMPLOYEE } as any,
-      request
-    );
     await controller.changeStatus(
       'o1',
-      { status: 'closed', force: true, forceReason: 'gost otišao' } as any,
+      { status: 'closed', employeeId: BODY_EMPLOYEE } as any,
       request
     );
 
-    const expected = { reason: 'gost otišao', actorId: PRINCIPAL };
-    expect(orderService.closeOrder).toHaveBeenCalledWith(
-      'o1',
-      expect.objectContaining({ forceClose: expected })
-    );
     expect(orderService.changeStatus).toHaveBeenCalledWith(
       'o1',
       'closed',
-      expect.objectContaining({ forceClose: expected })
+      expect.objectContaining({ employeeId: PRINCIPAL })
     );
   });
 
-  it('the route guards still ask orders.send; the override is the second check', () => {
-    expect(Reflect.getMetadata(PERMISSION_KEY, OrderController.prototype.close)).toBe(
-      'orders.send'
+  it.each(['cancelled', 'voided'])(
+    'status -> %s is refused on this route (orders.send must not open it); the service is never called',
+    async (status) => {
+      const { controller, orderService } = build();
+
+      await expect(
+        controller.changeStatus('o1', { status } as any, request)
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(orderService.changeStatus).not.toHaveBeenCalled();
+    }
+  );
+
+  it('cancel passes the token principal, not body.employeeId', async () => {
+    const { controller, orderService } = build();
+
+    await controller.cancel('o1', { employeeId: BODY_EMPLOYEE, reason: 'x' } as any, request);
+
+    expect(orderService.cancelOrder).toHaveBeenCalledWith(
+      'o1',
+      expect.objectContaining({ employeeId: PRINCIPAL })
     );
-    expect(Reflect.getMetadata(PERMISSION_KEY, OrderController.prototype.changeStatus)).toBe(
-      'orders.send'
+  });
+
+  it('force-close passes the reason and the token principal to the service', async () => {
+    const { controller, orderService } = build();
+
+    await controller.forceClose('o1', { reason: 'gost otišao' } as any, request);
+
+    expect(orderService.closeOrder).toHaveBeenCalledWith(
+      'o1',
+      expect.objectContaining({
+        tenantId: 't1',
+        employeeId: PRINCIPAL,
+        forceClose: { reason: 'gost otišao' },
+      })
     );
   });
 });

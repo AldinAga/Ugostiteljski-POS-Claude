@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import type { InventoryService } from '../inventory/inventory.service';
@@ -87,12 +88,17 @@ export async function closeOrderIfFullyPaid(
     /**
      * Manager override (orders.force_close, checked and audited by the caller): drops the
      * paid >= total predicate so an unpaid bill can be closed. Stock is still consumed — the goods
-     * left the kitchen — and the table is still freed; only the money check is skipped.
+     * left the kitchen — and the table is still freed; only the money check is skipped. The
+     * reason is part of the type so no caller can override without one; the caller records it.
      */
-    force?: boolean;
+    force?: { reason: string };
   }
 ): Promise<Record<string, any> | null> {
-  const { orderId, tenantId, inventory, requirePayment = true, force = false } = args;
+  const { orderId, tenantId, inventory, requirePayment = true } = args;
+  const force = !!args.force;
+  if (args.force && !args.force.reason?.trim()) {
+    throw new BadRequestException('Prinudno zatvaranje zahteva razlog');
+  }
   const now = new Date();
   const predicates = [
     eq(schema.orders.id, orderId),

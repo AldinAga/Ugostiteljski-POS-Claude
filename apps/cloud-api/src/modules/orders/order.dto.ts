@@ -1,6 +1,5 @@
 import {
   IsArray,
-  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -251,10 +250,10 @@ export class SendToKitchenDto {
 
 export class ChangeOrderStatusDto {
   @ApiProperty({ enum: ORDER_STATUSES })
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(ORDER_STATUSES)
   status!: string;
 
+  // Accepted for old clients, ignored: the actor recorded is the authenticated employee.
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
@@ -269,19 +268,6 @@ export class ChangeOrderStatusDto {
   @IsOptional()
   @IsInt()
   expectedRevision?: number;
-
-  @ApiPropertyOptional({
-    description: 'Prinudno zatvaranje neplaćenog računa (zahteva orders.force_close i razlog)',
-  })
-  @IsOptional()
-  @IsBoolean()
-  force?: boolean;
-
-  @ApiPropertyOptional({ description: 'Razlog prinudnog zatvaranja (obavezan uz force)' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  forceReason?: string;
 }
 
 export class VoidOrderItemDto {
@@ -345,19 +331,20 @@ export class CloseOrderDto {
   @IsOptional()
   @IsInt()
   expectedRevision?: number;
+}
 
-  @ApiPropertyOptional({
-    description: 'Prinudno zatvaranje neplaćenog računa (zahteva orders.force_close i razlog)',
-  })
-  @IsOptional()
-  @IsBoolean()
-  force?: boolean;
-
-  @ApiPropertyOptional({ description: 'Razlog prinudnog zatvaranja (obavezan uz force)' })
-  @IsOptional()
+/** POST /orders/:id/force-close — manager override; the actor is the token, never the body. */
+export class ForceCloseOrderDto {
+  @ApiProperty({ description: 'Razlog prinudnog zatvaranja neplaćenog računa' })
   @IsString()
+  @IsNotEmpty()
   @MaxLength(500)
-  forceReason?: string;
+  reason!: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
 }
 
 export class SetTipDto {
