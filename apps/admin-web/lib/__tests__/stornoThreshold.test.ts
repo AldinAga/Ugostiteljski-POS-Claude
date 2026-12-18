@@ -52,6 +52,7 @@ describe('formatDinars / thresholdStatus / describeStornoError', () => {
     thresholdMinor: 150000,
     version: 2,
     appliedVersion: null,
+    appliedThresholdMinor: null,
     appliedAt: null,
     updatedAt: null,
     updatedBy: null,

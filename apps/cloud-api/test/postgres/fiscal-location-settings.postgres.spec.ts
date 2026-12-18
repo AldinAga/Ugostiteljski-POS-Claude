@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { sql } from 'drizzle-orm';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { FiscalSettingsService } from '../../src/modules/fiscal/fiscal-settings.service';
@@ -57,6 +59,7 @@ describe('FiscalSettingsService (real SQL)', () => {
       thresholdMinor: 0,
       version: 0,
       appliedVersion: null,
+      appliedThresholdMinor: null,
       appliedAt: null,
       updatedAt: null,
       updatedBy: null,
@@ -177,5 +180,114 @@ describe('FiscalSettingsService (real SQL)', () => {
       expect(view.appliedVersion).toBe(2);
       expect(view.appliedAt).toEqual(ack2.appliedAt);
     });
+
+    it('stores the confirmed value with the acknowledgement and never overwrites it with a stale ack', async () => {
+      const a = await makeTenant();
+      await service.set(a.tenantId, a.locationId, 100, undefined);
+      expect(await service.get(a.tenantId, a.locationId)).toMatchObject({
+        thresholdMinor: 100,
+        appliedThresholdMinor: null,
+      });
+      await service.acknowledge(gw(a), 1);
+      expect(await service.get(a.tenantId, a.locationId)).toMatchObject({
+        appliedVersion: 1,
+        appliedThresholdMinor: 100,
+      });
+      // admin changes it: the current value moves on, the confirmed one stays what the till has
+      await service.set(a.tenantId, a.locationId, 200, undefined);
+      expect(await service.get(a.tenantId, a.locationId)).toMatchObject({
+        thresholdMinor: 200,
+        version: 2,
+        appliedVersion: 1,
+        appliedThresholdMinor: 100,
+      });
+      // a replay of the old acknowledgement must not copy the newer value onto version 1
+      await service.acknowledge(gw(a), 1);
+      expect((await service.get(a.tenantId, a.locationId)).appliedThresholdMinor).toBe(100);
+      await service.acknowledge(gw(a), 2);
+      expect(await service.get(a.tenantId, a.locationId)).toMatchObject({
+        appliedVersion: 2,
+        appliedThresholdMinor: 200,
+      });
+    });
+
+    it('refuses to acknowledge a superseded version and records nothing for it', async () => {
+      const a = await makeTenant();
+      await service.set(a.tenantId, a.locationId, 100, undefined);
+      await service.set(a.tenantId, a.locationId, 200, undefined);
+      // version 1 was issued but the row now holds version 2's value: confirming 1 would
+      // attribute 200 to it
+      await expect(service.acknowledge(gw(a), 1)).rejects.toBeInstanceOf(ConflictException);
+      expect(await service.get(a.tenantId, a.locationId)).toMatchObject({
+        appliedVersion: null,
+        appliedThresholdMinor: null,
+      });
+    });
+
+    it('acknowledging one location leaves a sibling location of the same tenant alone', async () => {
+      const a = await makeTenant();
+      const sibling = randomUUID();
+      const le: any = await db.execute(
+        sql`select id from legal_entities where tenant_id = ${a.tenantId} limit 1`
+      );
+      await db.execute(
+        sql`insert into locations (id, tenant_id, legal_entity_id, name, code)
+            values (${sibling}, ${a.tenantId}, ${le.rows[0].id}, 'Drugi', ${'L-' + sibling.slice(0, 8)})`
+      );
+      await service.set(a.tenantId, a.locationId, 100, undefined);
+      await service.set(a.tenantId, sibling, 100, undefined);
+      await service.acknowledge(gw(a), 1);
+      expect(await service.get(a.tenantId, sibling)).toMatchObject({
+        appliedVersion: null,
+        appliedThresholdMinor: null,
+      });
+    });
+
+    it('the acknowledgement of one location never writes into another tenant’s row', async () => {
+      const a = await makeTenant();
+      const b = await makeTenant();
+      await service.set(a.tenantId, a.locationId, 300, undefined);
+      await service.set(b.tenantId, b.locationId, 900, undefined);
+      await service.acknowledge(gw(a), 1);
+      expect(await service.get(b.tenantId, b.locationId)).toMatchObject({
+        appliedVersion: null,
+        appliedThresholdMinor: null,
+      });
+      // A gateway of tenant B pointing at A's location (a forged pair) must claim nothing: only
+      // the tenant predicate separates this from A's own acknowledgement. A's row is unchanged.
+      const c = await makeTenant();
+      await service.set(c.tenantId, c.locationId, 700, undefined);
+      await expect(
+        service.acknowledge({ tenantId: b.tenantId, locationId: c.locationId }, 1)
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(await service.get(c.tenantId, c.locationId)).toMatchObject({
+        appliedVersion: null,
+        appliedThresholdMinor: null,
+      });
+    });
+  });
+
+  it('migration 0060 backfills only rows acknowledged at their current version', async () => {
+    const file = path.join(
+      __dirname,
+      '../../src/database/migrations/0060_fiscal_applied_threshold.sql'
+    );
+    const backfill = fs.readFileSync(file, 'utf8').split('--> statement-breakpoint')[1];
+    const same = await makeTenant();
+    const older = await makeTenant();
+    const none = await makeTenant();
+    await service.set(same.tenantId, same.locationId, 111, undefined);
+    await service.acknowledge(same, 1);
+    await service.set(older.tenantId, older.locationId, 222, undefined);
+    await service.acknowledge(older, 1);
+    await service.set(older.tenantId, older.locationId, 333, undefined);
+    await service.set(none.tenantId, none.locationId, 444, undefined);
+    await db.execute(sql`update fiscal_location_settings set applied_threshold_minor = null`);
+    await db.execute(sql.raw(backfill));
+    const val = async (t: { tenantId: string }) =>
+      (await settingsRows(t.tenantId))[0].applied_threshold_minor;
+    expect(await val(same)).toBe(111);
+    expect(await val(older)).toBeNull();
+    expect(await val(none)).toBeNull();
   });
 });

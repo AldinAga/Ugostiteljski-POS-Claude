@@ -23,6 +23,7 @@ const row = {
   thresholdMinor: 150000,
   version: 2,
   appliedVersion: null,
+  appliedThresholdMinor: null,
   appliedAt: null,
   updatedAt: null,
   updatedBy: null,
@@ -49,9 +50,46 @@ describe('StornoThresholdSection', () => {
     expect(await screen.findByText(/Čeka kasu/)).toBeTruthy();
     expect(screen.getByText('1.500,00 din.')).toBeTruthy();
     unmount();
-    show({ ...row, appliedVersion: 2 });
+    show({ ...row, appliedVersion: 2, appliedThresholdMinor: 150000 });
     render(<StornoThresholdSection />);
     expect(await screen.findByText('Primenjeno na kasi.')).toBeTruthy();
+    expect(screen.getByText('Na kasi trenutno: 1.500,00 din.')).toBeTruthy();
+  });
+
+  describe('Na kasi trenutno', () => {
+    it('pending: shows the old value the till still enforces next to the requested one', async () => {
+      show({ ...row, version: 3, appliedVersion: 2, appliedThresholdMinor: 100000 });
+      render(<StornoThresholdSection />);
+      expect(await screen.findByText(/Čeka kasu/)).toBeTruthy();
+      expect(screen.getByText('1.500,00 din.')).toBeTruthy();
+      expect(screen.getByText('Na kasi trenutno: 1.000,00 din.')).toBeTruthy();
+    });
+
+    it('null value with an applied version is unknown', async () => {
+      show({ ...row, appliedVersion: 1, appliedThresholdMinor: null });
+      render(<StornoThresholdSection />);
+      expect(await screen.findByText('Na kasi trenutno: nepoznato')).toBeTruthy();
+    });
+
+    it('0 din. is a real value, not unknown', async () => {
+      show({ ...row, appliedVersion: 1, appliedThresholdMinor: 0 });
+      render(<StornoThresholdSection />);
+      expect(await screen.findByText('Na kasi trenutno: 0,00 din.')).toBeTruthy();
+      expect(screen.queryByText(/nepoznato/)).toBeNull();
+    });
+
+    it('till never pulled: not set', async () => {
+      show(row);
+      render(<StornoThresholdSection />);
+      expect(await screen.findByText('Na kasi trenutno: nije podešeno')).toBeTruthy();
+    });
+
+    it('no row (default): no till line', async () => {
+      show({ ...row, thresholdMinor: 0, version: 0 });
+      render(<StornoThresholdSection />);
+      await screen.findByText(/Nije podešeno: svaki storno/);
+      expect(screen.queryByText(/Na kasi trenutno/)).toBeNull();
+    });
   });
 
   it('sends minor units and shows invalid input as alert without calling the API', async () => {

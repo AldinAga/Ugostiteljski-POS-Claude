@@ -1,5 +1,5 @@
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { AuditService } from '../audit/audit.service';
 
@@ -10,6 +10,8 @@ export interface StornoThresholdView {
   thresholdMinor: number;
   version: number;
   appliedVersion: number | null;
+  // The threshold of appliedVersion, as the till confirmed it; null until one is acknowledged.
+  appliedThresholdMinor: number | null;
   appliedAt: Date | null;
   updatedAt: Date | null;
   updatedBy: string | null;
@@ -34,6 +36,7 @@ export class FiscalSettingsService {
       thresholdMinor: row?.stornoApprovalThresholdMinor ?? 0,
       version: row?.version ?? 0,
       appliedVersion: row?.appliedVersion ?? null,
+      appliedThresholdMinor: row?.appliedThresholdMinor ?? null,
       appliedAt: row?.appliedAt ?? null,
       updatedAt: row?.updatedAt ?? null,
       updatedBy: row?.updatedBy ?? null,
@@ -131,17 +134,23 @@ export class FiscalSettingsService {
   ): Promise<{ locationId: string; appliedVersion: number; appliedAt: Date }> {
     const miss = () => new NotFoundException('Nema takve verzije podešavanja.');
     if (!gateway.locationId) throw miss();
-    // The UPDATE is the guard: only a version the cloud has issued (<= version) and that moves
-    // appliedVersion strictly forward. applied_version can never go backwards, whatever order
-    // a retrying or racing gateway delivers its acknowledgements in.
+    // The UPDATE is the guard: only the CURRENT version (the row holds the threshold of that
+    // version alone, so only then is the value being confirmed known) and only strictly forward.
+    // applied_version can never go backwards, whatever order a retrying or racing gateway
+    // delivers its acknowledgements in. The confirmed value is copied from the same row in the
+    // same statement, so it can never describe a different version than applied_version.
     const [claimed] = await this.db
       .update(t)
-      .set({ appliedVersion: version, appliedAt: sql`now()` })
+      .set({
+        appliedVersion: version,
+        appliedThresholdMinor: sql`${t.stornoApprovalThresholdMinor}`,
+        appliedAt: sql`now()`,
+      })
       .where(
         and(
           eq(t.tenantId, gateway.tenantId),
           eq(t.locationId, gateway.locationId),
-          gte(t.version, version),
+          eq(t.version, version),
           sql`coalesce(${t.appliedVersion}, 0) < ${version}`
         )
       )
@@ -164,6 +173,8 @@ export class FiscalSettingsService {
         appliedAt: row.appliedAt as Date,
       };
     }
-    throw new ConflictException('Novija verzija je već potvrđena.');
+    // Already superseded by a newer write or already acknowledged past this version: the gateway
+    // pulls `pending` again and acknowledges the current one.
+    throw new ConflictException('Verzija je zastarela, preuzmite novu.');
   }
 }

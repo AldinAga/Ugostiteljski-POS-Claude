@@ -37,6 +37,7 @@ import { roleSpecs as ROLE_SPECS } from './seed-role-specs';
 import { DEMO_MENU_IMAGES, DEMO_TENANT_SLUG } from './menu-images';
 import { DEMO_CATALOG_CATEGORIES, DEMO_CATALOG_PRODUCTS } from './demo-catalog';
 import { ensureDemoCashSession } from './seed-cash-session';
+import { assertDemoSeedAllowed } from './seed-guard';
 import { ensureModifier } from './seed-modifiers';
 
 // ---------------------------------------------------------------------------
@@ -1932,6 +1933,7 @@ async function seedInventory(
 // ---------------------------------------------------------------------------
 async function main() {
   loadDotEnv();
+  assertDemoSeedAllowed('seed');
 
   const databaseUrl =
     process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/ugostiteljski_pos';

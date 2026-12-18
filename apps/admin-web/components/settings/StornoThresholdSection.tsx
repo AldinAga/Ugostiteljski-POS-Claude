@@ -81,6 +81,13 @@ export function StornoThresholdSection() {
   );
 }
 
+/** 0 is a real applied value; only null means unknown (or nothing pulled yet). */
+function tillValue(data: StornoThreshold): string {
+  if (typeof data.appliedThresholdMinor === 'number')
+    return formatDinars(data.appliedThresholdMinor);
+  return (data.appliedVersion ?? 0) > 0 ? 'nepoznato' : 'nije podešeno';
+}
+
 function StatusLine({ data }: { data: StornoThreshold }) {
   const status = thresholdStatus(data);
   const requested = formatDinars(data.thresholdMinor);
@@ -100,6 +107,7 @@ function StatusLine({ data }: { data: StornoThreshold }) {
       >
         {applied ? 'Primenjeno na kasi.' : 'Čeka kasu. Prikaz se osvežava sam čim kasa potvrdi.'}
       </p>
+      <p className="text-gray-600 dark:text-gray-300">Na kasi trenutno: {tillValue(data)}</p>
     </>
   );
 }

@@ -35,6 +35,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     await section.getByRole('button', { name: 'Sačuvaj prag' }).click();
     await expect(section.getByText('Tražena vrednost: 1.500,00 din.')).toBeVisible();
     await expect(section.getByText(/^Čeka kasu\./)).toBeVisible();
+    await expect(section.getByText('Na kasi trenutno: nije podešeno')).toBeVisible();
     await expect(section.getByText('Primenjeno na kasi.')).toHaveCount(0);
     expect(backend.threshold).toMatchObject({ thresholdMinor: 150000, version: 1 });
     expect(backend.threshold?.appliedVersion).toBeNull();
@@ -46,6 +47,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     await page.clock.fastForward(POLL_MS + 1000);
     await expect(section.getByText('Primenjeno na kasi.')).toBeVisible();
     await expect(section.getByText(/^Čeka kasu\./)).toHaveCount(0);
+    await expect(section.getByText('Na kasi trenutno: 1.500,00 din.')).toBeVisible();
     await section.scrollIntoViewIfNeeded();
     await shot('prag-primenjeno');
 
@@ -54,11 +56,13 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     await section.getByRole('button', { name: 'Sačuvaj prag' }).click();
     await expect(section.getByText('Tražena vrednost: 2.000,00 din.')).toBeVisible();
     await expect(section.getByText(/^Čeka kasu\./)).toBeVisible();
+    await expect(section.getByText('Na kasi trenutno: 1.500,00 din.')).toBeVisible();
     await expect(section.getByText('Primenjeno na kasi.')).toHaveCount(0);
     expect(backend.threshold).toMatchObject({
       thresholdMinor: 200000,
       version: 2,
       appliedVersion: 1,
+      appliedThresholdMinor: 150000,
     });
   });
 }
