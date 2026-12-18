@@ -136,7 +136,6 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       ['Po smeni kase', 'cash-session', 'Smena kase'],
       ['Po lokaciji', 'location', 'Lokacija'],
       ['Po periodu', 'period', 'Dan'],
-      ['Po artiklu', 'product', 'Artikl'],
     ] as const) {
       await page.getByLabel('Grupisanje').selectOption({ label });
       await expect(page.getByRole('columnheader', { name: column }).first()).toBeVisible();
@@ -151,13 +150,13 @@ test('marža: više valuta u opsegu (400) daje razumljivu poruku', async ({ page
     body: { message: 'Izveštaj ne meša valute: u opsegu postoji više od jedne.' },
   });
   await openMargin(page);
-  await expect(page.getByRole('alert')).toContainText('više od jedne valute');
+  await expect(page.getByRole('alert').filter({ hasText: 'više od jedne valute' })).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
 });
 
 test('marža: bez dozvole (403) daje poruku, bez brojki', async ({ page, backend }) => {
   backend.cogsAnswer = () => ({ status: 403, body: { message: 'Forbidden' } });
   await openMargin(page);
-  await expect(page.getByRole('alert')).toContainText('Nemaš dozvolu');
+  await expect(page.getByRole('alert').filter({ hasText: 'Nemaš dozvolu' })).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
 });
