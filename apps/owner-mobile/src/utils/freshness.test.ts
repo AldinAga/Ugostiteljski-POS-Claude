@@ -3,6 +3,7 @@ import {
   DEFAULT_STALE_AFTER_MS,
   describeFreshness,
   formatClock,
+  formatClockShort,
   freshnessAccessibilityLabel,
   isOfflineError,
 } from './freshness';
@@ -75,13 +76,15 @@ describe('describeFreshness', () => {
   it('lets offline win over freshness — §39: cached is cached even if recent', () => {
     const result = describeFreshness({ lastUpdatedAt: NOW - 500, now: NOW, offline: true });
     expect(result.state).toBe('offline');
-    expect(result.label).toBe('OFFLINE PODACI');
-    expect(result.detail).toContain('Poslednje ažuriranje');
+    expect(result.label).toBe(`Podaci od ${formatClockShort(NOW - 500)}`);
+    expect(result.label).toMatch(/^Podaci od \d{2}:\d{2}$/);
+    expect(result.detail).toContain('do sledećeg uspešnog osvežavanja');
   });
 
   it('says so when offline with nothing cached at all', () => {
     const result = describeFreshness({ lastUpdatedAt: null, now: NOW, offline: true });
     expect(result.state).toBe('offline');
+    expect(result.label).toBe('OFFLINE PODACI');
     expect(result.detail).toBe('Nema keširanih podataka');
   });
 
@@ -116,6 +119,6 @@ describe('freshnessAccessibilityLabel', () => {
     const freshness = describeFreshness({ lastUpdatedAt: NOW, now: NOW, offline: true });
     const label = freshnessAccessibilityLabel(freshness);
     expect(label).toContain('Stanje podataka');
-    expect(label).toContain('OFFLINE PODACI');
+    expect(label).toContain('Podaci od ');
   });
 });

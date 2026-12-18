@@ -45,6 +45,7 @@ export function DataFreshnessBar({ lastUpdatedAt, offline, now }: DataFreshnessB
       style={[styles.container, { backgroundColor: color + '1A', borderColor: color + '55' }]}
       accessible
       accessibilityRole="text"
+      accessibilityLiveRegion="polite"
       accessibilityLabel={freshnessAccessibilityLabel(freshness)}
     >
       <Ionicons name={icon} size={16} color={color} />
