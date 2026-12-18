@@ -38,7 +38,9 @@ export function ForgotPasswordScreen() {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <View style={styles.content}>
-        <Text style={[styles.title, { color: theme.colors.text }]}>Zaboravljena lozinka</Text>
+        <Text accessibilityRole="header" style={[styles.title, { color: theme.colors.text }]}>
+          Zaboravljena lozinka
+        </Text>
 
         <Text style={[styles.noticeText, { color: theme.colors.warning }]}>
           Resetovanje lozinke još nije dostupno.
@@ -52,6 +54,8 @@ export function ForgotPasswordScreen() {
         <TouchableOpacity
           style={[styles.backButton, { borderColor: theme.colors.border }]}
           onPress={() => navigation.navigate('Login')}
+          accessibilityRole="button"
+          accessibilityLabel="Nazad na prijavu"
         >
           <Text style={[styles.backButtonText, { color: theme.colors.text }]}>
             Nazad na prijavu
