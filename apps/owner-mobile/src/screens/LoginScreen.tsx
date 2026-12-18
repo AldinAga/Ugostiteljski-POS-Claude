@@ -15,6 +15,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAuth } from '../stores/AuthContext';
 import { useTheme } from '../stores/ThemeContext';
 import { isValidEmail } from '../utils';
+import { MIN_TOUCH_TARGET } from '../utils/contrast';
 import { classifyApiError } from '../api/apiErrors';
 import { AuthStackParamList } from '../types';
 
@@ -77,13 +78,22 @@ export function LoginScreen() {
 
         <View style={styles.formContainer}>
           {sessionExpired && !error ? (
-            <Text style={[styles.errorText, { color: theme.colors.warning }]}>
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[styles.errorText, { color: theme.colors.warning }]}
+            >
               Sesija je istekla. Prijavite se ponovo.
             </Text>
           ) : null}
 
           {error ? (
-            <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
+            <Text
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+              style={[styles.errorText, { color: theme.colors.error }]}
+            >
+              {error}
+            </Text>
           ) : null}
 
           <View style={styles.inputGroup}>
@@ -92,11 +102,12 @@ export function LoginScreen() {
               style={[
                 styles.input,
                 {
-                  borderColor: theme.colors.border,
+                  borderColor: theme.colors.inputBorder,
                   backgroundColor: theme.colors.surface,
                   color: theme.colors.text,
                 },
               ]}
+              accessibilityLabel="Email"
               placeholder="email@example.com"
               placeholderTextColor={theme.colors.textSecondary}
               value={email}
@@ -115,11 +126,12 @@ export function LoginScreen() {
               style={[
                 styles.input,
                 {
-                  borderColor: theme.colors.border,
+                  borderColor: theme.colors.inputBorder,
                   backgroundColor: theme.colors.surface,
                   color: theme.colors.text,
                 },
               ]}
+              accessibilityLabel="Lozinka"
               placeholder="********"
               placeholderTextColor={theme.colors.textSecondary}
               value={password}
@@ -138,6 +150,9 @@ export function LoginScreen() {
             ]}
             onPress={() => void handleLogin()}
             disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Prijavi se"
+            accessibilityState={{ disabled: busy, busy }}
           >
             {busy ? (
               <ActivityIndicator size="small" color={theme.colors.onPrimary} />
@@ -150,6 +165,8 @@ export function LoginScreen() {
             style={styles.linkButton}
             onPress={() => navigation.navigate('ForgotPassword')}
             disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Zaboravili ste lozinku?"
           >
             <Text style={[styles.linkText, { color: theme.colors.accentText }]}>
               Zaboravili ste lozinku?
@@ -244,7 +261,8 @@ const styles = StyleSheet.create({
   },
   linkButton: {
     alignItems: 'center',
-    paddingVertical: 8,
+    justifyContent: 'center',
+    minHeight: MIN_TOUCH_TARGET,
   },
   linkText: {
     fontSize: 14,

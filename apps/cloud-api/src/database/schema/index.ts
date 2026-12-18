@@ -1725,6 +1725,11 @@ export const inventoryLevels = pgTable(
       .notNull()
       .default('0'),
     averageCostMinor: integer('average_cost_minor').notNull().default(0),
+    // Source of truth for the average, in 1e-6 minor units (migration 0057); averageCostMinor is
+    // its rounded derived value. mode 'bigint' because micro values exceed Number's safe range.
+    averageCostMicro: bigint('average_cost_micro', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
     lastCountedAt: timestamp('last_counted_at', { withTimezone: true }),
     lastMovementAt: timestamp('last_movement_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1782,6 +1787,117 @@ export const inventoryMovements = pgTable(
     referenceIdx: index('inventory_movements_reference_idx').on(
       table.referenceType,
       table.referenceId
+    ),
+  })
+);
+
+// Immutable COGS snapshot (migration 0058): one header row per order item and kind, negative
+// 'reversal' rows point back through reversesId and the original is never edited. cogsMinor NULL =
+// cost unknown, never 0. orderItemId has no FK on purpose; the partial unique index is the claim.
+export const orderItemCogs = pgTable(
+  'order_item_cogs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id, { onDelete: 'restrict' }),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    orderItemId: uuid('order_item_id').notNull(),
+    kind: varchar('kind', { length: 10 }).notNull(),
+    reversesId: uuid('reverses_id').references((): AnyPgColumn => orderItemCogs.id),
+    reversalKey: varchar('reversal_key', { length: 100 }),
+    disposition: varchar('disposition', { length: 20 }),
+    productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+    productName: varchar('product_name', { length: 255 }).notNull(),
+    quantitySold: integer('quantity_sold').notNull(),
+    businessDate: varchar('business_date', { length: 10 }).notNull(),
+    employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+    cashSessionId: uuid('cash_session_id'),
+    costStatus: varchar('cost_status', { length: 30 }).notNull(),
+    cogsMinor: bigint('cogs_minor', { mode: 'bigint' }),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    saleClaimIdx: uniqueIndex('order_item_cogs_sale_claim_idx')
+      .on(table.tenantId, table.orderItemId)
+      .where(sql`${table.kind} = 'sale'`),
+    reversalKeyIdx: uniqueIndex('order_item_cogs_reversal_key_idx')
+      .on(table.tenantId, table.reversalKey)
+      .where(sql`${table.reversalKey} IS NOT NULL`),
+    locationDateIdx: index('order_item_cogs_location_date_idx').on(
+      table.tenantId,
+      table.locationId,
+      table.businessDate
+    ),
+    cashSessionIdx: index('order_item_cogs_cash_session_idx').on(
+      table.tenantId,
+      table.cashSessionId
+    ),
+    productDateIdx: index('order_item_cogs_product_date_idx').on(
+      table.tenantId,
+      table.productId,
+      table.businessDate
+    ),
+    kindChk: check('order_item_cogs_kind_chk', sql`${table.kind} IN ('sale', 'reversal')`),
+    reversalChk: check(
+      'order_item_cogs_reversal_chk',
+      sql`(${table.kind} = 'reversal') = (${table.reversesId} IS NOT NULL)`
+    ),
+    dispositionChk: check(
+      'order_item_cogs_disposition_chk',
+      sql`${table.disposition} IS NULL OR (${table.kind} = 'reversal' AND ${table.disposition} IN ('restocked', 'written_off'))`
+    ),
+    costStatusChk: check(
+      'order_item_cogs_cost_status_chk',
+      sql`${table.costStatus} IN ('pending', 'costed', 'estimated', 'no_recipe', 'ingredient_without_cost', 'no_warehouse')`
+    ),
+  })
+);
+
+// One row per ingredient of an order_item_cogs header (migration 0058); copies recipe quantity,
+// unit factor and unit cost in micro-minor units so the snapshot never reads the live recipe.
+export const orderItemCogsLines = pgTable(
+  'order_item_cogs_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    cogsId: uuid('cogs_id')
+      .notNull()
+      .references(() => orderItemCogs.id, { onDelete: 'cascade' }),
+    inventoryProductId: uuid('inventory_product_id').references(() => inventoryProducts.id, {
+      onDelete: 'set null',
+    }),
+    inventoryProductName: varchar('inventory_product_name', { length: 255 }).notNull(),
+    warehouseId: uuid('warehouse_id'),
+    movementId: uuid('movement_id').references(() => inventoryMovements.id, {
+      onDelete: 'set null',
+    }),
+    quantityConsumed: numeric('quantity_consumed', { precision: 20, scale: 6 }).notNull(),
+    quantityPerUnit: numeric('quantity_per_unit', { precision: 20, scale: 6 }).notNull(),
+    recipeUnitId: uuid('recipe_unit_id'),
+    unitFactorToBase: numeric('unit_factor_to_base', { precision: 20, scale: 6 }),
+    unitCostMicro: bigint('unit_cost_micro', { mode: 'bigint' }),
+    costBasis: varchar('cost_basis', { length: 30 }).notNull(),
+    stockAfter: numeric('stock_after', { precision: 20, scale: 6 }),
+    costMicro: bigint('cost_micro', { mode: 'bigint' }),
+  },
+  (table) => ({
+    cogsIdx: index('order_item_cogs_lines_cogs_idx').on(table.cogsId),
+    tenantProductIdx: index('order_item_cogs_lines_tenant_product_idx').on(
+      table.tenantId,
+      table.inventoryProductId
+    ),
+    costBasisChk: check(
+      'order_item_cogs_lines_cost_basis_chk',
+      sql`${table.costBasis} IN ('average', 'average_negative_stock', 'standard_fallback', 'none', 'unit_mismatch')`
     ),
   })
 );
@@ -3386,6 +3502,44 @@ export const fiscalDocuments = pgTable(
     check(
       'fiscal_documents_succeeded_number_chk',
       sql`${table.status} <> 'succeeded' OR ${table.invoiceNumber} IS NOT NULL`
+    ),
+  ]
+);
+
+// Per-location fiscal settings the cloud owns and a site gateway pulls (migration 0056). Today:
+// the storno amount above which the gateway demands a supervisor PIN. `version` counts every
+// admin write; the gateway acknowledges the version it stored (`appliedVersion`), so the admin
+// UI can say whether the till already enforces the number it shows. No row means threshold 0.
+export const fiscalLocationSettings = pgTable(
+  'fiscal_location_settings',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id, { onDelete: 'cascade' }),
+    stornoApprovalThresholdMinor: integer('storno_approval_threshold_minor').notNull().default(0),
+    version: integer('version').notNull().default(0),
+    // No FK: informational, and the employee may be deactivated or removed later.
+    updatedBy: uuid('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    appliedVersion: integer('applied_version'),
+    appliedAt: timestamp('applied_at', { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({
+      name: 'fiscal_location_settings_pk',
+      columns: [table.tenantId, table.locationId],
+    }),
+    check(
+      'fiscal_location_settings_threshold_chk',
+      sql`${table.stornoApprovalThresholdMinor} BETWEEN 0 AND 2147483647`
+    ),
+    check('fiscal_location_settings_version_chk', sql`${table.version} >= 0`),
+    check(
+      'fiscal_location_settings_applied_chk',
+      sql`${table.appliedVersion} IS NULL OR (${table.appliedVersion} >= 1 AND ${table.appliedVersion} <= ${table.version})`
     ),
   ]
 );

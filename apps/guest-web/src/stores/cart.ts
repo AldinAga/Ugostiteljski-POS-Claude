@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
+import { t, useLangStore } from '@/i18n';
+import { clearLastOrder, loadLastOrder, saveLastOrder } from '@/stores/lastOrder';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import type { Product } from '@/stores/catalog';
 import { modifierDeltaMinor, type CartModifier } from '@/utils/modifierSelection';
@@ -50,7 +52,8 @@ export const useCartStore = create<CartState>((set, get) => ({
   items: [],
   isSubmitting: false,
   error: null,
-  lastOrderId: null,
+  // Restored after a reload so /poslato keeps tracking the order; null for another session.
+  lastOrderId: loadLastOrder(useSessionStore.getState().session?.accessToken),
 
   // Tapping a product tile adds one, or increments the existing line for that product --
   // merged by productId so the cart reads as "2x Espresso," not two separate 1x lines, the
@@ -163,14 +166,29 @@ export const useCartStore = create<CartState>((set, get) => ({
         { headers: { 'Idempotency-Key': newIdempotencyKey() } }
       );
 
+      saveLastOrder(order.id, session.accessToken);
       set({ items: [], isSubmitting: false, lastOrderId: order.id });
     } catch (err) {
       // The server's own (Serbian) sentence when it gave one -- e.g. „Porudžbinu sada vodi
       // konobar — pozovite konobara“ once a till has taken the table over; the "Pozovi
       // konobara" button keeps working. Axios's own English text is never shown to a guest.
-      set({ isSubmitting: false, error: serverMessage(err) ?? 'Slanje narudžbine nije uspelo.' });
+      // The server's sentences are Serbian only and carry no code to map, so other languages get
+      // the generic text rather than a Serbian sentence in the middle of an English page.
+      const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
+      set({ isSubmitting: false, error: fromServer ?? t('cart.submitFailed') });
     }
   },
 
-  reset: () => set({ items: [], error: null, lastOrderId: null }),
+  reset: () => {
+    clearLastOrder();
+    set({ items: [], error: null, lastOrderId: null });
+  },
 }));
+
+// The session ended (401, re-scan, other table): the remembered order is not this guest's any more.
+useSessionStore.subscribe((state) => {
+  if (!state.session) {
+    clearLastOrder();
+    useCartStore.setState({ lastOrderId: null });
+  }
+});

@@ -155,6 +155,7 @@ export interface Theme {
     text: string;
     textSecondary: string;
     textMuted: string;
+    inputBorder: string;
     error: string;
     /** Text/icon colour on an `error` fill. */
     onError: string;

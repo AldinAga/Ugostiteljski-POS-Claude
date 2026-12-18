@@ -43,20 +43,22 @@ export const THEME_CONFIG = {
     colors: {
       primary: '#F5A524',
       onPrimary: '#1A1205',
-      accentText: '#9A5B00',
-      secondary: '#1F6FC4',
-      info: '#1E6BBE',
+      accentText: '#8B5200',
+      secondary: '#1B5FA9',
+      info: '#1B5FA9',
       background: '#F6F4EF',
       surface: '#FFFFFF',
       raised: '#EFEBE3',
       text: '#16171A',
       textSecondary: '#5D636B',
       textMuted: '#6B665D', // warm grey, 5.2:1 on surface/background
-      error: '#C63333',
+      error: '#AE2D2D',
       onError: '#FFFFFF',
-      success: '#0D7A49',
-      warning: '#9C5B00',
+      success: '#0C6D41',
+      warning: '#8B5100',
       border: '#E3DFD6',
+      // Form-field outline: WCAG 1.4.11 asks 3:1, which the decorative border cannot give.
+      inputBorder: '#8A8578',
     },
     spacing: {
       xs: 4,
@@ -90,6 +92,7 @@ export const THEME_CONFIG = {
       success: '#3DD68C',
       warning: '#FFB547',
       border: '#262B33',
+      inputBorder: '#6E7681',
     },
     spacing: {
       xs: 4,
