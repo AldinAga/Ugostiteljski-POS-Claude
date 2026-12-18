@@ -84,17 +84,25 @@ export async function closeOrderIfFullyPaid(
     tenantId: string;
     inventory?: Pick<InventoryService, 'consumeForOrder'>;
     requirePayment?: boolean;
+    /**
+     * Manager override (orders.force_close, checked and audited by the caller): drops the
+     * paid >= total predicate so an unpaid bill can be closed. Stock is still consumed — the goods
+     * left the kitchen — and the table is still freed; only the money check is skipped.
+     */
+    force?: boolean;
   }
 ): Promise<Record<string, any> | null> {
-  const { orderId, tenantId, inventory, requirePayment = true } = args;
+  const { orderId, tenantId, inventory, requirePayment = true, force = false } = args;
   const now = new Date();
   const predicates = [
     eq(schema.orders.id, orderId),
     eq(schema.orders.tenantId, tenantId),
     orderIsOpen(),
-    sql`${schema.orders.paidMinor} >= ${schema.orders.totalMinor}`,
   ];
-  if (requirePayment) predicates.push(sql`${schema.orders.paidMinor} > 0`);
+  if (!force) {
+    predicates.push(sql`${schema.orders.paidMinor} >= ${schema.orders.totalMinor}`);
+    if (requirePayment) predicates.push(sql`${schema.orders.paidMinor} > 0`);
+  }
   const [closed] = await tx
     .update(schema.orders)
     .set({ status: 'closed', closedAt: now, updatedAt: now })

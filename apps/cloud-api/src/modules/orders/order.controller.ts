@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -141,7 +152,28 @@ export class OrderController {
       employeeId: body.employeeId,
       note: body.note,
       expectedRevision: body.expectedRevision,
+      forceClose: await this.resolveForceClose(body, request),
     });
+  }
+
+  // Closing an unpaid bill is a manager override. orders.send (waiter, QR guest role) cannot
+  // express it, so the second permission is resolved here for the AUTHENTICATED employee, the same
+  // way voidItem does; the service then claims the close and records reason + audit.
+  private async resolveForceClose(
+    body: { force?: boolean; forceReason?: string },
+    request: any
+  ): Promise<{ reason: string; actorId: string } | undefined> {
+    if (!body.force) return undefined;
+    const principalId: string | undefined = request.employeeId ?? request.employee?.id;
+    const allowed = principalId
+      ? await this.rbacService.canAccess(request.tenantId, principalId, 'orders.force_close')
+      : false;
+    if (!allowed || !principalId) {
+      throw new ForbiddenException('Prinudno zatvaranje zahteva dozvolu orders.force_close');
+    }
+    const reason = body.forceReason?.trim();
+    if (!reason) throw new BadRequestException('Prinudno zatvaranje zahteva razlog');
+    return { reason, actorId: principalId };
   }
 
   // Ruling: taking back a line not yet sent needs only orders.add_item (whoever may add it may
@@ -216,6 +248,7 @@ export class OrderController {
       tenantId: request.tenantId,
       employeeId: body.employeeId,
       expectedRevision: body.expectedRevision,
+      forceClose: await this.resolveForceClose(body, request),
     });
   }
 

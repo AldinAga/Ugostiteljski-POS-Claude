@@ -812,11 +812,24 @@ export class OrderService {
       employeeId?: string;
       note?: string;
       expectedRevision?: number;
+      /**
+       * Manager override to close a bill that is not fully paid. The CALLER must have verified
+       * orders.force_close for the authenticated principal (`actorId`, never a body field); the
+       * reason is mandatory and lands in order_status_history and audit_logs.
+       */
+      forceClose?: { reason: string; actorId?: string };
     }
   ) {
-    const { tenantId, employeeId, note, expectedRevision } = opts;
+    const { tenantId, employeeId, note, expectedRevision, forceClose } = opts;
     if (!OrderService.VALID_ORDER_STATUSES.has(toStatus)) {
       throw new BadRequestException(`Nepoznat status narudžbe: ${toStatus}`);
+    }
+    if (forceClose && toStatus !== 'closed') {
+      throw new BadRequestException('Prinudno zatvaranje važi samo za prelaz u status closed');
+    }
+    const forceReason = forceClose?.reason?.trim();
+    if (forceClose && !forceReason) {
+      throw new BadRequestException('Prinudno zatvaranje zahteva razlog');
     }
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
@@ -830,15 +843,70 @@ export class OrderService {
       this.assertNotStale(order, expectedRevision);
       const now = new Date();
 
-      const set: Record<string, unknown> = { status: toStatus as any, updatedAt: now };
-      if (toStatus === 'closed') set.closedAt = now;
+      if (toStatus === 'closed') {
+        // Closing is the SAME claim a payment uses (UPDATE ... WHERE open AND paid >= total), so a
+        // bill with money still owed cannot be closed from here: revenue without a payment, a
+        // fiscal receipt or a stock deduction. A total of 0 (comped / emptied) is a settled bill.
+        const closed = await closeOrderIfFullyPaid(tx, {
+          orderId,
+          tenantId,
+          inventory: this.inventory,
+          requirePayment: false,
+          force: !!forceClose,
+        });
+        if (!closed) {
+          // Lost the claim: either it was closed/ended meanwhile (a concurrent close won -- same
+          // answer as the no-op above, nothing written twice) or it is simply unpaid.
+          const current = await this.ensureOrder(orderId, tx, tenantId);
+          if (current.status === 'closed') return this.getOrderDetail(orderId, tx, tenantId);
+          if (['voided', 'cancelled'].includes(current.status as string)) {
+            throw new BadRequestException(`Nedozvoljen prelazak ${current.status} → closed`);
+          }
+          throw new ConflictException(
+            'Račun nije plaćen u celosti — naplatite ga, ili ga prinudno zatvorite uz dozvolu i razlog'
+          );
+        }
+        await this.recordStatus(
+          tx,
+          orderId,
+          fromStatus as any,
+          'closed',
+          forceClose?.actorId ?? employeeId,
+          forceClose ? `Prinudno zatvaranje bez uplate: ${forceReason}` : note
+        );
+        if (forceClose) {
+          await tx.insert(schema.auditLogs).values({
+            id: crypto.randomUUID(),
+            tenantId,
+            actorType: 'employee',
+            actorId: forceClose.actorId ?? null,
+            action: 'order.force_close',
+            resourceType: 'order',
+            resourceId: orderId,
+            locationId: order.locationId,
+            before: {
+              status: fromStatus,
+              totalMinor: order.totalMinor,
+              paidMinor: order.paidMinor,
+            },
+            after: { status: 'closed' },
+            metadata: { reason: forceReason },
+            createdAt: now,
+          });
+        }
+        await this.bumpRevision(orderId, tx, expectedRevision);
+        return this.getOrderDetail(orderId, tx, tenantId);
+      }
 
-      await tx.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
+      await tx
+        .update(schema.orders)
+        .set({ status: toStatus as any, updatedAt: now })
+        .where(eq(schema.orders.id, orderId));
 
       await this.recordStatus(tx, orderId, fromStatus as any, toStatus as any, employeeId, note);
 
       // Free the table when this bill ends -- unless another bill on it is still open (D1).
-      if (['closed', 'voided', 'cancelled'].includes(toStatus) && order.tableId) {
+      if (['voided', 'cancelled'].includes(toStatus) && order.tableId) {
         await releaseTableIfNoOpenBill(tx, {
           tableId: order.tableId,
           locationId: order.locationId,
@@ -1207,10 +1275,20 @@ export class OrderService {
    */
   async closeOrder(
     orderId: string,
-    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
+    opts: {
+      tenantId: string;
+      employeeId?: string;
+      expectedRevision?: number;
+      forceClose?: { reason: string; actorId?: string };
+    }
   ) {
-    const { tenantId, employeeId, expectedRevision } = opts;
-    return this.changeStatus(orderId, 'closed', { tenantId, employeeId, expectedRevision });
+    const { tenantId, employeeId, expectedRevision, forceClose } = opts;
+    return this.changeStatus(orderId, 'closed', {
+      tenantId,
+      employeeId,
+      expectedRevision,
+      forceClose,
+    });
   }
 
   /**

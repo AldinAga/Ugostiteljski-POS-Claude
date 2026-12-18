@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -7,6 +8,7 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -267,6 +269,19 @@ export class ChangeOrderStatusDto {
   @IsOptional()
   @IsInt()
   expectedRevision?: number;
+
+  @ApiPropertyOptional({
+    description: 'Prinudno zatvaranje neplaćenog računa (zahteva orders.force_close i razlog)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
+
+  @ApiPropertyOptional({ description: 'Razlog prinudnog zatvaranja (obavezan uz force)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  forceReason?: string;
 }
 
 export class VoidOrderItemDto {
@@ -330,6 +345,19 @@ export class CloseOrderDto {
   @IsOptional()
   @IsInt()
   expectedRevision?: number;
+
+  @ApiPropertyOptional({
+    description: 'Prinudno zatvaranje neplaćenog računa (zahteva orders.force_close i razlog)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
+
+  @ApiPropertyOptional({ description: 'Razlog prinudnog zatvaranja (obavezan uz force)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  forceReason?: string;
 }
 
 export class SetTipDto {
