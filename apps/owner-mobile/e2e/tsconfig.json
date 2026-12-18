@@ -1,0 +1,20 @@
+{
+  // The app tsconfig only includes src/, and Playwright never type-checks specs; this project lets
+  // `pnpm test:browser:typecheck` catch type errors in the specs and the fixture.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["**/*.ts", "../playwright.config.ts"]
+}
