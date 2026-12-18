@@ -8,6 +8,7 @@ import { useCatalogStore, type Category, type Product } from '@/stores/catalog';
 import { useCartStore } from '@/stores/cart';
 import { formatMinor } from '@/utils/money';
 import { useT } from '@/i18n';
+import { useAnnouncement } from '@/hooks/useAnnouncement';
 
 function PlusIcon() {
   return (
@@ -104,7 +105,7 @@ export function MenuPage() {
   const [bumpedProductId, setBumpedProductId] = useState<string | null>(null);
   const [cartBump, setCartBump] = useState(false);
   // Screen-reader confirmation for adds: the visual feedback is only a bounce.
-  const [announcement, setAnnouncement] = useState('');
+  const [announcement, setAnnouncement] = useAnnouncement();
   const bumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cartBumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import axios from 'axios';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
+import { clearLastOrder } from '@/stores/lastOrder';
 
 /** Guest-visible order progress. User-facing text lives in the i18n catalog (`orderStatus.*`). */
 export type OrderStep = 'received' | 'preparing' | 'ready';
@@ -89,6 +90,7 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
         set({ finished: true });
       } else if (code === 404) {
         // Not this table's order (or gone): nothing honest to show, and nothing to retry.
+        clearLastOrder();
         set({ step: null, finished: true });
       }
       // Anything else (offline, timeout, 5xx): keep the last known step; the next poll retries.
