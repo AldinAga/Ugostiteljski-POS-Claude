@@ -5,8 +5,10 @@ import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AnalyticsService } from './analytics.service';
 import { FiscalAnalyticsService } from './fiscal-analytics.service';
+import { CogsMarginService } from './cogs-margin.service';
 import {
   AnalyticsExportDto,
+  CogsMarginQueryDto,
   AnalyticsKdsStationOptionsDto,
   AnalyticsRangeDto,
   CashAnalyticsRangeDto,
@@ -21,7 +23,8 @@ import {
 export class AnalyticsController {
   constructor(
     private readonly analyticsService: AnalyticsService,
-    private readonly fiscalAnalytics: FiscalAnalyticsService
+    private readonly fiscalAnalytics: FiscalAnalyticsService,
+    private readonly cogsMarginService: CogsMarginService
   ) {}
 
   @Get('fiscal/documents')
@@ -115,6 +118,23 @@ export class AnalyticsController {
       to: filters.to ?? null,
       ...report,
     };
+  }
+
+  @Get('cogs-margin')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({
+    summary:
+      'Margina iz snimljenog troška (prosečna nabavna cena u trenutku prodaje), sa pokrivenošću',
+  })
+  @ApiResponse({ status: 200, description: 'Redovi po grupi, coverage i coverageWarning' })
+  async cogsMargin(@Query() query: CogsMarginQueryDto, @Req() request: any) {
+    return this.cogsMarginService.report({
+      tenantId: this.tenantOf(request),
+      locationId: query.locationId,
+      groupBy: query.groupBy,
+      from: query.from,
+      to: query.to,
+    });
   }
 
   @Get('purchase-price-variance')

@@ -22,6 +22,7 @@ import { RbacService } from '../auth/rbac.service';
 import { AnalyticsController } from './analytics.controller';
 import { AnalyticsService } from './analytics.service';
 import { FiscalAnalyticsService } from './fiscal-analytics.service';
+import { CogsMarginService } from './cogs-margin.service';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const OTHER_TENANT = '99999999-9999-4999-8999-999999999999';
@@ -89,6 +90,7 @@ describe('GET /analytics/fiscal/* (e2e)', () => {
         },
         { provide: AnalyticsService, useValue: {} },
         { provide: FiscalAnalyticsService, useValue: fiscal },
+        { provide: CogsMarginService, useValue: { report: jest.fn() } },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: TenancyGuard },
         { provide: APP_GUARD, useClass: PermissionGuard },
