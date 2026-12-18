@@ -3542,6 +3542,9 @@ export const fiscalLocationSettings = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     appliedVersion: integer('applied_version'),
     appliedAt: timestamp('applied_at', { withTimezone: true }),
+    // The threshold of applied_version, copied in the same UPDATE that records the acknowledgement
+    // (migration 0060). Null until one is acknowledged.
+    appliedThresholdMinor: integer('applied_threshold_minor'),
   },
   (table) => [
     primaryKey({
@@ -3556,6 +3559,10 @@ export const fiscalLocationSettings = pgTable(
     check(
       'fiscal_location_settings_applied_chk',
       sql`${table.appliedVersion} IS NULL OR (${table.appliedVersion} >= 1 AND ${table.appliedVersion} <= ${table.version})`
+    ),
+    check(
+      'fiscal_location_settings_applied_threshold_chk',
+      sql`${table.appliedThresholdMinor} IS NULL OR ${table.appliedThresholdMinor} BETWEEN 0 AND 2147483647`
     ),
   ]
 );
