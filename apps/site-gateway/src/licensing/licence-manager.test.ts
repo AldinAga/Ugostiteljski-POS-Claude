@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EMPTY_MEMORY, evaluateLicense, generateSigningKeyPair, signKeySet } from '@platform/licensing';
+import {
+  EMPTY_MEMORY,
+  evaluateLicense,
+  generateSigningKeyPair,
+  signKeySet,
+} from '@platform/licensing';
 import { runMigrations } from '../database/migrate.js';
 import { ParentDouble } from '../test-support/parent-double.js';
 import { HardLockManager } from '../components/hard-lock.js';
@@ -589,7 +594,9 @@ describe('parseRootKeySet', () => {
 
     it('is accepted: its signer is a key of the set itself', () => {
       const envelope = rotated();
-      expect(envelope.payload.keys.find((k: any) => k.key_id === envelope.key_id).active_until).not.toBeNull();
+      expect(
+        envelope.payload.keys.find((k: any) => k.key_id === envelope.key_id).active_until
+      ).not.toBeNull();
       expect(parseRootKeySet(JSON.stringify(envelope))).toEqual({
         issued_at: envelope.payload.issued_at,
         keys: envelope.payload.keys,
