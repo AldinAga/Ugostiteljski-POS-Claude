@@ -544,7 +544,7 @@ export const products = pgTable(
     displayOrder: integer('display_order').notNull().default(0),
     metadata: jsonb('metadata').notNull().default({}),
     isActive: boolean('is_active').notNull().default(true),
-    // Outcome of the goods on a full-bill storno (migration 0060): 'written_off' | 'restocked'.
+    // Outcome of the goods on a full-bill storno (migration 0061): 'written_off' | 'restocked'.
     refundDisposition: varchar('refund_disposition', { length: 20 })
       .notNull()
       .default('written_off'),
