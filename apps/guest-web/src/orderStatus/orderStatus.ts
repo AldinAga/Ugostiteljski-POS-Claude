@@ -2,30 +2,16 @@ import { create } from 'zustand';
 import axios from 'axios';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
+import { clearLastOrder } from '@/stores/lastOrder';
 
-/**
- * Guest-visible order progress. All user-facing strings live here (Serbian) so the
- * translation pass has one place to touch.
- */
+/** Guest-visible order progress. User-facing text lives in the i18n catalog (`orderStatus.*`). */
 export type OrderStep = 'received' | 'preparing' | 'ready';
 export type OrderProgress = OrderStep | 'cancelled';
 
 export const STEPS: OrderStep[] = ['received', 'preparing', 'ready'];
 
-export const STEP_LABELS: Record<OrderStep, string> = {
-  received: 'Primljeno',
-  preparing: 'U pripremi',
-  ready: 'Spremno',
-};
-
-export const STEP_ANNOUNCEMENTS: Record<OrderProgress, string> = {
-  received: 'Narudžbina je primljena u kuhinji.',
-  preparing: 'Vaša narudžbina je u pripremi.',
-  ready: 'Spremno je! Konobar je donosi.',
-  cancelled: 'Narudžbina je otkazana. Pozovite konobara za pomoć.',
-};
-
-export const ORDER_STATUS_TITLE = 'Status narudžbine';
+export const stepLabelKey = (s: OrderStep) => `orderStatus.step.${s}` as const;
+export const announceKey = (s: OrderProgress) => `orderStatus.announce.${s}` as const;
 
 /** Subset of cloud-api's GET /guest/orders/:id/status this app reads. */
 export interface GuestOrderStatusResponse {
@@ -104,6 +90,7 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
         set({ finished: true });
       } else if (code === 404) {
         // Not this table's order (or gone): nothing honest to show, and nothing to retry.
+        clearLastOrder();
         set({ step: null, finished: true });
       }
       // Anything else (offline, timeout, 5xx): keep the last known step; the next poll retries.

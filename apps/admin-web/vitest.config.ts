@@ -12,5 +12,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // e2e/ is the Playwright suite (pnpm test:browser), not Vitest.
+    exclude: ['**/node_modules/**', 'e2e/**'],
   },
 });

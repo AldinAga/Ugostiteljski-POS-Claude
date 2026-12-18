@@ -37,7 +37,9 @@ permissions:
 jobs:
   restore-drill:
     name: Restore latest backup into a scratch Postgres and verify
-    runs-on: ubuntu-latest
+    # Pinned for the same reason as backup-postgres.yml: the postgresql-client installed below comes from
+    # the Ubuntu release, and the drill must restore with the same client major the backup wrote with.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     # postgres:16-alpine matches the version CI's own `migrations` job in

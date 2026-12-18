@@ -12,12 +12,16 @@ vi.mock('@/api/client', () => ({
 const patch = apiClient.patch as ReturnType<typeof vi.fn>;
 const get = apiClient.get as ReturnType<typeof vi.fn>;
 
-function setup(status: StockCount['status'] = 'draft', lines: unknown[] = []) {
+function setup(
+  status: StockCount['status'] = 'draft',
+  lines: unknown[] = [],
+  kafaOnHand = '5.000000'
+) {
   get.mockImplementation(async (url: string) =>
     url.startsWith('/inventory/stock-counts/')
       ? { id: 'c1', status, lines }
       : [
-          { inventoryProductId: 'p1', name: 'Kafa', onHand: '5.000000' },
+          { inventoryProductId: 'p1', name: 'Kafa', onHand: kafaOnHand },
           { inventoryProductId: 'p2', name: 'Čaj', onHand: '2.000000' },
         ]
   );
@@ -104,6 +108,26 @@ describe('StockCountScreen', () => {
     const post = await screen.findByRole('button', { name: 'Proknjiži razliku' });
     expect((post as HTMLButtonElement).disabled).toBe(true);
   });
+  it('shows no system-quantity warning once the count is posted (posting moved on-hand)', async () => {
+    setup(
+      'posted',
+      [
+        {
+          id: 'l1',
+          inventoryProductId: 'p1',
+          systemQuantity: '5.000000',
+          countedQuantity: '4.000000',
+        },
+      ],
+      '4.000000'
+    );
+    // Wait for the counted line (and so `saved`) to load; otherwise the query below passes vacuously.
+    const input = (await screen.findByLabelText('Izbrojano: Kafa')) as HTMLInputElement;
+    await vi.waitFor(() => expect(input.value).toBe('4'));
+    expect(screen.getByText(/Status: Proknjižen/)).toBeTruthy();
+    expect(screen.queryByText(/ne poklapa se/)).toBeNull();
+  });
+
   it('a failed start leaves the count a draft and sends no set-line', async () => {
     patch.mockRejectedValueOnce(
       Object.assign(new Error('Stock count not found or cannot be started'), { status: 404 })

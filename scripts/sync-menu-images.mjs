@@ -11,7 +11,12 @@
  * safe: files are overwritten in place and ones no longer in the source are removed, so a deleted
  * source image does not linger.
  *
- *   node scripts/sync-menu-images.mjs
+ * Each app's script passes its own name, so a build only touches its own public/menu. When all
+ * three synced every folder, turbo's parallel builds raced: one app's Vite read a file while another
+ * app's run was replacing it (ENOENT on baklava.webp, srpska-salata.webp). Without an argument all
+ * three folders are synced, for running it by hand.
+ *
+ *   node scripts/sync-menu-images.mjs [pos-web | guest-web | admin-web]
  */
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -20,6 +25,14 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const source = join(root, 'assets', 'menu-images');
 const APPS = ['pos-web', 'guest-web', 'admin-web'];
+
+const requested = process.argv[2];
+if (requested !== undefined && !APPS.includes(requested)) {
+  // An unknown name must not fall back to "all": that would silently bring the race back.
+  console.error(`sync-menu-images: unknown app "${requested}", expected one of ${APPS.join(', ')}`);
+  process.exit(1);
+}
+const targets = requested === undefined ? APPS : [requested];
 
 if (!existsSync(source)) {
   // Loud on purpose: a build that silently ships no photos looks fine until the demo.
@@ -32,15 +45,15 @@ if (files.length === 0) {
   process.exit(1);
 }
 
-for (const app of APPS) {
+for (const app of targets) {
   const target = join(root, 'apps', app, 'public', 'menu');
-  // Not rmSync(target, { recursive }): turbo runs the three apps' builds in parallel and each one
-  // syncs all three targets, so deleting a directory another run is filling fails with ENOTEMPTY.
-  // Every run writes identical bytes, so overwriting in place is safe; stale files are removed one by one.
+  // Not rmSync(target, { recursive }): a run that deletes a directory while another process fills or
+  // reads it fails with ENOTEMPTY or ENOENT. Overwriting in place writes identical bytes; stale files
+  // are removed one by one.
   mkdirSync(target, { recursive: true });
   for (const f of files) cpSync(join(source, f), join(target, f));
   for (const f of readdirSync(target)) {
     if (!files.includes(f)) rmSync(join(target, f), { recursive: true, force: true });
   }
 }
-console.log(`sync-menu-images: ${files.length} images -> ${APPS.join(', ')}`);
+console.log(`sync-menu-images: ${files.length} images -> ${targets.join(', ')}`);

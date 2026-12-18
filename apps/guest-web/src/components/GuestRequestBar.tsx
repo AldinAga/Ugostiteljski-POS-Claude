@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useT } from '@/i18n';
 import {
   buttonLabel,
   hasOpenRequest,
@@ -68,6 +69,7 @@ const POLL_MS = 10_000;
  * only time the answer can change without the guest doing anything.
  */
 export function GuestRequestBar() {
+  const { t } = useT();
   const state = useGuestRequestStore();
   const anyOpen = hasOpenRequest(state);
   const barRef = useRef<HTMLDivElement>(null);
@@ -102,7 +104,7 @@ export function GuestRequestBar() {
   }, [anyOpen]);
 
   return (
-    <div ref={barRef} className="guest-request-bar" role="group" aria-label="Pozovite osoblje">
+    <div ref={barRef} className="guest-request-bar" role="group" aria-label={t('request.group')}>
       {TYPES.map((type) => {
         const phase = phaseOf(state, type);
         const error = state.errors[type];

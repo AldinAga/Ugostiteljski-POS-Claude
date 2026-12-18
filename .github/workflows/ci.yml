@@ -662,7 +662,10 @@ jobs:
   #############################################################################
   browser:
     name: Browser tests (pos-web / Playwright)
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: that label is moving to Ubuntu 26.04, where another project's Playwright
+    # (1.55.1) could no longer install Chromium and its e2e job failed. We have not run ours on 26.04.
+    # Move back to ubuntu-latest once a run on ubuntu-26.04 passes `playwright install --with-deps`.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     needs: [setup]
     steps:
@@ -738,6 +741,90 @@ jobs:
           path: |
             apps/pos-web/playwright-report/
             apps/pos-web/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  #############################################################################
+  # browser-admin - admin-web Playwright suite (real Chromium, real Next dev server)
+  # Same shape as `browser`; screenshots of popis robe / prag storna (light + dark) are in the
+  # uploaded test-results/ and the HTML report.
+  #############################################################################
+  browser-admin:
+    name: Browser tests (admin-web / Playwright)
+    # Pinned for the same reason as the pos-web browser job: see the comment there.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      # The suite runs the real Next DEV server (apps/admin-web/playwright.config.ts); cloud-api is
+      # answered by apps/admin-web/e2e/fixtures/backend.ts. Workspace packages still resolve to dist/.
+      - name: Build workspace dependencies of admin-web
+        run: pnpm --filter "@pos/admin-web^..." build
+
+      # apps/admin-web/tsconfig.json excludes e2e/, and Playwright never type-checks specs.
+      - name: Typecheck the browser suite
+        run: pnpm --filter @pos/admin-web test:browser:typecheck
+
+      # Cache the browser binaries against the resolved Playwright version so a green run
+      # does not re-download ~150MB of Chromium every time.
+      - name: Resolve Playwright version
+        id: pw
+        run: |
+          VERSION=$(pnpm --filter @pos/admin-web exec playwright --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      - name: Install Chromium (+ OS deps)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @pos/admin-web exec playwright install --with-deps chromium
+
+      # System libraries are not part of the cached binary directory, so they still have to be
+      # installed on a cache hit.
+      - name: Install Chromium OS deps (cache hit)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @pos/admin-web exec playwright install-deps chromium
+
+      - name: Run browser tests
+        run: pnpm --filter @pos/admin-web test:browser
+
+      - name: Upload Playwright report (HTML + traces)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-web-browser-report-${{ github.sha }}
+          path: |
+            apps/admin-web/playwright-report/
+            apps/admin-web/test-results/
           retention-days: 14
           if-no-files-found: ignore
 
@@ -854,6 +941,7 @@ jobs:
       - build
       - integration
       - browser
+      - browser-admin
       - security
       # `security-advisory` (OSV) is intentionally excluded — see the comment on
       # that job. It is informational; adding it here would make it a gate.
@@ -872,6 +960,7 @@ jobs:
             "${{ needs.build.result }}"
             "${{ needs.integration.result }}"
             "${{ needs.browser.result }}"
+            "${{ needs.browser-admin.result }}"
             "${{ needs.security.result }}"
           )
           for result in "${JOBS[@]}"; do

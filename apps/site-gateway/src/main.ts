@@ -67,6 +67,8 @@ import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
 import { registerPrintRoutes } from './components/print/print-routes.js';
 import { FiscalizationService } from './components/fiscal/fiscalization.service.js';
+import { HttpStornoThresholdClient } from './components/fiscal/storno-threshold-client.js';
+import { StornoThresholdPuller } from './components/fiscal/storno-threshold-puller.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
@@ -421,6 +423,22 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
         })
       : null;
 
+  // The owner sets the storno approval threshold in the cloud; this gateway pulls it onto its
+  // fiscal profile. Same gating as the relay: a cloud identity that still works.
+  const stornoThresholdPuller =
+    config.DEVICE_ID && config.DEVICE_CREDENTIAL && getLinkState(config.dataDir, db) !== 'revoked'
+      ? new StornoThresholdPuller({
+          client: new HttpStornoThresholdClient({
+            baseUrl: config.cloudApiBaseUrl,
+            deviceId: config.DEVICE_ID,
+            deviceCredential: config.DEVICE_CREDENTIAL,
+          }),
+          store: fiscalService,
+          logger,
+          tenantId: config.TENANT_ID,
+        })
+      : null;
+
   // ADR-0021 field-device updates. Same fail-safe gating as heartbeatWorker
   // above (unpaired device or missing/malformed trusted key => stays off,
   // loudly) plus its own requirement: a syntactically valid Ed25519 public
@@ -506,6 +524,11 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   } else {
     logger.warn('Pairing request relay not started: the gateway is not linked to the cloud');
   }
+  if (stornoThresholdPuller) {
+    stornoThresholdPuller.start();
+  } else {
+    logger.warn('Storno threshold puller not started: the gateway is not linked to the cloud');
+  }
   if (updateWorker) {
     updateWorker.start();
   } else {
@@ -532,6 +555,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       { name: 'snapshot-worker', run: () => snapshotWorker.stop() },
       { name: 'heartbeat-worker', run: () => heartbeatWorker?.stop() },
       { name: 'pairing-request-relay', run: () => pairingRequestRelay?.stop() },
+      { name: 'storno-threshold-puller', run: () => stornoThresholdPuller?.stop() },
       { name: 'announce-worker', run: () => announceWorker?.stop() },
       { name: 'claim-watcher', run: () => claimWatcher?.stop() },
       { name: 'update-worker', run: () => updateWorker?.stop() },
