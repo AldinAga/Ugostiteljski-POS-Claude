@@ -391,7 +391,7 @@ average_cost_minor <> 0;` (jednokratno, idempotentno). Isti PR menja `applyLevel
    backfill-a (3.7). Naknadni PR (urađen): `0059_warehouse_default.sql` — `warehouses.is_default` +
    parcijalni unique + backfill za lokacije sa jednim skladištem. Tabela
    `inventory_product_warehouses` je odložena (odluka 14).
-3. **PR (c)** `0060_product_refund_disposition.sql` — `products.refund_disposition` sa CHECK-om;
+3. **PR (c)** `0061_product_refund_disposition.sql` (0060 je zauzeo prag storna) — `products.refund_disposition` sa CHECK-om;
    reversal pri stornu celog računa (3.2).
 4. **PR (d)** bez migracije osim ako izveštaji traže dodatne indekse; zamena `marginByItem`
    čitanjem snimaka uz `legacy` granicu.
