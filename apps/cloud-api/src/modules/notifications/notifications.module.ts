@@ -6,8 +6,10 @@ import { NotificationRuleEngineService } from './notification-rule-engine.servic
 import {
   NotificationDispatchService,
   NOTIFICATION_QUEUE_PROVIDER,
+  DEMO_MAIL_ALLOWLIST,
   createNotificationQueueProvider,
 } from './notification-dispatch.service';
+import type { AppConfig } from '../../config';
 import { OwnerRecipientsService } from './owner-recipients.service';
 
 @Module({
@@ -18,6 +20,12 @@ import { OwnerRecipientsService } from './owner-recipients.service';
     NotificationRuleEngineService,
     NotificationDispatchService,
     OwnerRecipientsService,
+    {
+      provide: DEMO_MAIL_ALLOWLIST,
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService<AppConfig>): string | null =>
+        configService.get('demoMail', { infer: true })?.allowlist ?? null,
+    },
     {
       provide: NOTIFICATION_QUEUE_PROVIDER,
       inject: [ConfigService],
