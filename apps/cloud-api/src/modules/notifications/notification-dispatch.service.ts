@@ -15,6 +15,7 @@ import type { NotificationQueueProvider } from './providers/queue-provider.inter
 import { BullMqNotificationQueueProvider } from './providers/bullmq-queue.provider';
 import { NoopNotificationQueueProvider } from './providers/noop-queue.provider';
 import type { BusinessEvent } from './notification-rule-engine.service';
+import { demoBlockedReason, isDemoMailAllowed } from './demo-external-effects';
 
 export const NOTIFICATION_QUEUE_PROVIDER = 'NOTIFICATION_QUEUE_PROVIDER';
 
@@ -93,6 +94,10 @@ export class NotificationDispatchService {
 
     const outcomes: DispatchOutcome[] = [];
 
+    // Read from the database by the event's tenant (never from client input), in the
+    // decision path itself, so a demo tenant cannot reach a real provider via any caller.
+    const isDemo = await this.isDemoTenant(event.tenantId);
+
     // Webhook is resolved and delivered ONCE per event, before the
     // per-employee loop and outside it.
     //
@@ -105,7 +110,7 @@ export class NotificationDispatchService {
     // keyed by (employee, channel), and there is no employee here to key on.
     // The endpoint row's `enabled` column is this channel's switch.
     if (evaluation.channels.includes('webhook')) {
-      const webhookOutcome = await this.deliverWebhook(event, evaluation);
+      const webhookOutcome = await this.deliverWebhook(event, evaluation, isDemo);
       if (webhookOutcome) outcomes.push(webhookOutcome);
     }
 
@@ -124,7 +129,7 @@ export class NotificationDispatchService {
           ));
         if (!allowed) continue;
 
-        const outcome = await this.deliverOne(event, evaluation, employeeId, channel);
+        const outcome = await this.deliverOne(event, evaluation, employeeId, channel, isDemo);
         outcomes.push(outcome);
       }
     }
@@ -145,7 +150,8 @@ export class NotificationDispatchService {
    */
   private async deliverWebhook(
     event: BusinessEvent,
-    evaluation: RuleEvaluationResult
+    evaluation: RuleEvaluationResult,
+    isDemo: boolean
   ): Promise<DispatchOutcome | undefined> {
     const [endpoint] = await this.db
       .select({
@@ -180,6 +186,8 @@ export class NotificationDispatchService {
         status: 'queued',
       })
       .returning();
+
+    if (isDemo) return this.failDemoBlocked(delivery.id, 'webhook');
 
     const result = await this.queueProvider.enqueue({
       channel: 'webhook',
@@ -218,6 +226,30 @@ export class NotificationDispatchService {
     return { channel: 'webhook', status: 'queued', deliveryId: delivery.id };
   }
 
+  private async isDemoTenant(tenantId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ isDemo: schema.tenants.isDemo })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    return row?.isDemo === true;
+  }
+
+  /** Terminal, honest outcome for a delivery a demo tenant is not allowed to send. */
+  private async failDemoBlocked(
+    deliveryId: string,
+    channel: NotificationChannel,
+    employeeId?: string
+  ): Promise<DispatchOutcome> {
+    const error = demoBlockedReason(channel);
+    await this.db
+      .update(schema.notificationDeliveries)
+      .set({ status: 'failed', failedAt: new Date(), error })
+      .where(eq(schema.notificationDeliveries.id, deliveryId));
+    this.logger.warn(`Demo tenant: ${channel} delivery ${deliveryId} blocked, nothing sent.`);
+    return { ...(employeeId ? { employeeId } : {}), channel, status: 'failed', deliveryId, error };
+  }
+
   private async isChannelAllowed(
     tenantId: string,
     employeeId: string,
@@ -248,7 +280,8 @@ export class NotificationDispatchService {
     event: BusinessEvent,
     evaluation: RuleEvaluationResult,
     employeeId: string,
-    channel: NotificationChannel
+    channel: NotificationChannel,
+    isDemo: boolean
   ): Promise<DispatchOutcome> {
     const now = new Date();
     const [delivery] = await this.db
@@ -301,6 +334,10 @@ export class NotificationDispatchService {
         };
       }
 
+      if (isDemo && !isDemoMailAllowed(employee.email)) {
+        return this.failDemoBlocked(delivery.id, 'email', employeeId);
+      }
+
       const result = await this.queueProvider.enqueue({
         channel: 'email',
         tenantId: event.tenantId,
@@ -343,6 +380,8 @@ export class NotificationDispatchService {
     }
 
     // channel === 'push'
+    if (isDemo) return this.failDemoBlocked(delivery.id, 'push', employeeId);
+
     const tokens = await this.db
       .select()
       .from(schema.pushTokens)

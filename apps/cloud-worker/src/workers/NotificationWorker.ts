@@ -159,6 +159,8 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
   }
 
   async process(payload: NotificationPayload, metadata: JobMetadata): Promise<NotificationResult> {
+    await this.refuseDemoTenant(payload, metadata);
+
     if (payload.channel === 'email') {
       return this.processEmail(payload, metadata);
     }
@@ -250,6 +252,49 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
       // reschedules with its configured exponential backoff.
       throw error;
     }
+  }
+
+  /**
+   * Second line of defence behind cloud-api's dispatch guard: a job that names a demo
+   * tenant (tenants.is_demo, read from the database by the job's tenant id) must never
+   * reach a real provider, whatever put it on the queue. The delivery row is failed with
+   * a reason and the job stops retrying. E-mail to the single DEMO_MAIL_ALLOWLIST address
+   * is the only exception. No store means the channel methods below refuse anyway.
+   */
+  private async refuseDemoTenant(
+    payload: NotificationPayload,
+    metadata: JobMetadata
+  ): Promise<void> {
+    if (!this.store || !['push', 'email', 'webhook'].includes(payload.channel)) return;
+    if (!(await this.store.isDemoTenant(payload.tenant_id))) return;
+
+    const to = payload.transport?.to;
+    const allowed = process.env.DEMO_MAIL_ALLOWLIST?.trim().toLowerCase();
+    if (
+      payload.channel === 'email' &&
+      allowed &&
+      typeof to === 'string' &&
+      to.trim().toLowerCase() === allowed
+    ) {
+      return;
+    }
+
+    const error = `Demo tenant: ${payload.channel} delivery is blocked and nothing was sent (DEMO_MAIL_ALLOWLIST permits e-mail to one owner-approved address only).`;
+    const deliveryId =
+      payload.transport?.notificationDeliveryId ??
+      (payload.channel === 'push' ? metadata.job_id : undefined);
+    if (deliveryId) {
+      await this.store.markFailed(
+        {
+          deliveryId,
+          tenantId: payload.tenant_id,
+          employeeId: payload.recipient_id ?? undefined,
+        },
+        error
+      );
+    }
+    this.log.warn({ delivery_id: deliveryId, channel: payload.channel }, error);
+    throw new UnrecoverableError(error);
   }
 
   /**

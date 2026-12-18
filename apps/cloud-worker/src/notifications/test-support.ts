@@ -99,6 +99,13 @@ export class FakeDeliveryStore implements DeliveryStore {
     return this.scoped(scope)?.status ?? null;
   }
 
+  /** tenant ids treated as is_demo. */
+  readonly demoTenants = new Set<string>();
+
+  async isDemoTenant(tenantId: string): Promise<boolean> {
+    return this.demoTenants.has(tenantId);
+  }
+
   async listActiveTokens(tenantId: string, employeeId: string): Promise<ActivePushToken[]> {
     const all = this.tokens.get(`${tenantId}:${employeeId}`) ?? [];
     return all.filter((t) => !this.revoked.has(`${tenantId}:${t.token}`));

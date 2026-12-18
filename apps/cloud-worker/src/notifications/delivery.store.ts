@@ -62,6 +62,11 @@ export interface DeliveryStore {
    * belongs to another tenant/employee". Neither is actionable by this job.
    */
   getDeliveryStatus(scope: DeliveryScope): Promise<WorkerDeliveryStatus | null>;
+  /**
+   * tenants.is_demo, read fresh per job by the tenant id on the job. A demo tenant never
+   * reaches a real push/e-mail/webhook provider (see NotificationWorker.process).
+   */
+  isDemoTenant(tenantId: string): Promise<boolean>;
   /** Active (non-revoked) tokens for one employee, resolved at SEND time. */
   listActiveTokens(tenantId: string, employeeId: string): Promise<ActivePushToken[]>;
   markSent(scope: DeliveryScope, providerMessageId: string | undefined): Promise<void>;
@@ -117,6 +122,15 @@ export class DrizzleDeliveryStore implements DeliveryStore {
       .where(this.scopedTo(scope))
       .limit(1);
     return (rows[0]?.status as WorkerDeliveryStatus | undefined) ?? null;
+  }
+
+  async isDemoTenant(tenantId: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ isDemo: schema.tenants.isDemo })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    return rows[0]?.isDemo === true;
   }
 
   async listActiveTokens(tenantId: string, employeeId: string): Promise<ActivePushToken[]> {
