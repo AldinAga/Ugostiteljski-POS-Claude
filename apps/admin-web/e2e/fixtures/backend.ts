@@ -49,6 +49,7 @@ interface Threshold {
   thresholdMinor: number;
   version: number;
   appliedVersion: number | null;
+  appliedThresholdMinor: number | null;
   appliedAt: string | null;
   updatedAt: string | null;
   updatedBy: string | null;
@@ -69,6 +70,7 @@ export class Backend {
   tillApplies() {
     if (this.threshold) {
       this.threshold.appliedVersion = this.threshold.version;
+      this.threshold.appliedThresholdMinor = this.threshold.thresholdMinor;
       this.threshold.appliedAt = new Date().toISOString();
     }
   }
@@ -124,6 +126,7 @@ export class Backend {
           thresholdMinor: minor,
           version: (prev?.version ?? 0) + 1,
           appliedVersion: prev?.appliedVersion ?? null,
+          appliedThresholdMinor: prev?.appliedThresholdMinor ?? null,
           appliedAt: prev?.appliedAt ?? null,
           updatedAt: now,
           updatedBy: 'emp-e2e',
@@ -267,6 +270,7 @@ export class Backend {
         thresholdMinor: 0,
         version: 0,
         appliedVersion: null,
+        appliedThresholdMinor: null,
         appliedAt: null,
         updatedAt: null,
         updatedBy: null,
