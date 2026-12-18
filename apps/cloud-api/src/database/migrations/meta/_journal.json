@@ -414,6 +414,13 @@
       "when": 1790600000000,
       "tag": "0058_order_item_cogs",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1790700000000,
+      "tag": "0059_warehouse_default",
+      "breakpoints": true
     }
   ]
 }

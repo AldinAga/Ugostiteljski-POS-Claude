@@ -291,15 +291,71 @@ export class InventoryService {
   ) {
     if (data.locationId) await this.ensureLocation(data.locationId, tenantId);
     const where = and(eq(schema.warehouses.id, id), eq(schema.warehouses.tenantId, tenantId));
+    // A warehouse that is deactivated or moved to another location stops being its old
+    // location's default: the flag must never outlive the thing it was chosen for.
+    const losesDefault = data.locationId !== undefined || data.isActive === false;
     const [row] = await this.db
       .update(schema.warehouses)
-      .set(this.pick(data, ['name', 'code', 'locationId', 'isActive']))
+      .set({
+        ...this.pick(data, ['name', 'code', 'locationId', 'isActive']),
+        ...(losesDefault ? { isDefault: false } : {}),
+      })
       .where(where)
       .returning();
     if (!row) {
       throw new NotFoundException('Warehouse not found');
     }
     return row;
+  }
+
+  /**
+   * Makes `id` the default warehouse of its location. One transaction: the previous default of
+   * that location is cleared first, then this one is set with its returned row checked (an
+   * inactive or location-less warehouse sets nothing and rolls the clearing back). The partial
+   * unique index is the final arbiter, so two concurrent calls cannot leave two defaults: the
+   * loser gets a 409.
+   */
+  async setDefaultWarehouse(id: string, tenantId: string) {
+    const warehouse = await this.getWarehouse(id, tenantId);
+    if (!warehouse.locationId) {
+      throw new BadRequestException('Warehouse has no location');
+    }
+    if (!warehouse.isActive) {
+      throw new BadRequestException('An inactive warehouse cannot be the default');
+    }
+    try {
+      return await this.db.transaction(async (tx: any) => {
+        await tx
+          .update(schema.warehouses)
+          .set({ isDefault: false })
+          .where(
+            and(
+              eq(schema.warehouses.tenantId, tenantId),
+              eq(schema.warehouses.locationId, warehouse.locationId!),
+              eq(schema.warehouses.isDefault, true)
+            )
+          );
+        const [row] = await tx
+          .update(schema.warehouses)
+          .set({ isDefault: true })
+          .where(
+            and(
+              eq(schema.warehouses.id, id),
+              eq(schema.warehouses.tenantId, tenantId),
+              eq(schema.warehouses.locationId, warehouse.locationId!),
+              eq(schema.warehouses.isActive, true)
+            )
+          )
+          .returning();
+        if (!row) throw new ConflictException('Warehouse changed while setting the default');
+        return row;
+      });
+    } catch (err) {
+      if (hasPgErrorCode(err, PG_UNIQUE_VIOLATION)) {
+        throw new ConflictException('Another default warehouse was set at the same time');
+      }
+      throw err;
+    }
   }
 
   async deleteWarehouse(id: string, tenantId: string) {
@@ -1012,10 +1068,10 @@ export class InventoryService {
       .limit(1);
     const cashSessionId: string | null = closingPayment?.cashSessionId ?? null;
 
-    // Exactly one active warehouse or none: until the default-warehouse mapping exists we never
-    // pick "the first one" (spec 3.1, decision 13).
+    // The location's default warehouse, else its only active one; never "the first one" (spec
+    // 3.1, decision 13). Two or more active warehouses and no default is no_warehouse.
     const warehouses = await tx
-      .select({ id: schema.warehouses.id })
+      .select({ id: schema.warehouses.id, isDefault: schema.warehouses.isDefault })
       .from(schema.warehouses)
       .where(
         and(
@@ -1023,9 +1079,10 @@ export class InventoryService {
           eq(schema.warehouses.isActive, true),
           eq(schema.warehouses.locationId, order.locationId)
         )
-      )
-      .limit(2);
-    const warehouseId: string | null = warehouses.length === 1 ? warehouses[0].id : null;
+      );
+    const warehouseId: string | null =
+      warehouses.find((w: { isDefault: boolean }) => w.isDefault)?.id ??
+      (warehouses.length === 1 ? warehouses[0].id : null);
 
     const productIds = [...new Set<string>(items.map((i: any) => i.productId).filter(Boolean))];
     const recipeRows: any[] = productIds.length

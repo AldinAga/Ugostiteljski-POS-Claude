@@ -182,6 +182,18 @@ export class InventoryController {
     return this.inventoryService.updateWarehouse(id, request.tenantId, data);
   }
 
+  @Put('warehouses/:id/default')
+  @RequirePermission('inventory.settings.manage')
+  @ApiOperation({ summary: 'Make a warehouse the default one of its location' })
+  @ApiResponse({ status: 200, description: 'Warehouse is now the default of its location' })
+  @ApiResponse({
+    status: 404,
+    description: 'Warehouse not found (or does not belong to the caller tenant)',
+  })
+  setDefaultWarehouse(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.setDefaultWarehouse(id, request.tenantId);
+  }
+
   @Delete('warehouses/:id')
   @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Delete a warehouse' })

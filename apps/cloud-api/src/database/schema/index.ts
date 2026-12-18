@@ -1630,10 +1630,16 @@ export const warehouses = pgTable(
     type: warehouseTypeEnum('type').notNull().default('storage'),
     address: jsonb('address').notNull().default({}),
     isActive: boolean('is_active').notNull().default(true),
+    // The warehouse a sale deducts from on this location (migration 0059); at most one per
+    // location, enforced by the partial unique index below.
+    isDefault: boolean('is_default').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    defaultPerLocationIdx: uniqueIndex('warehouses_default_per_location_idx')
+      .on(table.tenantId, table.locationId)
+      .where(sql`${table.isDefault}`),
     tenantCodeIdx: uniqueIndex('warehouses_tenant_code_idx').on(table.tenantId, table.code),
     tenantIdx: index('warehouses_tenant_idx').on(table.tenantId),
     locationIdx: index('warehouses_location_idx').on(table.locationId),
