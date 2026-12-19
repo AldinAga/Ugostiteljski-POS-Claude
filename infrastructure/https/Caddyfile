@@ -52,12 +52,11 @@ pos.ald1n.com {
 		format json
 	}
 
-	# Pored cloud-api rute /updates/... ovde se prepisuje na /api/v1/updates/... jer cloud-api ima
-	# globalni prefiks api/v1 (main.ts), a gateway gradi URL manifesta kao {origin}/updates/...
-	# (update-worker.ts). Ako se rutiranje u cloud-api ispravi pa /updates radi na korenu, OVAJ
-	# rewrite treba ukloniti.
+	# /updates/... ide direktno, BEZ prepisa na /api/v1: cloud-api tu rutu servira na korenu
+	# (GLOBAL_PREFIX_OPTIONS u common/global-prefix.ts je izuzima iz prefiksa), a gateway gradi
+	# URL manifesta kao {origin}/updates/... (update-worker.ts). /api/v1/updates/... u cloud-api
+	# vraca 404, pa bi prepis ovde ubio samoazuriranje gatewaya.
 	handle /updates/* {
-		rewrite * /api/v1{uri}
 		reverse_proxy 127.0.0.1:13000
 	}
 
