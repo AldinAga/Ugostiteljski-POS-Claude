@@ -17,6 +17,12 @@ export interface StornoThresholdView {
   updatedBy: string | null;
 }
 
+export interface FiscalProviderMode {
+  locationId: string | null;
+  isDemo: boolean;
+  fiscalProvider: 'live' | 'mock';
+}
+
 /**
  * The storno approval threshold per location: the cloud admin writes it, the site gateway pulls
  * it and acknowledges the version it stored. Every query is scoped by tenantId; a locationId from
@@ -112,6 +118,35 @@ export class FiscalSettingsService {
       },
     });
     return this.view(locationId, row);
+  }
+
+  /**
+   * Which fiscal provider the calling gateway may use. Fail-closed: a demo tenant, a gateway with
+   * no location, a missing tenant row or any read error all answer mock, never live. Only a
+   * tenant row read successfully with is_demo = false yields live. Tenant comes from the gateway
+   * row, never from a request.
+   */
+  async providerModeForGateway(gateway: {
+    tenantId: string;
+    locationId: string | null;
+  }): Promise<FiscalProviderMode> {
+    const blocked: FiscalProviderMode = {
+      locationId: gateway.locationId,
+      isDemo: true,
+      fiscalProvider: 'mock',
+    };
+    if (!gateway.locationId) return blocked;
+    try {
+      const [tenant] = await this.db
+        .select({ isDemo: schema.tenants.isDemo })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, gateway.tenantId))
+        .limit(1);
+      if (!tenant || tenant.isDemo !== false) return blocked;
+      return { locationId: gateway.locationId, isDemo: false, fiscalProvider: 'live' };
+    } catch {
+      return blocked;
+    }
   }
 
   /** What the calling gateway has not stored yet; its location is the gateway row's, not a client's. */

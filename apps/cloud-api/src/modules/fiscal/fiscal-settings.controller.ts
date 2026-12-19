@@ -71,6 +71,16 @@ export class FiscalSettingsGatewayController {
     return this.settings.pendingForGateway(request.gateway);
   }
 
+  @Get('provider-mode')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'gateway', limit: 120, ttl: 60_000 })
+  @ApiOperation({ summary: 'Fiscal provider this gateway may use: mock for a demo tenant' })
+  async providerMode(@Req() request: any) {
+    return this.settings.providerModeForGateway(request.gateway);
+  }
+
   @Post('acknowledge')
   @SkipAuth()
   @SkipTenancy()
