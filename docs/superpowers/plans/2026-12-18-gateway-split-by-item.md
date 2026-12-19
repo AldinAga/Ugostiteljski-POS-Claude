@@ -33,10 +33,10 @@ Alokacije storniranog placanja ostaju radi revizije, ali se ne racunaju (join na
 1. Ako placanje nosi alokacije, njihov zbir je tacno `amountMinor` (napojnica ne ulazi). Inace `ALLOCATION_MISMATCH`.
 2. Svaki iznos je ceo broj > 0, stavka se u jednom placanju pominje jednom.
 3. Stavka mora pripadati tom racunu i ne sme biti stornirana (`ALLOCATION_ITEM_INVALID`).
-4. Nijedna stavka dvaput placena: zbir zivih alokacija po stavci + nova <= `line_total_minor` (`ITEM_ALREADY_PAID`).
+4. Prekoracenje po stavci offline je dozvoljeno (cloud ga prima uz audit `order.overpaid`); `remainingMinor` stavke se ne spusta ispod 0.
 5. Postojeca zastita ostaje: ukupno placeno <= zbir stavki (`OVERPAYMENT`), zatvoren racun ne prima novac.
 6. Izvedeno: kad sva zivih placanja nose alokacije i racun se zatvori (placeno == zbir stavki), svaka stavka je pokrivena do kraja. Test to dokazuje.
-7. Storno stavke koja ima zivu alokaciju se odbija (`ITEM_ALREADY_PAID`, prvo storniraj placanje).
+7. Storno stavke koja ima zivu alokaciju se odbija (`ITEM_HAS_PAYMENT`, prvo storniraj placanje); cloud bi ga odbio kao `item_paid_on_cloud`.
 8. Idempotencija: isti `id` placanja je i dalje no-op (alokacije se ne upisuju drugi put, nema drugog outbox reda).
 
 Mesovit nacin (neka placanja po iznosu, neka po stavkama) je dozvoljen; invarijanta 4 vazi samo za alokirani deo.
