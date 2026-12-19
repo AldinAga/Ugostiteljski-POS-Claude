@@ -35,11 +35,8 @@ export interface DemoConfigStatus {
     /** True when DEMO_MAIL_ALLOWLIST is set but unusable (so demo e-mail is off). */
     misconfigured: boolean;
   };
-  /**
-   * Fiscal blocking for demos arrives with A4. Until then nothing is blocked here and the field
-   * says so, so nobody reads `blocked: false` as a verified safety property.
-   */
-  fiscal: { blocked: false; reason: 'not_implemented' };
+  /** Cloud side of A4: the gateway asks GET fiscal/storno-approval-threshold/provider-mode and gets mock for a demo. */
+  fiscal: { blocked: true; reason: 'provider_mode_endpoint' };
   /** null when DEMO_TENANT_LIMIT is invalid (create is refused until it is fixed). */
   limit: { max: number | null };
 }
@@ -61,7 +58,7 @@ export function demoConfigStatus(env: {
   }
   return {
     mail: { allowed: parsed.address !== null, misconfigured: parsed.problem !== undefined },
-    fiscal: { blocked: false, reason: 'not_implemented' },
+    fiscal: { blocked: true, reason: 'provider_mode_endpoint' },
     limit: { max },
   };
 }
