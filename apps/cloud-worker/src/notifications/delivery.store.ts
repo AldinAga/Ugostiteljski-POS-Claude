@@ -15,6 +15,9 @@ import type { PushPlatform } from './types.js';
  */
 export type WorkerDeliveryStatus = 'queued' | 'sent' | 'delivered' | 'failed' | 'expired';
 
+/** 'missing' = no tenants row: the caller must treat it as blocked, never as live. */
+export type TenantDemoState = 'demo' | 'live' | 'missing';
+
 export interface ActivePushToken {
   id: string;
   token: string;
@@ -62,6 +65,16 @@ export interface DeliveryStore {
    * belongs to another tenant/employee". Neither is actionable by this job.
    */
   getDeliveryStatus(scope: DeliveryScope): Promise<WorkerDeliveryStatus | null>;
+  /**
+   * tenants.is_demo, read fresh per job by the tenant id on the job. A demo tenant never
+   * reaches a real push/e-mail/webhook provider (see NotificationWorker.process).
+   */
+  getTenantDemoState(tenantId: string): Promise<TenantDemoState>;
+  /**
+   * `failed` only if the row is still `queued`. The UPDATE is the guard, so a row another
+   * attempt already moved to sent/delivered/failed is never overwritten. True when it claimed.
+   */
+  markFailedIfQueued(scope: DeliveryScope, error: string): Promise<boolean>;
   /** Active (non-revoked) tokens for one employee, resolved at SEND time. */
   listActiveTokens(tenantId: string, employeeId: string): Promise<ActivePushToken[]>;
   markSent(scope: DeliveryScope, providerMessageId: string | undefined): Promise<void>;
@@ -117,6 +130,25 @@ export class DrizzleDeliveryStore implements DeliveryStore {
       .where(this.scopedTo(scope))
       .limit(1);
     return (rows[0]?.status as WorkerDeliveryStatus | undefined) ?? null;
+  }
+
+  async getTenantDemoState(tenantId: string): Promise<TenantDemoState> {
+    const rows = await this.db
+      .select({ isDemo: schema.tenants.isDemo })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    if (!rows[0]) return 'missing';
+    return rows[0].isDemo === true ? 'demo' : 'live';
+  }
+
+  async markFailedIfQueued(scope: DeliveryScope, error: string): Promise<boolean> {
+    const claimed = await this.db
+      .update(schema.notificationDeliveries)
+      .set({ status: 'failed', failedAt: new Date(), error })
+      .where(this.scopedTo(scope, eq(schema.notificationDeliveries.status, 'queued')))
+      .returning({ id: schema.notificationDeliveries.id });
+    return claimed.length > 0;
   }
 
   async listActiveTokens(tenantId: string, employeeId: string): Promise<ActivePushToken[]> {

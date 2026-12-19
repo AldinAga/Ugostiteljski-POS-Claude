@@ -42,6 +42,8 @@ export default defineConfig({
       // middleware.ts answers 503 on /api/backend/* without it; the value is never sent anywhere
       // real because every /api/backend request is intercepted in the browser.
       PROXY_IDENTITY_ADMIN_WEB: 'e2e-local-only',
+      // The "Marža" tab is behind this flag; the margin E2E needs it on.
+      NEXT_PUBLIC_COGS_ENABLED: 'true',
     },
   },
 });

@@ -544,10 +544,18 @@ export const products = pgTable(
     displayOrder: integer('display_order').notNull().default(0),
     metadata: jsonb('metadata').notNull().default({}),
     isActive: boolean('is_active').notNull().default(true),
+    // Outcome of the goods on a full-bill storno (migration 0061): 'written_off' | 'restocked'.
+    refundDisposition: varchar('refund_disposition', { length: 20 })
+      .notNull()
+      .default('written_off'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    refundDispositionChk: check(
+      'products_refund_disposition_chk',
+      sql`${table.refundDisposition} IN ('written_off', 'restocked')`
+    ),
     tenantIdx: index('products_tenant_idx').on(table.tenantId),
     categoryIdx: index('products_category_idx').on(table.categoryId),
     skuIdx: uniqueIndex('products_tenant_sku_idx').on(table.tenantId, table.sku),
@@ -1600,7 +1608,9 @@ export const unitsOfMeasure = pgTable(
     name: varchar('name', { length: 150 }).notNull(),
     abbreviation: varchar('abbreviation', { length: 20 }).notNull(),
     type: unitTypeEnum('type').notNull().default('count'),
-    // Self-reference for unit conversion: 1 base unit == conversionFactorToBase of this unit.
+    // Self-reference for unit conversion: ONE of this unit equals conversionFactorToBase of the base
+    // unit (gram: 0.001 of kilogram), so quantity in base = quantity * factor. Confirmed on the
+    // demo seed and on staging (G 0.001 -> KG, ML 0.001 -> L).
     // Plain uuid (no inline FK) to avoid a TypeScript circular-inference cycle; linked via relations.
     baseUnitId: uuid('base_unit_id'),
     conversionFactorToBase: numeric('conversion_factor_to_base', { precision: 20, scale: 6 }),
@@ -1628,10 +1638,16 @@ export const warehouses = pgTable(
     type: warehouseTypeEnum('type').notNull().default('storage'),
     address: jsonb('address').notNull().default({}),
     isActive: boolean('is_active').notNull().default(true),
+    // The warehouse a sale deducts from on this location (migration 0059); at most one per
+    // location, enforced by the partial unique index below.
+    isDefault: boolean('is_default').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    defaultPerLocationIdx: uniqueIndex('warehouses_default_per_location_idx')
+      .on(table.tenantId, table.locationId)
+      .where(sql`${table.isDefault}`),
     tenantCodeIdx: uniqueIndex('warehouses_tenant_code_idx').on(table.tenantId, table.code),
     tenantIdx: index('warehouses_tenant_idx').on(table.tenantId),
     locationIdx: index('warehouses_location_idx').on(table.locationId),
@@ -3526,6 +3542,9 @@ export const fiscalLocationSettings = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     appliedVersion: integer('applied_version'),
     appliedAt: timestamp('applied_at', { withTimezone: true }),
+    // The threshold of applied_version, copied in the same UPDATE that records the acknowledgement
+    // (migration 0060). Null until one is acknowledged.
+    appliedThresholdMinor: integer('applied_threshold_minor'),
   },
   (table) => [
     primaryKey({
@@ -3540,6 +3559,10 @@ export const fiscalLocationSettings = pgTable(
     check(
       'fiscal_location_settings_applied_chk',
       sql`${table.appliedVersion} IS NULL OR (${table.appliedVersion} >= 1 AND ${table.appliedVersion} <= ${table.version})`
+    ),
+    check(
+      'fiscal_location_settings_applied_threshold_chk',
+      sql`${table.appliedThresholdMinor} IS NULL OR ${table.appliedThresholdMinor} BETWEEN 0 AND 2147483647`
     ),
   ]
 );

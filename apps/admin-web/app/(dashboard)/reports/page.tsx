@@ -293,7 +293,7 @@ function ReportsView() {
             id="reports-location"
             value={effectiveLocationId}
             onChange={(e) => setLocationId(e.target.value)}
-            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
           >
             {locations.length === 0 && <option value="">Nema lokacija</option>}
             {locations.map((location) => (
@@ -318,17 +318,12 @@ function ReportsView() {
         <button
           type="button"
           onClick={resetToAutomaticRange}
-          className="mt-5 rounded border px-3 py-2 text-sm dark:border-gray-600"
+          className="mt-5 min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600"
         >
           Zadnjih 7 dana
         </button>
         {tab === 'cash' && (
-          <div
-            role="tabpanel"
-            id="reports-panel-cash"
-            aria-labelledby="reports-tab-cash"
-            className="flex flex-col"
-          >
+          <div className="flex flex-col">
             <label
               htmlFor="reports-employee"
               className="mb-1 text-xs text-gray-500 dark:text-gray-400"
@@ -339,7 +334,7 @@ function ReportsView() {
               id="reports-employee"
               value={employeeId}
               onChange={(e) => setEmployeeId(e.target.value)}
-              className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
             >
               <option value="">Svi</option>
               {analyticsEmployees.map((emp) => (
@@ -352,12 +347,7 @@ function ReportsView() {
           </div>
         )}
         {tab === 'kds' && (
-          <div
-            role="tabpanel"
-            id="reports-panel-kds"
-            aria-labelledby="reports-tab-kds"
-            className="flex flex-col"
-          >
+          <div className="flex flex-col">
             <label
               htmlFor="reports-station"
               className="mb-1 text-xs text-gray-500 dark:text-gray-400"
@@ -368,7 +358,7 @@ function ReportsView() {
               id="reports-station"
               value={stationId}
               onChange={(e) => setStationId(e.target.value)}
-              className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
             >
               <option value="">Sve</option>
               {analyticsStations.map((station) => (
@@ -429,7 +419,7 @@ function ReportsView() {
                 disabled={!hasLocation}
                 onClick={() => onExport('daily')}
                 aria-label="Izvezi CSV: Dnevna prodaja"
-                className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
               </button>
@@ -512,7 +502,7 @@ function ReportsView() {
                 disabled={!hasLocation}
                 onClick={() => onExport('by-item')}
                 aria-label="Izvezi CSV: Prodaja po artiklu"
-                className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
               </button>
@@ -587,7 +577,7 @@ function ReportsView() {
                 disabled={!hasLocation}
                 onClick={() => onExport('by-employee')}
                 aria-label="Izvezi CSV: Prodaja po zaposleniku"
-                className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
               </button>
@@ -672,7 +662,12 @@ function ReportsView() {
       )}
 
       {tab === 'cash' && (
-        <div className="space-y-6">
+        <div
+          role="tabpanel"
+          id="reports-panel-cash"
+          aria-labelledby="reports-tab-cash"
+          className="space-y-6"
+        >
           <div className="admin-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold text-gray-900 dark:text-white">
@@ -684,7 +679,7 @@ function ReportsView() {
                   disabled={!hasLocation}
                   onClick={() => onExport('cash-sessions')}
                   aria-label="Izvezi CSV: Gotovinske sesije"
-                  className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                  className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>
@@ -788,7 +783,7 @@ function ReportsView() {
                   disabled={!hasLocation}
                   onClick={() => onExport('cash-trend')}
                   aria-label="Izvezi CSV: Dnevni trend varijanse"
-                  className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                  className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>
@@ -847,7 +842,12 @@ function ReportsView() {
       )}
 
       {tab === 'kds' && (
-        <div className="space-y-6">
+        <div
+          role="tabpanel"
+          id="reports-panel-kds"
+          aria-labelledby="reports-tab-kds"
+          className="space-y-6"
+        >
           <div className="admin-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold text-gray-900 dark:text-white">
@@ -859,7 +859,7 @@ function ReportsView() {
                   disabled={!hasLocation}
                   onClick={() => onExport('kds-performance')}
                   aria-label="Izvezi CSV: KDS performanse"
-                  className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                  className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>
@@ -943,7 +943,7 @@ function ReportsView() {
                   disabled={!hasLocation}
                   onClick={() => onExport('kds-sla-breach')}
                   aria-label="Izvezi CSV: SLA prekršaji"
-                  className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                  className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>

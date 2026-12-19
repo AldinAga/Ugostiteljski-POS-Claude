@@ -49,6 +49,7 @@ interface Threshold {
   thresholdMinor: number;
   version: number;
   appliedVersion: number | null;
+  appliedThresholdMinor: number | null;
   appliedAt: string | null;
   updatedAt: string | null;
   updatedBy: string | null;
@@ -64,11 +65,19 @@ export class Backend {
   );
   readonly counts: Count[] = [];
   threshold: Threshold | null = null;
+  /** GET /analytics/cogs-margin answer, chosen per test; mirrors cogs-margin.service.ts (money as strings). */
+  cogsAnswer: (q: URLSearchParams) => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no cogs scenario set' },
+  });
+  /** Query string of every cogs-margin request, in order. */
+  readonly cogsQueries: URLSearchParams[] = [];
 
   /** The till pulled the requested value (gateway sync): appliedVersion catches up. */
   tillApplies() {
     if (this.threshold) {
       this.threshold.appliedVersion = this.threshold.version;
+      this.threshold.appliedThresholdMinor = this.threshold.thresholdMinor;
       this.threshold.appliedAt = new Date().toISOString();
     }
   }
@@ -96,7 +105,7 @@ export class Backend {
         lastName: 'Vlasnik',
         email: 'owner@e2e.test',
         tenantId: TENANT_ID,
-        permissions: ['inventory.adjustment.create', 'settings.manage'],
+        permissions: ['inventory.adjustment.create', 'settings.manage', 'analytics.reports.view'],
         csrfToken: 'csrf-e2e',
         tenant: { isDemo: true },
       });
@@ -112,6 +121,22 @@ export class Backend {
       ]);
     }
 
+    // ---- analytics ----
+    if (path === '/analytics/sales/daily') return json(200, { rows: [] });
+    if (path === '/analytics/cogs-margin' && method === 'GET') {
+      this.cogsQueries.push(url.searchParams);
+      // Same required inputs as CogsMarginQueryDto: locationId and a known groupBy.
+      if (url.searchParams.get('locationId') !== LOCATION_ID) return fail(400, 'locationId');
+      if (
+        !['product', 'cash-session', 'location', 'period'].includes(
+          url.searchParams.get('groupBy') ?? ''
+        )
+      )
+        return fail(400, 'groupBy');
+      const a = this.cogsAnswer(url.searchParams);
+      return json(a.status, a.body);
+    }
+
     // ---- fiscal: storno approval threshold ----
     if (path === '/fiscal/storno-approval-threshold') {
       if (method === 'GET') return json(200, this.thresholdView());
@@ -124,6 +149,7 @@ export class Backend {
           thresholdMinor: minor,
           version: (prev?.version ?? 0) + 1,
           appliedVersion: prev?.appliedVersion ?? null,
+          appliedThresholdMinor: prev?.appliedThresholdMinor ?? null,
           appliedAt: prev?.appliedAt ?? null,
           updatedAt: now,
           updatedBy: 'emp-e2e',
@@ -267,6 +293,7 @@ export class Backend {
         thresholdMinor: 0,
         version: 0,
         appliedVersion: null,
+        appliedThresholdMinor: null,
         appliedAt: null,
         updatedAt: null,
         updatedBy: null,

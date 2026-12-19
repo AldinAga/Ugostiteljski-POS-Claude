@@ -110,7 +110,10 @@ export function PendingDevices({
 
       {requests === undefined ? (
         requestsQuery.isLoading && (
-          <p className="flex items-center gap-2 text-sm text-gray-500">
+          <p
+            role="status"
+            className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"
+          >
             <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
             Učitavam uređaje koji čekaju…
           </p>

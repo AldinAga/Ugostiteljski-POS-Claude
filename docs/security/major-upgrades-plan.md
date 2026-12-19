@@ -110,8 +110,20 @@ replaced with the string issue codes zod 4 prefers.
 3. The `owner-mobile` copy disappears or stays only through Expo; if it stays, the allowlist entry stays
    until upgrade 4.
 
-**Not verified:** every zod 3 to 4 behavioural difference (default handling, coercion of empty strings,
-error message text). Config tests exist and should catch changed messages; they were not run.
+**Done in the zod 4 PR.** `cloud-api`, `cloud-worker` and `packages/config` are on `zod ^4.6.6` (resolved
+4.6.7), and the unused `zod` is gone from `admin-web`. Source changes: `required_error` became an `error`
+function in `cloud-api`'s config schema, `ZodIssueCode.custom` became `'custom'` in `cloud-worker`, and
+`packages/config` reads `issue.input` (parsed with `reportInput: true`) because `issue.received` no longer
+exists. Checked: `tsc` and build in the three packages, `npx jest` in cloud-api (127 suites, 1726 passed),
+vitest in cloud-worker (178 passed, 3 skipped real-Redis tests) and packages/config (39 passed).
+
+**Still open: CVE-2023-54404 stays on the allowlist.** `zod` 3.25.76 is still resolved for owner-mobile
+through `expo > babel-preset-expo > babel-plugin-react-compiler` (via `zod-validation-error@2.1.0`, which
+asks for `zod ^3.18`). Forcing zod 4 there with an override could break the Expo build, so it is decided
+with upgrade 4, which is in the same chain.
+
+**Not verified:** every zod 3 to 4 behavioural difference beyond what the tests above exercise (default
+handling, coercion of empty strings, error message text).
 
 ## 3. undici 5.29.0 and @fastify/busboy 2.1.1
 

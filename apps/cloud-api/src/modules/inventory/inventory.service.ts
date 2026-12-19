@@ -13,6 +13,20 @@ import { DRIZZLE_DB } from '../../database/database.module';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { BusinessEvent } from '../notifications/notification-rule-engine.service';
 import { errorMessage, hasPgErrorCode } from '../../common/errors';
+import {
+  SCALE,
+  consumedScaled,
+  divRound,
+  fromScaled,
+  lineCostMicro,
+  pickUnitCost,
+  resolveUnitConversion,
+  summarize,
+  toScaled,
+  type CostBasis,
+  type CostStatus,
+  type UnitRow,
+} from './cogs-math';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -277,15 +291,71 @@ export class InventoryService {
   ) {
     if (data.locationId) await this.ensureLocation(data.locationId, tenantId);
     const where = and(eq(schema.warehouses.id, id), eq(schema.warehouses.tenantId, tenantId));
+    // A warehouse that is deactivated or moved to another location stops being its old
+    // location's default: the flag must never outlive the thing it was chosen for.
+    const losesDefault = data.locationId !== undefined || data.isActive === false;
     const [row] = await this.db
       .update(schema.warehouses)
-      .set(this.pick(data, ['name', 'code', 'locationId', 'isActive']))
+      .set({
+        ...this.pick(data, ['name', 'code', 'locationId', 'isActive']),
+        ...(losesDefault ? { isDefault: false } : {}),
+      })
       .where(where)
       .returning();
     if (!row) {
       throw new NotFoundException('Warehouse not found');
     }
     return row;
+  }
+
+  /**
+   * Makes `id` the default warehouse of its location. One transaction: the previous default of
+   * that location is cleared first, then this one is set with its returned row checked (an
+   * inactive or location-less warehouse sets nothing and rolls the clearing back). The partial
+   * unique index is the final arbiter, so two concurrent calls cannot leave two defaults: the
+   * loser gets a 409.
+   */
+  async setDefaultWarehouse(id: string, tenantId: string) {
+    const warehouse = await this.getWarehouse(id, tenantId);
+    if (!warehouse.locationId) {
+      throw new BadRequestException('Warehouse has no location');
+    }
+    if (!warehouse.isActive) {
+      throw new BadRequestException('An inactive warehouse cannot be the default');
+    }
+    try {
+      return await this.db.transaction(async (tx: any) => {
+        await tx
+          .update(schema.warehouses)
+          .set({ isDefault: false })
+          .where(
+            and(
+              eq(schema.warehouses.tenantId, tenantId),
+              eq(schema.warehouses.locationId, warehouse.locationId!),
+              eq(schema.warehouses.isDefault, true)
+            )
+          );
+        const [row] = await tx
+          .update(schema.warehouses)
+          .set({ isDefault: true })
+          .where(
+            and(
+              eq(schema.warehouses.id, id),
+              eq(schema.warehouses.tenantId, tenantId),
+              eq(schema.warehouses.locationId, warehouse.locationId!),
+              eq(schema.warehouses.isActive, true)
+            )
+          )
+          .returning();
+        if (!row) throw new ConflictException('Warehouse changed while setting the default');
+        return row;
+      });
+    } catch (err) {
+      if (hasPgErrorCode(err, PG_UNIQUE_VIOLATION)) {
+        throw new ConflictException('Another default warehouse was set at the same time');
+      }
+      throw err;
+    }
   }
 
   async deleteWarehouse(id: string, tenantId: string) {
@@ -627,8 +697,44 @@ export class InventoryService {
       costMinor?: number;
     }
   ): Promise<number> {
+    return (await this.applyLevelDeltaRow(tx, params)).quantityOnHand;
+  }
+
+  /** applyLevelDelta, but also returns the average after the statement (from the same RETURNING,
+   *  so a sale's price and its stock decrement are one serialized point, spec 3.1) and whether
+   *  this statement created the level. The average lives in `average_cost_micro` (1e-6 minor);
+   *  `average_cost_minor` is its rounded derived value. */
+  private async applyLevelDeltaRow(
+    tx: any,
+    params: {
+      tenantId: string;
+      inventoryProductId: string;
+      warehouseId: string;
+      delta: number;
+      costMinor?: number;
+    }
+  ): Promise<{ quantityOnHand: number; averageCostMicro: bigint; inserted: boolean }> {
+    const L = schema.inventoryLevels;
+    // A level whose micro no longer rounds to its minor was last written by code that only knew
+    // minor (between migration 0057 and this change): trust minor, never the stale micro.
+    const currentMicro = sql`(CASE WHEN ROUND(${L.averageCostMicro}::numeric / 1000000)::integer = ${L.averageCostMinor}
+      THEN ${L.averageCostMicro}::numeric ELSE ${L.averageCostMinor}::numeric * 1000000 END)`;
+    const incomingCost = params.delta > 0 && params.costMinor !== undefined;
+    const costMicroIn = BigInt(Math.round(params.costMinor ?? 0)) * 1_000_000n;
+    // Phase 4 §51 weighted average. Recompute only for an INCOMING movement that actually carries
+    // a cost: an outgoing movement (sale, adjustment_out, wastage, transfer_out) never changes
+    // what the remaining stock cost to acquire, so its `costMinor` (whatever the caller passed for
+    // the movement row) must not leak into the average. `old_qty <= 0` uses the new incoming cost
+    // outright (spec §51) instead of averaging against a meaningless negative/zero basis.
+    const newMicro = sql`(CASE
+        WHEN ${L.quantityOnHand} <= 0 THEN ${costMicroIn.toString()}::numeric
+        ELSE ROUND(
+          (${L.quantityOnHand} * ${currentMicro} + ${params.delta}::numeric * ${costMicroIn.toString()}::numeric)
+          / (${L.quantityOnHand} + ${params.delta}::numeric)
+        )
+      END)`;
     const [row] = await tx
-      .insert(schema.inventoryLevels)
+      .insert(L)
       .values({
         id: crypto.randomUUID(),
         tenantId: params.tenantId,
@@ -636,46 +742,45 @@ export class InventoryService {
         warehouseId: params.warehouseId,
         quantityOnHand: String(params.delta),
         quantityReserved: '0',
-        averageCostMinor: params.costMinor ?? 0,
+        averageCostMinor: Math.round(params.costMinor ?? 0),
+        averageCostMicro: costMicroIn,
         lastMovementAt: new Date(),
       })
       .onConflictDoUpdate({
-        target: [schema.inventoryLevels.warehouseId, schema.inventoryLevels.inventoryProductId],
+        target: [L.warehouseId, L.inventoryProductId],
         set: {
-          quantityOnHand: sql`${schema.inventoryLevels.quantityOnHand} + ${params.delta}`,
-          // Phase 4 §51 weighted average — was previously never touched here (only
-          // set on the row's first INSERT), so it went stale after the very next
-          // receipt. Recompute only for an INCOMING movement that actually carries a
-          // cost (delta > 0 and costMinor given) — an outgoing movement (sale,
-          // adjustment_out, wastage, transfer_out) never changes what the remaining
-          // stock cost to acquire, so its `costMinor` argument (whatever the caller
-          // passed for the movement row) must not leak into this average.
-          // `old_qty <= 0` uses the new incoming cost outright (spec §51) instead of
-          // averaging against a meaningless negative/zero basis.
-          averageCostMinor:
-            params.delta > 0 && params.costMinor !== undefined
-              ? sql`CASE
-                  WHEN ${schema.inventoryLevels.quantityOnHand} <= 0 THEN ${Math.round(params.costMinor)}::integer
-                  ELSE ROUND(
-                    (${schema.inventoryLevels.quantityOnHand} * ${schema.inventoryLevels.averageCostMinor}::numeric
-                      + ${params.delta}::numeric * ${Math.round(params.costMinor)}::numeric)
-                    / (${schema.inventoryLevels.quantityOnHand} + ${params.delta}::numeric)
-                  )::integer
-                END`
-              : schema.inventoryLevels.averageCostMinor,
+          quantityOnHand: sql`${L.quantityOnHand} + ${params.delta}`,
+          averageCostMicro: incomingCost ? sql`${newMicro}::bigint` : L.averageCostMicro,
+          averageCostMinor: incomingCost
+            ? sql`ROUND(${newMicro} / 1000000)::integer`
+            : L.averageCostMinor,
           lastMovementAt: new Date(),
           updatedAt: new Date(),
         },
         // The conflict target (warehouse, product) carries no tenant. If the pair
         // already belongs to another tenant, update nothing instead of mutating
         // their row; the empty RETURNING below turns that into an error.
-        setWhere: sql`${schema.inventoryLevels.tenantId} = excluded.tenant_id`,
+        setWhere: sql`${L.tenantId} = excluded.tenant_id`,
       })
-      .returning();
+      .returning({
+        quantityOnHand: L.quantityOnHand,
+        averageCostMicro: L.averageCostMicro,
+        averageCostMinor: L.averageCostMinor,
+        // xmax = 0 only on a freshly inserted row; an ON CONFLICT update leaves it set.
+        inserted: sql<boolean>`(xmax = 0)`,
+      });
     if (!row) {
       throw new NotFoundException('Inventory level not found');
     }
-    return this.num(row.quantityOnHand);
+    // `?? 0`: the hand-rolled fake DBs in the unit specs return only the columns they were taught.
+    const micro = BigInt(row.averageCostMicro ?? 0);
+    const minor = Number(row.averageCostMinor ?? 0);
+    const stale = (micro + 500_000n) / 1_000_000n !== BigInt(minor);
+    return {
+      quantityOnHand: this.num(row.quantityOnHand),
+      averageCostMicro: stale ? BigInt(minor) * 1_000_000n : micro,
+      inserted: row.inserted === true || (row.inserted as unknown) === 't',
+    };
   }
 
   /**
@@ -882,19 +987,23 @@ export class InventoryService {
    *
    * MUST be called with the SAME `tx` the caller is closing the order/payment
    * in — sale and stock deduction close together atomically, so a rolled-back
-   * payment can never leave a phantom stock deduction behind. Idempotent per
-   * order: skips entirely if a `sale_out` movement already references this
-   * `orderId`, so a retried/duplicate call (e.g. a payment-capture retry) never
-   * double-deducts.
+   * payment can never leave a phantom stock deduction behind.
    *
-   * Silently no-ops (not an error) when:
-   *  - a sold product has no `product_ingredients` rows (most catalog items —
-   *    inventory linkage is opt-in per spec §25, not every sale is stock-tracked);
-   *  - the location has no active warehouse configured yet (inventory module
-   *    simply isn't set up there).
-   * Neither case should ever fail a payment — a missing recipe link or missing
-   * warehouse is a configuration gap, not a reason to block the sale (spec §20:
-   * stock state is never a hard POS availability gate).
+   * COGS snapshot (docs/superpowers/specs/cogs-average-cost-design.md): per order item it
+   * writes one immutable `order_item_cogs` header plus one `order_item_cogs_lines` row per
+   * ingredient, valued at the weighted average of the level in the very statement that
+   * decrements it. Idempotent by CLAIM, not by check: the header insert hits the partial unique
+   * index (tenant, order_item) WHERE kind='sale' with ON CONFLICT DO NOTHING, and an item whose
+   * claim is lost is skipped entirely (no stock, no snapshot), so a retry or a concurrent second
+   * caller never double-deducts or double-snapshots.
+   *
+   * A configuration gap never fails a payment (spec §20: stock state is never a hard POS
+   * availability gate) but it is no longer invisible either: an item without a recipe is
+   * `no_recipe`; a location without exactly ONE active warehouse is `no_warehouse` (until the
+   * default-warehouse mapping exists we never guess "the first one"); an ingredient we cannot
+   * price or convert is `ingredient_without_cost`. In all of them `cogs_minor` is NULL, never 0.
+   * A real error (database failure) is NOT swallowed: it rolls the whole close back, because the
+   * spec makes header, lines and stock one transaction ("a transaction that breaks leaves nothing").
    *
    * Threshold notifications are intentionally NOT raised here: this runs inside
    * the payment's own transaction, and raiseStockThresholdEvents must only ever
@@ -905,98 +1014,525 @@ export class InventoryService {
     tx: any,
     params: { tenantId: string; orderId: string; locationId: string }
   ): Promise<void> {
-    const { tenantId, orderId, locationId } = params;
+    const { tenantId, orderId } = params;
 
-    const [alreadyConsumed] = await tx
-      .select({ id: schema.inventoryMovements.id })
-      .from(schema.inventoryMovements)
-      .where(
-        and(
-          eq(schema.inventoryMovements.tenantId, tenantId),
-          eq(schema.inventoryMovements.referenceType, 'order'),
-          eq(schema.inventoryMovements.referenceId, orderId)
-        )
-      )
-      .limit(1);
-    if (alreadyConsumed) return;
-
-    const [warehouse] = await tx
-      .select()
-      .from(schema.warehouses)
-      .where(
-        and(
-          eq(schema.warehouses.tenantId, tenantId),
-          eq(schema.warehouses.isActive, true),
-          eq(schema.warehouses.locationId, locationId)
-        )
-      )
-      .limit(1);
-    if (!warehouse) return;
+    // The order row is the source of truth for location, business date and close time; the
+    // caller's locationId is not trusted for anything (it only ever needed to match this row).
+    const [order] = await tx
+      .select({
+        locationId: schema.orders.locationId,
+        employeeId: schema.orders.employeeId,
+        businessDate: schema.orders.businessDate,
+        closedAt: schema.orders.closedAt,
+      })
+      .from(schema.orders)
+      .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)));
+    if (!order) return;
+    const occurredAt: Date = order.closedAt ?? new Date();
+    // shortcut: orders.business_date is nullable but the snapshot column is not; the UTC day of
+    // the close is only a fallback for an order that never got one, upgrade if such orders exist.
+    const businessDate: string = order.businessDate ?? occurredAt.toISOString().slice(0, 10);
 
     const items = await tx
       .select({
-        orderItemId: schema.orderItems.id,
+        id: schema.orderItems.id,
         productId: schema.orderItems.productId,
+        productName: schema.orderItems.productName,
         quantity: schema.orderItems.quantity,
       })
       .from(schema.orderItems)
       .where(
         and(
           eq(schema.orderItems.orderId, orderId),
-          sql`${schema.orderItems.productId} IS NOT NULL`,
           // A voided line was never sold. Without this, an item void that closes the order
           // (closeOrderIfFullyPaid after voidItem) deducted the recipe of the very item it voided.
           sql`${schema.orderItems.status} <> 'voided'`
         )
-      );
+      )
+      .orderBy(asc(schema.orderItems.id));
     if (items.length === 0) return;
 
-    for (const item of items) {
-      const ingredients = await tx
-        .select({
-          inventoryProductId: schema.productIngredients.inventoryProductId,
-          quantityPerUnit: schema.productIngredients.quantityPerUnit,
-          defaultCostMinor: schema.inventoryProducts.defaultCostMinor,
-        })
-        .from(schema.productIngredients)
-        .innerJoin(
-          schema.inventoryProducts,
-          eq(schema.inventoryProducts.id, schema.productIngredients.inventoryProductId)
+    // Shift (decision 12): the cash session of the payment that closed the bill, read here in the
+    // same transaction so closeOrderIfFullyPaid keeps its signature. NULL = no session known.
+    const [closingPayment] = await tx
+      .select({ cashSessionId: schema.payments.cashSessionId })
+      .from(schema.payments)
+      .where(
+        and(
+          eq(schema.payments.tenantId, tenantId),
+          eq(schema.payments.orderId, orderId),
+          eq(schema.payments.status, 'captured')
         )
+      )
+      .orderBy(desc(schema.payments.capturedAt), desc(schema.payments.createdAt))
+      .limit(1);
+    const cashSessionId: string | null = closingPayment?.cashSessionId ?? null;
+
+    // The location's default warehouse, else its only active one; never "the first one" (spec
+    // 3.1, decision 13). Two or more active warehouses and no default is no_warehouse.
+    const warehouses = await tx
+      .select({ id: schema.warehouses.id, isDefault: schema.warehouses.isDefault })
+      .from(schema.warehouses)
+      .where(
+        and(
+          eq(schema.warehouses.tenantId, tenantId),
+          eq(schema.warehouses.isActive, true),
+          eq(schema.warehouses.locationId, order.locationId)
+        )
+      );
+    const warehouseId: string | null =
+      warehouses.find((w: { isDefault: boolean }) => w.isDefault)?.id ??
+      (warehouses.length === 1 ? warehouses[0].id : null);
+
+    const productIds = [...new Set<string>(items.map((i: any) => i.productId).filter(Boolean))];
+    const recipeRows: any[] = productIds.length
+      ? await tx
+          .select({
+            productId: schema.productIngredients.productId,
+            inventoryProductId: schema.productIngredients.inventoryProductId,
+            quantityPerUnit: schema.productIngredients.quantityPerUnit,
+            recipeUnitId: schema.productIngredients.unitOfMeasureId,
+            name: schema.inventoryProducts.name,
+            defaultCostMinor: schema.inventoryProducts.defaultCostMinor,
+            inventoryUnitId: schema.inventoryProducts.unitOfMeasureId,
+          })
+          .from(schema.productIngredients)
+          .innerJoin(
+            schema.inventoryProducts,
+            and(
+              eq(schema.inventoryProducts.id, schema.productIngredients.inventoryProductId),
+              eq(schema.inventoryProducts.tenantId, tenantId)
+            )
+          )
+          .where(
+            and(
+              eq(schema.productIngredients.tenantId, tenantId),
+              inArray(schema.productIngredients.productId, productIds)
+            )
+          )
+          .orderBy(asc(schema.productIngredients.displayOrder), asc(schema.productIngredients.id))
+      : [];
+    const unitIds = [
+      ...new Set<string>(
+        recipeRows.flatMap((r) => [r.recipeUnitId, r.inventoryUnitId]).filter(Boolean)
+      ),
+    ];
+    const unitRows: UnitRow[] = unitIds.length
+      ? await tx
+          .select({
+            id: schema.unitsOfMeasure.id,
+            baseUnitId: schema.unitsOfMeasure.baseUnitId,
+            conversionFactorToBase: schema.unitsOfMeasure.conversionFactorToBase,
+          })
+          .from(schema.unitsOfMeasure)
+          .where(
+            and(
+              eq(schema.unitsOfMeasure.tenantId, tenantId),
+              inArray(schema.unitsOfMeasure.id, unitIds)
+            )
+          )
+      : [];
+    const units = new Map(unitRows.map((u) => [u.id, u]));
+
+    type SnapLine = {
+      inventoryProductId: string;
+      name: string;
+      warehouseId: string | null;
+      movementId: string | null;
+      consumed: bigint;
+      perUnit: string;
+      recipeUnitId: string | null;
+      factorScaled: bigint | null;
+      unitCostMicro: bigint | null;
+      basis: CostBasis;
+      stockAfter: number | null;
+      costMicro: bigint | null;
+    };
+    type Plan = { headerId: string; itemId: string; quantity: number; lines: SnapLine[] };
+    const plans: Plan[] = [];
+    const tasks: Array<{ plan: Plan; recipe: any; conv: any }> = [];
+    const finals = new Map<string, { status: CostStatus; cogsMinor: bigint | null }>();
+
+    for (const item of items) {
+      // The claim: whoever inserts the header owns this item's stock and snapshot.
+      const [claim] = await tx
+        .insert(schema.orderItemCogs)
+        .values({
+          tenantId,
+          locationId: order.locationId,
+          orderId,
+          orderItemId: item.id,
+          kind: 'sale',
+          productId: item.productId,
+          productName: item.productName,
+          quantitySold: item.quantity,
+          businessDate,
+          employeeId: order.employeeId,
+          cashSessionId,
+          costStatus: 'pending',
+          cogsMinor: null,
+          occurredAt,
+        })
+        .onConflictDoNothing({
+          target: [schema.orderItemCogs.tenantId, schema.orderItemCogs.orderItemId],
+          where: sql.raw(`kind = 'sale'`),
+        })
+        .returning({ id: schema.orderItemCogs.id });
+      if (!claim) continue;
+
+      const plan: Plan = {
+        headerId: claim.id,
+        itemId: item.id,
+        quantity: item.quantity,
+        lines: [],
+      };
+      plans.push(plan);
+      // A zero quantity per unit consumes nothing, as before; it is not a recipe line.
+      const recipe = recipeRows.filter(
+        (r) => r.productId === item.productId && toScaled(r.quantityPerUnit) > 0n
+      );
+      if (!item.productId || recipe.length === 0) {
+        finals.set(plan.headerId, { status: 'no_recipe', cogsMinor: null });
+        continue;
+      }
+      if (!warehouseId) {
+        finals.set(plan.headerId, { status: 'no_warehouse', cogsMinor: null });
+        continue;
+      }
+      for (const r of recipe) {
+        const conv = resolveUnitConversion(r.recipeUnitId, r.inventoryUnitId, units);
+        if (!conv.ok) {
+          // Never a silent 1:1 or a guessed quantity: nothing is deducted for this line.
+          plan.lines.push({
+            inventoryProductId: r.inventoryProductId,
+            name: r.name,
+            warehouseId,
+            movementId: null,
+            consumed: 0n,
+            perUnit: r.quantityPerUnit,
+            recipeUnitId: r.recipeUnitId,
+            factorScaled: null,
+            unitCostMicro: null,
+            basis: 'unit_mismatch',
+            stockAfter: null,
+            costMicro: null,
+          });
+          continue;
+        }
+        tasks.push({ plan, recipe: r, conv });
+      }
+    }
+
+    // Lock order: by ingredient, not by the order items came in, so two bills with the same
+    // ingredients in a different order cannot deadlock on inventory_levels (spec 3.6).
+    tasks.sort(
+      (a, b) =>
+        a.recipe.inventoryProductId.localeCompare(b.recipe.inventoryProductId) ||
+        a.plan.itemId.localeCompare(b.plan.itemId)
+    );
+    for (const { plan, recipe, conv } of tasks) {
+      const consumed = consumedScaled(toScaled(recipe.quantityPerUnit), conv, plan.quantity);
+      const delta = -Number(consumed) / 1e6;
+      const row = await this.applyLevelDeltaRow(tx, {
+        tenantId,
+        inventoryProductId: recipe.inventoryProductId,
+        warehouseId: warehouseId!,
+        delta,
+        costMinor: recipe.defaultCostMinor,
+      });
+      const { basis, unitCostMicro } = pickUnitCost({
+        inserted: row.inserted,
+        averageMicro: row.averageCostMicro,
+        stockAfter: row.quantityOnHand,
+        defaultCostMinor: recipe.defaultCostMinor,
+      });
+      const movementId = crypto.randomUUID();
+      await tx.insert(schema.inventoryMovements).values({
+        id: movementId,
+        tenantId,
+        inventoryProductId: recipe.inventoryProductId,
+        warehouseId: warehouseId!,
+        type: 'sale_out',
+        quantity: String(delta),
+        // Rounded snapshot price, so SUM(quantity * unit_cost_minor) stays comparable.
+        unitCostMinor: unitCostMicro === null ? 0 : Number(divRound(unitCostMicro, SCALE)),
+        referenceType: 'order',
+        referenceId: orderId,
+        note: `Order item ${plan.itemId}`,
+        occurredAt,
+      });
+      plan.lines.push({
+        inventoryProductId: recipe.inventoryProductId,
+        name: recipe.name,
+        warehouseId,
+        movementId,
+        consumed,
+        perUnit: recipe.quantityPerUnit,
+        recipeUnitId: recipe.recipeUnitId,
+        factorScaled:
+          conv.mode === 'identity'
+            ? SCALE
+            : conv.mode === 'mul'
+              ? conv.factorScaled
+              : divRound(SCALE * SCALE, conv.factorScaled),
+        unitCostMicro,
+        basis,
+        stockAfter: row.quantityOnHand,
+        costMicro: unitCostMicro === null ? null : lineCostMicro(consumed, unitCostMicro),
+      });
+    }
+
+    for (const plan of plans) {
+      const final =
+        finals.get(plan.headerId) ??
+        summarize(plan.lines.map((l) => ({ basis: l.basis, costMicro: l.costMicro })));
+      if (plan.lines.length > 0) {
+        await tx.insert(schema.orderItemCogsLines).values(
+          plan.lines.map((l) => ({
+            tenantId,
+            cogsId: plan.headerId,
+            inventoryProductId: l.inventoryProductId,
+            inventoryProductName: l.name,
+            warehouseId: l.warehouseId,
+            movementId: l.movementId,
+            quantityConsumed: fromScaled(l.consumed),
+            quantityPerUnit: l.perUnit,
+            recipeUnitId: l.recipeUnitId,
+            unitFactorToBase: l.factorScaled === null ? null : fromScaled(l.factorScaled),
+            unitCostMicro: l.unitCostMicro,
+            costBasis: l.basis,
+            stockAfter: l.stockAfter === null ? null : String(l.stockAfter),
+            costMicro: l.costMicro,
+          }))
+        );
+      }
+      await tx
+        .update(schema.orderItemCogs)
+        .set({ costStatus: final.status, cogsMinor: final.cogsMinor })
         .where(
           and(
-            eq(schema.productIngredients.tenantId, tenantId),
-            eq(schema.productIngredients.productId, item.productId)
+            eq(schema.orderItemCogs.id, plan.headerId),
+            eq(schema.orderItemCogs.tenantId, tenantId)
+          )
+        );
+    }
+  }
+
+  /**
+   * Reverses the COGS snapshot of a bill that was refunded IN FULL (spec 3.2, decision 4). The
+   * reversal copies the original snapshot negated, never today's price. Whether the goods go back
+   * on stock is the article's `refund_disposition`, read now and frozen into the reversal row.
+   *
+   * Only a refund that covers the whole bill is booked. A smaller one carries no item list, so it
+   * books nothing here and the margin report counts it as a partial refund instead.
+   *
+   * Idempotent by claim: every original item gets one reversal keyed `full:<order item id>` and
+   * the unique (tenant_id, reversal_key) index decides who wrote it. A replayed event or a second
+   * refund document for the same bill finds every key taken and writes nothing.
+   *
+   * `sourceRef` (the fiscal document id) is only audit context; it is deliberately not part of
+   * the key, or two documents for one bill would reverse it twice.
+   */
+  async reverseOrderCogs(args: {
+    tenantId: string;
+    orderId: string;
+    refundTotalMinor: number;
+    sourceRef: string;
+  }): Promise<{
+    result:
+      'reversed' | 'already_reversed' | 'partial_not_booked' | 'order_not_closed' | 'no_snapshot';
+    reversedItems: number;
+    restockedLines: number;
+  }> {
+    const { tenantId, orderId, refundTotalMinor, sourceRef } = args;
+    const none = (result: 'partial_not_booked' | 'order_not_closed' | 'no_snapshot') => ({
+      result,
+      reversedItems: 0,
+      restockedLines: 0,
+    });
+
+    return this.db.transaction(async (tx: any) => {
+      const [order] = await tx
+        .select({
+          locationId: schema.orders.locationId,
+          status: schema.orders.status,
+          totalMinor: schema.orders.totalMinor,
+        })
+        .from(schema.orders)
+        .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
+        .limit(1);
+      if (!order || order.status !== 'closed') return none('order_not_closed');
+      if (!(order.totalMinor > 0 && refundTotalMinor >= order.totalMinor)) {
+        return none('partial_not_booked');
+      }
+
+      const headers: any[] = await tx
+        .select()
+        .from(schema.orderItemCogs)
+        .where(
+          and(
+            eq(schema.orderItemCogs.tenantId, tenantId),
+            eq(schema.orderItemCogs.orderId, orderId),
+            eq(schema.orderItemCogs.kind, 'sale')
+          )
+        )
+        .orderBy(asc(schema.orderItemCogs.orderItemId));
+      if (headers.length === 0) return none('no_snapshot');
+
+      const productIds = [...new Set<string>(headers.map((h) => h.productId).filter(Boolean))];
+      const dispositions = new Map<string, string>();
+      if (productIds.length > 0) {
+        const rows: any[] = await tx
+          .select({ id: schema.products.id, d: schema.products.refundDisposition })
+          .from(schema.products)
+          .where(
+            and(eq(schema.products.tenantId, tenantId), inArray(schema.products.id, productIds))
+          );
+        for (const r of rows) dispositions.set(r.id, r.d);
+      }
+
+      const now = new Date();
+      const claimed: Array<{ reversalId: string; header: any; disposition: string }> = [];
+      for (const h of headers) {
+        // A deleted product has no flag any more; written_off is the safe default for food.
+        const disposition = (h.productId && dispositions.get(h.productId)) || 'written_off';
+        const [rev] = await tx
+          .insert(schema.orderItemCogs)
+          .values({
+            tenantId,
+            locationId: h.locationId,
+            orderId,
+            orderItemId: h.orderItemId,
+            kind: 'reversal',
+            reversesId: h.id,
+            reversalKey: `full:${h.orderItemId}`,
+            disposition,
+            productId: h.productId,
+            productName: h.productName,
+            quantitySold: -h.quantitySold,
+            businessDate: h.businessDate,
+            employeeId: h.employeeId,
+            cashSessionId: h.cashSessionId,
+            costStatus: h.costStatus,
+            cogsMinor: h.cogsMinor === null ? null : -BigInt(h.cogsMinor),
+            occurredAt: now,
+          })
+          .onConflictDoNothing({
+            target: [schema.orderItemCogs.tenantId, schema.orderItemCogs.reversalKey],
+            where: sql.raw('reversal_key IS NOT NULL'),
+          })
+          .returning({ id: schema.orderItemCogs.id });
+        if (rev) claimed.push({ reversalId: rev.id, header: h, disposition });
+      }
+      if (claimed.length === 0)
+        return { result: 'already_reversed' as const, reversedItems: 0, restockedLines: 0 };
+
+      const lines: any[] = await tx
+        .select()
+        .from(schema.orderItemCogsLines)
+        .where(
+          and(
+            eq(schema.orderItemCogsLines.tenantId, tenantId),
+            inArray(
+              schema.orderItemCogsLines.cogsId,
+              claimed.map((c) => c.header.id)
+            )
           )
         );
 
-      for (const ingredient of ingredients) {
-        const delta = -(this.num(ingredient.quantityPerUnit) * item.quantity);
-        if (delta === 0) continue;
-
-        await tx.insert(schema.inventoryMovements).values({
-          id: crypto.randomUUID(),
+      // Restock: only lines that actually deducted stock (a movement exists), at the SNAPSHOT
+      // price. Sorted by ingredient so two refunds cannot deadlock on inventory_levels.
+      const restock = claimed
+        .filter((c) => c.disposition === 'restocked')
+        .flatMap((c) =>
+          lines
+            .filter(
+              (l) =>
+                l.cogsId === c.header.id &&
+                l.movementId &&
+                l.inventoryProductId &&
+                l.warehouseId &&
+                Number(l.quantityConsumed) > 0
+            )
+            .map((l) => ({ c, l }))
+        )
+        .sort(
+          (a, b) =>
+            a.l.inventoryProductId.localeCompare(b.l.inventoryProductId) ||
+            a.l.id.localeCompare(b.l.id)
+        );
+      const returnMovement = new Map<string, string>();
+      for (const { c, l } of restock) {
+        const delta = Number(l.quantityConsumed);
+        const unitCostMinor =
+          l.unitCostMicro === null ? undefined : Number(divRound(BigInt(l.unitCostMicro), SCALE));
+        await this.applyLevelDeltaRow(tx, {
           tenantId,
-          inventoryProductId: ingredient.inventoryProductId,
-          warehouseId: warehouse.id,
-          type: 'sale_out',
+          inventoryProductId: l.inventoryProductId,
+          warehouseId: l.warehouseId,
+          delta,
+          costMinor: unitCostMinor,
+        });
+        const movementId = crypto.randomUUID();
+        await tx.insert(schema.inventoryMovements).values({
+          id: movementId,
+          tenantId,
+          inventoryProductId: l.inventoryProductId,
+          warehouseId: l.warehouseId,
+          type: 'return_in',
           quantity: String(delta),
-          unitCostMinor: ingredient.defaultCostMinor,
+          unitCostMinor: unitCostMinor ?? 0,
           referenceType: 'order',
           referenceId: orderId,
-          note: `Order item ${item.orderItemId}`,
-          occurredAt: new Date(),
+          note: `Storno računa, stavka ${c.header.orderItemId}`,
+          occurredAt: now,
         });
-
-        await this.applyLevelDelta(tx, {
-          tenantId,
-          inventoryProductId: ingredient.inventoryProductId,
-          warehouseId: warehouse.id,
-          delta,
-          costMinor: ingredient.defaultCostMinor,
-        });
+        returnMovement.set(l.id, movementId);
       }
-    }
+
+      const reversalLines = claimed.flatMap((c) =>
+        lines
+          .filter((l) => l.cogsId === c.header.id)
+          .map((l) => ({
+            tenantId,
+            cogsId: c.reversalId,
+            inventoryProductId: l.inventoryProductId,
+            inventoryProductName: l.inventoryProductName,
+            warehouseId: l.warehouseId,
+            movementId: returnMovement.get(l.id) ?? null,
+            quantityConsumed: String(-Number(l.quantityConsumed)),
+            quantityPerUnit: l.quantityPerUnit,
+            recipeUnitId: l.recipeUnitId,
+            unitFactorToBase: l.unitFactorToBase,
+            unitCostMicro: l.unitCostMicro,
+            costBasis: l.costBasis,
+            stockAfter: null,
+            costMicro: l.costMicro === null ? null : -BigInt(l.costMicro),
+          }))
+      );
+      if (reversalLines.length > 0) {
+        await tx.insert(schema.orderItemCogsLines).values(reversalLines);
+      }
+
+      await tx.insert(schema.auditLogs).values({
+        tenantId,
+        actorType: 'system',
+        action: 'cogs.reversed',
+        resourceType: 'order',
+        resourceId: orderId,
+        locationId: order.locationId,
+        metadata: {
+          sourceRef,
+          reversedItems: claimed.length,
+          restockedLines: restock.length,
+        },
+      });
+      return {
+        result: 'reversed' as const,
+        reversedItems: claimed.length,
+        restockedLines: restock.length,
+      };
+    });
   }
 
   async recordWastage(data: {
