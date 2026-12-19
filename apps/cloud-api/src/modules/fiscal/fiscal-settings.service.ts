@@ -1,5 +1,12 @@
-import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { AuditService } from '../audit/audit.service';
 
@@ -10,9 +17,17 @@ export interface StornoThresholdView {
   thresholdMinor: number;
   version: number;
   appliedVersion: number | null;
+  // The threshold of appliedVersion, as the till confirmed it; null until one is acknowledged.
+  appliedThresholdMinor: number | null;
   appliedAt: Date | null;
   updatedAt: Date | null;
   updatedBy: string | null;
+}
+
+export interface FiscalProviderMode {
+  locationId: string | null;
+  isDemo: boolean;
+  fiscalProvider: 'live' | 'mock';
 }
 
 /**
@@ -23,6 +38,8 @@ export interface StornoThresholdView {
  */
 @Injectable()
 export class FiscalSettingsService {
+  private readonly logger = new Logger(FiscalSettingsService.name);
+
   constructor(
     @Inject('DRIZZLE_DB') private readonly db: any,
     private readonly audit: AuditService
@@ -34,6 +51,7 @@ export class FiscalSettingsService {
       thresholdMinor: row?.stornoApprovalThresholdMinor ?? 0,
       version: row?.version ?? 0,
       appliedVersion: row?.appliedVersion ?? null,
+      appliedThresholdMinor: row?.appliedThresholdMinor ?? null,
       appliedAt: row?.appliedAt ?? null,
       updatedAt: row?.updatedAt ?? null,
       updatedBy: row?.updatedBy ?? null,
@@ -111,6 +129,41 @@ export class FiscalSettingsService {
     return this.view(locationId, row);
   }
 
+  /**
+   * Which fiscal provider the calling gateway may use. Fail-closed: a demo tenant, a gateway with
+   * no location, a missing tenant row or any read error all answer mock, never live. Only a
+   * tenant row read successfully with is_demo = false yields live. Tenant comes from the gateway
+   * row, never from a request.
+   */
+  async providerModeForGateway(gateway: {
+    id?: string;
+    tenantId: string;
+    locationId: string | null;
+  }): Promise<FiscalProviderMode> {
+    const blocked: FiscalProviderMode = {
+      locationId: gateway.locationId,
+      isDemo: true,
+      fiscalProvider: 'mock',
+    };
+    if (!gateway.locationId) return blocked;
+    try {
+      const [tenant] = await this.db
+        .select({ isDemo: schema.tenants.isDemo })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, gateway.tenantId))
+        .limit(1);
+      if (!tenant || tenant.isDemo !== false) return blocked;
+      return { locationId: gateway.locationId, isDemo: false, fiscalProvider: 'live' };
+    } catch (err) {
+      // A transient read error must not silently move a real restaurant onto mock: 503 tells the
+      // gateway "unknown", and it keeps its last known mode.
+      this.logger.error(
+        `provider-mode read failed for gateway ${gateway.id ?? '?'}: ${(err as Error)?.message}`
+      );
+      throw new ServiceUnavailableException('Fiscal provider mode temporarily unavailable');
+    }
+  }
+
   /** What the calling gateway has not stored yet; its location is the gateway row's, not a client's. */
   async pendingForGateway(gateway: { tenantId: string; locationId: string | null }) {
     if (!gateway.locationId) return { pending: null };
@@ -131,17 +184,23 @@ export class FiscalSettingsService {
   ): Promise<{ locationId: string; appliedVersion: number; appliedAt: Date }> {
     const miss = () => new NotFoundException('Nema takve verzije podešavanja.');
     if (!gateway.locationId) throw miss();
-    // The UPDATE is the guard: only a version the cloud has issued (<= version) and that moves
-    // appliedVersion strictly forward. applied_version can never go backwards, whatever order
-    // a retrying or racing gateway delivers its acknowledgements in.
+    // The UPDATE is the guard: only the CURRENT version (the row holds the threshold of that
+    // version alone, so only then is the value being confirmed known) and only strictly forward.
+    // applied_version can never go backwards, whatever order a retrying or racing gateway
+    // delivers its acknowledgements in. The confirmed value is copied from the same row in the
+    // same statement, so it can never describe a different version than applied_version.
     const [claimed] = await this.db
       .update(t)
-      .set({ appliedVersion: version, appliedAt: sql`now()` })
+      .set({
+        appliedVersion: version,
+        appliedThresholdMinor: sql`${t.stornoApprovalThresholdMinor}`,
+        appliedAt: sql`now()`,
+      })
       .where(
         and(
           eq(t.tenantId, gateway.tenantId),
           eq(t.locationId, gateway.locationId),
-          gte(t.version, version),
+          eq(t.version, version),
           sql`coalesce(${t.appliedVersion}, 0) < ${version}`
         )
       )
@@ -164,6 +223,8 @@ export class FiscalSettingsService {
         appliedAt: row.appliedAt as Date,
       };
     }
-    throw new ConflictException('Novija verzija je već potvrđena.');
+    // Already superseded by a newer write or already acknowledged past this version: the gateway
+    // pulls `pending` again and acknowledges the current one.
+    throw new ConflictException('Verzija je zastarela, preuzmite novu.');
   }
 }

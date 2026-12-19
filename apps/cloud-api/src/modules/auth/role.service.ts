@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, Inject, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, sql } from 'drizzle-orm';
 import { impliedBy, withImpliedPermissions } from './implied-permissions';
 
 @Injectable()
@@ -133,5 +133,11 @@ export class RoleService {
           eq(schema.rolePermissions.permissionKey, permissionKey)
         )
       );
+    // RbacService.canAccess unions the junction with the roles.permissions jsonb blob (seed and
+    // migrations grant into both), so a revoke that leaves the key in the blob revokes nothing.
+    await this.db
+      .update(schema.roles)
+      .set({ permissions: sql`${schema.roles.permissions} - ${permissionKey}::text` })
+      .where(and(eq(schema.roles.id, roleId), eq(schema.roles.tenantId, tenantId)));
   }
 }

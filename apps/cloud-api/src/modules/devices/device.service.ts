@@ -288,6 +288,14 @@ export class DeviceService {
       throw new BadRequestException(TERMINAL_FIELDS_RETIRED);
     }
 
+    // A gateway belongs to one location: every device under it, every sync scope and every
+    // location-bound query hangs off devices.location_id. The wizard (gateway claim) always names
+    // one; a typed code without it would register a gateway with a NULL location. Empty, blank and
+    // null all count as missing. Checked before anything is read.
+    if (data.deviceType === 'site_gateway' && !data.locationId?.trim()) {
+      throw new BadRequestException('Gateway se povezuje sa lokalom: locationId je obavezan.');
+    }
+
     if (data.locationId) {
       const [location] = await this.db
         .select()

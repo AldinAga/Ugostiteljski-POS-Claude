@@ -1,12 +1,8 @@
 /**
- * COGS / "Marža" report types.
- *
- * EXPECTED SHAPE ONLY: derived from docs/superpowers/specs/cogs-average-cost-design.md
- * (sections 3.3, 3.4, 3.5, 4). The backend endpoint does not exist yet, so none of
- * this is confirmed until the endpoint ships; adjust here when it does.
- *
- * Money is integer minor units (para). Shares are basis points (1 bp = 0.01 %).
- * A null cost means "unknown", never zero.
+ * COGS / "Marža" report types, matching GET /analytics/cogs-margin in apps/cloud-api
+ * (cogs-margin.service.ts). Wire types (Dto) carry money as decimal strings (bigint); the app
+ * types carry integer minor units as numbers, converted once in lib/cogs.ts (parseCogsReport).
+ * Shares are basis points. A null cost means "unknown", never zero.
  */
 
 /**
@@ -25,15 +21,51 @@ export type CogsCostStatus =
 /** Spec section 4: product, cash session (not worker shifts), location, business date. */
 export type CogsGroupBy = 'product' | 'cash-session' | 'location' | 'period';
 
+/** Wire shape: every *Minor amount is a decimal string. */
+export interface CogsReportRowDto {
+  groupKey: string;
+  groupLabel: string;
+  revenueMinor: string;
+  /** Revenue of the items whose cost is known; margin and margin % are over this part only. */
+  revenueWithCostMinor: string;
+  cogsNetMinor: string | null;
+  marginMinor: string | null;
+  marginPctBps: number | null;
+  /** A mixed row carries the status of its largest cost gap. */
+  costStatus: CogsCostStatus;
+  estimatedShareBps: number;
+}
+
+export interface CogsReportDto {
+  groupBy: CogsGroupBy;
+  currency: string;
+  from: string | null;
+  to: string | null;
+  rows: CogsReportRowDto[];
+  coverageWarning: {
+    itemsWithoutCost: number;
+    revenueWithoutCostShareBps: number;
+    /** Refund documents smaller than their bill: no cost was reversed for them. */
+    partialRefunds?: { documents: number; amountMinor: string };
+  } | null;
+  /**
+   * Cost of goods reversed by a full-bill storno and written off (not restocked). Informative:
+   * this cost is already inside cogsNetMinor and marginMinor, so it is never subtracted again.
+   */
+  refundWriteOffMinor?: string;
+  /** Storno'd items: left out of every revenueMinor. Optional only for servers older than PR #151. */
+  refunded?: { items: number; revenueMinor: string };
+}
+
 export interface CogsReportRow {
   /** product id / cash session id / location id / yyyy-mm-dd, depending on groupBy. */
   groupKey: string;
-  /** Display name copied into the snapshot (product name, session label, ...). */
   groupLabel: string;
   revenueMinor: number;
-  /** Net of reversals; null = cost unknown (no recipe, ingredient without cost, ...). */
+  revenueWithCostMinor: number;
+  /** Net of reversals; null = cost unknown. */
   cogsNetMinor: number | null;
-  /** revenue - cogsNet; null whenever cogsNetMinor is null. */
+  /** Server value (over revenueWithCostMinor); null whenever cogsNetMinor is null. */
   marginMinor: number | null;
   marginPctBps: number | null;
   costStatus: CogsCostStatus;
@@ -41,27 +73,23 @@ export interface CogsReportRow {
   estimatedShareBps: number;
 }
 
-export interface CogsCoverageBucket {
-  itemCount: number;
-  revenueMinor: number;
-}
-
 export interface CogsReport {
   groupBy: CogsGroupBy;
   currency: string;
-  /** Snapshot rows. Rows with costStatus 'legacy' are shown separately by the UI. */
   rows: CogsReportRow[];
-  /** Item count and revenue per cost status (spec 3.3). */
-  coverage: Partial<Record<CogsCostStatus, CogsCoverageBucket>>;
-  /** Present whenever any revenue has no known cost. */
   coverageWarning: {
     itemsWithoutCost: number;
     revenueWithoutCostShareBps: number;
+    partialRefunds: { documents: number; amountMinor: number } | null;
   } | null;
+  /** Written-off goods after a storno; already inside the cost and margin, shown as information only. */
+  refundWriteOffMinor: number | null;
+  /** Storno'd items, never part of revenue; null = server did not send the block. */
+  refunded: { items: number; revenueMinor: number } | null;
 }
 
 export type CogsReportState =
   | { status: 'unavailable' }
   | { status: 'loading' }
-  | { status: 'error' }
+  | { status: 'error'; message: string }
   | { status: 'ready'; report: CogsReport };

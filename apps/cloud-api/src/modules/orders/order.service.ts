@@ -812,11 +812,25 @@ export class OrderService {
       employeeId?: string;
       note?: string;
       expectedRevision?: number;
+      /**
+       * Manager override to close a bill that is not fully paid. The CALLER must have verified
+       * orders.force_close (the route guard does) and pass the AUTHENTICATED principal as
+       * `employeeId`, never a body field; the reason is mandatory and lands in
+       * order_status_history and audit_logs.
+       */
+      forceClose?: { reason: string };
     }
   ) {
-    const { tenantId, employeeId, note, expectedRevision } = opts;
+    const { tenantId, employeeId, note, expectedRevision, forceClose } = opts;
     if (!OrderService.VALID_ORDER_STATUSES.has(toStatus)) {
       throw new BadRequestException(`Nepoznat status narudžbe: ${toStatus}`);
+    }
+    if (forceClose && toStatus !== 'closed') {
+      throw new BadRequestException('Prinudno zatvaranje važi samo za prelaz u status closed');
+    }
+    const forceReason = forceClose?.reason?.trim();
+    if (forceClose && !forceReason) {
+      throw new BadRequestException('Prinudno zatvaranje zahteva razlog');
     }
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
@@ -830,15 +844,109 @@ export class OrderService {
       this.assertNotStale(order, expectedRevision);
       const now = new Date();
 
-      const set: Record<string, unknown> = { status: toStatus as any, updatedAt: now };
-      if (toStatus === 'closed') set.closedAt = now;
+      if (toStatus === 'closed') {
+        // Closing is the SAME claim a payment uses (UPDATE ... WHERE open AND paid >= total), so a
+        // bill with money still owed cannot be closed from here: revenue without a payment, a
+        // fiscal receipt or a stock deduction. A total of 0 (comped / emptied) is a settled bill.
+        const closed = await closeOrderIfFullyPaid(tx, {
+          orderId,
+          tenantId,
+          inventory: this.inventory,
+          requirePayment: false,
+          force: forceClose ? { reason: forceReason as string } : undefined,
+        });
+        if (!closed) {
+          // Lost the claim: either it was closed/ended meanwhile (a concurrent close won -- same
+          // answer as the no-op above, nothing written twice) or it is simply unpaid.
+          const current = await this.ensureOrder(orderId, tx, tenantId);
+          if (current.status === 'closed') return this.getOrderDetail(orderId, tx, tenantId);
+          if (['voided', 'cancelled'].includes(current.status as string)) {
+            throw new BadRequestException(`Nedozvoljen prelazak ${current.status} → closed`);
+          }
+          throw new ConflictException(
+            'Račun nije plaćen u celosti — naplatite ga, ili ga prinudno zatvorite uz dozvolu i razlog'
+          );
+        }
+        // Everything below reads the row the claim RETURNED, not the earlier unlocked read. A throw
+        // rolls the whole transaction back, claim and stock consumption included.
+        const total = Number(closed.totalMinor);
+        const paid = Number(closed.paidMinor);
+        if (forceClose && total > 0 && paid >= total) {
+          throw new ConflictException(
+            'Račun je već plaćen — prinudno zatvaranje nije potrebno, zatvorite ga običnim putem'
+          );
+        }
+        // A total of 0 is a settled bill only when something was actually served and comped /
+        // voided: an empty "sent" bill (send-to-kitchen with no items) is not revenue-neutral, it
+        // is nothing. Needs at least one live line, or the manager override with a reason.
+        const zero = total === 0 && !forceClose;
+        if (zero) {
+          const [live] = await tx
+            .select({ id: schema.orderItems.id })
+            .from(schema.orderItems)
+            .where(
+              and(
+                eq(schema.orderItems.orderId, orderId),
+                sql`${schema.orderItems.status} <> 'voided'`
+              )
+            )
+            .limit(1);
+          if (!live) {
+            throw new ConflictException(
+              'Račun nema nijednu aktivnu stavku — poništite ga ili ga prinudno zatvorite uz razlog'
+            );
+          }
+        }
+        const action = forceClose ? 'order.force_close' : zero ? 'order.close_zero' : null;
+        const historyNote = forceClose
+          ? `Prinudno zatvaranje bez uplate: ${forceReason}`
+          : zero
+            ? 'Zatvaranje računa sa totalom 0 bez uplate'
+            : note;
+        await this.recordStatus(tx, orderId, fromStatus as any, 'closed', employeeId, historyNote);
+        if (action) {
+          await tx.insert(schema.auditLogs).values({
+            id: crypto.randomUUID(),
+            tenantId,
+            actorType: 'employee',
+            actorId: employeeId ?? null,
+            action,
+            resourceType: 'order',
+            resourceId: orderId,
+            locationId: closed.locationId,
+            before: { status: fromStatus, totalMinor: total, paidMinor: paid },
+            after: { status: 'closed' },
+            metadata: forceClose ? { reason: forceReason } : { reason: historyNote },
+            createdAt: now,
+          });
+        }
+        await this.bumpRevision(orderId, tx, expectedRevision);
+        return this.getOrderDetail(orderId, tx, tenantId);
+      }
 
-      await tx.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
+      // The UPDATE is the guard: it only applies if the row is still in the status we validated the
+      // transition against, so two concurrent changes cannot both pass a stale read.
+      const [moved] = await tx
+        .update(schema.orders)
+        .set({ status: toStatus as any, updatedAt: now })
+        .where(
+          and(
+            eq(schema.orders.id, orderId),
+            eq(schema.orders.tenantId, tenantId),
+            eq(schema.orders.status, fromStatus as any)
+          )
+        )
+        .returning({ id: schema.orders.id });
+      if (!moved) {
+        throw new ConflictException(
+          'Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
+        );
+      }
 
       await this.recordStatus(tx, orderId, fromStatus as any, toStatus as any, employeeId, note);
 
       // Free the table when this bill ends -- unless another bill on it is still open (D1).
-      if (['closed', 'voided', 'cancelled'].includes(toStatus) && order.tableId) {
+      if (['voided', 'cancelled'].includes(toStatus) && order.tableId) {
         await releaseTableIfNoOpenBill(tx, {
           tableId: order.tableId,
           locationId: order.locationId,
@@ -1072,9 +1180,18 @@ export class OrderService {
     orderId: string,
     itemId: string,
     quantity: number,
-    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
+    opts: {
+      tenantId: string;
+      employeeId?: string;
+      expectedRevision?: number;
+      reason?: string;
+      // Required, not optional: the caller must decide it for the authenticated principal
+      // (orders.cancel_sent_item), as voidItem's allowSent. Lowering the quantity of a line already
+      // sent is a partial void; raising it, or changing a line not yet sent, needs nothing more.
+      allowReduceSent: boolean;
+    }
   ) {
-    const { tenantId, employeeId, expectedRevision } = opts;
+    const { tenantId, employeeId, expectedRevision, reason, allowReduceSent } = opts;
     if (!Number.isInteger(quantity) || quantity <= 0) {
       throw new BadRequestException('Količina mora biti pozitivan ceo broj');
     }
@@ -1102,6 +1219,18 @@ export class OrderService {
 
       const now = new Date();
       const previousQuantity = item.quantity as number;
+      const reducesSent = quantity < previousQuantity && item.status !== 'pending';
+      const cleanReason = reason?.trim();
+      if (reducesSent) {
+        if (!allowReduceSent) {
+          throw new ForbiddenException(
+            'Nemate dozvolu za smanjenje količine stavke poslate u kuhinju.'
+          );
+        }
+        if (!cleanReason) {
+          throw new BadRequestException('Razlog je obavezan za smanjenje poslate stavke');
+        }
+      }
 
       const modifierRows = await tx
         .select()
@@ -1118,7 +1247,10 @@ export class OrderService {
         })),
       });
 
-      await tx
+      // The claim: the quantity and status the checks above read. A concurrent change (the kitchen
+      // moved the line on, a send flipped it from pending, another edit) makes this match nothing
+      // instead of overwriting it.
+      const [changed] = await tx
         .update(schema.orderItems)
         .set({
           quantity,
@@ -1127,7 +1259,18 @@ export class OrderService {
           lineTotalMinor: totals.totalMinor,
           updatedAt: now,
         })
-        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)));
+        .where(
+          and(
+            eq(schema.orderItems.id, itemId),
+            eq(schema.orderItems.orderId, orderId),
+            eq(schema.orderItems.quantity, previousQuantity),
+            eq(schema.orderItems.status, item.status)
+          )
+        )
+        .returning({ id: schema.orderItems.id });
+      if (!changed) {
+        throw new ConflictException('Stavka je u međuvremenu izmenjena, osvežite račun.');
+      }
 
       // --- Change delta event onto the KDS ticket item(s), if dispatched ---
       const ticketItems = await tx
@@ -1160,14 +1303,34 @@ export class OrderService {
             stationId: ticket.stationId as string,
           };
         }
+      }
+      if (activeTicketItems.length || reducesSent) {
         await this.recordStatus(
           tx,
           orderId,
           order.status as string,
           order.status as string,
           employeeId,
-          `Izmenjena količina stavke ${itemId}: ${previousQuantity} → ${quantity}`
+          `Izmenjena količina stavke ${itemId}: ${previousQuantity} → ${quantity}${
+            reducesSent ? `: ${cleanReason}` : ''
+          }`
         );
+      }
+      if (reducesSent) {
+        await tx.insert(schema.auditLogs).values({
+          id: crypto.randomUUID(),
+          tenantId,
+          actorType: 'employee',
+          actorId: employeeId ?? null,
+          action: 'order.item_quantity_reduced',
+          resourceType: 'order_item',
+          resourceId: itemId,
+          locationId: order.locationId as string,
+          before: { quantity: previousQuantity, status: item.status },
+          after: { quantity },
+          metadata: { orderId, reason: cleanReason },
+          createdAt: now,
+        });
       }
 
       await this.recalculateTotals(orderId, tx);
@@ -1207,10 +1370,20 @@ export class OrderService {
    */
   async closeOrder(
     orderId: string,
-    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
+    opts: {
+      tenantId: string;
+      employeeId?: string;
+      expectedRevision?: number;
+      forceClose?: { reason: string };
+    }
   ) {
-    const { tenantId, employeeId, expectedRevision } = opts;
-    return this.changeStatus(orderId, 'closed', { tenantId, employeeId, expectedRevision });
+    const { tenantId, employeeId, expectedRevision, forceClose } = opts;
+    return this.changeStatus(orderId, 'closed', {
+      tenantId,
+      employeeId,
+      expectedRevision,
+      forceClose,
+    });
   }
 
   /**

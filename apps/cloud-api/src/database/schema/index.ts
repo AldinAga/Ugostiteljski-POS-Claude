@@ -544,10 +544,18 @@ export const products = pgTable(
     displayOrder: integer('display_order').notNull().default(0),
     metadata: jsonb('metadata').notNull().default({}),
     isActive: boolean('is_active').notNull().default(true),
+    // Outcome of the goods on a full-bill storno (migration 0061): 'written_off' | 'restocked'.
+    refundDisposition: varchar('refund_disposition', { length: 20 })
+      .notNull()
+      .default('written_off'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    refundDispositionChk: check(
+      'products_refund_disposition_chk',
+      sql`${table.refundDisposition} IN ('written_off', 'restocked')`
+    ),
     tenantIdx: index('products_tenant_idx').on(table.tenantId),
     categoryIdx: index('products_category_idx').on(table.categoryId),
     skuIdx: uniqueIndex('products_tenant_sku_idx').on(table.tenantId, table.sku),
@@ -3534,6 +3542,9 @@ export const fiscalLocationSettings = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     appliedVersion: integer('applied_version'),
     appliedAt: timestamp('applied_at', { withTimezone: true }),
+    // The threshold of applied_version, copied in the same UPDATE that records the acknowledgement
+    // (migration 0060). Null until one is acknowledged.
+    appliedThresholdMinor: integer('applied_threshold_minor'),
   },
   (table) => [
     primaryKey({
@@ -3548,6 +3559,10 @@ export const fiscalLocationSettings = pgTable(
     check(
       'fiscal_location_settings_applied_chk',
       sql`${table.appliedVersion} IS NULL OR (${table.appliedVersion} >= 1 AND ${table.appliedVersion} <= ${table.version})`
+    ),
+    check(
+      'fiscal_location_settings_applied_threshold_chk',
+      sql`${table.appliedThresholdMinor} IS NULL OR ${table.appliedThresholdMinor} BETWEEN 0 AND 2147483647`
     ),
   ]
 );

@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -12,6 +23,7 @@ import {
   ChangeOrderStatusDto,
   CloseOrderDto,
   CreateOrderDto,
+  ForceCloseOrderDto,
   ListOrdersDto,
   SendToKitchenDto,
   SetTipDto,
@@ -136,12 +148,27 @@ export class OrderController {
     @Body() body: ChangeOrderStatusDto,
     @Req() request: any
   ) {
+    // orders.send (waiter, QR guest role) must not open the protected endings: cancelling needs
+    // orders.cancel_order (POST :id/cancel) and a storno has its own flow with a refund. Refused
+    // here, not rerouted, so this route cannot be a way around either.
+    if (body.status === 'cancelled' || body.status === 'voided') {
+      throw new ForbiddenException(
+        'Otkazivanje i storno ne idu preko ove rute — koristite POST /orders/:id/cancel odnosno storno tok'
+      );
+    }
     return this.orderService.changeStatus(id, body.status, {
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      // The authenticated employee, never body.employeeId: that is the caller's claim and an
+      // unknown id would fail the history FK as a 500.
+      employeeId: OrderController.principal(request),
       note: body.note,
       expectedRevision: body.expectedRevision,
     });
+  }
+
+  private static principal(request: any): string | undefined {
+    // Same resolution PermissionGuard uses for the principal.
+    return request.employeeId ?? request.employee?.id;
   }
 
   // Ruling: taking back a line not yet sent needs only orders.add_item (whoever may add it may
@@ -187,10 +214,21 @@ export class OrderController {
     @Body() body: UpdateItemQuantityDto,
     @Req() request: any
   ) {
+    // Same ruling as voidItem: raising the quantity or editing a line not yet sent needs only
+    // orders.add_item (the guard); LOWERING one already sent is a partial void and needs
+    // orders.cancel_sent_item plus a reason. Resolved here for the AUTHENTICATED employee,
+    // enforced by OrderService inside the write.
+    const principalId = OrderController.principal(request);
+    const allowReduceSent = principalId
+      ? await this.rbacService.canAccess(request.tenantId, principalId, 'orders.cancel_sent_item')
+      : false;
     return this.orderService.updateItemQuantity(id, itemId, body.quantity, {
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      // The principal, never body.employeeId (the caller's claim; an unknown id fails the FK).
+      employeeId: principalId,
       expectedRevision: body.expectedRevision,
+      reason: body.reason,
+      allowReduceSent,
     });
   }
 
@@ -201,7 +239,7 @@ export class OrderController {
   async cancel(@Param('id') id: string, @Body() body: CancelOrderDto, @Req() request: any) {
     return this.orderService.cancelOrder(id, {
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      employeeId: OrderController.principal(request),
       reason: body.reason,
       expectedRevision: body.expectedRevision,
     });
@@ -214,8 +252,25 @@ export class OrderController {
   async close(@Param('id') id: string, @Body() body: CloseOrderDto, @Req() request: any) {
     return this.orderService.closeOrder(id, {
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      employeeId: OrderController.principal(request),
       expectedRevision: body.expectedRevision,
+    });
+  }
+
+  // Manager override for a bill nobody paid. Its own route so the guard asks for
+  // orders.force_close ALONE: a manager role need not hold orders.send, and a waiter's
+  // orders.send opens nothing here. Reason is mandatory; the service records it with the actor.
+  @Post(':id/force-close')
+  @HttpCode(200)
+  @RequirePermission('orders.force_close')
+  @ApiOperation({ summary: 'Prinudno zatvori neplaćenu narudžbu (menadžer, uz razlog)' })
+  @ApiResponse({ status: 200, description: 'Narudžba je zatvorena, razlog je upisan' })
+  async forceClose(@Param('id') id: string, @Body() body: ForceCloseOrderDto, @Req() request: any) {
+    return this.orderService.closeOrder(id, {
+      tenantId: request.tenantId,
+      employeeId: OrderController.principal(request),
+      expectedRevision: body.expectedRevision,
+      forceClose: { reason: body.reason },
     });
   }
 

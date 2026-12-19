@@ -69,21 +69,22 @@ nabavnoj ceni **u tom trenutku**, i iz toga trošak stavke. Svi izveštaji marž
 Vlasnik je izabrao preporučene opcije; ostalo su tehničke odluke orkestratora. Brojevi su
 brojevi nekadašnjih otvorenih pitanja Q1-Q13. Svako poglavlje ispod je prilagođeno ovim odlukama.
 
-| #   | Odluka                                                                                                                                |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Potrošnja pri prodaji ostaje tip pokreta **`sale_out`**. `recipe_use` ostaje rezervisan za potrošnju van prodaje.                     |
-| 2   | Trošak se knjiži **pri zatvaranju računa** (kao danas), ne pri slanju u kuhinju.                                                      |
-| 3   | Ishod robe pri stornu zavisi od **oznake po artiklu**: hrana `written_off`, zapakovana roba `restocked`. Podrazumevano `written_off`. |
-| 4   | Reversal **samo za ceo račun**, dok ne postoji refund po stavci.                                                                      |
-| 5   | Stavka bez recepta: `cogs_minor = NULL` + razlog + upozorenje o pokrivenosti u izveštaju. **Nema** podrazumevanog procenta.           |
-| 6   | Procene (negativna/nepostojeća zaliha) **ulaze u maržu**, označene kao procena, uz **udeo procene** u izveštaju.                      |
-| 7   | `average_cost_micro bigint` je izvor istine; `average_cost_minor` ostaje kao zaokružen izvedeni.                                      |
-| 8   | Konverzija po `unit_of_measure_id` je **obavezna** (ne ignorisati), uz test.                                                          |
-| 9   | Zavisnost proseka od redosleda stizanja offline događaja je prihvatljiva i dokumentovana (3.6).                                       |
-| 10  | Snimak je samostalan; `recipe_hash` **nije** potreban.                                                                                |
-| 11  | Stare prodaje se prikazuju odvojeno kao `legacy` (standardna cena, jasno označeno).                                                   |
-| 12  | „Smena” = **smena kase** (`cash_sessions`); račun pripada smeni u kojoj je naplaćen/zatvoren.                                         |
-| 13  | Mapiranje sirovina → skladište sa **podrazumevanim skladištem lokacije**; nikad „prvo aktivno”.                                       |
+| #   | Odluka                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Potrošnja pri prodaji ostaje tip pokreta **`sale_out`**. `recipe_use` ostaje rezervisan za potrošnju van prodaje.                                                                                                                                                                                                                                                                                                                      |
+| 2   | Trošak se knjiži **pri zatvaranju računa** (kao danas), ne pri slanju u kuhinju.                                                                                                                                                                                                                                                                                                                                                       |
+| 3   | Ishod robe pri stornu zavisi od **oznake po artiklu**: hrana `written_off`, zapakovana roba `restocked`. Podrazumevano `written_off`.                                                                                                                                                                                                                                                                                                  |
+| 4   | Reversal **samo za ceo račun**, dok ne postoji refund po stavci.                                                                                                                                                                                                                                                                                                                                                                       |
+| 5   | Stavka bez recepta: `cogs_minor = NULL` + razlog + upozorenje o pokrivenosti u izveštaju. **Nema** podrazumevanog procenta.                                                                                                                                                                                                                                                                                                            |
+| 6   | Procene (negativna/nepostojeća zaliha) **ulaze u maržu**, označene kao procena, uz **udeo procene** u izveštaju.                                                                                                                                                                                                                                                                                                                       |
+| 7   | `average_cost_micro bigint` je izvor istine; `average_cost_minor` ostaje kao zaokružen izvedeni.                                                                                                                                                                                                                                                                                                                                       |
+| 8   | Konverzija po `unit_of_measure_id` je **obavezna** (ne ignorisati), uz test.                                                                                                                                                                                                                                                                                                                                                           |
+| 9   | Zavisnost proseka od redosleda stizanja offline događaja je prihvatljiva i dokumentovana (3.6).                                                                                                                                                                                                                                                                                                                                        |
+| 10  | Snimak je samostalan; `recipe_hash` **nije** potreban.                                                                                                                                                                                                                                                                                                                                                                                 |
+| 11  | Stare prodaje se prikazuju odvojeno kao `legacy` (standardna cena, jasno označeno).                                                                                                                                                                                                                                                                                                                                                    |
+| 12  | „Smena” = **smena kase** (`cash_sessions`); račun pripada smeni u kojoj je naplaćen/zatvoren.                                                                                                                                                                                                                                                                                                                                          |
+| 13  | Mapiranje sirovina → skladište sa **podrazumevanim skladištem lokacije**; nikad „prvo aktivno”.                                                                                                                                                                                                                                                                                                                                        |
+| 14  | Mapiranje **po sirovini** (`inventory_product_warehouses`) je **odloženo** (2026-12-18): dok restoran ima jedno aktivno ili podrazumevano skladište po lokaciji, dovoljno je `warehouses.is_default` (migracija `0059`, uključena u master). Tabela ulazi u prvu sledeću migraciju tek kad prvi kupac ima više skladišta sa različitim sirovinama. Do tada lokacija sa više aktivnih skladišta bez podrazumevanog daje `no_warehouse`. |
 
 **Plan PR-ova (mali, redom):** (a) `average_cost_micro` + backfill; (b) `order_item_cogs` snimak pri
 zatvaranju računa; (c) reversal pri stornu; (d) izveštaji. Brojevi migracija u 5.3.
@@ -135,8 +136,14 @@ Pravilo: **COGS se uvek poništava po originalnom snimku, nikad po trenutnoj cen
   već proknjižene storno):
   - `restocked`: pokret `return_in` po **snimljenoj** ceni preko `applyLevelDelta` (ulaz sa cenom → ulazi
     u težinski prosek kao nabavka po staroj ceni; prihvaćena posledica);
-  - `written_off`: zalihe se ne diraju (već su umanjene pri prodaji); trošak se iz COGS-a prebacuje u
-    zaseban „otpis po stornu” prikaz. Hrana: vraćeno jelo ne ide na zalihu.
+  - `written_off`: zalihe se ne diraju (već su umanjene pri prodaji). Trošak **ostaje u COGS-u** (otpisana
+    roba je trošak), a prihod stavke izlazi iz izveštaja, pa je marža tog računa negativna za iznos
+    otpisa. Hrana: vraćeno jelo ne ide na zalihu. (Ispravka: ranija formulacija „trošak izlazi iz COGS-a“
+    davala je maržu od 100% prihoda storniranog računa.)
+  - Izveštaj marže: stavka sa reversalom ne ulazi u `revenue_minor`. `restocked` izlazi i iz troška
+    (neutralno, roba je nazad na zalihi), `written_off` zadržava trošak. `refundWriteOffMinor` je samo
+    informativan (taj trošak je već u `cogs_net_minor`), `refunded{items,revenueMinor}` prikazuje
+    stornirani prihod.
 - Idempotentnost: reversal ima `reversal_key` (npr. id fiskalnog storno dokumenta, kao u migraciji
   `0053`), unique (tenant_id, reversal_key). Ponovljen storno vraća originalni reversal.
 - **Praznina:** danas ne postoji poziv iz storno/refund toka u zalihe (tabela u 1). Storno koji se
@@ -261,7 +268,9 @@ RETURNING id` kao prvi korak po stavci; nema reda → stavka je već obrađena, 
 - `revenue_minor` = `SUM(order_items.line_total_minor)` za ne-poništene stavke (ista definicija kao
   `AN:294-312`), ali ograničeno na račune koji imaju red snimka — inače se u prihod uračunaju otvoreni
   računi bez troška (`AN:1135-1148` ne filtrira po statusu zatvoren).
-- `cogs_net_minor` = `SUM(cogs_minor)` po `kind IN ('sale','reversal')` (reversal je negativan).
+- Stavke sa reversalom (storno celog računa) se ne broje u `revenue_minor`.
+- `cogs_net_minor` = `SUM(cogs_minor)` prodaje, plus negativni reversal samo kad je `disposition =
+'restocked'`; `written_off` reversal ne umanjuje trošak.
 - `margin_minor` = `revenue_minor − cogs_net_minor`, **samo nad redovima gde je `cogs_minor` poznat**;
   `margin_pct_bps` = `margin_minor * 10000 / revenue_known_minor` (celobrojno, bazni poeni).
 - Uvek se vraća `coverage` sa razlogom isključenja (3.3) i brojem procena (3.4).
@@ -387,10 +396,10 @@ average_cost_minor <> 0;` (jednokratno, idempotentno). Isti PR menja `applyLevel
    `micro`. Batch-ovanje zavisi od broja redova **[NEPROVERENO]**.
 2. **PR (b)** `0058_order_item_cogs.sql` — obe tabele, CHECK-ovi (`kind`, `cost_status`,
    `cost_basis`, `reversal ⇒ reverses_id`), indeksi i parcijalni unique indeksi iz 5.2. Bez
-   backfill-a (3.7). Isti PR: `0059_warehouse_defaults.sql` — `warehouses.is_default` + parcijalni
-   unique + backfill za lokacije sa jednim skladištem, i tabela `inventory_product_warehouses`
-   (snimak ih traži pri rešavanju skladišta, 3.1).
-3. **PR (c)** `0060_product_refund_disposition.sql` — `products.refund_disposition` sa CHECK-om;
+   backfill-a (3.7). Naknadni PR (urađen): `0059_warehouse_default.sql` — `warehouses.is_default` +
+   parcijalni unique + backfill za lokacije sa jednim skladištem. Tabela
+   `inventory_product_warehouses` je odložena (odluka 14).
+3. **PR (c)** `0061_product_refund_disposition.sql` (0060 je zauzeo prag storna) — `products.refund_disposition` sa CHECK-om;
    reversal pri stornu celog računa (3.2).
 4. **PR (d)** bez migracije osim ako izveštaji traže dodatne indekse; zamena `marginByItem`
    čitanjem snimaka uz `legacy` granicu.

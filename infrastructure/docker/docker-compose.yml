@@ -119,6 +119,8 @@ services:
       JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
       # Required, 32+ characters, no default; create once and never change (see .env.example).
       PIN_LOOKUP_KEY: ${PIN_LOOKUP_KEY:?PIN_LOOKUP_KEY must be set in .env}
+      # The one address a demo tenant may e-mail. Empty = demos send no e-mail.
+      DEMO_MAIL_ALLOWLIST: ${DEMO_MAIL_ALLOWLIST:-}
       # CSRF tokens use domain-separated HMAC inputs, so the intentional
       # application fallback to JWT_SECRET is safe. Set this only when
       # independent CSRF-secret rotation is desired.
@@ -210,6 +212,8 @@ services:
       # default noop provider. Defaults match config/index.ts, so an
       # unconfigured stack boots exactly as before.
       WEBHOOK_PROVIDER: ${WEBHOOK_PROVIDER:-noop}
+      # Same value as cloud-api's: the worker re-checks demo tenants per job.
+      DEMO_MAIL_ALLOWLIST: ${DEMO_MAIL_ALLOWLIST:-}
       WEBHOOK_REQUEST_TIMEOUT_MS: ${WEBHOOK_REQUEST_TIMEOUT_MS:-10000}
       # Daily owner summary trigger. Empty values make the job fail loudly
       # (UnrecoverableError) rather than report a run that did nothing.

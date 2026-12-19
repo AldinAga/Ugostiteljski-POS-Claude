@@ -1,28 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { CogsMarginReport } from '../CogsMarginReport';
-import { useCogsReport } from '@/hooks/useMarginReport';
 import type { CogsReport, CogsReportRow } from '@/types/cogs';
 
 // Test-only fixtures: production code never carries sample numbers.
-const row = (over: Partial<CogsReportRow>): CogsReportRow => ({
-  groupKey: 'k',
-  groupLabel: 'Artikl',
-  revenueMinor: 10000,
-  cogsNetMinor: 4000,
-  marginMinor: 6000,
-  marginPctBps: 6000,
-  costStatus: 'costed',
-  estimatedShareBps: 0,
-  ...over,
-});
+const row = (over: Partial<CogsReportRow>): CogsReportRow => {
+  const r: CogsReportRow = {
+    groupKey: 'k',
+    groupLabel: 'Artikl',
+    revenueMinor: 10000,
+    revenueWithCostMinor: 0,
+    cogsNetMinor: 4000,
+    marginMinor: null,
+    marginPctBps: 6000,
+    costStatus: 'costed',
+    estimatedShareBps: 0,
+    ...over,
+  };
+  // Server semantics: a fully costed row's known revenue is its revenue; unknown cost has none.
+  if (over.revenueWithCostMinor === undefined) {
+    r.revenueWithCostMinor = r.cogsNetMinor === null ? 0 : r.revenueMinor;
+  }
+  if (over.marginMinor === undefined) {
+    r.marginMinor = r.cogsNetMinor === null ? null : r.revenueWithCostMinor - r.cogsNetMinor;
+  }
+  return r;
+};
 
 const report = (rows: CogsReportRow[], over: Partial<CogsReport> = {}): CogsReport => ({
   groupBy: 'product',
   currency: 'RSD',
   rows,
-  coverage: {},
   coverageWarning: null,
+  refundWriteOffMinor: null,
+  refunded: null,
   ...over,
 });
 
@@ -80,8 +91,7 @@ describe('CogsMarginReport', () => {
               groupKey: 'l',
               groupLabel: 'Stari artikl',
               revenueMinor: 500000,
-              cogsNetMinor: 100000,
-              marginMinor: 400000,
+              cogsNetMinor: null,
               costStatus: 'legacy',
             }),
           ])
@@ -105,7 +115,11 @@ describe('CogsMarginReport', () => {
       <CogsMarginReport
         state={ready(
           report([row({})], {
-            coverageWarning: { itemsWithoutCost: 7, revenueWithoutCostShareBps: 1250 },
+            coverageWarning: {
+              itemsWithoutCost: 7,
+              revenueWithoutCostShareBps: 1250,
+              partialRefunds: null,
+            },
           })
         )}
       />
@@ -161,19 +175,166 @@ describe('CogsMarginReport', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 
-  it('shows "unavailable" with no figures while the endpoint does not exist', () => {
-    const { container } = render(
+  it('shows partial refunds in their own notice, and no notice when there are none', () => {
+    const { rerender } = render(
       <CogsMarginReport
-        state={useCogsReport({
-          locationId: 'l',
-          from: '2026-01-01',
-          to: '2026-01-02',
-          groupBy: 'product',
-        })}
+        state={ready(
+          report([row({})], {
+            coverageWarning: {
+              itemsWithoutCost: 0,
+              revenueWithoutCostShareBps: 0,
+              partialRefunds: { documents: 2, amountMinor: 150000 },
+            },
+          })
+        )}
       />
     );
-    expect(screen.getByRole('status').textContent).toContain('još nije dostupan');
-    expect(container.querySelector('table')).toBeNull();
-    expect(container.textContent).not.toMatch(/\d/);
+    const n = screen.getByTestId('cogs-partial-refunds');
+    expect(n.textContent).toContain('2 dokumenata');
+    expect(n.textContent).toContain('1.500,00');
+    rerender(<CogsMarginReport state={ready(report([row({})]))} />);
+    expect(screen.queryByTestId('cogs-partial-refunds')).toBeNull();
+  });
+
+  it('shows written-off goods apart from the cost card, and hides it when the server sent none', () => {
+    const { rerender } = render(
+      <CogsMarginReport state={ready(report([row({})], { refundWriteOffMinor: 70000 }))} />
+    );
+    const card = screen.getByTestId('cogs-card-writeoff');
+    expect(card.textContent).toContain('700,00');
+    expect(screen.getByTestId('cogs-card-cogs').textContent).not.toContain('700,00');
+    rerender(<CogsMarginReport state={ready(report([row({})]))} />);
+    expect(screen.queryByTestId('cogs-card-writeoff')).toBeNull();
+  });
+
+  it('keeps a mixed row in the main table with its status, margin over the known part', () => {
+    render(
+      <CogsMarginReport
+        state={ready(
+          report([
+            row({
+              groupLabel: 'Mešano',
+              revenueMinor: 10000,
+              revenueWithCostMinor: 4000,
+              cogsNetMinor: 1000,
+              costStatus: 'no_recipe',
+              marginPctBps: 7500,
+            }),
+          ])
+        )}
+      />
+    );
+    const tr = screen.getByText('Mešano').closest('tr') as HTMLElement;
+    expect(within(tr).getByText('nema recepta')).toBeTruthy();
+    expect(tr.textContent).toContain('30,00');
+    expect(tr.textContent).toContain('75,00 %');
+    expect(screen.queryByTestId('cogs-legacy')).toBeNull();
+  });
+
+  it('shows a written-off-only group as a red loss with a minus sign and no percent', () => {
+    render(
+      <CogsMarginReport
+        state={ready(
+          report([
+            row({
+              groupLabel: 'Otpis',
+              revenueMinor: 0,
+              revenueWithCostMinor: 0,
+              cogsNetMinor: 400,
+              marginMinor: -400,
+              marginPctBps: null,
+            }),
+          ])
+        )}
+      />
+    );
+    const tr = screen.getByText('Otpis').closest('tr') as HTMLElement;
+    const loss = within(tr).getByTestId('cogs-negative');
+    expect(loss.textContent).toContain('-4,00');
+    expect(loss.textContent).toContain('gubitak');
+    expect(loss.className).toContain('text-red-700');
+    expect(loss.className).toContain('dark:text-red-400');
+    expect(within(tr).getByTestId('cogs-pct-none').textContent).toContain('nema prihoda');
+    expect(tr.textContent).not.toMatch(/100,00 %/);
+    // the summary card is red too and carries the minus
+    const card = screen.getByTestId('cogs-card-margin');
+    expect(card.textContent).toContain('-4,00');
+    expect(card.textContent).toContain('gubitak');
+  });
+
+  it('shows a restocked-only group as neutral zero, not red', () => {
+    render(
+      <CogsMarginReport
+        state={ready(
+          report([
+            row({
+              groupLabel: 'Vraćeno',
+              revenueMinor: 0,
+              revenueWithCostMinor: 0,
+              cogsNetMinor: 0,
+              marginMinor: 0,
+              marginPctBps: null,
+            }),
+          ])
+        )}
+      />
+    );
+    const tr = screen.getByText('Vraćeno').closest('tr') as HTMLElement;
+    expect(within(tr).queryByTestId('cogs-negative')).toBeNull();
+    expect(within(tr).getByTestId('cogs-pct-none').textContent).toContain('nema prihoda');
+  });
+
+  it('does not explain a dash percent when the cost itself is unknown', () => {
+    render(
+      <CogsMarginReport
+        state={ready(
+          report([
+            row({
+              groupLabel: 'Nepoznato',
+              cogsNetMinor: null,
+              marginMinor: null,
+              marginPctBps: null,
+              costStatus: 'no_recipe',
+            }),
+          ])
+        )}
+      />
+    );
+    const tr = screen.getByText('Nepoznato').closest('tr') as HTMLElement;
+    expect(within(tr).getByTestId('cogs-pct-none').textContent).toBe('—');
+  });
+
+  it('shows the refunded block apart from revenue, and hides it when there is none', () => {
+    const { rerender } = render(
+      <CogsMarginReport
+        state={ready(report([row({})], { refunded: { items: 3, revenueMinor: 120000 } }))}
+      />
+    );
+    const n = screen.getByTestId('cogs-refunded');
+    expect(n.textContent).toContain('3 stavki');
+    expect(n.textContent).toContain('1.200,00');
+    expect(screen.getByTestId('cogs-card-revenue').textContent).not.toContain('1.200,00');
+    rerender(
+      <CogsMarginReport
+        state={ready(report([row({})], { refunded: { items: 0, revenueMinor: 0 } }))}
+      />
+    );
+    expect(screen.queryByTestId('cogs-refunded')).toBeNull();
+    rerender(<CogsMarginReport state={ready(report([row({})]))} />);
+    expect(screen.queryByTestId('cogs-refunded')).toBeNull();
+  });
+
+  it('presents the write-off as already included and does not subtract it again', () => {
+    render(<CogsMarginReport state={ready(report([row({})], { refundWriteOffMinor: 70000 }))} />);
+    expect(screen.getByTestId('cogs-card-writeoff').textContent).toContain('već uračunato');
+    // 100,00 revenue, 40,00 cost, 60,00 margin: untouched by the 700,00 write-off
+    expect(screen.getByTestId('cogs-card-margin').textContent).toContain('60,00');
+    expect(screen.getByTestId('cogs-card-margin').textContent).not.toContain('-');
+    expect(screen.getByTestId('cogs-card-cogs').textContent).toContain('40,00');
+  });
+
+  it('shows the error message it is given', () => {
+    render(<CogsMarginReport state={{ status: 'error', message: 'Nemaš dozvolu.' }} />);
+    expect(screen.getByRole('alert').textContent).toBe('Nemaš dozvolu.');
   });
 });

@@ -133,3 +133,12 @@ export {
 
 // Outbound-webhook IP range guard shared by cloud-api (write time) and cloud-worker (delivery time).
 export { isBlockedIPv4, isBlockedIPv6, parseIPv6 } from './ip-guard';
+
+// What a demo tenant may send out, shared by cloud-api (dispatch) and cloud-worker (per job).
+export {
+  parseDemoMailAllowlist,
+  demoMailRecipient,
+  demoBlockedReason,
+  type DemoMailAllowlist,
+  type DemoBlockState,
+} from './demo-mail';
