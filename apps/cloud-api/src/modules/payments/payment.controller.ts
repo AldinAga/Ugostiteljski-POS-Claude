@@ -13,7 +13,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
-import { PaymentService } from './payment.service';
+import { PaymentService, paymentIdForIdempotencyKey } from './payment.service';
 import {
   ApplyDiscountDto,
   CapturePaymentDto,
@@ -67,10 +67,13 @@ export class PaymentController {
     // enforceRemaining is pinned here, after the spread, so no future DTO field
     // (or a relaxed ValidationPipe) can let an HTTP caller overpay an order.
     // Only the offline sync path records a payment past the remaining balance.
+    const key = request.headers?.['idempotency-key'];
     return this.paymentService.capturePayment({
       ...data,
       tenantId: request.tenantId,
       enforceRemaining: true,
+      // The key (required by the interceptor) fixes the payment id: see paymentIdForIdempotencyKey.
+      id: key ? paymentIdForIdempotencyKey(request.tenantId, String(key)) : undefined,
     });
   }
 
