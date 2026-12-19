@@ -355,7 +355,7 @@ describe('FiscalizationService', () => {
     // The real provider is reachable only from a location the cloud has confirmed as live
     // (fiscal-location-state.test.ts covers the refusals); these tests are about the cache.
     beforeEach(() => {
-      new FiscalLocationState(db).record([{ locationId: '', isDemo: false }]);
+      new FiscalLocationState(db).record(false);
     });
 
     it('stops issuing MOCK- invoices immediately after the profile is switched to http', async () => {

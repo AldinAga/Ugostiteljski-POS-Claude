@@ -829,7 +829,7 @@ export class FiscalizationService {
     // before the test override on purpose: the override stands in for the real provider, so the
     // guard must cover it too.
     if (profile.provider === 'http') {
-      const verdict = this.locationState.verdict(profile.location_id);
+      const verdict = this.locationState.verdict();
       if (!verdict.real) {
         if (verdict.reason === 'demo') {
           // Demo: issue a clearly marked MOCK- document, never a real request.
@@ -860,9 +860,9 @@ export class FiscalizationService {
     return provider;
   }
 
-  /** True only when the cloud has said this location is a demo. */
-  isKnownDemoLocation(locationId: string): boolean {
-    return this.locationState.isKnownDemo(locationId);
+  /** True only when the cloud has said this gateway is a demo. */
+  isKnownDemo(): boolean {
+    return this.locationState.isKnownDemo();
   }
 
   /** Logs when a profile first lands on the guarded path, not on every document. */
