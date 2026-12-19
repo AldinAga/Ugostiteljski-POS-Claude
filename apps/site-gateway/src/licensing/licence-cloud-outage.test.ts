@@ -143,9 +143,17 @@ const UNKNOWN: Array<[string, () => Promise<Response> | Response, RegExp]> = [
     () => jsonRes(401, { code: 'request_unauthenticated', message: 'x' }),
     /potpis gateway-a/,
   ],
-  ['HTTP 429', () => jsonRes(429, { code: 'too_many_requests', message: 'slow down' }), /429|too_many/],
+  [
+    'HTTP 429',
+    () => jsonRes(429, { code: 'too_many_requests', message: 'slow down' }),
+    /429|too_many/,
+  ],
   ['HTTP 404 route missing', () => text(404, 'Not Found'), /HTTP 404/],
-  ['HTTP 200 with a non-JSON body', () => text(200, '<html>Welcome to hotel wifi</html>'), /neočekivan/],
+  [
+    'HTTP 200 with a non-JSON body',
+    () => text(200, '<html>Welcome to hotel wifi</html>'),
+    /neočekivan/,
+  ],
   ['HTTP 200 with an empty body', () => text(200, ''), /neočekivan/],
   ['HTTP 200 with JSON of the wrong shape', () => jsonRes(200, { ok: true }), /neočekivan/],
 ];
@@ -233,14 +241,21 @@ describe('what does lock: only an authoritative answer', () => {
 describe('activation through linkToCloud: a parent that answers badly is "unknown", not a refusal', () => {
   // A 5xx that still carries a `{code}` body, and a 200 that is not an activation answer.
   const BAD: Array<[string, () => Response]> = [
-    ['HTTP 500 with a code in the body', () => jsonRes(500, { code: 'internal_error', message: 'x' })],
+    [
+      'HTTP 500 with a code in the body',
+      () => jsonRes(500, { code: 'internal_error', message: 'x' }),
+    ],
     ['HTTP 502 html', () => text(502, '<h1>Bad Gateway</h1>')],
     ['HTTP 200 with a garbage body', () => text(200, '<html>hotel wifi</html>')],
     ['HTTP 200 with JSON of the wrong shape', () => jsonRes(200, { ok: true })],
   ];
 
   it.each(BAD)('client: %s is ParentUnavailable, never ParentRefusal', async (_n, answer) => {
-    const client = new LicenceClient({ baseUrl: double.baseUrl, fetchImpl: (async () => answer()) as any, now });
+    const client = new LicenceClient({
+      baseUrl: double.baseUrl,
+      fetchImpl: (async () => answer()) as any,
+      now,
+    });
     const err = await client.activate('CODE', 'pub').catch((e) => e);
     expect(err).toBeInstanceOf(ParentUnavailable);
     expect(err).not.toBeInstanceOf(ParentRefusal);
@@ -390,7 +405,10 @@ describe('recovery after an outage', () => {
 
       fault = null;
       await vi.advanceTimersByTimeAsync(1500);
-      expect(g.licence.evaluate()).toMatchObject({ lastRefreshError: null, centralAdminReachable: true });
+      expect(g.licence.evaluate()).toMatchObject({
+        lastRefreshError: null,
+        centralAdminReachable: true,
+      });
       g.licence.stop();
     } finally {
       vi.useRealTimers();
@@ -402,8 +420,14 @@ describe('hard lock does not wait for the cloud-api health probe', () => {
   it('a cloud-api that accepts the connection and never answers does not stall the till', async () => {
     const g = await activated();
     const hardLock = new HardLockManager(
-      { CLOUD_API_URL: 'https://cloud.example', cloudApiBaseUrl: 'https://cloud.example/api/v1' } as Config,
-      { licence: g.licence, clock: new TrustedClock(db, { memory: () => g.store.getMemory(), now }) },
+      {
+        CLOUD_API_URL: 'https://cloud.example',
+        cloudApiBaseUrl: 'https://cloud.example/api/v1',
+      } as Config,
+      {
+        licence: g.licence,
+        clock: new TrustedClock(db, { memory: () => g.store.getMemory(), now }),
+      },
       logger
     );
     const realFetch = globalThis.fetch;
