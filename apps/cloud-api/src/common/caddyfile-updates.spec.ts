@@ -7,7 +7,7 @@ import { join } from 'path';
 // because Caddy is never started in tests.
 const caddyfile = readFileSync(
   join(__dirname, '../../../../infrastructure/https/Caddyfile'),
-  'utf8',
+  'utf8'
 );
 
 // Body of `handle /updates/* { ... }`, comments stripped.
