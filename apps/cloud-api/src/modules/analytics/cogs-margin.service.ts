@@ -22,6 +22,9 @@ export interface MarginAggRow {
   revenue_minor: string;
   revenue_known_minor: string | null;
   cogs_known_minor: string | null;
+  /** Revenue and count of items reversed by a full-bill storno; they are not part of revenue_minor. */
+  refunded_revenue_minor?: string;
+  refunded_items?: string | number;
 }
 
 export interface CogsMarginRow {
@@ -54,8 +57,13 @@ export interface CogsMarginReport {
     /** Refund documents smaller than their bill: no items, so no cost was reversed for them. */
     partialRefunds?: { documents: number; amountMinor: string };
   } | null;
-  /** Cost of goods reversed by a full-bill storno and written off (not restocked). */
+  /**
+   * Cost of goods reversed by a full-bill storno and written off (not restocked). Informative only:
+   * this cost is ALREADY inside cogsNetMinor and marginMinor; do not subtract it again.
+   */
   refundWriteOffMinor?: string;
+  /** Storno'd items: excluded from revenueMinor, so a refunded bill is not a 100% margin. */
+  refunded: { items: number; revenueMinor: string };
 }
 
 const STATUSES: MarginCostStatus[] = [
@@ -102,6 +110,13 @@ export function buildCogsMarginReport(
   let totalRevenue = 0n;
   let itemsWithoutCost = 0;
   let revenueWithoutCost = 0n;
+
+  let refundedItems = 0;
+  let refundedRevenue = 0n;
+  for (const a of aggs) {
+    refundedItems += Number(a.refunded_items ?? 0);
+    refundedRevenue += BigInt(a.refunded_revenue_minor ?? '0');
+  }
 
   for (const [groupKey, list] of groups) {
     let revenue = 0n;
@@ -176,6 +191,7 @@ export function buildCogsMarginReport(
     from: meta.from ?? null,
     to: meta.to ?? null,
     rows,
+    refunded: { items: refundedItems, revenueMinor: refundedRevenue.toString() },
     coverage: {
       items: totalItems,
       revenueMinor: totalRevenue.toString(),
@@ -201,7 +217,8 @@ export class CogsMarginService {
   /**
    * Margin from the immutable COGS snapshot (order_item_cogs), not from today's recipe. Revenue is
    * every non-voided item of a closed bill in range; an item with no sale snapshot is `legacy`
-   * (sold before the snapshot existed) and never gets a cost. Reversal rows are netted into the cost.
+   * (sold before the snapshot existed) and never gets a cost. An item with a full-bill reversal leaves
+   * revenue; a restocked one also leaves cost (netted), a written_off one keeps its cost (a loss).
    * Every table is read under the caller's tenant.
    */
   async report(filters: {
@@ -246,16 +263,19 @@ export class CogsMarginService {
         ${labelExpr} as group_label,
         coalesce(s.cost_status, 'legacy') as status,
         count(*) as items,
-        sum(oi.line_total_minor)::text as revenue_minor,
-        (sum(oi.line_total_minor) filter (where s.cogs_minor is not null))::text as revenue_known_minor,
-        (sum(s.cogs_minor + coalesce(rv.cogs_minor, 0)) filter (where s.cogs_minor is not null))::text as cogs_known_minor
+        coalesce(sum(oi.line_total_minor) filter (where rv.order_item_id is null), 0)::text as revenue_minor,
+        (sum(oi.line_total_minor) filter (where s.cogs_minor is not null and rv.order_item_id is null))::text as revenue_known_minor,
+        (sum(s.cogs_minor + case when rv.disposition = 'restocked' then rv.cogs_minor else 0 end)
+          filter (where s.cogs_minor is not null))::text as cogs_known_minor,
+        coalesce(sum(oi.line_total_minor) filter (where rv.order_item_id is not null), 0)::text as refunded_revenue_minor,
+        (count(*) filter (where rv.order_item_id is not null))::int as refunded_items
       from order_items oi
       join orders o on o.id = oi.order_id
       join locations loc on loc.id = o.location_id and loc.tenant_id = o.tenant_id
       left join order_item_cogs s
         on s.order_item_id = oi.id and s.tenant_id = o.tenant_id and s.kind = 'sale'
       left join (
-        select order_item_id, sum(cogs_minor) as cogs_minor
+        select order_item_id, sum(cogs_minor) as cogs_minor, max(disposition) as disposition
         from order_item_cogs
         where tenant_id = ${tenantId} and kind = 'reversal'
         group by order_item_id
