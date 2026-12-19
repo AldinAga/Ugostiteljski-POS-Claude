@@ -16,7 +16,7 @@ Backend, `apps/cloud-api/src/modules/guest-requests/`:
 
 - Tabela `guest_requests`: `schema/index.ts` (oko reda 3338) i migracija `database/migrations/0031_guest_requests.sql`.
   Kolone `id, tenant_id, location_id, table_id, type (call_waiter | request_bill), status (open | acknowledged), created_at,
-  acknowledged_at, acknowledged_by`. CHECK na type, status i konzistentnost (`open` znači `acknowledged_at IS NULL`).
+acknowledged_at, acknowledged_by`. CHECK na type, status i konzistentnost (`open` znači `acknowledged_at IS NULL`).
   Parcijalni unikatni indeks `(tenant_id, table_id, type) WHERE status = 'open'`, plus dva pomoćna indeksa.
 - `POST /guest/requests` i `GET /guest/requests` (`guest-requests-guest.controller.ts`): samo gost token, sto se čita iz claim-a
   `guestTableId` (`guest-principal.ts`, `requireGuestTable`), telo nosi samo `type`. Idempotentno: drugi poziv vraća postojeći
