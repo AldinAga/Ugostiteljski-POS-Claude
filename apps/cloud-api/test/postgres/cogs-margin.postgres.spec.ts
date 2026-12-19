@@ -262,11 +262,61 @@ describe('COGS margin report (Postgres)', () => {
       .where(eq(schema.products.id, p.id));
   });
 
-  it('nets a reversal into the cost of the same item', async () => {
+  it.each([
+    ['restocked', '0', '0'],
+    ['written_off', '0', '300'],
+  ] as const)(
+    'a storno (%s) removes the item from revenue; margin is never the full revenue',
+    async (disposition, revenue, cogs) => {
+      const w = await tenantWorld();
+      const p = await w.product('Gulas');
+      const { orderId, ids } = await w.closedOrder([
+        { productId: p.id, name: 'Gulas', revenue: 1000, cogs: { status: 'costed', minor: 300n } },
+        { productId: p.id, name: 'Gulas', revenue: 500, cogs: { status: 'costed', minor: 100n } },
+      ]);
+      const header = (
+        await db
+          .select()
+          .from(schema.orderItemCogs)
+          .where(eq(schema.orderItemCogs.orderItemId, ids[0]!))
+      )[0]!;
+      await db.insert(schema.orderItemCogs).values({
+        tenantId: w.tenantId,
+        locationId: w.locationId,
+        orderId,
+        orderItemId: ids[0]!,
+        kind: 'reversal',
+        reversesId: header.id,
+        disposition,
+        productName: 'Gulas',
+        quantitySold: -1,
+        businessDate: '2026-12-10',
+        costStatus: 'costed',
+        cogsMinor: -300n,
+        occurredAt: new Date(),
+      });
+      const r = await svc.report({
+        tenantId: w.tenantId,
+        locationId: w.locationId,
+        groupBy: 'product',
+      });
+      // The unreversed item (500 / 100) stays; the reversed one (1000 / 300) changes by disposition.
+      const expRevenue = 500 + Number(revenue);
+      const expCogs = 100 + Number(cogs);
+      expect(r.rows[0]).toMatchObject({
+        revenueMinor: String(expRevenue),
+        cogsNetMinor: String(expCogs),
+        marginMinor: String(expRevenue - expCogs),
+      });
+      expect(r.refunded).toEqual({ items: 1, revenueMinor: '1000' });
+    }
+  );
+
+  it('a bill that is only a storno has revenue 0 and a negative margin when written off', async () => {
     const w = await tenantWorld();
     const p = await w.product('Gulas');
     const { orderId, ids } = await w.closedOrder([
-      { productId: p.id, name: 'Gulas', revenue: 1000, cogs: { status: 'costed', minor: 300n } },
+      { productId: p.id, name: 'Gulas', revenue: 1000, cogs: { status: 'costed', minor: 400n } },
     ]);
     const header = (
       await db
@@ -281,11 +331,12 @@ describe('COGS margin report (Postgres)', () => {
       orderItemId: ids[0]!,
       kind: 'reversal',
       reversesId: header.id,
+      disposition: 'written_off',
       productName: 'Gulas',
       quantitySold: -1,
       businessDate: '2026-12-10',
       costStatus: 'costed',
-      cogsMinor: -300n,
+      cogsMinor: -400n,
       occurredAt: new Date(),
     });
     const r = await svc.report({
@@ -293,7 +344,12 @@ describe('COGS margin report (Postgres)', () => {
       locationId: w.locationId,
       groupBy: 'product',
     });
-    expect(r.rows[0]).toMatchObject({ cogsNetMinor: '0', marginMinor: '1000' });
+    expect(r.rows[0]).toMatchObject({
+      revenueMinor: '0',
+      cogsNetMinor: '400',
+      marginMinor: '-400',
+      marginPctBps: null,
+    });
   });
 
   it('groups by period and respects the from/to business dates', async () => {

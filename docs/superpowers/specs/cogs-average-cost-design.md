@@ -136,8 +136,14 @@ Pravilo: **COGS se uvek poništava po originalnom snimku, nikad po trenutnoj cen
   već proknjižene storno):
   - `restocked`: pokret `return_in` po **snimljenoj** ceni preko `applyLevelDelta` (ulaz sa cenom → ulazi
     u težinski prosek kao nabavka po staroj ceni; prihvaćena posledica);
-  - `written_off`: zalihe se ne diraju (već su umanjene pri prodaji); trošak se iz COGS-a prebacuje u
-    zaseban „otpis po stornu” prikaz. Hrana: vraćeno jelo ne ide na zalihu.
+  - `written_off`: zalihe se ne diraju (već su umanjene pri prodaji). Trošak **ostaje u COGS-u** (otpisana
+    roba je trošak), a prihod stavke izlazi iz izveštaja, pa je marža tog računa negativna za iznos
+    otpisa. Hrana: vraćeno jelo ne ide na zalihu. (Ispravka: ranija formulacija „trošak izlazi iz COGS-a“
+    davala je maržu od 100% prihoda storniranog računa.)
+  - Izveštaj marže: stavka sa reversalom ne ulazi u `revenue_minor`. `restocked` izlazi i iz troška
+    (neutralno, roba je nazad na zalihi), `written_off` zadržava trošak. `refundWriteOffMinor` je samo
+    informativan (taj trošak je već u `cogs_net_minor`), `refunded{items,revenueMinor}` prikazuje
+    stornirani prihod.
 - Idempotentnost: reversal ima `reversal_key` (npr. id fiskalnog storno dokumenta, kao u migraciji
   `0053`), unique (tenant_id, reversal_key). Ponovljen storno vraća originalni reversal.
 - **Praznina:** danas ne postoji poziv iz storno/refund toka u zalihe (tabela u 1). Storno koji se
@@ -262,7 +268,9 @@ RETURNING id` kao prvi korak po stavci; nema reda → stavka je već obrađena, 
 - `revenue_minor` = `SUM(order_items.line_total_minor)` za ne-poništene stavke (ista definicija kao
   `AN:294-312`), ali ograničeno na račune koji imaju red snimka — inače se u prihod uračunaju otvoreni
   računi bez troška (`AN:1135-1148` ne filtrira po statusu zatvoren).
-- `cogs_net_minor` = `SUM(cogs_minor)` po `kind IN ('sale','reversal')` (reversal je negativan).
+- Stavke sa reversalom (storno celog računa) se ne broje u `revenue_minor`.
+- `cogs_net_minor` = `SUM(cogs_minor)` prodaje, plus negativni reversal samo kad je `disposition =
+'restocked'`; `written_off` reversal ne umanjuje trošak.
 - `margin_minor` = `revenue_minor − cogs_net_minor`, **samo nad redovima gde je `cogs_minor` poznat**;
   `margin_pct_bps` = `margin_minor * 10000 / revenue_known_minor` (celobrojno, bazni poeni).
 - Uvek se vraća `coverage` sa razlogom isključenja (3.3) i brojem procena (3.4).

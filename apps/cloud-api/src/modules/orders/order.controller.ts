@@ -214,10 +214,21 @@ export class OrderController {
     @Body() body: UpdateItemQuantityDto,
     @Req() request: any
   ) {
+    // Same ruling as voidItem: raising the quantity or editing a line not yet sent needs only
+    // orders.add_item (the guard); LOWERING one already sent is a partial void and needs
+    // orders.cancel_sent_item plus a reason. Resolved here for the AUTHENTICATED employee,
+    // enforced by OrderService inside the write.
+    const principalId = OrderController.principal(request);
+    const allowReduceSent = principalId
+      ? await this.rbacService.canAccess(request.tenantId, principalId, 'orders.cancel_sent_item')
+      : false;
     return this.orderService.updateItemQuantity(id, itemId, body.quantity, {
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      // The principal, never body.employeeId (the caller's claim; an unknown id fails the FK).
+      employeeId: principalId,
       expectedRevision: body.expectedRevision,
+      reason: body.reason,
+      allowReduceSent,
     });
   }
 

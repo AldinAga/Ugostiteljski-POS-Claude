@@ -904,7 +904,10 @@ describe('Split payment (PaymentService) on Postgres', () => {
       const orders = new OrderService(db);
       await payments.capturePayment({ ...s, amountMinor: 10000 });
       await expect(
-        orders.updateItemQuantity(s.orderId, s.itemIds[1], 3, { tenantId: s.tenantId })
+        orders.updateItemQuantity(s.orderId, s.itemIds[1], 3, {
+          tenantId: s.tenantId,
+          allowReduceSent: false,
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(await readOrder(s.orderId)).toMatchObject({ status: 'closed', totalMinor: 10000 });
     });
