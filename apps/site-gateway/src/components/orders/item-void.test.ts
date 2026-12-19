@@ -266,7 +266,10 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
       method: 'POST',
       url: `/orders/${orderId}/payments`,
       headers: deviceA,
-      payload: { amountMinor: 1000, allocations: [{ orderItemId: 'item-drop', amountMinor: 1000 }] },
+      payload: {
+        amountMinor: 1000,
+        allocations: [{ orderItemId: 'item-drop', amountMinor: 1000 }],
+      },
     });
     expect(paid.statusCode).toBe(201);
     const res = await app.inject({
