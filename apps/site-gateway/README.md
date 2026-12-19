@@ -124,7 +124,16 @@ licence is ignored with a warning, so one bad value cannot lock the till. The ro
 key set is pinned at install time: take the output of `curl -s {CENTRAL_ADMIN_URL}/v1/keys`
 over TLS (or from the operator's handover sheet) and put it, as JSON or base64 of
 it, in `CENTRAL_ADMIN_ROOT_KEYSET`. A signed set is checked against its own keys at
-startup, so a truncated paste fails loudly. Without it nothing can be verified and
+startup (its signer must be one of them, and the signature, key ids, dates and public
+keys must hold), so a truncated paste fails loudly with `root_keyset_invalid` and a
+message naming `CENTRAL_ADMIN_ROOT_KEYSET`. A set issued more than 24 h in the future is
+refused, and the pin's `issued_at` is logged at start.
+
+The pin is its own root of trust. The signature proves the paste is intact, not that it is
+authentic: whoever writes the pin decides which licences this gateway accepts. The operator
+therefore checks the fingerprint (the `issued_at` and key ids from the start log) against
+Centralni admin through another channel, never against the same copy. Always take the pin
+fresh from `GET /v1/keys`: an older signed set brings back a key that has since been removed. Without it nothing can be verified and
 the gateway stays hard-locked; an activation code received meanwhile is kept and
 used once the key set is configured and the gateway restarted.
 
