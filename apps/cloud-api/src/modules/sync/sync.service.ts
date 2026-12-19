@@ -312,7 +312,7 @@ export class SyncService {
    * Checked: the payload's own locationId, the order's stored location, and the cash session's.
    * An order not on the cloud yet is left to the handlers (a 404 the outbox retries). Refusal
    * is the audited 422 of refuseEvent, never applied, never acked.
-   * shortcut: an unbound device (no location) is not scoped here; bind devices to a location.
+   * A device bound to no location may only create orders: every other effect event is refused.
    */
   private async assertEventInDeviceLocation(
     tenantId: string,
@@ -320,8 +320,21 @@ export class SyncService {
     dto: SyncEventDto,
     deviceLocationId?: string
   ): Promise<void> {
-    if (!deviceLocationId || !dto.eventType.startsWith('order.')) return;
+    const isOrder = dto.eventType.startsWith('order.');
+    // Only event types with a business effect need a scope; inbox-only types change nothing.
+    if (!isOrder && !dto.eventType.startsWith('fiscal.document.')) return;
     if (dto.eventType === 'order.created.offline') return; // checked in its own handler
+    if (!deviceLocationId) {
+      // Nothing to scope to: refuse rather than let an unbound device touch any location.
+      return this.refuseEvent(
+        tenantId,
+        deviceId,
+        dto,
+        'SYNC_DEVICE_LOCATION_REQUIRED',
+        'the authenticated device is not bound to a location'
+      );
+    }
+    if (!isOrder) return; // fiscal documents are scoped by FiscalMirrorService
     const mismatch = (what: string) =>
       this.refuseEvent(
         tenantId,
