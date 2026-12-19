@@ -4,6 +4,7 @@ import {
   acceptKeySet,
   createAccessResolver,
   evaluateLicense,
+  fromBase64Url,
   generateSigningKeyPair,
   type AccessDecision,
   type KeySet,
@@ -115,7 +116,10 @@ const MSG_REVOKED = 'Instalacija je opozvana u Centralnom adminu.';
  * as raw JSON or base64 of it (env files and quoting do not mix well). A signed set must verify
  * against its own keys, which catches a truncated or hand-edited paste before it locks a till.
  */
-export function parseRootKeySet(raw: string | undefined | null): KeySet | null {
+export function parseRootKeySet(
+  raw: string | undefined | null,
+  now: Date = new Date()
+): KeySet | null {
   if (raw === undefined || raw === null || raw.trim() === '') return null;
   const fail = (why: string): never => {
     throw new Error(`CENTRAL_ADMIN_ROOT_KEYSET nije ispravan skup ključeva (${why}).`);
@@ -130,13 +134,55 @@ export function parseRootKeySet(raw: string | undefined | null): KeySet | null {
   } catch {
     return fail('nije JSON');
   }
+  // Same structural checks for both shapes. A signed payload runs them BEFORE the signature, so
+  // a malformed set is reported as malformed and not as a bad signature.
+  const checkShape = (keySet: KeySet): void => {
+    if (!ISO_UTC.test(keySet.issued_at) || Number.isNaN(Date.parse(keySet.issued_at))) {
+      fail('issued_at');
+    }
+    if (Date.parse(keySet.issued_at) > now.getTime() + MAX_SERVER_TIME_LEAD_MS) {
+      fail('issued_at je više od 24 h u budućnosti');
+    }
+    if (keySet.keys.length === 0) fail('prazan');
+    const seen = new Set<string>();
+    for (const k of keySet.keys) {
+      if (typeof k?.key_id !== 'string' || typeof k?.public_key !== 'string') fail('ključ');
+      if (seen.has(k.key_id)) fail(`duplikat key_id ${k.key_id}`);
+      seen.add(k.key_id);
+      let raw32: Uint8Array | null = null;
+      try {
+        raw32 = fromBase64Url(k.public_key);
+      } catch {
+        // not base64url
+      }
+      if (raw32 === null || raw32.length !== 32) {
+        fail(`public_key od ${k.key_id} nije base64url od 32 bajta`);
+      }
+      const from =
+        typeof k.active_from === 'string' && ISO_UTC.test(k.active_from)
+          ? Date.parse(k.active_from)
+          : NaN;
+      if (Number.isNaN(from)) fail(`active_from od ${k.key_id}`);
+      if (k.active_until !== null) {
+        const until =
+          typeof k.active_until === 'string' && ISO_UTC.test(k.active_until)
+            ? Date.parse(k.active_until)
+            : NaN;
+        if (Number.isNaN(until) || from > until) fail(`active_from/active_until od ${k.key_id}`);
+      }
+    }
+    if (!keySet.keys.some((k) => k.active_until === null)) fail('nema otvorenog ključa');
+  };
   let keySet: KeySet;
   if (parsed?.payload?.type === 'keyset') {
     // A set copied after a rotation is signed by the previous key, which that very set already
     // retires (active_until set), so acceptKeySet's rule 4 would refuse it. The pin is its own
-    // trust anchor: all that is checked is that the named signer is one of ITS keys and the
-    // signature holds. Opening active_until only here; the key time window still applies.
+    // trust anchor: the check is that the named signer is one of ITS keys and the signature holds.
+    // For the signer only active_from <= issued_at applies; its active_until is opened here and
+    // ignored. The returned set keeps the real active_until values, so later sets are still
+    // checked against the chain (a retired key cannot sign the next one).
     const own = Array.isArray(parsed.payload.keys) ? parsed.payload.keys : [];
+    checkShape({ issued_at: String(parsed.payload.issued_at), keys: own });
     const self = acceptKeySet(parsed, {
       issued_at: '1970-01-01T00:00:00Z',
       keys: own.map((k: any) => ({ ...k, active_until: null })),
@@ -148,14 +194,23 @@ export function parseRootKeySet(raw: string | undefined | null): KeySet | null {
   } else {
     return fail('nema issued_at i keys');
   }
-  if (!ISO_UTC.test(keySet.issued_at) || Number.isNaN(Date.parse(keySet.issued_at))) {
-    return fail('issued_at');
-  }
-  if (keySet.keys.length === 0) return fail('prazan');
-  for (const k of keySet.keys) {
-    if (typeof k?.key_id !== 'string' || typeof k?.public_key !== 'string') return fail('ključ');
-  }
+  checkShape(keySet);
   return keySet;
+}
+
+/**
+ * parseRootKeySet for startup: never throws. `error` is the operator-facing message (it names
+ * CENTRAL_ADMIN_ROOT_KEYSET) that LicenceManager reports as root_keyset_invalid.
+ */
+export function loadRootKeySet(
+  raw: string | undefined | null,
+  now?: Date
+): { keySet: KeySet | null; error: string | null } {
+  try {
+    return { keySet: parseRootKeySet(raw, now), error: null };
+  } catch (err) {
+    return { keySet: null, error: (err as Error).message };
+  }
 }
 
 /** A server time in the SDK's timestamp form (SPEC 3), or null if it is not a real instant. */

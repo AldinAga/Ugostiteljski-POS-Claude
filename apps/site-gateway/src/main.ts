@@ -42,7 +42,7 @@ import { InboxProcessor } from './components/inbox-processor.js';
 import { HardLockManager, hardLockAllowlist } from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
-import { LicenceManager, parseRootKeySet } from './licensing/licence-manager.js';
+import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
 import { TrustedClock } from './licensing/trusted-clock.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
@@ -134,14 +134,13 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
 
   // The licence: this gateway is an on-prem installation of Centralni admin (phase 2). It runs
   // on the stored signed licence offline; the parent only refreshes it.
-  let rootKeySet = null;
-  let rootKeySetError: string | null = null;
-  try {
-    rootKeySet = parseRootKeySet(config.CENTRAL_ADMIN_ROOT_KEYSET);
-  } catch (err) {
-    rootKeySetError = (err as Error).message;
-    logger.error(rootKeySetError);
-  }
+  const { keySet: rootKeySet, error: rootKeySetError } = loadRootKeySet(
+    config.CENTRAL_ADMIN_ROOT_KEYSET
+  );
+  if (rootKeySetError) logger.error(rootKeySetError);
+  // The operator can compare this with the key set shown at Centralni admin (out of band).
+  if (rootKeySet)
+    logger.info({ issuedAt: rootKeySet.issued_at }, 'CENTRAL_ADMIN_ROOT_KEYSET pinned');
   if (!rootKeySet) {
     logger.warn(
       'CENTRAL_ADMIN_ROOT_KEYSET is not set or invalid: no licence can be verified, the gateway stays hard-locked'

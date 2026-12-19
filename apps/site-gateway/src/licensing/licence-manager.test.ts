@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   EMPTY_MEMORY,
+  acceptKeySet,
   evaluateLicense,
   generateSigningKeyPair,
   signKeySet,
@@ -16,7 +17,7 @@ import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore, INSTALLATION_KEY_FILENAME } from './licence-store.js';
 import { LicenceClient } from './licence-client.js';
-import { LicenceManager, parseRootKeySet } from './licence-manager.js';
+import { LicenceManager, loadRootKeySet, parseRootKeySet } from './licence-manager.js';
 import { TrustedClock } from './trusted-clock.js';
 
 /**
@@ -687,5 +688,155 @@ describe('a bare { issued_at, keys } pin after a key change', () => {
     };
     expect(verdict(revoked, b).state).toBe('VALID');
     expect(verdict(revoked, a)).toMatchObject({ state: 'INVALID', reason: 'unknown_key' });
+  });
+});
+
+describe('loadRootKeySet (what main.ts hands the LicenceManager)', () => {
+  it('turns a broken pin into root_keyset_invalid with a message naming the setting', async () => {
+    await activated();
+    const envelope = JSON.parse(JSON.stringify(double.rootKeySetEnvelope()));
+    envelope.payload.keys[0].public_key = generateSigningKeyPair().publicKey;
+    const loaded = loadRootKeySet(JSON.stringify(envelope));
+    expect(loaded.keySet).toBeNull();
+    expect(loaded.error).toMatch(/CENTRAL_ADMIN_ROOT_KEYSET/);
+
+    const restarted = gateway({ rootKeySet: loaded.keySet, rootKeySetError: loaded.error });
+    expect(restarted.licence.evaluate()).toMatchObject({
+      state: 'INVALID',
+      reason: 'root_keyset_invalid',
+    });
+    expect((await restarted.hardLock.forceRefresh()).reason).toMatch(/CENTRAL_ADMIN_ROOT_KEYSET/);
+  });
+
+  it('reports no error for an unset pin and the parsed set for a good one', () => {
+    expect(loadRootKeySet(undefined)).toEqual({ keySet: null, error: null });
+    const good = loadRootKeySet(JSON.stringify(double.rootKeySetEnvelope()));
+    expect(good).toEqual({ keySet: double.rootKeySet(), error: null });
+  });
+});
+
+describe('the chain continues from a pin taken after a rotation', () => {
+  const T0 = '2026-10-12T10:00:00.000Z';
+  const T1 = '2026-10-13T10:00:00.000Z';
+  const T2 = '2026-10-14T10:00:00.000Z';
+  const pair1 = generateSigningKeyPair();
+  const pair2 = generateSigningKeyPair();
+  const pair3 = generateSigningKeyPair();
+  const entry = (id: string, pub: string, until: string | null) => ({
+    key_id: id,
+    public_key: pub,
+    active_from: T0,
+    active_until: until,
+  });
+  // Set 2 is what GET /v1/keys prints after one rotation: signed by key-1, which it retires.
+  const set2 = signKeySet(
+    {
+      type: 'keyset',
+      issued_at: T1,
+      keys: [entry('key-1', pair1.publicKey, T1), entry('key-2', pair2.publicKey, null)],
+    },
+    { keyId: 'key-1', privateKeyPem: pair1.privateKeyPem }
+  );
+  const next = (signer: { id: string; pem: string }) =>
+    signKeySet(
+      {
+        type: 'keyset',
+        issued_at: T2,
+        keys: [
+          entry('key-1', pair1.publicKey, T1),
+          entry('key-2', pair2.publicKey, T2),
+          entry('key-3', pair3.publicKey, null),
+        ],
+      },
+      { keyId: signer.id, privateKeyPem: signer.pem }
+    );
+
+  it('refuses the next set when a RETIRED key signed it', () => {
+    const pin = parseRootKeySet(JSON.stringify(set2))!;
+    expect(acceptKeySet(next({ id: 'key-1', pem: pair1.privateKeyPem }), pin)).toMatchObject({
+      ok: false,
+      reason: 'unknown_key',
+    });
+  });
+
+  it('accepts the next set when the open-ended key signed it', () => {
+    const pin = parseRootKeySet(JSON.stringify(set2))!;
+    expect(acceptKeySet(next({ id: 'key-2', pem: pair2.privateKeyPem }), pin)).toMatchObject({
+      ok: true,
+    });
+  });
+});
+
+describe('a pinned set is checked the same way in both shapes', () => {
+  const NOW = new Date('2026-10-13T10:00:00.000Z');
+  const AT = '2026-10-13T09:00:00.000Z';
+  const FROM = '2026-10-01T00:00:00.000Z';
+  const kp = generateSigningKeyPair();
+  const good = (id: string, until: string | null = null) => ({
+    key_id: id,
+    public_key: kp.publicKey,
+    active_from: FROM,
+    active_until: until,
+  });
+  const other = () => ({ ...good('key-2'), public_key: generateSigningKeyPair().publicKey });
+  const shapes = (keys: any[], issuedAt = AT) => {
+    const bare = JSON.stringify({ issued_at: issuedAt, keys });
+    let signed: string | null = null;
+    try {
+      signed = JSON.stringify(
+        signKeySet(
+          { type: 'keyset', issued_at: issuedAt, keys },
+          { keyId: keys[0].key_id, privateKeyPem: kp.privateKeyPem }
+        )
+      );
+    } catch {
+      // The SDK refuses to sign it, so only the bare shape can reach us.
+    }
+    return { bare, signed };
+  };
+  const refused = (keys: any[], why: RegExp) => {
+    const { bare, signed } = shapes(keys);
+    expect(() => parseRootKeySet(bare, NOW)).toThrow(why);
+    if (signed) expect(() => parseRootKeySet(signed, NOW)).toThrow(why);
+  };
+
+  it('accepts a sound set in both shapes', () => {
+    const { bare, signed } = shapes([good('key-1')]);
+    expect(parseRootKeySet(bare, NOW)).toBeTruthy();
+    expect(parseRootKeySet(signed!, NOW)).toBeTruthy();
+  });
+
+  it('refuses a duplicate key_id', () => {
+    refused([good('key-1'), { ...other(), key_id: 'key-1' }], /key_id/);
+  });
+
+  it('refuses active_from after active_until', () => {
+    refused([good('key-1', '2026-09-01T00:00:00.000Z'), other()], /active_from/);
+  });
+
+  it('refuses a public_key that is not base64url of 32 bytes', () => {
+    refused([good('key-1'), { ...other(), public_key: 'AAAA' }], /public_key/);
+  });
+
+  it('refuses a set with no open-ended key', () => {
+    refused([good('key-1', '2026-10-02T00:00:00.000Z')], /otvoren/);
+  });
+
+  it('reports a set with no open-ended key as root_keyset_invalid', () => {
+    const { bare } = shapes([good('key-1', '2026-10-02T00:00:00.000Z')]);
+    const loaded = loadRootKeySet(bare, NOW);
+    expect(loaded.keySet).toBeNull();
+    expect(loaded.error).toMatch(/CENTRAL_ADMIN_ROOT_KEYSET/);
+  });
+
+  it('refuses a pin issued more than 24 h in the future, accepts one within', () => {
+    const future = (h: number) =>
+      shapes([good('key-1')], new Date(NOW.getTime() + h * 3600_000).toISOString());
+    for (const h of [25]) {
+      expect(() => parseRootKeySet(future(h).bare, NOW)).toThrow(/issued_at/);
+      expect(() => parseRootKeySet(future(h).signed!, NOW)).toThrow(/issued_at/);
+    }
+    expect(parseRootKeySet(future(23).bare, NOW)).toBeTruthy();
+    expect(parseRootKeySet(future(23).signed!, NOW)).toBeTruthy();
   });
 });
