@@ -27,10 +27,11 @@ import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
+import { FiscalLocationState } from './components/fiscal/fiscal-location-state.js';
 import {
-  FiscalLocationState,
-  parseFiscalLocations,
-} from './components/fiscal/fiscal-location-state.js';
+  HttpProviderModeClient,
+  ProviderModePuller,
+} from './components/fiscal/fiscal-provider-mode.js';
 import { AnnounceWorker } from './components/announce-worker.js';
 import { ClaimWatcher } from './components/claim-watcher.js';
 import { dockerAddressWarning, lanUrls, routeAddress } from './components/lan-urls.js';
@@ -412,8 +413,6 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
           revokeTerminals: (cloudIds) => applyRevokedTerminals(db, devicePairing, logger, cloudIds),
           linkOfflineTerminals: (ids) => applyLinkedOfflineTerminals(db, logger, ids),
           offlineNotLinked: (ids) => applyUnlinkedOfflineTerminals(db, logger, ids),
-          applyFiscalLocations: (raw) =>
-            new FiscalLocationState(db).record(parseFiscalLocations(raw)),
         })
       : null;
 
@@ -442,6 +441,21 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
           store: fiscalService,
           logger,
           tenantId: config.TENANT_ID,
+        })
+      : null;
+
+  // Demo or live, as the cloud sees this gateway's location. Without it a real fiscal profile is
+  // never used (FiscalizationService holds the document), so it runs whenever the link works.
+  const providerModePuller =
+    config.DEVICE_ID && config.DEVICE_CREDENTIAL && getLinkState(config.dataDir, db) !== 'revoked'
+      ? new ProviderModePuller({
+          client: new HttpProviderModeClient({
+            baseUrl: config.cloudApiBaseUrl,
+            deviceId: config.DEVICE_ID,
+            deviceCredential: config.DEVICE_CREDENTIAL,
+          }),
+          state: new FiscalLocationState(db),
+          logger,
         })
       : null;
 
@@ -530,6 +544,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   } else {
     logger.warn('Pairing request relay not started: the gateway is not linked to the cloud');
   }
+  providerModePuller?.start();
   if (stornoThresholdPuller) {
     stornoThresholdPuller.start();
   } else {
@@ -562,6 +577,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       { name: 'heartbeat-worker', run: () => heartbeatWorker?.stop() },
       { name: 'pairing-request-relay', run: () => pairingRequestRelay?.stop() },
       { name: 'storno-threshold-puller', run: () => stornoThresholdPuller?.stop() },
+      { name: 'fiscal-provider-mode-puller', run: () => providerModePuller?.stop() },
       { name: 'announce-worker', run: () => announceWorker?.stop() },
       { name: 'claim-watcher', run: () => claimWatcher?.stop() },
       { name: 'update-worker', run: () => updateWorker?.stop() },

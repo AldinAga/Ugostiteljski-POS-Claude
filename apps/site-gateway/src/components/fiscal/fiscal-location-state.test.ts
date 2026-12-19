@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../database/migrate.js';
-import { HeartbeatWorker } from '../heartbeat-worker.js';
+import { HttpProviderModeClient, ProviderModePuller } from './fiscal-provider-mode.js';
 import {
   FiscalLocationState,
   LIVE_STATUS_TTL_MS,
@@ -222,7 +222,7 @@ describe('FiscalizationService with a real-provider profile', () => {
     const doc = await service.issue(input('o-unknown'));
     expect(doc.status).toBe('failed_retryable');
     expect(doc.invoice_number).toBeNull();
-    expect(doc.last_error).toMatch(/nije potvrđen/);
+    expect(doc.last_error).toMatch(/Fiskalni režim nepoznat/);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -284,50 +284,121 @@ describe('FiscalizationService with a real-provider profile', () => {
   });
 });
 
-describe('HeartbeatWorker and fiscalLocations', () => {
-  const makeWorker = (body: unknown, apply: (raw: unknown) => void) =>
-    new HeartbeatWorker(
-      makeLogger(),
-      {
-        endpointUrl: 'http://cloud.invalid/devices/d1/heartbeat',
-        credential: 'c',
-        applyFiscalLocations: apply,
-      },
-      (async () =>
+describe('provider-mode client and puller', () => {
+  const answer = (status: number, body: unknown) =>
+    vi.fn(
+      async () =>
         new Response(JSON.stringify(body), {
-          status: 200,
+          status,
           headers: { 'content-type': 'application/json' },
-        })) as unknown as typeof fetch
+        })
     );
+  const clientWith = (fetchImpl: ReturnType<typeof answer>) =>
+    new HttpProviderModeClient({
+      baseUrl: 'http://cloud.invalid/api/v1/',
+      deviceId: 'dev-1',
+      deviceCredential: 'cred-1',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
 
-  it('hands the field to the callback when the cloud sends it', async () => {
-    const apply = vi.fn();
-    const fiscalLocations = [{ locationId: 'a', isDemo: true }];
-    await makeWorker({ nextHeartbeatSec: 30, fiscalLocations }, apply).tickOnce();
-    expect(apply).toHaveBeenCalledWith(fiscalLocations);
+  it('calls the provider-mode route with the device credential only', async () => {
+    const f = answer(200, { locationId: 'a', isDemo: false, fiscalProvider: 'live' });
+    await clientWith(f).read();
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://cloud.invalid/api/v1/fiscal/storno-approval-threshold/provider-mode');
+    expect(init.headers).toEqual({ 'x-device-id': 'dev-1', 'x-device-credential': 'cred-1' });
   });
 
-  it('an older cloud without the field changes nothing and breaks nothing', async () => {
-    const apply = vi.fn();
-    await makeWorker({ nextHeartbeatSec: 30 }, apply).tickOnce();
-    expect(apply).not.toHaveBeenCalled();
+  it('reads live and demo answers, and a null location as nothing to store', async () => {
+    expect(
+      await clientWith(
+        answer(200, { locationId: 'a', isDemo: false, fiscalProvider: 'live' })
+      ).read()
+    ).toEqual({ locationId: 'a', isDemo: false });
+    expect(
+      await clientWith(
+        answer(200, { locationId: 'a', isDemo: true, fiscalProvider: 'mock' })
+      ).read()
+    ).toEqual({ locationId: 'a', isDemo: true });
+    expect(
+      await clientWith(
+        answer(200, { locationId: null, isDemo: true, fiscalProvider: 'mock' })
+      ).read()
+    ).toBeNull();
   });
 
-  it('a callback that throws does not stop the beat', async () => {
-    const logger = makeLogger();
-    const worker = new HeartbeatWorker(
-      logger,
-      {
-        endpointUrl: 'http://cloud.invalid/devices/d1/heartbeat',
-        credential: 'c',
-        applyFiscalLocations: () => {
-          throw new Error('disk full');
+  it('reads a self-contradicting answer as demo', async () => {
+    expect(
+      await clientWith(
+        answer(200, { locationId: 'a', isDemo: false, fiscalProvider: 'mock' })
+      ).read()
+    ).toEqual({ locationId: 'a', isDemo: true });
+  });
+
+  it.each([
+    ['a 500', 500, { error: 'x' }],
+    ['a 401', 401, { error: 'x' }],
+    ['a body without the flag', 200, { locationId: 'a' }],
+    ['a string flag', 200, { locationId: 'a', isDemo: 'false' }],
+    ['a non-object body', 200, 'live'],
+  ])('throws on %s', async (_n, status, body) => {
+    await expect(clientWith(answer(status, body)).read()).rejects.toThrow();
+  });
+
+  describe('puller', () => {
+    let db: Database.Database;
+    let state: FiscalLocationState;
+    beforeEach(() => {
+      db = makeDb();
+      state = new FiscalLocationState(db);
+    });
+    afterEach(() => db.close());
+
+    const pullerWith = (client: { read: () => Promise<any> }) =>
+      new ProviderModePuller({ client, state, logger: makeLogger() });
+
+    it('stores a live answer and a demo answer', async () => {
+      await pullerWith({ read: async () => ({ locationId: 'a', isDemo: false }) }).tick();
+      await pullerWith({ read: async () => ({ locationId: 'b', isDemo: true }) }).tick();
+      expect(state.verdict('a').real).toBe(true);
+      expect(state.isKnownDemo('b')).toBe(true);
+    });
+
+    it('a failed call keeps a confirmed live location live', async () => {
+      state.record([{ locationId: 'a', isDemo: false }]);
+      await pullerWith({
+        read: async () => {
+          throw new Error('cloud down');
         },
-      },
-      (async () => new Response(JSON.stringify({ fiscalLocations: [] }), { status: 200 })) as never
-    );
-    await expect(worker.tickOnce()).resolves.toBeUndefined();
-    expect(logger.error).toHaveBeenCalled();
+      }).tick();
+      expect(state.verdict('a').real).toBe(true);
+    });
+
+    it('a failed call never promotes an unconfirmed location to live', async () => {
+      await pullerWith({
+        read: async () => {
+          throw new Error('cloud down');
+        },
+      }).tick();
+      expect(state.verdict('a')).toEqual({ real: false, reason: 'unconfirmed' });
+    });
+
+    it('a failed call keeps a demo location demo', async () => {
+      state.record([{ locationId: 'a', isDemo: true }]);
+      await pullerWith({
+        read: async () => {
+          throw new Error('cloud down');
+        },
+      }).tick();
+      expect(state.isKnownDemo('a')).toBe(true);
+    });
+
+    it('an answer without a location stores nothing', async () => {
+      await pullerWith({ read: async () => null }).tick();
+      expect(db.prepare('SELECT COUNT(*) AS c FROM fiscal_location_state').get()).toEqual({
+        c: 0,
+      });
+    });
   });
 });
 

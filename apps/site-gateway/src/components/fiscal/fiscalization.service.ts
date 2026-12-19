@@ -842,7 +842,7 @@ export class FiscalizationService {
         // (retryable) until the cloud answers instead of faking success.
         this.warnForcedOnce(profile, verdict.reason);
         throw new FiscalProviderError(
-          'Status lokacije (demo ili stvarna) nije potvrđen od clouda; račun čeka potvrdu',
+          'Fiskalni režim nepoznat: cloud nije potvrdio da je lokacija stvarna; račun čeka potvrdu',
           true,
           'LOCATION_STATE_UNCONFIRMED'
         );

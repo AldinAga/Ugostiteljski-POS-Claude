@@ -23,8 +23,9 @@ export interface FiscalLocationEntry {
 }
 
 /**
- * Reads the heartbeat's `fiscalLocations` field. Anything that is not a clearly formed entry is
- * dropped (it then changes nothing), and an entry that contradicts itself counts as demo:
+ * Reads the cloud's per-location answer (`locationId`, `isDemo`, optional `fiscalProvider`).
+ * Anything that is not a clearly formed entry is dropped (it then changes nothing), and an entry
+ * that contradicts itself counts as demo:
  * `isDemo:false` is accepted only when `fiscalProvider` is absent or 'live'.
  */
 export function parseFiscalLocations(raw: unknown): FiscalLocationEntry[] {

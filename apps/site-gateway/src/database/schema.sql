@@ -469,8 +469,8 @@ CREATE TABLE IF NOT EXISTS pairing_unapplied_owed (
 );
 
 -- v27: what the cloud last said about each location, demo or live. A demo location is forced onto
--- the mock fiscal provider and never sent to a real one. A row is written only from a heartbeat
--- answer; no row means "not confirmed", which also keeps the real provider away. New table, so no
+-- the mock fiscal provider and never sent to a real one. A row is written only from the cloud's
+-- provider-mode answer; no row means "not confirmed", which also keeps the real provider away. New table, so no
 -- ALTER step is needed.
 CREATE TABLE IF NOT EXISTS fiscal_location_state (
   location_id TEXT PRIMARY KEY,
