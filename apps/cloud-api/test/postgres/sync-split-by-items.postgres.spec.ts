@@ -310,7 +310,7 @@ describe('Split by items over sync (Postgres)', () => {
     });
 
     it.each([
-      ['unknown line', (b: Bill) => crypto.randomUUID()],
+      ['unknown line', (_b: Bill) => crypto.randomUUID()],
       ['line of another order of the same tenant', null],
       ['line of another tenant', null],
       ['voided line', null],
