@@ -3,7 +3,10 @@ import { and, count, eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { IdempotencyService } from '../../src/common/idempotency/idempotency.service';
 import { PaymentController } from '../../src/modules/payments/payment.controller';
-import { PaymentService } from '../../src/modules/payments/payment.service';
+import {
+  PaymentService,
+  paymentIdForIdempotencyKey,
+} from '../../src/modules/payments/payment.service';
 import { requireRealConcurrency } from './concurrency-guard';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
@@ -146,7 +149,126 @@ describe('Payment capture idempotency under concurrency (Postgres)', () => {
     expect(await payments(b)).toBe(1);
   });
 
+  describe('replay must be the SAME payment', () => {
+    const base = (s: Awaited<ReturnType<typeof seed>>, id: string) => ({
+      id,
+      tenantId: s.tenantId,
+      locationId: s.locationId,
+      orderId: s.orderId,
+      methodType: 'cash',
+      amountMinor: 3000,
+    });
+
+    it('same id with another amount is a 409, nothing is written', async () => {
+      const s = await seed();
+      const svc = new PaymentService(db);
+      const id = crypto.randomUUID();
+      await svc.capturePayment(base(s, id));
+
+      await expect(svc.capturePayment({ ...base(s, id), amountMinor: 2000 })).rejects.toMatchObject(
+        { status: 409 }
+      );
+      await expect(
+        svc.capturePayment({ ...base(s, id), methodType: 'card' })
+      ).rejects.toMatchObject({ status: 409 });
+      expect(await payments(s)).toBe(1);
+      expect(await paid(s)).toBe(3000);
+    });
+
+    it('same id on another order is a 409', async () => {
+      const s = await seed();
+      const other = await seed();
+      const svc = new PaymentService(db);
+      const id = crypto.randomUUID();
+      await svc.capturePayment(base(s, id));
+
+      await expect(
+        svc.capturePayment({ ...base(s, id), orderId: other.orderId, locationId: other.locationId })
+      ).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('the identical retry still replays', async () => {
+      const s = await seed();
+      const svc = new PaymentService(db);
+      const id = crypto.randomUUID();
+      const first = await svc.capturePayment(base(s, id));
+      const again = await svc.capturePayment(base(s, id));
+      expect(again.id).toBe(first.id);
+    });
+
+    it('a unique violation of ANOTHER constraint is thrown unchanged, not turned into a replay', async () => {
+      const s = await seed();
+      const svc = new PaymentService(db);
+      const id = crypto.randomUUID();
+      await svc.capturePayment(base(s, id));
+      // Same id again, but the INSERT "fails" on some other unique index.
+      const other = Object.assign(new Error('duplicate key value violates other_idx'), {
+        code: '23505',
+        constraint: 'other_idx',
+      });
+      jest.spyOn(svc as any, 'captureInTransaction').mockRejectedValueOnce(other);
+      jest.spyOn(svc as any, 'findPayment');
+      // Skip the early replay by pretending the id is new.
+      const spy = jest.spyOn(db as any, 'select');
+      spy.mockImplementationOnce(() => ({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      }));
+
+      await expect(svc.capturePayment(base(s, id))).rejects.toBe(other);
+      jest.restoreAllMocks();
+    });
+  });
+
+  describe('paymentIdForIdempotencyKey', () => {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+    it('is deterministic, a valid v5-shaped UUID and different per tenant and key', () => {
+      const a = paymentIdForIdempotencyKey('tenant-a', 'k1');
+      expect(a).toBe(paymentIdForIdempotencyKey('tenant-a', 'k1'));
+      expect(a).toMatch(uuid);
+      expect(paymentIdForIdempotencyKey('tenant-b', 'k1')).not.toBe(a);
+      expect(paymentIdForIdempotencyKey('tenant-a', 'k2')).not.toBe(a);
+    });
+
+    it('refuses an empty tenant or key instead of colliding unrelated requests', () => {
+      expect(() => paymentIdForIdempotencyKey('', 'k')).toThrow();
+      expect(() => paymentIdForIdempotencyKey('t', '')).toThrow();
+    });
+  });
+
   describe('real concurrency', () => {
+    it('the loser is SURE to reach the primary-key catch: both pass the pre-read before either inserts', async () => {
+      const s = await seed();
+      const svc = new PaymentService(db);
+      const id = crypto.randomUUID();
+      let arrived = 0;
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      const real = (svc as any).ensureOrder.bind(svc);
+      // ensureOrder runs after the pre-read and before the INSERT: hold both callers there.
+      jest.spyOn(svc as any, 'ensureOrder').mockImplementation(async (...a: any[]) => {
+        if (++arrived === 2) open();
+        await gate;
+        return real(...a);
+      });
+      const call = () =>
+        svc.capturePayment({
+          id,
+          tenantId: s.tenantId,
+          locationId: s.locationId,
+          orderId: s.orderId,
+          methodType: 'cash',
+          amountMinor: 3000,
+        });
+
+      const results = await Promise.allSettled([call(), call()]);
+      jest.restoreAllMocks();
+
+      expect(arrived).toBe(2);
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+      expect(await payments(s)).toBe(1);
+    });
+
     beforeAll(() => requireRealConcurrency());
 
     it('many simultaneous captures with one payment id: all fulfilled, ONE payment (PK loser replays)', async () => {

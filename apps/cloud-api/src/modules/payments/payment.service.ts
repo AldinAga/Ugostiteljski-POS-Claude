@@ -16,18 +16,15 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
 
 /**
- * A synced void names a payment that belongs to a different order than the
- * event's. Retrying cannot fix that, so the sync layer records and drops it
- * rather than letting the outbox retry it forever.
- */
-/**
  * The payment id an HTTP capture gets from its Idempotency-Key: the same (tenant, key) always
  * yields the same id, so payments.id (the primary key) is what makes a retry or a concurrent
  * duplicate a replay of the first capture instead of a second payment. The interceptor's own
  * row cannot do it: it is written before the payment and answered after, and a retry that finds
  * it without a response (in flight, or the process died in between) must run the handler.
+ * An empty tenant or key would collapse unrelated requests onto one id, so it throws.
  */
 export function paymentIdForIdempotencyKey(tenantId: string, key: string): string {
+  if (!tenantId || !key) throw new Error('paymentIdForIdempotencyKey needs a tenant and a key');
   const h = createHash('sha256').update(`payment.capture:${tenantId}:${key}`).digest();
   h[6] = (h[6] & 0x0f) | 0x50;
   h[8] = (h[8] & 0x3f) | 0x80;
@@ -35,6 +32,11 @@ export function paymentIdForIdempotencyKey(tenantId: string, key: string): strin
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
 }
 
+/**
+ * A synced void names a payment that belongs to a different order than the
+ * event's. Retrying cannot fix that, so the sync layer records and drops it
+ * rather than letting the outbox retry it forever.
+ */
 export class PaymentOrderMismatchError extends ConflictException {
   constructor() {
     super('Plaćanje ne pripada ovoj narudžbi');
@@ -67,6 +69,18 @@ export class CashSessionAlreadyOpenError extends ConflictException {
       message: 'Smena je već otvorena na ovom lokalu. Kliknite Proveri ponovo.',
     });
   }
+}
+
+/** True only for the unique violation of the payments primary key; other 23505s are not ours. */
+function isPaymentPkViolation(err: unknown): boolean {
+  for (const e of [err, (err as any)?.cause]) {
+    if (e && (e as any).code === '23505') {
+      const constraint = (e as any).constraint ?? '';
+      const message = String((e as any).message ?? '');
+      if (constraint === 'payments_pkey' || message.includes('payments_pkey')) return true;
+    }
+  }
+  return false;
 }
 
 /** True for the unique violation of ONE_OPEN_SESSION_INDEX; drizzle may wrap it in `cause`. */
@@ -207,6 +221,16 @@ export class PaymentService {
           'Plaćanje sa ovim ID-jem već postoji za drugog tenanta ili drugu narudžbu'
         );
       }
+      // Same id but a different payment (HTTP is guarded by the body hash; sync and direct
+      // callers are not): a replay must never hand back money that is not what was asked for.
+      if (
+        existing.amountMinor !== data.amountMinor ||
+        existing.methodType !== (data.methodType ?? 'cash') ||
+        existing.locationId !== data.locationId ||
+        (existing.cashSessionId ?? null) !== (data.cashSessionId ?? null)
+      ) {
+        throw new ConflictException('Plaćanje sa ovim ID-jem već postoji sa drugim podacima');
+      }
       return this.findPayment(existing.id, data.tenantId);
     };
     if (data.id) {
@@ -242,8 +266,7 @@ export class PaymentService {
       // The primary key on payments.id is the claim: two calls with the same id both pass the
       // read above, and the loser of the INSERT lands here once the winner has committed. It
       // gets the winner's payment, not a 500 and not a second payment.
-      const code = (error as any)?.code ?? (error as any)?.cause?.code;
-      if (data.id && code === '23505') {
+      if (data.id && isPaymentPkViolation(error)) {
         const replay = await replayExisting();
         if (replay) return replay;
       }
