@@ -1650,15 +1650,16 @@ describe('OrderService', () => {
     it('odbija nevalidnu (≤0 ili neceo broj) količinu', async () => {
       db = makeDb();
       service = new OrderService(db);
-      await expect(
-        service.updateItemQuantity('order-1', 'item-1', 0, { tenantId: 't1' })
-      ).rejects.toBeInstanceOf(BadRequestException);
-      await expect(
-        service.updateItemQuantity('order-1', 'item-1', -2, { tenantId: 't1' })
-      ).rejects.toBeInstanceOf(BadRequestException);
-      await expect(
-        service.updateItemQuantity('order-1', 'item-1', 1.5, { tenantId: 't1' })
-      ).rejects.toBeInstanceOf(BadRequestException);
+      const o = { tenantId: 't1', allowReduceSent: false };
+      await expect(service.updateItemQuantity('order-1', 'item-1', 0, o)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      await expect(service.updateItemQuantity('order-1', 'item-1', -2, o)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      await expect(service.updateItemQuantity('order-1', 'item-1', 1.5, o)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('baca NotFoundException kada stavka ne postoji', async () => {
@@ -1672,7 +1673,10 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.updateItemQuantity('order-1', 'missing', 3, { tenantId: 't1' })
+        service.updateItemQuantity('order-1', 'missing', 3, {
+          tenantId: 't1',
+          allowReduceSent: false,
+        })
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -1686,6 +1690,7 @@ describe('OrderService', () => {
       await service.updateItemQuantity('order-1', 'item-1', 5, {
         tenantId: 't1',
         employeeId: 'emp-1',
+        allowReduceSent: false,
       });
 
       const orderItemSet = tx.lastSet.get(schema.orderItems);
@@ -1732,7 +1737,10 @@ describe('OrderService', () => {
       const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
       service = new OrderService(db, kdsEvents);
 
-      await service.updateItemQuantity('order-1', 'item-1', 4, { tenantId: 't1' });
+      await service.updateItemQuantity('order-1', 'item-1', 4, {
+        tenantId: 't1',
+        allowReduceSent: false,
+      });
       expect(boardSpy).not.toHaveBeenCalled();
     });
   });
