@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsInt,
@@ -58,9 +59,9 @@ export class AllocationDto {
   @IsUUID()
   orderItemId?: string;
 
-  @ApiProperty({ description: 'Iznos u minor jedinicama' })
+  @ApiProperty({ description: 'Iznos u minor jedinicama (veći od nule)' })
   @IsInt()
-  @Min(0)
+  @Min(1)
   amountMinor!: number;
 }
 
@@ -121,6 +122,7 @@ export class CapturePaymentDto {
   @ApiPropertyOptional({ type: [AllocationDto] })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => AllocationDto)
   allocations?: AllocationDto[];

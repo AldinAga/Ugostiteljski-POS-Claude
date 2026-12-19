@@ -10,6 +10,7 @@ import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
 import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
+import { assertNoItemOverAllocated, itemAllocatedMinor, loadItemBalances } from './item-balances';
 import { closeOrderIfFullyPaid, orderIsOpen, releaseTableIfNoOpenBill } from './close-order';
 import { GUEST_ORDER_ADOPTED_MESSAGE } from './order-adoption.constants';
 
@@ -1030,6 +1031,14 @@ export class OrderService {
         (status) => `Narudžba je ${status} - nije moguće poništavati stavke`
       );
       this.assertNotStale(order, expectedRevision);
+      // A line someone already paid for (split by items) is not voided from under them: the
+      // payment is voided first. The order row is claimed above, so no new allocation can land
+      // between this read and the void below.
+      if ((await itemAllocatedMinor(tx, { orderId, tenantId, orderItemIds: [itemId] })) > 0) {
+        throw new ConflictException(
+          'Stavka je plaćena (delimično ili u celosti) — prvo poništite uplatu te stavke'
+        );
+      }
       const now = new Date();
       const [item] = await tx
         .update(schema.orderItems)
@@ -1461,6 +1470,13 @@ export class OrderService {
    * `ensureOrder`: addItem, sendItemsToKitchen, changeStatus, voidItem,
    * updateItemQuantity, setTip).
    */
+  /** Per-line payment balances for split-by-items (GET /orders/:id/item-balances). */
+  async getItemBalances(orderId: string, tenantId: string) {
+    const balances = await loadItemBalances(this.db, { orderId, tenantId });
+    if (!balances) throw new NotFoundException('Narudžba nije pronađena');
+    return balances;
+  }
+
   private async ensureOrder(id: string, client: any, tenantId: string) {
     const [order] = await client
       .select()
@@ -1524,7 +1540,7 @@ export class OrderService {
     // neither written here nor read ahead of time: the total adds the row's tip
     // at write time. Writing back a tip read earlier lost a concurrent payment's
     // tip increment.
-    await client
+    const [updated] = await client
       .update(schema.orders)
       .set({
         subtotalMinor: totals.subtotalMinor,
@@ -1533,7 +1549,13 @@ export class OrderService {
         totalMinor: sql`${totals.totalMinor} + ${schema.orders.tipMinor}`,
         updatedAt: new Date(),
       })
-      .where(eq(schema.orders.id, orderId));
+      .where(eq(schema.orders.id, orderId))
+      .returning({ tenantId: schema.orders.tenantId });
+    // Every caller claimed the order row first, so no payer can slip an allocation in between.
+    // A change that leaves a line worth less than what was already charged to it is refused.
+    if (updated?.tenantId) {
+      await assertNoItemOverAllocated(client, { orderId, tenantId: updated.tenantId });
+    }
   }
 
   /**

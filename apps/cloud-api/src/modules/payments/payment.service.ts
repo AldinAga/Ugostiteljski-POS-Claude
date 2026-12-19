@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
+import { assertNoItemOverAllocated, loadItemBalances } from '../orders/item-balances';
 import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
 
@@ -300,26 +301,18 @@ export class PaymentService {
         })
         .returning();
 
-      if (data.allocations?.length) {
-        await tx.insert(schema.paymentAllocations).values(
-          data.allocations.map((allocation: { orderItemId?: string; amountMinor: number }) => ({
-            id: crypto.randomUUID(),
-            paymentId: payment.id,
-            orderId: data.orderId,
-            orderItemId: allocation.orderItemId,
-            amountMinor: allocation.amountMinor,
-            createdAt: now,
-          }))
-        );
-      } else {
-        await tx.insert(schema.paymentAllocations).values({
+      const allocationRows = await this.resolveAllocations(tx, data, payment.id);
+      await tx.insert(schema.paymentAllocations).values(
+        allocationRows.map((a) => ({
           id: crypto.randomUUID(),
+          tenantId: data.tenantId,
           paymentId: payment.id,
           orderId: data.orderId,
-          amountMinor: data.amountMinor,
+          orderItemId: a.orderItemId,
+          amountMinor: a.amountMinor,
           createdAt: now,
-        });
-      }
+        }))
+      );
 
       if (data.cashSessionId && (data.methodType ?? 'cash') === 'cash') {
         await this.createCashMovement(
@@ -358,6 +351,123 @@ export class PaymentService {
 
       return payment.id;
     });
+  }
+
+  /**
+   * The allocation rows of one payment. Without `allocations` this is the old shape: ONE row for
+   * the whole amount, naming no line (seed, demo, offline sync still send that).
+   *
+   * With them (split by items) the payment pays specific lines, and everything is decided inside
+   * the capture transaction:
+   *  - the ORDER ROW is claimed first (a conditional UPDATE, the same lock claimOrderPayment,
+   *    addItem, voidItem, updateItemQuantity and applyDiscount take), so two payers on one line,
+   *    or a payer and a line void, are serialised. That UPDATE is the claim: the balances are read
+   *    only after it, so the loser of a race sees the winner's allocations. A per-line counter
+   *    column was rejected: what a line may take depends on the whole bill (the order-level
+   *    discount is spread over all lines), so a counter would be rewritten on every discount;
+   *    deriving it from captured payments also makes a payment void free the lines for nothing.
+   *  - the amounts must add up to the payment (tip is outside), every line must belong to this
+   *    order and tenant and be live, and each line may take at most its remaining balance.
+   * `enforceRemaining: false` (offline sync, money already taken) never refuses: an invalid
+   * attribution is dropped to the plain whole-amount row, an over-allocated line is kept and
+   * audited, because losing a payment is worse than a wrong line attribution.
+   */
+  private async resolveAllocations(
+    tx: any,
+    data: any,
+    paymentId: string
+  ): Promise<Array<{ orderItemId?: string; amountMinor: number }>> {
+    const requested: Array<{ orderItemId?: string; amountMinor: number }> = data.allocations ?? [];
+    const whole = [{ amountMinor: data.amountMinor as number }];
+    if (!requested.length) return whole;
+    const enforce: boolean = data.enforceRemaining ?? true;
+
+    const discard = async (reason: string) => {
+      await tx.insert(schema.auditLogs).values({
+        tenantId: data.tenantId,
+        actorType: 'system',
+        action: 'payment.allocations_discarded',
+        resourceType: 'payment',
+        resourceId: paymentId,
+        locationId: data.locationId,
+        metadata: { reason, orderId: data.orderId, requested },
+      });
+      return whole;
+    };
+
+    const shapeError = this.allocationShapeError(requested, data.amountMinor);
+    if (shapeError) {
+      if (enforce) throw new BadRequestException(shapeError);
+      return discard(shapeError);
+    }
+
+    const [claimed] = await tx
+      .update(schema.orders)
+      .set({ updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.orders.id, data.orderId),
+          eq(schema.orders.tenantId, data.tenantId),
+          ...(enforce ? [orderIsOpen()] : [])
+        )
+      )
+      .returning({ id: schema.orders.id });
+    if (!claimed) {
+      throw new ConflictException('Iznos premašuje preostali dug ili je narudžba zatvorena');
+    }
+
+    const balances = (await loadItemBalances(tx, data)) ?? [];
+    const remaining = new Map(balances.map((b) => [b.orderItemId, b.remainingMinor]));
+    const asked = new Map<string, number>();
+    for (const a of requested) {
+      asked.set(a.orderItemId!, (asked.get(a.orderItemId!) ?? 0) + a.amountMinor);
+    }
+    const unknown = [...asked.keys()].filter((id) => !remaining.has(id));
+    if (unknown.length) {
+      const message = 'Stavka ne pripada ovoj narudžbi ili je stornirana';
+      if (enforce) throw new BadRequestException(message);
+      return discard(message);
+    }
+    const over = [...asked].filter(([id, amount]) => amount > remaining.get(id)!);
+    if (over.length) {
+      if (enforce) {
+        throw new ConflictException('Stavka je već plaćena u tom iznosu ili većem delom');
+      }
+      await tx.insert(schema.auditLogs).values({
+        tenantId: data.tenantId,
+        actorType: 'system',
+        action: 'order.overpaid',
+        resourceType: 'order',
+        resourceId: data.orderId,
+        locationId: data.locationId,
+        metadata: {
+          paymentId,
+          scope: 'item',
+          items: over.map(([id, amount]) => ({
+            orderItemId: id,
+            askedMinor: amount,
+            remainingMinor: remaining.get(id),
+          })),
+        },
+      });
+    }
+    return requested;
+  }
+
+  private allocationShapeError(
+    allocations: Array<{ orderItemId?: string; amountMinor: number }>,
+    amountMinor: number
+  ): string | null {
+    if (
+      allocations.some(
+        (a) => !a.orderItemId || !Number.isInteger(a.amountMinor) || a.amountMinor <= 0
+      )
+    ) {
+      return 'Svaka alokacija mora imati stavku i iznos veći od nule';
+    }
+    const sum = allocations.reduce((s, a) => s + a.amountMinor, 0);
+    if (sum !== amountMinor) return 'Zbir alokacija mora biti jednak iznosu plaćanja';
+    return null;
   }
 
   /**
@@ -1068,6 +1178,10 @@ export class PaymentService {
           .where(
             and(eq(schema.orders.id, data.orderId), eq(schema.orders.tenantId, data.tenantId))
           );
+        // The order row is claimed above, so no payer can slip an allocation in between: a
+        // discount that would leave a line worth less than what was already charged to it is
+        // refused (the whole transaction, discount row included, rolls back).
+        await assertNoItemOverAllocated(tx, { orderId: data.orderId, tenantId: data.tenantId });
         // A discount capped at the remaining balance ("comp the rest") makes
         // paid == total. No payment can close that order any more (each needs
         // amount > 0 and paid + amount <= total), so the discount closes it.

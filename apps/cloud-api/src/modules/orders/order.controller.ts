@@ -87,6 +87,19 @@ export class OrderController {
     return this.orderService.findById(id, request.tenantId);
   }
 
+  // Split by items: what each line is worth, what is paid on it and what is left. Same
+  // permission as reading the bill itself; staff only (a guest token is refused like :id above).
+  @Get(':id/item-balances')
+  @RequirePermission('orders.read')
+  @ApiOperation({ summary: 'Stanje plaćanja po stavkama računa (podela po stavkama)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Niz { orderItemId, lineTotalMinor, allocatedMinor, remainingMinor }',
+  })
+  async itemBalances(@Param('id') id: string, @Req() request: any) {
+    return this.orderService.getItemBalances(id, request.tenantId);
+  }
+
   @Post(':id/items')
   @RequirePermission('orders.add_item')
   // guest-web cart submit (2/3).
