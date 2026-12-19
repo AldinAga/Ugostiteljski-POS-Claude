@@ -166,6 +166,11 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
     description: 'Send order to kitchen, change status, close order',
   },
   { key: 'orders.cancel_sent_item', module: 'orders', description: 'Void a sent order item' },
+  {
+    key: 'orders.force_close',
+    module: 'orders',
+    description: 'Close an unpaid order (manager override, reason required)',
+  },
   { key: 'orders.cancel_order', module: 'orders', description: 'Cancel an order' },
   { key: 'orders.discount', module: 'orders', description: 'Apply a discount to an order' },
   {

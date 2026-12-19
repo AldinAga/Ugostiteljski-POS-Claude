@@ -435,6 +435,13 @@
       "when": 1790900000000,
       "tag": "0061_product_refund_disposition",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1791000000000,
+      "tag": "0062_orders_force_close_permission",
+      "breakpoints": true
     }
   ]
 }
