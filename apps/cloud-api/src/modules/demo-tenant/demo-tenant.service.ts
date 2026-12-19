@@ -1,5 +1,5 @@
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { hashPassword, hashPin } from '../../database/seed-credentials';
@@ -92,8 +92,9 @@ async function generateDemoSecrets(
 }
 
 /**
- * Lifecycle of demo tenants (feature #9), driven only by the seed script
- * (src/scripts/demo-tenant.ts, `npm run db:seed:demo`) -- there is no HTTP route. The safety property
+ * Lifecycle of demo tenants (feature #9), driven by the seed script
+ * (src/scripts/demo-tenant.ts, `npm run db:seed:demo`) and by the internal-token routes of
+ * DemoTenantController (internal/demo-tenants, used by the Centralni admin). The safety property
  * is that reset/remove can never touch a real tenant. That guard is owned by the
  * purger: purgeDemoBusinessData / teardownDemoTenant open with
  * `SELECT … WHERE is_demo FOR UPDATE` inside the transaction that deletes, so a
@@ -132,14 +133,77 @@ export class DemoTenantService {
     }));
   }
 
-  async create(input: { name?: string }): Promise<DemoCredentials> {
-    const slug = `demo-${randomBytes(4).toString('hex')}`;
+  /**
+   * The HTTP entry (internal/demo-tenants). Same as create(), plus what a double click or a retry
+   * needs: the Idempotency-Key fixes the slug, so a second call finds the tenant the first one
+   * made and answers with it (no credentials: they were shown once and are stored nowhere).
+   * Every call is bounded by `maxDemos`.
+   */
+  async createIdempotent(
+    input: { name?: string; idempotencyKey: string; maxDemos: number },
+    audit: DemoAudit
+  ): Promise<
+    { replayed: false; credentials: DemoCredentials } | { replayed: true; tenant: DemoTenantView }
+  > {
+    const slug = demoSlugForKey(input.idempotencyKey);
+    try {
+      const credentials = await this.create(
+        { name: input.name },
+        { slug, maxDemos: input.maxDemos, audit }
+      );
+      return { replayed: false, credentials };
+    } catch (error) {
+      if (error instanceof DemoAlreadyCreated) {
+        const tenant = (await this.list()).find((t) => t.id === error.tenantId);
+        if (tenant) return { replayed: true, tenant };
+      }
+      // Backstop: two calls with one key racing past the lock would meet on the unique slug.
+      if (isUniqueViolation(error)) {
+        const [existing] = await this.db
+          .select({ id: schema.tenants.id })
+          .from(schema.tenants)
+          .where(and(eq(schema.tenants.slug, slug), eq(schema.tenants.isDemo, true)));
+        const tenant = existing && (await this.list()).find((t) => t.id === existing.id);
+        if (tenant) return { replayed: true, tenant };
+      }
+      throw error;
+    }
+  }
+
+  async create(
+    input: { name?: string },
+    opts: { slug?: string; maxDemos?: number; audit?: DemoAudit } = {}
+  ): Promise<DemoCredentials> {
+    const slug = opts.slug ?? `demo-${randomBytes(4).toString('hex')}`;
     const name = demoTenantName(input.name, slug);
     const now = new Date();
     const scenario = buildDemoScenario(now, randomInt(1, 2 ** 31), TIMEZONE);
     const { plain, secrets } = await generateDemoSecrets(scenario);
 
     const { tenantId, locationId } = await this.db.transaction(async (tx) => {
+      if (opts.maxDemos !== undefined || opts.slug) {
+        // One create at a time: the limit and the key check below read what the previous create
+        // wrote, so they must not run side by side ("claim, don't check-then-write").
+        await (tx as any).execute(
+          sql`select pg_advisory_xact_lock(hashtext('demo-tenant:create'))`
+        );
+        const [same] = await tx
+          .select({ id: schema.tenants.id })
+          .from(schema.tenants)
+          .where(and(eq(schema.tenants.slug, slug), eq(schema.tenants.isDemo, true)));
+        if (same) throw new DemoAlreadyCreated(same.id);
+        if (opts.maxDemos !== undefined) {
+          const [{ n }] = await tx
+            .select({ n: sql<number>`count(*)::int` })
+            .from(schema.tenants)
+            .where(eq(schema.tenants.isDemo, true));
+          if (n >= opts.maxDemos) {
+            throw new ConflictException(
+              `Dostignut je najveći broj demo restorana (${opts.maxDemos}). Obrišite neki pa pokušajte ponovo.`
+            );
+          }
+        }
+      }
       const [tenant] = await tx
         .insert(schema.tenants)
         .values({
@@ -191,6 +255,13 @@ export class DemoTenantService {
       // Same transaction as the tenant: a demo can never exist without its licence
       // (LicenceGuard would 402 every login), so there is nothing to compensate.
       await writeDemoLicence(tx, tenant.id, now);
+      if (opts.audit) {
+        await writeAudit(tx, opts.audit, 'demo_tenant.create', tenant.id, {
+          slug,
+          name,
+          locationId: location.id,
+        });
+      }
       return { tenantId: tenant.id, locationId: location.id };
     });
 
@@ -199,7 +270,7 @@ export class DemoTenantService {
 
   async reset(
     tenantId: string,
-    opts: { rngSeed?: number; writer?: typeof writeDemoScenario } = {}
+    opts: { rngSeed?: number; writer?: typeof writeDemoScenario; audit?: DemoAudit } = {}
   ): Promise<DemoCredentials> {
     const now = new Date();
     const scenario = buildDemoScenario(now, opts.rngSeed ?? randomInt(1, 2 ** 31), TIMEZONE);
@@ -228,15 +299,24 @@ export class DemoTenantService {
       if (stamped.length !== 1) throw new ConflictException(RESET_REFUSAL);
       // A reset must always leave a currently valid licence, never a stale one.
       await writeDemoLicence(tx, tenantId, now);
+      if (opts.audit) {
+        await writeAudit(tx, opts.audit, 'demo_tenant.reset', tenantId, { name: tenant.name });
+      }
       return { name: tenant.name, locationId: location.id };
     });
 
     return this.credentials(tenantId, name, locationId, now, plain);
   }
 
-  async remove(tenantId: string): Promise<void> {
+  async remove(tenantId: string, audit?: DemoAudit): Promise<void> {
     await this.db.transaction(async (tx) => {
-      await this.findTenant(tx as DemoTx, tenantId);
+      const tenant = await this.findTenant(tx as DemoTx, tenantId);
+      // Written BEFORE the teardown, in its transaction: the row keeps resource_id and the name,
+      // and the FK turns tenant_id into NULL when the tenant goes. A refused teardown (a real
+      // tenant) rolls the row back with everything else, so only real deletions are recorded.
+      if (audit) {
+        await writeAudit(tx, audit, 'demo_tenant.delete', tenantId, { name: tenant.name });
+      }
       await refuseUnlessDemo(teardownDemoTenant(tx as DemoTx, tenantId), DELETE_REFUSAL);
     });
   }
@@ -274,6 +354,51 @@ export class DemoTenantService {
       })),
     };
   }
+}
+
+/** Who asked, for the audit row: the internal-token identity, plus the operator the caller names. */
+export interface DemoAudit {
+  actorId: string;
+  /** Untrusted label from the calling admin (who clicked); stored in metadata, never as the actor. */
+  operator?: string;
+}
+
+/** Thrown inside create() when the Idempotency-Key already made a tenant; becomes a replay. */
+class DemoAlreadyCreated extends Error {
+  constructor(readonly tenantId: string) {
+    super('demo tenant already created for this key');
+  }
+}
+
+/**
+ * Same key, same slug. 16 hex chars where a random slug has 8, so a keyed slug can never equal
+ * one a script made. The key itself is stored nowhere.
+ */
+export function demoSlugForKey(key: string): string {
+  return `demo-${createHash('sha256').update(key).digest('hex').slice(0, 16)}`;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === '23505' || e?.cause?.code === '23505';
+}
+
+async function writeAudit(
+  tx: DemoTx,
+  audit: DemoAudit,
+  action: string,
+  tenantId: string,
+  metadata: Record<string, unknown>
+): Promise<void> {
+  await tx.insert(schema.auditLogs).values({
+    tenantId,
+    actorType: 'system',
+    actorId: audit.actorId,
+    action,
+    resourceType: 'tenant',
+    resourceId: tenantId,
+    metadata: { ...metadata, ...(audit.operator ? { operator: audit.operator } : {}) },
+  });
 }
 
 /** Maps the purger's plain-Error refusal to a 409 carrying the route's own message. */
