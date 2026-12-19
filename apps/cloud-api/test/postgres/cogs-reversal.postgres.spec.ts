@@ -213,7 +213,7 @@ describe('COGS reversal on a full-bill storno (Postgres)', () => {
     expect((await cogsRows(b)).length).toBe(2);
   });
 
-  it('written_off: the cost is cancelled, the stock stays down, and the loss is reported apart', async () => {
+  it('written_off: the stock stays down, revenue leaves and the cost stays as a loss', async () => {
     const b = await closedBill('written_off');
     expect((await reverse(b)).restockedLines).toBe(0);
     expect(await onHand(b)).toBe(99);
@@ -223,8 +223,29 @@ describe('COGS reversal on a full-bill storno (Postgres)', () => {
       locationId: b.locationId,
       groupBy: 'period',
     });
-    expect(report.rows[0]).toMatchObject({ cogsNetMinor: '0', revenueMinor: '1000' });
+    expect(report.rows[0]).toMatchObject({
+      revenueMinor: '0',
+      cogsNetMinor: '400',
+      marginMinor: '-400',
+    });
     expect(report.refundWriteOffMinor).toBe('400');
+    expect(report.refunded).toEqual({ items: 1, revenueMinor: '1000' });
+  });
+
+  it('restocked: revenue and cost both leave, the bill is neutral', async () => {
+    const b = await closedBill('restocked');
+    await reverse(b);
+    const report = await margin.report({
+      tenantId: b.tenantId,
+      locationId: b.locationId,
+      groupBy: 'period',
+    });
+    expect(report.rows[0]).toMatchObject({
+      revenueMinor: '0',
+      cogsNetMinor: '0',
+      marginMinor: '0',
+    });
+    expect(report.refundWriteOffMinor).toBe('0');
   });
 
   it('a refund smaller than the bill books nothing and shows up as a partial refund', async () => {
