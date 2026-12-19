@@ -211,9 +211,20 @@ export class HardLockManager {
 
     this.lastStateEvalAt = now;
 
+    // The lock decision is local (licence verified offline) and never reads lastCloudReachable,
+    // so the probe must not sit in front of it: a cloud that accepts the connection and never
+    // answers would hold every till write for up to 8 s (5 s + 3 s timeouts) once a minute.
+    // Setting the timestamp first makes this single-flight; the probe only feeds getStatus().
     if (now - this.lastCloudCheckAt > this.cloudCheckInterval) {
-      this.lastCloudReachable = await this.checkCloudReachable();
       this.lastCloudCheckAt = now;
+      void this.checkCloudReachable().then(
+        (reachable) => {
+          this.lastCloudReachable = reachable;
+        },
+        () => {
+          this.lastCloudReachable = false;
+        }
+      );
     }
 
     const licence = this.deps.licence.evaluate();
