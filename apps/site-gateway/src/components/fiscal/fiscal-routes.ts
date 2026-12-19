@@ -414,6 +414,15 @@ export function registerFiscalRoutes(
       const manager = requireEmployeePermission(request, reply, employeeAuth, 'settings.manage');
       if (!manager) return reply;
 
+      // Second line of defence behind the cloud's own 409: a demo location never gets a profile
+      // that points at a real provider, even if the cloud check was bypassed.
+      if (body.provider === 'http' && fiscalService.isKnownDemoLocation(scope.locationId)) {
+        return reply.status(409).send({
+          code: 'DEMO_NO_REAL_FISCAL',
+          error: 'Demo lokacija ne sme da koristi pravi fiskalni provajder.',
+        });
+      }
+
       if (body.provider === 'http' && (!body.baseUrl || !body.apiKeyRef)) {
         return reply.status(400).send({
           error:

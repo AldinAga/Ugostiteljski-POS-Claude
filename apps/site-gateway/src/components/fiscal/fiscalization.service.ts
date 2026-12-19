@@ -40,6 +40,7 @@ import type {
 import { FiscalProviderError } from './types.js';
 import { MockFiscalizationProvider } from './mock-provider.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
+import { FiscalLocationState } from './fiscal-location-state.js';
 import { inFlightWork } from '../../core/in-flight.js';
 
 // Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
@@ -208,6 +209,9 @@ export class FiscalizationService {
     string,
     { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
   >();
+  private readonly locationState: FiscalLocationState;
+  private forcedMock: FiscalizationProvider | undefined;
+  private readonly forcedWarned = new Map<string, string>();
   private intervalId: NodeJS.Timeout | null = null;
   private running = false;
   private ticking = false;
@@ -215,6 +219,7 @@ export class FiscalizationService {
   constructor(db: Database.Database, logger: Logger, options: FiscalizationServiceOptions = {}) {
     this.db = db;
     this.logger = logger;
+    this.locationState = new FiscalLocationState(db);
     this.retryPolicy = {
       maxAttempts: options.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts,
       baseBackoffMs: options.baseBackoffMs ?? DEFAULT_RETRY_POLICY.baseBackoffMs,
@@ -820,6 +825,30 @@ export class FiscalizationService {
    * profiles mutated by any other writer.
    */
   private resolveProvider(profile: FiscalProfileRow): FiscalizationProvider {
+    // A real provider is reachable only from a location the cloud has confirmed as live. This runs
+    // before the test override on purpose: the override stands in for the real provider, so the
+    // guard must cover it too.
+    if (profile.provider === 'http') {
+      const verdict = this.locationState.verdict(profile.location_id);
+      if (!verdict.real) {
+        if (verdict.reason === 'demo') {
+          // Demo: issue a clearly marked MOCK- document, never a real request.
+          this.warnForcedOnce(profile, verdict.reason);
+          this.providerCache.delete(profile.id);
+          return (this.forcedMock ??= new MockFiscalizationProvider());
+        }
+        // Not confirmed or confirmation too old: the location may be a real restaurant, and a
+        // MOCK- document there would look like a fiscal receipt that never was. Hold the document
+        // (retryable) until the cloud answers instead of faking success.
+        this.warnForcedOnce(profile, verdict.reason);
+        throw new FiscalProviderError(
+          'Status lokacije (demo ili stvarna) nije potvrđen od clouda; račun čeka potvrdu',
+          true,
+          'LOCATION_STATE_UNCONFIRMED'
+        );
+      }
+      this.forcedWarned.delete(profile.id);
+    }
     if (this.explicitProvider) return this.explicitProvider;
     const cached = this.providerCache.get(profile.id);
     if (cached && cached.kind === profile.provider) return cached.provider;
@@ -829,6 +858,21 @@ export class FiscalizationService {
         : new MockFiscalizationProvider();
     this.providerCache.set(profile.id, { kind: profile.provider, provider });
     return provider;
+  }
+
+  /** True only when the cloud has said this location is a demo. */
+  isKnownDemoLocation(locationId: string): boolean {
+    return this.locationState.isKnownDemo(locationId);
+  }
+
+  /** Logs when a profile first lands on the guarded path, not on every document. */
+  private warnForcedOnce(profile: FiscalProfileRow, reason: string): void {
+    if (this.forcedWarned.get(profile.id) === reason) return;
+    this.forcedWarned.set(profile.id, reason);
+    this.logger.warn(
+      { profileId: profile.id, locationId: profile.location_id, reason },
+      'Fiscal profile is set to the real provider but the location is not confirmed live; the real provider is not used'
+    );
   }
 
   /** One worker tick: pick up due pending/failed_retryable documents and attempt delivery. */

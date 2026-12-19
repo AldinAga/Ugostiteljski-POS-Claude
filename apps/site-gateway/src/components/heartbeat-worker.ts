@@ -43,6 +43,11 @@ export interface HeartbeatWorkerConfig {
   /** Offline-paired ids this beat reported that the cloud answered WITHOUT listing them. */
   offlineNotLinked?: (ids: string[]) => Promise<void> | void;
   /**
+   * The answer's `fiscalLocations` (per location: demo or live), handed over untouched; the callee
+   * validates it. Called only when the field is present, so an older cloud changes nothing here.
+   */
+  applyFiscalLocations?: (raw: unknown) => void;
+  /**
    * The cloud revoked this gateway (401 with code DEVICE_REVOKED). The caller records the
    * revoked state; the worker then stops, since the credential will never work again.
    */
@@ -204,6 +209,7 @@ export class HeartbeatWorker {
         nextHeartbeatSec?: unknown;
         revokedTerminalIds?: unknown;
         linkedOfflineTerminalIds?: unknown;
+        fiscalLocations?: unknown;
       } | null;
 
       const next = body?.nextHeartbeatSec;
@@ -212,6 +218,14 @@ export class HeartbeatWorker {
       }
 
       this.logger.debug({ endpoint: this.cfg.endpointUrl }, 'Heartbeat delivered');
+
+      if (body?.fiscalLocations !== undefined && this.cfg.applyFiscalLocations) {
+        try {
+          this.cfg.applyFiscalLocations(body.fiscalLocations);
+        } catch (error) {
+          this.logger.error({ err: error }, 'Failed to store the fiscal location state');
+        }
+      }
 
       const revoked = Array.isArray(body?.revokedTerminalIds)
         ? body.revokedTerminalIds.filter((id): id is string => typeof id === 'string')

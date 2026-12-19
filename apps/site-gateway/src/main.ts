@@ -27,6 +27,10 @@ import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
+import {
+  FiscalLocationState,
+  parseFiscalLocations,
+} from './components/fiscal/fiscal-location-state.js';
 import { AnnounceWorker } from './components/announce-worker.js';
 import { ClaimWatcher } from './components/claim-watcher.js';
 import { dockerAddressWarning, lanUrls, routeAddress } from './components/lan-urls.js';
@@ -408,6 +412,8 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
           revokeTerminals: (cloudIds) => applyRevokedTerminals(db, devicePairing, logger, cloudIds),
           linkOfflineTerminals: (ids) => applyLinkedOfflineTerminals(db, logger, ids),
           offlineNotLinked: (ids) => applyUnlinkedOfflineTerminals(db, logger, ids),
+          applyFiscalLocations: (raw) =>
+            new FiscalLocationState(db).record(parseFiscalLocations(raw)),
         })
       : null;
 
