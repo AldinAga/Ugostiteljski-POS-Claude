@@ -4,7 +4,10 @@ import { installAudioUnlock } from './sound';
 describe('installAudioUnlock', () => {
   it('creates and resumes the AudioContext on the first gesture only', () => {
     const resume = vi.fn();
-    const ctor = vi.fn(() => ({ state: 'suspended', resume }));
+    // vitest 4: a mock called with `new` needs a function or class implementation, not an arrow.
+    const ctor = vi.fn(function () {
+      return { state: 'suspended', resume };
+    });
     vi.stubGlobal('AudioContext', ctor);
     (window as unknown as { AudioContext: unknown }).AudioContext = ctor;
 

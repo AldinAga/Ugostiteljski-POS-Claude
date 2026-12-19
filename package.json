@@ -37,6 +37,7 @@
       "@pos/owner-mobile>@types/react": "~18.2.79",
       "multer": ">=2.5.0",
       "ws": ">=8.23.0",
+      "vite": "^6.4.6",
       "@platform/fiscal-rs": "file:vendor/platform/platform-fiscal-rs-0.1.1.tgz",
       "@platform/licensing": "file:vendor/platform/platform-licensing-0.3.0.tgz",
       "@platform/onboarding": "file:vendor/platform/platform-onboarding-0.1.0.tgz",
@@ -96,15 +97,6 @@
         "CVE-2023-54404",
         "CVE-2025-71329",
         "CVE-2025-71330",
-        "CVE-2026-104848",
-        "CVE-2026-104849",
-        "CVE-2026-112942",
-        "CVE-2026-112943",
-        "CVE-2026-112944",
-        "CVE-2026-112945",
-        "CVE-2026-112946",
-        "CVE-2026-112949",
-        "CVE-2026-140097",
         "CVE-2026-118764",
         "CVE-2026-118773",
         "CVE-2026-126066",
@@ -134,18 +126,13 @@
         "CVE-2026-31808",
         "CVE-2026-32630",
         "CVE-2026-35515",
-        "CVE-2026-39365",
         "CVE-2026-41907",
-        "CVE-2026-47429",
-        "CVE-2026-53571",
-        "CVE-2026-53632",
         "CVE-2026-53655",
         "CVE-2026-59871",
         "CVE-2026-59873",
         "CVE-2026-59874",
         "CVE-2026-59875",
-        "CVE-2026-73566",
-        "CVE-2026-84373"
+        "CVE-2026-73566"
       ]
     }
   }
