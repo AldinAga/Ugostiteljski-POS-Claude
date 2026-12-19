@@ -3,6 +3,7 @@
 // no cloud-api, no database, so the measurement depends on the bundle and not on a backend.
 //
 //   node lighthouse/mock-server.mjs [port]     (cwd: apps/guest-web, after `pnpm build`)
+/* global process, Buffer, console */
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
