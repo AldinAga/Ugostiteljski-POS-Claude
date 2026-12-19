@@ -4,37 +4,57 @@ import * as schema from '../../database/schema';
 
 export interface ItemBalance {
   orderItemId: string;
-  /** The line's share of the bill: what split-by-items may charge for it (see effectiveLineTotals). */
+  /** What this line is worth now: what was charged to it plus what it may still take. */
   lineTotalMinor: number;
   allocatedMinor: number;
   remainingMinor: number;
 }
 
 /**
- * Spreads the bill's total over its lines in proportion to their own totals (largest remainder,
- * ties by id), so the effective amounts add up to `orderTotalMinor` EXACTLY. Whatever sits between
- * the sum of the lines and the bill total (an order-level discount lowers it, a surcharge raises
- * it) is thereby shared by the lines instead of being left for whoever pays last, and the lines
- * can never be allocated more than the bill is worth. With no difference every line keeps its
- * own total. BigInt: total * line overflows a double well within integer-minor range.
+ * What every line is worth, given that the bill as a whole is worth `targetMinor` and some lines
+ * already took `allocatedMinor` (captured payments). Pure.
+ *
+ * The target is spread over the lines in proportion to their own totals (largest remainder, ties
+ * by id), so an order-level discount, or a surcharge, is shared by the lines instead of being left
+ * for whoever pays last. A line that was already charged MORE than its proportional share (it was
+ * paid in full before the discount landed) is settled at what it was charged and takes no part in
+ * the spread; the others then carry the whole difference. That is what keeps "comp the rest"
+ * working after one line is paid, and it is stable: paying a line exactly what it still owes
+ * changes nobody's share. The result adds up to `targetMinor` unless the settled lines alone
+ * already exceed it. BigInt: target * line overflows a double well within integer-minor range.
  */
 export function effectiveLineTotals(
-  lines: Array<{ id: string; lineTotalMinor: number }>,
-  orderTotalMinor: number
+  lines: Array<{ id: string; lineTotalMinor: number; allocatedMinor: number }>,
+  targetMinor: number
 ): Map<string, number> {
   const out = new Map<string, number>();
-  const sum = lines.reduce((s, l) => s + l.lineTotalMinor, 0);
-  if (sum <= 0) {
-    for (const l of lines) out.set(l.id, 0);
-    return out;
+  const target = Math.max(0, targetMinor);
+  let free = lines.filter((l) => l.lineTotalMinor > 0);
+  const settled = lines.filter((l) => l.lineTotalMinor <= 0);
+  for (;;) {
+    const settledSum = settled.reduce((s, l) => s + l.allocatedMinor, 0);
+    const x = BigInt(Math.max(0, target - settledSum));
+    const weight = BigInt(free.reduce((s, l) => s + l.lineTotalMinor, 0));
+    if (!free.length || weight === 0n) break;
+    // charged > proportional share, compared without rounding: p * W > X * L
+    const over = free.filter(
+      (l) => BigInt(l.allocatedMinor) * weight > x * BigInt(l.lineTotalMinor)
+    );
+    if (!over.length) break;
+    settled.push(...over);
+    free = free.filter((l) => !over.includes(l));
   }
-  const total = BigInt(Math.max(0, orderTotalMinor));
-  const bigSum = BigInt(sum);
-  const parts = lines.map((l) => {
-    const num = total * BigInt(l.lineTotalMinor);
-    return { id: l.id, floor: num / bigSum, rem: num % bigSum };
+  for (const l of settled) out.set(l.id, l.allocatedMinor);
+
+  const x = BigInt(Math.max(0, target - settled.reduce((s, l) => s + l.allocatedMinor, 0)));
+  const weight = BigInt(free.reduce((s, l) => s + l.lineTotalMinor, 0));
+  const parts = free.map((l) => {
+    const num = x * BigInt(l.lineTotalMinor);
+    return weight === 0n
+      ? { id: l.id, floor: 0n, rem: 0n }
+      : { id: l.id, floor: num / weight, rem: num % weight };
   });
-  let left = total - parts.reduce((s, p) => s + p.floor, 0n);
+  let left = weight === 0n ? 0n : x - parts.reduce((s, p) => s + p.floor, 0n);
   const order = [...parts].sort((a, b) =>
     a.rem === b.rem ? (a.id < b.id ? -1 : 1) : a.rem > b.rem ? -1 : 1
   );
@@ -46,9 +66,14 @@ export function effectiveLineTotals(
 }
 
 /**
- * Per-line balances of one order, tenant-scoped. The remaining amount comes ONLY from allocations
- * of CAPTURED payments (a voided payment frees its lines by itself) and only from rows that name
- * the line; a plain full-amount payment (no allocations) takes nothing from any line.
+ * Per-line balances of one order, tenant-scoped. Allocations count only from CAPTURED payments (a
+ * voided payment frees its lines by itself) and only rows that name a line.
+ *
+ * What the lines may share is the bill's own worth minus what was paid WITHOUT naming a line:
+ *  - the base is the smaller of the order total and the sum of the lines, so a tip (which
+ *    recalculateTotals adds to total_minor) is never spread over the lines;
+ *  - a whole-amount payment (seed, demo, old sync, "pay the rest") lowers it by its amount, so the
+ *    sum of what lines may still take never exceeds what the bill still owes.
  * Returns null when the order does not exist under this tenant.
  */
 export async function loadItemBalances(
@@ -57,7 +82,7 @@ export async function loadItemBalances(
 ): Promise<ItemBalance[] | null> {
   const { orderId, tenantId } = args;
   const [order] = await db
-    .select({ totalMinor: schema.orders.totalMinor })
+    .select({ totalMinor: schema.orders.totalMinor, paidMinor: schema.orders.paidMinor })
     .from(schema.orders)
     .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
     .limit(1);
@@ -79,7 +104,7 @@ export async function loadItemBalances(
   const allocated = await db
     .select({
       orderItemId: schema.paymentAllocations.orderItemId,
-      sum: sql<number>`COALESCE(SUM(${schema.paymentAllocations.amountMinor}), 0)::int`,
+      sum: sql<string>`COALESCE(SUM(${schema.paymentAllocations.amountMinor}), 0)::bigint`,
     })
     .from(schema.paymentAllocations)
     .innerJoin(schema.payments, eq(schema.payments.id, schema.paymentAllocations.paymentId))
@@ -96,21 +121,30 @@ export async function loadItemBalances(
   const byItem = new Map<string, number>(
     allocated.map((r: any) => [r.orderItemId as string, Number(r.sum)])
   );
+  const onLines = [...byItem.values()].reduce((s, v) => s + v, 0);
 
-  const effective = effectiveLineTotals(items, order.totalMinor);
-  return items.map((i: any) => {
-    const lineTotalMinor = effective.get(i.id) ?? 0;
-    const allocatedMinor = byItem.get(i.id) ?? 0;
+  const lines = items.map((i: any) => ({
+    id: i.id as string,
+    lineTotalMinor: i.lineTotalMinor as number,
+    allocatedMinor: byItem.get(i.id) ?? 0,
+  }));
+  const linesSum = lines.reduce((s: number, l: any) => s + l.lineTotalMinor, 0);
+  const wholeAmountPaid = Math.max(0, order.paidMinor - onLines);
+  const base = Math.max(0, Math.min(order.totalMinor, linesSum) - wholeAmountPaid);
+
+  const effective = effectiveLineTotals(lines, base);
+  return lines.map((l: any) => {
+    const lineTotalMinor = effective.get(l.id) ?? l.allocatedMinor;
     return {
-      orderItemId: i.id,
+      orderItemId: l.id,
       lineTotalMinor,
-      allocatedMinor,
-      remainingMinor: lineTotalMinor - allocatedMinor,
+      allocatedMinor: l.allocatedMinor,
+      remainingMinor: Math.max(0, lineTotalMinor - l.allocatedMinor),
     };
   });
 }
 
-/** Captured allocations that name a line of this order: the cheap "does split-by-items apply" probe. */
+/** Captured allocations naming a line of this order (all lines, or just `orderItemIds`). */
 export async function itemAllocatedMinor(
   db: any,
   args: { orderId: string; tenantId: string; orderItemIds?: string[] }
@@ -122,10 +156,13 @@ export async function itemAllocatedMinor(
     eq(schema.payments.tenantId, args.tenantId),
     eq(schema.payments.status, 'captured'),
   ];
-  if (args.orderItemIds)
+  if (args.orderItemIds) {
     preds.push(inArray(schema.paymentAllocations.orderItemId, args.orderItemIds));
+  }
   const [row] = await db
-    .select({ sum: sql<number>`COALESCE(SUM(${schema.paymentAllocations.amountMinor}), 0)::int` })
+    .select({
+      sum: sql<string>`COALESCE(SUM(${schema.paymentAllocations.amountMinor}), 0)::bigint`,
+    })
     .from(schema.paymentAllocations)
     .innerJoin(schema.payments, eq(schema.payments.id, schema.paymentAllocations.paymentId))
     .where(and(...preds));
@@ -133,18 +170,24 @@ export async function itemAllocatedMinor(
 }
 
 /**
- * Called inside the transaction of anything that changes a bill's lines or total AFTER the order
- * row was claimed (discount, line quantity, new line): when part of a line is already paid, the
- * change must not leave the line worth less than what was charged against it. A bill with no
- * line allocations costs one cheap query and is never refused here.
+ * Lowering a line (quantity) below what was already charged to it is refused. Only the change
+ * that takes the line from covered to uncovered is: a line an offline payment already
+ * overshot (sync never refuses money) does not block every later edit of the bill. Call after the
+ * order row is claimed, so no payer can slip an allocation in between.
  */
-export async function assertNoItemOverAllocated(
+export async function assertLineStaysCovered(
   db: any,
-  args: { orderId: string; tenantId: string }
+  args: {
+    orderId: string;
+    tenantId: string;
+    orderItemId: string;
+    oldLineTotalMinor: number;
+    newLineTotalMinor: number;
+  }
 ): Promise<void> {
-  if ((await itemAllocatedMinor(db, args)) === 0) return;
-  const balances = await loadItemBalances(db, args);
-  if (balances?.some((b) => b.remainingMinor < 0)) {
+  if (args.newLineTotalMinor >= args.oldLineTotalMinor) return;
+  const charged = await itemAllocatedMinor(db, { ...args, orderItemIds: [args.orderItemId] });
+  if (charged > 0 && args.oldLineTotalMinor >= charged && args.newLineTotalMinor < charged) {
     throw new ConflictException(
       'Izmena bi spustila vrednost stavke ispod već plaćenog iznosa — poništite uplatu stavke prvo'
     );

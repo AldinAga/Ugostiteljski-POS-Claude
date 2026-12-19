@@ -10,7 +10,7 @@ import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
 import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
-import { assertNoItemOverAllocated, itemAllocatedMinor, loadItemBalances } from './item-balances';
+import { assertLineStaysCovered, itemAllocatedMinor, loadItemBalances } from './item-balances';
 import { closeOrderIfFullyPaid, orderIsOpen, releaseTableIfNoOpenBill } from './close-order';
 import { GUEST_ORDER_ADOPTED_MESSAGE } from './order-adoption.constants';
 
@@ -36,6 +36,20 @@ export class OrderNotOpenError extends BadRequestException {}
 export class OrderItemNotFoundError extends NotFoundException {
   constructor() {
     super('Stavka nije pronađena');
+  }
+}
+
+/**
+ * voidItem refused a line that has a captured payment allocation (split by items). 409 with a
+ * stable `code` over HTTP; a distinct class so the sync path can tell "no retry can ever apply
+ * this" (the payment must be voided first) from a transient failure.
+ */
+export class ItemHasPaymentError extends ConflictException {
+  constructor() {
+    super({
+      code: 'ItemHasPayment',
+      message: 'Stavka je plaćena (delimično ili u celosti) — prvo poništite uplatu te stavke',
+    });
   }
 }
 
@@ -1035,9 +1049,7 @@ export class OrderService {
       // payment is voided first. The order row is claimed above, so no new allocation can land
       // between this read and the void below.
       if ((await itemAllocatedMinor(tx, { orderId, tenantId, orderItemIds: [itemId] })) > 0) {
-        throw new ConflictException(
-          'Stavka je plaćena (delimično ili u celosti) — prvo poništite uplatu te stavke'
-        );
+        throw new ItemHasPaymentError();
       }
       const now = new Date();
       const [item] = await tx
@@ -1254,6 +1266,16 @@ export class OrderService {
           priceDeltaMinor: m.priceDeltaMinor,
           quantity: m.quantity,
         })),
+      });
+
+      // Split by items: the line may not drop below what was already charged to it. The order row
+      // was claimed above, so no payer can slip an allocation in between this read and the write.
+      await assertLineStaysCovered(tx, {
+        orderId,
+        tenantId,
+        orderItemId: itemId,
+        oldLineTotalMinor: item.lineTotalMinor,
+        newLineTotalMinor: totals.totalMinor,
       });
 
       // The claim: the quantity and status the checks above read. A concurrent change (the kitchen
@@ -1540,7 +1562,7 @@ export class OrderService {
     // neither written here nor read ahead of time: the total adds the row's tip
     // at write time. Writing back a tip read earlier lost a concurrent payment's
     // tip increment.
-    const [updated] = await client
+    await client
       .update(schema.orders)
       .set({
         subtotalMinor: totals.subtotalMinor,
@@ -1549,13 +1571,7 @@ export class OrderService {
         totalMinor: sql`${totals.totalMinor} + ${schema.orders.tipMinor}`,
         updatedAt: new Date(),
       })
-      .where(eq(schema.orders.id, orderId))
-      .returning({ tenantId: schema.orders.tenantId });
-    // Every caller claimed the order row first, so no payer can slip an allocation in between.
-    // A change that leaves a line worth less than what was already charged to it is refused.
-    if (updated?.tenantId) {
-      await assertNoItemOverAllocated(client, { orderId, tenantId: updated.tenantId });
-    }
+      .where(eq(schema.orders.id, orderId));
   }
 
   /**

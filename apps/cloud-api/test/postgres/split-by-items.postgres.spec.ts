@@ -2,7 +2,12 @@ import * as crypto from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { PaymentService } from '../../src/modules/payments/payment.service';
-import { OrderService } from '../../src/modules/orders/order.service';
+import { CapturePaymentDto } from '../../src/modules/payments/payment.dto';
+import { OrderController } from '../../src/modules/orders/order.controller';
+import { ParseUUIDPipe } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { ItemHasPaymentError, OrderService } from '../../src/modules/orders/order.service';
 import * as itemBalances from '../../src/modules/orders/item-balances';
 import { effectiveLineTotals } from '../../src/modules/orders/item-balances';
 import { requireRealConcurrency } from './concurrency-guard';
@@ -139,7 +144,8 @@ describe('Split by items (PaymentService + OrderService) on Postgres', () => {
         orderItemId: null,
         amountMinor: 700,
       });
-      expect(await remaining(b)).toEqual([1000, 500]);
+      // a whole-amount payment names no line: lines share what the bill still owes (1500 - 700)
+      expect((await remaining(b)).reduce((s, v) => s + v, 0)).toBe(800);
       expect((await orderRow(b)).paidMinor).toBe(700);
     });
 
@@ -323,28 +329,58 @@ describe('Split by items (PaymentService + OrderService) on Postgres', () => {
       });
     });
 
-    it('a discount that would put a line under what was charged to it is a 409 and changes nothing', async () => {
+    it('a line an offline payment already overshot does not block later edits of the bill', async () => {
       const b = await seedBill([1000, 1000]);
+      await db
+        .update(schema.orderItems)
+        .set({ quantity: 2, unitPriceMinor: 500 })
+        .where(eq(schema.orderItems.id, b.items[0]));
       await pay(b, [{ orderItemId: b.items[0], amountMinor: 1000 }]);
-      // a 50% discount halves each line to 500, below the 1000 already charged to line 0
-      await expect(
-        payments.applyDiscount({
-          tenantId: b.tenantId,
-          orderId: b.orderId,
-          name: 'Pola cene',
-          percentBps: 5000,
-        })
-      ).rejects.toMatchObject({ status: 409 });
-      expect((await orderRow(b)).totalMinor).toBe(2000);
-      const n = (
-        await db.execute(
-          sql`SELECT count(*)::int AS n FROM discounts WHERE order_id = ${b.orderId}`
-        )
-      ).rows[0].n;
-      expect(n).toBe(0);
+      await pay(b, [{ orderItemId: b.items[0], amountMinor: 200 }], 200, {
+        enforceRemaining: false,
+      });
+      // the line is already over-charged (1200 on 1000): lowering it is not what broke it
+      await orders.updateItemQuantity(b.orderId, b.items[0], 1, {
+        tenantId: b.tenantId,
+        allowReduceSent: true,
+      });
     });
 
-    it('a discount that leaves every line above its charge goes through', async () => {
+    it('comp the rest after one line is paid in full goes through and closes the bill', async () => {
+      const b = await seedBill([1000, 1000]);
+      await pay(b, [{ orderItemId: b.items[0], amountMinor: 1000 }]);
+      // capped at total - paid = 1000: the whole remainder is comped
+      await payments.applyDiscount({
+        tenantId: b.tenantId,
+        orderId: b.orderId,
+        name: 'Komp ostatka',
+        amountMinor: 5000,
+      });
+      const o = await orderRow(b);
+      expect(o.totalMinor).toBe(1000);
+      expect(o.paidMinor).toBe(1000);
+      expect(o.status).toBe('closed');
+    });
+
+    it('a discount after a paid line lands on the UNPAID lines only', async () => {
+      const b = await seedBill([1000, 1000]);
+      await pay(b, [{ orderItemId: b.items[0], amountMinor: 1000 }]);
+      await payments.applyDiscount({
+        tenantId: b.tenantId,
+        orderId: b.orderId,
+        name: 'Popust',
+        amountMinor: 300,
+      });
+      expect((await orderRow(b)).totalMinor).toBe(1700);
+      expect(await balances(b)).toEqual([
+        { orderItemId: b.items[0], lineTotalMinor: 1000, allocatedMinor: 1000, remainingMinor: 0 },
+        { orderItemId: b.items[1], lineTotalMinor: 700, allocatedMinor: 0, remainingMinor: 700 },
+      ]);
+      await pay(b, [{ orderItemId: b.items[1], amountMinor: 700 }]);
+      expect((await orderRow(b)).status).toBe('closed');
+    });
+
+    it('a discount after a PARTLY paid line is shared by what is still owed, nobody goes negative', async () => {
       const b = await seedBill([1000, 1000]);
       await pay(b, [{ orderItemId: b.items[0], amountMinor: 400 }]);
       await payments.applyDiscount({
@@ -353,16 +389,18 @@ describe('Split by items (PaymentService + OrderService) on Postgres', () => {
         name: '10%',
         percentBps: 1000,
       });
-      expect((await orderRow(b)).totalMinor).toBe(1800);
+      const rows = await balances(b);
+      expect(rows.every((r) => r.remainingMinor >= 0)).toBe(true);
+      expect(rows.reduce((s, r) => s + r.remainingMinor, 0)).toBe(1800 - 400);
     });
   });
 
   describe('invariant 7: an order-level discount is spread over the lines', () => {
     it('the effective line totals add up to the bill total exactly (largest remainder)', () => {
       const lines = [
-        { id: 'a', lineTotalMinor: 333 },
-        { id: 'b', lineTotalMinor: 333 },
-        { id: 'c', lineTotalMinor: 334 },
+        { id: 'a', lineTotalMinor: 333, allocatedMinor: 0 },
+        { id: 'b', lineTotalMinor: 333, allocatedMinor: 0 },
+        { id: 'c', lineTotalMinor: 334, allocatedMinor: 0 },
       ];
       for (const total of [1000, 999, 950, 1, 0, 1234]) {
         const eff = effectiveLineTotals(lines, total);
@@ -370,6 +408,54 @@ describe('Split by items (PaymentService + OrderService) on Postgres', () => {
       }
       // no difference: every line keeps its own total
       expect([...effectiveLineTotals(lines, 1000).values()]).toEqual([333, 333, 334]);
+    });
+
+    it('a line charged more than its share is settled at the charge, the others carry the difference', () => {
+      const lines = [
+        { id: 'a', lineTotalMinor: 1000, allocatedMinor: 1000 },
+        { id: 'b', lineTotalMinor: 1000, allocatedMinor: 0 },
+      ];
+      expect(Object.fromEntries(effectiveLineTotals(lines, 1700))).toEqual({ a: 1000, b: 700 });
+      // target below what is already charged: nobody is asked for more
+      expect(Object.fromEntries(effectiveLineTotals(lines, 500))).toEqual({ a: 1000, b: 0 });
+    });
+
+    it('the spread is stable: paying a line exactly what it owes changes nobody share', () => {
+      const lines = [
+        { id: 'a', lineTotalMinor: 1000, allocatedMinor: 0 },
+        { id: 'b', lineTotalMinor: 500, allocatedMinor: 0 },
+        { id: 'c', lineTotalMinor: 250, allocatedMinor: 0 },
+      ];
+      const before = effectiveLineTotals(lines, 1417);
+      const paid = lines.map((l) => ({ ...l, allocatedMinor: before.get(l.id)! }));
+      expect(effectiveLineTotals(paid, 1417)).toEqual(before);
+    });
+
+    it('a tip in the order total is not spread over the lines', async () => {
+      const b = await seedBill([1000, 500]);
+      // what recalculateTotals leaves after a tip: total = lines + tip
+      await db
+        .update(schema.orders)
+        .set({ tipMinor: 200, totalMinor: 1700 })
+        .where(eq(schema.orders.id, b.orderId));
+      expect(await balances(b)).toEqual([
+        { orderItemId: b.items[0], lineTotalMinor: 1000, allocatedMinor: 0, remainingMinor: 1000 },
+        { orderItemId: b.items[1], lineTotalMinor: 500, allocatedMinor: 0, remainingMinor: 500 },
+      ]);
+    });
+
+    it('a whole-amount payment lowers what the lines may still take, so lines never promise more than is owed', async () => {
+      const b = await seedBill([1000, 500]);
+      await pay(b, undefined, 400);
+      const rows = await balances(b);
+      expect(rows.reduce((s, r) => s + r.remainingMinor, 0)).toBe(1100);
+      // the first line may take its share (733), not its list price
+      await expect(
+        pay(b, [{ orderItemId: b.items[0], amountMinor: rows[0].remainingMinor + 1 }])
+      ).rejects.toMatchObject({ status: 409 });
+      await pay(b, [{ orderItemId: b.items[0], amountMinor: rows[0].remainingMinor }]);
+      await pay(b, [{ orderItemId: b.items[1], amountMinor: rows[1].remainingMinor }]);
+      expect((await orderRow(b)).status).toBe('closed');
     });
 
     it('item balances after a real order discount sum to the discounted total', async () => {
@@ -467,12 +553,69 @@ describe('Split by items (PaymentService + OrderService) on Postgres', () => {
           amountMinor: 0,
         })
       ).rejects.toBeDefined();
+    });
+
+    it('an insert that leaves tenant_id out (the previous release, or a rollback) still lands, with the payment tenant', async () => {
+      const b = await seedBill([1000]);
+      const p = await pay(b, undefined, 100);
+      const res = await db.execute(
+        sql`INSERT INTO payment_allocations (payment_id, order_id, amount_minor)
+            VALUES (${p.id}, ${b.orderId}, 5) RETURNING tenant_id`
+      );
+      expect(res.rows[0].tenant_id).toBe(b.tenantId);
+    });
+
+    it('tenant_id is NOT NULL', async () => {
+      const res = await db.execute(
+        sql`SELECT is_nullable FROM information_schema.columns
+            WHERE table_name = 'payment_allocations' AND column_name = 'tenant_id'`
+      );
+      expect(res.rows[0].is_nullable).toBe('NO');
+    });
+  });
+
+  describe('replay of the same payment id', () => {
+    it('with other lines is a 409, with the same lines it replays, a whole-amount row matches any', async () => {
+      const b = await seedBill([1000, 500]);
+      const id = crypto.randomUUID();
+      const first = await pay(b, [{ orderItemId: b.items[0], amountMinor: 300 }], 300, { id });
+      const again = await pay(b, [{ orderItemId: b.items[0], amountMinor: 300 }], 300, { id });
+      expect(again.id).toBe(first.id);
       await expect(
-        db.execute(
-          sql`INSERT INTO payment_allocations (payment_id, order_id, amount_minor)
-              VALUES (${p.id}, ${b.orderId}, 5)`
-        )
-      ).rejects.toBeDefined();
+        pay(b, [{ orderItemId: b.items[1], amountMinor: 300 }], 300, { id })
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(pay(b, undefined, 300, { id })).rejects.toMatchObject({ status: 409 });
+      expect(await paymentCount(b)).toBe(1);
+
+      const wholeId = crypto.randomUUID();
+      await pay(b, undefined, 100, { id: wholeId });
+      const replay = await pay(b, [{ orderItemId: b.items[0], amountMinor: 100 }], 100, {
+        id: wholeId,
+      });
+      expect(replay.id).toBe(wholeId);
+    });
+  });
+
+  describe('input limits', () => {
+    it('amounts past int4 are refused by the DTO, not by Postgres', async () => {
+      const dto = plainToInstance(CapturePaymentDto, {
+        tenantId: crypto.randomUUID(),
+        locationId: crypto.randomUUID(),
+        orderId: crypto.randomUUID(),
+        amountMinor: 2_147_483_648,
+        allocations: [{ orderItemId: crypto.randomUUID(), amountMinor: 2_147_483_648 }],
+      });
+      const text = JSON.stringify(await validate(dto, { whitelist: true }));
+      expect(text).toContain('amountMinor must not be greater than 2147483647');
+      expect(text.match(/must not be greater than 2147483647/g)).toHaveLength(2);
+    });
+
+    it('GET item-balances rejects a non-UUID id before it reaches a uuid column', () => {
+      const pipes = Reflect.getMetadata('__routeArguments__', OrderController, 'itemBalances');
+      const found = Object.values(pipes as Record<string, any>).some((a: any) =>
+        (a.pipes ?? []).some((p: any) => p === ParseUUIDPipe || p instanceof ParseUUIDPipe)
+      );
+      expect(found).toBe(true);
     });
   });
 
@@ -537,40 +680,52 @@ describe('Split by items (PaymentService + OrderService) on Postgres', () => {
       expect(await remaining(b)).toEqual([0, 500]);
     });
 
-    it('a payer and a void of the same line never both win', async () => {
-      for (let i = 0; i < 6; i++) {
-        const b = await seedBill([300, 300]);
-        const results = await Promise.allSettled([
-          new PaymentService(db).capturePayment({
-            tenantId: b.tenantId,
-            locationId: b.locationId,
-            orderId: b.orderId,
-            methodType: 'cash',
-            amountMinor: 100,
-            allocations: [{ orderItemId: b.items[0], amountMinor: 100 }],
-          }),
-          new OrderService(db as any).voidItem(b.orderId, b.items[0], {
-            tenantId: b.tenantId,
-            allowSent: true,
-          }),
-        ]);
-        const [item] = await db
-          .select()
-          .from(schema.orderItems)
-          .where(eq(schema.orderItems.id, b.items[0]));
-        const allocated = Number(
-          (
-            await db.execute(
-              sql`SELECT COALESCE(SUM(a.amount_minor),0)::int AS n
-                  FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
-                  WHERE a.order_item_id = ${b.items[0]} AND p.status = 'captured'`
-            )
-          ).rows[0].n
+    it('a void that starts while a payer is mid-capture waits for it and is then refused (deterministic)', async () => {
+      const b = await seedBill([300, 300]);
+      // The payer is held right after it read the balance (it holds the order-row claim by then).
+      // The void starts only once the payer is parked there, so the order of events is fixed:
+      // with the claim the void blocks and, after the payer commits, finds the allocation;
+      // without it the void sails through and the payer commits an allocation on a voided line.
+      let parked!: () => void;
+      const payerParked = new Promise<void>((r) => (parked = r));
+      const real = itemBalances.loadItemBalances;
+      jest.spyOn(itemBalances, 'loadItemBalances').mockImplementation(async (...a: any[]) => {
+        const rows = await (real as any)(...a);
+        parked();
+        await new Promise((r) => setTimeout(r, 400));
+        return rows;
+      });
+      const payer = new PaymentService(db).capturePayment({
+        tenantId: b.tenantId,
+        locationId: b.locationId,
+        orderId: b.orderId,
+        methodType: 'cash',
+        amountMinor: 100,
+        allocations: [{ orderItemId: b.items[0], amountMinor: 100 }],
+      });
+      await payerParked;
+      const voided = new OrderService(db as any)
+        .voidItem(b.orderId, b.items[0], { tenantId: b.tenantId, allowSent: true })
+        .then(
+          () => 'voided',
+          (e) => e
         );
-        // a voided line must carry no captured allocation, whichever call got there first
-        expect(item.status === 'voided' && allocated > 0).toBe(false);
-        expect(results.filter((r) => r.status === 'fulfilled').length).toBeGreaterThanOrEqual(1);
-      }
+      const [paid, voidResult] = await Promise.all([
+        payer.then(
+          (p) => p,
+          (e) => e
+        ),
+        voided,
+      ]);
+      jest.restoreAllMocks();
+
+      expect(paid.id).toBeDefined();
+      expect(voidResult).toBeInstanceOf(ItemHasPaymentError);
+      const [item] = await db
+        .select()
+        .from(schema.orderItems)
+        .where(eq(schema.orderItems.id, b.items[0]));
+      expect(item.status).not.toBe('voided');
     });
   });
 });

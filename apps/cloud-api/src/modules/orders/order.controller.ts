@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -96,7 +97,7 @@ export class OrderController {
     status: 200,
     description: 'Niz { orderItemId, lineTotalMinor, allocatedMinor, remainingMinor }',
   })
-  async itemBalances(@Param('id') id: string, @Req() request: any) {
+  async itemBalances(@Param('id', ParseUUIDPipe) id: string, @Req() request: any) {
     return this.orderService.getItemBalances(id, request.tenantId);
   }
 

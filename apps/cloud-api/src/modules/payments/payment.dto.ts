@@ -53,6 +53,9 @@ export class CreatePaymentMethodDto {
   settings?: Record<string, unknown>;
 }
 
+/** The columns are integer (int4): a larger amount would be a Postgres error, i.e. a 500. */
+const INT4_MAX = 2_147_483_647;
+
 export class AllocationDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -62,6 +65,7 @@ export class AllocationDto {
   @ApiProperty({ description: 'Iznos u minor jedinicama (veći od nule)' })
   @IsInt()
   @Min(1)
+  @Max(INT4_MAX)
   amountMinor!: number;
 }
 
@@ -91,6 +95,7 @@ export class CapturePaymentDto {
   @ApiProperty({ description: 'Iznos naplate u minor jedinicama' })
   @IsInt()
   @Min(0)
+  @Max(INT4_MAX)
   amountMinor!: number;
 
   @ApiPropertyOptional({ description: 'Napojnica u minor jedinicama' })

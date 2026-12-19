@@ -61,7 +61,7 @@ describe('PaymentService', () => {
       { orderItemId: 'item-1', lineTotalMinor: 500, allocatedMinor: 0, remainingMinor: 500 },
       { orderItemId: 'item-2', lineTotalMinor: 500, allocatedMinor: 0, remainingMinor: 500 },
     ]);
-    overAllocatedSpy = jest.spyOn(itemBalances, 'assertNoItemOverAllocated').mockResolvedValue();
+    overAllocatedSpy = jest.spyOn(itemBalances, 'assertLineStaysCovered').mockResolvedValue();
   });
   afterEach(() => {
     balancesSpy.mockRestore();

@@ -150,7 +150,7 @@ describe('OrderService', () => {
   let overAllocatedSpy: jest.SpyInstance;
   beforeEach(() => {
     allocatedSpy = jest.spyOn(itemBalances, 'itemAllocatedMinor').mockResolvedValue(0);
-    overAllocatedSpy = jest.spyOn(itemBalances, 'assertNoItemOverAllocated').mockResolvedValue();
+    overAllocatedSpy = jest.spyOn(itemBalances, 'assertLineStaysCovered').mockResolvedValue();
   });
   afterEach(() => {
     allocatedSpy.mockRestore();

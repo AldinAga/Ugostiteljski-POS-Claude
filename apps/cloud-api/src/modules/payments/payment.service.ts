@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
-import { assertNoItemOverAllocated, loadItemBalances } from '../orders/item-balances';
+import { loadItemBalances } from '../orders/item-balances';
 import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
 
@@ -231,6 +231,25 @@ export class PaymentService {
         (existing.cashSessionId ?? null) !== (data.cashSessionId ?? null)
       ) {
         throw new ConflictException('Plaćanje sa ovim ID-jem već postoji sa drugim podacima');
+      }
+      // A payment that paid specific lines is not "the same payment" when asked again with other
+      // lines. One stored as a whole-amount row matches any request: that is also what an offline
+      // payment whose attribution was unusable falls back to, and its redelivery must replay.
+      const stored = await this.db
+        .select({
+          orderItemId: schema.paymentAllocations.orderItemId,
+          amountMinor: schema.paymentAllocations.amountMinor,
+        })
+        .from(schema.paymentAllocations)
+        .where(eq(schema.paymentAllocations.paymentId, existing.id));
+      const storedItems = stored.filter((a: any) => a.orderItemId);
+      if (storedItems.length) {
+        const key = (a: { orderItemId?: string | null; amountMinor: number }) =>
+          `${a.orderItemId}:${a.amountMinor}`;
+        const want = (data.allocations ?? []).map(key).sort().join('|');
+        if (want !== storedItems.map(key).sort().join('|')) {
+          throw new ConflictException('Plaćanje sa ovim ID-jem već postoji sa drugim stavkama');
+        }
       }
       return this.findPayment(existing.id, data.tenantId);
     };
@@ -1178,10 +1197,6 @@ export class PaymentService {
           .where(
             and(eq(schema.orders.id, data.orderId), eq(schema.orders.tenantId, data.tenantId))
           );
-        // The order row is claimed above, so no payer can slip an allocation in between: a
-        // discount that would leave a line worth less than what was already charged to it is
-        // refused (the whole transaction, discount row included, rolls back).
-        await assertNoItemOverAllocated(tx, { orderId: data.orderId, tenantId: data.tenantId });
         // A discount capped at the remaining balance ("comp the rest") makes
         // paid == total. No payment can close that order any more (each needs
         // amount > 0 and paid + amount <= total), so the discount closes it.
