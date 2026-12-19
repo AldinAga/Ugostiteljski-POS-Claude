@@ -61,7 +61,28 @@ const report = (groupBy: string, over: Record<string, unknown> = {}) => ({
       marginPctBps: null,
       costStatus: 'legacy',
     }),
+    // PR #151, storno of a whole bill. Written off: cost stays, revenue 0, margin negative, no percent.
+    row({
+      groupKey: 'p6',
+      groupLabel: 'Otpisano',
+      revenueMinor: '0',
+      revenueWithCostMinor: '0',
+      cogsNetMinor: '40000',
+      marginMinor: '-40000',
+      marginPctBps: null,
+    }),
+    // Restocked: the cost leaves too, so the group is neutral.
+    row({
+      groupKey: 'p7',
+      groupLabel: 'Vraćeno na stanje',
+      revenueMinor: '0',
+      revenueWithCostMinor: '0',
+      cogsNetMinor: '0',
+      marginMinor: '0',
+      marginPctBps: null,
+    }),
   ],
+  refunded: { items: 3, revenueMinor: '120000' },
   coverage: { items: 9, revenueMinor: '877700', byStatus: {} },
   coverageWarning: {
     itemsWithoutCost: 4,
@@ -127,6 +148,22 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     await expect(page.getByTestId('cogs-partial-refunds')).toContainText('1.500,00');
     await expect(page.getByTestId('cogs-card-writeoff')).toContainText('700,00');
     await expect(page.getByTestId('cogs-card-cogs')).not.toContainText('700,00');
+    await expect(page.getByTestId('cogs-card-writeoff')).toContainText('već uračunato');
+
+    // refunded block is its own notice, never part of revenue
+    await expect(page.getByTestId('cogs-refunded')).toContainText('Stornirano: 3 stavki, 1.200,00');
+    await expect(page.getByTestId('cogs-card-revenue')).not.toContainText('1.200,00');
+
+    // written off: minus sign, "gubitak" for screen readers, no percent
+    const wo = table.getByRole('row', { name: /Otpisano/ });
+    await expect(wo).toContainText('-400,00');
+    await expect(wo).toContainText('gubitak');
+    await expect(wo).toContainText('nema prihoda');
+
+    // restocked: neutral zero margin, nothing red
+    const rs = table.getByRole('row', { name: /Vraćeno na stanje/ });
+    await expect(rs).toContainText('0,00');
+    await expect(rs.getByTestId('cogs-negative')).toHaveCount(0);
 
     const shot = testInfo.outputPath(`marza-${theme}.png`);
     await page.screenshot({ path: shot, fullPage: true });

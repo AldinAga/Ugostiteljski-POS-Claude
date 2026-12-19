@@ -72,6 +72,9 @@ export function parseCogsReport(dto: CogsReportDto): CogsReport {
       : null,
     refundWriteOffMinor:
       dto.refundWriteOffMinor === undefined ? null : minor(dto.refundWriteOffMinor),
+    refunded: dto.refunded
+      ? { items: dto.refunded.items, revenueMinor: minor(dto.refunded.revenueMinor) }
+      : null,
   };
 }
 
