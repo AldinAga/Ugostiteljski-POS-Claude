@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Put, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
@@ -72,6 +83,7 @@ export class FiscalSettingsGatewayController {
   }
 
   @Get('provider-mode')
+  @Header('Cache-Control', 'no-store')
   @SkipAuth()
   @SkipTenancy()
   @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)

@@ -1,4 +1,11 @@
-import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { AuditService } from '../audit/audit.service';
@@ -31,6 +38,8 @@ export interface FiscalProviderMode {
  */
 @Injectable()
 export class FiscalSettingsService {
+  private readonly logger = new Logger(FiscalSettingsService.name);
+
   constructor(
     @Inject('DRIZZLE_DB') private readonly db: any,
     private readonly audit: AuditService
@@ -127,6 +136,7 @@ export class FiscalSettingsService {
    * row, never from a request.
    */
   async providerModeForGateway(gateway: {
+    id?: string;
     tenantId: string;
     locationId: string | null;
   }): Promise<FiscalProviderMode> {
@@ -144,8 +154,13 @@ export class FiscalSettingsService {
         .limit(1);
       if (!tenant || tenant.isDemo !== false) return blocked;
       return { locationId: gateway.locationId, isDemo: false, fiscalProvider: 'live' };
-    } catch {
-      return blocked;
+    } catch (err) {
+      // A transient read error must not silently move a real restaurant onto mock: 503 tells the
+      // gateway "unknown", and it keeps its last known mode.
+      this.logger.error(
+        `provider-mode read failed for gateway ${gateway.id ?? '?'}: ${(err as Error)?.message}`
+      );
+      throw new ServiceUnavailableException('Fiscal provider mode temporarily unavailable');
     }
   }
 
