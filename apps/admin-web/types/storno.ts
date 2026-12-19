@@ -10,6 +10,11 @@ export interface StornoThreshold {
   version: number;
   /** Version the till (gateway) last pulled; null until it pulled one. */
   appliedVersion: number | null;
+  /**
+   * Threshold of `appliedVersion` exactly as the till confirmed it. null with a non-null
+   * appliedVersion = unknown (rows from before migration 0060); 0 is a real value.
+   */
+  appliedThresholdMinor: number | null;
   appliedAt: string | null;
   updatedAt: string | null;
   updatedBy: string | null;

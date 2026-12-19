@@ -1,6 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
+import { InventoryService } from '../inventory/inventory.service';
 import { SYNC_UUID_RE } from '../sync/sync.dto';
 
 /**
@@ -84,7 +85,11 @@ function optString(value: unknown, field: string, max: number): string | null {
  */
 @Injectable()
 export class FiscalMirrorService {
-  constructor(@Inject('DRIZZLE_DB') private readonly db: any) {}
+  // inventory is optional so the mirror stays constructible without stock (unit specs).
+  constructor(
+    @Inject('DRIZZLE_DB') private readonly db: any,
+    @Optional() private readonly inventory?: InventoryService
+  ) {}
 
   /**
    * @param tenantId tenant of the AUTHENTICATED device; `payload.tenant_id` is only checked
@@ -159,9 +164,26 @@ export class FiscalMirrorService {
         target: [schema.fiscalDocuments.tenantId, schema.fiscalDocuments.gatewayDocumentId],
       })
       .returning({ id: schema.fiscalDocuments.id });
-    if (inserted.length > 0) return { result: 'stored' };
+    const outcome: FiscalMirrorResult =
+      inserted.length > 0 ? { result: 'stored' } : await this.reconcile(tenantId, row, succeeded);
 
-    return this.reconcile(tenantId, row, succeeded);
+    // Effects run on every delivery including replays; the reversal is idempotent by its own claim.
+    // A failure here propagates, so the event is retried instead of the refund being lost.
+    if (
+      (outcome.result === 'stored' || outcome.result === 'unchanged') &&
+      succeeded &&
+      row.transactionType === 'Refund' &&
+      row.orderId &&
+      this.inventory
+    ) {
+      await this.inventory.reverseOrderCogs({
+        tenantId,
+        orderId: row.orderId,
+        refundTotalMinor: row.totalAmountMinor,
+        sourceRef: row.gatewayDocumentId,
+      });
+    }
+    return outcome;
   }
 
   /** The document is already mirrored: decide, without ever changing a fiscal number. */

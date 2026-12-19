@@ -52,7 +52,11 @@ permissions:
 jobs:
   run-backup:
     name: Run backup-postgres.sh
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the "Install gpg + aws CLI" step installs whatever postgresql-client the
+    # Ubuntu release ships (16 on 24.04, newer on 26.04), and that client writes the dump. The database is
+    # PostgreSQL 16, and a dump from a newer pg_dump can carry statements a 16 server rejects on restore.
+    # Move back once the step installs a pinned client version from the PGDG repository.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

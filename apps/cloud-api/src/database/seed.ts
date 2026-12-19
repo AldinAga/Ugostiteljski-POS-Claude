@@ -37,6 +37,7 @@ import { roleSpecs as ROLE_SPECS } from './seed-role-specs';
 import { DEMO_MENU_IMAGES, DEMO_TENANT_SLUG } from './menu-images';
 import { DEMO_CATALOG_CATEGORIES, DEMO_CATALOG_PRODUCTS } from './demo-catalog';
 import { ensureDemoCashSession } from './seed-cash-session';
+import { assertDemoSeedAllowed } from './seed-guard';
 import { ensureModifier } from './seed-modifiers';
 
 // ---------------------------------------------------------------------------
@@ -165,6 +166,11 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
     description: 'Send order to kitchen, change status, close order',
   },
   { key: 'orders.cancel_sent_item', module: 'orders', description: 'Void a sent order item' },
+  {
+    key: 'orders.force_close',
+    module: 'orders',
+    description: 'Close an unpaid order (manager override, reason required)',
+  },
   { key: 'orders.cancel_order', module: 'orders', description: 'Cancel an order' },
   { key: 'orders.discount', module: 'orders', description: 'Apply a discount to an order' },
   {
@@ -1932,6 +1938,7 @@ async function seedInventory(
 // ---------------------------------------------------------------------------
 async function main() {
   loadDotEnv();
+  assertDemoSeedAllowed('seed');
 
   const databaseUrl =
     process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/ugostiteljski_pos';

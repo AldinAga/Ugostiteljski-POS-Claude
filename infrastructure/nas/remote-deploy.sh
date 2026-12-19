@@ -98,6 +98,12 @@ compose up -d --wait postgres redis cloud-api
 # every deploy. "Licensed" because a database seeded before migration 0038 has
 # the demo tenant but no local licence row, and LicenceGuard would refuse every
 # login (402) -- the seed writes that row (and flags the tenant is_demo).
+# The demo seed writes well-known passwords and PINs: never on a production stack. Loud abort here
+# (set -e); seed.js refuses the same way from inside the container (seed-guard.ts).
+if [ "$(env_value APP_ENV)" = "production" ]; then
+  echo "remote-deploy: APP_ENV=production in staging.env; the demo seed is refused, deploy aborted" >&2
+  exit 1
+fi
 if [ "$(psql_q "select count(*) from tenants t join tenant_licence_state l on l.tenant_id = t.id where t.slug = 'demo' and l.status = 'active'")" = "0" ]; then
   echo "==> no licensed demo tenant: seeding demo data"
   "$DOCKER" exec -w /app/cloud-api pos-cloud-api-claude node dist/database/seed.js
