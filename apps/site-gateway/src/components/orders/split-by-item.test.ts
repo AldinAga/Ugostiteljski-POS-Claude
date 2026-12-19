@@ -336,3 +336,52 @@ describe('split by item: POST /orders/:id/payments', () => {
     expect(res.statusCode).toBe(400);
   });
 });
+
+describe('closing without payment (aligned with cloud close claim)', () => {
+  let db: Database.Database;
+  let svc: LocalOrderService;
+  let orderId: string;
+  const voidInput = { mayVoidPending: true, mayVoidSent: true, employeeAssertion: 'x' };
+
+  beforeEach(() => {
+    db = makeDb();
+    svc = new LocalOrderService(db, logger);
+    orderId = randomUUID();
+    svc.createOrder({
+      id: orderId,
+      tenantId: 't1',
+      locationId: 'l1',
+      type: 'dine_in',
+      currency: 'RSD',
+      businessDate: '2026-12-19',
+    });
+  });
+  afterEach(() => db.close());
+
+  it('closes an unpaid bill whose total fell to 0 while an active item remains', () => {
+    const priced = randomUUID();
+    svc.addItem(orderId, { id: priced, productName: 'Piće', quantity: 1, unitPriceMinor: 500 });
+    svc.addItem(orderId, { productName: 'Gratis', quantity: 1, unitPriceMinor: 0 });
+    const res = svc.voidItem(orderId, priced, voidInput)!;
+    expect(res.summary.totalMinor).toBe(0);
+    expect(res.summary.closed).toBe(true);
+  });
+
+  it('does not close when the last item was voided (nothing active remains)', () => {
+    const only = randomUUID();
+    svc.addItem(orderId, { id: only, productName: 'Piće', quantity: 1, unitPriceMinor: 500 });
+    expect(svc.voidItem(orderId, only, voidInput)!.summary.closed).toBe(false);
+  });
+
+  it('does not close an unpaid bill that still has a positive total', () => {
+    const x = randomUUID();
+    svc.addItem(orderId, { id: x, productName: 'A', quantity: 1, unitPriceMinor: 500 });
+    svc.addItem(orderId, { productName: 'B', quantity: 1, unitPriceMinor: 700 });
+    expect(svc.voidItem(orderId, x, voidInput)!.summary.closed).toBe(false);
+  });
+
+  it('does not close on adding a 0-price item to a fresh bill', () => {
+    svc.addItem(orderId, { productName: 'Gratis', quantity: 1, unitPriceMinor: 0 });
+    expect(svc.getPaymentSummary(orderId)!.closed).toBe(false);
+  });
+});

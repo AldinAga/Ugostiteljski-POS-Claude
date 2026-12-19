@@ -906,7 +906,15 @@ export class LocalOrderService {
         .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
         .run(orderId);
 
-      if (summary.paidMinor > 0 && summary.paidMinor === newTotal) {
+      // Same rule as cloud-api's close claim: paid covers the total, or the total is 0 (comped)
+      // and a live item is still on the bill. An emptied bill (no live item) is never "settled".
+      const hasLiveItem = !!this.db
+        .prepare(
+          `SELECT 1 FROM local_order_items WHERE local_order_id = ? AND status <> 'voided' LIMIT 1`
+        )
+        .get(orderId);
+      const settledWithoutPayment = summary.paidMinor === 0 && newTotal === 0 && hasLiveItem;
+      if ((summary.paidMinor > 0 && summary.paidMinor === newTotal) || settledWithoutPayment) {
         this.db
           .prepare(
             `UPDATE local_orders SET closed_at = datetime('now') WHERE id = ? AND closed_at IS NULL`
