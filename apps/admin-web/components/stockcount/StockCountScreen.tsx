@@ -209,6 +209,14 @@ export default function StockCountScreen({
           {error}
         </p>
       )}
+      {detail.isError && (
+        <p
+          role="alert"
+          className="rounded border border-red-500 px-3 py-2 text-red-700 dark:text-red-300"
+        >
+          Nije moguće učitati već unete količine popisa. Prikazani unosi možda nisu potpuni.
+        </p>
+      )}
       {mismatched.length > 0 && (
         <p
           role="alert"
@@ -230,62 +238,70 @@ export default function StockCountScreen({
       </label>
 
       {levels.isLoading ? (
-        <p className="text-gray-500">Učitavanje…</p>
+        <p role="status" className="text-gray-600 dark:text-gray-300">
+          Učitavanje…
+        </p>
+      ) : levels.isError ? (
+        <p role="alert" className="text-red-700 dark:text-red-300">
+          Nije moguće učitati stanje zaliha.
+        </p>
       ) : items.length === 0 ? (
-        <p className="text-gray-500">Nema artikala za prikaz.</p>
+        <p className="text-gray-600 dark:text-gray-300">Nema artikala za prikaz.</p>
       ) : (
-        <table className="min-w-full text-left text-sm">
-          <caption className="sr-only">Unos izbrojanih količina</caption>
-          <thead>
-            <tr className="border-b text-gray-600 dark:text-gray-300">
-              <th scope="col" className="py-2">
-                Artikl
-              </th>
-              <th scope="col">Sistem</th>
-              <th scope="col">Izbrojano</th>
-              <th scope="col">Razlika</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => {
-              const id = item.inventoryProductId;
-              const counted = parseCountInput(entries[id] ?? '');
-              const diff = counted === null ? null : countVariance(counted, item.onHand);
-              return (
-                <tr key={id} className="border-b dark:border-gray-700">
-                  <td className="py-2">{item.name}</td>
-                  <td>{formatQuantity(item.onHand)}</td>
-                  <td>
-                    <input
-                      inputMode="decimal"
-                      aria-label={`Izbrojano: ${item.name}`}
-                      disabled={!editable}
-                      value={entries[id] ?? ''}
-                      onChange={(e) => setEntries((s) => ({ ...s, [id]: e.target.value }))}
-                      onBlur={() => void saveLine(id)}
-                      className="min-h-10 w-28 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-                    />
-                  </td>
-                  <td
-                    className={
-                      diff === null || diff === 0
-                        ? ''
-                        : diff < 0
-                          ? 'font-semibold text-red-700 dark:text-red-300'
-                          : 'font-semibold text-green-700 dark:text-green-300'
-                    }
-                  >
-                    {diff === null
-                      ? saved[id]
-                        ? '—'
-                        : 'neprebrojano'
-                      : `${diff > 0 ? '+' : ''}${formatQuantity(diff)}`}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-left text-sm">
+            <caption className="sr-only">Unos izbrojanih količina</caption>
+            <thead>
+              <tr className="border-b text-gray-600 dark:text-gray-300">
+                <th scope="col" className="py-2">
+                  Artikl
+                </th>
+                <th scope="col">Sistem</th>
+                <th scope="col">Izbrojano</th>
+                <th scope="col">Razlika</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => {
+                const id = item.inventoryProductId;
+                const counted = parseCountInput(entries[id] ?? '');
+                const diff = counted === null ? null : countVariance(counted, item.onHand);
+                return (
+                  <tr key={id} className="border-b dark:border-gray-700">
+                    <td className="py-2">{item.name}</td>
+                    <td>{formatQuantity(item.onHand)}</td>
+                    <td>
+                      <input
+                        inputMode="decimal"
+                        aria-label={`Izbrojano: ${item.name}`}
+                        disabled={!editable}
+                        value={entries[id] ?? ''}
+                        onChange={(e) => setEntries((s) => ({ ...s, [id]: e.target.value }))}
+                        onBlur={() => void saveLine(id)}
+                        className="min-h-10 w-28 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                      />
+                    </td>
+                    <td
+                      className={
+                        diff === null || diff === 0
+                          ? ''
+                          : diff < 0
+                            ? 'font-semibold text-red-700 dark:text-red-300'
+                            : 'font-semibold text-green-700 dark:text-green-300'
+                      }
+                    >
+                      {diff === null
+                        ? saved[id]
+                          ? '—'
+                          : 'neprebrojano'
+                        : `${diff > 0 ? '+' : ''}${formatQuantity(diff)}`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {canEdit && (
