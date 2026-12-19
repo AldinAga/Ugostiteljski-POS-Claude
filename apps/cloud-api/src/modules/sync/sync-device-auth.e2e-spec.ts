@@ -43,6 +43,7 @@ type HTTPRes = { status: number; body: any };
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '99999999-9999-4999-8999-999999999999';
 const LOCATION_A = '22222222-2222-4222-8222-222222222222';
+const LOCATION_B = '33333333-3333-4333-8333-333333333333';
 const LOCATION_A2 = '88888888-8888-4888-8888-888888888888'; // same tenant, sibling location
 const ORDER_OWN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ORDER_SIBLING = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -270,7 +271,7 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     store = createStore();
     store._seed(schema.locations, [
       { id: LOCATION_A, tenantId: TENANT_A },
-      { id: '33333333-3333-4333-8333-333333333333', tenantId: TENANT_B },
+      { id: LOCATION_B, tenantId: TENANT_B },
     ]);
     store._seed(schema.devices, []);
     store._seed(schema.devicePairingCodes, []);
@@ -355,7 +356,8 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     await app.listen(0);
 
     deviceA = await pairDevice(TENANT_A, LOCATION_A);
-    deviceB = await pairDevice(TENANT_B);
+    // A gateway code needs a location now (device.service generatePairingCode).
+    deviceB = await pairDevice(TENANT_B, LOCATION_B);
   });
 
   afterAll(async () => {
@@ -431,12 +433,21 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     });
 
     it('refuses a device bound to no location (403): there is nothing to scope to', async () => {
-      const res = await httpCall(app, 'GET', `/api/v1/sync/orders/${ORDER}/snapshot`, undefined, {
-        'x-device-id': deviceB.id,
-        'x-device-credential': deviceB.credential,
-      });
-      expect(res.status).toBe(403);
-      expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
+      // A code can no longer mint such a gateway; one registered before that rule (or by hand in
+      // the database) can still exist, so the route's refusal is still owed.
+      const row = store._table(schema.devices).find((d: any) => d.id === deviceB.id);
+      const bound = row.locationId;
+      row.locationId = null;
+      try {
+        const res = await httpCall(app, 'GET', `/api/v1/sync/orders/${ORDER}/snapshot`, undefined, {
+          'x-device-id': deviceB.id,
+          'x-device-credential': deviceB.credential,
+        });
+        expect(res.status).toBe(403);
+        expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
+      } finally {
+        row.locationId = bound;
+      }
     });
 
     it('refuses (422, cloud envelope) a location-A device creating an order at location B, and creates nothing', async () => {
