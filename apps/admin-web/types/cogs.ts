@@ -48,8 +48,13 @@ export interface CogsReportDto {
     /** Refund documents smaller than their bill: no cost was reversed for them. */
     partialRefunds?: { documents: number; amountMinor: string };
   } | null;
-  /** Cost of goods reversed by a full-bill storno and written off (not restocked). */
+  /**
+   * Cost of goods reversed by a full-bill storno and written off (not restocked). Informative:
+   * this cost is already inside cogsNetMinor and marginMinor, so it is never subtracted again.
+   */
   refundWriteOffMinor?: string;
+  /** Storno'd items: left out of every revenueMinor. Optional only for servers older than PR #151. */
+  refunded?: { items: number; revenueMinor: string };
 }
 
 export interface CogsReportRow {
@@ -77,8 +82,10 @@ export interface CogsReport {
     revenueWithoutCostShareBps: number;
     partialRefunds: { documents: number; amountMinor: number } | null;
   } | null;
-  /** Written-off goods after a storno, apart from cost of goods sold; null = server did not send. */
+  /** Written-off goods after a storno; already inside the cost and margin, shown as information only. */
   refundWriteOffMinor: number | null;
+  /** Storno'd items, never part of revenue; null = server did not send the block. */
+  refunded: { items: number; revenueMinor: number } | null;
 }
 
 export type CogsReportState =

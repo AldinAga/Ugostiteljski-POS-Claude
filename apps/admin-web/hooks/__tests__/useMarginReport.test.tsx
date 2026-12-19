@@ -42,6 +42,7 @@ const body = {
   coverage: { items: 1, revenueMinor: '10000', byStatus: {} },
   coverageWarning: null,
   refundWriteOffMinor: '0',
+  refunded: { items: 2, revenueMinor: '5000' },
 };
 
 describe('useCogsReport', () => {
@@ -61,6 +62,7 @@ describe('useCogsReport', () => {
     if (s.status !== 'ready') throw new Error('not ready');
     expect(s.report.rows[0]).toMatchObject({ revenueMinor: 10000, marginMinor: 6000 });
     expect(s.report.refundWriteOffMinor).toBe(0);
+    expect(s.report.refunded).toEqual({ items: 2, revenueMinor: 5000 });
   });
 
   it('does not fetch before the range is resolved', () => {

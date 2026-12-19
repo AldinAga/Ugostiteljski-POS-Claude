@@ -33,6 +33,7 @@ const report = (rows: CogsReportRow[], over: Partial<CogsReport> = {}): CogsRepo
   rows,
   coverageWarning: null,
   refundWriteOffMinor: null,
+  refunded: null,
   ...over,
 });
 
@@ -228,6 +229,108 @@ describe('CogsMarginReport', () => {
     expect(tr.textContent).toContain('30,00');
     expect(tr.textContent).toContain('75,00 %');
     expect(screen.queryByTestId('cogs-legacy')).toBeNull();
+  });
+
+  it('shows a written-off-only group as a red loss with a minus sign and no percent', () => {
+    render(
+      <CogsMarginReport
+        state={ready(
+          report([
+            row({
+              groupLabel: 'Otpis',
+              revenueMinor: 0,
+              revenueWithCostMinor: 0,
+              cogsNetMinor: 400,
+              marginMinor: -400,
+              marginPctBps: null,
+            }),
+          ])
+        )}
+      />
+    );
+    const tr = screen.getByText('Otpis').closest('tr') as HTMLElement;
+    const loss = within(tr).getByTestId('cogs-negative');
+    expect(loss.textContent).toContain('-4,00');
+    expect(loss.textContent).toContain('gubitak');
+    expect(loss.className).toContain('text-red-700');
+    expect(loss.className).toContain('dark:text-red-400');
+    expect(within(tr).getByTestId('cogs-pct-none').textContent).toContain('nema prihoda');
+    expect(tr.textContent).not.toMatch(/100,00 %/);
+    // the summary card is red too and carries the minus
+    const card = screen.getByTestId('cogs-card-margin');
+    expect(card.textContent).toContain('-4,00');
+    expect(card.textContent).toContain('gubitak');
+  });
+
+  it('shows a restocked-only group as neutral zero, not red', () => {
+    render(
+      <CogsMarginReport
+        state={ready(
+          report([
+            row({
+              groupLabel: 'Vraćeno',
+              revenueMinor: 0,
+              revenueWithCostMinor: 0,
+              cogsNetMinor: 0,
+              marginMinor: 0,
+              marginPctBps: null,
+            }),
+          ])
+        )}
+      />
+    );
+    const tr = screen.getByText('Vraćeno').closest('tr') as HTMLElement;
+    expect(within(tr).queryByTestId('cogs-negative')).toBeNull();
+    expect(within(tr).getByTestId('cogs-pct-none').textContent).toContain('nema prihoda');
+  });
+
+  it('does not explain a dash percent when the cost itself is unknown', () => {
+    render(
+      <CogsMarginReport
+        state={ready(
+          report([
+            row({
+              groupLabel: 'Nepoznato',
+              cogsNetMinor: null,
+              marginMinor: null,
+              marginPctBps: null,
+              costStatus: 'no_recipe',
+            }),
+          ])
+        )}
+      />
+    );
+    const tr = screen.getByText('Nepoznato').closest('tr') as HTMLElement;
+    expect(within(tr).getByTestId('cogs-pct-none').textContent).toBe('—');
+  });
+
+  it('shows the refunded block apart from revenue, and hides it when there is none', () => {
+    const { rerender } = render(
+      <CogsMarginReport
+        state={ready(report([row({})], { refunded: { items: 3, revenueMinor: 120000 } }))}
+      />
+    );
+    const n = screen.getByTestId('cogs-refunded');
+    expect(n.textContent).toContain('3 stavki');
+    expect(n.textContent).toContain('1.200,00');
+    expect(screen.getByTestId('cogs-card-revenue').textContent).not.toContain('1.200,00');
+    rerender(
+      <CogsMarginReport
+        state={ready(report([row({})], { refunded: { items: 0, revenueMinor: 0 } }))}
+      />
+    );
+    expect(screen.queryByTestId('cogs-refunded')).toBeNull();
+    rerender(<CogsMarginReport state={ready(report([row({})]))} />);
+    expect(screen.queryByTestId('cogs-refunded')).toBeNull();
+  });
+
+  it('presents the write-off as already included and does not subtract it again', () => {
+    render(<CogsMarginReport state={ready(report([row({})], { refundWriteOffMinor: 70000 }))} />);
+    expect(screen.getByTestId('cogs-card-writeoff').textContent).toContain('već uračunato');
+    // 100,00 revenue, 40,00 cost, 60,00 margin: untouched by the 700,00 write-off
+    expect(screen.getByTestId('cogs-card-margin').textContent).toContain('60,00');
+    expect(screen.getByTestId('cogs-card-margin').textContent).not.toContain('-');
+    expect(screen.getByTestId('cogs-card-cogs').textContent).toContain('40,00');
   });
 
   it('shows the error message it is given', () => {

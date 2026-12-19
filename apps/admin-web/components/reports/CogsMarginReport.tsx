@@ -43,16 +43,29 @@ function Badge({ children, tone }: { children: React.ReactNode; tone: 'amber' | 
   );
 }
 
+/** A loss is red AND carries the minus sign and a screen-reader word, so colour is never the only cue. */
+function Signed({ minor, children }: { minor: number; children: React.ReactNode }) {
+  if (minor >= 0) return <>{children}</>;
+  return (
+    <span data-testid="cogs-negative" className="font-semibold text-red-700 dark:text-red-400">
+      {children}
+      <span className="sr-only"> (gubitak)</span>
+    </span>
+  );
+}
+
 function Card({
   testId,
   label,
   value,
   note,
+  negative = false,
 }: {
   testId: string;
   label: string;
   value: string;
   note?: string;
+  negative?: boolean;
 }) {
   return (
     <div
@@ -60,7 +73,14 @@ function Card({
       className="rounded-xl border border-gray-200/70 bg-white/60 p-4 dark:border-white/10 dark:bg-gray-900/40"
     >
       <div className="text-xs font-medium text-gray-600 dark:text-gray-300">{label}</div>
-      <div className="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">{value}</div>
+      <div
+        className={`mt-1 text-2xl font-semibold ${
+          negative ? 'text-red-700 dark:text-red-400' : 'text-gray-900 dark:text-white'
+        }`}
+      >
+        {value}
+        {negative && <span className="sr-only"> (gubitak)</span>}
+      </div>
       {note && <div className="mt-0.5 text-xs text-gray-600 dark:text-gray-300">{note}</div>}
     </div>
   );
@@ -140,9 +160,26 @@ function RowsTable({
                 <CostCell row={row} />
               </td>
               <td className="px-4 py-3">
-                {row.marginMinor === null ? '—' : formatMinorAmount(row.marginMinor)}
+                {row.marginMinor === null ? (
+                  '—'
+                ) : (
+                  <Signed minor={row.marginMinor}>{formatMinorAmount(row.marginMinor)}</Signed>
+                )}
               </td>
-              <td className="px-4 py-3">{bpsToPercent(row.marginPctBps)}</td>
+              <td className="px-4 py-3">
+                {row.marginPctBps === null ? (
+                  <span data-testid="cogs-pct-none">
+                    —
+                    {row.marginMinor !== null && (
+                      <span className="block text-xs text-gray-600 dark:text-gray-300">
+                        nema prihoda
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <Signed minor={row.marginPctBps}>{bpsToPercent(row.marginPctBps)}</Signed>
+                )}
+              </td>
               <td className="px-4 py-3">
                 <StatusCell row={row} />
               </td>
@@ -187,7 +224,7 @@ function ReadyReport({ report, groupColumn }: { report: CogsReport; groupColumn:
         >
           Delimični povraćaji: {warning.partialRefunds.documents} dokumenata na ukupno{' '}
           {formatMinorAmount(warning.partialRefunds.amountMinor)} {report.currency} nema stavki, pa
-          trošak za njih nije storniran i marža može biti potcenjena.
+          ni prihod ni trošak za njih nisu stornirani i marža može biti netačna.
         </p>
       )}
 
@@ -209,6 +246,7 @@ function ReadyReport({ report, groupColumn }: { report: CogsReport; groupColumn:
           label="Marža"
           value={formatMinorAmount(summary.marginMinor)}
           note={`${bpsToPercent(summary.marginPctBps)} · ${report.currency}`}
+          negative={summary.marginMinor < 0}
         />
         <Card
           testId="cogs-card-estimated"
@@ -224,9 +262,21 @@ function ReadyReport({ report, groupColumn }: { report: CogsReport; groupColumn:
             testId="cogs-card-writeoff"
             label="Otpisana roba (storno bez povratka na stanje)"
             value={formatMinorAmount(report.refundWriteOffMinor)}
-            note={`${report.currency} · gubitak, nije u trošku prodaje iznad`}
+            note={`${report.currency} · već uračunato u trošak i maržu iznad`}
           />
         </div>
+      )}
+
+      {report.refunded !== null && report.refunded.items > 0 && (
+        <p
+          role="status"
+          data-testid="cogs-refunded"
+          className="rounded-lg border border-gray-300 bg-gray-50 p-3 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+        >
+          Stornirano: {report.refunded.items} stavki,{' '}
+          {formatMinorAmount(report.refunded.revenueMinor)} {report.currency}. Nije uračunato u
+          prihod iznad.
+        </p>
       )}
 
       {snapshot.length > 0 && (
