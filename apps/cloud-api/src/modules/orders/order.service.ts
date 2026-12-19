@@ -1180,9 +1180,18 @@ export class OrderService {
     orderId: string,
     itemId: string,
     quantity: number,
-    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
+    opts: {
+      tenantId: string;
+      employeeId?: string;
+      expectedRevision?: number;
+      reason?: string;
+      // Required, not optional: the caller must decide it for the authenticated principal
+      // (orders.cancel_sent_item), as voidItem's allowSent. Lowering the quantity of a line already
+      // sent is a partial void; raising it, or changing a line not yet sent, needs nothing more.
+      allowReduceSent: boolean;
+    }
   ) {
-    const { tenantId, employeeId, expectedRevision } = opts;
+    const { tenantId, employeeId, expectedRevision, reason, allowReduceSent } = opts;
     if (!Number.isInteger(quantity) || quantity <= 0) {
       throw new BadRequestException('Količina mora biti pozitivan ceo broj');
     }
@@ -1210,6 +1219,18 @@ export class OrderService {
 
       const now = new Date();
       const previousQuantity = item.quantity as number;
+      const reducesSent = quantity < previousQuantity && item.status !== 'pending';
+      const cleanReason = reason?.trim();
+      if (reducesSent) {
+        if (!allowReduceSent) {
+          throw new ForbiddenException(
+            'Nemate dozvolu za smanjenje količine stavke poslate u kuhinju.'
+          );
+        }
+        if (!cleanReason) {
+          throw new BadRequestException('Razlog je obavezan za smanjenje poslate stavke');
+        }
+      }
 
       const modifierRows = await tx
         .select()
@@ -1226,7 +1247,10 @@ export class OrderService {
         })),
       });
 
-      await tx
+      // The claim: the quantity and status the checks above read. A concurrent change (the kitchen
+      // moved the line on, a send flipped it from pending, another edit) makes this match nothing
+      // instead of overwriting it.
+      const [changed] = await tx
         .update(schema.orderItems)
         .set({
           quantity,
@@ -1235,7 +1259,18 @@ export class OrderService {
           lineTotalMinor: totals.totalMinor,
           updatedAt: now,
         })
-        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)));
+        .where(
+          and(
+            eq(schema.orderItems.id, itemId),
+            eq(schema.orderItems.orderId, orderId),
+            eq(schema.orderItems.quantity, previousQuantity),
+            eq(schema.orderItems.status, item.status)
+          )
+        )
+        .returning({ id: schema.orderItems.id });
+      if (!changed) {
+        throw new ConflictException('Stavka je u međuvremenu izmenjena, osvežite račun.');
+      }
 
       // --- Change delta event onto the KDS ticket item(s), if dispatched ---
       const ticketItems = await tx
@@ -1268,14 +1303,34 @@ export class OrderService {
             stationId: ticket.stationId as string,
           };
         }
+      }
+      if (activeTicketItems.length || reducesSent) {
         await this.recordStatus(
           tx,
           orderId,
           order.status as string,
           order.status as string,
           employeeId,
-          `Izmenjena količina stavke ${itemId}: ${previousQuantity} → ${quantity}`
+          `Izmenjena količina stavke ${itemId}: ${previousQuantity} → ${quantity}${
+            reducesSent ? `: ${cleanReason}` : ''
+          }`
         );
+      }
+      if (reducesSent) {
+        await tx.insert(schema.auditLogs).values({
+          id: crypto.randomUUID(),
+          tenantId,
+          actorType: 'employee',
+          actorId: employeeId ?? null,
+          action: 'order.item_quantity_reduced',
+          resourceType: 'order_item',
+          resourceId: itemId,
+          locationId: order.locationId as string,
+          before: { quantity: previousQuantity, status: item.status },
+          after: { quantity },
+          metadata: { orderId, reason: cleanReason },
+          createdAt: now,
+        });
       }
 
       await this.recalculateTotals(orderId, tx);

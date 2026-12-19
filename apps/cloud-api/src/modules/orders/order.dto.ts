@@ -293,7 +293,13 @@ export class UpdateItemQuantityDto {
   @Min(1)
   quantity!: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Razlog; obavezan pri smanjenju količine poslate stavke' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  @ApiPropertyOptional({ description: 'Ignoriše se: glumac je autentifikovani zaposleni' })
   @IsOptional()
   @IsUUID()
   employeeId?: string;
