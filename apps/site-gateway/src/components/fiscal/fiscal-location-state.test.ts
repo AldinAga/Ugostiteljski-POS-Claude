@@ -292,11 +292,14 @@ describe('provider-mode client and puller', () => {
     }
   });
 
+  // A VALID live body under a non-200 status: only the status check can refuse these.
+  const validLive = { locationId: 'a', isDemo: false, fiscalProvider: 'live' };
   it.each([
-    ['a 503 (database blip)', 503, { error: 'x' }],
-    ['a 500', 500, { error: 'x' }],
-    ['a 401', 401, { error: 'x' }],
-    ['a 429', 429, { error: 'x' }],
+    ['a 503 (database blip)', 503, validLive],
+    ['a 500', 500, validLive],
+    ['a 401', 401, validLive],
+    ['a 429', 429, validLive],
+    ['a 201', 201, validLive],
     ['a 204', 204, null],
     ['a body without the flag', 200, { locationId: 'a' }],
     ['a string flag', 200, { locationId: 'a', isDemo: 'false' }],
@@ -345,9 +348,18 @@ describe('provider-mode client and puller', () => {
       expect(state.verdict().real).toBe(true);
     });
 
-    it('a failed call never promotes an unconfirmed gateway to live', async () => {
+    it('a failed call never promotes an unconfirmed gateway to live, and writes nothing', async () => {
       await pullerWith(failing).tick();
       expect(state.verdict()).toEqual({ real: false, reason: 'unconfirmed' });
+      expect(db.prepare('SELECT COUNT(*) AS c FROM fiscal_provider_mode').get()).toEqual({ c: 0 });
+    });
+
+    it('a failed call leaves the confirmation time of a live gateway untouched', async () => {
+      state.record(false);
+      const before = db.prepare('SELECT confirmed_at FROM fiscal_provider_mode').get();
+      await new Promise((r) => setTimeout(r, 5));
+      await pullerWith(failing).tick();
+      expect(db.prepare('SELECT confirmed_at FROM fiscal_provider_mode').get()).toEqual(before);
     });
 
     it('a failed call keeps a demo gateway demo', async () => {

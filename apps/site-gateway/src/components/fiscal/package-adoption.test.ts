@@ -13,6 +13,7 @@ import { runMigrations } from '../../database/migrate.js';
 import { FiscalizationService, type IssueInput } from './fiscalization.service.js';
 import { DEFAULT_COMPLIANCE_MODE, DEFAULT_RETRY_POLICY } from '@platform/fiscal-rs';
 import { HttpFiscalizationProvider } from './http-provider.js';
+import { FiscalLocationState } from './fiscal-location-state.js';
 import { FiscalProviderError, type FiscalInvoiceRequest, type FiscalProfileRow } from './types.js';
 
 // Same SHA-256 the package pins in its own repo (recorded once from the pre-extraction code).
@@ -73,6 +74,9 @@ describe('package adoption', () => {
     db = new Database(':memory:');
     db.pragma('foreign_keys = ON');
     runMigrations(db);
+    // These tests are about the real package provider, which is reachable only from a gateway the
+    // cloud has confirmed live (fiscal-location-state.test.ts covers every other case).
+    new FiscalLocationState(db).record(false);
   });
 
   afterEach(() => {
