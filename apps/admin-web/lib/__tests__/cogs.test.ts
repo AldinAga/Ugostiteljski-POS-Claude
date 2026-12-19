@@ -223,6 +223,7 @@ const dto = (over: Partial<CogsReportDto> = {}): CogsReportDto => ({
     partialRefunds: { documents: 2, amountMinor: '1500' },
   },
   refundWriteOffMinor: '700',
+  refunded: { items: 3, revenueMinor: '120000' },
   ...over,
 });
 
@@ -239,6 +240,42 @@ describe('parseCogsReport', () => {
     expect(r.rows[1]).toMatchObject({ cogsNetMinor: null, marginMinor: null });
     expect(r.coverageWarning?.partialRefunds).toEqual({ documents: 2, amountMinor: 1500 });
     expect(r.refundWriteOffMinor).toBe(700);
+    expect(r.refunded).toEqual({ items: 3, revenueMinor: 120000 });
+  });
+  it('keeps a storno-only group as the server sent it: written off is negative, restocked is zero, percent stays null', () => {
+    const r = parseCogsReport(
+      dto({
+        rows: [
+          {
+            groupKey: 'w',
+            groupLabel: 'Otpis',
+            revenueMinor: '0',
+            revenueWithCostMinor: '0',
+            cogsNetMinor: '400',
+            marginMinor: '-400',
+            marginPctBps: null,
+            costStatus: 'costed',
+            estimatedShareBps: 0,
+          },
+          {
+            groupKey: 'r',
+            groupLabel: 'Vraćeno',
+            revenueMinor: '0',
+            revenueWithCostMinor: '0',
+            cogsNetMinor: '0',
+            marginMinor: '0',
+            marginPctBps: null,
+            costStatus: 'costed',
+            estimatedShareBps: 0,
+          },
+        ],
+      })
+    );
+    expect(r.rows[0]).toMatchObject({ marginMinor: -400, marginPctBps: null, cogsNetMinor: 400 });
+    expect(r.rows[1]).toMatchObject({ marginMinor: 0, marginPctBps: null, cogsNetMinor: 0 });
+  });
+  it('maps an absent refunded block to null instead of zero items', () => {
+    expect(parseCogsReport(dto({ refunded: undefined })).refunded).toBeNull();
   });
   it('maps absent optional fields to null instead of 0', () => {
     const r = parseCogsReport(

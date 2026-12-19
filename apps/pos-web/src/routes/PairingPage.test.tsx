@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -16,7 +16,8 @@ import { usePairingStore } from '@/stores';
 
 let host: HTMLDivElement;
 let root: Root;
-let fetchMock: ReturnType<typeof vi.fn<[string, RequestInit?], Promise<Response>>>;
+// vitest 4 takes the whole function type as the single type argument of vi.fn.
+let fetchMock: Mock<(input: string, init?: RequestInit) => Promise<Response>>;
 
 async function render() {
   await act(async () => {

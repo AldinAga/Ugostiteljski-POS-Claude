@@ -925,6 +925,60 @@ jobs:
         uses: google/osv-scanner-action/osv-scanner-action@v2.6.0
 
   #############################################################################
+  # guest-lighthouse - performance / accessibility budget for the guest QR menu
+  # Production vite build served by apps/guest-web/lighthouse/mock-server.mjs (mocked
+  # /guest/session and /catalog/*, no backend), mobile preset, median of 3 runs. Budgets live in
+  # apps/guest-web/lighthouserc.json. Not part of `ci-gate` yet: it has to prove it is not flaky
+  # on GitHub runners first (one local run in nine hit a layout shift and scored 60).
+  #############################################################################
+  guest-lighthouse:
+    name: Guest menu Lighthouse budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Build guest-web
+        run: pnpm --filter @pos/guest-web build
+
+      # Pinned and run through npx so the lockfile stays untouched; ubuntu-latest ships Chrome.
+      - name: Lighthouse CI (mobile, median of 3)
+        working-directory: apps/guest-web
+        run: npx --yes @lhci/cli@0.15.1 autorun --collect.settings.chromeFlags="--no-sandbox --headless=new"
+
+      - name: Upload Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-lighthouse-${{ github.sha }}
+          path: apps/guest-web/lighthouse/results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  #############################################################################
   # ci-gate - single required check for branch protection
   #############################################################################
   ci-gate:

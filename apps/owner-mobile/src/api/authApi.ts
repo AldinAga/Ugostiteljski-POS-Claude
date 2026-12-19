@@ -85,6 +85,9 @@ export const authApi = {
     return { tokens, user: normalizeEmployee(raw.employee, tenantId) };
   },
 
+  /** Sirov GET /auth/me (za tenant.isDemo). Greške se propagiraju; DEMO sonda ih guta. */
+  meRaw: (): Promise<unknown> => apiClient.get<unknown>('/auth/me'),
+
   me: async (): Promise<User> => {
     // GET /auth/me returns { id, firstName, lastName, email, tenantId, permissions }
     const me = await apiClient.get<{

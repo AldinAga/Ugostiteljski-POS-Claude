@@ -128,7 +128,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('Station under load (200 tickets, 500 items)', () => {
+// The guards here are the render and commit counts. Wall time is only reported, so the 5 s default
+// must not fail a test when the shared CI runner is busy (it did on run 50516583906, 2 of 5 timed out
+// while every count assertion held locally).
+describe('Station under load (200 tickets, 500 items)', { timeout: 30_000 }, () => {
   const mount = async () => {
     const { boardApi } = await import('@/api/endpoints');
     vi.mocked(boardApi.get).mockResolvedValue({ station, orders: boardOrders() });
