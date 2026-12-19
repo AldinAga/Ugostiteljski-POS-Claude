@@ -8,7 +8,9 @@ async function flag(value?: string) {
 }
 
 describe('COGS_ENABLED', () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
 
   it('is on when unset', async () => expect(await flag()).toBe(true));
   it('is on for "true"', async () => expect(await flag('true')).toBe(true));
