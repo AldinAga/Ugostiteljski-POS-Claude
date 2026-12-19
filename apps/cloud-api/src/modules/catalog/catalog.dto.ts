@@ -1,6 +1,7 @@
 import {
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -13,6 +14,10 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+/** What happens to the goods when a closed bill is refunded in full (products.refund_disposition). */
+export const REFUND_DISPOSITIONS = ['written_off', 'restocked'] as const;
+export type RefundDisposition = (typeof REFUND_DISPOSITIONS)[number];
 
 export class CreateTaxProfileDto {
   @ApiProperty({ description: 'Jedinstveni kod (npr. VAT20)' })
@@ -173,6 +178,15 @@ export class CreateProductDto {
   @IsBoolean()
   isSoldByWeight?: boolean;
 
+  @ApiPropertyOptional({
+    enum: REFUND_DISPOSITIONS,
+    default: 'written_off',
+    description: 'Ishod robe pri stornu celog računa: otpis ili povrat na zalihu',
+  })
+  @IsOptional()
+  @IsIn(REFUND_DISPOSITIONS)
+  refundDisposition?: RefundDisposition;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -243,6 +257,14 @@ export class UpdateProductDto {
   @IsOptional()
   @IsBoolean()
   isSoldByWeight?: boolean;
+
+  @ApiPropertyOptional({
+    enum: REFUND_DISPOSITIONS,
+    description: 'Ishod robe pri stornu celog računa: otpis ili povrat na zalihu',
+  })
+  @IsOptional()
+  @IsIn(REFUND_DISPOSITIONS)
+  refundDisposition?: RefundDisposition;
 
   @ApiPropertyOptional()
   @IsOptional()

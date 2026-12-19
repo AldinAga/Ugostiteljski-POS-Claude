@@ -54,6 +54,7 @@ function claimedOrderRows(orderRow: Row): Row[] {
 }
 
 function makeTx(overrides: Partial<any> = {}) {
+  const liveItems: Row[] = [];
   const orderRow: Row = {
     id: 'order-1',
     tenantId: 't1',
@@ -82,11 +83,16 @@ function makeTx(overrides: Partial<any> = {}) {
     update: jest.fn((table: any) => ({
       set: jest.fn(() => ({
         where: jest.fn(() => ({
-          returning: jest
-            .fn()
-            .mockImplementation(async () =>
-              table === schema.orders ? claimedOrderRows(orderRow) : [{ id: 'order-1' }]
-            ),
+          returning: jest.fn().mockImplementation(async (projection?: unknown) =>
+            table === schema.orders
+              ? // changeStatus claims `WHERE status = <validated status>` and projects `{ id }`; this
+                // harness cannot evaluate that predicate (the real one runs in
+                // test/postgres/close-requires-payment.postgres.spec.ts), so it matches.
+                projection
+                ? [{ id: 'order-1' }]
+                : claimedOrderRows(orderRow)
+              : [{ id: 'order-1' }]
+          ),
           then: (resolve: any) => resolve(undefined),
         })),
       })),
@@ -97,8 +103,13 @@ function makeTx(overrides: Partial<any> = {}) {
         : // The order's location has one area: releasing a table is scoped through area → location.
           table === schema.areas
           ? [{ id: 'area-1' }]
-          : []
+          : table === schema.orderItems
+            ? liveItems
+            : []
     ),
+    // What `select().from(orderItems)` returns. Empty by default (as before); the close tests push
+    // one line, because closing a total-0 bill needs a live line (see OrderService.changeStatus).
+    liveItems,
     query: {
       products: { findFirst: jest.fn() },
       productVariants: { findFirst: jest.fn() },
@@ -1639,15 +1650,16 @@ describe('OrderService', () => {
     it('odbija nevalidnu (≤0 ili neceo broj) količinu', async () => {
       db = makeDb();
       service = new OrderService(db);
-      await expect(
-        service.updateItemQuantity('order-1', 'item-1', 0, { tenantId: 't1' })
-      ).rejects.toBeInstanceOf(BadRequestException);
-      await expect(
-        service.updateItemQuantity('order-1', 'item-1', -2, { tenantId: 't1' })
-      ).rejects.toBeInstanceOf(BadRequestException);
-      await expect(
-        service.updateItemQuantity('order-1', 'item-1', 1.5, { tenantId: 't1' })
-      ).rejects.toBeInstanceOf(BadRequestException);
+      const o = { tenantId: 't1', allowReduceSent: false };
+      await expect(service.updateItemQuantity('order-1', 'item-1', 0, o)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      await expect(service.updateItemQuantity('order-1', 'item-1', -2, o)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      await expect(service.updateItemQuantity('order-1', 'item-1', 1.5, o)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('baca NotFoundException kada stavka ne postoji', async () => {
@@ -1661,7 +1673,10 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.updateItemQuantity('order-1', 'missing', 3, { tenantId: 't1' })
+        service.updateItemQuantity('order-1', 'missing', 3, {
+          tenantId: 't1',
+          allowReduceSent: false,
+        })
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -1675,6 +1690,7 @@ describe('OrderService', () => {
       await service.updateItemQuantity('order-1', 'item-1', 5, {
         tenantId: 't1',
         employeeId: 'emp-1',
+        allowReduceSent: false,
       });
 
       const orderItemSet = tx.lastSet.get(schema.orderItems);
@@ -1721,7 +1737,10 @@ describe('OrderService', () => {
       const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
       service = new OrderService(db, kdsEvents);
 
-      await service.updateItemQuantity('order-1', 'item-1', 4, { tenantId: 't1' });
+      await service.updateItemQuantity('order-1', 'item-1', 4, {
+        tenantId: 't1',
+        allowReduceSent: false,
+      });
       expect(boardSpy).not.toHaveBeenCalled();
     });
   });
@@ -1758,6 +1777,7 @@ describe('OrderService', () => {
 
     it('zatvaranje oslobadja sto i belezi istoriju (sent → closed)', async () => {
       const tx = makeTx();
+      tx.liveItems.push({ id: 'item-1' });
       tx.orderRow.status = 'sent';
       db = makeDb(tx);
       service = new OrderService(db);
@@ -1936,6 +1956,7 @@ const TERMINAL: OrderStatus[] = ['voided', 'cancelled'];
 describe('OrderService.changeStatus — full transition matrix', () => {
   function serviceAt(status: OrderStatus) {
     const tx = makeTx();
+    tx.liveItems.push({ id: 'item-1' });
     tx.orderRow.status = status;
     const db = makeDb(tx);
     return { service: new OrderService(db), tx };
@@ -2041,6 +2062,7 @@ describe('OrderService.changeStatus — state machine invariants', () => {
 describe('OrderService.changeStatus — side effects', () => {
   function serviceAt(status: OrderStatus, orderOverrides: Row = {}) {
     const tx = makeTx();
+    tx.liveItems.push({ id: 'item-1' });
     tx.orderRow.status = status;
     Object.assign(tx.orderRow, orderOverrides);
     const db = makeDb(tx);

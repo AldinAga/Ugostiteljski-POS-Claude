@@ -62,7 +62,9 @@ export class PermissionGuard implements CanActivate {
       // No permission requirement -> allow (guard is a no-op)
       return true;
     }
-    const tenantId = request.tenantId ?? request.headers['x-tenant-id'];
+    // Only the authenticated tenant set by JwtAuthGuard counts. A client-supplied
+    // x-tenant-id header must never stand in for it (fail closed when it is missing).
+    const tenantId = request.tenantId;
     const employeeId = request.employeeId ?? request.employee?.id;
 
     if (!tenantId || !employeeId) {

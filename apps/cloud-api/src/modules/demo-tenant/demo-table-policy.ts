@@ -60,9 +60,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
     'keeps logins licensed across resets (demo licence, see demo-licence.ts)'
   ),
   location_module_settings: preserve('module config, not demo content'),
-  delivery_platform_configs: preserve('integration config, not demo content'),
   notification_rules: preserve('alert configuration, not demo content'),
-  notification_webhook_endpoints: preserve('integration config, not demo content'),
   audit_logs: preserve(
     'history of what operators did, incl. resets; kept even by teardown (FK is SET NULL)'
   ),
@@ -71,6 +69,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   idempotency_keys: reset(),
   sync_inbox_events: reset(),
   fiscal_documents: reset(),
+  fiscal_location_settings: reset(),
   roles: reset(),
   employees: reset(),
   tax_profiles: reset(),
@@ -99,6 +98,11 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   product_ingredients: reset(),
   notification_events: reset(),
   notification_deliveries: reset(),
+  // Outbound/inbound integration config of a demo must not outlive a reset: a webhook URL or a
+  // delivery-platform secret someone typed into the demo would otherwise keep firing at (or accepting
+  // events from) a real endpoint. The demo scenario writes none, so a reset leaves them empty.
+  notification_webhook_endpoints: reset(),
+  delivery_platform_configs: reset(),
   // Both FK employees ON DELETE CASCADE, but reset deletes them explicitly by
   // their own tenant_id (before employees) rather than relying on the cascade.
   notification_preferences: reset(),
@@ -124,6 +128,9 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   purchase_order_lines: reset(child('purchase_order_id', 'purchase_orders')),
   stock_receipt_lines: reset(child('stock_receipt_id', 'stock_receipts')),
   stock_count_lines: reset(child('stock_count_id', 'stock_counts')),
+  // COGS snapshot (migration 0058): business data derived from demo sales, regenerated with them.
+  order_item_cogs: reset(),
+  order_item_cogs_lines: reset(),
 };
 
 /**
@@ -142,11 +149,15 @@ export const DEMO_RESET_DELETE_ORDER: readonly string[] = [
   'cash_movements',
   'payments',
   'cash_sessions',
+  'order_item_cogs_lines',
+  'order_item_cogs',
   'order_item_modifiers',
   'order_status_history',
   'order_items',
   'orders',
   'notification_deliveries',
+  'notification_webhook_endpoints',
+  'delivery_platform_configs',
   'notification_events',
   'notification_preferences',
   'push_tokens',
@@ -155,6 +166,7 @@ export const DEMO_RESET_DELETE_ORDER: readonly string[] = [
   'idempotency_keys',
   'sync_inbox_events',
   'fiscal_documents',
+  'fiscal_location_settings',
   'inventory_movements',
   'stock_receipt_lines',
   'stock_receipts',
@@ -194,12 +206,10 @@ export const DEMO_TEARDOWN_DELETE_ORDER: readonly string[] = [
   'terminal_pairing_requests',
   'devices',
   'device_pairing_codes',
-  'delivery_platform_configs',
   'location_module_settings',
   'tenant_module_settings',
   'tenant_licence_state',
   'notification_rules',
-  'notification_webhook_endpoints',
   'locations',
   'legal_entities',
 ];

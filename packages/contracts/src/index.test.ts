@@ -72,6 +72,10 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'isBlockedIPv4',
   'isBlockedIPv6',
   'parseIPv6',
+  // demo-mail (what a demo tenant may send out, shared by cloud-api and cloud-worker)
+  'parseDemoMailAllowlist',
+  'demoMailRecipient',
+  'demoBlockedReason',
 ].sort();
 
 describe('the @pos/contracts public surface', () => {

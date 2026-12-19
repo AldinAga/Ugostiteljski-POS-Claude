@@ -1,4 +1,5 @@
 import { config } from 'dotenv';
+import { parseDemoMailAllowlist } from '@pos/contracts';
 import { z } from 'zod';
 
 // Load environment variables
@@ -132,14 +133,14 @@ export const envSchema = z
     if (data.EMAIL_PROVIDER === 'http') {
       if (!data.EMAIL_API_URL) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'EMAIL_API_URL is required when EMAIL_PROVIDER=http',
           path: ['EMAIL_API_URL'],
         });
       }
       if (!data.EMAIL_FROM) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'EMAIL_FROM is required when EMAIL_PROVIDER=http',
           path: ['EMAIL_FROM'],
         });
@@ -151,6 +152,15 @@ export const envSchema = z
  * Parsed environment configuration
  */
 export const env = envSchema.parse(process.env);
+
+/**
+ * The one address a demo tenant may e-mail (DEMO_MAIL_ALLOWLIST), validated and canonicalised
+ * by the same function cloud-api uses. `allowlist` is null when unset or invalid; `problem`
+ * carries the reason for NotificationWorker to log at startup (this module cannot log: the
+ * logger imports it).
+ */
+const demoMail = parseDemoMailAllowlist(process.env.DEMO_MAIL_ALLOWLIST);
+export const demoMailConfig = { allowlist: demoMail.address, problem: demoMail.problem };
 
 /**
  * Parse a REDIS_URL into ioredis connection options.

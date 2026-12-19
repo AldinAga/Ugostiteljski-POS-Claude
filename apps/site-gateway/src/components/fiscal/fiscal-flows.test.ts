@@ -1128,8 +1128,23 @@ describe('fiscal till flows (gateway)', () => {
     });
 
     describe('POST /fiscal/profiles stornoApprovalThresholdMinor', () => {
+      // Writing a profile needs a manager's assertion; the till's own cashier (refund/copy keys
+      // only) is refused, which inbound-auth.test.ts pins.
+      const managerHeaders = () => ({
+        ...h.headers,
+        'x-employee-assertion': makeAssertion(h.keys, {
+          tenant_id: TENANT,
+          employee_id: 'mgr-1',
+          permissions: ['settings.manage'],
+        }),
+      });
       const upsert = (payload: Record<string, unknown>) =>
-        h.app.inject({ method: 'POST', url: '/fiscal/profiles', headers: h.headers, payload });
+        h.app.inject({
+          method: 'POST',
+          url: '/fiscal/profiles',
+          headers: managerHeaders(),
+          payload,
+        });
       const stored = () =>
         (
           h.db

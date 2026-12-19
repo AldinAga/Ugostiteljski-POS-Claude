@@ -26,7 +26,11 @@ import {
   totalDailySales,
 } from '../api/analyticsApi';
 import { accountWord, formatIsoDay, formatMinor, formatQuantity } from '../utils';
-import { AllLocationsReport, buildAllLocationsReport } from '../utils/locationsReport';
+import {
+  AllLocationsReport,
+  buildAllLocationsReport,
+  settleLocationReports,
+} from '../utils/locationsReport';
 
 const RANGE_OPTIONS: Array<ChipOption<RangePresetKey>> = RANGE_PRESETS.map((preset) => ({
   value: preset.key,
@@ -97,14 +101,14 @@ export function ReportsScreen() {
   }, [tab, params]);
 
   const loadAll = useCallback(async (): Promise<AllLocationsReport> => {
-    const entries = await Promise.all(
-      locations.map(async (loc) => ({
-        locationId: loc.id,
-        locationName: loc.name,
-        rows: (await analyticsApi.salesDaily({ ...params, locationId: loc.id })).rows,
-      }))
+    // allSettled: one forbidden/offline location must not discard the others.
+    const results = await Promise.allSettled(
+      locations.map(
+        async (loc) => (await analyticsApi.salesDaily({ ...params, locationId: loc.id })).rows
+      )
     );
-    return buildAllLocationsReport(entries);
+    const { entries, unavailable } = settleLocationReports(locations, results);
+    return buildAllLocationsReport(entries, unavailable);
     // locationIdsKey stands in for `locations`, whose identity changes on every context render.
   }, [locationIdsKey, params]);
 
@@ -181,6 +185,13 @@ export function ReportsScreen() {
       <Text style={[styles.rangeText, { color: theme.colors.textSecondary }]}>
         Period: {formatIsoDay(range.from)} – {formatIsoDay(range.to)}
       </Text>
+
+      {multi && all.data && all.data.unavailable.length > 0 && (
+        <Text style={[styles.rangeText, { color: theme.colors.error }]} accessibilityRole="alert">
+          Delimičan zbir: nisu učitane lokacije{' '}
+          {all.data.unavailable.map((l) => l.locationName).join(', ')}.
+        </Text>
+      )}
 
       <DataFreshnessBar lastUpdatedAt={report.lastUpdatedAt} offline={report.offline} />
 

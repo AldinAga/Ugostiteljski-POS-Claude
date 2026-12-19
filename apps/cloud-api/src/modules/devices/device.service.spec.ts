@@ -125,6 +125,35 @@ describe('DeviceService', () => {
       expect(db.insert).not.toHaveBeenCalled();
     });
 
+    it.each([undefined, null, '', '   '])(
+      'refuses a site_gateway code without a location (%p) with 400, before reading or writing',
+      async (locationId) => {
+        await expect(
+          service.generatePairingCode({
+            tenantId: 't1',
+            deviceType: 'site_gateway',
+            locationId: locationId as any,
+          })
+        ).rejects.toMatchObject({ status: 400 });
+        expect(db.select).not.toHaveBeenCalled();
+        expect(db.insert).not.toHaveBeenCalled();
+      }
+    );
+
+    it('still checks the location of a site_gateway code against the tenant', async () => {
+      db.select.mockReturnValue({
+        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
+      });
+      await expect(
+        service.generatePairingCode({
+          tenantId: 't1',
+          deviceType: 'site_gateway',
+          locationId: 'loc-other',
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
     it('does not query locations when locationId is omitted', async () => {
       db.insert.mockReturnValueOnce(
         makeInsertReturning([{ id: 'pc-1', deviceType: 'kds', expiresAt: new Date() }])

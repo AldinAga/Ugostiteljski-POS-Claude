@@ -53,13 +53,13 @@
   },
   "dependencies": {
     "@pos/contracts": "workspace:*",
-    "@testcontainers/postgresql": "^10.13.2",
     "better-sqlite3": "^11.7.0",
     "pg": "^8.13.1",
-    "testcontainers": "^10.13.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "^11.14.0",
+    "testcontainers": "^11.14.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^20.14.10",
     "@types/pg": "^8.11.10",
@@ -67,6 +67,6 @@
     "@vitest/coverage-v8": "^1.6.0",
     "eslint": "^8.57.0",
     "typescript": "^5.5.3",
-    "vitest": "^1.6.0"
+    "vitest": "^4.1.12"
   }
 }
