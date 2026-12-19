@@ -829,6 +829,88 @@ jobs:
           if-no-files-found: ignore
 
   #############################################################################
+  # browser-guest - guest-web Playwright suite (real Chromium at 375x812, real Vite dev server)
+  # Same shape as `browser-admin`; failure screenshots and traces are in the uploaded
+  # test-results/ and the HTML report.
+  #############################################################################
+  browser-guest:
+    name: Browser tests (guest-web / Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      # The suite runs the real Vite dev server (apps/guest-web/playwright.config.ts); cloud-api is
+      # answered by apps/guest-web/e2e/fixtures/backend.ts. @platform/money is a vendored tarball,
+      # so there is nothing to build first.
+
+      # The app tsconfig only covers src/, and Playwright never type-checks specs.
+      - name: Typecheck the browser suite
+        run: pnpm --filter @pos/guest-web test:browser:typecheck
+
+      # Cache the browser binaries against the resolved Playwright version so a green run
+      # does not re-download ~150MB of Chromium every time.
+      - name: Resolve Playwright version
+        id: pw
+        run: |
+          VERSION=$(pnpm --filter @pos/guest-web exec playwright --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      - name: Install Chromium (+ OS deps)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @pos/guest-web exec playwright install --with-deps chromium
+
+      # System libraries are not part of the cached binary directory, so they still have to be
+      # installed on a cache hit.
+      - name: Install Chromium OS deps (cache hit)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @pos/guest-web exec playwright install-deps chromium
+
+      - name: Run browser tests
+        run: pnpm --filter @pos/guest-web test:browser
+
+      - name: Upload Playwright report (HTML + traces)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-web-browser-report-${{ github.sha }}
+          path: |
+            apps/guest-web/playwright-report/
+            apps/guest-web/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  #############################################################################
   # security - dependency + secret scanning
   #############################################################################
   security:
@@ -942,6 +1024,7 @@ jobs:
       - integration
       - browser
       - browser-admin
+      - browser-guest
       - security
       # `security-advisory` (OSV) is intentionally excluded — see the comment on
       # that job. It is informational; adding it here would make it a gate.
@@ -961,6 +1044,7 @@ jobs:
             "${{ needs.integration.result }}"
             "${{ needs.browser.result }}"
             "${{ needs.browser-admin.result }}"
+            "${{ needs.browser-guest.result }}"
             "${{ needs.security.result }}"
           )
           for result in "${JOBS[@]}"; do
