@@ -224,7 +224,9 @@ function createStore() {
     return rows.map((row) => {
       const out: Row = {};
       for (const [k, v] of Object.entries(projection)) {
-        if (isSqlObject(v)) {
+        // A Drizzle column object also exposes getSQL(), so it must be told apart from a real
+        // `sql` expression first; otherwise every projected column would read back as 0.
+        if (!isColumnChunk(v) && isSqlObject(v)) {
           // COALESCE(MAX(...)) style aggregates — only used for the next
           // order/receipt number, where 0 is a legal answer.
           out[k] = 0;
@@ -943,14 +945,142 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
       expect(store._table(schema.stockCountLines)).toHaveLength(0);
     });
 
-    it('set-line on an own count → 200', async () => {
+    // The own-count flow below is order dependent on purpose (draft -> start -> count), because
+    // the count's status is the thing under test.
+    it('set-line on a draft count -> 409 and writes no line', async () => {
       const res = await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/set-line`, {
         inventoryProductId: A_PRODUCT,
         countedQuantity: 7,
-        systemQuantity: 10,
+      });
+      expect(res.status).toBe(409);
+      expect(store._table(schema.stockCountLines)).toHaveLength(0);
+    });
+
+    it('start on a victim count -> 404 and it stays draft', async () => {
+      const res = await httpCall(app, 'PATCH', `${BASE}/stock-counts/${B_COUNT}/start`);
+      expect(res.status).toBe(404);
+      expect(store._table(schema.stockCounts).find((r: Row) => r.id === B_COUNT).status).toBe(
+        'draft'
+      );
+    });
+
+    it('start on an own draft count -> 200 in_progress; a second start -> 404', async () => {
+      const first = await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/start`);
+      expect(first.status).toBe(200);
+      expect(first.body).toMatchObject({ id: A_COUNT, status: 'in_progress' });
+      const second = await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/start`);
+      expect(second.status).toBe(404);
+    });
+
+    // The store is re-seeded before every test, so each one that needs an in-progress count
+    // starts it through the real endpoint first.
+    const startOwnCount = async () =>
+      expect((await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/start`)).status).toBe(
+        200
+      );
+
+    it('set-line takes the book quantity from the stock levels, not the client', async () => {
+      await startOwnCount();
+      // Decoys that a missing warehouse/tenant predicate would pick up instead of the real level.
+      // They go FIRST: the query takes the first matching row, so a dropped predicate would
+      // return a decoy instead of the real level.
+      store._seed(schema.inventoryLevels, [
+        {
+          id: 'a0000000-0000-4000-8000-0000000000d1',
+          tenantId: TENANT_A,
+          warehouseId: 'a0000000-0000-4000-8000-0000000000d2',
+          inventoryProductId: A_PRODUCT,
+          quantityOnHand: '50',
+        },
+        {
+          id: 'b0000000-0000-4000-8000-0000000000d3',
+          tenantId: TENANT_B,
+          warehouseId: A_WAREHOUSE,
+          inventoryProductId: A_PRODUCT,
+          quantityOnHand: '99',
+        },
+        ...store._table(schema.inventoryLevels),
+      ]);
+      const res = await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/set-line`, {
+        inventoryProductId: A_PRODUCT,
+        countedQuantity: 7,
       });
       expect(res.status).toBe(200);
-      expect(res.body).toMatchObject({ stockCountId: A_COUNT, countedQuantity: '7' });
+      // level seeded at 2 -> variance 5
+      expect(res.body).toMatchObject({
+        stockCountId: A_COUNT,
+        systemQuantity: '2',
+        countedQuantity: '7',
+        variance: '5',
+      });
+    });
+
+    it('a client-supplied systemQuantity is refused (400)', async () => {
+      await startOwnCount();
+      const res = await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/set-line`, {
+        inventoryProductId: A_PRODUCT,
+        countedQuantity: 7,
+        systemQuantity: 999,
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('set-line with another tenant product on an own count -> 404', async () => {
+      await startOwnCount();
+      const res = await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/set-line`, {
+        inventoryProductId: B_PRODUCT,
+        countedQuantity: 1,
+      });
+      expect(res.status).toBe(404);
+      expect(
+        store._table(schema.stockCountLines).some((l: Row) => l.inventoryProductId === B_PRODUCT)
+      ).toBe(false);
+    });
+
+    it('GET /stock-counts/:id returns the lines with product name and sku', async () => {
+      await startOwnCount();
+      await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/set-line`, {
+        inventoryProductId: A_PRODUCT,
+        countedQuantity: 7,
+      });
+      const res = await httpCall(app, 'GET', `${BASE}/stock-counts/${A_COUNT}`);
+      expect(res.status).toBe(200);
+      expect(res.body.id).toBe(A_COUNT);
+      expect(res.body.lines).toHaveLength(1);
+      expect(res.body.lines[0]).toMatchObject({
+        inventoryProductId: A_PRODUCT,
+        sku: 'A-1',
+        systemQuantity: '2',
+        countedQuantity: '7',
+        variance: '5',
+      });
+      expect(res.body.lines[0].name).toContain('A');
+    });
+
+    it('GET never shows a line whose product belongs to another tenant', async () => {
+      // A line pointing at a foreign product (the lines table has no tenant column to stop it).
+      await startOwnCount();
+      await httpCall(app, 'PATCH', `${BASE}/stock-counts/${A_COUNT}/set-line`, {
+        inventoryProductId: A_PRODUCT,
+        countedQuantity: 7,
+      });
+      store._seed(schema.stockCountLines, [
+        ...store._table(schema.stockCountLines),
+        {
+          id: 'a0000000-0000-4000-8000-0000000000c9',
+          stockCountId: A_COUNT,
+          inventoryProductId: B_PRODUCT,
+          systemQuantity: '1',
+          countedQuantity: '1',
+          variance: '0',
+        },
+      ]);
+      const res = await httpCall(app, 'GET', `${BASE}/stock-counts/${A_COUNT}`);
+      expect(res.body.lines.map((l: Row) => l.inventoryProductId)).toEqual([A_PRODUCT]);
+    });
+
+    it('GET on a victim count -> 404 (no lines leak)', async () => {
+      expect((await httpCall(app, 'GET', `${BASE}/stock-counts/${B_COUNT}`)).status).toBe(404);
     });
 
     it('complete/post on a victim count → 404 and it stays draft', async () => {

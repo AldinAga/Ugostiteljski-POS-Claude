@@ -19,6 +19,12 @@ const EMPLOYEE_A = 'emp-a';
 const EMPLOYEE_B = 'emp-b';
 
 function seedEmployees(store: any, ids: string[]) {
+  // Dispatch reads tenants.is_demo for the event's tenant and blocks external channels when the
+  // row is missing, so the fake database needs the (non-demo) tenants these specs dispatch for.
+  store._seed(schema.tenants, [
+    { id: TENANT, isDemo: false },
+    { id: 'tenant-2', isDemo: false },
+  ]);
   store._seed(
     schema.employees,
     ids.map((id) => ({ id, tenantId: TENANT, isActive: true }))

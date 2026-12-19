@@ -45,6 +45,12 @@ import { OutboxWorker } from './outbox-worker.js';
  * against a real flaky HTTP server, not just a `vi.fn()` returning canned rejections/resolves.
  */
 
+// The timeout only has to fire on the one request the server deliberately never answers. It is
+// also the budget every request that MUST succeed gets, so it has to be far above a loopback
+// round trip on a loaded CI runner: at 300ms a slow "ok" aborted, the row stayed unprocessed
+// and `processed_at` came back null (the observed flake). Real cost: one 2s wait in test 1.
+const REQUEST_TIMEOUT_MS = 2000;
+
 function makeLogger() {
   return {
     info: () => {},
@@ -183,7 +189,7 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
     const worker = new OutboxWorker(
       db,
       makeLogger(),
-      { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: 300 },
+      { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: REQUEST_TIMEOUT_MS },
       fetch
     );
 
@@ -224,7 +230,7 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
     const worker = new OutboxWorker(
       db,
       makeLogger(),
-      { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: 300 },
+      { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: REQUEST_TIMEOUT_MS },
       fetch
     );
 
@@ -265,7 +271,7 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
     const worker = new OutboxWorker(
       db,
       makeLogger(),
-      { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: 300 },
+      { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: REQUEST_TIMEOUT_MS },
       fetch
     );
 

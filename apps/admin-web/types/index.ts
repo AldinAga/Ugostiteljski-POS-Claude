@@ -54,6 +54,7 @@ export interface Product {
   currency: string;
   isSoldByWeight: boolean;
   kitchenStation: string | null;
+  refundDisposition?: RefundDisposition;
   preparationMinutes: number | null;
   allergens: string[];
   tags: string[];
@@ -66,6 +67,9 @@ export interface Product {
 }
 
 // POST /catalog/products — `catalog.manage`.
+// Per-product refund outcome (cogs-average-cost-design.md, decision 3). Optional until the backend ships.
+export type RefundDisposition = 'written_off' | 'restocked';
+
 export interface CreateProductDto {
   categoryId?: string;
   taxProfileId?: string;
@@ -77,6 +81,7 @@ export interface CreateProductDto {
   currency?: string;
   isSoldByWeight?: boolean;
   kitchenStation?: string;
+  refundDisposition?: RefundDisposition;
   preparationMinutes?: number;
   allergens?: string[];
   tags?: string[];
@@ -93,6 +98,7 @@ export interface UpdateProductDto {
   taxProfileId?: string;
   isSoldByWeight?: boolean;
   kitchenStation?: string;
+  refundDisposition?: RefundDisposition;
   preparationMinutes?: number;
   allergens?: string[];
   tags?: string[];
@@ -692,14 +698,16 @@ export interface StockCount {
 
 export interface StockCountLine {
   id: string;
-  stockCountId: string;
+  stockCountId?: string;
+  name?: string;
+  sku?: string | null;
   inventoryProductId: string;
   systemQuantity: string | number;
   countedQuantity?: string | number | null;
   variance?: string | number | null;
   note?: string | null;
-  createdAt: string;
-  updatedAt: string;
+  createdAt?: string;
+  updatedAt?: string;
   inventoryProduct?: InventoryProduct;
 }
 
@@ -855,7 +863,7 @@ export type AnalyticsReportType =
 
 /** UI tab state — odvojen od `AnalyticsReportType` (export ključevi). */
 export type ReportTab =
-  'daily' | 'by-item' | 'by-employee' | 'by-method' | 'cash' | 'kds' | 'margin' | 'labor';
+  'daily' | 'by-item' | 'by-employee' | 'by-method' | 'cash' | 'kds' | 'margin' | 'cogs' | 'labor';
 
 export interface MarginByItemRow {
   productId: string | null;

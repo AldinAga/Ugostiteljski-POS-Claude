@@ -4,6 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { useLocationScope } from '../stores/LocationScopeContext';
+import { useReduceMotion } from '../hooks/useReduceMotion';
+import { modalAnimation } from '../utils/motion';
 
 const ALL_LABEL = 'Sve lokacije';
 
@@ -13,6 +15,7 @@ export function LocationSwitcher({ reportLocationName }: { reportLocationName?: 
   const insets = useSafeAreaInsets();
   const { scope, setScope, locations } = useLocationScope();
   const [open, setOpen] = useState(false);
+  const reduceMotion = useReduceMotion();
 
   // A single-site tenant has nothing to switch between.
   if (locations.length < 2) return null;
@@ -44,7 +47,12 @@ export function LocationSwitcher({ reportLocationName }: { reportLocationName?: 
         </Text>
         <Ionicons name="chevron-down" size={16} color={theme.colors.textSecondary} />
       </Pressable>
-      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
+      <Modal
+        visible={open}
+        transparent
+        animationType={modalAnimation(reduceMotion)}
+        onRequestClose={() => setOpen(false)}
+      >
         <Pressable
           style={styles.backdrop}
           onPress={() => setOpen(false)}

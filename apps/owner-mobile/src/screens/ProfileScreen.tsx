@@ -42,6 +42,8 @@ export function ProfileScreen() {
         <TouchableOpacity
           style={[styles.logoutButton, { backgroundColor: theme.colors.error }]}
           onPress={handleLogout}
+          accessibilityRole="button"
+          accessibilityLabel="Odjava"
         >
           <Text style={[styles.logoutText, { color: theme.colors.onError }]}>Odjava</Text>
         </TouchableOpacity>

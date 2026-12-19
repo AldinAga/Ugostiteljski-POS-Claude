@@ -189,6 +189,13 @@ function orderKeyFor(invoiceType: InvoiceType, orderId: string): string {
     : orderId;
 }
 
+/** A profile id that is already used by another tenant or location. */
+export class FiscalProfileOwnershipError extends Error {
+  constructor(readonly profileId: string) {
+    super(`Fiscal profile ${profileId} belongs to another tenant or location`);
+  }
+}
+
 export class FiscalizationService {
   private readonly db: Database.Database;
   private readonly logger: Logger;
@@ -702,6 +709,35 @@ export class FiscalizationService {
   }
 
   /**
+   * Writes the storno approval threshold the owner set in the cloud onto this location's profiles.
+   * Every profile of the location, so activating another one later keeps the owner's value. Returns
+   * the values it replaced and how many rows it wrote; zero rows means there is no profile to hold
+   * the value yet, and the caller must not report it as applied. `tenantId` narrows the write when
+   * the gateway knows its tenant (the cloud already scoped the value by the device credential).
+   */
+  applyStornoThreshold(
+    locationId: string,
+    thresholdMinor: number,
+    tenantId?: string
+  ): { written: number; previous: number[] } {
+    return this.db.transaction(() => {
+      const scope = tenantId ? 'location_id = ? AND tenant_id = ?' : 'location_id = ?';
+      const args = tenantId ? [locationId, tenantId] : [locationId];
+      const rows = this.db
+        .prepare(`SELECT storno_approval_threshold_minor AS v FROM fiscal_profiles WHERE ${scope}`)
+        .all(...args) as Array<{ v: number }>;
+      if (rows.length === 0) return { written: 0, previous: [] };
+      const result = this.db
+        .prepare(
+          `UPDATE fiscal_profiles SET storno_approval_threshold_minor = ?, updated_at = datetime('now')
+           WHERE ${scope}`
+        )
+        .run(thresholdMinor, ...args);
+      return { written: result.changes, previous: [...new Set(rows.map((r) => r.v))] };
+    })();
+  }
+
+  /**
    * Persists a fiscal profile. `profile.api_key_ref` must be a REFERENCE (an environment
    * variable NAME) -- never the raw secret value. The raw key itself is never written to
    * this SQLite row (Phase 5 spec §49-51); see HttpFiscalizationProvider for how the ref is
@@ -716,7 +752,7 @@ export class FiscalizationService {
       storno_approval_threshold_minor?: number;
     }
   ): FiscalProfileRow {
-    this.db
+    const result = this.db
       .prepare(
         `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, base_url, api_key_ref, pfr_type, business_name, tin, active, fiscal_compliance_mode, storno_approval_threshold_minor)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0))
@@ -725,7 +761,9 @@ export class FiscalizationService {
            pfr_type = excluded.pfr_type, business_name = excluded.business_name, tin = excluded.tin,
            active = excluded.active, fiscal_compliance_mode = excluded.fiscal_compliance_mode,
            storno_approval_threshold_minor = COALESCE(?, storno_approval_threshold_minor),
-           updated_at = datetime('now')`
+           updated_at = datetime('now')
+         WHERE fiscal_profiles.tenant_id = excluded.tenant_id
+           AND fiscal_profiles.location_id = excluded.location_id`
       )
       .run(
         profile.id,
@@ -744,6 +782,9 @@ export class FiscalizationService {
         profile.storno_approval_threshold_minor ?? null,
         profile.storno_approval_threshold_minor ?? null
       );
+    // The id is the client's choice, so an id that already belongs to ANOTHER tenant or location
+    // must not be overwritten: the WHERE above turns that into a no-op, which is refused here.
+    if (result.changes === 0) throw new FiscalProfileOwnershipError(profile.id);
     // Evict the memoised provider instance: base_url / api_key_ref / provider may all have
     // changed, and a stale instance would keep talking to the old backend (or keep issuing
     // MOCK- invoices after a switch to real fiscalization) until the process restarted.

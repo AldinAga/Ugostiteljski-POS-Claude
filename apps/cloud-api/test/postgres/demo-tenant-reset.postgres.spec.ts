@@ -94,6 +94,36 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
     for (const t of preserveTables) expect({ t, n: after[t] }).toEqual({ t, n: demo.counts[t] });
   });
 
+  it('reset drops webhook endpoints and delivery-platform configs of that demo only', async () => {
+    const demo = await populated('integ-demo', true);
+    const otherDemo = await populated('integ-other-demo', true);
+    const real = await populated('integ-real', false);
+    const integrationRows = async (tenantId: string) => ({
+      webhooks: (
+        await db
+          .select()
+          .from(schema.notificationWebhookEndpoints)
+          .where(eq(schema.notificationWebhookEndpoints.tenantId, tenantId))
+      ).length,
+      platforms: (
+        await db
+          .select()
+          .from(schema.deliveryPlatformConfigs)
+          .where(eq(schema.deliveryPlatformConfigs.tenantId, tenantId))
+      ).length,
+    });
+    // Precondition (not assumed): all three tenants start with both kinds of config.
+    for (const t of [demo, otherDemo, real]) {
+      expect(await integrationRows(t.tenantId)).toEqual({ webhooks: 1, platforms: 1 });
+    }
+
+    await service.reset(demo.tenantId);
+
+    expect(await integrationRows(demo.tenantId)).toEqual({ webhooks: 0, platforms: 0 });
+    expect(await integrationRows(otherDemo.tenantId)).toEqual({ webhooks: 1, platforms: 1 });
+    expect(await integrationRows(real.tenantId)).toEqual({ webhooks: 1, platforms: 1 });
+  });
+
   it('renews the demo licence on reset so the demo is never left locked', async () => {
     const demo = await populated('licence', true);
     // The fixture row has status NULL (never checked), which LicenceGuard treats as locked.

@@ -1,3 +1,5 @@
+import { Logger } from '@nestjs/common';
+import { parseDemoMailAllowlist } from '@pos/contracts';
 import { z } from 'zod';
 
 const proxyIdentityAppSchema = z
@@ -90,7 +92,13 @@ export const configSchema = z.object({
   // theirs again.
   pinLookup: z.object({
     key: z
-      .string({ required_error: 'PIN_LOOKUP_KEY is required (at least 32 characters)' })
+      // zod 4 replaced `required_error` with `error`; only a missing value gets this message.
+      .string({
+        error: (issue) =>
+          issue.input === undefined
+            ? 'PIN_LOOKUP_KEY is required (at least 32 characters)'
+            : undefined,
+      })
       .min(32, 'PIN_LOOKUP_KEY must be at least 32 characters'),
   }),
 
@@ -176,6 +184,11 @@ export const configSchema = z.object({
   crashReporting: z.object({
     enabled: z.boolean().default(false),
   }),
+
+  // The one address a DEMO tenant (tenants.is_demo) may e-mail, already validated and
+  // lower-cased (parseDemoMailAllowlist). null = demos send no e-mail. An invalid value is
+  // logged at startup and treated as null; it never widens the allowance.
+  demoMail: z.object({ allowlist: z.string().nullable() }).optional(),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
@@ -216,9 +229,13 @@ export interface EnvConfig {
   OBJECT_STORAGE_FORCE_PATH_STYLE?: string;
   FCM_SERVER_KEY?: string;
   CRASH_REPORTING_ENABLED?: string;
+  DEMO_MAIL_ALLOWLIST?: string;
 }
 
 export function parseConfig(env: EnvConfig): AppConfig {
+  const demoMail = parseDemoMailAllowlist(env.DEMO_MAIL_ALLOWLIST);
+  if (demoMail.problem) new Logger('Config').error(demoMail.problem);
+
   return configSchema.parse({
     appEnv: env.APP_ENV,
     logLevel: env.LOG_LEVEL,
@@ -331,6 +348,8 @@ export function parseConfig(env: EnvConfig): AppConfig {
 
     // Explicit opt-in only — see the schema comment above. Any value other
     // than the literal string 'true' (unset included) leaves the route 404ing.
+    demoMail: { allowlist: demoMail.address },
+
     crashReporting: {
       enabled: env.CRASH_REPORTING_ENABLED === 'true',
     },

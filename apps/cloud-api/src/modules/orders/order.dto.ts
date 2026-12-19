@@ -7,6 +7,7 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -249,10 +250,10 @@ export class SendToKitchenDto {
 
 export class ChangeOrderStatusDto {
   @ApiProperty({ enum: ORDER_STATUSES })
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(ORDER_STATUSES)
   status!: string;
 
+  // Accepted for old clients, ignored: the actor recorded is the authenticated employee.
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
@@ -292,7 +293,13 @@ export class UpdateItemQuantityDto {
   @Min(1)
   quantity!: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Razlog; obavezan pri smanjenju količine poslate stavke' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  @ApiPropertyOptional({ description: 'Ignoriše se: glumac je autentifikovani zaposleni' })
   @IsOptional()
   @IsUUID()
   employeeId?: string;
@@ -325,6 +332,20 @@ export class CloseOrderDto {
   @IsOptional()
   @IsUUID()
   employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
+}
+
+/** POST /orders/:id/force-close — manager override; the actor is the token, never the body. */
+export class ForceCloseOrderDto {
+  @ApiProperty({ description: 'Razlog prinudnog zatvaranja neplaćenog računa' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
 
   @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
   @IsOptional()

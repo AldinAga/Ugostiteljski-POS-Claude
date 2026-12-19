@@ -101,6 +101,7 @@ export class TableService {
         and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
       )
       .limit(1);
+    if (!table) throw new NotFoundException('Table not found');
     return table;
   }
 
@@ -144,6 +145,7 @@ export class TableService {
         and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
       )
       .returning();
+    if (!table) throw new NotFoundException('Table not found');
     return table;
   }
 
@@ -166,15 +168,19 @@ export class TableService {
         and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
       )
       .returning();
+    if (!table) throw new NotFoundException('Table not found');
     return table;
   }
 
   async delete(id: string, tenantId: string) {
-    await this.db
+    const rows = await this.db
       .update(schema.tables)
       .set({ isActive: false, updatedAt: new Date() })
       .where(
         and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
-      );
+      )
+      .returning({ id: schema.tables.id });
+    // A foreign id matches no row; 404 instead of a silent 204.
+    if (rows.length === 0) throw new NotFoundException('Table not found');
   }
 }
