@@ -45,7 +45,6 @@ export class HttpProviderModeClient implements ProviderModeClient {
     const res = await (this.options.fetchImpl ?? fetch)(`${baseUrl.replace(/\/$/, '')}${PATH}`, {
       method: 'GET',
       headers: { 'x-device-id': deviceId, 'x-device-credential': deviceCredential },
-      cache: 'no-store',
       signal: AbortSignal.timeout(this.options.timeoutMs ?? 10_000),
     });
     // Anything but a plain 200 is "I do not know" (a 204 or a redirect carries no decision).

@@ -264,7 +264,6 @@ describe('provider-mode client and puller', () => {
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('http://cloud.invalid/api/v1/fiscal/storno-approval-threshold/provider-mode');
     expect(init.headers).toEqual({ 'x-device-id': 'dev-1', 'x-device-credential': 'cred-1' });
-    expect(init.cache).toBe('no-store');
   });
 
   it('reads live and demo decisions; a missing location is a demo decision, not an error', async () => {
