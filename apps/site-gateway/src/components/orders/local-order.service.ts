@@ -169,7 +169,7 @@ export type PaymentGuardCode =
   | 'ITEM_VOID_BELOW_PAID'
   | 'ALLOCATION_MISMATCH'
   | 'ALLOCATION_ITEM_INVALID'
-  | 'ITEM_ALREADY_PAID';
+  | 'ITEM_HAS_PAYMENT';
 
 /**
  * Business-rule refusal from recordPayment/voidPayment/addItem/voidItem. The route maps it to
@@ -254,6 +254,8 @@ export interface ItemBalance {
   itemId: string;
   lineTotalMinor: number;
   allocatedMinor: number;
+  /** lineTotalMinor - allocatedMinor, clamped at 0 (offline overshoot is allowed). */
+  remainingMinor: number;
 }
 
 export interface LocalOrderWithPayment {
@@ -872,10 +874,13 @@ export class LocalOrderService {
         wasSent,
         employeeAssertion: input.employeeAssertion,
       };
+      // Cloud rejects order.item_voided.offline for an item with a captured allocation
+      // (item_paid_on_cloud, dead-letter), so the gateway must never emit it. Voided payments
+      // do not count (getAllocatedMinor only sums captured ones).
       if (this.getAllocatedMinor(itemId) > 0) {
         throw new PaymentGuardError(
-          'ITEM_ALREADY_PAID',
-          'Stavka je već plaćena — prvo stornirajte uplatu'
+          'ITEM_HAS_PAYMENT',
+          'Stavka ima naplaćenu uplatu — prvo stornirajte uplatu'
         );
       }
       const newTotal = summary.totalMinor - current.line_total_minor;
@@ -1123,10 +1128,9 @@ export class LocalOrderService {
         if (!item || item.local_order_id !== orderId || item.status === 'voided') {
           throw new PaymentGuardError('ALLOCATION_ITEM_INVALID', 'Stavka nije na ovom računu');
         }
-        const alreadyMinor = this.getAllocatedMinor(a.orderItemId);
-        if (alreadyMinor + a.amountMinor > item.line_total_minor) {
-          throw new PaymentGuardError('ITEM_ALREADY_PAID', 'Stavka je već plaćena');
-        }
+        // No per-item ceiling: money already taken offline is never refused because another till
+        // got to the item first; the cloud audits order.overpaid. The order-level remainder above
+        // is still enforced.
         insertAllocation.run(randomUUID(), id, orderId, a.orderItemId, a.amountMinor);
       }
 
@@ -1287,19 +1291,22 @@ export class LocalOrderService {
 
   /** What each live item of the bill has been paid so far by allocated payments. */
   getItemBalances(orderId: string): ItemBalance[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT i.id AS itemId, i.line_total_minor AS lineTotalMinor,
-                  COALESCE((SELECT SUM(pa.amount_minor) FROM local_payment_allocations pa
-                            JOIN local_payments p ON p.id = pa.payment_id
-                            WHERE pa.order_item_id = i.id AND p.status = 'captured'), 0) AS allocatedMinor
-           FROM local_order_items i
-           WHERE i.local_order_id = ? AND i.status <> 'voided'
-           ORDER BY i.created_at ASC, i.rowid ASC`
-        )
-        .all(orderId) as ItemBalance[]
-    );
+    const rows = this.db
+      .prepare(
+        `SELECT i.id AS itemId, i.line_total_minor AS lineTotalMinor,
+                COALESCE((SELECT SUM(pa.amount_minor) FROM local_payment_allocations pa
+                          JOIN local_payments p ON p.id = pa.payment_id
+                          WHERE pa.order_item_id = i.id AND p.status = 'captured'), 0) AS allocatedMinor
+         FROM local_order_items i
+         WHERE i.local_order_id = ? AND i.status <> 'voided'
+         ORDER BY i.created_at ASC, i.rowid ASC`
+      )
+      .all(orderId) as Array<Omit<ItemBalance, 'remainingMinor'>>;
+    // Offline overshoot is allowed, so allocated can exceed the line: remaining never goes negative.
+    return rows.map((r) => ({
+      ...r,
+      remainingMinor: Math.max(0, r.lineTotalMinor - r.allocatedMinor),
+    }));
   }
 
   getAllocations(paymentId: string): PaymentAllocationInput[] {

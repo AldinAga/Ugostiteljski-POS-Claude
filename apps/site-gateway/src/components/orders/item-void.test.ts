@@ -261,6 +261,24 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     db.close();
   });
 
+  it('answers 409 ITEM_HAS_PAYMENT for an item with a captured payment', async () => {
+    const paid = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/payments`,
+      headers: deviceA,
+      payload: { amountMinor: 1000, allocations: [{ orderItemId: 'item-drop', amountMinor: 1000 }] },
+    });
+    expect(paid.statusCode).toBe(201);
+    const res = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/items/item-drop/void`,
+      headers: asManager(deviceA),
+      payload: { employeeId: 'emp-1' },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('ITEM_HAS_PAYMENT');
+  });
+
   it('voids the item and answers with an order whose total excludes it', async () => {
     const res = await app.inject({
       method: 'POST',

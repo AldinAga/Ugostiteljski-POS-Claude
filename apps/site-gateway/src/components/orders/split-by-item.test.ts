@@ -98,6 +98,15 @@ describe('split by item: LocalOrderService', () => {
       .prepare(`SELECT payload FROM outbox WHERE event_type = 'order.payment_recorded.offline'`)
       .all() as Array<{ payload: string }>;
     expect(ev).toHaveLength(1);
+    // Contract of cloud PR #165: exactly these keys carry the payment and its split.
+    expect(JSON.parse(ev[0].payload)).toMatchObject({
+      clientOrderId: orderId,
+      clientPaymentId: id,
+      locationId: 'l1',
+      methodType: 'card',
+      amountMinor: 3500,
+      tipMinor: 0,
+    });
     expect(JSON.parse(ev[0].payload).allocations).toEqual(
       alloc([
         [a, 1000],
@@ -169,19 +178,27 @@ describe('split by item: LocalOrderService', () => {
     ).toBe('ALLOCATION_ITEM_INVALID');
   });
 
-  it('never lets an item be paid twice, but lets two guests share one item up to its total', () => {
+  it('accepts an offline overshoot per item (cloud audits order.overpaid) and clamps the balance at 0', () => {
     svc.recordPayment(orderId, { amountMinor: 1000, allocations: alloc([[a, 1000]]) });
-    // A is fully paid: any further share of it is a double payment.
+    // A is already fully paid by another till: the extra share is accepted, not refused.
+    const extra = randomUUID();
     expect(
-      guardCode(() => svc.recordPayment(orderId, { amountMinor: 1, allocations: alloc([[a, 1]]) }))
-    ).toBe('ITEM_ALREADY_PAID');
+      guardCode(() => svc.recordPayment(orderId, { id: extra, amountMinor: 1, allocations: alloc([[a, 1]]) }))
+    ).toBeUndefined();
+    expect(liveAllocs(extra)).toEqual([{ order_item_id: a, amount_minor: 1 }]);
+    expect(svc.getItemBalances(orderId).find((r) => r.itemId === a)).toMatchObject({
+      lineTotalMinor: 1000,
+      allocatedMinor: 1001,
+      remainingMinor: 0, // never negative
+    });
 
-    // B (2500) shared: 1000 + 1500 is fine, one more minor unit is not.
+    // B (2500) shared: 1000 + 1501 goes one minor unit past its total and is still recorded.
     svc.recordPayment(orderId, { amountMinor: 1000, allocations: alloc([[b, 1000]]) });
-    expect(
-      guardCode(() => svc.recordPayment(orderId, { amountMinor: 1501, allocations: alloc([[b, 1501]]) }))
-    ).toBe('ITEM_ALREADY_PAID');
-    svc.recordPayment(orderId, { amountMinor: 1500, allocations: alloc([[b, 1500]]) });
+    svc.recordPayment(orderId, { amountMinor: 1501, allocations: alloc([[b, 1501]]) });
+    expect(svc.getItemBalances(orderId).find((r) => r.itemId === b)).toMatchObject({
+      allocatedMinor: 2501,
+      remainingMinor: 0,
+    });
   });
 
   it('frees the item again when its payment is voided', () => {
@@ -234,17 +251,34 @@ describe('split by item: LocalOrderService', () => {
     const id = randomUUID();
     svc.recordPayment(orderId, { id, amountMinor: 1000, allocations: alloc([[a, 1000]]) });
     const voidInput = { mayVoidPending: true, mayVoidSent: true, employeeAssertion: 'x' };
-    expect(guardCode(() => svc.voidItem(orderId, a, voidInput))).toBe('ITEM_ALREADY_PAID');
+    const outboxBefore = db.prepare('SELECT COUNT(*) c FROM outbox').get();
+    expect(guardCode(() => svc.voidItem(orderId, a, voidInput))).toBe('ITEM_HAS_PAYMENT');
+    // Refused before any write: item still live, no item_voided event for the cloud to dead-letter.
+    expect(svc.getItemById(a)!.status).not.toBe('voided');
+    expect(db.prepare('SELECT COUNT(*) c FROM outbox').get()).toEqual(outboxBefore);
+    expect(
+      db.prepare(`SELECT COUNT(*) c FROM outbox WHERE event_type = 'order.item_voided.offline'`).get()
+    ).toEqual({ c: 0 });
+    // A voided payment does not count.
     svc.voidPayment(orderId, id, { employeeAssertion: 'x' });
     expect(guardCode(() => svc.voidItem(orderId, a, voidInput))).toBeUndefined();
+  });
+
+  it('refuses the item void even when the payment is partial (overshoot-sized or not)', () => {
+    svc.recordPayment(orderId, { amountMinor: 1, allocations: alloc([[a, 1]]) });
+    expect(
+      guardCode(() =>
+        svc.voidItem(orderId, a, { mayVoidPending: true, mayVoidSent: true, employeeAssertion: 'x' })
+      )
+    ).toBe('ITEM_HAS_PAYMENT');
   });
 
   it('reports per-item balances', () => {
     svc.recordPayment(orderId, { amountMinor: 1300, allocations: alloc([[a, 1000], [c, 300]]) });
     const balances = svc.getItemBalances(orderId);
-    expect(balances.find((r) => r.itemId === a)).toMatchObject({ lineTotalMinor: 1000, allocatedMinor: 1000 });
-    expect(balances.find((r) => r.itemId === b)).toMatchObject({ lineTotalMinor: 2500, allocatedMinor: 0 });
-    expect(balances.find((r) => r.itemId === c)).toMatchObject({ lineTotalMinor: 600, allocatedMinor: 300 });
+    expect(balances.find((r) => r.itemId === a)).toMatchObject({ lineTotalMinor: 1000, allocatedMinor: 1000, remainingMinor: 0 });
+    expect(balances.find((r) => r.itemId === b)).toMatchObject({ lineTotalMinor: 2500, allocatedMinor: 0, remainingMinor: 2500 });
+    expect(balances.find((r) => r.itemId === c)).toMatchObject({ lineTotalMinor: 600, allocatedMinor: 300, remainingMinor: 300 });
   });
 });
 
@@ -309,11 +343,11 @@ describe('split by item: POST /orders/:id/payments', () => {
     const body = res.json();
     expect(body.allocations).toEqual([{ orderItemId: itemId, amountMinor: 400 }]);
     expect(body.summary.itemBalances).toEqual([
-      { itemId, lineTotalMinor: 800, allocatedMinor: 400 },
+      { itemId, lineTotalMinor: 800, allocatedMinor: 400, remainingMinor: 400 },
     ]);
   });
 
-  it('answers 409 with a code when a double payment is attempted', async () => {
+  it('answers 409 ORDER_CLOSED once the bill is paid in full', async () => {
     const pay = (amountMinor: number) =>
       app.inject({
         method: 'POST',
