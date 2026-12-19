@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
@@ -19,6 +20,21 @@ import { InventoryService } from '../inventory/inventory.service';
  * event's. Retrying cannot fix that, so the sync layer records and drops it
  * rather than letting the outbox retry it forever.
  */
+/**
+ * The payment id an HTTP capture gets from its Idempotency-Key: the same (tenant, key) always
+ * yields the same id, so payments.id (the primary key) is what makes a retry or a concurrent
+ * duplicate a replay of the first capture instead of a second payment. The interceptor's own
+ * row cannot do it: it is written before the payment and answered after, and a retry that finds
+ * it without a response (in flight, or the process died in between) must run the handler.
+ */
+export function paymentIdForIdempotencyKey(tenantId: string, key: string): string {
+  const h = createHash('sha256').update(`payment.capture:${tenantId}:${key}`).digest();
+  h[6] = (h[6] & 0x0f) | 0x50;
+  h[8] = (h[8] & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString('hex');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
+}
+
 export class PaymentOrderMismatchError extends ConflictException {
   constructor() {
     super('Plaćanje ne pripada ovoj narudžbi');
@@ -171,28 +187,31 @@ export class PaymentService {
      */
     enforceRemaining?: boolean;
   }) {
-    if (data.id) {
+    // Idempotency short-circuit: a redelivered/retried capture with the same
+    // client id must resolve to exactly one payment — but ONLY if that
+    // existing row truly is the same payment (same tenant AND same order).
+    // Without this check, an attacker (or a buggy retry) supplying an id that
+    // happens to collide with another tenant's/order's payment would silently
+    // receive that other payment's data back — a cross-tenant IDOR via the
+    // idempotency path. A same-id collision against a different tenant/order
+    // is a real conflict, not a safe no-op.
+    const replayExisting = async (): Promise<ReturnType<typeof this.findPayment> | null> => {
       const [existing] = await this.db
         .select()
         .from(schema.payments)
-        .where(eq(schema.payments.id, data.id))
+        .where(eq(schema.payments.id, data.id!))
         .limit(1);
-      if (existing) {
-        // Idempotency short-circuit: a redelivered/retried capture with the same
-        // client id must resolve to exactly one payment — but ONLY if that
-        // existing row truly is the same payment (same tenant AND same order).
-        // Without this check, an attacker (or a buggy retry) supplying an id that
-        // happens to collide with another tenant's/order's payment would silently
-        // receive that other payment's data back — a cross-tenant IDOR via the
-        // idempotency path. A same-id collision against a different tenant/order
-        // is a real conflict, not a safe no-op.
-        if (existing.tenantId !== data.tenantId || existing.orderId !== data.orderId) {
-          throw new ConflictException(
-            'Plaćanje sa ovim ID-jem već postoji za drugog tenanta ili drugu narudžbu'
-          );
-        }
-        return this.findPayment(existing.id, data.tenantId);
+      if (!existing) return null;
+      if (existing.tenantId !== data.tenantId || existing.orderId !== data.orderId) {
+        throw new ConflictException(
+          'Plaćanje sa ovim ID-jem već postoji za drugog tenanta ili drugu narudžbu'
+        );
       }
+      return this.findPayment(existing.id, data.tenantId);
+    };
+    if (data.id) {
+      const replay = await replayExisting();
+      if (replay) return replay;
     }
     if (data.amountMinor <= 0)
       throw new BadRequestException('Iznos plaćanja mora biti veći od nule');
@@ -216,7 +235,26 @@ export class PaymentService {
     }
     const now = new Date();
 
-    const paymentId = await this.db.transaction(async (tx: any) => {
+    let paymentId: string;
+    try {
+      paymentId = await this.captureInTransaction(data, order, now);
+    } catch (error) {
+      // The primary key on payments.id is the claim: two calls with the same id both pass the
+      // read above, and the loser of the INSERT lands here once the winner has committed. It
+      // gets the winner's payment, not a 500 and not a second payment.
+      const code = (error as any)?.code ?? (error as any)?.cause?.code;
+      if (data.id && code === '23505') {
+        const replay = await replayExisting();
+        if (replay) return replay;
+      }
+      throw error;
+    }
+
+    return this.findPayment(paymentId, data.tenantId);
+  }
+
+  private async captureInTransaction(data: any, order: any, now: Date): Promise<string> {
+    return this.db.transaction(async (tx: any) => {
       const [payment] = await tx
         .insert(schema.payments)
         .values({
@@ -241,7 +279,7 @@ export class PaymentService {
 
       if (data.allocations?.length) {
         await tx.insert(schema.paymentAllocations).values(
-          data.allocations.map((allocation) => ({
+          data.allocations.map((allocation: { orderItemId?: string; amountMinor: number }) => ({
             id: crypto.randomUUID(),
             paymentId: payment.id,
             orderId: data.orderId,
@@ -297,8 +335,6 @@ export class PaymentService {
 
       return payment.id;
     });
-
-    return this.findPayment(paymentId, data.tenantId);
   }
 
   /**
