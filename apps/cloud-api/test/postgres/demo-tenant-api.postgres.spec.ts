@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import {
@@ -153,6 +154,66 @@ describe('Demo tenant API semantics (Postgres)', () => {
     }
   });
 
+  it('a refused attempt on a real tenant is itself audited: demo_tenant.refused, tenant_id NULL', async () => {
+    const real = await createTenantShell(db, 'real-refused', false);
+    const unknown = crypto.randomUUID();
+
+    await expect(service.reset(real.tenantId, { audit })).rejects.toMatchObject({ status: 409 });
+    await expect(service.remove(real.tenantId, audit)).rejects.toMatchObject({ status: 409 });
+    await expect(service.remove(unknown, audit)).rejects.toMatchObject({ status: 404 });
+
+    const rows = await auditRows(real.tenantId, 'demo_tenant.refused');
+    expect(rows).toHaveLength(2);
+    for (const r of rows) {
+      expect(r.tenantId).toBeNull();
+      expect(r.actorId).toBe('internal:demo-admin');
+    }
+    expect(rows.map((r) => (r.metadata as any).attempted).sort()).toEqual(['delete', 'reset']);
+    expect(await auditRows(unknown, 'demo_tenant.refused')).toHaveLength(1);
+  });
+
+  it('a slug held by a REAL tenant is a clean 409, never a 500, and the tenant is untouched', async () => {
+    const k = key();
+    const [real] = await db
+      .insert(schema.tenants)
+      .values({ name: 'Real', slug: demoSlugForKey(k), isDemo: false })
+      .returning();
+
+    await expect(
+      service.createIdempotent({ idempotencyKey: k, maxDemos: (await demoCount()) + 5 }, audit)
+    ).rejects.toMatchObject({ status: 409 });
+
+    const [after] = await db.select().from(schema.tenants).where(eq(schema.tenants.id, real.id));
+    expect(after.isDemo).toBe(false);
+    expect(await tenantsWithSlug(demoSlugForKey(k))).toHaveLength(1);
+  });
+
+  it('duplicate key, full house and real-tenant reset are refused BEFORE any password hashing', async () => {
+    const k = key();
+    const first = await service.createIdempotent(
+      { idempotencyKey: k, maxDemos: (await demoCount()) + 5 },
+      audit
+    );
+    expect(first.replayed).toBe(false);
+    const real = await createTenantShell(db, 'real-prehash', false);
+    const saved = process.env.PIN_LOOKUP_KEY;
+    // Without the key any hashing throws, so reaching the right answer proves the check came first.
+    delete process.env.PIN_LOOKUP_KEY;
+    try {
+      const again = await service.createIdempotent(
+        { idempotencyKey: k, maxDemos: (await demoCount()) + 5 },
+        audit
+      );
+      expect(again.replayed).toBe(true);
+      await expect(
+        service.createIdempotent({ idempotencyKey: key(), maxDemos: await demoCount() }, audit)
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(service.reset(real.tenantId, { audit })).rejects.toMatchObject({ status: 409 });
+    } finally {
+      process.env.PIN_LOOKUP_KEY = saved;
+    }
+  });
+
   it('an unknown tenant id is a 404 for reset and delete', async () => {
     const id = '00000000-0000-4000-8000-000000000000';
     await expect(service.reset(id, { audit })).rejects.toMatchObject({ status: 404 });
@@ -174,6 +235,32 @@ describe('Demo tenant API semantics (Postgres)', () => {
       expect(results.filter((r) => r.replayed)).toHaveLength(1);
       expect(await tenantsWithSlug(demoSlugForKey(k))).toHaveLength(1);
     });
+
+    it('a create stuck behind the create lock answers 503 after ~3 s instead of waiting forever', async () => {
+      let release!: () => void;
+      const hold = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const gotLock = new Promise<void>((r) => (locked = r));
+      const holder = db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(7101, hashtext('demo-tenant:create'))`);
+        locked();
+        await hold;
+      });
+      await gotLock;
+      try {
+        const started = Date.now();
+        await expect(
+          service.createIdempotent(
+            { idempotencyKey: key(), maxDemos: (await demoCount()) + 5 },
+            audit
+          )
+        ).rejects.toMatchObject({ status: 503 });
+        expect(Date.now() - started).toBeLessThan(10_000);
+      } finally {
+        release();
+        await holder;
+      }
+    }, 20_000);
 
     it('two simultaneous creates with different keys cannot both pass a limit of one more', async () => {
       const limit = (await demoCount()) + 1;

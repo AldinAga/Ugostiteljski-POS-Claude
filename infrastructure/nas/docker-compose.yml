@@ -136,6 +136,8 @@ services:
       BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
+      # Own secret of internal/demo-tenants (>= 32 characters; shorter or empty = 503).
+      DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN:-}
       # Parent link (Centralni admin). The URL defaults to the NAS LAN address of the staging parent (project
       # claude-staging, API :4100) rather than joining its docker network: that keeps the two compose
       # projects independently deployable (no deploy order, no external network to exist first) and is

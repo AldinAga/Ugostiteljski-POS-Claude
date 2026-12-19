@@ -23,7 +23,7 @@ import { SkipTenancy } from '../../common/guards';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { assertDemoSeedAllowed } from '../../database/seed-guard';
 import { tokensMatch } from '../owner/daily-summary';
-import { demoConfigStatus, demoTenantLimit } from './demo-config';
+import { demoConfigStatus, demoTenantLimit, usableDemoAdminToken } from './demo-config';
 import { DemoTenantService, type DemoAudit } from './demo-tenant.service';
 
 export const DEMO_ADMIN_TOKEN = 'DEMO_ADMIN_TOKEN';
@@ -39,7 +39,10 @@ export class CreateDemoTenantDto {
 
 /**
  * Demo restorani za Centralni admin (server-to-server, nikad tenant token). Isti obrazac kao
- * ParentLinkJobsController: x-internal-job-token (INTERNAL_JOB_TOKEN), SkipAuth + SkipTenancy.
+ * ParentLinkJobsController, but with its OWN secret: x-internal-job-token must equal
+ * DEMO_ADMIN_TOKEN (>= 32 characters), not the shared INTERNAL_JOB_TOKEN that the worker holds.
+ * Called ONLY server-to-server (the Centralni admin BFF); the token never goes to a browser, and
+ * the public edge (Caddy, nginx) answers 404 for /api/v1/internal/*. SkipAuth + SkipTenancy.
  * Nepodešen token je 503, pogrešan ili odsutan 401, a tenant JWT bez internog tokena 403:
  * demo restorane ne pravi, resetuje ni briše nijedan tenant korisnik.
  *
@@ -76,7 +79,8 @@ export class DemoTenantController {
   async create(
     @Headers() headers: Record<string, string | undefined>,
     @Body() body: CreateDemoTenantDto,
-    @Res({ passthrough: true }) res: { status(code: number): unknown }
+    @Res({ passthrough: true })
+    res: { status(code: number): unknown; setHeader(name: string, value: string): unknown }
   ) {
     this.authorise(headers);
     this.refuseInProduction('demo-api create');
@@ -86,11 +90,7 @@ export class DemoTenantController {
       throw new BadRequestException('Zaglavlje Idempotency-Key je obavezno (najviše 200 znakova).');
     }
     const result = await this.demos.createIdempotent(
-      {
-        name: body?.name,
-        idempotencyKey: key,
-        maxDemos: demoTenantLimit(process.env.DEMO_TENANT_LIMIT),
-      },
+      { name: body?.name, idempotencyKey: key, maxDemos: this.limit() },
       this.audit(headers)
     );
     if (result.replayed) {
@@ -99,6 +99,8 @@ export class DemoTenantController {
       return { replayed: true, tenant: result.tenant };
     }
     res.status(HttpStatus.CREATED);
+    // The body carries the one-time owner password and PINs: no proxy or browser may keep it.
+    res.setHeader('Cache-Control', 'no-store');
     return { replayed: false, ...result.credentials };
   }
 
@@ -106,13 +108,16 @@ export class DemoTenantController {
   @HttpCode(HttpStatus.OK)
   @SkipAuth()
   @SkipTenancy()
-  reset(
+  async reset(
     @Headers() headers: Record<string, string | undefined>,
-    @Param('id', new ParseUUIDPipe()) id: string
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Res({ passthrough: true }) res: { setHeader(name: string, value: string): unknown }
   ) {
     this.authorise(headers);
     this.refuseInProduction('demo-api reset');
-    return this.demos.reset(id, { audit: this.audit(headers) });
+    const out = await this.demos.reset(id, { audit: this.audit(headers) });
+    res.setHeader('Cache-Control', 'no-store');
+    return out;
   }
 
   @Delete(':id')
@@ -129,7 +134,10 @@ export class DemoTenantController {
   }
 
   private authorise(headers: Record<string, string | undefined>) {
-    if (!this.token) throw new ServiceUnavailableException('Demo administracija nije podešena');
+    // A short token counts as not configured: the only barrier on this route is its secrecy.
+    if (!usableDemoAdminToken(this.token)) {
+      throw new ServiceUnavailableException('Demo administracija nije podešena');
+    }
     const given = headers['x-internal-job-token'];
     if (!given) {
       // A tenant user's bearer token is a caller who is known and not allowed; no credentials at
@@ -141,8 +149,21 @@ export class DemoTenantController {
   }
 
   private audit(headers: Record<string, string | undefined>): DemoAudit {
-    const operator = headers['x-operator']?.trim().slice(0, 100);
+    // A label for the audit trail, not an identity: anything outside this alphabet becomes '_'.
+    const operator = headers['x-operator']
+      ?.trim()
+      .replace(/[^a-zA-Z0-9._@ -]/g, '_')
+      .slice(0, 100);
     return { actorId: DEMO_ADMIN_ACTOR, ...(operator ? { operator } : {}) };
+  }
+
+  /** A broken DEMO_TENANT_LIMIT stops the create (503) instead of falling back to a default. */
+  private limit(): number {
+    try {
+      return demoTenantLimit(process.env.DEMO_TENANT_LIMIT);
+    } catch (e) {
+      throw new ServiceUnavailableException((e as Error).message);
+    }
   }
 
   /** The seed guard of #138: demo credentials are never written when APP_ENV/NODE_ENV is production. */

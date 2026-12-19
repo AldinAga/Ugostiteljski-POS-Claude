@@ -4,7 +4,12 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { demoConfigStatus, demoTenantLimit, maskEmail } from './demo-config';
+import {
+  DemoLimitConfigError,
+  demoConfigStatus,
+  demoTenantLimit,
+  usableDemoAdminToken,
+} from './demo-config';
 import { DEMO_ADMIN_ACTOR, DemoTenantController } from './demo-tenant.controller';
 
 /**
@@ -13,7 +18,7 @@ import { DEMO_ADMIN_ACTOR, DemoTenantController } from './demo-tenant.controller
  * route reveals, and that the seed guard of production applies.
  */
 describe('DemoTenantController', () => {
-  const TOKEN = 'internal-token-for-tests';
+  const TOKEN = 'demo-admin-token-for-tests-0123456789';
   const ID = '11111111-1111-4111-8111-111111111111';
   const ok = { 'x-internal-job-token': TOKEN };
   const env = { ...process.env };
@@ -29,7 +34,7 @@ describe('DemoTenantController', () => {
     };
     return { controller: new DemoTenantController(service as any, token), service };
   }
-  const res = () => ({ status: jest.fn() });
+  const res = () => ({ status: jest.fn(), setHeader: jest.fn() });
 
   afterEach(() => {
     process.env = { ...env };
@@ -40,7 +45,7 @@ describe('DemoTenantController', () => {
       ['config', (c, h) => c.config(h)],
       ['list', (c, h) => c.list(h)],
       ['create', (c, h) => c.create({ ...h, 'idempotency-key': 'k' }, {}, res())],
-      ['reset', (c, h) => c.reset(h, ID)],
+      ['reset', (c, h) => c.reset(h, ID, res())],
       ['remove', (c, h) => c.remove(h, ID)],
     ];
 
@@ -132,9 +137,7 @@ describe('DemoTenantController', () => {
         await expect(
           controller.create({ ...ok, 'idempotency-key': 'k' }, {}, res())
         ).rejects.toBeInstanceOf(ForbiddenException);
-        await expect(Promise.resolve().then(() => controller.reset(ok, ID))).rejects.toBeInstanceOf(
-          ForbiddenException
-        );
+        await expect(controller.reset(ok, ID, res())).rejects.toBeInstanceOf(ForbiddenException);
         expect(service.createIdempotent).not.toHaveBeenCalled();
         expect(service.reset).not.toHaveBeenCalled();
       }
@@ -152,7 +155,7 @@ describe('DemoTenantController', () => {
   it('reset and delete pass the internal identity, never a tenant principal', async () => {
     const { controller, service } = build();
 
-    await controller.reset({ ...ok, 'x-operator': 'o'.repeat(300) }, ID);
+    await controller.reset({ ...ok, 'x-operator': 'o'.repeat(300) }, ID, res());
     await controller.remove(ok, ID);
 
     const resetAudit = service.reset.mock.calls[0][1].audit;
@@ -160,31 +163,68 @@ describe('DemoTenantController', () => {
     expect(resetAudit.operator).toHaveLength(100);
     expect(service.remove.mock.calls[0][1].actorId).toBe(DEMO_ADMIN_ACTOR);
   });
+
+  it('x-operator keeps only [a-zA-Z0-9._@ -]; anything else becomes an underscore', async () => {
+    const { controller, service } = build();
+
+    await controller.reset({ ...ok, 'x-operator': 'ana<script>\n"x"; drop--@a.test' }, ID, res());
+
+    expect(service.reset.mock.calls[0][1].audit.operator).toBe('ana_script___x__ drop--@a.test');
+  });
+
+  it('create and reset answer Cache-Control: no-store (the body holds the one-time password)', async () => {
+    const { controller } = build();
+    const c = res();
+    const r = res();
+
+    await controller.create({ ...ok, 'idempotency-key': 'k' }, {}, c);
+    await controller.reset(ok, ID, r);
+
+    expect(c.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(r.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+
+  describe('DEMO_TENANT_LIMIT', () => {
+    it.each(['', '0', '-2', 'abc', '1.5', '501', '1e9', ' '])(
+      'value %j stops create with 503 and creates nothing',
+      async (bad) => {
+        process.env.DEMO_TENANT_LIMIT = bad;
+        const { controller, service } = build();
+
+        await expect(
+          controller.create({ ...ok, 'idempotency-key': 'k' }, {}, res())
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+        expect(service.createIdempotent).not.toHaveBeenCalled();
+      }
+    );
+
+    it('unset means the default of 25', async () => {
+      delete process.env.DEMO_TENANT_LIMIT;
+      const { controller, service } = build();
+      await controller.create({ ...ok, 'idempotency-key': 'k' }, {}, res());
+      expect(service.createIdempotent.mock.calls[0][0].maxDemos).toBe(25);
+    });
+  });
 });
 
 describe('demo config status', () => {
   // The only address in this repo is a reserved test domain.
   const ADDRESS = 'owner.name@mail.example.test';
 
-  it('masks the address and never returns it whole', () => {
+  it('says only allowed/misconfigured: no letter, domain or TLD of the address', () => {
     const status = demoConfigStatus({ DEMO_MAIL_ALLOWLIST: ADDRESS });
 
-    expect(status.mail).toEqual({ allowed: true, address: 'o***@m***.test', misconfigured: false });
-    const json = JSON.stringify(status);
-    expect(json).not.toContain('owner');
-    expect(json).not.toContain('mail.example');
-    expect(json).not.toContain(ADDRESS);
+    expect(status.mail).toEqual({ allowed: true, misconfigured: false });
+    const json = JSON.stringify(status.mail);
+    for (const part of ['owner', 'mail', 'example', 'test', '@', '***']) {
+      expect(json).not.toContain(part);
+    }
   });
 
   it('reports e-mail off when nothing is configured, and misconfigured for an unusable value', () => {
-    expect(demoConfigStatus({}).mail).toEqual({
-      allowed: false,
-      address: null,
-      misconfigured: false,
-    });
+    expect(demoConfigStatus({}).mail).toEqual({ allowed: false, misconfigured: false });
     expect(demoConfigStatus({ DEMO_MAIL_ALLOWLIST: 'a@x.test, b@x.test' }).mail).toEqual({
       allowed: false,
-      address: null,
       misconfigured: true,
     });
   });
@@ -193,18 +233,31 @@ describe('demo config status', () => {
     expect(demoConfigStatus({}).fiscal).toEqual({ blocked: false, reason: 'not_implemented' });
   });
 
-  it('limit: a positive whole number from the env, else the default', () => {
+  it('limit: unset is the default, 1-500 is taken, anything else throws (status shows null)', () => {
+    expect(demoTenantLimit(undefined)).toBe(25);
     expect(demoTenantLimit('3')).toBe(3);
-    for (const bad of [undefined, '', '0', '-2', '1.5', 'abc']) {
-      expect(demoTenantLimit(bad)).toBe(25);
+    expect(demoTenantLimit('500')).toBe(500);
+    for (const bad of ['', '0', '-2', '1.5', 'abc', '501', '1e9']) {
+      expect(() => demoTenantLimit(bad)).toThrow(DemoLimitConfigError);
     }
     expect(demoConfigStatus({ DEMO_TENANT_LIMIT: '4' }).limit.max).toBe(4);
+    expect(demoConfigStatus({ DEMO_TENANT_LIMIT: 'abc' }).limit.max).toBeNull();
+  });
+});
+
+describe('DEMO_ADMIN_TOKEN length', () => {
+  it('shorter than 32 characters or empty counts as not configured', () => {
+    expect(usableDemoAdminToken(undefined)).toBe('');
+    expect(usableDemoAdminToken('')).toBe('');
+    expect(usableDemoAdminToken('x'.repeat(31))).toBe('');
+    expect(usableDemoAdminToken('x'.repeat(32))).toBe('x'.repeat(32));
   });
 
-  it('maskEmail never leaks more than first characters and the TLD', () => {
-    expect(maskEmail('abc@def.example.test')).toBe('a***@d***.test');
-    expect(maskEmail('not-an-address')).toBe('***');
-    expect(maskEmail('@x.test')).toBe('***');
-    expect(maskEmail('a@nodot')).toBe('***');
+  it('a controller holding a short token answers 503 even to the matching header', () => {
+    const short = 'short-but-matching';
+    const controller = new DemoTenantController({} as any, short);
+    expect(() => controller.list({ 'x-internal-job-token': short })).toThrow(
+      ServiceUnavailableException
+    );
   });
 });

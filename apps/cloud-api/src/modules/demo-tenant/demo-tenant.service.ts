@@ -1,4 +1,10 @@
-import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
@@ -165,6 +171,8 @@ export class DemoTenantService {
           .where(and(eq(schema.tenants.slug, slug), eq(schema.tenants.isDemo, true)));
         const tenant = existing && (await this.list()).find((t) => t.id === existing.id);
         if (tenant) return { replayed: true, tenant };
+        // The slug belongs to something that is not a demo: refuse cleanly.
+        throw new ConflictException('Oznaka restorana je zauzeta. Pokušajte sa drugim ključem.');
       }
       throw error;
     }
@@ -177,33 +185,57 @@ export class DemoTenantService {
     const slug = opts.slug ?? `demo-${randomBytes(4).toString('hex')}`;
     const name = demoTenantName(input.name, slug);
     const now = new Date();
-    const scenario = buildDemoScenario(now, randomInt(1, 2 ** 31), TIMEZONE);
-    const { plain, secrets } = await generateDemoSecrets(scenario);
+    const guarded = opts.maxDemos !== undefined || !!opts.slug;
+    // Cheap refusals BEFORE the password/PIN hashing (bcrypt is the expensive part, so a
+    // duplicate key or a full house must not be able to burn CPU). Not authoritative: the same
+    // check runs again under the lock below.
+    if (guarded) await assertRoomForDemo(this.db, slug, opts.maxDemos);
+    return gate(async () => {
+      const scenario = buildDemoScenario(now, randomInt(1, 2 ** 31), TIMEZONE);
+      const { plain, secrets } = await generateDemoSecrets(scenario);
+      return this.createLocked(opts, slug, name, now, scenario, plain, secrets, guarded);
+    });
+  }
 
-    const { tenantId, locationId } = await this.db.transaction(async (tx) => {
-      if (opts.maxDemos !== undefined || opts.slug) {
-        // One create at a time: the limit and the key check below read what the previous create
-        // wrote, so they must not run side by side ("claim, don't check-then-write").
-        await (tx as any).execute(
-          sql`select pg_advisory_xact_lock(hashtext('demo-tenant:create'))`
-        );
-        const [same] = await tx
-          .select({ id: schema.tenants.id })
-          .from(schema.tenants)
-          .where(and(eq(schema.tenants.slug, slug), eq(schema.tenants.isDemo, true)));
-        if (same) throw new DemoAlreadyCreated(same.id);
-        if (opts.maxDemos !== undefined) {
-          const [{ n }] = await tx
-            .select({ n: sql<number>`count(*)::int` })
-            .from(schema.tenants)
-            .where(eq(schema.tenants.isDemo, true));
-          if (n >= opts.maxDemos) {
-            throw new ConflictException(
-              `Dostignut je najveći broj demo restorana (${opts.maxDemos}). Obrišite neki pa pokušajte ponovo.`
-            );
-          }
+  private async createLocked(
+    opts: { slug?: string; maxDemos?: number; audit?: DemoAudit },
+    slug: string,
+    name: string,
+    now: Date,
+    scenario: DemoScenario,
+    plain: DemoPlainSecrets,
+    secrets: DemoSecrets,
+    guarded: boolean
+  ): Promise<DemoCredentials> {
+    const { tenantId, locationId } = await this.db
+      .transaction(async (tx) => {
+        if (guarded) {
+          // One create at a time: the limit and the key check read what the previous create
+          // wrote, so they must not run side by side ("claim, don't check-then-write"). Waiting
+          // is bounded: a stuck create must not pile every later request up behind it.
+          await (tx as any).execute(sql`set local lock_timeout = '3s'`);
+          // Two-int form: a different key space from the single-bigint advisory locks.
+          await (tx as any).execute(
+            sql`select pg_advisory_xact_lock(${DEMO_LOCK_CLASS}, hashtext('demo-tenant:create'))`
+          );
+          await assertRoomForDemo(tx as DemoTx, slug, opts.maxDemos);
         }
-      }
+        return this.insertDemo(tx as DemoTx, opts, slug, name, now, scenario, secrets);
+      })
+      .catch(rethrowLockTimeout);
+    return this.credentials(tenantId, name, locationId, now, plain);
+  }
+
+  private async insertDemo(
+    tx: DemoTx,
+    opts: { audit?: DemoAudit },
+    slug: string,
+    name: string,
+    now: Date,
+    scenario: DemoScenario,
+    secrets: DemoSecrets
+  ): Promise<{ tenantId: string; locationId: string }> {
+    {
       const [tenant] = await tx
         .insert(schema.tenants)
         .values({
@@ -263,9 +295,7 @@ export class DemoTenantService {
         });
       }
       return { tenantId: tenant.id, locationId: location.id };
-    });
-
-    return this.credentials(tenantId, name, locationId, now, plain);
+    }
   }
 
   async reset(
@@ -274,42 +304,113 @@ export class DemoTenantService {
   ): Promise<DemoCredentials> {
     const now = new Date();
     const scenario = buildDemoScenario(now, opts.rngSeed ?? randomInt(1, 2 ** 31), TIMEZONE);
-    const { plain, secrets } = await generateDemoSecrets(scenario);
+    // A reset of a tenant that is not there or is not a demo is refused before the hashing.
+    await this.refuseEarly(tenantId, RESET_REFUSAL, 'reset', opts.audit);
+    const { plain, secrets } = await gate(() => generateDemoSecrets(scenario));
     const writer = opts.writer ?? writeDemoScenario;
 
-    const { name, locationId } = await this.db.transaction(async (tx) => {
-      const tenant = await this.findTenant(tx as DemoTx, tenantId);
-      // Takes the FOR UPDATE lock and refuses a non-demo tenant before deleting.
-      await refuseUnlessDemo(purgeDemoBusinessData(tx as DemoTx, tenantId), RESET_REFUSAL);
-      const [location] = await tx
-        .select({ id: schema.locations.id })
-        .from(schema.locations)
-        .where(eq(schema.locations.tenantId, tenantId))
-        .orderBy(asc(schema.locations.createdAt), asc(schema.locations.id))
-        .limit(1);
-      if (!location) throw new ConflictException('Demo restoran nema lokaciju.');
-      await writer(tx as DemoTx, { tenantId, locationId: location.id, scenario, secrets });
-      // Conditional on is_demo again: the lock already guarantees it, the predicate
-      // makes the statement itself unable to stamp a real tenant.
-      const stamped = await tx
-        .update(schema.tenants)
-        .set({ demoSeededAt: now, demoSeedVersion: DEMO_SEED_VERSION, updatedAt: now })
-        .where(and(eq(schema.tenants.id, tenantId), eq(schema.tenants.isDemo, true)))
-        .returning({ id: schema.tenants.id });
-      if (stamped.length !== 1) throw new ConflictException(RESET_REFUSAL);
-      // A reset must always leave a currently valid licence, never a stale one.
-      await writeDemoLicence(tx, tenantId, now);
-      if (opts.audit) {
-        await writeAudit(tx, opts.audit, 'demo_tenant.reset', tenantId, { name: tenant.name });
-      }
-      return { name: tenant.name, locationId: location.id };
-    });
+    const { name, locationId } = await this.db
+      .transaction(async (tx) => {
+        await (tx as any).execute(sql`set local lock_timeout = '3s'`);
+        const tenant = await this.findTenant(tx as DemoTx, tenantId);
+        // Takes the FOR UPDATE lock and refuses a non-demo tenant before deleting.
+        await refuseUnlessDemo(purgeDemoBusinessData(tx as DemoTx, tenantId), RESET_REFUSAL);
+        const [location] = await tx
+          .select({ id: schema.locations.id })
+          .from(schema.locations)
+          .where(eq(schema.locations.tenantId, tenantId))
+          .orderBy(asc(schema.locations.createdAt), asc(schema.locations.id))
+          .limit(1);
+        if (!location) throw new ConflictException('Demo restoran nema lokaciju.');
+        await writer(tx as DemoTx, { tenantId, locationId: location.id, scenario, secrets });
+        // Conditional on is_demo again: the lock already guarantees it, the predicate
+        // makes the statement itself unable to stamp a real tenant.
+        const stamped = await tx
+          .update(schema.tenants)
+          .set({ demoSeededAt: now, demoSeedVersion: DEMO_SEED_VERSION, updatedAt: now })
+          .where(and(eq(schema.tenants.id, tenantId), eq(schema.tenants.isDemo, true)))
+          .returning({ id: schema.tenants.id });
+        if (stamped.length !== 1) throw new ConflictException(RESET_REFUSAL);
+        // A reset must always leave a currently valid licence, never a stale one.
+        await writeDemoLicence(tx, tenantId, now);
+        if (opts.audit) {
+          await writeAudit(tx, opts.audit, 'demo_tenant.reset', tenantId, { name: tenant.name });
+        }
+        return { name: tenant.name, locationId: location.id };
+      })
+      .catch(rethrowLockTimeout)
+      .catch((e) => this.refusedThenThrow(e, tenantId, 'reset', opts.audit));
 
     return this.credentials(tenantId, name, locationId, now, plain);
   }
 
   async remove(tenantId: string, audit?: DemoAudit): Promise<void> {
+    await this.refuseEarly(tenantId, DELETE_REFUSAL, 'delete', audit);
+    await this.removeInTransaction(tenantId, audit)
+      .catch(rethrowLockTimeout)
+      .catch((e) => this.refusedThenThrow(e, tenantId, 'delete', audit));
+  }
+
+  /**
+   * A refused attempt on a tenant that is not a demo (409) or does not exist (404) is evidence:
+   * somebody pointed the destructive route at a real tenant. It is written OUTSIDE the
+   * transaction that rolls back, with tenant_id NULL (the row must not hang off the tenant it
+   * is about) and the id in resource_id. A failed audit write never hides the refusal itself.
+   */
+  private async refusedThenThrow(
+    error: unknown,
+    tenantId: string,
+    attempted: 'reset' | 'delete',
+    audit?: DemoAudit
+  ): Promise<never> {
+    if (audit && (error instanceof ConflictException || error instanceof NotFoundException)) {
+      await this.db
+        .insert(schema.auditLogs)
+        .values({
+          tenantId: null,
+          actorType: 'system',
+          actorId: audit.actorId,
+          action: 'demo_tenant.refused',
+          resourceType: 'tenant',
+          resourceId: tenantId,
+          metadata: {
+            attempted,
+            status: error.getStatus(),
+            ...(audit.operator ? { operator: audit.operator } : {}),
+          },
+        })
+        .catch(() => undefined);
+    }
+    throw error;
+  }
+
+  /** 404 / 409 before any expensive work; the authoritative guard stays the purger's lock. */
+  private async refuseEarly(
+    tenantId: string,
+    refusal: string,
+    attempted: 'reset' | 'delete',
+    audit?: DemoAudit
+  ): Promise<void> {
+    const [row] = await this.db
+      .select({ isDemo: schema.tenants.isDemo })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId));
+    if (!row) {
+      await this.refusedThenThrow(
+        new NotFoundException('Restoran nije pronađen.'),
+        tenantId,
+        attempted,
+        audit
+      );
+    }
+    if (!row.isDemo) {
+      await this.refusedThenThrow(new ConflictException(refusal), tenantId, attempted, audit);
+    }
+  }
+
+  private async removeInTransaction(tenantId: string, audit?: DemoAudit): Promise<void> {
     await this.db.transaction(async (tx) => {
+      await (tx as any).execute(sql`set local lock_timeout = '3s'`);
       const tenant = await this.findTenant(tx as DemoTx, tenantId);
       // Written BEFORE the teardown, in its transaction: the row keeps resource_id and the name,
       // and the FK turns tenant_id into NULL when the tenant goes. A refused teardown (a real
@@ -376,6 +477,61 @@ class DemoAlreadyCreated extends Error {
  */
 export function demoSlugForKey(key: string): string {
   return `demo-${createHash('sha256').update(key).digest('hex').slice(0, 16)}`;
+}
+
+/** First int of pg_advisory_xact_lock(int, int): this module's own key space (nothing else uses the two-int form). */
+const DEMO_LOCK_CLASS = 7101;
+const MAX_CONCURRENT_DEMO_OPS = 3;
+let activeDemoOps = 0;
+
+/** At most a few demo operations at once per process: each hashes ~10 passwords/PINs (bcrypt). */
+async function gate<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeDemoOps >= MAX_CONCURRENT_DEMO_OPS) {
+    throw new ServiceUnavailableException('Previše istovremenih demo operacija. Pokušajte ponovo.');
+  }
+  activeDemoOps += 1;
+  try {
+    return await fn();
+  } finally {
+    activeDemoOps -= 1;
+  }
+}
+
+/** lock_timeout (55P03) is a busy answer, not a server error. */
+function rethrowLockTimeout(error: unknown): never {
+  const e = error as { code?: string; cause?: { code?: string } } | null;
+  if (e?.code === '55P03' || e?.cause?.code === '55P03') {
+    throw new ServiceUnavailableException('Demo operacija je u toku. Pokušajte ponovo.');
+  }
+  throw error;
+}
+
+/**
+ * The slug is free (or already this key's demo) and the demo count is under the limit. A slug
+ * held by a REAL tenant is a clean 409, never a unique-violation 500.
+ */
+async function assertRoomForDemo(
+  tx: DemoTx,
+  slug: string,
+  maxDemos: number | undefined
+): Promise<void> {
+  const [same] = await tx
+    .select({ id: schema.tenants.id, isDemo: schema.tenants.isDemo })
+    .from(schema.tenants)
+    .where(eq(schema.tenants.slug, slug));
+  if (same?.isDemo) throw new DemoAlreadyCreated(same.id);
+  if (same)
+    throw new ConflictException('Oznaka restorana je zauzeta. Pokušajte sa drugim ključem.');
+  if (maxDemos === undefined) return;
+  const [{ n }] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(schema.tenants)
+    .where(eq(schema.tenants.isDemo, true));
+  if (n >= maxDemos) {
+    throw new ConflictException(
+      `Dostignut je najveći broj demo restorana (${maxDemos}). Obrišite neki pa pokušajte ponovo.`
+    );
+  }
 }
 
 function isUniqueViolation(error: unknown): boolean {

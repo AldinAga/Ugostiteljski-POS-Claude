@@ -149,6 +149,9 @@ services:
       # Shared secret for cloud-worker -> cloud-api scheduled triggers
       # (POST /internal/jobs/*). Empty = those routes answer 503.
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
+      # Own secret of internal/demo-tenants (server-to-server from the Centralni admin BFF).
+      # Shorter than 32 characters or empty = those routes answer 503.
+      DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN:-}
       # Parent link (Centralni admin). Empty = link not configured, nothing syncs.
       CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
       CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
