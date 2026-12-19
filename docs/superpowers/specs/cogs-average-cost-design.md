@@ -270,7 +270,7 @@ RETURNING id` kao prvi korak po stavci; nema reda → stavka je već obrađena, 
   računi bez troška (`AN:1135-1148` ne filtrira po statusu zatvoren).
 - Stavke sa reversalom (storno celog računa) se ne broje u `revenue_minor`.
 - `cogs_net_minor` = `SUM(cogs_minor)` prodaje, plus negativni reversal samo kad je `disposition =
-  'restocked'`; `written_off` reversal ne umanjuje trošak.
+'restocked'`; `written_off` reversal ne umanjuje trošak.
 - `margin_minor` = `revenue_minor − cogs_net_minor`, **samo nad redovima gde je `cogs_minor` poznat**;
   `margin_pct_bps` = `margin_minor * 10000 / revenue_known_minor` (celobrojno, bazni poeni).
 - Uvek se vraća `coverage` sa razlogom isključenja (3.3) i brojem procena (3.4).
