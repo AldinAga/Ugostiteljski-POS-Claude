@@ -9,7 +9,12 @@ import {
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
-import { OrderItemNotFoundError, OrderNotOpenError, OrderService } from '../orders/order.service';
+import {
+  ItemHasPaymentError,
+  OrderItemNotFoundError,
+  OrderNotOpenError,
+  OrderService,
+} from '../orders/order.service';
 import {
   PaymentNotFoundError,
   PaymentOrderMismatchError,
@@ -793,6 +798,13 @@ export class SyncService {
       }
       if (error instanceof ForbiddenException) {
         return this.refuseVoid(tenantId, deviceId, dto, 'item_already_sent_on_cloud');
+      }
+      if (error instanceof ItemHasPaymentError) {
+        // A payment already pays (part of) this line on the cloud, and no retry changes that until
+        // the payment is voided. Left as a bare 409 it was not mapped here and the generic rethrow
+        // below made it look like any other failure; this is audited and refused 422, so the
+        // outbox dead-letters it where a person reconciles the two sides.
+        return this.refuseVoid(tenantId, deviceId, dto, 'item_paid_on_cloud');
       }
       if (error instanceof OrderItemNotFoundError) {
         // The order is here and the item is not: the gateway sends an order's events in order,

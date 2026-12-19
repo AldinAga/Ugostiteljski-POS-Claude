@@ -442,6 +442,20 @@
       "when": 1791000000000,
       "tag": "0062_orders_force_close_permission",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1791100000000,
+      "tag": "0063_payment_allocations_tenant_item",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1791200000000,
+      "tag": "0064_payment_allocations_tenant_not_null",
+      "breakpoints": true
     }
   ]
 }
