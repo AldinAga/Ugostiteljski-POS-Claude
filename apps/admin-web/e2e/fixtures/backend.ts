@@ -72,6 +72,11 @@ export class Backend {
   });
   /** Query string of every cogs-margin request, in order. */
   readonly cogsQueries: URLSearchParams[] = [];
+  /** GET /catalog/products rows (schema.products shape, refundDisposition a plain enum string). */
+  readonly products: Array<Record<string, unknown>> = [];
+  /** Body of every POST /catalog/products and PUT /catalog/products/:id, in order. */
+  readonly productWrites: Array<{ method: string; path: string; body: Record<string, unknown> }> =
+    [];
 
   /** The till pulled the requested value (gateway sync): appliedVersion catches up. */
   tillApplies() {
@@ -105,7 +110,12 @@ export class Backend {
         lastName: 'Vlasnik',
         email: 'owner@e2e.test',
         tenantId: TENANT_ID,
-        permissions: ['inventory.adjustment.create', 'settings.manage', 'analytics.reports.view'],
+        permissions: [
+          'inventory.adjustment.create',
+          'settings.manage',
+          'analytics.reports.view',
+          'catalog.manage',
+        ],
         csrfToken: 'csrf-e2e',
         tenant: { isDemo: true },
       });
@@ -135,6 +145,31 @@ export class Backend {
         return fail(400, 'groupBy');
       const a = this.cogsAnswer(url.searchParams);
       return json(a.status, a.body);
+    }
+
+    // ---- catalog (CreateProductDto / UpdateProductDto: refundDisposition is written_off | restocked) ----
+    if (path === '/catalog/categories' && method === 'GET') return json(200, []);
+    if (path === '/catalog/modifier-groups' && method === 'GET') return json(200, []);
+    if (path === '/catalog/products' && method === 'GET') {
+      return json(200, { data: this.products, meta: { total: this.products.length } });
+    }
+    if (path === '/catalog/products' && method === 'POST') {
+      if (body?.refundDisposition && !REFUND.includes(String(body.refundDisposition)))
+        return fail(400, 'refundDisposition');
+      this.productWrites.push({ method, path, body: body ?? {} });
+      const created = { ...productRow(`prod-new-${this.products.length + 1}`), ...body };
+      this.products.push(created);
+      return json(201, created);
+    }
+    const pm = path.match(/^\/catalog\/products\/([^/]+)$/);
+    if (pm && method === 'PUT') {
+      const row = this.products.find((p) => p.id === pm[1]);
+      if (!row) return fail(404, 'Product not found');
+      if (body?.refundDisposition && !REFUND.includes(String(body.refundDisposition)))
+        return fail(400, 'refundDisposition');
+      this.productWrites.push({ method, path, body: body ?? {} });
+      Object.assign(row, body);
+      return json(200, row);
     }
 
     // ---- fiscal: storno approval threshold ----
@@ -300,6 +335,37 @@ export class Backend {
       }
     );
   }
+}
+
+const REFUND = ['written_off', 'restocked'];
+
+export function productRow(id: string, over: Record<string, unknown> = {}) {
+  return {
+    id,
+    tenantId: TENANT_ID,
+    categoryId: null,
+    taxProfileId: null,
+    sku: null,
+    barcode: null,
+    name: 'Voda',
+    description: null,
+    status: 'active',
+    basePriceMinor: 200,
+    currency: 'RSD',
+    isSoldByWeight: false,
+    kitchenStation: null,
+    refundDisposition: 'written_off',
+    preparationMinutes: null,
+    allergens: [],
+    tags: [],
+    imageUrl: null,
+    displayOrder: 0,
+    metadata: {},
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...over,
+  };
 }
 
 function nameOf(productId: string) {
