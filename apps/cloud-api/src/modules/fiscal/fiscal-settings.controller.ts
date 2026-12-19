@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Put, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
@@ -69,6 +80,17 @@ export class FiscalSettingsGatewayController {
   @ApiOperation({ summary: 'Threshold version this gateway has not acknowledged yet, if any' })
   async pending(@Req() request: any) {
     return this.settings.pendingForGateway(request.gateway);
+  }
+
+  @Get('provider-mode')
+  @Header('Cache-Control', 'no-store')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'gateway', limit: 120, ttl: 60_000 })
+  @ApiOperation({ summary: 'Fiscal provider this gateway may use: mock for a demo tenant' })
+  async providerMode(@Req() request: any) {
+    return this.settings.providerModeForGateway(request.gateway);
   }
 
   @Post('acknowledge')
