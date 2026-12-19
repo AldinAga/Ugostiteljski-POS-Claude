@@ -108,6 +108,8 @@ services:
       # Keys the PIN lookup digest; created once by gen-secrets.js and never changed (a new value would
       # orphan every stored digest). Without it cloud-api refuses to start.
       PIN_LOOKUP_KEY: ${PIN_LOOKUP_KEY:?set in staging.env}
+      # The one address a demo tenant may e-mail. Empty = demos send no e-mail.
+      DEMO_MAIL_ALLOWLIST: ${DEMO_MAIL_ALLOWLIST:-}
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
       # The tills and kitchen screens still served from 18081/18082 log in the old way (employee
       # code + PIN). They keep working on staging until each one is moved to the gateway; a
@@ -183,6 +185,8 @@ services:
       # Noop providers record honest failures; no mail or webhook leaves staging.
       EMAIL_PROVIDER: noop
       WEBHOOK_PROVIDER: noop
+      # Same value as cloud-api's: the worker re-checks demo tenants per job.
+      DEMO_MAIL_ALLOWLIST: ${DEMO_MAIL_ALLOWLIST:-}
       CLOUD_API_INTERNAL_URL: http://cloud-api:3000
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
     healthcheck:
@@ -203,7 +207,9 @@ services:
     <<: *node
     container_name: pos-site-gateway-claude
     working_dir: /app/site-gateway
-    command: ['node', 'dist/main.js']
+    # boot.js is the entry point since the update guard (3a722650); main.js only exports bootstrap(),
+    # so running it exits 0 at once and the container restarts in a loop.
+    command: ['node', 'dist/boot.js']
     depends_on:
       cloud-api:
         condition: service_healthy

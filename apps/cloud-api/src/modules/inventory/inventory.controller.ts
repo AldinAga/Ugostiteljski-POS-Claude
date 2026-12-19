@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { InventoryService } from './inventory.service';
+import { SetStockCountLineDto, UpdatePurchaseOrderDto } from './inventory.dto';
 
 /**
  * `/inventory` — sve rute su tenant-scoped preko normalnog
@@ -179,6 +180,18 @@ export class InventoryController {
     @Req() request: any
   ) {
     return this.inventoryService.updateWarehouse(id, request.tenantId, data);
+  }
+
+  @Put('warehouses/:id/default')
+  @RequirePermission('inventory.settings.manage')
+  @ApiOperation({ summary: 'Make a warehouse the default one of its location' })
+  @ApiResponse({ status: 200, description: 'Warehouse is now the default of its location' })
+  @ApiResponse({
+    status: 404,
+    description: 'Warehouse not found (or does not belong to the caller tenant)',
+  })
+  setDefaultWarehouse(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.setDefaultWarehouse(id, request.tenantId);
   }
 
   @Delete('warehouses/:id')
@@ -574,14 +587,7 @@ export class InventoryController {
   })
   updatePurchaseOrder(
     @Param('id') id: string,
-    @Body()
-    data: {
-      supplierId?: string;
-      warehouseId?: string;
-      expectedDeliveryDate?: Date;
-      note?: string;
-      status?: string;
-    },
+    @Body() data: UpdatePurchaseOrderDto,
     @Req() request: any
   ) {
     return this.inventoryService.updatePurchaseOrder(id, request.tenantId, data);
@@ -662,7 +668,6 @@ export class InventoryController {
       warehouseId: string;
       purchaseOrderId?: string;
       supplierId?: string;
-      status?: string;
       totalMinor: number;
     },
     @Req() request: any
@@ -707,14 +712,30 @@ export class InventoryController {
 
   @Get('stock-counts/:id')
   @RequirePermission('inventory.stock.read')
-  @ApiOperation({ summary: 'Get a stock count by ID' })
-  @ApiResponse({ status: 200, description: 'Stock count found' })
+  @ApiOperation({ summary: 'Get a stock count by ID, with its lines' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Stock count with `lines`: [{ id, inventoryProductId, name, sku, systemQuantity, countedQuantity, variance, note }]',
+  })
   @ApiResponse({
     status: 404,
     description: 'Stock count not found (or does not belong to the caller tenant)',
   })
   getStockCount(@Param('id') id: string, @Req() request: any) {
-    return this.inventoryService.getStockCount(id, request.tenantId);
+    return this.inventoryService.getStockCountWithLines(id, request.tenantId);
+  }
+
+  @Patch('stock-counts/:id/start')
+  @RequirePermission('inventory.adjustment.create')
+  @ApiOperation({ summary: 'Start counting: draft -> in_progress' })
+  @ApiResponse({ status: 200, description: 'Stock count is now in progress' })
+  @ApiResponse({
+    status: 404,
+    description: 'Stock count not found, not a draft, or not the caller tenant',
+  })
+  startStockCount(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.startStockCount(id, request.tenantId);
   }
 
   @Get('stock-counts')
@@ -741,12 +762,7 @@ export class InventoryController {
   })
   setStockCountLine(
     @Param('id') stockCountId: string,
-    @Body()
-    data: {
-      inventoryProductId: string;
-      countedQuantity: number;
-      systemQuantity?: number;
-    },
+    @Body() data: SetStockCountLineDto,
     @Req() request: any
   ) {
     return this.inventoryService.setStockCountLine(

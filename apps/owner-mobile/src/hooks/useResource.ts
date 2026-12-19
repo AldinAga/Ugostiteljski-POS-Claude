@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { readSnapshot } from '../utils/snapshotCache';
 import { CommitGate, runResource } from '../utils/resourceRun';
+import { snapshotKey } from '../utils/snapshotScope';
+import { useAuth } from '../stores/AuthContext';
 
 /**
  * Shared data-loading state machine for the owner-mobile data screens.
@@ -59,12 +61,17 @@ export interface UseResourceOptions<T> {
 }
 
 export function useResource<T>({
-  key,
+  key: callerKey,
   load,
   errorMessage,
-  enabled = true,
+  enabled: callerEnabled = true,
   refreshIntervalMs,
 }: UseResourceOptions<T>): UseResourceResult<T> {
+  // Cache entries belong to one tenant+user; with nobody signed in there is no
+  // key, so nothing is read from or written to the cache.
+  const { user } = useAuth();
+  const key = snapshotKey(user, callerKey) ?? '';
+  const enabled = callerEnabled && key !== '';
   const cached = enabled ? readSnapshot<T>(key) : null;
 
   const [data, setData] = useState<T | null>(cached ? cached.data : null);
@@ -74,7 +81,9 @@ export function useResource<T>({
   const [loading, setLoading] = useState(enabled && !cached);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [offline, setOffline] = useState(false);
+  // True while the data on screen came from the cache; cleared only by a
+  // successful load (see runResource), never by time passing.
+  const [offline, setOffline] = useState(cached !== null);
   const [notEntitled, setNotEntitled] = useState(false);
 
   // Keep the latest loader without making it an effect dependency: callers
@@ -132,8 +141,10 @@ export function useResource<T>({
     if (snapshot) {
       setData(snapshot.data);
       setLastUpdatedAt(snapshot.fetchedAt);
+      setOffline(true);
       setLoading(false);
     } else {
+      setOffline(false);
       setData(null);
       setLastUpdatedAt(null);
       setLoading(true);

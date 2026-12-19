@@ -105,6 +105,71 @@ describe('useBoardSync', () => {
     expect(useIntervalMock).toHaveBeenLastCalledWith(expect.any(Function), 5000);
   });
 
+  const boardWith = (...ids: string[]) => ({
+    station: { id: 'station-1', code: 'K', name: 'Kuhinja' },
+    orders: ids.map((id) => ({
+      orderId: id,
+      orderNumber: id,
+      status: 'sent',
+      type: 'normal',
+      elapsedSeconds: 5,
+      items: [],
+    })),
+  });
+
+  it('keeps the last orders but drops "live" when the poll fails and the WS is down', async () => {
+    const get = boardApi.get as ReturnType<typeof vi.fn>;
+    get.mockResolvedValueOnce(boardWith('o1'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().isConnected).toBe(true));
+    const syncedAt = useKDSStore.getState().lastUpdatedAt;
+
+    get.mockRejectedValue(new Error('gateway unreachable'));
+    const tick = useIntervalMock.mock.calls.at(-1)![0] as () => void;
+    await act(async () => tick());
+
+    const s = useKDSStore.getState();
+    expect(s.orders.map((o) => o.orderId)).toEqual(['o1']);
+    expect(s.lastUpdatedAt).toBe(syncedAt); // stale data keeps its real age
+    expect(s.error).toMatch(/Nije moguće učitati/);
+    // Otherwise the header keeps saying "Povezano" over a board nobody can refresh.
+    expect(s.isConnected).toBe(false);
+  });
+
+  it('does not flag offline for a failed safety-net poll while the WS is delivering', async () => {
+    const get = boardApi.get as ReturnType<typeof vi.fn>;
+    get.mockResolvedValueOnce(boardWith('o1'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().isConnected).toBe(true));
+    act(() => useKDSStore.setState({ wsConnected: true }));
+
+    get.mockRejectedValue(new Error('rest hiccup'));
+    const tick = useIntervalMock.mock.calls.at(-1)![0] as () => void;
+    await act(async () => tick());
+
+    expect(useKDSStore.getState().isConnected).toBe(true);
+  });
+
+  it('replaces the board with the full snapshot after a reconnect (no lost or duplicated orders)', async () => {
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(boardApi.get).toHaveBeenCalled());
+    const push = (board: unknown) =>
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('kds:ws-message', { detail: { type: 'board:sync', payload: board } })
+        );
+      });
+
+    push(boardWith('o1', 'o2'));
+    // Connection drops; o2 is bumped away and o3 arrives while we are blind.
+    act(() => useKDSStore.setState({ wsConnected: false, isConnected: false }));
+    push(boardWith('o1', 'o3', 'o4'));
+
+    const ids = useKDSStore.getState().orders.map((o) => o.orderId);
+    expect(ids.sort()).toEqual(['o1', 'o3', 'o4']);
+    expect(useKDSStore.getState().isConnected).toBe(true);
+  });
+
   it('applies an incoming board:sync WS message to the store', async () => {
     renderHook(() => useBoardSync());
     await waitFor(() => expect(boardApi.get).toHaveBeenCalled());

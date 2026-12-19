@@ -135,8 +135,11 @@ export async function runResource<T>({
       return;
     }
     const wasOffline = isOfflineError(err);
-    sink.setOffline(wasOffline);
     const snapshot = readSnapshot<T>(key);
+    // "offline" means: what is on screen is NOT fresh from the server. That is
+    // a transport failure, but also a 5xx while a snapshot is shown; otherwise
+    // a failing API would leave cached numbers labelled as live.
+    sink.setOffline(wasOffline || snapshot !== null);
     if (snapshot) {
       // §39: keep showing the last good snapshot, clearly labelled.
       sink.setData(snapshot.data);

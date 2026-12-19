@@ -62,6 +62,9 @@ function fillAndSubmit() {
   fireEvent.change(screen.getByLabelText('Lozinka'), { target: { value: 'dugacka-lozinka-1' } });
   fireEvent.submit(screen.getByRole('button', { name: /Prijavi se/ }).closest('form')!);
 }
+// The widget counts a mount in a passive effect, which may flush after the DOM it belongs to is
+// already visible: wait for the count instead of reading it right after an async action.
+const mounted = (n: number) => waitFor(() => expect(widget.mounts).toBe(n));
 const twoRestaurants = () =>
   new TenantChoiceRequiredError([
     { id: 't-1', name: 'Kafana Test' },
@@ -130,13 +133,13 @@ describe('Prijava', () => {
       login.mockRejectedValueOnce(new Error('Neispravan email ili lozinka.'));
       login.mockResolvedValueOnce(undefined);
       render(<LoginPage />);
-      expect(widget.mounts).toBe(1);
+      await mounted(1);
 
       act(() => widget.emit('token-1'));
       fillAndSubmit();
       await screen.findByRole('alert');
       expect(login).toHaveBeenLastCalledWith('vlasnik@example.rs', 'dugacka-lozinka-1', 'token-1');
-      expect(widget.mounts).toBe(2); // fresh challenge
+      await mounted(2); // fresh challenge
 
       // The spent token must not ride along on the next attempt.
       fillAndSubmit();
@@ -148,12 +151,14 @@ describe('Prijava', () => {
       widget.enabled = true;
       login.mockRejectedValueOnce(twoRestaurants());
       render(<LoginPage />);
+      await mounted(1);
       act(() => widget.emit('token-1'));
       fillAndSubmit();
 
       const button = await screen.findByRole('button', { name: 'Kafana Test' });
       expect((button as HTMLButtonElement).disabled).toBe(true);
 
+      await mounted(2); // the choice step mounts its own widget
       act(() => widget.emit('token-2'));
       await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     });
@@ -171,16 +176,17 @@ describe('Prijava', () => {
       login.mockRejectedValueOnce(twoRestaurants());
       login.mockRejectedValueOnce(new Error('Turnstile verifikacija nije uspela.'));
       render(<LoginPage />);
+      await mounted(1);
       act(() => widget.emit('token-1'));
       fillAndSubmit();
       await screen.findByText('Izaberite restoran');
-      const mountsBefore = widget.mounts;
+      await mounted(2); // the choice step mounts its own widget
       act(() => widget.emit('token-2'));
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Kafana Test' }));
       });
       expect((await screen.findByRole('alert')).textContent).toMatch(/Turnstile/);
-      expect(widget.mounts).toBe(mountsBefore + 1);
+      await mounted(3);
       expect(
         (screen.getByRole('button', { name: 'Kafana Test' }) as HTMLButtonElement).disabled
       ).toBe(true);

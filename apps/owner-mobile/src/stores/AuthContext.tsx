@@ -8,6 +8,7 @@ import { clearSessionData } from '../utils/sessionReset';
 import { registerPush, unregisterPush } from '../push/pushRegistration';
 import { expoPushDeps } from '../push/expoPushDeps';
 import { usePushStatus } from './PushStatusContext';
+import { createDemoProbe } from '../utils/demoTenant';
 import { createAuthFlow, type AuthFlow } from './authFlow';
 
 /**
@@ -20,6 +21,8 @@ import { createAuthFlow, type AuthFlow } from './authFlow';
  *   token server-side (best effort) and then clears the session locally.
  */
 interface AuthContextType extends AuthState {
+  /** Tenant je demo restoran (GET /auth/me). Greška ili nepoznato = false. */
+  isDemo: boolean;
   /** Resolves `{ pickTenant }` when the email opens several tenants; otherwise signs in. */
   login: (email: string, password: string) => Promise<{ pickTenant: DiscoveredTenant[] } | void>;
   loginToTenant: (tenantId: string) => Promise<void>;
@@ -45,7 +48,12 @@ interface AuthProviderProps {
 export function AuthProvider({ children }: AuthProviderProps) {
   const [state, setState] = useState<AuthState>(initialState);
   const { getItem, setItem, removeItem } = useSecureStorage();
+  const [isDemo, setIsDemo] = useState(false);
   const tokensRef = useRef<AuthTokens | null>(null);
+  const demoProbeRef = useRef(createDemoProbe(setIsDemo));
+  const startDemoProbe = useCallback(() => {
+    void demoProbeRef.current.start(() => authApi.meRaw());
+  }, []);
   const { setStatus: setPushStatus } = usePushStatus();
 
   // Fire-and-forget: a push problem must never block or fail sign-in. The
@@ -63,6 +71,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const persistSession = useCallback(
     async (tokens: AuthTokens, user: User) => {
+      // Novi nalog ne sme naslediti oznaku prethodnog dok se /auth/me ne vrati.
+      demoProbeRef.current.reset();
       tokensRef.current = tokens;
       await setItem(STORAGE_KEYS.AUTH_TOKENS, JSON.stringify(tokens));
       await setItem(STORAGE_KEYS.USER_DATA, JSON.stringify(user));
@@ -73,8 +83,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
         isLoading: false,
         sessionExpired: false,
       });
+      startDemoProbe();
     },
-    [setItem]
+    [setItem, startDemoProbe]
   );
 
   /**
@@ -90,6 +101,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const clearSession = useCallback(
     async (opts?: { expired?: boolean }) => {
       tokensRef.current = null;
+      demoProbeRef.current.reset();
       try {
         await removeItem(STORAGE_KEYS.AUTH_TOKENS);
         await removeItem(STORAGE_KEYS.USER_DATA);
@@ -194,6 +206,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
           // Idempotent server-side (upsert per tenant+token); also picks up a
           // permission the owner granted in phone settings since last launch.
           startPushRegistration();
+          startDemoProbe();
         } else {
           // Expired stored token. No silent refresh is possible (no refresh
           // token, no /auth/refresh route) — surface it as a re-login prompt.
@@ -211,7 +224,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       console.error('Error initializing auth:', error);
       setState((prev) => ({ ...prev, isLoading: false }));
     }
-  }, [getItem, clearSession, startPushRegistration]);
+  }, [getItem, clearSession, startPushRegistration, startDemoProbe]);
 
   // Wire API client auth helpers once
   React.useEffect(() => {
@@ -229,7 +242,15 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   return (
     <AuthContext.Provider
-      value={{ ...state, login, loginToTenant, cancelTenantPick, logout, clearSessionExpired }}
+      value={{
+        ...state,
+        isDemo,
+        login,
+        loginToTenant,
+        cancelTenantPick,
+        logout,
+        clearSessionExpired,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -442,7 +442,8 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
   const rbac = {
     canAccess: jest.fn(
       async (_tenantId: string, employeeId: string, permission: string) =>
-        employeeId === MANAGER && permission === 'orders.discount'
+        employeeId === MANAGER &&
+        (permission === 'orders.discount' || permission === 'orders.force_close')
     ),
   };
 
@@ -509,6 +510,9 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
       // Same stand-in for the authenticated employee (production: JwtAuthGuard from the session).
       const employee = req.headers['x-test-employee-id'];
       if (employee) req.employeeId = Array.isArray(employee) ? employee[0] : employee;
+      // Stand-in for the guestTableId claim JwtAuthGuard copies from a QR guest token.
+      const guestTable = req.headers['x-test-guest-table-id'];
+      if (guestTable) req.guestTableId = Array.isArray(guestTable) ? guestTable[0] : guestTable;
       next();
     });
     app.setGlobalPrefix('api/v1');
@@ -760,22 +764,82 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     expect(stale.status).toBe(409);
   });
 
-  it('PATCH /orders/:id/status — zatvara narudžbu i oslobađa sto', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, {
-      status: 'closed',
-      employeeId: EMPLOYEE,
-      note: 'Račun plaćen',
-    });
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('closed');
-    expect(res.body.closedAt).toBeDefined();
+  describe('zatvaranje neplaćenog računa', () => {
+    const orderRow = () => store._table(schema.orders).find((o: Row) => o.id === orderId);
+    const tableRow = () => store._table(schema.tables).find((t: Row) => t.id === TABLE);
 
-    const table = store._table(schema.tables).find((t: Row) => t.id === TABLE);
-    expect(table.status).toBe('available');
+    it('PATCH status → closed i POST /close na neplaćen račun → 409, ništa se ne menja', async () => {
+      expect(orderRow().totalMinor).toBeGreaterThan(0);
+      expect(orderRow().paidMinor).toBe(0);
+
+      const viaStatus = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, {
+        status: 'closed',
+        employeeId: EMPLOYEE,
+        note: 'Račun plaćen',
+      });
+      const viaClose = await httpCall(app, 'POST', `${BASE}/${orderId}/close`, {});
+
+      expect(viaStatus.status).toBe(409);
+      expect(viaClose.status).toBe(409);
+      expect(orderRow().status).not.toBe('closed');
+      expect(tableRow().status).toBe('occupied');
+    });
+
+    it.each(['cancelled', 'voided'])(
+      'PATCH status → %s je odbijen na ovoj ruti (403), račun ostaje netaknut',
+      async (status) => {
+        const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status });
+        expect(res.status).toBe(403);
+        expect(orderRow().status).not.toBe(status);
+      }
+    );
+
+    it('PATCH status: nepoznat status (nije u enumu) → 400 na validaciji', async () => {
+      const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'bogus' });
+      expect(res.status).toBe(400);
+    });
+
+    it('POST /force-close: bez razloga → 400, ništa se ne menja', async () => {
+      for (const body of [{}, { reason: '' }]) {
+        const res = await httpCall(app, 'POST', `${BASE}/${orderId}/force-close`, body, {
+          'x-test-employee-id': MANAGER,
+        });
+        expect(res.status).toBe(400);
+      }
+      expect(orderRow().status).not.toBe('closed');
+    });
+
+    it('body.employeeId se ne koristi kao glumac: nepoznat UUID u telu ne daje 500', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/${orderId}/close`, { employeeId: UNKNOWN });
+      expect(res.status).toBe(409);
+    });
+
+    it('POST /force-close — menadžer sa razlogom zatvara račun, oslobađa sto, beleži audit', async () => {
+      const res = await httpCall(
+        app,
+        'POST',
+        `${BASE}/${orderId}/force-close`,
+        { reason: 'gost otišao bez plaćanja' },
+        { 'x-test-employee-id': MANAGER }
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe('closed');
+      expect(res.body.closedAt).toBeDefined();
+      expect(tableRow().status).toBe('available');
+
+      const note = store
+        ._table(schema.orderStatusHistory)
+        .find((h: Row) => h.orderId === orderId && h.toStatus === 'closed');
+      expect(note.note).toContain('gost otišao bez plaćanja');
+      const audit = store
+        ._table(schema.auditLogs)
+        .find((a: Row) => a.resourceId === orderId && a.action === 'order.force_close');
+      expect(audit).toMatchObject({ actorId: MANAGER, tenantId: TENANT });
+    });
   });
 
-  it('PATCH /orders/:id/status — nedozvoljen prelaz (closed → cancelled) → 400', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'cancelled' });
+  it('PATCH /orders/:id/status — zatvorena narudžba se ne vraća unazad (closed → open) → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'open' });
     expect(res.status).toBe(400);
   });
 
@@ -789,5 +853,67 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     // Must be the closed-order guard, not the catalog-pricing check this body (no productId)
     // would also fail (as a 400) — the message pins the layer.
     expect(JSON.stringify(res.body)).toContain('Račun je plaćen');
+  });
+
+  // A QR guest token is minted for ONE table (guestTableId claim). add-item / send-to-kitchen
+  // are @GuestAllowed, so the token must also bind the ORDER: a bill at another table of the
+  // same tenant is invisible to this guest (404, no write), exactly like a foreign tenant's.
+  describe('QR guest token is bound to its own table', () => {
+    const TABLE_B = '44444444-4444-4444-8444-44444444444b';
+    const LINE = { productId: PRODUCT, productName: 'Pica', quantity: 1, unitPriceMinor: 850 };
+    const guestA = { 'x-test-guest-table-id': TABLE };
+    let orderA: string;
+    let orderB: string;
+    const itemCount = (id: string) =>
+      store._table(schema.orderItems).filter((i: Row) => i.orderId === id).length;
+
+    beforeAll(async () => {
+      store._seed(schema.tables, [
+        ...store._table(schema.tables),
+        { id: TABLE_B, areaId: AREA, number: 2, status: 'available' },
+      ]);
+      const a = await httpCall(app, 'POST', BASE, { locationId: LOCATION, tableId: TABLE });
+      const b = await httpCall(app, 'POST', BASE, { locationId: LOCATION, tableId: TABLE_B });
+      expect([a.status, b.status]).toEqual([201, 201]);
+      orderA = a.body.id;
+      orderB = b.body.id;
+    });
+
+    it('add-item: a guest of table A cannot add to the order of table B (404, nothing written)', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/${orderB}/items`, LINE, guestA);
+      expect(res.status).toBe(404);
+      expect(itemCount(orderB)).toBe(0);
+    });
+
+    it('send-to-kitchen: a guest of table A cannot send the order of table B (404, items stay pending)', async () => {
+      const staffAdd = await httpCall(app, 'POST', `${BASE}/${orderB}/items`, LINE);
+      expect(staffAdd.status).toBe(201);
+      const res = await httpCall(app, 'POST', `${BASE}/${orderB}/send-to-kitchen`, {}, guestA);
+      expect(res.status).toBe(404);
+      const rows = store._table(schema.orderItems).filter((i: Row) => i.orderId === orderB);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe('pending');
+    });
+
+    it('a guest of table A still adds to and sends its own order (A)', async () => {
+      const add = await httpCall(app, 'POST', `${BASE}/${orderA}/items`, LINE, guestA);
+      expect(add.status).toBe(201);
+      const send = await httpCall(app, 'POST', `${BASE}/${orderA}/send-to-kitchen`, {}, guestA);
+      expect(send.status).toBe(201);
+    });
+
+    it('a staff caller (no guest claim) is unaffected: may add to any table of the tenant', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/${orderB}/items`, LINE);
+      expect(res.status).toBe(201);
+    });
+
+    it('another tenant cannot reach the order, guest or not (404)', async () => {
+      const other = { 'x-tenant-id': '99999999-9999-4999-8999-999999999990' };
+      const res = await httpCall(app, 'POST', `${BASE}/${orderA}/items`, LINE, {
+        ...other,
+        ...guestA,
+      });
+      expect(res.status).toBe(404);
+    });
   });
 });

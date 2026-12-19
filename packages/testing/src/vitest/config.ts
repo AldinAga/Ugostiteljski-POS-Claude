@@ -1,4 +1,4 @@
-import { defineConfig, type UserConfig } from 'vitest/config';
+import type { ViteUserConfig as UserConfig } from 'vitest/config';
 import { coverageConfig } from './coverage';
 import { resolve } from 'node:path';
 
@@ -17,7 +17,9 @@ export function defineBaseConfig(overrides: UserConfig = {}): UserConfig {
   const root = resolve(__dirname, '..', '..', '..');
   const setupFile = resolve(__dirname, 'setup.ts');
 
-  const base: UserConfig = defineConfig({
+  // Plain object: defineConfig only returned its argument and in vitest 4 its return type is a union
+  // that also allows functions, which this merge does not handle.
+  const base: UserConfig = {
     test: {
       globals: true,
       environment: 'node',
@@ -28,18 +30,15 @@ export function defineBaseConfig(overrides: UserConfig = {}): UserConfig {
       // Integration helpers (databases, websockets) need real scheduling.
       testTimeout: 30_000,
       hookTimeout: 30_000,
+      // vitest 4 moved the forks options (poolOptions.forks.isolate / singleFork) to the top level;
+      // isolated, multi-worker forks is the default that the old block spelled out.
       pool: 'forks',
-      poolOptions: {
-        forks: {
-          isolate: true,
-          singleFork: false,
-        },
-      },
+      isolate: true,
       restoreMocks: true,
       clearMocks: true,
       mockReset: true,
     },
-  });
+  };
 
   // Deep-merge simple override keys (test is the primary surface users touch).
   const merged: UserConfig = {

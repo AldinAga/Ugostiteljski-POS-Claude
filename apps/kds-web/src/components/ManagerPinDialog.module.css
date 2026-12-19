@@ -51,7 +51,6 @@
   color: var(--color-text-primary);
   border: 2px solid var(--color-border-strong);
   border-radius: var(--radius-md);
-  outline: none;
   font-family: var(--font-mono);
 }
 

@@ -570,6 +570,27 @@ export function useCreateStockCount() {
   });
 }
 
+export function useStockCount(tenantId: string, id: string, options?: { enabled?: boolean }) {
+  return useApiQuery<StockCount>(
+    ['inventory', 'stock-counts', tenantId, 'detail', id],
+    `/inventory/stock-counts/${id}?tenantId=${encodeURIComponent(tenantId)}`,
+    options
+  );
+}
+
+// PATCH /inventory/stock-counts/:id/start moves draft -> in_progress (set-line needs in_progress).
+export function useStartStockCount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
+      apiClient.patch<StockCount>(
+        `/inventory/stock-counts/${id}/start?tenantId=${encodeURIComponent(tenantId)}`,
+        {}
+      ),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
 // The route is PATCH `stock-counts/:id/set-line` — there is no `/lines`
 // collection route on InventoryController.
 export function useSetStockCountLine() {

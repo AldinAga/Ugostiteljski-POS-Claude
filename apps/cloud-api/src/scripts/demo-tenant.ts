@@ -18,6 +18,7 @@ try {
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../database/schema';
+import { assertDemoSeedAllowed } from '../database/seed-guard';
 import {
   DemoTenantService,
   type DemoCredentials,
@@ -31,6 +32,8 @@ function printCredentials(c: DemoCredentials): void {
 
 async function main(): Promise<void> {
   const [command, arg] = process.argv.slice(2);
+  // create i reset upisuju poznate kredencijale; list/remove ostaju da bi se demo mogao ocistiti.
+  if (command === 'create' || command === 'reset') assertDemoSeedAllowed('demo');
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error('DATABASE_URL nije postavljen.');
   const pool = new Pool({ connectionString: databaseUrl, max: 2 });

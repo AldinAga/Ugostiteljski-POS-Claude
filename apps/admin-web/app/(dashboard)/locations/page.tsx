@@ -407,6 +407,7 @@ export default function LocationsPage() {
                       <div className="flex justify-end gap-3">
                         <button
                           type="button"
+                          aria-label={`Uredi lokaciju ${location.name}`}
                           className="min-h-[40px] rounded px-1 text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
                           onClick={() => {
                             setEditing(location);
@@ -418,6 +419,7 @@ export default function LocationsPage() {
                         </button>
                         <button
                           type="button"
+                          aria-label={`${location.isActive ? 'Deaktiviraj' : 'Aktiviraj'} lokaciju ${location.name}`}
                           className="min-h-[40px] rounded px-1 text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-red-400"
                           onClick={() => onToggleActive(location)}
                         >

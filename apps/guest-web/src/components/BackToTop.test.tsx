@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { setLang } from '@/i18n';
 import { BackToTop } from './BackToTop';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +25,7 @@ function scrollYTo(y: number) {
 }
 
 beforeEach(() => {
+  setLang('sr');
   vi.stubGlobal('innerHeight', 800);
   vi.stubGlobal('scrollY', 0);
   vi.stubGlobal('scrollTo', scrollTo);

@@ -1,0 +1,99 @@
+/* Order progress on the confirmation screen. Tokens only, so the dark theme applies as-is. */
+.order-status {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.order-status-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--spacing-sm);
+}
+
+.order-status-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/* Connector to the previous step. */
+.order-status-step + .order-status-step::before {
+  content: '';
+  position: absolute;
+  top: 17px;
+  right: 50%;
+  width: 100%;
+  height: 2px;
+  background: var(--color-border-strong);
+  z-index: 0;
+}
+
+.order-status-step.is-done + .order-status-step::before,
+.order-status-step.is-current::before {
+  background: var(--color-success-fill);
+}
+
+.order-status-dot {
+  position: relative;
+  z-index: 1;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  background: var(--color-bg-secondary);
+  border: 2px solid var(--color-border-strong);
+  color: var(--color-text-secondary);
+}
+
+.order-status-step.is-done .order-status-dot {
+  background: var(--color-success-fill);
+  border-color: var(--color-success-fill);
+  color: #fff;
+}
+
+.order-status-step.is-current {
+  color: var(--color-text-primary);
+  font-weight: 700;
+}
+
+.order-status-step.is-current .order-status-dot {
+  background: var(--color-accent-fill);
+  border-color: var(--color-accent-fill);
+  color: var(--color-on-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 25%, transparent);
+  animation: order-status-pulse 1.8s ease-in-out infinite;
+}
+
+.order-status-announce {
+  margin: 0;
+  color: var(--color-text-primary);
+}
+
+.order-status-announce.is-cancelled {
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
+@keyframes order-status-pulse {
+  50% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--color-accent) 10%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .order-status-step.is-current .order-status-dot {
+    animation: none;
+  }
+}

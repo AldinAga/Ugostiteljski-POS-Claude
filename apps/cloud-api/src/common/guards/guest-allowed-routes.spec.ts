@@ -7,6 +7,7 @@ import { GuestController } from '../../modules/guest/guest.controller';
 import { GuestRequestsGuestController } from '../../modules/guest-requests/guest-requests-guest.controller';
 import { GuestRequestsStaffController } from '../../modules/guest-requests/guest-requests-staff.controller';
 import { OrderController } from '../../modules/orders/order.controller';
+import { GuestOrderStatusController } from '../../modules/orders/guest-order-status.controller';
 import { GUEST_ALLOWED_KEY } from './guest-allowed.decorator';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 
@@ -23,6 +24,7 @@ const GUEST_WEB_SRC = path.resolve(__dirname, '../../../../guest-web/src');
 // of them fails below, so a call to a new controller forces it onto this list.
 const CONTROLLERS = [
   OrderController,
+  GuestOrderStatusController,
   CatalogController,
   GuestController,
   GuestRequestsGuestController,

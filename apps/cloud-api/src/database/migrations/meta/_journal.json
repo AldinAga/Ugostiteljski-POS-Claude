@@ -393,6 +393,55 @@
       "when": 1790300000000,
       "tag": "0055_modifier_group_unlimited_max_select",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1790400000000,
+      "tag": "0056_fiscal_location_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1790500000000,
+      "tag": "0057_inventory_levels_average_cost_micro",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1790600000000,
+      "tag": "0058_order_item_cogs",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1790700000000,
+      "tag": "0059_warehouse_default",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1790800000000,
+      "tag": "0060_fiscal_applied_threshold",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1790900000000,
+      "tag": "0061_product_refund_disposition",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1791000000000,
+      "tag": "0062_orders_force_close_permission",
+      "breakpoints": true
     }
   ]
 }

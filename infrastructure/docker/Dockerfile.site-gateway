@@ -138,4 +138,5 @@ EXPOSE 3100
 ENV NODE_ENV=production
 ENV PORT=3100
 
-CMD ["node", "dist/main.js"]
+# boot.js, not main.js: main.js only exports bootstrap() and exits 0 when run directly.
+CMD ["node", "dist/boot.js"]

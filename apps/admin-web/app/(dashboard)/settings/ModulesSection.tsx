@@ -139,7 +139,7 @@ function ModuleHistory({ moduleKey }: { moduleKey: string }) {
             type="button"
             disabled={offset === 0}
             onClick={() => setOffset(Math.max(0, offset - PAGE))}
-            className="rounded border border-gray-300 px-2 py-1 disabled:opacity-50 dark:border-gray-600"
+            className="min-h-10 rounded border border-gray-300 px-3 py-1 disabled:opacity-50 dark:border-gray-600"
           >
             Prethodna
           </button>
@@ -150,7 +150,7 @@ function ModuleHistory({ moduleKey }: { moduleKey: string }) {
             type="button"
             disabled={offset + PAGE >= total}
             onClick={() => setOffset(offset + PAGE)}
-            className="rounded border border-gray-300 px-2 py-1 disabled:opacity-50 dark:border-gray-600"
+            className="min-h-10 rounded border border-gray-300 px-3 py-1 disabled:opacity-50 dark:border-gray-600"
           >
             Sledeća
           </button>
@@ -267,7 +267,7 @@ export function ModuleTogglesSection({ copy }: { copy: { intro: string; errorFal
                     type="button"
                     disabled
                     aria-label={`Modul ${m.name} je zaključan centralnim sistemom`}
-                    className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-500 opacity-70 dark:border-gray-600 dark:text-gray-400"
+                    className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-500 dark:border-gray-600 dark:text-gray-400"
                   >
                     ZAKLJUČANO
                   </button>

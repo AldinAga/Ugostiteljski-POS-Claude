@@ -32,12 +32,12 @@
   },
   "dependencies": {
     "@aws-sdk/client-ssm": "^3.632.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
     "typescript": "^5.5.3",
-    "vitest": "^1.6.0",
+    "vitest": "^4.1.12",
     "eslint": "^8.57.0"
   }
 }
