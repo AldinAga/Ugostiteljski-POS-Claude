@@ -195,7 +195,7 @@ export default function UnitsOfMeasurePage() {
           />
           <div className="md:col-span-2">
             <button type="submit" className="btn-primary min-h-10">
-              {editing ? 'Spremi izmene' : 'Kreiraj jedinicu mere'}
+              {editing ? 'Sačuvaj izmene' : 'Kreiraj jedinicu mere'}
             </button>
           </div>
         </form>
