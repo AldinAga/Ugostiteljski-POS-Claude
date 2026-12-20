@@ -1,8 +1,17 @@
-import { INestApplication } from '@nestjs/common';
+import { Controller, Get, INestApplication, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
 import { GLOBAL_PREFIX, GLOBAL_PREFIX_OPTIONS } from '../src/common/global-prefix';
 import { UpdatesModule } from '../src/modules/updates/updates.module';
+
+// A route that must keep the /api/v1 prefix, so the exclusion is proven to be narrow.
+@Controller('ping')
+class PingController {
+  @Get()
+  ping() {
+    return { ok: true };
+  }
+}
 
 function get(app: INestApplication, path: string): Promise<{ status: number; body: any }> {
   const addr: any = app.getHttpServer().address();
@@ -20,10 +29,17 @@ function get(app: INestApplication, path: string): Promise<{ status: number; bod
 describe('updates route lives outside the global prefix', () => {
   let app: INestApplication;
   const saved = process.env.UPDATES_DIR;
+  let warn: jest.SpyInstance;
 
   beforeAll(async () => {
     delete process.env.UPDATES_DIR;
-    const moduleRef = await Test.createTestingModule({ imports: [UpdatesModule] }).compile();
+    // Nest 11 auto-converts a legacy wildcard such as 'updates/(.*)' and only logs a warning, so a
+    // route test alone stays green on the old syntax; the warning is what shows it is still used.
+    warn = jest.spyOn(Logger.prototype, 'warn');
+    const moduleRef = await Test.createTestingModule({
+      imports: [UpdatesModule],
+      controllers: [PingController],
+    }).compile();
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix(GLOBAL_PREFIX, GLOBAL_PREFIX_OPTIONS);
     await app.init();
@@ -31,8 +47,21 @@ describe('updates route lives outside the global prefix', () => {
   });
 
   afterAll(async () => {
+    warn.mockRestore();
     if (saved !== undefined) process.env.UPDATES_DIR = saved;
     await app.close();
+  });
+
+  it('the prefix exclusion uses Express 5 syntax (no legacy-route warning at startup)', () => {
+    const legacy = warn.mock.calls.filter((c) => String(c[0]).includes('Unsupported route path'));
+    expect(legacy).toEqual([]);
+  });
+
+  it('other routes still carry the prefix: /api/v1/ping works, /ping does not', async () => {
+    expect((await get(app, '/api/v1/ping')).status).toBe(200);
+    const bare = await get(app, '/ping');
+    expect(bare.status).toBe(404);
+    expect(bare.body.message).toMatch(/^Cannot GET/);
   });
 
   it('GET /updates/... reaches the controller (UPDATES_DIR reason, not Nest "Cannot GET")', async () => {

@@ -27,6 +27,7 @@ import {
   OwnerDashboardResponse,
   OwnerLiveResponse,
 } from '../api/dashboardApi';
+import { config } from '../utils/config';
 import { formatCurrency, formatDate, formatMinor } from '../utils';
 import { analyticsApi, toBusinessDate } from '../api/analyticsApi';
 import { useLocations } from '../hooks/useLocations';
@@ -172,6 +173,17 @@ export function DashboardScreen() {
       color: theme.colors.warning,
       onPress: () => navigation.navigate('Inventory'),
     },
+    ...(config.features.cogsMargin
+      ? [
+          {
+            label: 'Marža (COGS)',
+            hint: 'Otvara maržu iz snimljenog troška',
+            icon: 'trending-up-outline' as keyof typeof Ionicons.glyphMap,
+            color: theme.colors.accentText,
+            onPress: () => navigation.navigate('CogsMargin'),
+          },
+        ]
+      : []),
     {
       label: 'Restorani',
       hint: 'Otvara listu restorana',
@@ -242,7 +254,10 @@ export function DashboardScreen() {
         <DataFreshnessBar lastUpdatedAt={dashboard.lastUpdatedAt} offline={dashboard.offline} />
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.sectionTitle, { color: theme.colors.text }]}
+          >
             Pregled poslovanja
           </Text>
           <View style={styles.statsGrid}>
@@ -287,17 +302,29 @@ export function DashboardScreen() {
               Uživo prikaz nije u vašem paketu.
             </Text>
           ) : live.error && !live.data ? (
-            <Text style={{ color: theme.colors.error }}>{live.error}</Text>
+            <Text
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
+              style={{ color: theme.colors.error }}
+            >
+              {live.error}
+            </Text>
           ) : (
-            <View style={styles.kpiRow}>
-              {tables ? null : (
-                <StatCard label="Zauzeti stolovi" value={liveValue(live.data?.totals.openTables)} />
-              )}
-              <StatCard
-                label="Zahtevi gostiju"
-                value={liveValue(live.data?.totals.openGuestRequests)}
-              />
-            </View>
+            <>
+              <DataFreshnessBar lastUpdatedAt={live.lastUpdatedAt} offline={live.offline} />
+              <View style={styles.kpiRow}>
+                {tables ? null : (
+                  <StatCard
+                    label="Zauzeti stolovi"
+                    value={liveValue(live.data?.totals.openTables)}
+                  />
+                )}
+                <StatCard
+                  label="Zahtevi gostiju"
+                  value={liveValue(live.data?.totals.openGuestRequests)}
+                />
+              </View>
+            </>
           )}
         </View>
 
@@ -349,32 +376,46 @@ export function DashboardScreen() {
               Prikaz artikala nije u vašem paketu.
             </Text>
           ) : top.error && !top.data ? (
-            <Text style={{ color: theme.colors.error }}>{top.error}</Text>
+            <Text
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
+              style={{ color: theme.colors.error }}
+            >
+              {top.error}
+            </Text>
           ) : !top.data || top.data.length === 0 ? (
-            <Text style={{ color: theme.colors.textSecondary }}>
+            <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.textSecondary }}>
               {top.loading ? 'Učitavanje...' : 'Nema prodaje danas.'}
             </Text>
           ) : (
-            <Card>
-              {top.data.map((item, i) => (
-                <View key={item.key} style={styles.rankRow}>
-                  <Text style={[styles.rankName, { color: theme.colors.text }]} numberOfLines={1}>
-                    {`${i + 1}. ${item.name}`}
-                  </Text>
-                  <Text style={[styles.rankValue, { color: theme.colors.text }]}>
-                    {formatMinor(item.revenueMinor)}
-                  </Text>
-                  <Text style={[styles.rankDelta, { color: theme.colors.textSecondary }]}>
-                    {`${item.quantity}x`}
-                  </Text>
-                </View>
-              ))}
-            </Card>
+            <>
+              <DataFreshnessBar lastUpdatedAt={top.lastUpdatedAt} offline={top.offline} />
+              <Card>
+                {top.data.map((item, i) => (
+                  <View key={item.key} style={styles.rankRow}>
+                    <Text style={[styles.rankName, { color: theme.colors.text }]} numberOfLines={1}>
+                      {`${i + 1}. ${item.name}`}
+                    </Text>
+                    <Text style={[styles.rankValue, { color: theme.colors.text }]}>
+                      {formatMinor(item.revenueMinor)}
+                    </Text>
+                    <Text style={[styles.rankDelta, { color: theme.colors.textSecondary }]}>
+                      {`${item.quantity}x`}
+                    </Text>
+                  </View>
+                ))}
+              </Card>
+            </>
           )}
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Brze akcije</Text>
+          <Text
+            accessibilityRole="header"
+            style={[styles.sectionTitle, { color: theme.colors.text }]}
+          >
+            Brze akcije
+          </Text>
           <View style={styles.actionsGrid}>
             {quickActions.map((action) => (
               <TouchableOpacity
@@ -398,7 +439,10 @@ export function DashboardScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.sectionTitle, { color: theme.colors.text }]}
+          >
             Poslednje aktivnosti
           </Text>
           {activity.length === 0 ? (
