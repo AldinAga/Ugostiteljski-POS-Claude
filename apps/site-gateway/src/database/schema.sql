@@ -467,3 +467,13 @@ CREATE TABLE IF NOT EXISTS pairing_unapplied_owed (
   cloud_device_id TEXT,
   created_at TEXT NOT NULL
 );
+
+-- v27: what the cloud last said about this gateway, demo or live. A demo gateway is forced onto
+-- the mock fiscal provider and never sent to a real one. The single row is written only from the
+-- cloud's provider-mode answer; no row means "not confirmed", which also keeps the real provider
+-- away. New table, so no ALTER step is needed.
+CREATE TABLE IF NOT EXISTS fiscal_provider_mode (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  is_demo INTEGER NOT NULL CHECK (is_demo IN (0, 1)),
+  confirmed_at TEXT NOT NULL
+);

@@ -40,6 +40,10 @@ import type {
 import { FiscalProviderError } from './types.js';
 import { MockFiscalizationProvider } from './mock-provider.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
+import { FiscalLocationState, FiscalModeUnconfirmedError } from './fiscal-location-state.js';
+
+/** How often a document waiting for the cloud's demo/live answer is looked at again (= the pull interval). */
+const MODE_HOLD_DELAY_MS = 60_000;
 import { inFlightWork } from '../../core/in-flight.js';
 
 // Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
@@ -208,6 +212,9 @@ export class FiscalizationService {
     string,
     { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
   >();
+  private readonly locationState: FiscalLocationState;
+  private forcedMock: FiscalizationProvider | undefined;
+  private readonly forcedWarned = new Map<string, string>();
   private intervalId: NodeJS.Timeout | null = null;
   private running = false;
   private ticking = false;
@@ -215,6 +222,7 @@ export class FiscalizationService {
   constructor(db: Database.Database, logger: Logger, options: FiscalizationServiceOptions = {}) {
     this.db = db;
     this.logger = logger;
+    this.locationState = new FiscalLocationState(db);
     this.retryPolicy = {
       maxAttempts: options.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts,
       baseBackoffMs: options.baseBackoffMs ?? DEFAULT_RETRY_POLICY.baseBackoffMs,
@@ -820,6 +828,26 @@ export class FiscalizationService {
    * profiles mutated by any other writer.
    */
   private resolveProvider(profile: FiscalProfileRow): FiscalizationProvider {
+    // A real provider is reachable only from a location the cloud has confirmed as live. This runs
+    // before the test override on purpose: the override stands in for the real provider, so the
+    // guard must cover it too.
+    if (profile.provider === 'http') {
+      const verdict = this.locationState.verdict();
+      if (!verdict.real) {
+        if (verdict.reason === 'demo') {
+          // Demo: issue a clearly marked MOCK- document, never a real request.
+          this.warnForcedOnce(profile, verdict.reason);
+          this.providerCache.delete(profile.id);
+          return (this.forcedMock ??= new MockFiscalizationProvider());
+        }
+        // Not confirmed or confirmation too old: the location may be a real restaurant, and a
+        // MOCK- document there would look like a fiscal receipt that never was. attemptById holds
+        // the document, without spending an attempt, until the cloud answers.
+        this.warnForcedOnce(profile, verdict.reason);
+        throw new FiscalModeUnconfirmedError(verdict.reason);
+      }
+      this.forcedWarned.delete(profile.id);
+    }
     if (this.explicitProvider) return this.explicitProvider;
     const cached = this.providerCache.get(profile.id);
     if (cached && cached.kind === profile.provider) return cached.provider;
@@ -829,6 +857,21 @@ export class FiscalizationService {
         : new MockFiscalizationProvider();
     this.providerCache.set(profile.id, { kind: profile.provider, provider });
     return provider;
+  }
+
+  /** True only when the cloud has said this gateway is a demo. */
+  isKnownDemo(): boolean {
+    return this.locationState.isKnownDemo();
+  }
+
+  /** Logs when a profile first lands on the guarded path, not on every document. */
+  private warnForcedOnce(profile: FiscalProfileRow, reason: string): void {
+    if (this.forcedWarned.get(profile.id) === reason) return;
+    this.forcedWarned.set(profile.id, reason);
+    this.logger.warn(
+      { profileId: profile.id, locationId: profile.location_id, reason },
+      'Fiscal profile is set to the real provider but the location is not confirmed live; the real provider is not used'
+    );
   }
 
   /** One worker tick: pick up due pending/failed_retryable documents and attempt delivery. */
@@ -911,6 +954,10 @@ export class FiscalizationService {
       this.recordAttempt(doc.id, attemptCount, requestJson, 200, null);
       if (this.succeed(doc.id, result)) this.enqueueOutboxEvent(doc);
     } catch (error) {
+      if (error instanceof FiscalModeUnconfirmedError) {
+        this.holdUntilModeKnown(doc.id, error.message);
+        return;
+      }
       // Any non-package throw (a stray runtime error) stays retryable. The package itself now maps a
       // 2xx without an invoice number, including a null body, to a terminal FiscalProviderError.
       const err = isFiscalProviderError(error)
@@ -922,6 +969,22 @@ export class FiscalizationService {
       this.recordAttempt(doc.id, attemptCount, requestJson, err.httpStatus ?? null, err.message);
       this.fail(doc.id, attemptCount, err.message, err.retryable);
     }
+  }
+
+  /**
+   * Parks a document while the cloud has not said whether this gateway is demo or live. No request
+   * was made, so attempt_count and the attempt log stay untouched: counting this wait would push
+   * the first receipts of a real restaurant into failed_terminal after the retry limit, which is
+   * exactly the outage this guard must survive. The status guard keeps a racing attempt's result.
+   */
+  private holdUntilModeKnown(documentId: string, message: string): void {
+    const nextAttemptAt = new Date(Date.now() + MODE_HOLD_DELAY_MS).toISOString();
+    this.db
+      .prepare(
+        `UPDATE fiscal_documents SET status = 'failed_retryable', last_error = ?, next_attempt_at = ?
+          WHERE id = ? AND status IN ('pending', 'failed_retryable')`
+      )
+      .run(message, nextAttemptAt, documentId);
   }
 
   private recordAttempt(

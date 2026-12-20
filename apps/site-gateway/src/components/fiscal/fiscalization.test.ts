@@ -8,6 +8,7 @@ import {
   type FiscalInvoiceRequest,
 } from './types.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
+import { FiscalLocationState } from './fiscal-location-state.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
@@ -350,6 +351,12 @@ describe('FiscalizationService', () => {
         fiscal_compliance_mode: 'optional',
       });
     }
+
+    // The real provider is reachable only from a location the cloud has confirmed as live
+    // (fiscal-location-state.test.ts covers the refusals); these tests are about the cache.
+    beforeEach(() => {
+      new FiscalLocationState(db).record(false);
+    });
 
     it('stops issuing MOCK- invoices immediately after the profile is switched to http', async () => {
       const service = new FiscalizationService(db, logger);
