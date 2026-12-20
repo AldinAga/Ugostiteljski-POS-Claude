@@ -8,6 +8,7 @@ import {
 } from '../utils/crashReporter';
 import { createDurableStore } from '../utils/durableStore';
 import { pickErrorBoundaryColors } from '../utils/errorBoundaryTheme';
+import { MIN_TOUCH_TARGET } from '../utils/contrast';
 
 /**
  * Crash reporter for the owner app.
@@ -100,7 +101,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               <Text style={styles.debugText}>{this.state.error.message}</Text>
             </View>
           )}
-          <TouchableOpacity style={styles.button} onPress={this.handleReset}>
+          <TouchableOpacity
+            style={styles.button}
+            onPress={this.handleReset}
+            accessibilityRole="button"
+            accessibilityLabel="Probaj ponovo"
+          >
             <Text style={styles.buttonText}>Probaj ponovo</Text>
           </TouchableOpacity>
         </View>
@@ -156,6 +162,8 @@ export const getStyles = (colors: ThemeColors) =>
       paddingHorizontal: 32,
       paddingVertical: 12,
       borderRadius: 8,
+      minHeight: MIN_TOUCH_TARGET,
+      justifyContent: 'center',
     },
     buttonText: {
       color: colors.onPrimary,

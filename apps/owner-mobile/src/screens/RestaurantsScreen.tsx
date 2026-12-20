@@ -6,7 +6,6 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
-  ActivityIndicator,
   TextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,7 +17,7 @@ import { formatCurrency } from '../utils';
 import { useResource } from '../hooks/useResource';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { MIN_TOUCH_TARGET } from '../utils/contrast';
-import { NotEntitledState } from '../components/ScreenState';
+import { LoadingState, NotEntitledState } from '../components/ScreenState';
 
 export function RestaurantsScreen() {
   const { theme } = useTheme();
@@ -69,13 +68,7 @@ export function RestaurantsScreen() {
   };
 
   if (loading && restaurants.length === 0) {
-    return (
-      <View
-        style={[styles.container, styles.centered, { backgroundColor: theme.colors.background }]}
-      >
-        <ActivityIndicator size="large" color={theme.colors.accentText} />
-      </View>
-    );
+    return <LoadingState message="Učitavanje restorana..." />;
   }
 
   if (notEntitled) {

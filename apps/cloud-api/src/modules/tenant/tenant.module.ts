@@ -43,6 +43,6 @@ import { GuestQrTokenService } from '../../common/guest-qr-token.service';
 })
 export class TenantModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(TenantMiddleware).forRoutes('*');
+    consumer.apply(TenantMiddleware).forRoutes('{*splat}');
   }
 }

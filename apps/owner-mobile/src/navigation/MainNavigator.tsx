@@ -5,6 +5,8 @@ import { InventoryScreen } from '../screens/InventoryScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { CashSessionsScreen } from '../screens/CashSessionsScreen';
 import { CashSessionDetailScreen } from '../screens/CashSessionDetailScreen';
+import { CogsMarginScreen } from '../screens/CogsMarginScreen';
+import { config } from '../utils/config';
 import { useTheme } from '../stores/ThemeContext';
 import { LocationScopeProvider } from '../stores/LocationScopeContext';
 import { MainStackParamList } from '../types';
@@ -37,6 +39,13 @@ export function MainNavigator() {
           component={InventoryScreen}
           options={{ title: 'Zalihe', headerBackTitle: 'Nazad' }}
         />
+        {config.features.cogsMargin ? (
+          <Stack.Screen
+            name="CogsMargin"
+            component={CogsMarginScreen}
+            options={{ title: 'Marža (COGS)', headerBackTitle: 'Nazad' }}
+          />
+        ) : null}
         <Stack.Screen
           name="Profile"
           component={ProfileScreen}

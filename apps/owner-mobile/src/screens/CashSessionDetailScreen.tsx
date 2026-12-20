@@ -4,6 +4,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { useResource } from '../hooks/useResource';
+import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import {
   cashApi,
   CashMovement,
@@ -116,9 +117,17 @@ export function CashSessionDetailScreen({ route }: Props) {
           Nije u vašem paketu. Presek smene nije dostupan.
         </Text>
       ) : summary.error && !summary.data ? (
-        <Text style={{ color: theme.colors.error }}>{summary.error}</Text>
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={{ color: theme.colors.error }}
+        >
+          {summary.error}
+        </Text>
       ) : summary.loading && !summary.data ? (
-        <Text style={{ color: theme.colors.textSecondary }}>Učitavanje...</Text>
+        <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.textSecondary }}>
+          Učitavanje preseka...
+        </Text>
       ) : summary.data ? (
         <View
           style={[
@@ -126,6 +135,7 @@ export function CashSessionDetailScreen({ route }: Props) {
             { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
           ]}
         >
+          <DataFreshnessBar lastUpdatedAt={summary.lastUpdatedAt} offline={summary.offline} />
           {summaryLines(summary.data).map((line) => (
             <View key={line.key}>
               <Line k={line.label} v={line.value} />
@@ -147,10 +157,21 @@ export function CashSessionDetailScreen({ route }: Props) {
         Kretanja
       </Text>
       {movements.loading && !movements.data ? (
-        <Text style={{ color: theme.colors.textSecondary }}>Učitavanje...</Text>
+        <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.textSecondary }}>
+          Učitavanje kretanja...
+        </Text>
+      ) : null}
+      {movements.data ? (
+        <DataFreshnessBar lastUpdatedAt={movements.lastUpdatedAt} offline={movements.offline} />
       ) : null}
       {movements.error ? (
-        <Text style={{ color: theme.colors.error }}>{movements.error}</Text>
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={{ color: theme.colors.error }}
+        >
+          {movements.error}
+        </Text>
       ) : null}
       {movements.data && movements.data.length === 0 ? (
         <Text style={{ color: theme.colors.textSecondary }}>Nema kretanja.</Text>

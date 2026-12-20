@@ -17,7 +17,6 @@ function Toggle({
       type="button"
       className={`${styles.toggle} ${checked ? styles.toggleOn : ''}`}
       onClick={() => onChange(!checked)}
-      aria-pressed={checked}
       role="switch"
       aria-checked={checked}
     >
