@@ -19,7 +19,17 @@ function fromExtra(key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+/**
+ * Feature flags: off unless explicitly enabled. Smallest mechanism that works with Metro:
+ * EXPO_PUBLIC_FEATURE_<NAME>=true at build time, or expo.extra.feature<Name>="true" in an EAS profile.
+ */
+const flag = (env: string | undefined, extraKey: string) =>
+  env === 'true' || fromExtra(extraKey) === 'true';
+
 export const config = {
+  features: {
+    cogsMargin: flag(process.env.EXPO_PUBLIC_FEATURE_COGS_MARGIN, 'featureCogsMargin'),
+  },
   api: {
     // cloud-api listens with a global "/api/v1" prefix
     // (apps/cloud-api/src/main.ts -> app.setGlobalPrefix('api/v1')). The old

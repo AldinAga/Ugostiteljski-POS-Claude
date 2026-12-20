@@ -50,6 +50,9 @@ export const config = {
   features: {
     offlineMode: import.meta.env.VITE_ENABLE_OFFLINE_MODE === 'true',
     debugMode: import.meta.env.VITE_ENABLE_DEBUG_MODE === 'true',
+    // Split a bill by items (kasa B3). Off until the gateway endpoint is merged; see
+    // docs/superpowers/specs/2026-12-20-pos-split-by-items-ux.md.
+    splitByItems: import.meta.env.VITE_ENABLE_SPLIT_BY_ITEMS === 'true',
   },
   theme: {
     default: import.meta.env.VITE_DEFAULT_THEME || 'dark',

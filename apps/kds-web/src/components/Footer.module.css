@@ -26,6 +26,9 @@
   font-weight: 600;
   text-decoration: none;
   pointer-events: auto;
+  /* 44px touch target without growing the pill: padding out, margin back in. */
+  padding: 14px 8px;
+  margin: -14px -8px;
 }
 
 .link:hover {
