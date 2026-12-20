@@ -32,6 +32,7 @@ import { PaymentsByMethodReport } from '@/components/reports/PaymentsByMethodRep
 import { formatIsoDate, formatMinorAmount, formatShare } from '@/lib/money';
 import { CogsMarginPanel } from '@/components/reports/CogsMarginReport';
 import { COGS_ENABLED } from '@/lib/cogsFlag';
+import { ReceiptDetailSection } from '@/components/reports/ReceiptDetail';
 import { PageHeader } from '@/components/PageHeader';
 import type { AnalyticsReportType, ReportTab } from '@/types';
 
@@ -669,6 +670,7 @@ function ReportsView() {
               currency={effectiveLocation?.currency ?? 'RSD'}
             />
           )}
+          <ReceiptDetailSection currency={effectiveLocation?.currency ?? 'RSD'} />
         </div>
       )}
 

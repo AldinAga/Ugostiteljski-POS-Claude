@@ -45,6 +45,8 @@ export default defineConfig({
           // middleware.ts answers 503 on /api/backend/* without it; the value is never sent anywhere
           // real because every /api/backend request is intercepted in the browser.
           PROXY_IDENTITY_ADMIN_WEB: 'e2e-local-only',
+          // Default-off feature: the receipt-detail panel (Izveštaji -> Po načinu plaćanja).
+          NEXT_PUBLIC_ITEM_BALANCES_ENABLED: 'true',
         },
       },
 });
