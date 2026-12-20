@@ -90,7 +90,7 @@ describe.each(['in_progress', 'closed'])(
     it('ostaje u store-u i na ekranu stanice nakon board:sync', () => {
       useKDSStore.getState().setBoard(boardWithPaidPreparingItem(orderStatus));
 
-      expect(useKDSStore.getState().orders[0].items.map((i) => i.id)).toEqual(['i1']);
+      expect(useKDSStore.getState().orders[0]!.items.map((i) => i.id)).toEqual(['i1']);
       renderStation();
       expect(screen.getByText('Pica Margarita')).toBeInTheDocument();
     });
@@ -101,7 +101,7 @@ describe.each(['in_progress', 'closed'])(
       await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
 
       expect(boardApi.bump).toHaveBeenCalledWith('i1', { orderId: 'o1', toStatus: 'ready' });
-      expect(useKDSStore.getState().orders[0].items[0].status).toBe('ready');
+      expect(useKDSStore.getState().orders[0]!.items[0]!.status).toBe('ready');
     });
   }
 );
