@@ -1,5 +1,5 @@
 import { createGateway } from './core/gateway.js';
-import { loadConfig } from './config/index.js';
+import { loadConfig, parseFiscalProduction } from './config/index.js';
 import { resolveGatewaySecrets } from './bootstrap/resolve-secrets.js';
 import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
@@ -200,9 +200,14 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const devicePairing = new DevicePairingService(config, db, logger);
   const moduleAccess = new ModuleAccessResolver(config, licence);
   const printQueue = new PrintQueueService(db, logger);
-  const fiscalService = new FiscalizationService(db, logger, {
-    production: config.FISCAL_PRODUCTION === '1',
-  });
+  const fiscalProduction = parseFiscalProduction(config.FISCAL_PRODUCTION);
+  // Fail-open flag: say so at every start, so a production server that forgot it is visible.
+  if (!fiscalProduction) {
+    logger.warn(
+      'Zaštita od mock profila ISKLJUČENA (FISCAL_PRODUCTION nije 1): mock fiskalni profil može da izdaje MOCK- račune. Na produkcionom serveru ovo mora biti uključeno.'
+    );
+  }
+  const fiscalService = new FiscalizationService(db, logger, { production: fiscalProduction });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
   });
