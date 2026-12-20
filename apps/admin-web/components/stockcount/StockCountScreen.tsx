@@ -253,10 +253,12 @@ export default function StockCountScreen({
             <caption className="sr-only">Unos izbrojanih količina</caption>
             <thead>
               <tr className="border-b text-gray-600 dark:text-gray-300">
-                <th scope="col" className="py-2">
+                <th scope="col" className="min-w-[6.5rem] py-2 pr-3">
                   Artikl
                 </th>
-                <th scope="col">Sistem</th>
+                <th scope="col" className="pr-3">
+                  Sistem
+                </th>
                 <th scope="col">Izbrojano</th>
                 <th scope="col">Razlika</th>
               </tr>
@@ -268,8 +270,8 @@ export default function StockCountScreen({
                 const diff = counted === null ? null : countVariance(counted, item.onHand);
                 return (
                   <tr key={id} className="border-b dark:border-gray-700">
-                    <td className="py-2">{item.name}</td>
-                    <td>{formatQuantity(item.onHand)}</td>
+                    <td className="py-2 pr-3">{item.name}</td>
+                    <td className="pr-3">{formatQuantity(item.onHand)}</td>
                     <td>
                       <input
                         inputMode="decimal"
@@ -278,7 +280,7 @@ export default function StockCountScreen({
                         value={entries[id] ?? ''}
                         onChange={(e) => setEntries((s) => ({ ...s, [id]: e.target.value }))}
                         onBlur={() => void saveLine(id)}
-                        className="min-h-10 w-28 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                        className="min-h-10 w-20 rounded sm:w-28 border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                       />
                     </td>
                     <td
