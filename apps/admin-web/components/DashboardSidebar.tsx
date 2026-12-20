@@ -21,6 +21,7 @@ import {
   UtensilsCrossed,
   X,
   BookOpen,
+  CreditCard,
   Users,
   Warehouse,
   type LucideIcon,
@@ -91,6 +92,12 @@ export const navigation: readonly NavItem[] = [
     href: '/settings',
     icon: Settings,
     anyOf: [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE],
+  },
+  {
+    name: 'Pretplata i moduli',
+    href: '/pretplata',
+    icon: CreditCard,
+    anyOf: [PERMISSIONS.TENANCY_MODULES_MANAGE],
   },
 ];
 

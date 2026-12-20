@@ -1190,3 +1190,70 @@ button {
   white-space: nowrap;
   border: 0;
 }
+
+/* Allergens and dish descriptions (behind the menu.showAllergens / showDescriptions flags). */
+.product-card-desc {
+  margin-top: 2px;
+  font-size: var(--font-size-xs, 0.8rem);
+  color: var(--color-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.allergen-info {
+  margin-top: var(--spacing-xs);
+  font-size: var(--font-size-xs, 0.8rem);
+  color: var(--color-text-secondary);
+  line-height: 1.35;
+}
+.allergen-info svg {
+  vertical-align: -2px;
+  flex: none;
+}
+.allergen-info--detail {
+  font-size: var(--font-size-sm);
+  margin-bottom: var(--spacing-sm);
+}
+.allergen-info--unknown {
+  color: var(--color-text-primary);
+}
+.allergen-disclaimer {
+  margin: var(--spacing-sm) var(--spacing-md);
+  font-size: var(--font-size-xs, 0.8rem);
+  color: var(--color-text-secondary);
+}
+.option-sheet-desc {
+  color: var(--color-text-secondary);
+  margin-bottom: var(--spacing-sm);
+}
+.allergen-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  align-items: center;
+  padding: var(--spacing-sm) var(--spacing-md);
+}
+.allergen-filter-label {
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+}
+.allergen-filter-chip {
+  min-height: 44px;
+  padding: 0 var(--spacing-md);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+.allergen-filter-chip--on {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent-text);
+  font-weight: 700;
+}
+.allergen-filter-chip:focus-visible {
+  outline: 3px solid var(--color-accent-text);
+  outline-offset: 2px;
+}

@@ -66,7 +66,32 @@ export interface NotificationFeedPage {
   pageCount: number;
 }
 
+/** Row of GET /notification-rules (notification_rules table). */
+export interface NotificationRule {
+  id: string;
+  eventType: string;
+  name: string;
+  enabled: boolean;
+  isLocked: boolean;
+  channels: string[];
+  /** Single RuleCondition, array of them, or {} when there is no threshold. */
+  conditions: unknown;
+}
+
+/** Body of PATCH /notification-rules/:ruleId (UpdateNotificationRuleDto subset). */
+export interface UpdateRuleBody {
+  enabled?: boolean;
+  channels?: string[];
+  // DTO uses @IsObject, so one RuleCondition object (an array is a 400).
+  conditions?: Record<string, unknown>;
+}
+
 export const notificationsApi = {
+  listRules: () => apiClient.get<NotificationRule[]>('/notification-rules'),
+
+  updateRule: (ruleId: string, body: UpdateRuleBody) =>
+    apiClient.patch<NotificationRule>(`/notification-rules/${encodeURIComponent(ruleId)}`, body),
+
   list: (query?: NotificationQuery) =>
     apiClient.get<NotificationFeedPage>('/notifications', {
       params: pruneQuery(query),

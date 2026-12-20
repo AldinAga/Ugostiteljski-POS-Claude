@@ -77,7 +77,7 @@ export default function TablesLayoutPage() {
         description={
           canManage
             ? 'Prevucite sto da promenite njegovu poziciju na planu prostorije.'
-            : 'Pregled rasporeda. Za izmenu je potrebno ovlaštenje settings.manage.'
+            : 'Pregled rasporeda. Za izmenu je potrebno ovlašćenje settings.manage.'
         }
       />
 
@@ -506,7 +506,7 @@ function TableFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     } finally {
       setSaving(false);
     }
