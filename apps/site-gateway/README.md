@@ -127,7 +127,10 @@ it, in `CENTRAL_ADMIN_ROOT_KEYSET`. A signed set is checked against its own keys
 startup (its signer must be one of them, and the signature, key ids, dates and public
 keys must hold), so a truncated paste fails loudly with `root_keyset_invalid` and a
 message naming `CENTRAL_ADMIN_ROOT_KEYSET`. A set issued more than 24 h in the future is
-refused, and the pin's `issued_at` is logged at start.
+refused, and the pin's `issued_at` is logged at start. That check uses the gateway's own
+clock, once at start: a gateway whose clock is far behind (a dead battery that resets it to
+an old date) refuses a valid, freshly issued pin with `root_keyset_invalid`. Set the clock
+and restart; the gateway fails closed and never accepts the pin by mistake.
 
 The pin is its own root of trust. The signature proves the paste is intact, not that it is
 authentic: whoever writes the pin decides which licences this gateway accepts. The operator

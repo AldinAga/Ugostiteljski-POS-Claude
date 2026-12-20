@@ -800,6 +800,9 @@ describe('a pinned set is checked the same way in both shapes', () => {
   const refused = (keys: any[], why: RegExp) => {
     const { bare, signed } = shapes(keys);
     expect(() => parseRootKeySet(bare, NOW)).toThrow(why);
+    // Measured: signKeySet itself refuses to sign every malformed set used with refused() below,
+    // so for these cases only the bare shape can exist. The signed shape is covered where the SDK
+    // does sign (issued_at tests) and by the sound-set test above, which asserts it is non-null.
     if (signed) expect(() => parseRootKeySet(signed, NOW)).toThrow(why);
   };
 
@@ -810,15 +813,18 @@ describe('a pinned set is checked the same way in both shapes', () => {
   });
 
   it('refuses a duplicate key_id', () => {
-    refused([good('key-1'), { ...other(), key_id: 'key-1' }], /key_id/);
+    refused([good('key-1'), { ...other(), key_id: 'key-1' }], /duplikat key_id key-1/);
   });
 
   it('refuses active_from after active_until', () => {
-    refused([good('key-1', '2026-09-01T00:00:00.000Z'), other()], /active_from/);
+    refused(
+      [good('key-1', '2026-09-01T00:00:00.000Z'), other()],
+      /active_from\/active_until od key-1/
+    );
   });
 
   it('refuses a public_key that is not base64url of 32 bytes', () => {
-    refused([good('key-1'), { ...other(), public_key: 'AAAA' }], /public_key/);
+    refused([good('key-1'), { ...other(), public_key: 'AAAA' }], /public_key od key-2/);
   });
 
   it('refuses a set with no open-ended key', () => {
@@ -841,5 +847,14 @@ describe('a pinned set is checked the same way in both shapes', () => {
     }
     expect(parseRootKeySet(future(23).bare, NOW)).toBeTruthy();
     expect(parseRootKeySet(future(23).signed!, NOW)).toBeTruthy();
+  });
+
+  it('puts the 24 h limit exactly at 24 h: allowed at the limit, refused 1 ms past it', () => {
+    const at = (offsetMs: number) =>
+      shapes([good('key-1')], new Date(NOW.getTime() + 24 * 3600_000 + offsetMs).toISOString());
+    expect(parseRootKeySet(at(0).bare, NOW)).toBeTruthy();
+    expect(parseRootKeySet(at(0).signed!, NOW)).toBeTruthy();
+    expect(() => parseRootKeySet(at(1).bare, NOW)).toThrow(/issued_at je više od 24 h/);
+    expect(() => parseRootKeySet(at(1).signed!, NOW)).toThrow(/issued_at je više od 24 h/);
   });
 });
