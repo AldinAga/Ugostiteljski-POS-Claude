@@ -10,12 +10,16 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
-import { formatMinorAmount, formatQuantity } from '@/lib/money';
+import { formatDin, formatMinorInput, formatQuantity } from '@/lib/money';
 import { PageHeader } from '@/components/PageHeader';
 import type { InventoryProduct } from '@/types';
 
+// Polja su type=number, pa traže tačku kao decimalni znak.
+const fieldClass =
+  'min-h-10 rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+
 function formatMinor(minor: number) {
-  return (minor / 100).toFixed(2);
+  return formatMinorInput(minor).replace(',', '.');
 }
 
 export default function ItemsPage() {
@@ -77,7 +81,7 @@ export default function ItemsPage() {
       setEditing(null);
       event.currentTarget.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     }
   }
 
@@ -96,7 +100,7 @@ export default function ItemsPage() {
               }}
               className="btn-primary"
             >
-              {showForm ? 'Zatvori' : 'Novi artikl'}
+              {showForm ? 'Zatvori' : 'Novi artikal'}
             </button>
           )
         }
@@ -107,7 +111,8 @@ export default function ItemsPage() {
           value={category}
           onChange={(e) => setCategory(e.target.value)}
           placeholder="Filtriraj po kategoriji"
-          className="w-full max-w-sm rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+          aria-label="Filtriraj po kategoriji"
+          className="min-h-10 w-full max-w-sm rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
         />
       </div>
 
@@ -118,13 +123,15 @@ export default function ItemsPage() {
             defaultValue={editing?.name}
             required
             placeholder="Naziv"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            aria-label="Naziv"
+            className={fieldClass}
           />
           <select
             name="unitOfMeasureId"
+            aria-label="Jedinica mere"
             defaultValue={editing?.unitOfMeasureId}
             required
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            className={fieldClass}
           >
             <option value="">Jedinica mere</option>
             {units.map((unit) => (
@@ -137,19 +144,22 @@ export default function ItemsPage() {
             name="sku"
             defaultValue={editing?.sku ?? ''}
             placeholder="SKU"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            aria-label="SKU"
+            className={fieldClass}
           />
           <input
             name="barcode"
             defaultValue={editing?.barcode ?? ''}
             placeholder="Barkod"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            aria-label="Barkod"
+            className={fieldClass}
           />
           <input
             name="category"
             defaultValue={editing?.category ?? ''}
             placeholder="Kategorija"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            aria-label="Kategorija"
+            className={fieldClass}
           />
           <input
             name="reorderLevel"
@@ -157,7 +167,8 @@ export default function ItemsPage() {
             step="0.01"
             defaultValue={editing?.reorderLevel ?? ''}
             placeholder="Minimalna zaliha"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            aria-label="Minimalna zaliha"
+            className={fieldClass}
           />
           <input
             name="purchasePrice"
@@ -165,30 +176,37 @@ export default function ItemsPage() {
             step="0.01"
             defaultValue={editing ? formatMinor(editing.purchasePriceMinor) : ''}
             placeholder="Nabavna cena"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            aria-label="Nabavna cena (din.)"
+            className={fieldClass}
           />
           <input
             name="defaultCost"
             type="number"
             step="0.01"
             defaultValue={editing ? formatMinor(editing.defaultCostMinor) : ''}
-            placeholder="Zadani trošak"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            placeholder="Podrazumevani trošak"
+            aria-label="Podrazumevani trošak (din.)"
+            className={fieldClass}
           />
           <textarea
             name="description"
             defaultValue={editing?.description ?? ''}
             placeholder="Opis"
-            className="rounded border px-3 py-2 md:col-span-2 dark:border-gray-600 dark:bg-gray-900"
+            aria-label="Opis"
+            className={`${fieldClass} md:col-span-2`}
           />
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex min-h-10 items-center gap-2 text-sm">
             <input name="isPerishable" type="checkbox" defaultChecked={editing?.isPerishable} />
             Pokvarljivo
           </label>
-          {error && <p className="text-sm text-red-600 md:col-span-2">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400 md:col-span-2">
+              {error}
+            </p>
+          )}
           <div className="md:col-span-2">
             <button type="submit" className="btn-primary">
-              {editing ? 'Spremi izmene' : 'Kreiraj artikl'}
+              {editing ? 'Sačuvaj izmene' : 'Kreiraj artikal'}
             </button>
           </div>
         </form>
@@ -196,13 +214,20 @@ export default function ItemsPage() {
 
       <div className="overflow-x-auto admin-card">
         {productsQuery.isLoading ? (
-          <p className="p-6 text-center text-gray-500">Učitavanje…</p>
+          <p role="status" className="p-6 text-center text-gray-500 dark:text-gray-400">
+            Učitavanje…
+          </p>
         ) : productsQuery.isError ? (
-          <p className="p-6 text-center text-red-600">Nije moguće učitati artikle.</p>
+          <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
+            Nije moguće učitati artikle.
+          </p>
         ) : products.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">Nema artikala. Dodajte prvi artikl.</p>
+          <p className="p-6 text-center text-gray-500 dark:text-gray-400">
+            Nema artikala. Dodajte prvi artikal.
+          </p>
         ) : (
           <table className="min-w-full text-left text-sm">
+            <caption className="sr-only">Popis artikala</caption>
             <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
               <tr>
                 <th className="px-4 py-3">Naziv</th>
@@ -212,7 +237,9 @@ export default function ItemsPage() {
                 <th className="px-4 py-3">Nabavna</th>
                 <th className="px-4 py-3">Min. zaliha</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3" />
+                <th className="px-4 py-3">
+                  <span className="sr-only">Radnje</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -228,14 +255,15 @@ export default function ItemsPage() {
                       product.unitOfMeasure?.abbreviation ??
                       '—'}
                   </td>
-                  <td className="px-4 py-3">{formatMinorAmount(product.purchasePriceMinor)}</td>
+                  <td className="px-4 py-3">{formatDin(product.purchasePriceMinor)}</td>
                   <td className="px-4 py-3">{formatQuantity(product.reorderLevel)}</td>
                   <td className="px-4 py-3">{product.isActive ? 'Aktivan' : 'Neaktivan'}</td>
                   <td className="px-4 py-3 text-right">
                     {canUpdate && (
                       <button
                         type="button"
-                        className="text-primary-600 hover:underline"
+                        className="min-h-10 px-2 text-primary-600 hover:underline dark:text-primary-300"
+                        aria-label={`Uredi ${product.name}`}
                         onClick={() => {
                           setEditing(product);
                           setShowForm(true);

@@ -111,12 +111,12 @@ export default function ReorderSuggestions({
               <thead>
                 <tr className="border-b text-gray-500">
                   {canCreate && <th className="w-10 py-2">Izbor</th>}
-                  <th className="py-2">Artikl</th>
+                  <th className="py-2">Artikal</th>
                   <th>Skladište</th>
                   <th>Na stanju</th>
                   <th>Min.</th>
                   <th>Količina</th>
-                  <th>Cena (RSD)</th>
+                  <th>Cena (din.)</th>
                 </tr>
               </thead>
               <tbody>

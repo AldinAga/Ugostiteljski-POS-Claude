@@ -1,5 +1,5 @@
 import type { PaymentsByMethodRow } from '@/types';
-import { formatMinorMoney, formatShare, paymentMethodLabel, shareOfTotal } from '@/lib/money';
+import { formatMoney, formatShare, paymentMethodLabel, shareOfTotal } from '@/lib/money';
 
 // Cash is the saffron accent and card a graphite neutral, so the split reads at
 // a glance within the palette; every other method type shares a lighter neutral.
@@ -34,7 +34,7 @@ function SummaryTile({ testId, label, amountMinor, currency, caption, tone }: Su
         {label}
       </div>
       <div className="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">
-        {formatMinorMoney(amountMinor, currency)}
+        {formatMoney(amountMinor, currency)}
       </div>
       <div className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{caption}</div>
     </div>
@@ -142,9 +142,7 @@ export function PaymentsByMethodReport({
                     {paymentMethodLabel(row.methodType)}
                   </td>
                   <td className="px-4 py-3 text-right">{row.paymentCount}</td>
-                  <td className="px-4 py-3 text-right">
-                    {formatMinorMoney(row.amountMinor, currency)}
-                  </td>
+                  <td className="px-4 py-3 text-right">{formatMoney(row.amountMinor, currency)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
                       <div

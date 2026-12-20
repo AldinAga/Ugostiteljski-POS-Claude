@@ -42,6 +42,13 @@ function setup(canCreate = true) {
 }
 
 describe('ReorderSuggestions', () => {
+  it('kolona cene je označena sa din., ne sa RSD', () => {
+    setup();
+    expect(screen.getByRole('columnheader', { name: 'Cena (din.)' })).toBeTruthy();
+    expect(screen.queryByText(/RSD/)).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Artikal' })).toBeTruthy();
+  });
+
   it('creates a draft from the selected row with suggested qty and prefilled price', async () => {
     mutateAsync.mockResolvedValue({ orderNumber: 4 });
     setup();

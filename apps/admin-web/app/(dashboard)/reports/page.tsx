@@ -332,7 +332,7 @@ function ReportsView() {
           onClick={resetToAutomaticRange}
           className="mt-5 min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600"
         >
-          Zadnjih 7 dana
+          Poslednjih 7 dana
         </button>
         {tab === 'cash' && (
           <div className="flex flex-col">
@@ -544,7 +544,7 @@ function ReportsView() {
                 <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                   <tr>
                     <th scope="col" className="px-4 py-3">
-                      Artikl
+                      Artikal
                     </th>
                     <th scope="col" className="px-4 py-3">
                       Prodano kom.
@@ -1068,7 +1068,7 @@ function ReportsView() {
                   <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
                       <th scope="col" className="px-4 py-3">
-                        Artikl
+                        Artikal
                       </th>
                       <th scope="col" className="px-4 py-3">
                         Prodano kom.
@@ -1152,7 +1152,7 @@ function ReportsView() {
                   <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
                       <th scope="col" className="px-4 py-3">
-                        Artikl
+                        Artikal
                       </th>
                       <th scope="col" className="px-4 py-3">
                         Broj prijema
