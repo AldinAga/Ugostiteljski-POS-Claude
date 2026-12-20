@@ -102,10 +102,12 @@ export default function ActivationPage() {
               id="email"
               type="email"
               autoComplete="email"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'aktivacija-greska' : undefined}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="login-input"
+              className="login-input min-h-10"
             />
           </div>
         </div>
@@ -125,10 +127,12 @@ export default function ActivationPage() {
               autoComplete="one-time-code"
               autoCapitalize="characters"
               spellCheck={false}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'aktivacija-greska' : undefined}
               value={code}
               onChange={(e) => setCode(e.target.value)}
               required
-              className="login-input"
+              className="login-input min-h-10"
             />
           </div>
         </div>
@@ -146,13 +150,20 @@ export default function ActivationPage() {
               id="password"
               type="password"
               autoComplete="new-password"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={
+                error ? 'aktivacija-lozinka-uputa aktivacija-greska' : 'aktivacija-lozinka-uputa'
+              }
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              className="login-input"
+              className="login-input min-h-10"
             />
           </div>
-          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p
+            id="aktivacija-lozinka-uputa"
+            className="mt-1 text-xs text-gray-500 dark:text-gray-400"
+          >
             Najmanje {MIN_PASSWORD_LENGTH} znakova.
           </p>
         </div>
@@ -170,16 +181,18 @@ export default function ActivationPage() {
               id="confirm"
               type="password"
               autoComplete="new-password"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'aktivacija-greska' : undefined}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               required
-              className="login-input"
+              className="login-input min-h-10"
             />
           </div>
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          <p id="aktivacija-greska" role="alert" className="text-sm text-red-600 dark:text-red-400">
             {error}
           </p>
         )}

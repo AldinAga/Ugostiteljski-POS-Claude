@@ -145,7 +145,7 @@ function StaffView() {
           ? pinErrorMessage(err, '')
           : err instanceof Error
             ? err.message
-            : 'Spremanje zaposlenika nije uspelo.'
+            : 'Čuvanje zaposlenika nije uspelo.'
       );
     }
   }

@@ -45,7 +45,7 @@ it('formats the factor and preserves an unfamiliar type when editing a unit', as
   render(<UnitsOfMeasurePage />);
   expect(screen.getByRole('cell', { name: '0,001' })).toBeTruthy();
   expect(screen.getByRole('cell', { name: 'area' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Uredi' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Uredi Kvadratni metar' }));
   // Raw DB value was "0.001000"; the edit field must not show the trailing zeros.
   expect(screen.getByPlaceholderText<HTMLInputElement>('Faktor konverzije').value).toBe('0.001');
   expect(screen.queryByRole('combobox', { name: 'Tip' })).toBeNull();

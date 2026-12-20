@@ -4068,6 +4068,37 @@ body {
   color: var(--color-danger);
 }
 
+/* Connection state, call-sound switch and the "tap for sound" bar in the panel header. */
+.guest-requests-connection {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.guest-requests-sound {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  font-size: var(--font-size-md);
+}
+
+.guest-requests-sound input {
+  width: 24px;
+  height: 24px;
+}
+
+.guest-requests-sound-bar {
+  min-height: 48px;
+  padding: 8px 16px;
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-lg);
+  background: none;
+  color: var(--color-danger);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .floor-table-request-pill {
     animation: none;

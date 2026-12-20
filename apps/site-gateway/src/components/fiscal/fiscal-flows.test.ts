@@ -757,7 +757,7 @@ describe('fiscal till flows (gateway)', () => {
       expect(index?.sql).toContain('tenant_id, location_id, created_at');
       expect(
         (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
-      ).toBe(26);
+      ).toBe(27);
       db.close();
     });
   });
@@ -952,7 +952,7 @@ describe('fiscal till flows (gateway)', () => {
       });
       expect(
         (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
-      ).toBe(26);
+      ).toBe(27);
       expect(() => runMigrations(db)).not.toThrow();
       db.close();
     });

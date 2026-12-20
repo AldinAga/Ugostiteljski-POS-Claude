@@ -118,7 +118,7 @@ export default function DashboardPage() {
             id="dashboard-location"
             value={effectiveLocationId}
             onChange={(event) => setLocationId(event.target.value)}
-            className="max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+            className="min-h-10 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
           >
             {locations.map((location) => (
               <option key={location.id} value={location.id}>
@@ -184,11 +184,11 @@ export default function DashboardPage() {
               Najprodavaniji artikli
             </h2>
             {itemsQuery.isLoading ? (
-              <p role="status" className="py-6 text-center text-gray-500">
+              <p role="status" className="py-6 text-center text-gray-500 dark:text-gray-400">
                 Učitavanje…
               </p>
             ) : itemsQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600">
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
                 Nije moguće učitati artikle.
               </p>
             ) : topItems.length === 0 ? (
@@ -230,23 +230,25 @@ export default function DashboardPage() {
             {locationsQuery.isLoading ? 'Učitavanje…' : 'Nema lokacija za prikaz prodaje.'}
           </p>
         ) : salesQuery.isLoading ? (
-          <p role="status" className="py-8 text-center text-gray-500">
+          <p role="status" className="py-8 text-center text-gray-500 dark:text-gray-400">
             Učitavanje…
           </p>
         ) : salesQuery.isError ? (
-          <p role="alert" className="py-8 text-center text-red-600">
+          <p role="alert" className="py-8 text-center text-red-600 dark:text-red-400">
             Nije moguće učitati prodaju
             {salesQuery.error instanceof Error ? `: ${salesQuery.error.message}` : '.'}
           </p>
         ) : rows.length === 0 ? (
-          <p className="py-8 text-center text-gray-500">Nema prodaje u zadnjih 7 dana.</p>
+          <p className="py-8 text-center text-gray-500 dark:text-gray-400">
+            Nema prodaje u zadnjih 7 dana.
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <caption className="sr-only">
                 Dnevna prodaja od {formatIsoDate(range.from)} do {formatIsoDate(range.to)}
               </caption>
-              <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+              <thead className="border-b border-gray-200 text-gray-500 dark:text-gray-400 dark:border-gray-700">
                 <tr>
                   <th scope="col" className="px-4 py-3">
                     Datum

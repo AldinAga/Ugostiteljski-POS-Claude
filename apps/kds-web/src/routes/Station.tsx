@@ -5,6 +5,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { useBoardSync } from '@/hooks/useBoardSync';
 import { useFullscreen } from '@/hooks/useFullscreen';
 import { useInterval } from '@/hooks/useInterval';
+import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { OrderCard } from '@/components/OrderCard';
 import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
@@ -51,6 +52,8 @@ export function Station() {
   const effectiveStationId = stationId;
   const ready = !!effectiveStationId && !!locationId;
 
+  const connectionLost = useConnectionLossAlert(ready);
+
   const liveOrders = ready
     ? orders.map((o) => {
         const offset = lastUpdatedAt ? (now - lastUpdatedAt) / 1000 : 0;
@@ -70,6 +73,10 @@ export function Station() {
   return (
     <div className={styles.page}>
       <NewOrderAnnouncer />
+      {/* Always mounted so the text is announced when it appears. */}
+      <div role="alert" className={connectionLost ? styles.errorText : undefined}>
+        {connectionLost ? 'Veza sa serverom je prekinuta. Provjerite mrežu.' : ''}
+      </div>
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
           {!gateway && (

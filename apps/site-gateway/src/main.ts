@@ -27,6 +27,11 @@ import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
+import { FiscalLocationState } from './components/fiscal/fiscal-location-state.js';
+import {
+  HttpProviderModeClient,
+  ProviderModePuller,
+} from './components/fiscal/fiscal-provider-mode.js';
 import { AnnounceWorker } from './components/announce-worker.js';
 import { ClaimWatcher } from './components/claim-watcher.js';
 import { dockerAddressWarning, lanUrls, routeAddress } from './components/lan-urls.js';
@@ -42,7 +47,7 @@ import { InboxProcessor } from './components/inbox-processor.js';
 import { HardLockManager, hardLockAllowlist } from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
-import { LicenceManager, parseRootKeySet } from './licensing/licence-manager.js';
+import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
 import { TrustedClock } from './licensing/trusted-clock.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
@@ -134,12 +139,13 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
 
   // The licence: this gateway is an on-prem installation of Centralni admin (phase 2). It runs
   // on the stored signed licence offline; the parent only refreshes it.
-  let rootKeySet = null;
-  try {
-    rootKeySet = parseRootKeySet(config.CENTRAL_ADMIN_ROOT_KEYSET);
-  } catch (err) {
-    logger.error((err as Error).message);
-  }
+  const { keySet: rootKeySet, error: rootKeySetError } = loadRootKeySet(
+    config.CENTRAL_ADMIN_ROOT_KEYSET
+  );
+  if (rootKeySetError) logger.error(rootKeySetError);
+  // The operator can compare this with the key set shown at Centralni admin (out of band).
+  if (rootKeySet)
+    logger.info({ issuedAt: rootKeySet.issued_at }, 'CENTRAL_ADMIN_ROOT_KEYSET pinned');
   if (!rootKeySet) {
     logger.warn(
       'CENTRAL_ADMIN_ROOT_KEYSET is not set or invalid: no licence can be verified, the gateway stays hard-locked'
@@ -167,6 +173,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     store: licenceStore,
     client: licenceClient,
     rootKeySet,
+    rootKeySetError,
     logger,
     version: config.UPDATE_CURRENT_VERSION ?? '0.0.0',
     safeModeAllowed: hardLockAllowlist(config),
@@ -439,6 +446,21 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
         })
       : null;
 
+  // Demo or live, as the cloud sees this gateway's location. Without it a real fiscal profile is
+  // never used (FiscalizationService holds the document), so it runs whenever the link works.
+  const providerModePuller =
+    config.DEVICE_ID && config.DEVICE_CREDENTIAL && getLinkState(config.dataDir, db) !== 'revoked'
+      ? new ProviderModePuller({
+          client: new HttpProviderModeClient({
+            baseUrl: config.cloudApiBaseUrl,
+            deviceId: config.DEVICE_ID,
+            deviceCredential: config.DEVICE_CREDENTIAL,
+          }),
+          state: new FiscalLocationState(db),
+          logger,
+        })
+      : null;
+
   // ADR-0021 field-device updates. Same fail-safe gating as heartbeatWorker
   // above (unpaired device or missing/malformed trusted key => stays off,
   // loudly) plus its own requirement: a syntactically valid Ed25519 public
@@ -524,6 +546,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   } else {
     logger.warn('Pairing request relay not started: the gateway is not linked to the cloud');
   }
+  providerModePuller?.start();
   if (stornoThresholdPuller) {
     stornoThresholdPuller.start();
   } else {
@@ -556,6 +579,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       { name: 'heartbeat-worker', run: () => heartbeatWorker?.stop() },
       { name: 'pairing-request-relay', run: () => pairingRequestRelay?.stop() },
       { name: 'storno-threshold-puller', run: () => stornoThresholdPuller?.stop() },
+      { name: 'fiscal-provider-mode-puller', run: () => providerModePuller?.stop() },
       { name: 'announce-worker', run: () => announceWorker?.stop() },
       { name: 'claim-watcher', run: () => claimWatcher?.stop() },
       { name: 'update-worker', run: () => updateWorker?.stop() },

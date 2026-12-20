@@ -82,6 +82,7 @@ function ErrorLine({ message }: { message: string | null }) {
   if (!message) return null;
   return (
     <p
+      id="fr-greska"
       role="alert"
       className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300"
     >
@@ -113,7 +114,7 @@ function SkipButton({ stepKey, busy }: { stepKey: OnboardingStepKey; busy: boole
 }
 
 const INPUT_CLASS =
-  'w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500';
+  'min-h-10 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500';
 
 function LocationStep() {
   const prefill = useOnboardingPrefill();
@@ -188,6 +189,8 @@ function LocationStep() {
         </label>
         <input
           id="fr-name"
+          aria-invalid={guard.error ? true : undefined}
+          aria-describedby={guard.error ? 'fr-greska' : undefined}
           className={INPUT_CLASS}
           value={nameValue}
           maxLength={255}
@@ -200,6 +203,8 @@ function LocationStep() {
         </label>
         <input
           id="fr-address"
+          aria-invalid={guard.error ? true : undefined}
+          aria-describedby={guard.error ? 'fr-greska' : undefined}
           className={INPUT_CLASS}
           value={addressValue}
           maxLength={255}
@@ -312,6 +317,8 @@ function OwnerPinStep() {
         </label>
         <input
           id="fr-pin"
+          aria-invalid={guard.error ? true : undefined}
+          aria-describedby={guard.error ? 'fr-greska' : undefined}
           className={`${INPUT_CLASS} max-w-xs tracking-widest`}
           type="password"
           inputMode="numeric"
@@ -392,6 +399,8 @@ function TablesStep() {
         </label>
         <input
           id="fr-tables"
+          aria-invalid={guard.error ? true : undefined}
+          aria-describedby={guard.error ? 'fr-greska' : undefined}
           className={`${INPUT_CLASS} max-w-[8rem]`}
           type="number"
           min={1}

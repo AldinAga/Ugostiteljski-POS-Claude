@@ -156,4 +156,16 @@ describe('OrderCard', () => {
 
     expect(screen.getAllByRole('button')).toHaveLength(1); // samo bump dugme za item-1
   });
+
+  it('gives each bump button the product name, so identical buttons can be told apart', () => {
+    const order = makeOrder({
+      items: [
+        makeActiveItem({ id: 'a', productName: 'Pica' }),
+        makeActiveItem({ id: 'b', productName: 'Salata' }),
+      ],
+    });
+    render(<OrderCard order={order} />);
+    expect(screen.getByRole('button', { name: 'Start stavku Pica' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start stavku Salata' })).toBeInTheDocument();
+  });
 });

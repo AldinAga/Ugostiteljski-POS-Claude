@@ -120,7 +120,7 @@ export default function LocationsPage() {
       setShowForm(false);
       setEditing(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje lokacije nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje lokacije nije uspelo.');
     }
   }
 

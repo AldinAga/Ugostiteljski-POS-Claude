@@ -11,15 +11,19 @@ export type ButtonPhase = 'idle' | 'sending' | 'open' | 'acknowledged';
 export interface GuestRequestRow {
   id: string;
   type: GuestRequestType;
-  status: 'open' | 'acknowledged';
+  status: 'open' | 'acknowledged' | 'closed';
   createdAt: string;
   acknowledgedAt: string | null;
+  closedAt?: string | null;
+  closedReason?: 'done' | 'bill_paid' | 'expired' | null;
 }
 
 interface GuestRequestState {
   latest: Partial<Record<GuestRequestType, GuestRequestRow>>;
   sending: Partial<Record<GuestRequestType, boolean>>;
   errors: Partial<Record<GuestRequestType, string>>;
+  /** Epoch ms until which the server refuses a new request of this type (429 cooldown). */
+  cooldownUntil: Partial<Record<GuestRequestType, number>>;
   send: (type: GuestRequestType) => Promise<void>;
   refresh: () => Promise<void>;
   reset: () => void;
@@ -29,10 +33,27 @@ function isUnauthorized(err: unknown): boolean {
   return axios.isAxiosError(err) && err.response?.status === 401;
 }
 
+const DEFAULT_COOLDOWN_S = 60;
+
+function cooldownSeconds(err: unknown): number {
+  const data = axios.isAxiosError(err)
+    ? (err.response?.data as { retryAfterSeconds?: unknown })
+    : null;
+  const s = data?.retryAfterSeconds;
+  return typeof s === 'number' && s > 0 ? s : DEFAULT_COOLDOWN_S;
+}
+
+/** No response at all (or the browser says offline) means the request never reached the server. */
+function isOffline(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  return axios.isAxiosError(err) && !err.response && err.code === 'ERR_NETWORK';
+}
+
 export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
   latest: {},
   sending: {},
   errors: {},
+  cooldownUntil: {},
 
   send: async (type) => {
     if (get().sending[type]) return;
@@ -48,7 +69,18 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
       // call (MenuPage redirects to "/" once the session is gone). Anything else, whether
       // offline, a timeout or a 5xx, is retryable from the same button.
       if (isUnauthorized(err)) useSessionStore.getState().clearSession();
-      else set({ errors: { ...get().errors, [type]: t('request.error') } });
+      else if (axios.isAxiosError(err) && err.response?.status === 429) {
+        set({
+          cooldownUntil: {
+            ...get().cooldownUntil,
+            [type]: Date.now() + cooldownSeconds(err) * 1000,
+          },
+        });
+      } else {
+        // No background retry: the guest's tap is the only trigger, so a call can't fire later.
+        const key = isOffline(err) ? 'request.offline' : 'request.error';
+        set({ errors: { ...get().errors, [type]: t(key) } });
+      }
     } finally {
       set({ sending: { ...get().sending, [type]: false } });
     }
@@ -60,14 +92,22 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
       const rows = await apiClient.get<GuestRequestRow[]>('/guest/requests');
       const latest: Partial<Record<GuestRequestType, GuestRequestRow>> = {};
       for (const row of rows) if (!latest[row.type]) latest[row.type] = row;
-      set({ latest });
+      // Tell the guest once when a request they were waiting on gets closed.
+      const errors = { ...get().errors };
+      for (const type of Object.keys(latest) as GuestRequestType[]) {
+        const prev = get().latest[type]?.status;
+        if (latest[type]?.status === 'closed' && (prev === 'open' || prev === 'acknowledged')) {
+          errors[type] = t('request.closed');
+        }
+      }
+      set({ latest, errors });
     } catch (err) {
       // A missed poll must not flip "pozvan" back to idle; the next one retries.
       if (isUnauthorized(err)) useSessionStore.getState().clearSession();
     }
   },
 
-  reset: () => set({ latest: {}, sending: {}, errors: {} }),
+  reset: () => set({ latest: {}, sending: {}, errors: {}, cooldownUntil: {} }),
 }));
 
 export function phaseOf(
@@ -76,8 +116,15 @@ export function phaseOf(
 ): ButtonPhase {
   if (state.sending[type]) return 'sending';
   const row = state.latest[type];
-  if (!row) return 'idle';
+  if (!row || row.status === 'closed') return 'idle';
   return row.status === 'open' ? 'open' : 'acknowledged';
+}
+
+/** Open or acknowledged: the only states in which the server can still close it under the guest. */
+export function hasLiveRequest(state: Pick<GuestRequestState, 'latest'>): boolean {
+  return Object.values(state.latest).some(
+    (r) => r?.status === 'open' || r?.status === 'acknowledged'
+  );
 }
 
 export function hasOpenRequest(state: Pick<GuestRequestState, 'latest'>): boolean {

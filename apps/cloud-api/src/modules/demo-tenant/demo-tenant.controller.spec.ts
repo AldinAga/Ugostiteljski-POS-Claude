@@ -229,8 +229,11 @@ describe('demo config status', () => {
     });
   });
 
-  it('says plainly that fiscal blocking is not implemented yet', () => {
-    expect(demoConfigStatus({}).fiscal).toEqual({ blocked: false, reason: 'not_implemented' });
+  it('reports fiscal as blocked via the provider-mode endpoint', () => {
+    expect(demoConfigStatus({}).fiscal).toEqual({
+      blocked: true,
+      reason: 'provider_mode_endpoint',
+    });
   });
 
   it('limit: unset is the default, 1-500 is taken, anything else throws (status shows null)', () => {

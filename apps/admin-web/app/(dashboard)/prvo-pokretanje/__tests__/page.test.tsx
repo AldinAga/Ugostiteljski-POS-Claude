@@ -291,4 +291,23 @@ describe('Prvo pokretanje wizard', () => {
     render(<PrvoPokretanjePage />);
     expect(screen.queryByLabelText('Koristi postojeći lokal')).toBeNull();
   });
+
+  it('a refused step is announced and tied to the PIN field, which is 40px high', async () => {
+    progress = progressWith(['location', 'stations']);
+    stepCall.mockRejectedValueOnce(
+      Object.assign(new Error('PIN_TAKEN'), { code: 'PIN_TAKEN', status: 409 })
+    );
+    render(<PrvoPokretanjePage />);
+    const input = screen.getByLabelText('PIN') as HTMLInputElement;
+    expect(input.className).toContain('min-h-10');
+    expect(input.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.change(input, { target: { value: '1234' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Dalje' }));
+    });
+    const alert = screen.getByRole('alert');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(alert.id).not.toBe('');
+  });
 });

@@ -110,4 +110,23 @@ describe('ManagerPinDialog', () => {
     expect(onCancel).toHaveBeenCalled();
     expect(api.post).not.toHaveBeenCalled();
   });
+
+  it('closes on Escape', () => {
+    const { onCancel } = open();
+    fireEvent.keyDown(screen.getByLabelText('PIN menadžera'), { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns focus to the element that opened it', () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const { unmount } = render(
+      <ManagerPinDialog title="Promeni stanicu" onAllowed={vi.fn()} onCancel={vi.fn()} />
+    );
+    expect(document.activeElement).toBe(screen.getByLabelText('PIN menadžera'));
+    unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
 });

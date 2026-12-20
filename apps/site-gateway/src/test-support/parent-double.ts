@@ -98,6 +98,11 @@ export class ParentDouble {
     return this.keySets[0];
   }
 
+  /** The newest published set: what GET /v1/keys prints after a rotation. */
+  latestKeySetEnvelope(): SignedKeySet {
+    return this.keySets[this.keySets.length - 1];
+  }
+
   rootKeySet(): KeySet {
     const root = this.keySets[0].payload;
     return { issued_at: root.issued_at, keys: root.keys };
