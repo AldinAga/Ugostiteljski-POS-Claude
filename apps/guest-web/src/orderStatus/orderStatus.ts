@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import axios from 'axios';
 import { apiClient } from '@/api/client';
+import { isServiceUnavailable } from '@/api/unavailable';
 import { useSessionStore } from '@/stores/session';
 import { clearLastOrder } from '@/stores/lastOrder';
 
@@ -59,6 +60,8 @@ export function deriveProgress(r: GuestOrderStatusResponse): Progress {
 interface OrderStatusState {
   step: OrderProgress | null;
   finished: boolean;
+  /** The server refuses status too (module off / licence lapsed): say so once, stop polling. */
+  unavailable: boolean;
   /** Bumped by reset() so an answer to an older poll cannot land on a newer order. */
   epoch: number;
   refresh: (orderId: string) => Promise<void>;
@@ -72,6 +75,7 @@ function httpStatus(err: unknown): number | undefined {
 export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
   step: null,
   finished: false,
+  unavailable: false,
   epoch: 0,
 
   refresh: async (orderId) => {
@@ -88,6 +92,8 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
       if (code === 401) {
         useSessionStore.getState().clearSession();
         set({ finished: true });
+      } else if (isServiceUnavailable(err)) {
+        set({ unavailable: true, finished: true });
       } else if (code === 404) {
         // Not this table's order (or gone): nothing honest to show, and nothing to retry.
         clearLastOrder();
@@ -97,7 +103,7 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
     }
   },
 
-  reset: () => set({ step: null, finished: false, epoch: get().epoch + 1 }),
+  reset: () => set({ step: null, finished: false, unavailable: false, epoch: get().epoch + 1 }),
 }));
 
 export const ORDER_STATUS_POLL_MS = 10_000;

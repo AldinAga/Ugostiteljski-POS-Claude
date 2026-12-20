@@ -24,6 +24,7 @@ import { formatMinor } from '@/utils/money';
 import { useT } from '@/i18n';
 import { useAnnouncement } from '@/hooks/useAnnouncement';
 import { OfflineBar } from '@/components/OfflineBar';
+import { UnavailableNotice } from '@/components/UnavailableNotice';
 
 function PlusIcon() {
   return (
@@ -99,6 +100,7 @@ export function MenuPage() {
     isLoading: catalogLoading,
     error: catalogError,
     loaded,
+    unavailable,
     fetchCatalog,
   } = useCatalogStore();
   const {
@@ -201,6 +203,8 @@ export function MenuPage() {
   }
 
   if (!session) return null;
+  // An existing order still redirects to /poslato above, so its status stays reachable.
+  if (unavailable) return <UnavailableNotice />;
 
   const branding = session.branding;
   const hasHeroPhoto = Boolean(branding?.backgroundImageUrl);

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
+import { isServiceUnavailable } from '@/api/unavailable';
 import { t } from '@/i18n';
 
 export interface Category {
@@ -60,6 +61,8 @@ interface CatalogState {
   isLoading: boolean;
   error: string | null;
   loaded: boolean;
+  /** Module off or licence lapsed (see isServiceUnavailable): show the notice, do not retry. */
+  unavailable: boolean;
   fetchCatalog: () => Promise<void>;
 }
 
@@ -69,10 +72,11 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   isLoading: false,
   error: null,
   loaded: false,
+  unavailable: false,
 
   fetchCatalog: async () => {
     if (get().isLoading) return;
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null, unavailable: false });
     try {
       const [categories, productsPage] = await Promise.all([
         apiClient.get<Category[]>('/catalog/categories', { params: { activeOnly: 'true' } }),
@@ -81,7 +85,12 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
         }),
       ]);
       set({ categories, products: productsPage.data, isLoading: false, loaded: true });
-    } catch {
+    } catch (err) {
+      // Module off / licence lapsed: a full-page notice, not a retryable error banner.
+      if (isServiceUnavailable(err)) {
+        set({ isLoading: false, unavailable: true });
+        return;
+      }
       // Axios's own message is English and not for guests; show the translated generic one.
       set({ isLoading: false, error: t('menu.loadFailed') });
     }
