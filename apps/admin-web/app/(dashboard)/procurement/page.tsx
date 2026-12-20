@@ -238,7 +238,7 @@ export default function ProcurementPage() {
                 <div key={index} className="grid gap-3 md:grid-cols-3">
                   <select
                     value={line.inventoryProductId}
-                    aria-label={`Artikl, stavka ${index + 1}`}
+                    aria-label={`Artikal, stavka ${index + 1}`}
                     onChange={(e) => {
                       const next = [...lines];
                       next[index] = { ...next[index], inventoryProductId: e.target.value };
@@ -246,7 +246,7 @@ export default function ProcurementPage() {
                     }}
                     className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                   >
-                    <option value="">Artikl</option>
+                    <option value="">Artikal</option>
                     {productOptions.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.label}

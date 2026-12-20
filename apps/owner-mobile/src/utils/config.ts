@@ -30,6 +30,7 @@ export const config = {
   features: {
     cogsMargin: flag(process.env.EXPO_PUBLIC_FEATURE_COGS_MARGIN, 'featureCogsMargin'),
     license: flag(process.env.EXPO_PUBLIC_FEATURE_LICENSE, 'featureLicense'),
+    push: flag(process.env.EXPO_PUBLIC_FEATURE_PUSH, 'featurePush'),
   },
   api: {
     // cloud-api listens with a global "/api/v1" prefix

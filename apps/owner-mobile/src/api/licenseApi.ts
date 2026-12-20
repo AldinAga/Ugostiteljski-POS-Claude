@@ -1,11 +1,13 @@
 import { apiClient } from './client';
-import type { LicenseSummary } from '../utils/license';
+import type { LicenseStatus } from '../utils/license';
 
 /**
- * PROPOSED contract, not implemented in cloud-api yet: see docs/owner-mobile-license-backend-needs.md.
- * The tenant comes from the session; this call sends no tenant id. The screen is behind
- * config.features.license until the endpoint exists.
+ * GET /licence/status, the contract agreed with the backend chat and used by admin-web
+ * (apps/admin-web/types/licence.ts). Not in cloud-api yet, so the screen is behind
+ * config.features.license. The tenant comes from the session; no tenant id is sent.
+ * The route must answer under a hard lock too; this client only signs out on 401, so a
+ * 402/403 from other routes never hides this screen.
  */
 export const licenseApi = {
-  summary: () => apiClient.get<LicenseSummary>('/licence/summary'),
+  status: () => apiClient.get<LicenseStatus>('/licence/status'),
 };

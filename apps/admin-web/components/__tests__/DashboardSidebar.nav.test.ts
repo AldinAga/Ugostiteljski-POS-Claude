@@ -67,6 +67,12 @@ describe('admin-web sidebar gating', () => {
     expect(ungated).toEqual(['Nadzorna ploča']);
   });
 
+  it('lists Pretplata i moduli only for tenancy.modules.manage', () => {
+    expect(names(OWNER)).toContain('Pretplata i moduli');
+    expect(names(CASHIER)).not.toContain('Pretplata i moduli');
+    expect(names(['settings.manage'])).not.toContain('Pretplata i moduli');
+  });
+
   it('an employee with no permissions sees only the dashboard', () => {
     expect(names([])).toEqual(['Nadzorna ploča']);
   });

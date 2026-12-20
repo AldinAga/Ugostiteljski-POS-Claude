@@ -10,7 +10,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
-import { formatDin, formatMinorInput, formatQuantity } from '@/lib/money';
+import { formatMinorAmount, formatMinorInput, formatQuantity } from '@/lib/money';
 import { PageHeader } from '@/components/PageHeader';
 import type { InventoryProduct } from '@/types';
 
@@ -176,7 +176,7 @@ export default function ItemsPage() {
             step="0.01"
             defaultValue={editing ? formatMinor(editing.purchasePriceMinor) : ''}
             placeholder="Nabavna cena"
-            aria-label="Nabavna cena (din.)"
+            aria-label="Nabavna cena"
             className={fieldClass}
           />
           <input
@@ -185,7 +185,7 @@ export default function ItemsPage() {
             step="0.01"
             defaultValue={editing ? formatMinor(editing.defaultCostMinor) : ''}
             placeholder="Podrazumevani trošak"
-            aria-label="Podrazumevani trošak (din.)"
+            aria-label="Podrazumevani trošak"
             className={fieldClass}
           />
           <textarea
@@ -255,7 +255,7 @@ export default function ItemsPage() {
                       product.unitOfMeasure?.abbreviation ??
                       '—'}
                   </td>
-                  <td className="px-4 py-3">{formatDin(product.purchasePriceMinor)}</td>
+                  <td className="px-4 py-3">{formatMinorAmount(product.purchasePriceMinor)}</td>
                   <td className="px-4 py-3">{formatQuantity(product.reorderLevel)}</td>
                   <td className="px-4 py-3">{product.isActive ? 'Aktivan' : 'Neaktivan'}</td>
                   <td className="px-4 py-3 text-right">

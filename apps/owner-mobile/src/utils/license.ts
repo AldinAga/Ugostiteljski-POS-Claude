@@ -1,45 +1,105 @@
 /**
- * Pure helpers for the read-only "Licenca i pretplata" screen. Dates are compared as UTC
- * calendar days so the warning does not shift with the phone's time zone.
+ * Pure helpers for the read-only "Licenca i pretplata" screen. Same contract and same
+ * thresholds as admin-web (apps/admin-web/lib/licence.ts, GET /licence/status), so both
+ * apps tell the owner the same thing about the same licence.
  */
 
 export type LicenseState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
-export interface LicenseSummary {
+export interface LicenseStatus {
   state: LicenseState;
-  /** End of the paid period, ISO-8601 UTC (tenant_licence_state.current_period_end). */
-  periodEnd: string | null;
-  modules: Array<{ key: string; name: string }>;
-  /** `limit: null` means unlimited. */
-  limits: Array<{ key: string; label: string; limit: number | null; used: number | null }>;
+  /** ISO-8601 UTC end of the paid period. */
+  currentPeriodEnd: string | null;
+  graceUntil: string | null;
+  /** Module keys. No names are sent, so the screen shows the key as is. */
+  modules: string[];
+  /** Free-form keys; `null` = unlimited, an absent key = unknown. */
+  limits: Record<string, number | null>;
+  usage?: Partial<Record<string, number>>;
 }
 
-export type WarningLevel = 'none' | 'notice' | 'urgent' | 'critical' | 'expired';
+export type WarningLevel = 'none' | 'd14' | 'd7' | 'd1' | 'expired';
 
 const DAY_MS = 86_400_000;
-const utcDay = (ms: number) => Math.floor(ms / DAY_MS);
 
-/** Whole UTC calendar days from `now` to `expiresAt` (0 = expires today); null if unparsable. */
-export function daysUntilExpiry(expiresAt: string | null, now: Date): number | null {
-  if (!expiresAt) return null;
-  const end = Date.parse(expiresAt);
+/** Serbian names for known limit keys; any other key is shown raw. */
+const LIMIT_LABELS: Record<string, string> = {
+  locations: 'Lokacije',
+  devices: 'Uređaji',
+  users: 'Korisnici',
+  installations: 'Instalacije',
+  sms: 'SMS poruke',
+};
+
+/** Whole days until `iso`, rounded up (3 hours left is 1); <= 0 once passed; null if unparsable. */
+export function daysLeft(iso: string | null | undefined, now: Date): number | null {
+  if (!iso) return null;
+  const end = Date.parse(iso);
   if (Number.isNaN(end)) return null;
-  return utcDay(end) - utcDay(now.getTime());
+  return Math.ceil((end - now.getTime()) / DAY_MS) || 0; // `|| 0` turns -0 into 0
 }
 
-/** 14 -> notice, 7 -> urgent, 1 (and today) -> critical, before today -> expired. */
-export function warningLevel(days: number): WarningLevel {
-  if (days < 0) return 'expired';
-  if (days <= 1) return 'critical';
-  if (days <= 7) return 'urgent';
-  if (days <= 14) return 'notice';
+export function warningLevel(days: number | null): WarningLevel {
+  if (days === null) return 'none';
+  if (days <= 0) return 'expired';
+  if (days <= 1) return 'd1';
+  if (days <= 7) return 'd7';
+  if (days <= 14) return 'd14';
   return 'none';
 }
 
+/** dd.mm.gggg. in UTC, so the date does not depend on the phone's time zone. */
+export function formatDay(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}.`;
+}
+
+export type BannerTone = 'notice' | 'urgent' | 'critical' | 'expired';
 export interface LicenseBanner {
-  level: Exclude<WarningLevel, 'none'>;
+  tone: BannerTone;
   title: string;
   message: string;
+}
+
+const dayWord = (n: number) => (n === 1 ? 'dan' : 'dana');
+
+function bannerFor(s: LicenseStatus, days: number | null): LicenseBanner | null {
+  const expired: LicenseBanner = {
+    tone: 'expired',
+    title: 'Licenca je istekla',
+    message: 'Rad je ograničen. Obratite se vlasniku licence da je obnovi.',
+  };
+  if (s.state === 'EXPIRED' || s.state === 'NONE') {
+    return s.state === 'NONE'
+      ? { ...expired, title: 'Nema licence', message: 'Za ovaj restoran nije aktivirana licenca.' }
+      : expired;
+  }
+  if (s.state === 'GRACE') {
+    const until = formatDay(s.graceUntil);
+    return {
+      tone: 'critical',
+      title: 'Prelazni rok',
+      message: `Licenca je istekla, radite u prelaznom roku${until ? ` do ${until}` : ''}. Obnovite je što pre.`,
+    };
+  }
+  const level = warningLevel(days);
+  if (level === 'expired') return expired; // paid period passed but the server has not flipped yet
+  if (level === 'none' || days === null) return null;
+  if (level === 'd1') {
+    return {
+      tone: 'critical',
+      title: days === 1 ? 'Licenca ističe sutra' : 'Licenca ističe danas',
+      message: 'Obnovite pretplatu odmah da rad restorana ne bi bio prekinut.',
+    };
+  }
+  return {
+    tone: level === 'd7' ? 'urgent' : 'notice',
+    title: `Licenca ističe za ${days} ${dayWord(days)}`,
+    message: level === 'd7' ? 'Obnovite pretplatu ove sedmice.' : 'Planirajte obnovu pretplate.',
+  };
 }
 
 export interface LicenseView {
@@ -47,81 +107,46 @@ export interface LicenseView {
   active: boolean;
   expiryText: string;
   banner: LicenseBanner | null;
+  /** Raw module keys, nothing hidden or renamed. Empty when the licence is not active. */
   modules: string[];
-  limits: Array<{ key: string; text: string }>;
+  limits: Array<{ key: string; label: string; text: string }>;
 }
 
-function dayWord(n: number): string {
-  // shortcut: only 1 vs the rest; warnings use 2-14 where "dana" is always right.
-  return n === 1 ? 'dan' : 'dana';
-}
-
-function bannerFor(days: number): LicenseBanner | null {
-  const level = warningLevel(days);
-  switch (level) {
-    case 'expired':
-      return {
-        level,
-        title: 'Licenca je istekla',
-        message: 'Licenca je istekla. Kontaktirajte podršku da biste je obnovili.',
-      };
-    case 'critical':
-      return {
-        level,
-        title: days === 0 ? 'Licenca ističe danas' : 'Licenca ističe sutra',
-        message: 'Obnovite pretplatu odmah da rad restorana ne bi bio prekinut.',
-      };
-    case 'urgent':
-      return {
-        level,
-        title: `Licenca ističe za ${days} ${dayWord(days)}`,
-        message: 'Obnovite pretplatu ove sedmice.',
-      };
-    case 'notice':
-      return {
-        level,
-        title: `Licenca ističe za ${days} ${dayWord(days)}`,
-        message: 'Planirajte obnovu pretplate.',
-      };
-    default:
-      return null;
-  }
-}
-
-function formatDay(iso: string): string {
-  const d = new Date(iso);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}.`;
-}
-
-export function buildLicenseView(s: LicenseSummary, now: Date): LicenseView {
-  const days = daysUntilExpiry(s.periodEnd, now);
-  const lapsed = s.state === 'EXPIRED' || s.state === 'NONE';
-  // A lapsed server state wins over a future date: it is never shown as active.
-  const banner = lapsed ? bannerFor(-1) : days === null ? null : bannerFor(days);
-  const expired = banner?.level === 'expired';
-  const active = !lapsed && !expired;
+export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
+  const days = daysLeft(s.currentPeriodEnd, now);
+  const banner = bannerFor(s, days);
+  const lapsed = banner?.tone === 'expired';
+  const active = !lapsed && s.state !== 'GRACE';
+  const end = formatDay(s.currentPeriodEnd);
+  const usage = s.usage ?? {};
   return {
     statusLabel:
       s.state === 'NONE'
         ? 'Nema licence'
-        : expired
-          ? 'Istekla'
+        : lapsed
+          ? 'Licenca je istekla'
           : s.state === 'GRACE'
-            ? 'Prekoračen rok plaćanja'
-            : 'Aktivna',
+            ? 'Prelazni rok'
+            : 'Licenca je aktivna',
     active,
-    expiryText:
-      s.periodEnd && days !== null
-        ? `Važi do ${formatDay(s.periodEnd)}`
-        : 'Datum isteka nije poznat',
+    expiryText: end ? `Važi do ${end}` : 'Datum isteka nije poznat',
     banner,
-    modules: active ? s.modules.map((m) => m.name) : [],
-    limits: s.limits.map((l) => ({
-      key: l.key,
-      text: `${l.label}: ${l.used ?? '–'} / ${l.limit === null ? 'bez ograničenja' : l.limit}`,
-    })),
+    modules: lapsed ? [] : s.modules,
+    limits: Object.entries(s.limits ?? {}).map(([key, limit]) => {
+      const used = usage[key];
+      const text =
+        limit === null
+          ? 'bez ograničenja'
+          : typeof used === 'number'
+            ? `${used} od ${limit}`
+            : `Limit: ${limit}`;
+      return { key, label: LIMIT_LABELS[key] ?? key, text };
+    }),
   };
 }
 
 export const licenseResourceKey = () => 'license';
+
+/** Theme colour key for a banner; both are AA text colours on surface/background in both themes. */
+export const toneColorKey = (tone: BannerTone): 'warning' | 'error' =>
+  tone === 'notice' ? 'warning' : 'error';

@@ -10,8 +10,9 @@ import { licenseApi } from '../api/licenseApi';
 import {
   buildLicenseView,
   licenseResourceKey,
-  type LicenseSummary,
-  type WarningLevel,
+  type LicenseStatus,
+  toneColorKey,
+  type BannerTone,
 } from '../utils/license';
 
 /**
@@ -22,8 +23,8 @@ import {
 export function LicenseScreen() {
   const { theme } = useTheme();
   const { scrollProps, button } = useBackToTop();
-  const load = useCallback(() => licenseApi.summary(), []);
-  const res = useResource<LicenseSummary>({
+  const load = useCallback(() => licenseApi.status(), []);
+  const res = useResource<LicenseStatus>({
     key: licenseResourceKey(),
     load,
     errorMessage: 'Podaci o licenci nisu dostupni.',
@@ -33,8 +34,7 @@ export function LicenseScreen() {
     [res.data]
   );
 
-  const toneColor = (level: Exclude<WarningLevel, 'none'>) =>
-    level === 'notice' ? theme.colors.warning : theme.colors.error;
+  const toneColor = (tone: BannerTone) => theme.colors[toneColorKey(tone)];
 
   if (res.loading && !res.data) return <LoadingState message="Učitavanje licence..." />;
   if (res.error && !res.data) {
@@ -63,7 +63,7 @@ export function LicenseScreen() {
                 style={[
                   styles.card,
                   {
-                    borderColor: toneColor(view.banner.level),
+                    borderColor: toneColor(view.banner.tone),
                     backgroundColor: theme.colors.surface,
                   },
                 ]}
@@ -72,11 +72,9 @@ export function LicenseScreen() {
                 accessibilityLabel={`${view.banner.title}. ${view.banner.message}`}
               >
                 <Ionicons
-                  name={
-                    view.banner.level === 'expired' ? 'close-circle-outline' : 'warning-outline'
-                  }
+                  name={view.banner.tone === 'expired' ? 'close-circle-outline' : 'warning-outline'}
                   size={22}
-                  color={toneColor(view.banner.level)}
+                  color={toneColor(view.banner.tone)}
                 />
                 <View style={styles.flex}>
                   <Text style={[styles.title, { color: theme.colors.text }]}>
@@ -144,9 +142,11 @@ export function LicenseScreen() {
                     { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
                   ]}
                   accessible
-                  accessibilityLabel={l.text}
+                  accessibilityLabel={`${l.label}: ${l.text}`}
                 >
-                  <Text style={[styles.body, { color: theme.colors.text }]}>{l.text}</Text>
+                  <Text style={[styles.body, { color: theme.colors.text }]}>
+                    {l.label}: {l.text}
+                  </Text>
                 </View>
               ))
             )}

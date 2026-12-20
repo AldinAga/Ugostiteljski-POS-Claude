@@ -6,30 +6,31 @@ vi.mock('../api/client', () => ({
 }));
 
 import { licenseApi } from '../api/licenseApi';
-import { licenseResourceKey, type LicenseSummary } from './license';
+import { licenseResourceKey, type LicenseStatus } from './license';
 import { CommitGate, runResource } from './resourceRun';
 import { snapshotKey } from './snapshotScope';
 import { __setSnapshotStorage, clearSnapshots } from './snapshotCache';
 import { MemoryDurableStore } from './durableStore';
 
-const SUMMARY: LicenseSummary = {
+const SUMMARY: LicenseStatus = {
   state: 'VALID',
-  periodEnd: '2027-06-01T00:00:00Z',
-  modules: [{ key: 'orders', name: 'Narudžbine' }],
-  limits: [],
+  currentPeriodEnd: '2027-06-01T00:00:00Z',
+  graceUntil: null,
+  modules: ['orders'],
+  limits: {},
 };
 const ownerA = { tenantId: 't1', id: 'u1' };
 const ownerB = { tenantId: 't2', id: 'u1' };
 
 async function run(user: { tenantId: string; id: string }) {
   const state = {
-    data: null as LicenseSummary | null,
+    data: null as LicenseStatus | null,
     offline: false,
     error: null as string | null,
   };
-  await runResource<LicenseSummary>({
+  await runResource<LicenseStatus>({
     key: snapshotKey(user, licenseResourceKey()) as string,
-    load: () => licenseApi.summary(),
+    load: () => licenseApi.status(),
     errorMessage: 'Podaci o licenci nisu dostupni.',
     mode: 'initial',
     gate: new CommitGate(),
@@ -57,7 +58,7 @@ describe('licence offline cache', () => {
   it('calls the session-scoped path without any tenant id', async () => {
     get.mockResolvedValueOnce(SUMMARY);
     await run(ownerA);
-    expect(get).toHaveBeenCalledWith('/licence/summary');
+    expect(get).toHaveBeenCalledWith('/licence/status');
   });
 
   it('shows the last good summary, flagged offline, when the network is gone', async () => {
