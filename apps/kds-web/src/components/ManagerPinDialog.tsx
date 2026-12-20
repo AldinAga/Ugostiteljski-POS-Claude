@@ -16,6 +16,24 @@ interface Props {
   onCancel: () => void;
 }
 
+/** Keeps Tab inside the dialog: from the last control it goes to the first, and back. */
+function trapTab(event: React.KeyboardEvent<HTMLFormElement>) {
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')
+  );
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (!first || !last) return;
+  const active = document.activeElement;
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 /**
  * Asks a manager's PIN before a sensitive action on the kitchen screen. It only asks the cloud
  * "is this a manager?" (POST /employees/verify-manager-pin); no session is created here, because
@@ -80,6 +98,7 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
         aria-labelledby={titleId}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && !checking) onCancel();
+          if (event.key === 'Tab') trapTab(event);
         }}
         onSubmit={(event) => {
           event.preventDefault();
