@@ -39,6 +39,9 @@ export async function registerPush(d: PushDeps): Promise<PushStatus> {
 
   try {
     const token = await d.getExpoToken(d.projectId);
+    // A previous account on this device (expired session, no logout) may have
+    // left its row behind; drop it first so it stops receiving this device's pushes.
+    await unregisterPush(d);
     const { id } = await d.postToken({ token, platform: d.platform });
     await d.saveTokenId(id);
     return { state: 'registered' };
