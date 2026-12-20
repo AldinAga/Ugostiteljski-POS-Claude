@@ -77,12 +77,22 @@ trap on_exit EXIT
 
 echo "==> $SHA: shipping source to $NAS_HOST:$ROOT/src"
 # Synology SFTP is chrooted, so scp to an absolute path fails; tar over ssh.
+# Active signing key of Centralni admin before the deploy, so the report can tell if it changed.
+KEY_BEFORE=""
+if [ "${DRY_RUN:-0}" != 1 ]; then
+  KEY_BEFORE="$(curl -s -m 10 "http://$NAS_HOST:4100/v1/keys" 2>/dev/null | grep -o '"key_id":"[^"]*"' | head -1 | sed 's/.*:"\(.*\)"/\1/' || true)"
+fi
+
 STEP="slanje izvornog koda na NAS"
 nas "rm -rf $ROOT/src && mkdir -p $ROOT/src" </dev/null
 git archive --format=tar "$REF" | nas "tar -x -C $ROOT/src"
 
 STEP="deploy na NAS-u (remote-deploy.sh: backup, migracije, podizanje, čišćenje, manifest)"
 nas "sh $ROOT/src/infrastructure/nas/remote-deploy.sh $SHA $NAS_HOST" </dev/null
+STEP="provera posle deploya"
+if [ "${DRY_RUN:-0}" != 1 ]; then
+  bash "$(dirname "$0")/post-deploy-report.sh" "$SHA" "$REF" "$NAS_HOST" "$KEY_BEFORE"
+fi
 STEP="završetak"
 
 echo "==> staging $SHA:"
