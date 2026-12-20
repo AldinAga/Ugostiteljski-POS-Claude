@@ -225,12 +225,16 @@ function RequestCard({
           <h4 id={`${ids}-title`} className="font-semibold text-gray-900 dark:text-white">
             {`Novi uređaj čeka: ${request.suggestedName}`}
           </h4>
-          <p className="text-xs text-gray-500">{isKds ? 'Kuhinjski ekran' : 'Kasa'}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            {isKds ? 'Kuhinjski ekran' : 'Kasa'}
+          </p>
         </div>
       </div>
 
       <div className="rounded-lg bg-white px-4 py-3 text-center shadow-sm dark:bg-gray-900">
-        <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Broj za proveru</p>
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+          Broj za proveru
+        </p>
         <p
           data-testid="verification-code"
           className="my-1 font-mono text-3xl font-bold tabular-nums tracking-[0.15em] text-gray-900 dark:text-white"
@@ -282,7 +286,7 @@ function RequestCard({
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         {reason && (
-          <p id={`${ids}-reason`} className="mr-auto text-xs text-gray-500">
+          <p id={`${ids}-reason`} className="mr-auto text-xs text-gray-500 dark:text-gray-400">
             {reason}
           </p>
         )}

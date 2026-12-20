@@ -276,7 +276,7 @@ describe('Povezivanje restorana wizard', () => {
     status = statusWith({ expired: true });
     rerender(<ConnectRestaurantPage />);
 
-    expect(screen.getByText('Kod je istekao.')).toBeTruthy();
+    expect(screen.getByText('Kod je istekao.').className).toContain('dark:text-red-400');
     expect(screen.getByRole('button', { name: /Novi kod/ })).toBeTruthy();
   });
 

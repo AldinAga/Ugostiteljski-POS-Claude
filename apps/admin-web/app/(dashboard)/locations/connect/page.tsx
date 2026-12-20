@@ -441,7 +441,7 @@ export default function ConnectRestaurantPage() {
             </div>
 
             {locationsQuery.isLoading ? (
-              <p className="flex items-center gap-2 text-sm text-gray-500">
+              <p className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Učitavam lokacije…
               </p>
             ) : locations.length === 0 ? (
@@ -482,7 +482,9 @@ export default function ConnectRestaurantPage() {
                         <span className="block truncate font-medium text-gray-900 dark:text-white">
                           {loc.name}
                         </span>
-                        <span className="block text-xs text-gray-500">{loc.code}</span>
+                        <span className="block text-xs text-gray-500 dark:text-gray-400">
+                          {loc.code}
+                        </span>
                       </span>
                     </button>
                   );
@@ -648,9 +650,13 @@ export default function ConnectRestaurantPage() {
                 {formatCode(issued.code)}
               </p>
               {expired ? (
-                <p className="text-sm font-medium text-red-600">Kod je istekao.</p>
+                <p className="text-sm font-medium text-red-600 dark:text-red-400">
+                  Kod je istekao.
+                </p>
               ) : (
-                <p className="text-sm tabular-nums text-gray-500">Važi još {gatewayLeft}</p>
+                <p className="text-sm tabular-nums text-gray-500 dark:text-gray-400">
+                  Važi još {gatewayLeft}
+                </p>
               )}
               <div className="mt-4 flex justify-center gap-2">
                 {expired ? (
@@ -692,7 +698,7 @@ export default function ConnectRestaurantPage() {
                   <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
                     Izaberite gateway
                   </h3>
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
                     Oznaka mora da se poklapa sa oznakom na stranici gateway-a.
                   </p>
                   <ul className="grid gap-2 sm:grid-cols-2">
@@ -824,7 +830,7 @@ export default function ConnectRestaurantPage() {
                         </span>
                         <div>
                           <p className="font-medium text-gray-900 dark:text-white">{t.name}</p>
-                          <p className="text-xs text-gray-500">
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
                             {t.deviceType === 'kds' ? 'Kuhinjski ekran' : 'Kasa'}
                             {t.stationName ? ` · ${t.stationName}` : ''}
                           </p>
@@ -836,7 +842,7 @@ export default function ConnectRestaurantPage() {
                           type="button"
                           onClick={() => setConfirm({ kind: 'device', id: t.id })}
                           aria-label={`Ukloni uređaj ${t.name}`}
-                          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:hover:bg-red-950/30"
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden /> Ukloni uređaj
                         </button>
