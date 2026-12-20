@@ -105,14 +105,14 @@
         "CVE-2026-140006",
         "CVE-2026-141469",
         "CVE-2026-144291",
-        "CVE-2026-31808",
-        "CVE-2026-32630",
-        "CVE-2026-35515",
         "CVE-2026-41907"
       ]
     },
     "patchedDependencies": {
       "metro@0.80.12": "patches/metro@0.80.12.patch"
-    }
+    },
+    "neverBuiltDependencies": [
+      "@scarf/scarf"
+    ]
   }
 }
