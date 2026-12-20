@@ -159,6 +159,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     await expect(wo).toContainText('-400,00');
     await expect(wo).toContainText('gubitak');
     await expect(wo).toContainText('nema prihoda');
+    await expect(wo.getByTestId('cogs-negative')).toBeVisible(); // red loss marker
 
     // restocked: neutral zero margin, nothing red
     const rs = table.getByRole('row', { name: /Vraćeno na stanje/ });
