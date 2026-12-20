@@ -40,8 +40,12 @@ describe("a 'mock' fiscal profile on a production gateway", () => {
   let db: Database.Database;
   let state: FiscalLocationState;
 
-  function makeService(production: boolean): FiscalizationService {
-    const service = new FiscalizationService(db, makeLogger(), { baseBackoffMs: 0, production });
+  function makeService(production?: boolean): FiscalizationService {
+    // production left out on purpose when undefined: the default must be off.
+    const service = new FiscalizationService(db, makeLogger(), {
+      baseBackoffMs: 0,
+      ...(production === undefined ? {} : { production }),
+    });
     service.upsertProfile({
       id: 'p-mock',
       tenant_id: TENANT,
@@ -78,6 +82,13 @@ describe("a 'mock' fiscal profile on a production gateway", () => {
   it('still issues MOCK- on staging, where production is off, even for a live location', async () => {
     state.record(false);
     const doc = await makeService(false).issue(input('o-staging'));
+    expect(doc.status).toBe('succeeded');
+    expect(doc.invoice_number).toMatch(/^MOCK-/);
+  });
+
+  it('is off by default, so a service built without the option never refuses', async () => {
+    state.record(false);
+    const doc = await makeService().issue(input('o-default'));
     expect(doc.status).toBe('succeeded');
     expect(doc.invoice_number).toMatch(/^MOCK-/);
   });
