@@ -196,6 +196,6 @@ export class AppModule {
   configure(consumer: any) {
     consumer
       .apply(CorrelationIdMiddleware, RequestLoggingMiddleware, MetricsMiddleware)
-      .forRoutes('*');
+      .forRoutes('{*splat}'); // Express 5 names its wildcard; a bare '*' only works through a startup auto-convert
   }
 }
