@@ -960,6 +960,10 @@ export const paymentAllocations = pgTable(
   'payment_allocations',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    // 0063: every item-balance predicate carries the tenant (order_items has no tenant column).
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
     paymentId: uuid('payment_id')
       .notNull()
       .references(() => payments.id, { onDelete: 'cascade' }),
@@ -973,6 +977,10 @@ export const paymentAllocations = pgTable(
   (table) => ({
     paymentIdx: index('payment_allocations_payment_idx').on(table.paymentId),
     orderIdx: index('payment_allocations_order_idx').on(table.orderId),
+    tenantItemIdx: index('payment_allocations_tenant_item_idx').on(
+      table.tenantId,
+      table.orderItemId
+    ),
   })
 );
 

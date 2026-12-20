@@ -9,7 +9,12 @@ import {
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
-import { OrderItemNotFoundError, OrderNotOpenError, OrderService } from '../orders/order.service';
+import {
+  ItemHasPaymentError,
+  OrderItemNotFoundError,
+  OrderNotOpenError,
+  OrderService,
+} from '../orders/order.service';
 import {
   PaymentNotFoundError,
   PaymentOrderMismatchError,
@@ -139,6 +144,9 @@ interface OrderPaymentRecordedOfflinePayload {
   reference?: string | null;
   employeeId?: string | null;
   cashSessionId?: string | null;
+  /** Split by items: which lines of the bill this one tender pays (sum = amountMinor). Absent or
+   * empty = the old whole-amount payment. Older clouds ignore the field. */
+  allocations?: Array<{ orderItemId: string; amountMinor: number }> | null;
 }
 
 /** Shape of the payload sent for `order.payment_voided.offline` (Site Gateway's
@@ -290,7 +298,7 @@ export class SyncService {
         await this.applyOrderSentToKitchenOffline(tenantId, dto);
         break;
       case 'order.payment_recorded.offline':
-        await this.applyOrderPaymentRecordedOffline(tenantId, dto);
+        await this.applyOrderPaymentRecordedOffline(tenantId, deviceId, dto);
         break;
       case 'order.payment_voided.offline':
         return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
@@ -640,11 +648,34 @@ export class SyncService {
    */
   private async applyOrderPaymentRecordedOffline(
     tenantId: string,
+    deviceId: string,
     dto: SyncEventDto
   ): Promise<void> {
     const payload = dto.payload as unknown as OrderPaymentRecordedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
     const clientPaymentId = payload.clientPaymentId;
+
+    // Split by items. The shape (UUIDs, integer amounts >= 1) was checked at the DTO boundary
+    // (400). What only the service can judge: the lines must add up to the tender. A mismatch is
+    // a client bug that no retry fixes, so it is audited and refused 422 (dead-lettered where an
+    // operator sees it: the money was taken and has to be reconciled by a person), never
+    // silently recorded with an attribution that contradicts the amount.
+    const allocations = payload.allocations?.length
+      ? payload.allocations.map((a) => ({ orderItemId: a.orderItemId, amountMinor: a.amountMinor }))
+      : undefined;
+    if (allocations) {
+      const sum = allocations.reduce((s, a) => s + a.amountMinor, 0);
+      if (sum !== payload.amountMinor) {
+        await this.refuseEvent(
+          tenantId,
+          deviceId,
+          dto,
+          'SYNC_PAYMENT_REFUSED',
+          'allocations_sum_mismatch',
+          `allocations ${sum} != amountMinor ${payload.amountMinor}`
+        );
+      }
+    }
 
     try {
       await this.paymentService.capturePayment({
@@ -663,6 +694,7 @@ export class SyncService {
         reference: payload.reference ?? undefined,
         employeeId: payload.employeeId ?? undefined,
         cashSessionId: payload.cashSessionId ?? undefined,
+        allocations,
         // The money was already taken at the till; the gateway enforced the remaining
         // balance locally. Refusing it here would only lose a real payment, so a late or
         // overlapping sync payment is recorded (and logged) instead of rejected.
@@ -793,6 +825,13 @@ export class SyncService {
       }
       if (error instanceof ForbiddenException) {
         return this.refuseVoid(tenantId, deviceId, dto, 'item_already_sent_on_cloud');
+      }
+      if (error instanceof ItemHasPaymentError) {
+        // A payment already pays (part of) this line on the cloud, and no retry changes that until
+        // the payment is voided. Left as a bare 409 it was not mapped here and the generic rethrow
+        // below made it look like any other failure; this is audited and refused 422, so the
+        // outbox dead-letters it where a person reconciles the two sides.
+        return this.refuseVoid(tenantId, deviceId, dto, 'item_paid_on_cloud');
       }
       if (error instanceof OrderItemNotFoundError) {
         // The order is here and the item is not: the gateway sends an order's events in order,

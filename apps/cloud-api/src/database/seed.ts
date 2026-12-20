@@ -1529,6 +1529,7 @@ async function seedPosDemo(
   await tx.insert(schema.paymentAllocations).values([
     {
       id: uuid(),
+      tenantId,
       paymentId: payCashId,
       orderId: closedOrderId,
       amountMinor: cashAmount,
@@ -1536,6 +1537,7 @@ async function seedPosDemo(
     },
     {
       id: uuid(),
+      tenantId,
       paymentId: payCardId,
       orderId: closedOrderId,
       amountMinor: cardAmount,

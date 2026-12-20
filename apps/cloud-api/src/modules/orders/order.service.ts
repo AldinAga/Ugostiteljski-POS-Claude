@@ -10,6 +10,7 @@ import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
 import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
+import { assertLineStaysCovered, itemAllocatedMinor, loadItemBalances } from './item-balances';
 import { closeOrderIfFullyPaid, orderIsOpen, releaseTableIfNoOpenBill } from './close-order';
 import { GUEST_ORDER_ADOPTED_MESSAGE } from './order-adoption.constants';
 
@@ -35,6 +36,20 @@ export class OrderNotOpenError extends BadRequestException {}
 export class OrderItemNotFoundError extends NotFoundException {
   constructor() {
     super('Stavka nije pronađena');
+  }
+}
+
+/**
+ * voidItem refused a line that has a captured payment allocation (split by items). 409 with a
+ * stable `code` over HTTP; a distinct class so the sync path can tell "no retry can ever apply
+ * this" (the payment must be voided first) from a transient failure.
+ */
+export class ItemHasPaymentError extends ConflictException {
+  constructor() {
+    super({
+      code: 'ItemHasPayment',
+      message: 'Stavka je plaćena (delimično ili u celosti) — prvo poništite uplatu te stavke',
+    });
   }
 }
 
@@ -1030,6 +1045,12 @@ export class OrderService {
         (status) => `Narudžba je ${status} - nije moguće poništavati stavke`
       );
       this.assertNotStale(order, expectedRevision);
+      // A line someone already paid for (split by items) is not voided from under them: the
+      // payment is voided first. The order row is claimed above, so no new allocation can land
+      // between this read and the void below.
+      if ((await itemAllocatedMinor(tx, { orderId, tenantId, orderItemIds: [itemId] })) > 0) {
+        throw new ItemHasPaymentError();
+      }
       const now = new Date();
       const [item] = await tx
         .update(schema.orderItems)
@@ -1247,6 +1268,16 @@ export class OrderService {
         })),
       });
 
+      // Split by items: the line may not drop below what was already charged to it. The order row
+      // was claimed above, so no payer can slip an allocation in between this read and the write.
+      await assertLineStaysCovered(tx, {
+        orderId,
+        tenantId,
+        orderItemId: itemId,
+        oldLineTotalMinor: item.lineTotalMinor,
+        newLineTotalMinor: totals.totalMinor,
+      });
+
       // The claim: the quantity and status the checks above read. A concurrent change (the kitchen
       // moved the line on, a send flipped it from pending, another edit) makes this match nothing
       // instead of overwriting it.
@@ -1461,6 +1492,13 @@ export class OrderService {
    * `ensureOrder`: addItem, sendItemsToKitchen, changeStatus, voidItem,
    * updateItemQuantity, setTip).
    */
+  /** Per-line payment balances for split-by-items (GET /orders/:id/item-balances). */
+  async getItemBalances(orderId: string, tenantId: string) {
+    const balances = await loadItemBalances(this.db, { orderId, tenantId });
+    if (!balances) throw new NotFoundException('Narudžba nije pronađena');
+    return balances;
+  }
+
   private async ensureOrder(id: string, client: any, tenantId: string) {
     const [order] = await client
       .select()

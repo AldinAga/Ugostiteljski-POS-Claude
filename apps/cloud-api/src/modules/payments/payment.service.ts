@@ -8,11 +8,30 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
+import { loadItemBalances } from '../orders/item-balances';
 import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
+
+/**
+ * The payment id an HTTP capture gets from its Idempotency-Key: the same (tenant, key) always
+ * yields the same id, so payments.id (the primary key) is what makes a retry or a concurrent
+ * duplicate a replay of the first capture instead of a second payment. The interceptor's own
+ * row cannot do it: it is written before the payment and answered after, and a retry that finds
+ * it without a response (in flight, or the process died in between) must run the handler.
+ * An empty tenant or key would collapse unrelated requests onto one id, so it throws.
+ */
+export function paymentIdForIdempotencyKey(tenantId: string, key: string): string {
+  if (!tenantId || !key) throw new Error('paymentIdForIdempotencyKey needs a tenant and a key');
+  const h = createHash('sha256').update(`payment.capture:${tenantId}:${key}`).digest();
+  h[6] = (h[6] & 0x0f) | 0x50;
+  h[8] = (h[8] & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString('hex');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
+}
 
 /**
  * A synced void names a payment that belongs to a different order than the
@@ -51,6 +70,18 @@ export class CashSessionAlreadyOpenError extends ConflictException {
       message: 'Smena je već otvorena na ovom lokalu. Kliknite Proveri ponovo.',
     });
   }
+}
+
+/** True only for the unique violation of the payments primary key; other 23505s are not ours. */
+function isPaymentPkViolation(err: unknown): boolean {
+  for (const e of [err, (err as any)?.cause]) {
+    if (e && (e as any).code === '23505') {
+      const constraint = (e as any).constraint ?? '';
+      const message = String((e as any).message ?? '');
+      if (constraint === 'payments_pkey' || message.includes('payments_pkey')) return true;
+    }
+  }
+  return false;
 }
 
 /** True for the unique violation of ONE_OPEN_SESSION_INDEX; drizzle may wrap it in `cause`. */
@@ -171,28 +202,60 @@ export class PaymentService {
      */
     enforceRemaining?: boolean;
   }) {
-    if (data.id) {
+    // Idempotency short-circuit: a redelivered/retried capture with the same
+    // client id must resolve to exactly one payment — but ONLY if that
+    // existing row truly is the same payment (same tenant AND same order).
+    // Without this check, an attacker (or a buggy retry) supplying an id that
+    // happens to collide with another tenant's/order's payment would silently
+    // receive that other payment's data back — a cross-tenant IDOR via the
+    // idempotency path. A same-id collision against a different tenant/order
+    // is a real conflict, not a safe no-op.
+    const replayExisting = async (): Promise<ReturnType<typeof this.findPayment> | null> => {
       const [existing] = await this.db
         .select()
         .from(schema.payments)
-        .where(eq(schema.payments.id, data.id))
+        .where(eq(schema.payments.id, data.id!))
         .limit(1);
-      if (existing) {
-        // Idempotency short-circuit: a redelivered/retried capture with the same
-        // client id must resolve to exactly one payment — but ONLY if that
-        // existing row truly is the same payment (same tenant AND same order).
-        // Without this check, an attacker (or a buggy retry) supplying an id that
-        // happens to collide with another tenant's/order's payment would silently
-        // receive that other payment's data back — a cross-tenant IDOR via the
-        // idempotency path. A same-id collision against a different tenant/order
-        // is a real conflict, not a safe no-op.
-        if (existing.tenantId !== data.tenantId || existing.orderId !== data.orderId) {
-          throw new ConflictException(
-            'Plaćanje sa ovim ID-jem već postoji za drugog tenanta ili drugu narudžbu'
-          );
-        }
-        return this.findPayment(existing.id, data.tenantId);
+      if (!existing) return null;
+      if (existing.tenantId !== data.tenantId || existing.orderId !== data.orderId) {
+        throw new ConflictException(
+          'Plaćanje sa ovim ID-jem već postoji za drugog tenanta ili drugu narudžbu'
+        );
       }
+      // Same id but a different payment (HTTP is guarded by the body hash; sync and direct
+      // callers are not): a replay must never hand back money that is not what was asked for.
+      if (
+        existing.amountMinor !== data.amountMinor ||
+        existing.methodType !== (data.methodType ?? 'cash') ||
+        existing.locationId !== data.locationId ||
+        (existing.cashSessionId ?? null) !== (data.cashSessionId ?? null)
+      ) {
+        throw new ConflictException('Plaćanje sa ovim ID-jem već postoji sa drugim podacima');
+      }
+      // A payment that paid specific lines is not "the same payment" when asked again with other
+      // lines. One stored as a whole-amount row matches any request: that is also what an offline
+      // payment whose attribution was unusable falls back to, and its redelivery must replay.
+      const stored = await this.db
+        .select({
+          orderItemId: schema.paymentAllocations.orderItemId,
+          amountMinor: schema.paymentAllocations.amountMinor,
+        })
+        .from(schema.paymentAllocations)
+        .where(eq(schema.paymentAllocations.paymentId, existing.id));
+      const storedItems = stored.filter((a: any) => a.orderItemId);
+      if (storedItems.length) {
+        const key = (a: { orderItemId?: string | null; amountMinor: number }) =>
+          `${a.orderItemId}:${a.amountMinor}`;
+        const want = (data.allocations ?? []).map(key).sort().join('|');
+        if (want !== storedItems.map(key).sort().join('|')) {
+          throw new ConflictException('Plaćanje sa ovim ID-jem već postoji sa drugim stavkama');
+        }
+      }
+      return this.findPayment(existing.id, data.tenantId);
+    };
+    if (data.id) {
+      const replay = await replayExisting();
+      if (replay) return replay;
     }
     if (data.amountMinor <= 0)
       throw new BadRequestException('Iznos plaćanja mora biti veći od nule');
@@ -216,7 +279,25 @@ export class PaymentService {
     }
     const now = new Date();
 
-    const paymentId = await this.db.transaction(async (tx: any) => {
+    let paymentId: string;
+    try {
+      paymentId = await this.captureInTransaction(data, order, now);
+    } catch (error) {
+      // The primary key on payments.id is the claim: two calls with the same id both pass the
+      // read above, and the loser of the INSERT lands here once the winner has committed. It
+      // gets the winner's payment, not a 500 and not a second payment.
+      if (data.id && isPaymentPkViolation(error)) {
+        const replay = await replayExisting();
+        if (replay) return replay;
+      }
+      throw error;
+    }
+
+    return this.findPayment(paymentId, data.tenantId);
+  }
+
+  private async captureInTransaction(data: any, order: any, now: Date): Promise<string> {
+    return this.db.transaction(async (tx: any) => {
       const [payment] = await tx
         .insert(schema.payments)
         .values({
@@ -239,26 +320,18 @@ export class PaymentService {
         })
         .returning();
 
-      if (data.allocations?.length) {
-        await tx.insert(schema.paymentAllocations).values(
-          data.allocations.map((allocation) => ({
-            id: crypto.randomUUID(),
-            paymentId: payment.id,
-            orderId: data.orderId,
-            orderItemId: allocation.orderItemId,
-            amountMinor: allocation.amountMinor,
-            createdAt: now,
-          }))
-        );
-      } else {
-        await tx.insert(schema.paymentAllocations).values({
+      const allocationRows = await this.resolveAllocations(tx, data, payment.id);
+      await tx.insert(schema.paymentAllocations).values(
+        allocationRows.map((a) => ({
           id: crypto.randomUUID(),
+          tenantId: data.tenantId,
           paymentId: payment.id,
           orderId: data.orderId,
-          amountMinor: data.amountMinor,
+          orderItemId: a.orderItemId,
+          amountMinor: a.amountMinor,
           createdAt: now,
-        });
-      }
+        }))
+      );
 
       if (data.cashSessionId && (data.methodType ?? 'cash') === 'cash') {
         await this.createCashMovement(
@@ -297,8 +370,123 @@ export class PaymentService {
 
       return payment.id;
     });
+  }
 
-    return this.findPayment(paymentId, data.tenantId);
+  /**
+   * The allocation rows of one payment. Without `allocations` this is the old shape: ONE row for
+   * the whole amount, naming no line (seed, demo, offline sync still send that).
+   *
+   * With them (split by items) the payment pays specific lines, and everything is decided inside
+   * the capture transaction:
+   *  - the ORDER ROW is claimed first (a conditional UPDATE, the same lock claimOrderPayment,
+   *    addItem, voidItem, updateItemQuantity and applyDiscount take), so two payers on one line,
+   *    or a payer and a line void, are serialised. That UPDATE is the claim: the balances are read
+   *    only after it, so the loser of a race sees the winner's allocations. A per-line counter
+   *    column was rejected: what a line may take depends on the whole bill (the order-level
+   *    discount is spread over all lines), so a counter would be rewritten on every discount;
+   *    deriving it from captured payments also makes a payment void free the lines for nothing.
+   *  - the amounts must add up to the payment (tip is outside), every line must belong to this
+   *    order and tenant and be live, and each line may take at most its remaining balance.
+   * `enforceRemaining: false` (offline sync, money already taken) never refuses: an invalid
+   * attribution is dropped to the plain whole-amount row, an over-allocated line is kept and
+   * audited, because losing a payment is worse than a wrong line attribution.
+   */
+  private async resolveAllocations(
+    tx: any,
+    data: any,
+    paymentId: string
+  ): Promise<Array<{ orderItemId?: string; amountMinor: number }>> {
+    const requested: Array<{ orderItemId?: string; amountMinor: number }> = data.allocations ?? [];
+    const whole = [{ amountMinor: data.amountMinor as number }];
+    if (!requested.length) return whole;
+    const enforce: boolean = data.enforceRemaining ?? true;
+
+    const discard = async (reason: string) => {
+      await tx.insert(schema.auditLogs).values({
+        tenantId: data.tenantId,
+        actorType: 'system',
+        action: 'payment.allocations_discarded',
+        resourceType: 'payment',
+        resourceId: paymentId,
+        locationId: data.locationId,
+        metadata: { reason, orderId: data.orderId, requested },
+      });
+      return whole;
+    };
+
+    const shapeError = this.allocationShapeError(requested, data.amountMinor);
+    if (shapeError) {
+      if (enforce) throw new BadRequestException(shapeError);
+      return discard(shapeError);
+    }
+
+    const [claimed] = await tx
+      .update(schema.orders)
+      .set({ updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.orders.id, data.orderId),
+          eq(schema.orders.tenantId, data.tenantId),
+          ...(enforce ? [orderIsOpen()] : [])
+        )
+      )
+      .returning({ id: schema.orders.id });
+    if (!claimed) {
+      throw new ConflictException('Iznos premašuje preostali dug ili je narudžba zatvorena');
+    }
+
+    const balances = (await loadItemBalances(tx, data)) ?? [];
+    const remaining = new Map(balances.map((b) => [b.orderItemId, b.remainingMinor]));
+    const asked = new Map<string, number>();
+    for (const a of requested) {
+      asked.set(a.orderItemId!, (asked.get(a.orderItemId!) ?? 0) + a.amountMinor);
+    }
+    const unknown = [...asked.keys()].filter((id) => !remaining.has(id));
+    if (unknown.length) {
+      const message = 'Stavka ne pripada ovoj narudžbi ili je stornirana';
+      if (enforce) throw new BadRequestException(message);
+      return discard(message);
+    }
+    const over = [...asked].filter(([id, amount]) => amount > remaining.get(id)!);
+    if (over.length) {
+      if (enforce) {
+        throw new ConflictException('Stavka je već plaćena u tom iznosu ili većem delom');
+      }
+      await tx.insert(schema.auditLogs).values({
+        tenantId: data.tenantId,
+        actorType: 'system',
+        action: 'order.overpaid',
+        resourceType: 'order',
+        resourceId: data.orderId,
+        locationId: data.locationId,
+        metadata: {
+          paymentId,
+          scope: 'item',
+          items: over.map(([id, amount]) => ({
+            orderItemId: id,
+            askedMinor: amount,
+            remainingMinor: remaining.get(id),
+          })),
+        },
+      });
+    }
+    return requested;
+  }
+
+  private allocationShapeError(
+    allocations: Array<{ orderItemId?: string; amountMinor: number }>,
+    amountMinor: number
+  ): string | null {
+    if (
+      allocations.some(
+        (a) => !a.orderItemId || !Number.isInteger(a.amountMinor) || a.amountMinor <= 0
+      )
+    ) {
+      return 'Svaka alokacija mora imati stavku i iznos veći od nule';
+    }
+    const sum = allocations.reduce((s, a) => s + a.amountMinor, 0);
+    if (sum !== amountMinor) return 'Zbir alokacija mora biti jednak iznosu plaćanja';
+    return null;
   }
 
   /**

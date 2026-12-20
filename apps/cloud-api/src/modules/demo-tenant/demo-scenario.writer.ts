@@ -667,6 +667,7 @@ export async function writeDemoScenario(
     'payment_allocations',
     payments.map(({ o, p, paymentId }) => ({
       id: randomUUID(),
+      tenantId,
       paymentId,
       orderId: key('order', o.key),
       amountMinor: p.amountMinor,
