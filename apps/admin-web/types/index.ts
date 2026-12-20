@@ -784,18 +784,18 @@ export interface RecordTransferDto {
   quantity: number;
 }
 
+// PUT /inventory/products/:id/ingredients. The wire shape is what
+// InventoryController.upsertProductIngredients reads (an inline body type, not the
+// UpsertProductIngredientsDto class in inventory.dto.ts, which names the fields
+// differently and is not wired to the route). tenantId goes in the query string and the
+// product id in the path, so neither belongs in the body.
 export interface UpsertProductIngredientsDto {
-  tenantId: string;
-  productId: string;
   ingredients: ProductIngredientDto[];
 }
 
 export interface ProductIngredientDto {
-  inventoryProductId: string;
-  quantityPerUnit: number;
-  unitOfMeasureId?: string;
-  isWasteable?: boolean;
-  displayOrder?: number;
+  ingredientId: string;
+  quantity: number;
 }
 
 // ---------------------------------------------------------------------------
