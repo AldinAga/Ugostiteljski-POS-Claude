@@ -43,12 +43,52 @@ export function installChimeUnlock(): void {
   window.addEventListener('keydown', unlock);
 }
 
+const SOUND_KEY = 'pos.callWaiterSound';
+
+/** „Zvuk poziva“, a per-device setting; on unless explicitly switched off. */
+export function isChimeEnabled(): boolean {
+  try {
+    return localStorage.getItem(SOUND_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function setChimeEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(SOUND_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Storage blocked: the setting simply does not persist.
+  }
+}
+
+/** True when a chime would be silent until someone touches the screen. */
+export function isChimeSuspended(): boolean {
+  try {
+    return getContext()?.state === 'suspended';
+  } catch {
+    return false;
+  }
+}
+
+/** Called from a tap on the „Dodirnite za zvuk“ bar. */
+export function resumeChime(): void {
+  try {
+    void getContext()
+      ?.resume()
+      .catch(() => undefined);
+  } catch {
+    // Silent: the visual cues carry the notification.
+  }
+}
+
 /**
  * Short two-note chime for a new guest request. Best-effort: any failure is
  * swallowed because the toast and badge still show.
  */
 export function playChime(): void {
   try {
+    if (!isChimeEnabled()) return;
     const audio = getContext();
     if (!audio) return;
     if (audio.state === 'suspended') void audio.resume().catch(() => undefined);
