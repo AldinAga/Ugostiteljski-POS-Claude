@@ -456,6 +456,13 @@
       "when": 1791200000000,
       "tag": "0064_payment_allocations_tenant_not_null",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1791300000000,
+      "tag": "0065_guest_requests_closed",
+      "breakpoints": true
     }
   ]
 }

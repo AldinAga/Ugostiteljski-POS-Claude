@@ -3373,12 +3373,16 @@ export const guestRequests = pgTable(
       .notNull()
       .references(() => tables.id, { onDelete: 'cascade' }),
     type: text('type').$type<'call_waiter' | 'request_bill'>().notNull(),
-    status: text('status').$type<'open' | 'acknowledged'>().notNull().default('open'),
+    status: text('status').$type<'open' | 'acknowledged' | 'closed'>().notNull().default('open'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
     acknowledgedBy: uuid('acknowledged_by').references(() => employees.id, {
       onDelete: 'set null',
     }),
+    // Migration 0065 (call-waiter v2, dark behind CALL_WAITER_V2_ENABLED).
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    closedReason: text('closed_reason').$type<'done' | 'bill_paid' | 'expired'>(),
+    escalatedAt: timestamp('escalated_at', { withTimezone: true }),
   },
   (table) => ({
     openUniqueIdx: uniqueIndex('guest_requests_open_unique_idx')

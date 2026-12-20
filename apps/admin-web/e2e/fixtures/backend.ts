@@ -78,6 +78,16 @@ export class Backend {
   readonly productWrites: Array<{ method: string; path: string; body: Record<string, unknown> }> =
     [];
 
+  /** GET /orders/:id and /orders/:id/item-balances answers, chosen per test (cloud-api order.controller.ts). */
+  orderAnswer: (id: string) => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no order scenario set' },
+  });
+  balancesAnswer: (id: string) => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no balances scenario set' },
+  });
+
   /** The till pulled the requested value (gateway sync): appliedVersion catches up. */
   tillApplies() {
     if (this.threshold) {
@@ -114,6 +124,7 @@ export class Backend {
           'inventory.adjustment.create',
           'settings.manage',
           'analytics.reports.view',
+          'orders.read',
           'catalog.manage',
         ],
         csrfToken: 'csrf-e2e',
@@ -131,7 +142,15 @@ export class Backend {
       ]);
     }
 
+    // ---- orders (receipt detail) ----
+    const om = path.match(/^\/orders\/([^/]+)(\/item-balances)?$/);
+    if (om && method === 'GET') {
+      const a = om[2] ? this.balancesAnswer(om[1]) : this.orderAnswer(om[1]);
+      return json(a.status, a.body);
+    }
+
     // ---- analytics ----
+    if (path === '/analytics/payments/by-method') return json(200, { rows: [] });
     if (path === '/analytics/sales/daily') return json(200, { rows: [] });
     if (path === '/analytics/cogs-margin' && method === 'GET') {
       this.cogsQueries.push(url.searchParams);

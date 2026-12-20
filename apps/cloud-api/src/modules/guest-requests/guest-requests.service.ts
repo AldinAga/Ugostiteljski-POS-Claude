@@ -5,12 +5,15 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  HttpException,
+  HttpStatus,
   Optional,
 } from '@nestjs/common';
 import { and, asc, desc, eq, gte } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
+import { CALL_WAITER_COOLDOWN_MS, isCallWaiterV2Enabled } from './guest-requests.flags';
 import { GuestRequestsEventsService } from './guest-requests-events.service';
 import type { GuestRequestType, GuestRequestView } from './guest-requests.types';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -37,6 +40,8 @@ function toView(row: GuestRequestRow, tableLabel: string): GuestRequestView {
     createdAt: row.createdAt,
     acknowledgedAt: row.acknowledgedAt ?? null,
     acknowledgedBy: row.acknowledgedBy ?? null,
+    closedAt: row.closedAt ?? null,
+    closedReason: row.closedReason ?? null,
   };
 }
 
@@ -66,6 +71,8 @@ export class GuestRequestsService {
     type: GuestRequestType;
   }): Promise<{ request: GuestRequestView; created: boolean }> {
     const table = await this.resolveTable(input.tenantId, input.tableId);
+    if (isCallWaiterV2Enabled())
+      await this.assertNotInCooldown(input.tenantId, input.tableId, input.type);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const [inserted] = await this.db
@@ -202,6 +209,83 @@ export class GuestRequestsService {
     const request = toView(claimed, table.label);
     this.events.emitAcknowledged({ tenantId, request });
     return request;
+  }
+
+  /**
+   * Waiter taps "Gotovo" after serving the table. Same claim shape as `acknowledge`: the UPDATE is
+   * conditional on status='acknowledged' and on the tenant, and its returned row decides the
+   * winner. Dark behind CALL_WAITER_V2_ENABLED: while off the route does not exist as far as a
+   * client can tell (404), so nothing can reach the 'closed' status the old CHECK-free code never
+   * wrote.
+   */
+  async close(tenantId: string, id: string): Promise<GuestRequestView> {
+    if (!isCallWaiterV2Enabled()) throw new NotFoundException('Zahtev nije pronađen.');
+
+    const [claimed] = await this.db
+      .update(schema.guestRequests)
+      .set({ status: 'closed', closedAt: new Date(), closedReason: 'done' })
+      .where(
+        and(
+          eq(schema.guestRequests.id, id),
+          eq(schema.guestRequests.tenantId, tenantId),
+          eq(schema.guestRequests.status, 'acknowledged')
+        )
+      )
+      .returning();
+
+    if (!claimed) {
+      const [existing] = await this.db
+        .select({ id: schema.guestRequests.id })
+        .from(schema.guestRequests)
+        .where(and(eq(schema.guestRequests.id, id), eq(schema.guestRequests.tenantId, tenantId)))
+        .limit(1);
+      if (!existing) throw new NotFoundException('Zahtev nije pronađen.');
+      throw new ConflictException('Zahtev nije u stanju za zatvaranje');
+    }
+
+    const table = await this.resolveTable(tenantId, claimed.tableId);
+    const request = toView(claimed, table.label);
+    this.events.emitClosed({ tenantId, request });
+    return request;
+  }
+
+  /**
+   * A guest may not re-send the same request right after a waiter took it. Reads the newest
+   * acknowledgement for (tenant, table, type); the open-row unique index still owns idempotency,
+   * this only adds the pause.
+   */
+  private async assertNotInCooldown(
+    tenantId: string,
+    tableId: string,
+    type: GuestRequestType
+  ): Promise<void> {
+    const cutoff = new Date(Date.now() - CALL_WAITER_COOLDOWN_MS);
+    const [recent] = await this.db
+      .select({ acknowledgedAt: schema.guestRequests.acknowledgedAt })
+      .from(schema.guestRequests)
+      .where(
+        and(
+          eq(schema.guestRequests.tenantId, tenantId),
+          eq(schema.guestRequests.tableId, tableId),
+          eq(schema.guestRequests.type, type),
+          gte(schema.guestRequests.acknowledgedAt, cutoff)
+        )
+      )
+      .orderBy(desc(schema.guestRequests.acknowledgedAt))
+      .limit(1);
+    if (!recent?.acknowledgedAt) return;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((recent.acknowledgedAt.getTime() + CALL_WAITER_COOLDOWN_MS - Date.now()) / 1000)
+    );
+    throw new HttpException(
+      {
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        message: 'Konobar je upravo preuzeo vaš zahtev. Pokušajte ponovo za nekoliko sekundi.',
+        retryAfterSeconds,
+      },
+      HttpStatus.TOO_MANY_REQUESTS
+    );
   }
 
   /**
