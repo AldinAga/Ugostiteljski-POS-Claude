@@ -73,6 +73,9 @@ const sr = {
   'request.callWaiter': 'Pozovi konobara',
   'request.requestBill': 'Zatraži račun',
   'request.error': 'Nije uspelo — pokušajte ponovo',
+  'request.offline': 'Nema veze sa internetom, konobar nije pozvan',
+  'request.cooldown': 'Konobar je već obavešten. Pokušajte ponovo za {seconds} s',
+  'request.closed': 'Zahtev je zatvoren',
 
   backToTop: 'Nazad na vrh',
   'footer.developedBy': 'Developed by:',
@@ -150,6 +153,9 @@ const en: Record<MessageKey, string> = {
   'request.callWaiter': 'Call waiter',
   'request.requestBill': 'Request bill',
   'request.error': 'Failed — please try again',
+  'request.offline': 'No internet connection, the waiter was not called',
+  'request.cooldown': 'The waiter was already notified. Try again in {seconds} s',
+  'request.closed': 'Request closed',
 
   backToTop: 'Back to top',
   'footer.developedBy': 'Developed by:',
@@ -228,6 +234,9 @@ const de: Record<MessageKey, string> = {
   'request.callWaiter': 'Kellner rufen',
   'request.requestBill': 'Rechnung anfordern',
   'request.error': 'Fehlgeschlagen — bitte erneut versuchen',
+  'request.offline': 'Keine Internetverbindung, der Kellner wurde nicht gerufen',
+  'request.cooldown': 'Der Kellner wurde bereits benachrichtigt. Erneut versuchen in {seconds} s',
+  'request.closed': 'Anfrage abgeschlossen',
 
   backToTop: 'Nach oben',
   'footer.developedBy': 'Developed by:',
