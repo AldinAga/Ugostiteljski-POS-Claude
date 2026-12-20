@@ -38,6 +38,10 @@
       "multer": ">=2.5.0",
       "ws": ">=8.23.0",
       "vite": "^6.4.6",
+      "@expo/cli>tar": "^8.1.10",
+      "cacache>tar": "^8.1.10",
+      "metro>image-size": "^2.4.0",
+      "babel-plugin-react-compiler>zod": "^4.6.7",
       "@platform/fiscal-rs": "file:vendor/platform/platform-fiscal-rs-0.1.1.tgz",
       "@platform/licensing": "file:vendor/platform/platform-licensing-0.3.0.tgz",
       "@platform/onboarding": "file:vendor/platform/platform-onboarding-0.1.0.tgz",
@@ -94,46 +98,21 @@
     },
     "auditConfig": {
       "ignoreCves": [
-        "CVE-2023-54404",
-        "CVE-2025-71329",
-        "CVE-2025-71330",
         "CVE-2026-118764",
         "CVE-2026-118773",
         "CVE-2026-126066",
         "CVE-2026-137196",
         "CVE-2026-140006",
-        "CVE-2026-140118",
-        "CVE-2026-140119",
-        "CVE-2026-140229",
-        "CVE-2026-140230",
-        "CVE-2026-140231",
-        "CVE-2026-140234",
-        "CVE-2026-140236",
-        "CVE-2026-140238",
-        "CVE-2026-140239",
-        "CVE-2026-140240",
-        "CVE-2026-140244",
-        "CVE-2026-140246",
-        "CVE-2026-140247",
         "CVE-2026-141469",
         "CVE-2026-144291",
-        "CVE-2026-23745",
-        "CVE-2026-23950",
-        "CVE-2026-24842",
-        "CVE-2026-26960",
-        "CVE-2026-29786",
-        "CVE-2026-31802",
         "CVE-2026-31808",
         "CVE-2026-32630",
         "CVE-2026-35515",
-        "CVE-2026-41907",
-        "CVE-2026-53655",
-        "CVE-2026-59871",
-        "CVE-2026-59873",
-        "CVE-2026-59874",
-        "CVE-2026-59875",
-        "CVE-2026-73566"
+        "CVE-2026-41907"
       ]
+    },
+    "patchedDependencies": {
+      "metro@0.80.12": "patches/metro@0.80.12.patch"
     }
   }
 }
