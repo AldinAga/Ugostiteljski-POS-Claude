@@ -1,4 +1,16 @@
-import { Controller, Get, Post, Put, Patch, Delete, Param, Body, Query, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Post,
+  Put,
+  Patch,
+  Delete,
+  Param,
+  Body,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
@@ -514,6 +526,11 @@ export class InventoryController {
     },
     @Req() request: any
   ) {
+    // This body is an inline type, so ValidationPipe does not check it. Express 5 leaves req.body
+    // undefined when the request has none, and the service would iterate undefined: a 500, not a 400.
+    if (!Array.isArray(data?.ingredients)) {
+      throw new BadRequestException('ingredients must be an array');
+    }
     return this.inventoryService.upsertProductIngredients({
       tenantId: request.tenantId,
       productId: id,
