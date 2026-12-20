@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
+import { LicenceLockBanner } from './LicenceLockBanner';
 import { describeFreshness, freshnessAccessibilityLabel } from '../utils/freshness';
 
 interface DataFreshnessBarProps {
@@ -41,19 +42,22 @@ export function DataFreshnessBar({ lastUpdatedAt, offline, now }: DataFreshnessB
         : 'checkmark-circle-outline';
 
   return (
-    <View
-      style={[styles.container, { backgroundColor: color + '1A', borderColor: color + '55' }]}
-      accessible
-      accessibilityRole="text"
-      accessibilityLiveRegion="polite"
-      accessibilityLabel={freshnessAccessibilityLabel(freshness)}
-    >
-      <Ionicons name={icon} size={16} color={color} />
-      <Text style={[styles.label, { color }]}>{freshness.label}</Text>
-      <Text style={[styles.detail, { color: theme.colors.textSecondary }]} numberOfLines={1}>
-        {freshness.detail}
-      </Text>
-    </View>
+    <>
+      <LicenceLockBanner />
+      <View
+        style={[styles.container, { backgroundColor: color + '1A', borderColor: color + '55' }]}
+        accessible
+        accessibilityRole="text"
+        accessibilityLiveRegion="polite"
+        accessibilityLabel={freshnessAccessibilityLabel(freshness)}
+      >
+        <Ionicons name={icon} size={16} color={color} />
+        <Text style={[styles.label, { color }]}>{freshness.label}</Text>
+        <Text style={[styles.detail, { color: theme.colors.textSecondary }]} numberOfLines={1}>
+          {freshness.detail}
+        </Text>
+      </View>
+    </>
   );
 }
 

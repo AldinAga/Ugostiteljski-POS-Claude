@@ -10,6 +10,7 @@ import { Platform } from 'react-native';
 import { AuthTokens } from '../types';
 import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
+import { licenceLockCode, setLicenceLock } from '../licence/licenceLock';
 
 // Web storage polyfill - use a safe approach that works in all environments
 const webStorage = {
@@ -31,6 +32,21 @@ interface ApiRequestConfig extends AxiosRequestConfig {
 
 type TokenGetter = () => Promise<AuthTokens | null>;
 type OnAuthFailure = () => void;
+
+/**
+ * Response-error policy. Only a 401 ends the session. A licence refusal (402, or 403 with a
+ * licence code) is recorded for the banner and rejected like any error: it neither signs out nor
+ * touches the snapshot cache, so already-loaded reports stay readable.
+ */
+export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure | null): void {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  const lock = licenceLockCode(error);
+  if (lock) setLicenceLock(lock);
+  if (status === 401) {
+    setLicenceLock(null);
+    onAuthFailure?.();
+  }
+}
 
 class ApiClient {
   private instance: AxiosInstance;
@@ -96,18 +112,19 @@ class ApiClient {
     );
 
     this.instance.interceptors.response.use(
-      (response) => response,
+      (response) => {
+        // A business route answered, so the licence is not locking this tenant (auth routes are
+        // exempt from the guard and prove nothing).
+        if (!String(response.config?.url ?? '').startsWith('/auth')) setLicenceLock(null);
+        return response;
+      },
       async (error: unknown) => {
-        const axiosError = error as { config?: ApiRequestConfig; response?: { status: number } };
-
         // A 401 ends the session. There is no silent-refresh path: cloud-api
         // exposes no POST /auth/refresh and returns no refresh token from
         // POST /auth/login, so the previous retry-with-refreshed-token branch
         // could only ever hit a nonexistent route and fail. The user is sent
         // back to the login screen instead.
-        if (axiosError.response?.status === 401) {
-          this.onAuthFailure?.();
-        }
+        handleResponseError(error, this.onAuthFailure);
 
         return Promise.reject(error);
       }

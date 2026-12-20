@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'rea
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { MIN_TOUCH_TARGET } from '../utils/contrast';
+import { LicenceLockBanner } from './LicenceLockBanner';
 
 /**
  * The three non-data states every data-backed screen in this app owes the
@@ -50,6 +51,8 @@ export function ErrorState({ message, onRetry, retryLabel = 'Pokušaj ponovo' }:
         Greška pri učitavanju
       </Text>
       <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{message}</Text>
+      {/* Renders nothing unless a licence lock is active; then it names who to contact. */}
+      <LicenceLockBanner />
       {onRetry ? (
         <TouchableOpacity
           style={[styles.retryButton, { backgroundColor: theme.colors.primary }]}

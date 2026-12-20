@@ -17,6 +17,7 @@
 
 import { isOfflineError } from './freshness';
 import { classifyApiError } from '../api/apiErrors';
+import { licenceLockCode, licenceLockMessage } from '../licence/licenceLock';
 import { readSnapshot, writeSnapshot } from './snapshotCache';
 
 /**
@@ -134,8 +135,11 @@ export async function runResource<T>({
       sink.setError(null);
       return;
     }
+    const lock = licenceLockCode(err);
     const wasOffline = isOfflineError(err);
     const snapshot = readSnapshot<T>(key);
+    // A licence lock (402) takes this same path on purpose: the snapshot is kept and shown with
+    // its "Podaci od" label, never deleted and never turned into an empty result.
     // "offline" means: what is on screen is NOT fresh from the server. That is
     // a transport failure, but also a 5xx while a snapshot is shown; otherwise
     // a failing API would leave cached numbers labelled as live.
@@ -147,7 +151,11 @@ export async function runResource<T>({
       sink.setError(null);
     } else {
       sink.setError(
-        wasOffline ? 'Nema internet konekcije i nema sačuvanih podataka.' : errorMessage
+        lock
+          ? `${licenceLockMessage(lock).title}. Nema sačuvanih podataka za ovaj prikaz.`
+          : wasOffline
+            ? 'Nema internet konekcije i nema sačuvanih podataka.'
+            : errorMessage
       );
     }
   } finally {
