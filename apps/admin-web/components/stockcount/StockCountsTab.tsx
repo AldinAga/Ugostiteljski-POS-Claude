@@ -88,8 +88,16 @@ export default function StockCountsTab({
           {error}
         </p>
       )}
-      {(counts.data ?? []).length === 0 ? (
-        <p className="text-center text-gray-500">Nema popisa zaliha.</p>
+      {counts.isLoading ? (
+        <p role="status" className="text-center text-gray-600 dark:text-gray-300">
+          Učitavanje…
+        </p>
+      ) : counts.isError ? (
+        <p role="alert" className="text-center text-red-700 dark:text-red-300">
+          Nije moguće učitati popise zaliha.
+        </p>
+      ) : (counts.data ?? []).length === 0 ? (
+        <p className="text-center text-gray-600 dark:text-gray-300">Nema popisa zaliha.</p>
       ) : (
         <ul className="space-y-2">
           {(counts.data ?? []).map((c) => (
@@ -102,6 +110,7 @@ export default function StockCountsTab({
               </span>
               <button
                 type="button"
+                aria-label={`Otvori popis: ${nameOf(c.warehouseId)}`}
                 className="rounded border px-3 py-1 min-h-10 dark:border-gray-600"
                 onClick={() => setOpen(c)}
               >

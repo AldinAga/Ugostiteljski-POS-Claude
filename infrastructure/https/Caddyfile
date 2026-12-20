@@ -61,6 +61,14 @@ pos.ald1n.com {
 		reverse_proxy 127.0.0.1:13000
 	}
 
+	# Server-to-server routes (worker jobs, demo administration) never leave the NAS network. A
+	# token is the second barrier, this is the first: the public edge answers 404. The path
+	# matcher is case-insensitive, like Express.
+	@internal path /api/v1/internal /api/v1/internal/*
+	handle @internal {
+		respond "Not found" 404
+	}
+
 	handle /api/v1/* {
 		reverse_proxy 127.0.0.1:13000 {
 			health_uri /api/v1/health/live

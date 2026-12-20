@@ -1,4 +1,5 @@
 import { OrderService } from './order.service';
+import * as itemBalances from './item-balances';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { KdsEventsService } from '../kds/kds-events.service';
@@ -142,6 +143,19 @@ function makeDb(tx: any = makeTx()) {
 describe('OrderService', () => {
   let db: any;
   let service: OrderService;
+
+  // The harness cannot evaluate the joined allocation sum (split by items). That SQL, and every
+  // refusal built on it, runs against real Postgres in test/postgres/split-by-items.postgres.spec.ts.
+  let allocatedSpy: jest.SpyInstance;
+  let overAllocatedSpy: jest.SpyInstance;
+  beforeEach(() => {
+    allocatedSpy = jest.spyOn(itemBalances, 'itemAllocatedMinor').mockResolvedValue(0);
+    overAllocatedSpy = jest.spyOn(itemBalances, 'assertLineStaysCovered').mockResolvedValue();
+  });
+  afterEach(() => {
+    allocatedSpy.mockRestore();
+    overAllocatedSpy.mockRestore();
+  });
 
   describe('findById (public read)', () => {
     beforeEach(() => {
