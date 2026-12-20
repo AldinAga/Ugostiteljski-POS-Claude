@@ -96,7 +96,8 @@ test('detalj računa: greška servera nudi "Pokušaj ponovo" i oporavak', async 
   backend.orderAnswer = () => (healthy ? { status: 200, body: order } : { status: 500, body: {} });
   backend.balancesAnswer = () => ({ status: 200, body: balances });
   await openDetail(page);
-  await expect(page.getByRole('alert')).toContainText('Nije moguće učitati račun');
+  const dialog = page.getByRole('dialog', { name: 'Detalj računa' });
+  await expect(dialog.getByRole('alert')).toContainText('Nije moguće učitati račun');
   await expect(page.getByRole('listitem')).toHaveCount(0);
   healthy = true;
   await page.getByRole('button', { name: 'Pokušaj ponovo' }).click();
