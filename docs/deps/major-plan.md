@@ -31,6 +31,20 @@ master and the Dependabot pull request text; nothing here was installed or run.
   makes the shared config fail. pos-web is still on ESLint 8.57 and moves to 9 first.
 - Risk: low for runtime, medium for CI: the failures are rules and config, not behaviour.
 
+## Expo SDK upgrade (owner-mobile)
+
+This one has a deadline: before the owner app's first store release (see the exception in
+`docs/security/audit-exceptions.md`). It removes the last allowlist row, CVE-2026-144291.
+
+- Needs: SDK 51 to the SDK that is current when it starts (the target is not chosen here). The Expo CLI
+  moves off glob 7 with it. What breaks is unmeasured: `react-native`, `metro` and every native Expo
+  module move together, and `patches/metro@0.80.12.patch` plus the Expo overrides in the root
+  `package.json` must be re-checked or dropped.
+- Order: first, then `@expo/vector-icons` 15 below. Verify with `expo export`, the owner-mobile tests
+  and a device build. Which chat does it is the orchestrator's call; the natural owner is the
+  owner-mobile chat.
+- Risk: high. Native modules and the Metro patch are the likely failures.
+
 ## @expo/vector-icons 14 to 15 (owner-mobile, Dependabot #27)
 
 - Needs: the Expo SDK upgrade first. owner-mobile is on Expo 51 and version 15 targets a newer SDK.
