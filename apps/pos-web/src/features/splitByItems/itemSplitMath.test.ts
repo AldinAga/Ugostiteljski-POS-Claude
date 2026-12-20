@@ -5,6 +5,7 @@ import {
   claimAmount,
   localBalances,
   selectionTotal,
+  stepParts,
   type ItemBalance,
 } from './itemSplitMath';
 
@@ -30,6 +31,23 @@ describe('localBalances', () => {
     );
     expect(result.map((r) => r.remainingMinor)).toEqual([500, 0]);
     expect(result[1].allocatedMinor).toBe(500);
+  });
+});
+
+describe('stepParts', () => {
+  it('goes from the whole line to 2 parts, not 3, and back', () => {
+    const two = stepParts({ kind: 'all' }, 1);
+    expect(two).toEqual({ kind: 'share', parts: 2, index: 0 });
+    expect(stepParts(two, -1)).toEqual({ kind: 'all' });
+    expect(stepParts({ kind: 'all' }, -1)).toEqual({ kind: 'all' });
+  });
+
+  it('stops at 20 parts', () => {
+    expect(stepParts({ kind: 'share', parts: 20, index: 0 }, 1)).toEqual({
+      kind: 'share',
+      parts: 20,
+      index: 0,
+    });
   });
 });
 

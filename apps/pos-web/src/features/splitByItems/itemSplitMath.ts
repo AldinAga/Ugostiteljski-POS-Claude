@@ -28,6 +28,16 @@ export const MIN_ITEM_PARTS = 2;
 export const MAX_ITEM_PARTS = 20;
 
 /**
+ * One tap on "+" or "−" of the share stepper. Whole line is one part, so "+" from it gives 2
+ * parts and "−" from 2 parts gives the whole line again; the count is capped at MAX_ITEM_PARTS.
+ */
+export function stepParts(current: LineClaim, delta: 1 | -1): LineClaim {
+  const parts = current.kind === 'share' ? current.parts : 1;
+  const next = Math.min(MAX_ITEM_PARTS, Math.max(1, parts + delta));
+  return next < MIN_ITEM_PARTS ? { kind: 'all' } : { kind: 'share', parts: next, index: 0 };
+}
+
+/**
  * Offline fallback: the same balances the cloud would return, computed from the lines of the
  * bill and the allocations already booked on this till. Clamped at zero so a stale line can
  * never show a negative remainder.

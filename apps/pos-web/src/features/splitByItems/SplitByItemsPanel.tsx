@@ -4,10 +4,10 @@ import { TouchButton } from '@/components';
 import { formatMinor } from '@/utils/money';
 import {
   MAX_ITEM_PARTS,
-  MIN_ITEM_PARTS,
   buildAllocations,
   claimAmount,
   selectionTotal,
+  stepParts,
   type Allocation,
   type ItemBalance,
   type LineClaim,
@@ -61,15 +61,9 @@ export function SplitByItemsPanel({
     setClaim(id, selection[id] ? null : { kind: 'all' });
   }
 
-  function changeParts(id: string, delta: number) {
+  function changeParts(id: string, delta: 1 | -1) {
     const current = selection[id];
-    const parts = current?.kind === 'share' ? current.parts : 1;
-    const nextParts = Math.min(MAX_ITEM_PARTS, Math.max(1, parts + delta));
-    // One part is the whole remainder again; below the minimum a share makes no sense.
-    setClaim(
-      id,
-      nextParts < MIN_ITEM_PARTS ? { kind: 'all' } : { kind: 'share', parts: nextParts, index: 0 }
-    );
+    if (current) setClaim(id, stepParts(current, delta));
   }
 
   return (
@@ -131,9 +125,7 @@ export function SplitByItemsPanel({
                       disabled={
                         submitting || (claim.kind === 'share' && claim.parts >= MAX_ITEM_PARTS)
                       }
-                      onClick={() =>
-                        changeParts(line.orderItemId, claim.kind === 'all' ? MIN_ITEM_PARTS : 1)
-                      }
+                      onClick={() => changeParts(line.orderItemId, 1)}
                     >
                       +
                     </button>
