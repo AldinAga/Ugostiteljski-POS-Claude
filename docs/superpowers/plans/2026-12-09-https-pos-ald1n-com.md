@@ -36,7 +36,7 @@ gateway / pregledač (internet)
    -> 127.0.0.1:13000  pos-cloud-api-claude (postojeći, ne dira se)
 ```
 
-Rute koje Caddy propušta: `/api/v1/*`, `/updates/*` (uz prepis na `/api/v1/updates/*`), `/ws/*`
+Rute koje Caddy propušta: `/api/v1/*`, `/updates/*` (bez prepisa), `/ws/*`
 (KDS WebSocket), `/uploads/*`. Sve ostalo vraća 404, uključujući Swagger. Preusmerenje http na https
 je napisano ručno jer ugrađeno vodi na `:18443`.
 
@@ -100,17 +100,16 @@ Obe vrednosti su tvrdo upisane u servisu `cloud-api`. Primena je prepravka konte
 tek kada Caddy radi i prođe test iz odeljka 13. `CORS_ORIGINS` se ne menja dok se pregledači
 (admin-web, pos-web) ne prebace na https adresu.
 
-### 5.3 Putanja /updates (nalaz iz koda, proveriti)
+### 5.3 Putanja /updates (ispravljeno)
 
 `update-worker.ts` pravi manifest URL kao `{origin}/updates/{channel}/site-gateway/{version}/manifest.json`,
-dakle bez `/api/v1`. Kontroler `GatewayUpdatesController` je `@Controller('updates/...')`, a `main.ts`
-poziva `setGlobalPrefix('api/v1')` bez izuzetaka, pa bi ruta stvarno bila `/api/v1/updates/...`.
-Caddyfile zato prepisuje `/updates/*` u `/api/v1/updates/*`.
+dakle bez `/api/v1`. cloud-api tu rutu servira na korenu (`GLOBAL_PREFIX_OPTIONS` u
+`common/global-prefix.ts` izuzima `updates/(.*)` iz prefiksa), a `/api/v1/updates/...` vraća 404.
+Zato Caddyfile NE prepisuje `/updates/*`: ide pravo na `reverse_proxy`. Ranija verzija ovog plana
+je imala prepis na `/api/v1/updates/*`, što je gatewayu davalo 404.
 
-Proveriti pre oslanjanja: `curl -i http://192.168.1.199:13000/updates/stable/site-gateway/0.0.0/manifest.json`
-i isto sa `/api/v1/updates/...`. Ako prvi vrati 404, a drugi odgovor aplikacije (404 sa razlogom,
-ne generički Nest "Cannot GET"), prepis je potreban. Ako prvi radi, ukloniti `rewrite`. Trajno
-rešenje je u kodu (izuzeti rutu iz prefiksa ili ispraviti URL u gateway-u) i izlazi iz ovog zadatka.
+Provera: `curl -i http://192.168.1.199:13000/updates/stable/site-gateway/0.0.0/manifest.json` i isto
+preko `https://pos.ald1n.com/updates/...` treba da daju isti odgovor.
 
 ## 6. Šta tačno radi vlasnik
 
@@ -245,8 +244,8 @@ Spolja (telefon na mobilnim podacima, ne iz LAN-a):
    iscrpeti limit sa telefona (npr. 31 poziv `/updates/...` u minuti, limit je 30) i proveriti da
    drugi klijent (PC preko drugog izlaza) i dalje prolazi.
 7. `curl -i https://pos.ald1n.com/updates/stable/site-gateway/<verzija>/manifest.json` vraća manifest
-   ili 404 sa razlogom iz aplikacije (provera prepisa, odeljak 5.3). Pogledati i
-   `curl -i http://192.168.1.199:13000/api/v1/updates/...` radi poređenja.
+   ili 404 sa razlogom iz aplikacije (odeljak 5.3). Isti odgovor mora doći i sa
+   `curl -i http://192.168.1.199:13000/updates/...`.
 8. WebSocket: KDS veza na `wss://pos.ald1n.com/ws/kds` (tek kad kds-web ima https adresu).
 9. Gateway end-to-end: gateway sa `CLOUD_API_URL=https://pos.ald1n.com` i `DEVICE_ID` poziva
    `POST /api/v1/devices/<id>/update-channel`, zatim preuzima `/updates/.../manifest.json`; u njegovom

@@ -125,9 +125,10 @@ export function MenuPage() {
     void fetchCatalog();
   }, [fetchCatalog]);
 
-  useEffect(() => {
-    if (!selectedCategoryId && categories.length > 0) setSelectedCategoryId(categories[0].id);
-  }, [categories, selectedCategoryId]);
+  // Derived, not synced by an effect: with an effect the first paint after the catalog lands
+  // showed every product, then collapsed to the first category one frame later (CLS 0.48 and
+  // ~920 kB of images in Lighthouse whenever the API answered fast).
+  const activeCategoryId = selectedCategoryId ?? categories[0]?.id ?? null;
 
   useEffect(() => {
     if (lastOrderId) navigate('/poslato', { replace: true });
@@ -153,8 +154,8 @@ export function MenuPage() {
   }, [items]);
 
   const visibleProducts = useMemo(
-    () => products.filter((p) => (selectedCategoryId ? p.categoryId === selectedCategoryId : true)),
-    [products, selectedCategoryId]
+    () => products.filter((p) => (activeCategoryId ? p.categoryId === activeCategoryId : true)),
+    [products, activeCategoryId]
   );
 
   const totalMinor = useMemo(
@@ -225,7 +226,7 @@ export function MenuPage() {
 
       <div className="category-scroll" role="tablist" aria-label={t('menu.categories')}>
         {categories.map((category) => {
-          const active = selectedCategoryId === category.id;
+          const active = activeCategoryId === category.id;
           return (
             <button
               key={category.id}

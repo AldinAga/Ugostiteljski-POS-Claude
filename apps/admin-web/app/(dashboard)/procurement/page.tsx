@@ -157,7 +157,7 @@ export default function ProcurementPage() {
     <div>
       <PageHeader title="Nabava" />
 
-      <div className="mb-6 flex flex-wrap gap-2">
+      <div role="group" aria-label="Odeljci nabave" className="mb-6 flex flex-wrap gap-2">
         {(
           [
             ['orders', 'Narudžbenice'],
@@ -289,7 +289,7 @@ export default function ProcurementPage() {
                   onClick={() =>
                     setLines([...lines, { inventoryProductId: '', quantity: 1, unitCostMinor: 0 }])
                   }
-                  className="min-h-10 rounded border px-3 py-2 text-sm"
+                  className="min-h-10 rounded border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:focus-visible:ring-primary-500"
                 >
                   Dodaj stavku
                 </button>
@@ -313,7 +313,7 @@ export default function ProcurementPage() {
                 value={status}
                 aria-label="Filter po statusu"
                 onChange={(e) => setStatus(e.target.value)}
-                className="rounded border px-2 py-1 text-sm dark:border-gray-600 dark:bg-gray-900"
+                className="min-h-10 rounded border px-2 py-1 text-sm dark:border-gray-600 dark:bg-gray-900"
               >
                 <option value="">Svi statusi</option>
                 {Object.entries(PO_STATUS).map(([value, label]) => (
@@ -324,67 +324,82 @@ export default function ProcurementPage() {
               </select>
             </div>
             {ordersQuery.isLoading ? (
-              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+              <p role="status" className="py-6 text-center text-gray-500 dark:text-gray-400">
+                Učitavanje…
+              </p>
+            ) : ordersQuery.isError ? (
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati narudžbenice.
+              </p>
             ) : orders.length === 0 ? (
-              <p className="py-6 text-center text-gray-500">Nema narudžbenica.</p>
+              <p role="status" className="py-6 text-center text-gray-500 dark:text-gray-400">
+                Nema narudžbenica.
+              </p>
             ) : (
-              <table className="min-w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-gray-500">
-                    <th className="py-2">Broj</th>
-                    <th>Dobavljač</th>
-                    <th>Status</th>
-                    <th>Iznos</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {orders.map((order) => (
-                    <tr key={order.id} className="border-b border-gray-100 dark:border-gray-700">
-                      <td className="py-2">#{order.orderNumber}</td>
-                      <td>{order.supplier?.name ?? '—'}</td>
-                      <td>{PO_STATUS[order.status] ?? order.status}</td>
-                      <td>{formatMinorAmount(order.totalMinor)}</td>
-                      <td className="space-x-2 text-right">
-                        {canSubmitPo && order.status === 'draft' && (
-                          <button
-                            type="button"
-                            className="min-h-10 rounded px-2 text-primary-600 hover:underline"
-                            aria-label={`Pošalji narudžbenicu #${order.orderNumber}`}
-                            onClick={() => runAction('submit', order)}
-                          >
-                            Pošalji
-                          </button>
-                        )}
-                        {canReceivePo && RECEIVABLE_STATUSES.includes(order.status) && (
-                          <button
-                            type="button"
-                            className="min-h-10 rounded px-2 text-primary-600 hover:underline"
-                            aria-label={`Primi robu za narudžbenicu #${order.orderNumber}`}
-                            onClick={() => {
-                              setReceiveError(null);
-                              setSuccess(null);
-                              setReceiving(order);
-                            }}
-                          >
-                            Primi
-                          </button>
-                        )}
-                        {canCancelPo && !['received', 'cancelled'].includes(order.status) && (
-                          <button
-                            type="button"
-                            className="min-h-10 rounded px-2 text-red-600 hover:underline"
-                            aria-label={`Otkaži narudžbenicu #${order.orderNumber}`}
-                            onClick={() => runAction('cancel', order)}
-                          >
-                            Otkaži
-                          </button>
-                        )}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <caption className="sr-only">Narudžbenice</caption>
+                  <thead>
+                    <tr className="border-b text-gray-500 dark:text-gray-400">
+                      <th scope="col" className="py-2">
+                        Broj
+                      </th>
+                      <th scope="col">Dobavljač</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Iznos</th>
+                      <th scope="col">
+                        <span className="sr-only">Akcije</span>
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {orders.map((order) => (
+                      <tr key={order.id} className="border-b border-gray-100 dark:border-gray-700">
+                        <td className="py-2">#{order.orderNumber}</td>
+                        <td>{order.supplier?.name ?? '—'}</td>
+                        <td>{PO_STATUS[order.status] ?? order.status}</td>
+                        <td>{formatMinorAmount(order.totalMinor)}</td>
+                        <td className="space-x-2 text-right">
+                          {canSubmitPo && order.status === 'draft' && (
+                            <button
+                              type="button"
+                              className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                              aria-label={`Pošalji narudžbenicu #${order.orderNumber}`}
+                              onClick={() => runAction('submit', order)}
+                            >
+                              Pošalji
+                            </button>
+                          )}
+                          {canReceivePo && RECEIVABLE_STATUSES.includes(order.status) && (
+                            <button
+                              type="button"
+                              className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                              aria-label={`Primi robu za narudžbenicu #${order.orderNumber}`}
+                              onClick={() => {
+                                setReceiveError(null);
+                                setSuccess(null);
+                                setReceiving(order);
+                              }}
+                            >
+                              Primi
+                            </button>
+                          )}
+                          {canCancelPo && !['received', 'cancelled'].includes(order.status) && (
+                            <button
+                              type="button"
+                              className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
+                              aria-label={`Otkaži narudžbenicu #${order.orderNumber}`}
+                              onClick={() => runAction('cancel', order)}
+                            >
+                              Otkaži
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
@@ -404,9 +419,17 @@ export default function ProcurementPage() {
       {tab === 'receipts' && (
         <div className="admin-card p-6">
           {receiptsQuery.isLoading ? (
-            <p className="text-center text-gray-500">Učitavanje…</p>
+            <p role="status" className="text-center text-gray-500 dark:text-gray-400">
+              Učitavanje…
+            </p>
+          ) : receiptsQuery.isError ? (
+            <p role="alert" className="text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati prijemnice.
+            </p>
           ) : (receiptsQuery.data ?? []).length === 0 ? (
-            <p className="text-center text-gray-500">Nema prijemnica.</p>
+            <p role="status" className="text-center text-gray-500 dark:text-gray-400">
+              Nema prijemnica.
+            </p>
           ) : (
             <ul className="space-y-2">
               {(receiptsQuery.data ?? []).map((receipt) => (
@@ -432,7 +455,9 @@ export default function ProcurementPage() {
       {tab === 'reorder' &&
         (reorderQuery.isLoading ? (
           <div className="admin-card p-6">
-            <p className="text-center text-gray-500">Učitavanje…</p>
+            <p role="status" className="text-center text-gray-500 dark:text-gray-400">
+              Učitavanje…
+            </p>
           </div>
         ) : (
           <ReorderSuggestions

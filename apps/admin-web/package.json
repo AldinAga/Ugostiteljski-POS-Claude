@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "clean": "rm -rf .next dist node_modules",
     "test:browser": "playwright test",
+    "e2e:staging": "playwright test",
     "test:browser:typecheck": "tsc -p e2e/tsconfig.json --noEmit"
   },
   "dependencies": {

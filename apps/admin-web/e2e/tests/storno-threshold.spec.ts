@@ -66,3 +66,26 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     });
   });
 }
+
+// "Na kasi trenutno" has four states; the main test above covers "nije podešeno" and a number.
+test('prag storna: na kasi je 0 din. i nepoznato (kasa primila verziju bez vrednosti)', async ({
+  page,
+  backend,
+}) => {
+  const base = {
+    locationId: 'loc-e2e',
+    thresholdMinor: 0,
+    version: 1,
+    appliedAt: null,
+    updatedAt: null,
+    updatedBy: null,
+  };
+  backend.threshold = { ...base, appliedVersion: 1, appliedThresholdMinor: 0 };
+  await page.goto('/settings');
+  const section = page.getByRole('region', { name: 'Prag storna' });
+  await expect(section.getByText('Na kasi trenutno: 0,00 din.')).toBeVisible();
+
+  backend.threshold = { ...base, appliedVersion: 1, appliedThresholdMinor: null };
+  await page.reload();
+  await expect(section.getByText('Na kasi trenutno: nepoznato')).toBeVisible();
+});
