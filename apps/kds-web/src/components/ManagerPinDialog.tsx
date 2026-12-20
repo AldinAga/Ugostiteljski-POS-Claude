@@ -28,7 +28,12 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => inputRef.current?.focus(), []);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    inputRef.current?.focus();
+    // Hand focus back to what opened the dialog, so a keyboard user is not sent to the page top.
+    return () => opener?.focus?.();
+  }, []);
 
   const append = (digit: string) => {
     setError(null);
@@ -73,6 +78,9 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !checking) onCancel();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();

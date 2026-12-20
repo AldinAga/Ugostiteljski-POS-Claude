@@ -90,4 +90,14 @@ describe('kitchen screen station (gateway mode)', () => {
     await waitFor(() => expect(screen.getByText(/zatražite odobrenje ponovo/)).toBeInTheDocument());
     expect(stations.getAll).not.toHaveBeenCalled();
   });
+
+  it('announces the loading state and a load failure to assistive technology', async () => {
+    stations.getAll.mockReset().mockReturnValue(new Promise(() => {}));
+    const { unmount } = renderDashboard();
+    expect(await screen.findByRole('status')).toHaveTextContent('Učitavanje…');
+    unmount();
+    stations.getAll.mockReset().mockRejectedValue(new Error('boom'));
+    renderDashboard();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
 });

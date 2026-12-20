@@ -136,6 +136,7 @@ function EmailLogin() {
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="Email"
+            aria-label="Email"
             autoComplete="username"
             className={styles.input}
           />
@@ -147,6 +148,7 @@ function EmailLogin() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             placeholder="Lozinka"
+            aria-label="Lozinka"
             autoComplete="current-password"
             className={styles.input}
           />
