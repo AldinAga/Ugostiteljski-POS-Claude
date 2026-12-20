@@ -55,7 +55,8 @@ interface KDSState {
 }
 
 function finishBump(s: KDSState, itemId: string) {
-  const { [itemId]: _done, ...pendingBumps } = s.pendingBumps;
+  const pendingBumps = { ...s.pendingBumps };
+  delete pendingBumps[itemId];
   return { bumpingIds: s.bumpingIds.filter((id) => id !== itemId), pendingBumps };
 }
 
