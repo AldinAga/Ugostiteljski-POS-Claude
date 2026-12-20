@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '@/i18n';
 import {
   buttonLabel,
-  hasOpenRequest,
+  hasLiveRequest,
   phaseOf,
   useGuestRequestStore,
   type ButtonPhase,
@@ -63,6 +63,18 @@ function RequestIcon({ type, phase }: { type: GuestRequestType; phase: ButtonPha
 }
 const POLL_MS = 10_000;
 
+/** Re-renders once a second while `active`, so the cooldown countdown stays current. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+  return active ? now : Date.now();
+}
+
 /**
  * Sticky footer with the two guest-request buttons. Guests have no WebSocket, so
  * status comes from polling, and only while a request is open, which is the
@@ -71,7 +83,8 @@ const POLL_MS = 10_000;
 export function GuestRequestBar() {
   const { t } = useT();
   const state = useGuestRequestStore();
-  const anyOpen = hasOpenRequest(state);
+  const anyOpen = hasLiveRequest(state);
+  const now = useNow(Object.values(state.cooldownUntil).some((u) => (u ?? 0) > Date.now()));
   const barRef = useRef<HTMLDivElement>(null);
 
   // Publish the bar's real height (error line and bottom inset included) so the page padding,
@@ -107,13 +120,14 @@ export function GuestRequestBar() {
     <div ref={barRef} className="guest-request-bar" role="group" aria-label={t('request.group')}>
       {TYPES.map((type) => {
         const phase = phaseOf(state, type);
-        const error = state.errors[type];
+        const wait = Math.ceil(((state.cooldownUntil[type] ?? 0) - now) / 1000);
+        const error = wait > 0 ? t('request.cooldown', { seconds: wait }) : state.errors[type];
         return (
           <div key={type} className="guest-request-slot">
             <button
               type="button"
               className={`guest-request-button guest-request-button--${phase}`}
-              disabled={phase === 'sending' || phase === 'open'}
+              disabled={phase === 'sending' || phase === 'open' || wait > 0}
               aria-busy={phase === 'sending'}
               onClick={() => void state.send(type)}
               aria-live="polite"
