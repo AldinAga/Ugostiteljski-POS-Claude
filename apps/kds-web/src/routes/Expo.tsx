@@ -15,6 +15,7 @@ import styles from './Expo.module.css';
 // NaN in a comparator makes the order undefined; an invalid date counts as oldest.
 const queuedMs = (o: ExpoOrder) => Date.parse(o.oldestQueuedAt) || 0;
 
+// The board is a plain div: Layout already provides the page's one <main>.
 export function Expo() {
   // Behind the gateway there is no Dashboard to go back to.
   const gateway = servedByGateway();
@@ -112,11 +113,11 @@ export function Expo() {
           <h2>Nema narudžbi u pripremi</h2>
         </div>
       ) : (
-        <main className={styles.grid} data-no-select="true">
+        <div className={styles.grid} data-no-select="true">
           {sorted.map((order) => (
             <ExpoCard key={order.orderId} order={order} now={now} />
           ))}
-        </main>
+        </div>
       )}
     </div>
   );

@@ -130,4 +130,10 @@ describe('Expo', () => {
     renderExpo();
     expect(screen.getByLabelText('Nazad na stanice')).toHaveAttribute('href', '/dashboard');
   });
+
+  it('renders no <main> of its own (Layout supplies the only one)', () => {
+    setSync({ orders: [order('A')] });
+    renderExpo();
+    expect(screen.queryByRole('main')).toBeNull();
+  });
 });

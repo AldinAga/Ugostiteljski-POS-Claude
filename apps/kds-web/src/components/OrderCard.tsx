@@ -72,7 +72,11 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
           className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
           onClick={onBump}
           disabled={!target || isBumping}
-          aria-label={ready ? 'Stavka gotova' : `${bumpLabel(item.status)} stavku`}
+          aria-label={
+            ready
+              ? `Stavka gotova: ${item.productName}`
+              : `${bumpLabel(item.status)} stavku ${item.productName}`
+          }
         >
           {isBumping ? '…' : ready ? '✓' : bumpLabel(item.status)}
         </button>

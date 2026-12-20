@@ -80,9 +80,13 @@ export function Dashboard() {
           )}
         </div>
       ) : loading ? (
-        <div className={styles.empty}>Učitavanje…</div>
+        <div className={styles.empty} role="status">
+          Učitavanje…
+        </div>
       ) : error ? (
-        <div className={styles.empty}>{error}</div>
+        <div className={styles.empty} role="alert">
+          {error}
+        </div>
       ) : stations.length === 0 ? (
         <div className={styles.empty}>
           <p>Nema aktivnih kuhinjskih stanica za ovu lokaciju.</p>
