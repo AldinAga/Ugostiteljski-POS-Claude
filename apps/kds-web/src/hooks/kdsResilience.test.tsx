@@ -179,11 +179,12 @@ describe('KDS resilience', () => {
     act(() => cur().close());
     bump.mockRejectedValueOnce(new Error('Network Error'));
     // Offline tap, twice in a row (impatient cook): only one request, state rolled back.
-    const tap = () => useKDSStore.getState().bumpItem('o1', 'o1-i1', 'ready');
+    const tap = (to: 'ready' | 'preparing' = 'ready') =>
+      useKDSStore.getState().bumpItem('o1', 'o1-i1', to);
     let first!: Promise<void>;
     act(() => {
       first = tap();
-      void tap();
+      void tap('preparing'); // differs from the optimistic status, so only the in-flight guard stops it
     });
     await act(async () => {
       await first;
