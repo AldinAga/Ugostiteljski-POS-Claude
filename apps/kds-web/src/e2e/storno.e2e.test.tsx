@@ -111,7 +111,7 @@ describe('Expo: storno', () => {
       screen.getByRole('heading', { name: 'Sto 1' }).closest('article')!
     ).getAllByRole('listitem');
     expect(chips.map((c) => c.textContent)).toEqual(['RostiljSpremno', 'PoslasticeOtkazano']);
-    expect(chips[1].getAttribute('data-ready')).toBe('false');
+    expect(chips[1]!.getAttribute('data-ready')).toBe('false');
   });
 
   it('ignores refundDisposition (stock concern) if the payload ever carries it', async () => {
@@ -119,13 +119,13 @@ describe('Expo: storno', () => {
       ...order('1'),
       refundDisposition: 'return_to_stock',
       stations: [{ ...st('s1', 'preparing', 'Kuhinja'), refundDisposition: 'waste' }],
-    } as ExpoOrder;
+    } as unknown as ExpoOrder;
     replies = [{ orders: [withDisposition] }];
     renderExpo();
     await flush();
 
     const article = screen.getByRole('heading', { name: 'Sto 1' }).closest('article')!;
     expect(article.textContent).not.toMatch(/return_to_stock|waste/);
-    expect(within(article).getAllByRole('listitem')[0].textContent).toBe('KuhinjaU pripremi');
+    expect(within(article).getAllByRole('listitem')[0]!.textContent).toBe('KuhinjaU pripremi');
   });
 });
