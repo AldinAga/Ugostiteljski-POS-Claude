@@ -11,6 +11,7 @@ Cevovod za push je skoro ceo napravljen i ima iskren neuspeh. Nedostaju tri stva
 ## 2. Šta već postoji [PROVERENO]
 
 Backend, `apps/cloud-api/src/modules/notifications/`:
+
 - `notifications.service.ts`: `raiseEvent(event)` je ulaz za proizvođače (pravilo, pa dispatch). Tokeni: `registerPushToken`, `revokePushToken`, `listPushTokens`. Preferencije: `listPreferences`, `setPreference`.
 - `notification-rule-engine.service.ts`: `DEFAULT_RULE_CATALOG` se lazy upisuje po tenantu preko `ensureRule`. Već postoje `cash.difference_above_limit` (in_app+push), `work_shift.opened` i `work_shift.closed` (samo in_app), `guest.request_created` i `sales.daily_summary` (in_app+push). Dedup preko `dedupKey` i `cooldownSeconds`. Zaključana pravila (`isLocked`) zaobilaze preferencije.
 - `notification-dispatch.service.ts`: za svakog primaoca i kanal upisuje red u `notification_deliveries`, pa za push čita `push_tokens` (filter po `tenantId` i `employeeId`, bez opozvanih). Bez tokena odmah upisuje `failed` sa porukom. Bez Redisa koristi `NoopNotificationQueueProvider`, što daje `failed`, ne lažni uspeh.
@@ -19,11 +20,13 @@ Backend, `apps/cloud-api/src/modules/notifications/`:
 - Šema, `apps/cloud-api/src/database/schema/index.ts` (oko reda 2579 i dalje): `notification_rules`, `notification_events`, `notification_deliveries`, `notification_preferences` (po zaposlenom, tipu događaja i kanalu, `enabled`, `minSeverity`), `push_tokens` (jedinstven par `tenantId`+`token`). Pomoćna kolona `locations.timezone` (default `Europe/Belgrade`, red 116).
 
 Proizvođači koji već postoje:
+
 - `apps/cloud-api/src/modules/payments/payment.service.ts`, `closeCashSession` (red 523) poziva `raiseCashDifferenceEvent` posle commit-a, u try/catch. Okida SAMO kad je `varianceMinor !== 0`.
 - `apps/cloud-api/src/modules/shifts/shift.service.ts`, `clockOut` poziva `raiseShiftEvent('work_shift.closed')`. Primaoci nisu zadati, pa idu svi aktivni zaposleni. Kanal je samo in_app.
 - `apps/cloud-api/src/modules/guest-requests/guest-requests.service.ts`, `notifyCreated` je dobar uzorak: primaoci iz `OwnerRecipientsService`, prazna lista znači izlazak (da dispatch ne bi poslao svima), greška samo u `warn`.
 
 Worker, `apps/cloud-worker/src/`:
+
 - `notifications/push-delivery.service.ts`: idempotencija (već `sent`/`delivered` se preskače), ponovno čitanje tokena u trenutku slanja, opoziv mrtvih tokena, `sent` tek kad Expo prihvati, tiket se čuva za kasniju proveru.
 - `notifications/expo-push.provider.ts`: pravi provider, `POST https://exp.host/--/api/v2/push/send`, serije od 100, klasifikacija grešaka (`DeviceNotRegistered` je mrtav token, 429 i 5xx se ponavljaju).
 - `notifications/noop-push.provider.ts`: podrazumevani provider (`PUSH_PROVIDER=noop`), uvek `permanent_failure` sa tekstom `PUSH_NOT_CONFIGURED_ERROR`. To je tačno traženo ponašanje "iskren neuspeh".
@@ -32,6 +35,7 @@ Worker, `apps/cloud-worker/src/`:
 - `workers/NotificationWorker.ts` troši red `notification`. Testovi postoje (`NotificationWorker.test.ts`, `expo-push.provider.test.ts`, `push-receipt-handoff.test.ts` i drugi).
 
 Owner Mobile, `apps/owner-mobile/`:
+
 - `app.config.ts`: `expo-notifications` plugin sa ikonom, `scheme: 'pos-owner'`, `bundleIdentifier` i `package` su `rs.ugostiteljski.owner`, iOS `UIBackgroundModes: remote-notification`. `extra.eas.projectId` se ubacuje samo ako je zadat `EXPO_PUBLIC_EAS_PROJECT_ID`. Nema `googleServicesFile` za Android.
 - `src/push/pushRegistration.ts` i `expoPushDeps.ts`: registracija posle prijave (`AuthContext.tsx` red 54), dozvola, Expo token, `POST /notifications/push-tokens`, brisanje pri odjavi. Bez `projectId` vraća `unavailable: EAS projectId nije podešen` i ne traži token. Android kanal `default` sa `MAX` važnošću. Testovi: `pushRegistration.test.ts`.
 - `src/App.tsx` (red 29): `setNotificationHandler` prikazuje obaveštenja i u prvom planu.
@@ -95,6 +99,7 @@ Predlog za proizvođače (nova izmena, ništa od ovoga još ne postoji):
 Šta već radi: uključi/isključi po tipu događaja i kanalu preko `notification_preferences` (`eventType` ili `*`, `enabled`, `minSeverity`), proverava se u `isChannelAllowed` (`notification-dispatch.service.ts`). Zaključana pravila (fiskalizacija) se ne mogu ugasiti.
 
 Šta dodati:
+
 1. Ekran "Obaveštenja" u Podešavanjima Owner Mobile: prekidač za Nova porudžbina, Zatvorena kasa, Razlika u kasi, Zahtev gosta, Dnevni promet. Zove postojeći `POST /notification-preferences` sa `channel: 'push'`. Nema novog API-ja i nema migracije. Sistemski zaključani tipovi se prikazuju kao uvek uključeni.
 2. Tihi sati: nova tabela ili kolone po zaposlenom (npr. `quiet_hours_start`, `quiet_hours_end`, vremenska zona iz `locations.timezone` ili iz telefona). Potrebna je migracija (`/create-migration`). Ponašanje: u tihim satima push se NE šalje, a `in_app` red ostaje, tako da vlasnik ujutru vidi sve u listi. Zaključana i `critical` obaveštenja prolaze kroz tihe sate. Odluka o telu: red u `notification_deliveries` dobija status `failed` sa porukom `quiet hours`? Ne. To bi bilo lažno kao neuspeh. Predlog: novi jasan razlog u koloni `error` je pogrešan, bolje je ne upisivati push red uopšte i upisati samo in_app (kao što `deliverWebhook` ne upisuje red kad nema endpointa). Odluku uskladiti sa revizorom `fake-success-auditor`.
 3. Grupisanje: za nalet porudžbina (restoran sa 60 porudžbina na sat) pojedinačan push je buka. Predlog za prvi korak: preferencija `minSeverity` plus opcija "samo iznad iznosa X" kroz `notification_rules.conditions` (mehanizam već postoji, vidi komentar u `payment.service.ts` oko reda 586). Sažeti push na svakih N minuta je drugi korak i nije u procenu osnovnog posla.
@@ -113,6 +118,7 @@ Predlog za proizvođače (nova izmena, ništa od ovoga još ne postoji):
 ## 8. Ponašanje kad provider nije podešen
 
 Zadržati postojeće ponašanje i ne dodavati ništa novo:
+
 - `PUSH_PROVIDER=noop` (podrazumevano): `NoopPushProvider` daje `permanent_failure`, `PushDeliveryService` upisuje `notification_deliveries.status='failed'` i `error = PUSH_NOT_CONFIGURED_ERROR`, a job završava kao neuspešan bez ponavljanja. In_app kanal za isti događaj ostaje `delivered`, pa vlasnik i dalje vidi događaj u listi.
 - Nema Redisa: `NoopNotificationQueueProvider` daje `failed` na nivou cloud-api reda.
 - Nema `projectId` u aplikaciji: `registerPush` vraća `unavailable`, token se ne šalje, Podešavanja to pišu na srpskom. Posledica: `push_tokens` je prazan, dispatch upisuje `failed: No active push token registered`.
@@ -131,6 +137,7 @@ Zadržati postojeće ponašanje i ne dodavati ništa novo:
 ## 10. Testovi
 
 Svaki test mora da pada kad se proizvođač ukloni (pravilo `tdd-extras`: bez praznog ulaza, bez očekivanja izvedenog iz predmeta testa).
+
 - `order.service` spec: `sendItemsToKitchen` prvi put zove `raiseEvent` jednom sa `tenantId` porudžbine i `recipientEmployeeIds` samo vlasnika; drugi poziv (ponavljanje offline događaja) ne šalje drugi push; pad `raiseEvent` ne obara slanje u kuhinju; prazna lista vlasnika znači nema poziva.
 - `payment.service.spec`: `closeCashSession` sa razlikom nula ipak diže `cash.session_closed`; sa razlikom ne dobija dva push-a; pad notifikacija ne obara zatvaranje.
 - Rule engine: `ensureRule` pravi `order.created` i `cash.session_closed` iz kataloga sa `channels` `['in_app','push']`.
@@ -146,17 +153,17 @@ Svaki test mora da pada kad se proizvođač ukloni (pravilo `tdd-extras`: bez pr
 
 Procena je za jednog programera uz postojeći obrazac; ne uključuje čekanje na naloge (Apple verifikacija može trajati dane).
 
-| PR | Sadržaj | Procena |
-|----|---------|---------|
-| 0. Van koda (vlasnik) | Expo/EAS, Firebase/FCM, Apple/APNs, `PUSH_PROVIDER=expo` na stagingu, telefon | 2-4 h vlasnikovog rada, 1-5 dana čekanja na Apple |
-| 1. Backend: `order.created` | Katalog, proizvođač u `order.service.ts` (+ uvoz `NotificationsModule`), `url` u `data`, testovi | 6-8 h |
-| 2. Backend: `cash.session_closed` | Katalog, proizvođač u `closeCashSession`, izbegavanje duplog pusha uz razliku, testovi | 3-4 h |
-| 3. Mobilni: dodir otvara ekran | `DeepLinkHandler` hladan start, rute za `order` i `cash`, testovi | 3-4 h |
-| 4. Preferencije u aplikaciji | Ekran u Podešavanjima, `notificationsApi.ts`, testovi | 5-7 h |
-| 5. Tihi sati | Migracija, dispatch, API, ekran, testovi (najveća izmena, uključuje `/create-migration`) | 8-12 h |
-| 6. Build i test na uređaju | `eas build` preview, `google-services.json` kroz EAS secret u `app.config.ts`, provera na staging-u, snimak ekrana za izveštaj | 4-6 h |
-| 7. Pregledi | `ecc:security-review`, `ecc:code-review`, `tenant-isolation-reviewer`, `fake-success-auditor`, `test-vacuity-auditor`, ispravke | 4-6 h |
-| Ukupno kod i test | PR 1-7 | oko 33-47 h |
+| PR                                | Sadržaj                                                                                                                         | Procena                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| 0. Van koda (vlasnik)             | Expo/EAS, Firebase/FCM, Apple/APNs, `PUSH_PROVIDER=expo` na stagingu, telefon                                                   | 2-4 h vlasnikovog rada, 1-5 dana čekanja na Apple |
+| 1. Backend: `order.created`       | Katalog, proizvođač u `order.service.ts` (+ uvoz `NotificationsModule`), `url` u `data`, testovi                                | 6-8 h                                             |
+| 2. Backend: `cash.session_closed` | Katalog, proizvođač u `closeCashSession`, izbegavanje duplog pusha uz razliku, testovi                                          | 3-4 h                                             |
+| 3. Mobilni: dodir otvara ekran    | `DeepLinkHandler` hladan start, rute za `order` i `cash`, testovi                                                               | 3-4 h                                             |
+| 4. Preferencije u aplikaciji      | Ekran u Podešavanjima, `notificationsApi.ts`, testovi                                                                           | 5-7 h                                             |
+| 5. Tihi sati                      | Migracija, dispatch, API, ekran, testovi (najveća izmena, uključuje `/create-migration`)                                        | 8-12 h                                            |
+| 6. Build i test na uređaju        | `eas build` preview, `google-services.json` kroz EAS secret u `app.config.ts`, provera na staging-u, snimak ekrana za izveštaj  | 4-6 h                                             |
+| 7. Pregledi                       | `ecc:security-review`, `ecc:code-review`, `tenant-isolation-reviewer`, `fake-success-auditor`, `test-vacuity-auditor`, ispravke | 4-6 h                                             |
+| Ukupno kod i test                 | PR 1-7                                                                                                                          | oko 33-47 h                                       |
 
 Preporučen redosled isporuke: PR 1 i 2 zajedno čine funkcionalnu vrednost (vlasnik dobija obe vrste obaveštenja), PR 3 ih čini upotrebljivim, PR 4 i 5 su podešavanja koja se mogu uvesti posle prve probe. Minimalni put do prvog pravog pusha: PR 0 + PR 1 + PR 2 + PR 3 + PR 6 (oko 20-26 h koda).
 
