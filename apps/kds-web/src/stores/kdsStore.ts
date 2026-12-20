@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { BoardOrder, BoardResponse, BumpTarget } from '@/types/kds';
+import { BoardOrder, BoardResponse, BumpTarget, ItemStatus } from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
 
@@ -25,6 +25,8 @@ interface KDSState {
   lastUpdatedAt: number | null;
   /** ID-jevi stavki koje su trenutno u bump-u (onemogući dvostruki tap). */
   bumpingIds: string[];
+  /** Bump u letu: ciljni status + zadnji status koji je server javio (za rollback). */
+  pendingBumps: Record<string, { to: BumpTarget; from: ItemStatus }>;
   /** Prekid komunikacije → prikaži u UI. */
   error: string | null;
 
@@ -52,6 +54,11 @@ interface KDSState {
   recallItem: (orderId: string, itemId: string, reason?: string) => Promise<void>;
 }
 
+function finishBump(s: KDSState, itemId: string) {
+  const { [itemId]: _done, ...pendingBumps } = s.pendingBumps;
+  return { bumpingIds: s.bumpingIds.filter((id) => id !== itemId), pendingBumps };
+}
+
 export const useKDSStore = create<KDSState>()((set, get) => ({
   stationId: null,
   stationName: null,
@@ -62,6 +69,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   wsConnected: false,
   lastUpdatedAt: null,
   bumpingIds: [],
+  pendingBumps: {},
   error: null,
 
   setStation: (station) =>
@@ -84,6 +92,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       wsConnected: false,
       lastUpdatedAt: null,
       bumpingIds: [],
+      pendingBumps: {},
     }),
 
   setConnected: (connected) => set({ isConnected: connected }),
@@ -93,7 +102,20 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   setError: (error) => set({ error }),
 
   setBoard: (board) => {
-    const { orders } = board;
+    const prev = get();
+    // A snapshot older than an unconfirmed bump must not undo the cook's tap: keep the optimistic
+    // status, but remember what the server said so a failed bump rolls back to that, not to a
+    // status captured before the snapshot.
+    const pendingBumps = { ...prev.pendingBumps };
+    const orders = board.orders.map((o) => ({
+      ...o,
+      items: o.items.map((i) => {
+        const pending = pendingBumps[i.id];
+        if (!pending) return i;
+        pendingBumps[i.id] = { ...pending, from: i.status };
+        return { ...i, status: pending.to };
+      }),
+    }));
     // Sortiraj narudžbe: starije prvo (najduže čekanje), urgent prvi.
     const sorted = [...orders].sort((a, b) => {
       const aUrgent = a.type === 'urgent' ? 0 : 1;
@@ -102,7 +124,6 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       return (a.elapsedSeconds ?? 0) - (b.elapsedSeconds ?? 0);
     });
 
-    const prev = get();
     const prevOrderIds = new Set(prev.orders.map((o) => o.orderId));
     const newOrderIds = new Set(sorted.map((o) => o.orderId));
 
@@ -115,6 +136,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
     set({
       orders: sorted,
+      pendingBumps,
       lastUpdatedAt: Date.now(),
       stationName: board.station?.name ?? prev.stationName,
       stationCode: board.station?.code ?? prev.stationCode,
@@ -147,6 +169,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // Optimistička promjena + označi kao u bump-u.
     set((s) => ({
       bumpingIds: [...s.bumpingIds, itemId],
+      pendingBumps: { ...s.pendingBumps, [itemId]: { to: toStatus, from: fromStatus } },
       orders: s.orders.map((o) =>
         o.orderId === orderId
           ? {
@@ -161,22 +184,25 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
-      // Poništi optimističku promjenu.
-      set((s) => ({
-        orders: s.orders.map((o) =>
-          o.orderId === orderId
-            ? {
-                ...o,
-                items: o.items.map((i) => (i.id === itemId ? { ...i, status: fromStatus } : i)),
-              }
-            : o
-        ),
-      }));
-      set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
+      // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
+      set((s) => {
+        const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
+        return {
+          orders: s.orders.map((o) =>
+            o.orderId === orderId
+              ? {
+                  ...o,
+                  items: o.items.map((i) => (i.id === itemId ? { ...i, status: rollbackTo } : i)),
+                }
+              : o
+          ),
+        };
+      });
+      set((s) => finishBump(s, itemId));
       return;
     }
 
-    set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
+    set((s) => finishBump(s, itemId));
   },
 
   recallItem: async (orderId, itemId, reason) => {
