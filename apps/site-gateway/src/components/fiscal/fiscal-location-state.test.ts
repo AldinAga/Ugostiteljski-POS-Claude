@@ -129,6 +129,12 @@ describe('FiscalLocationState', () => {
     expect(state.verdict()).toEqual({ real: false, reason: 'demo' });
   });
 
+  it('an answer stamped in the future (clock was behind when stored) is expired, never live', () => {
+    state.record(false);
+    clock -= 60_000;
+    expect(state.verdict()).toEqual({ real: false, reason: 'expired' });
+  });
+
   it('an unreadable timestamp is expired, never live', () => {
     db.prepare(
       `INSERT INTO fiscal_provider_mode (id, is_demo, confirmed_at) VALUES (1, 0, 'garbage')`
@@ -217,6 +223,28 @@ describe('FiscalizationService with a real-provider profile', () => {
     expect(doc.status).toBe('failed_retryable');
     expect(doc.invoice_number).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('waiting for the cloud spends no attempts, so the receipt is still issued after many cycles', async () => {
+    const held = await service.issue(input('o-long-wait'));
+    // 12 cycles is well past the retry limit (5); each one must leave the document waiting.
+    for (let i = 0; i < 12; i++) {
+      db.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(held.id);
+      await service.tick();
+    }
+    const waiting = service.getById(held.id)!;
+    expect(waiting.status).toBe('failed_retryable');
+    expect(waiting.attempt_count).toBe(0);
+    const logged = db
+      .prepare(`SELECT COUNT(*) AS n FROM fiscal_attempts WHERE fiscal_document_id = ?`)
+      .get(held.id) as { n: number };
+    expect(logged.n).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    state.record(false);
+    db.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(held.id);
+    await service.tick();
+    expect(service.getById(held.id)!.invoice_number).toBe('REAL-1');
   });
 
   it('a held document goes out for real once the cloud confirms live', async () => {

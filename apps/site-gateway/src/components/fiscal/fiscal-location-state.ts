@@ -16,10 +16,24 @@ import type Database from 'better-sqlite3';
  * How long a confirmed live answer keeps counting without a fresh one. 72 h bridges a weekend
  * outage of the internet link, which must not stop a real restaurant from fiscalizing. Past it the
  * gateway is treated as unconfirmed again.
- * shortcut: compared against the local clock, so setting the clock back extends it; move to the
- * licence manager's trusted clock if that ever matters.
+ * shortcut: compared against the local clock, so setting the clock FORWARD ends it early (safe) and
+ * a clock that was behind when the answer was stored reads as expired; move to the licence
+ * manager's trusted clock if that ever matters.
  */
 export const LIVE_STATUS_TTL_MS = 72 * 60 * 60 * 1000;
+
+/**
+ * Thrown when the gateway has no usable demo/live answer. It is NOT a delivery failure: no request
+ * was made, so the document must wait without spending one of its attempts.
+ */
+export class FiscalModeUnconfirmedError extends Error {
+  constructor(readonly reason: 'unconfirmed' | 'expired') {
+    super(
+      'Fiskalni režim nepoznat: cloud nije potvrdio da je lokacija stvarna; račun čeka potvrdu'
+    );
+    this.name = 'FiscalModeUnconfirmedError';
+  }
+}
 
 /**
  * Reads the cloud's `{ isDemo, fiscalProvider }` answer into "is this gateway demo". Live only when
@@ -63,8 +77,10 @@ export class FiscalLocationState {
     if (!row) return { real: false, reason: 'unconfirmed' };
     if (row.is_demo === 1) return { real: false, reason: 'demo' };
     const age = this.now() - Date.parse(row.confirmed_at);
-    // NaN (unreadable timestamp) fails the comparison, so it lands on 'expired'.
-    if (!(age <= LIVE_STATUS_TTL_MS)) return { real: false, reason: 'expired' };
+    // NaN (unreadable timestamp) fails the comparison, so it lands on 'expired'. A negative age
+    // means the clock was behind when the answer was stored (wrong RTC at boot); it must not
+    // read as "fresh" and extend the window, so it is treated as expired too.
+    if (!(age >= 0 && age <= LIVE_STATUS_TTL_MS)) return { real: false, reason: 'expired' };
     return { real: true };
   }
 

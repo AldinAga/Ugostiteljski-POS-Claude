@@ -40,7 +40,10 @@ import type {
 import { FiscalProviderError } from './types.js';
 import { MockFiscalizationProvider } from './mock-provider.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
-import { FiscalLocationState } from './fiscal-location-state.js';
+import { FiscalLocationState, FiscalModeUnconfirmedError } from './fiscal-location-state.js';
+
+/** How often a document waiting for the cloud's demo/live answer is looked at again (= the pull interval). */
+const MODE_HOLD_DELAY_MS = 60_000;
 import { inFlightWork } from '../../core/in-flight.js';
 
 // Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
@@ -838,14 +841,10 @@ export class FiscalizationService {
           return (this.forcedMock ??= new MockFiscalizationProvider());
         }
         // Not confirmed or confirmation too old: the location may be a real restaurant, and a
-        // MOCK- document there would look like a fiscal receipt that never was. Hold the document
-        // (retryable) until the cloud answers instead of faking success.
+        // MOCK- document there would look like a fiscal receipt that never was. attemptById holds
+        // the document, without spending an attempt, until the cloud answers.
         this.warnForcedOnce(profile, verdict.reason);
-        throw new FiscalProviderError(
-          'Fiskalni režim nepoznat: cloud nije potvrdio da je lokacija stvarna; račun čeka potvrdu',
-          true,
-          'LOCATION_STATE_UNCONFIRMED'
-        );
+        throw new FiscalModeUnconfirmedError(verdict.reason);
       }
       this.forcedWarned.delete(profile.id);
     }
@@ -955,6 +954,10 @@ export class FiscalizationService {
       this.recordAttempt(doc.id, attemptCount, requestJson, 200, null);
       if (this.succeed(doc.id, result)) this.enqueueOutboxEvent(doc);
     } catch (error) {
+      if (error instanceof FiscalModeUnconfirmedError) {
+        this.holdUntilModeKnown(doc.id, error.message);
+        return;
+      }
       // Any non-package throw (a stray runtime error) stays retryable. The package itself now maps a
       // 2xx without an invoice number, including a null body, to a terminal FiscalProviderError.
       const err = isFiscalProviderError(error)
@@ -966,6 +969,22 @@ export class FiscalizationService {
       this.recordAttempt(doc.id, attemptCount, requestJson, err.httpStatus ?? null, err.message);
       this.fail(doc.id, attemptCount, err.message, err.retryable);
     }
+  }
+
+  /**
+   * Parks a document while the cloud has not said whether this gateway is demo or live. No request
+   * was made, so attempt_count and the attempt log stay untouched: counting this wait would push
+   * the first receipts of a real restaurant into failed_terminal after the retry limit, which is
+   * exactly the outage this guard must survive. The status guard keeps a racing attempt's result.
+   */
+  private holdUntilModeKnown(documentId: string, message: string): void {
+    const nextAttemptAt = new Date(Date.now() + MODE_HOLD_DELAY_MS).toISOString();
+    this.db
+      .prepare(
+        `UPDATE fiscal_documents SET status = 'failed_retryable', last_error = ?, next_attempt_at = ?
+          WHERE id = ? AND status IN ('pending', 'failed_retryable')`
+      )
+      .run(message, nextAttemptAt, documentId);
   }
 
   private recordAttempt(
