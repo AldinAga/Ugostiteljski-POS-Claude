@@ -9,6 +9,7 @@ import { useCartStore } from '@/stores/cart';
 import { formatMinor } from '@/utils/money';
 import { useT } from '@/i18n';
 import { useAnnouncement } from '@/hooks/useAnnouncement';
+import { OfflineBar } from '@/components/OfflineBar';
 
 function PlusIcon() {
   return (
@@ -210,6 +211,7 @@ export function MenuPage() {
         <span className="guest-header-table">{session.tableLabel}</span>
       </header>
 
+      <OfflineBar />
       {catalogError && (
         <div className="banner banner--error" role="alert">
           {catalogError}

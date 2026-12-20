@@ -54,6 +54,9 @@ const sr = {
   'cart.sending': 'Slanje…',
   'cart.submit': 'Pošalji narudžbinu ({count}) · {total}',
   'cart.submitFailed': 'Slanje narudžbine nije uspelo.',
+  'offline.banner': 'Nema internet veze. Meni možete da pregledate, a korpa ostaje sačuvana.',
+  'order.retry.network':
+    'Nema veze sa serverom. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
 
   'options.pickOne': 'Izaberite jedno',
   'options.optional': 'Opciono',
@@ -134,6 +137,10 @@ const en: Record<MessageKey, string> = {
   'cart.sending': 'Sending…',
   'cart.submit': 'Send order ({count}) · {total}',
   'cart.submitFailed': 'Could not send the order.',
+  'offline.banner':
+    'No internet connection. You can keep browsing the menu and your cart stays saved.',
+  'order.retry.network':
+    'Could not reach the server. Your cart is saved. Try again; the order will not be duplicated.',
 
   'options.pickOne': 'Choose one',
   'options.optional': 'Optional',
@@ -215,6 +222,10 @@ const de: Record<MessageKey, string> = {
   'cart.sending': 'Wird gesendet…',
   'cart.submit': 'Bestellung senden ({count}) · {total}',
   'cart.submitFailed': 'Die Bestellung konnte nicht gesendet werden.',
+  'offline.banner':
+    'Keine Internetverbindung. Sie können die Speisekarte weiter ansehen, der Warenkorb bleibt gespeichert.',
+  'order.retry.network':
+    'Server nicht erreichbar. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
 
   'options.pickOne': 'Eine Option wählen',
   'options.optional': 'Optional',
