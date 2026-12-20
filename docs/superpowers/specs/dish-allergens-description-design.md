@@ -75,22 +75,22 @@ Tri izmene, sve aditivne.
 **4.1 Šifarnik (fiksan skup, 14 šifara EU).** Živi u kodu, ne u bazi, u `packages/contracts` (procena: tamo već stoje deljeni tipovi),
 da ga dele cloud-api, admin-web i guest-web.
 
-| Šifra | SR | EN | DE |
-| --- | --- | --- | --- |
-| `gluten` | Gluten (žitarice) | Gluten (cereals) | Gluten (Getreide) |
-| `crustaceans` | Rakovi | Crustaceans | Krebstiere |
-| `eggs` | Jaja | Eggs | Eier |
-| `fish` | Riba | Fish | Fisch |
-| `peanuts` | Kikiriki | Peanuts | Erdnüsse |
-| `soy` | Soja | Soy | Soja |
-| `milk` | Mleko (laktoza) | Milk (lactose) | Milch (Laktose) |
-| `tree_nuts` | Orašasti plodovi | Tree nuts | Schalenfrüchte |
-| `celery` | Celer | Celery | Sellerie |
-| `mustard` | Senf | Mustard | Senf |
-| `sesame` | Susam | Sesame | Sesam |
-| `sulphites` | Sumpor-dioksid i sulfiti | Sulphur dioxide and sulphites | Schwefeldioxid und Sulfite |
-| `lupin` | Lupina | Lupin | Lupinen |
-| `molluscs` | Mekušci | Molluscs | Weichtiere |
+| Šifra         | SR                       | EN                            | DE                         |
+| ------------- | ------------------------ | ----------------------------- | -------------------------- |
+| `gluten`      | Gluten (žitarice)        | Gluten (cereals)              | Gluten (Getreide)          |
+| `crustaceans` | Rakovi                   | Crustaceans                   | Krebstiere                 |
+| `eggs`        | Jaja                     | Eggs                          | Eier                       |
+| `fish`        | Riba                     | Fish                          | Fisch                      |
+| `peanuts`     | Kikiriki                 | Peanuts                       | Erdnüsse                   |
+| `soy`         | Soja                     | Soy                           | Soja                       |
+| `milk`        | Mleko (laktoza)          | Milk (lactose)                | Milch (Laktose)            |
+| `tree_nuts`   | Orašasti plodovi         | Tree nuts                     | Schalenfrüchte             |
+| `celery`      | Celer                    | Celery                        | Sellerie                   |
+| `mustard`     | Senf                     | Mustard                       | Senf                       |
+| `sesame`      | Susam                    | Sesame                        | Sesam                      |
+| `sulphites`   | Sumpor-dioksid i sulfiti | Sulphur dioxide and sulphites | Schwefeldioxid und Sulfite |
+| `lupin`       | Lupina                   | Lupin                         | Lupinen                    |
+| `molluscs`    | Mekušci                  | Molluscs                      | Weichtiere                 |
 
 Nazivi u tabeli su moj predlog prevoda i treba ih proveriti kod osobe koja zna propise (otvoreno pitanje 3).
 
@@ -104,10 +104,10 @@ Nazivi u tabeli su moj predlog prevoda i treba ih proveriti kod osobe koja zna p
 
 Tri stanja po artiklu, izvedena a ne čuvana:
 
-| Stanje | Uslov | Gost vidi |
-| --- | --- | --- |
-| nepoznato | `allergens_declared_at IS NULL` | "Podaci o alergenima nisu uneti" |
-| deklarisano | nije `NULL` | lista "Sadrži", lista "Može da sadrži tragove", a "Ne sadrži" samo ako je i lista prazna |
+| Stanje      | Uslov                           | Gost vidi                                                                                |
+| ----------- | ------------------------------- | ---------------------------------------------------------------------------------------- |
+| nepoznato   | `allergens_declared_at IS NULL` | "Podaci o alergenima nisu uneti"                                                         |
+| deklarisano | nije `NULL`                     | lista "Sadrži", lista "Može da sadrži tragove", a "Ne sadrži" samo ako je i lista prazna |
 
 Kod deklarisanog artikla svaki alergen je sadrži, tragovi ili nije naveden; "nije naveden" se gostu ne prikazuje kao pojedinačna
 tvrdnja, nego samo kao jedna rečenica o artiklu u celini, uz upozorenje iz odeljka 8.
@@ -234,10 +234,12 @@ Predlog teksta za stanje "nepoznato":
 ## 12. Redosled implementacije (više PR-ova)
 
 PR 1: sadržaj bez baze (čist kod).
+
 - `packages/contracts`: `ALLERGEN_CODES`, tip `AllergenCode`, funkcija `normalizeLegacyAllergen` (mapira `egg` na `eggs`, `milk` ostaje, itd.).
 - Unit testovi za šifarnik. Ništa drugo ne zavisi od baze.
 
 PR 2: migracija (samo chat 9 piše). Ovaj spec nudi sadržaj, ne fajl.
+
 - Sledeći slobodan broj je procena `0066`; chat 9 proverava pre pisanja. Stil `0017_kds_sla_alert_marker.sql`, `IF NOT EXISTS`,
   `--> statement-breakpoint`, unos u `meta/_journal.json`, bez `drizzle-kit generate`.
 
