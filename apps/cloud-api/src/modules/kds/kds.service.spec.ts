@@ -314,6 +314,75 @@ describe('KdsService', () => {
     });
   });
 
+  // Split bill / plaćanje po stavkama vs. kuhinjski ekran (docs/analysis/kds-split-bill-impact.md).
+  // Plaćeno ne sme da sakrije jelo koje je još u pripremi.
+  describe('getBoard — plaćena stavka u pripremi', () => {
+    async function boardFor(orderOverrides: Partial<any>) {
+      const ticket = {
+        id: 'ticket-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        sourceOrderId: 'order-1',
+        status: 'preparing',
+        sentAt: new Date(),
+      };
+      const ticketItem = {
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        nameSnapshot: 'Pica Margarita',
+        quantitySnapshot: 1,
+        modifierSnapshot: [],
+        courseSnapshot: 1,
+        displayOrderSnapshot: 1,
+        status: 'preparing',
+        queuedAt: new Date(),
+      };
+      const db = makeDb({
+        selectRows: (t: any) => {
+          if (t === schema.kitchenStations) return [makeStationRow()];
+          if (t === schema.productionTickets) return [ticket];
+          if (t === schema.orders) return [makeOrderRow(orderOverrides)];
+          if (t === schema.productionTicketItems) return [ticketItem];
+          return [];
+        },
+      });
+      return new KdsService(db).getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
+    }
+
+    it('delimično plaćen račun (split) ostaje na board-u sa stavkom u pripremi', async () => {
+      const board = await boardFor({
+        status: 'in_progress',
+        totalMinor: 200000,
+        paidMinor: 100000,
+      });
+      expect(board.orders).toHaveLength(1);
+      expect(board.orders[0].items.map((i: any) => i.id)).toEqual(['item-1']);
+      expect(board.orders[0].items[0].status).toBe('preparing');
+    });
+
+    // ZNAN RIZIK, nije popravljen (backend vodi drugi chat): potpuno plaćen račun postaje
+    // 'closed', a getBoard prima samo 'sent'/'in_progress', pa jelo u pripremi nestaje sa ekrana
+    // (i bumpItem odbija 'closed'). `it.failing` prolazi dok je rizik prisutan; kad se backend
+    // popravi test pocrveni, i tada ga treba pretvoriti u običan `it`.
+    it.failing(
+      'potpuno plaćen (closed) račun sa stavkom u pripremi ostaje na board-u',
+      async () => {
+        const board = await boardFor({
+          status: 'closed',
+          totalMinor: 200000,
+          paidMinor: 200000,
+        });
+        expect(board.orders).toHaveLength(1);
+      }
+    );
+  });
+
   describe('bumpItem', () => {
     // `itemStatus` je interni ProductionTicketItem status ('queued'|'preparing'|'ready').
     // 'queued' je ekvivalent starog order_items.status === 'sent'.
