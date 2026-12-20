@@ -35,8 +35,28 @@ const WAREHOUSE_TYPES: Record<string, string> = {
   other: 'Ostalo',
 };
 
-const inputClass = 'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
-const primaryButtonClass = 'btn-primary';
+const inputClass =
+  'min-h-10 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+const primaryButtonClass = 'btn-primary min-h-10';
+const stateClass = 'text-center text-gray-600 dark:text-gray-400';
+const actionClass =
+  'inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600';
+
+// aria-invalid + a link to the shared error message for a field that failed validation.
+function fieldProps(invalid: string[], key: string) {
+  return invalid.includes(key)
+    ? { 'aria-invalid': true as const, 'aria-describedby': 'magacin-error' }
+    : {};
+}
+
+function FormError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <p id="magacin-error" role="alert" className="mb-4 text-sm text-red-700 dark:text-red-400">
+      {message}
+    </p>
+  );
+}
 
 export default function MagacinPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
@@ -71,7 +91,8 @@ export default function MagacinPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-500 text-on-primary' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
+            aria-pressed={tab === key}
+            className={`min-h-10 rounded-lg px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 ${tab === key ? 'bg-primary-500 text-on-primary' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
           >
             {label}
           </button>
@@ -81,7 +102,13 @@ export default function MagacinPage() {
       {tab === 'warehouses' && <WarehousesTab tenantId={tenantId} />}
       {tab === 'suppliers' && <SuppliersTab tenantId={tenantId} />}
       {tab === 'products' && (
-        <ProductsTab tenantId={tenantId} warehouses={warehouses} products={products} />
+        <ProductsTab
+          tenantId={tenantId}
+          warehouses={warehouses}
+          products={products}
+          productsLoading={productsQuery.isLoading}
+          productsError={productsQuery.isError}
+        />
       )}
       {tab === 'movements' && (
         <MovementsTab tenantId={tenantId} warehouses={warehouses} products={products} />
@@ -99,6 +126,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Warehouse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<string[]>([]);
 
   const enabled = Boolean(tenantId);
   const warehousesQuery = useWarehouses(tenantId, { enabled });
@@ -112,6 +140,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setInvalid([]);
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') ?? '').trim();
     const code = String(form.get('code') ?? '').trim();
@@ -119,6 +148,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
     const locationId = String(form.get('locationId') ?? '') || undefined;
 
     if (!editing && (!name || !code)) {
+      setInvalid(['name', 'code'].filter((f) => !String(form.get(f) ?? '').trim()));
       setError('Naziv i šifra su obavezni.');
       return;
     }
@@ -179,26 +209,35 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
         )}
       </div>
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      <FormError message={error} />
 
       {canManage && showForm && (
         <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
           <input
             name="name"
+            {...fieldProps(invalid, 'name')}
             defaultValue={editing?.name ?? ''}
             required
+            aria-label="Naziv"
             placeholder="Naziv (npr. Centralno skladište)"
             className={inputClass}
           />
           <input
             name="code"
+            {...fieldProps(invalid, 'code')}
             defaultValue={editing?.code ?? ''}
             required
             disabled={!!editing}
+            aria-label="Šifra"
             placeholder="Šifra (npr. SKL)"
             className={`${inputClass} disabled:opacity-60`}
           />
-          <select name="type" defaultValue={editing?.type ?? 'storage'} className={inputClass}>
+          <select
+            name="type"
+            aria-label="Tip skladišta"
+            defaultValue={editing?.type ?? 'storage'}
+            className={inputClass}
+          >
             {Object.entries(WAREHOUSE_TYPES).map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
@@ -207,6 +246,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
           </select>
           <select
             name="locationId"
+            aria-label="Lokacija"
             defaultValue={editing?.locationId ?? ''}
             disabled={!!editing}
             className={`${inputClass} disabled:opacity-60`}
@@ -228,18 +268,37 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
 
       <div className="overflow-x-auto admin-card">
         {warehousesQuery.isLoading ? (
-          <p className="p-6 text-center text-gray-500">Učitavanje…</p>
+          <p role="status" className={`p-6 ${stateClass}`}>
+            Učitavanje…
+          </p>
+        ) : warehousesQuery.isError ? (
+          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati skladišta.
+          </p>
         ) : warehouses.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">Nema skladišta. Kreirajte prvo.</p>
+          <p role="status" className={`p-6 ${stateClass}`}>
+            Nema skladišta. Kreirajte prvo.
+          </p>
         ) : (
           <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <caption className="sr-only">Skladišta</caption>
+            <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-400">
               <tr>
-                <th className="px-4 py-3">Naziv</th>
-                <th className="px-4 py-3">Šifra</th>
-                <th className="px-4 py-3">Tip</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3" />
+                <th scope="col" className="px-4 py-3">
+                  Naziv
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Šifra
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Tip
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Status
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  <span className="sr-only">Radnje</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -253,7 +312,9 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
                   <td className="px-4 py-3">
                     <span
                       className={
-                        warehouse.isActive ? 'text-green-600' : 'text-gray-400 dark:text-gray-500'
+                        warehouse.isActive
+                          ? 'text-green-700 dark:text-green-400'
+                          : 'text-gray-600 dark:text-gray-400'
                       }
                     >
                       {warehouse.isActive ? 'Aktivno' : 'Neaktivno'}
@@ -264,7 +325,8 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
                       <>
                         <button
                           type="button"
-                          className="text-primary-600 hover:underline"
+                          aria-label={`Uredi ${warehouse.name}`}
+                          className={`${actionClass} text-primary-700 dark:text-primary-400`}
                           onClick={() => {
                             setEditing(warehouse);
                             setShowForm(true);
@@ -274,7 +336,8 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
                         </button>
                         <button
                           type="button"
-                          className="ml-3 text-red-600 hover:underline"
+                          aria-label={`${warehouse.isActive ? 'Deaktiviraj' : 'Aktiviraj'} ${warehouse.name}`}
+                          className={`${actionClass} ml-3 text-red-700 dark:text-red-400`}
                           onClick={() => toggleActive(warehouse)}
                         >
                           {warehouse.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
@@ -304,6 +367,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Supplier | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<string[]>([]);
 
   const enabled = Boolean(tenantId);
   const suppliersQuery = useSuppliers(tenantId, { enabled });
@@ -315,6 +379,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setInvalid([]);
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') ?? '').trim();
     const code = String(form.get('code') ?? '').trim();
@@ -328,6 +393,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
     const isPreferred = form.get('isPreferred') === 'on';
 
     if (!editing && (!name || !code)) {
+      setInvalid(['name', 'code'].filter((f) => !String(form.get(f) ?? '').trim()));
       setError('Naziv i šifra su obavezni.');
       return;
     }
@@ -399,34 +465,40 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
         )}
       </div>
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      <FormError message={error} />
 
       {canManage && showForm && (
         <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3">
           <input
             name="name"
+            {...fieldProps(invalid, 'name')}
             defaultValue={editing?.name ?? ''}
             required
+            aria-label="Naziv dobavljača"
             placeholder="Naziv dobavljača"
             className={inputClass}
           />
           <input
             name="code"
+            {...fieldProps(invalid, 'code')}
             defaultValue={editing?.code ?? ''}
             required
             disabled={!!editing}
+            aria-label="Šifra"
             placeholder="Šifra"
             className={`${inputClass} disabled:opacity-60`}
           />
           <input
             name="taxId"
             defaultValue={editing?.taxId ?? ''}
+            aria-label="PIB"
             placeholder="PIB"
             className={inputClass}
           />
           <input
             name="contactName"
             defaultValue={editing?.contactName ?? ''}
+            aria-label="Kontakt osoba"
             placeholder="Kontakt osoba"
             className={inputClass}
           />
@@ -434,18 +506,21 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
             name="contactEmail"
             type="email"
             defaultValue={editing?.contactEmail ?? ''}
+            aria-label="Email"
             placeholder="Email"
             className={inputClass}
           />
           <input
             name="contactPhone"
             defaultValue={editing?.contactPhone ?? ''}
+            aria-label="Telefon"
             placeholder="Telefon"
             className={inputClass}
           />
           <input
             name="paymentTerms"
             defaultValue={editing?.paymentTerms ?? ''}
+            aria-label="Uslovi plaćanja"
             placeholder="Uslovi plaćanja (npr. 30 dana)"
             className={inputClass}
           />
@@ -454,6 +529,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
             type="number"
             min="0"
             defaultValue={editing?.leadTimeDays ?? ''}
+            aria-label="Rok isporuke"
             placeholder="Rok isporuke (dani)"
             className={inputClass}
           />
@@ -475,19 +551,40 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
 
       <div className="overflow-x-auto admin-card">
         {suppliersQuery.isLoading ? (
-          <p className="p-6 text-center text-gray-500">Učitavanje…</p>
+          <p role="status" className={`p-6 ${stateClass}`}>
+            Učitavanje…
+          </p>
+        ) : suppliersQuery.isError ? (
+          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati dobavljače.
+          </p>
         ) : suppliers.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">Nema dobavljača. Kreirajte prvog.</p>
+          <p role="status" className={`p-6 ${stateClass}`}>
+            Nema dobavljača. Kreirajte prvog.
+          </p>
         ) : (
           <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <caption className="sr-only">Dobavljači</caption>
+            <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-400">
               <tr>
-                <th className="px-4 py-3">Naziv</th>
-                <th className="px-4 py-3">Šifra</th>
-                <th className="px-4 py-3">Kontakt</th>
-                <th className="px-4 py-3">Rok isporuke</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3" />
+                <th scope="col" className="px-4 py-3">
+                  Naziv
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Šifra
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Kontakt
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Rok isporuke
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Status
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  <span className="sr-only">Radnje</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -511,7 +608,9 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
                   <td className="px-4 py-3">
                     <span
                       className={
-                        supplier.isActive ? 'text-green-600' : 'text-gray-400 dark:text-gray-500'
+                        supplier.isActive
+                          ? 'text-green-700 dark:text-green-400'
+                          : 'text-gray-600 dark:text-gray-400'
                       }
                     >
                       {supplier.isActive ? 'Aktivan' : 'Neaktivan'}
@@ -522,7 +621,8 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
                       <>
                         <button
                           type="button"
-                          className="text-primary-600 hover:underline"
+                          aria-label={`Uredi ${supplier.name}`}
+                          className={`${actionClass} text-primary-700 dark:text-primary-400`}
                           onClick={() => {
                             setEditing(supplier);
                             setShowForm(true);
@@ -532,7 +632,8 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
                         </button>
                         <button
                           type="button"
-                          className="ml-3 text-red-600 hover:underline"
+                          aria-label={`${supplier.isActive ? 'Deaktiviraj' : 'Aktiviraj'} ${supplier.name}`}
+                          className={`${actionClass} ml-3 text-red-700 dark:text-red-400`}
                           onClick={() => toggleActive(supplier)}
                         >
                           {supplier.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
@@ -558,10 +659,14 @@ function ProductsTab({
   tenantId,
   warehouses,
   products,
+  productsLoading,
+  productsError,
 }: {
   tenantId: string;
   warehouses: Warehouse[];
   products: InventoryProduct[];
+  productsLoading: boolean;
+  productsError: boolean;
 }) {
   const canCreate = usePermission(PERMISSIONS.INVENTORY_ITEM_CREATE);
   const canUpdate = usePermission(PERMISSIONS.INVENTORY_ITEM_UPDATE);
@@ -570,6 +675,7 @@ function ProductsTab({
   const [editing, setEditing] = useState<InventoryProduct | null>(null);
   const [balanceFor, setBalanceFor] = useState<InventoryProduct | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<string[]>([]);
 
   const enabled = Boolean(tenantId);
   const unitsQuery = useUnitsOfMeasure(tenantId, { enabled });
@@ -581,6 +687,7 @@ function ProductsTab({
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setInvalid([]);
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') ?? '').trim();
     const unitOfMeasureId = String(form.get('unitOfMeasureId') ?? '');
@@ -597,6 +704,7 @@ function ProductsTab({
     const isTracked = form.get('isTracked') !== 'off';
 
     if (!editing && (!name || !unitOfMeasureId)) {
+      setInvalid(['name', 'unitOfMeasureId'].filter((f) => !String(form.get(f) ?? '').trim()));
       setError('Naziv i jedinica mere su obavezni.');
       return;
     }
@@ -647,6 +755,7 @@ function ProductsTab({
     event.preventDefault();
     if (!balanceFor) return;
     setError(null);
+    setInvalid([]);
     const form = new FormData(event.currentTarget);
     const warehouseId = String(form.get('warehouseId') ?? '');
     const quantityOnHand = Number(form.get('quantityOnHand') ?? 0);
@@ -654,6 +763,7 @@ function ProductsTab({
     const costMinor = costMinorRaw ? Math.round(Number(costMinorRaw)) : undefined;
 
     if (!warehouseId) {
+      setInvalid(['warehouseId']);
       setError('Izaberite skladište za početno stanje.');
       return;
     }
@@ -687,14 +797,16 @@ function ProductsTab({
         )}
       </div>
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      <FormError message={error} />
 
       {(canCreate || canUpdate) && showForm && (
         <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3">
           <input
             name="name"
+            {...fieldProps(invalid, 'name')}
             defaultValue={editing?.name ?? ''}
             required
+            aria-label="Naziv artikla"
             placeholder="Naziv artikla (sirovina)"
             className={inputClass}
           />
@@ -702,23 +814,28 @@ function ProductsTab({
             name="sku"
             defaultValue={editing?.sku ?? ''}
             disabled={!!editing}
+            aria-label="Šifra"
             placeholder="Šifra (SKU)"
             className={`${inputClass} disabled:opacity-60`}
           />
           <input
             name="barcode"
             defaultValue={editing?.barcode ?? ''}
+            aria-label="Barkod"
             placeholder="Barkod"
             className={inputClass}
           />
           <input
             name="category"
             defaultValue={editing?.category ?? ''}
+            aria-label="Kategorija"
             placeholder="Kategorija"
             className={inputClass}
           />
           <select
             name="unitOfMeasureId"
+            aria-label="Jedinica mere"
+            {...fieldProps(invalid, 'unitOfMeasureId')}
             defaultValue={editing?.unitOfMeasureId ?? ''}
             required
             className={inputClass}
@@ -736,6 +853,7 @@ function ProductsTab({
             min="0"
             step="1"
             defaultValue={editing?.purchasePriceMinor ?? 0}
+            aria-label="Nabavna cena"
             placeholder="Nabavna cena (para)"
             className={inputClass}
           />
@@ -745,6 +863,7 @@ function ProductsTab({
             min="0"
             step="1"
             defaultValue={editing?.defaultCostMinor ?? 0}
+            aria-label="Podrazumevana cena koštanja"
             placeholder="Podrazumevana cena koštanja (para)"
             className={inputClass}
           />
@@ -754,6 +873,7 @@ function ProductsTab({
             min="0"
             step="any"
             defaultValue={editing?.reorderLevel ?? ''}
+            aria-label="Prag za porudžbinu"
             placeholder="Prag za porudžbinu"
             className={inputClass}
           />
@@ -763,6 +883,7 @@ function ProductsTab({
             min="0"
             step="any"
             defaultValue={editing?.reorderQuantity ?? ''}
+            aria-label="Predložena količina porudžbine"
             placeholder="Predložena količina porudžbine"
             className={inputClass}
           />
@@ -789,19 +910,44 @@ function ProductsTab({
       )}
 
       <div className="overflow-x-auto admin-card">
-        {products.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">Nema artikala. Kreirajte prvi.</p>
+        {productsLoading ? (
+          <p role="status" className={`p-6 ${stateClass}`}>
+            Učitavanje…
+          </p>
+        ) : productsError ? (
+          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati artikle.
+          </p>
+        ) : products.length === 0 ? (
+          <p role="status" className={`p-6 ${stateClass}`}>
+            Nema artikala. Kreirajte prvi.
+          </p>
         ) : (
           <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <caption className="sr-only">Artikli</caption>
+            <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-400">
               <tr>
-                <th className="px-4 py-3">Naziv</th>
-                <th className="px-4 py-3">Šifra</th>
-                <th className="px-4 py-3">JM</th>
-                <th className="px-4 py-3">Nabavna cena</th>
-                <th className="px-4 py-3">Prag porudžbine</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3" />
+                <th scope="col" className="px-4 py-3">
+                  Naziv
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Šifra
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  JM
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Nabavna cena
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Prag porudžbine
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Status
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  <span className="sr-only">Radnje</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -821,7 +967,9 @@ function ProductsTab({
                   <td className="px-4 py-3">
                     <span
                       className={
-                        product.isActive ? 'text-green-600' : 'text-gray-400 dark:text-gray-500'
+                        product.isActive
+                          ? 'text-green-700 dark:text-green-400'
+                          : 'text-gray-600 dark:text-gray-400'
                       }
                     >
                       {product.isActive ? 'Aktivan' : 'Neaktivan'}
@@ -831,7 +979,8 @@ function ProductsTab({
                     {canUpdate && (
                       <button
                         type="button"
-                        className="text-primary-600 hover:underline"
+                        aria-label={`Uredi ${product.name}`}
+                        className={`${actionClass} text-primary-700 dark:text-primary-400`}
                         onClick={() => {
                           setEditing(product);
                           setShowForm(true);
@@ -843,7 +992,8 @@ function ProductsTab({
                     {canSetOpeningBalance && (
                       <button
                         type="button"
-                        className="ml-3 text-primary-600 hover:underline"
+                        aria-label={`Početno stanje ${product.name}`}
+                        className={`${actionClass} ml-3 text-primary-700 dark:text-primary-400`}
                         onClick={() => setBalanceFor(product)}
                       >
                         Početno stanje
@@ -861,12 +1011,21 @@ function ProductsTab({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={onSetOpeningBalance}
-            className="w-full max-w-sm space-y-3 rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="opening-balance-title"
+            className="max-h-[90vh] w-full max-w-sm space-y-3 overflow-y-auto rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
           >
-            <h2 className="font-semibold text-gray-900 dark:text-white">
+            <h2 id="opening-balance-title" className="font-semibold text-gray-900 dark:text-white">
               Početno stanje — {balanceFor.name}
             </h2>
-            <select name="warehouseId" required className={`${inputClass} w-full`}>
+            <select
+              name="warehouseId"
+              required
+              aria-label="Skladište"
+              {...fieldProps(invalid, 'warehouseId')}
+              className={`${inputClass} w-full`}
+            >
               <option value="">Skladište</option>
               {warehouses.map((w) => (
                 <option key={w.id} value={w.id}>
@@ -876,10 +1035,12 @@ function ProductsTab({
             </select>
             <input
               name="quantityOnHand"
+              {...fieldProps(invalid, 'quantityOnHand')}
               type="number"
               min="0"
               step="any"
               required
+              aria-label="Količina na stanju"
               placeholder="Količina na stanju"
               className={`${inputClass} w-full`}
             />
@@ -888,6 +1049,7 @@ function ProductsTab({
               type="number"
               min="0"
               step="1"
+              aria-label="Cena koštanja"
               placeholder="Cena koštanja (para, opciono)"
               className={`${inputClass} w-full`}
             />
@@ -895,7 +1057,7 @@ function ProductsTab({
               <button
                 type="button"
                 onClick={() => setBalanceFor(null)}
-                className="rounded border px-4 py-2 text-sm dark:border-gray-600"
+                className="min-h-10 rounded border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
               >
                 Otkaži
               </button>
@@ -934,6 +1096,7 @@ function MovementsTab({
 }) {
   const canRecord = usePermission(PERMISSIONS.INVENTORY_ADJUSTMENT_CREATE);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<string[]>([]);
   const [filterWarehouse, setFilterWarehouse] = useState('');
   const [filterProduct, setFilterProduct] = useState('');
 
@@ -954,12 +1117,21 @@ function MovementsTab({
   async function onAdjustment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setInvalid([]);
     const form = new FormData(event.currentTarget);
     const inventoryProductId = String(form.get('inventoryProductId') ?? '');
     const warehouseId = String(form.get('warehouseId') ?? '');
     const quantityDelta = Number(form.get('quantityDelta') ?? 0);
     const reason = String(form.get('reason') ?? '').trim();
     if (!inventoryProductId || !warehouseId || !quantityDelta || !reason) {
+      setInvalid(
+        [
+          !inventoryProductId && 'adj.inventoryProductId',
+          !warehouseId && 'adj.warehouseId',
+          !quantityDelta && 'adj.quantityDelta',
+          !reason && 'adj.reason',
+        ].filter((f): f is string => Boolean(f))
+      );
       setError('Artikal, skladište, količina i razlog su obavezni za korekciju.');
       return;
     }
@@ -979,12 +1151,21 @@ function MovementsTab({
   async function onWastage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setInvalid([]);
     const form = new FormData(event.currentTarget);
     const inventoryProductId = String(form.get('inventoryProductId') ?? '');
     const warehouseId = String(form.get('warehouseId') ?? '');
     const quantityWasted = Number(form.get('quantityWasted') ?? 0);
     const reason = String(form.get('reason') ?? '').trim();
     if (!inventoryProductId || !warehouseId || !quantityWasted || !reason) {
+      setInvalid(
+        [
+          !inventoryProductId && 'waste.inventoryProductId',
+          !warehouseId && 'waste.warehouseId',
+          !quantityWasted && 'waste.quantityWasted',
+          !reason && 'waste.reason',
+        ].filter((f): f is string => Boolean(f))
+      );
       setError('Artikal, skladište, količina i razlog su obavezni za otpis.');
       return;
     }
@@ -999,16 +1180,26 @@ function MovementsTab({
   async function onTransfer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setInvalid([]);
     const form = new FormData(event.currentTarget);
     const inventoryProductId = String(form.get('inventoryProductId') ?? '');
     const fromWarehouseId = String(form.get('fromWarehouseId') ?? '');
     const toWarehouseId = String(form.get('toWarehouseId') ?? '');
     const quantity = Number(form.get('quantity') ?? 0);
     if (!inventoryProductId || !fromWarehouseId || !toWarehouseId || !quantity) {
+      setInvalid(
+        [
+          !inventoryProductId && 'tr.inventoryProductId',
+          !fromWarehouseId && 'tr.fromWarehouseId',
+          !toWarehouseId && 'tr.toWarehouseId',
+          !quantity && 'tr.quantity',
+        ].filter((f): f is string => Boolean(f))
+      );
       setError('Artikal, oba skladišta i količina su obavezni za transfer.');
       return;
     }
     if (fromWarehouseId === toWarehouseId) {
+      setInvalid(['tr.fromWarehouseId', 'tr.toWarehouseId']);
       setError('Izvorno i odredišno skladište moraju biti različiti.');
       return;
     }
@@ -1049,27 +1240,48 @@ function MovementsTab({
 
   return (
     <div>
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      <FormError message={error} />
 
       {canRecord && (
         <div className="mb-6 grid gap-4 md:grid-cols-3">
           <form onSubmit={onAdjustment} className="space-y-2 admin-card p-4">
             <h2 className="font-semibold text-gray-900 dark:text-white">Korekcija stanja</h2>
-            <select name="inventoryProductId" required className={`${inputClass} w-full`}>
+            <select
+              name="inventoryProductId"
+              required
+              aria-label="Artikal za korekciju"
+              {...fieldProps(invalid, 'adj.inventoryProductId')}
+              className={`${inputClass} w-full`}
+            >
               {productOptions}
             </select>
-            <select name="warehouseId" required className={`${inputClass} w-full`}>
+            <select
+              name="warehouseId"
+              required
+              aria-label="Skladište za korekciju"
+              {...fieldProps(invalid, 'adj.warehouseId')}
+              className={`${inputClass} w-full`}
+            >
               {warehouseOptions}
             </select>
             <input
               name="quantityDelta"
+              {...fieldProps(invalid, 'adj.quantityDelta')}
               type="number"
               step="any"
               required
+              aria-label="Promena"
               placeholder="Promena (+ ili -)"
               className={`${inputClass} w-full`}
             />
-            <input name="reason" required placeholder="Razlog" className={`${inputClass} w-full`} />
+            <input
+              name="reason"
+              required
+              aria-label="Razlog korekcije"
+              {...fieldProps(invalid, 'adj.reason')}
+              placeholder="Razlog"
+              className={`${inputClass} w-full`}
+            />
             <button type="submit" className={`${primaryButtonClass} w-full`}>
               Zabeleži korekciju
             </button>
@@ -1077,24 +1289,40 @@ function MovementsTab({
 
           <form onSubmit={onWastage} className="space-y-2 admin-card p-4">
             <h2 className="font-semibold text-gray-900 dark:text-white">Otpis</h2>
-            <select name="inventoryProductId" required className={`${inputClass} w-full`}>
+            <select
+              name="inventoryProductId"
+              required
+              aria-label="Artikal za otpis"
+              {...fieldProps(invalid, 'waste.inventoryProductId')}
+              className={`${inputClass} w-full`}
+            >
               {productOptions}
             </select>
-            <select name="warehouseId" required className={`${inputClass} w-full`}>
+            <select
+              name="warehouseId"
+              required
+              aria-label="Skladište za otpis"
+              {...fieldProps(invalid, 'waste.warehouseId')}
+              className={`${inputClass} w-full`}
+            >
               {warehouseOptions}
             </select>
             <input
               name="quantityWasted"
+              {...fieldProps(invalid, 'waste.quantityWasted')}
               type="number"
               min="0"
               step="any"
               required
+              aria-label="Otpisana količina"
               placeholder="Otpisana količina"
               className={`${inputClass} w-full`}
             />
             <input
               name="reason"
               required
+              aria-label="Razlog otpisa"
+              {...fieldProps(invalid, 'waste.reason')}
               placeholder="Razlog (kvar, lom…)"
               className={`${inputClass} w-full`}
             />
@@ -1110,21 +1338,41 @@ function MovementsTab({
             <h2 className="font-semibold text-gray-900 dark:text-white">
               Transfer između skladišta
             </h2>
-            <select name="inventoryProductId" required className={`${inputClass} w-full`}>
+            <select
+              name="inventoryProductId"
+              required
+              aria-label="Artikal za transfer"
+              {...fieldProps(invalid, 'tr.inventoryProductId')}
+              className={`${inputClass} w-full`}
+            >
               {productOptions}
             </select>
-            <select name="fromWarehouseId" required className={`${inputClass} w-full`}>
+            <select
+              name="fromWarehouseId"
+              required
+              aria-label="Izvorno skladište"
+              {...fieldProps(invalid, 'tr.fromWarehouseId')}
+              className={`${inputClass} w-full`}
+            >
               {warehouseOptions}
             </select>
-            <select name="toWarehouseId" required className={`${inputClass} w-full`}>
+            <select
+              name="toWarehouseId"
+              required
+              aria-label="Odredišno skladište"
+              {...fieldProps(invalid, 'tr.toWarehouseId')}
+              className={`${inputClass} w-full`}
+            >
               {warehouseOptions}
             </select>
             <input
               name="quantity"
+              {...fieldProps(invalid, 'tr.quantity')}
               type="number"
               min="0"
               step="any"
               required
+              aria-label="Količina"
               placeholder="Količina"
               className={`${inputClass} w-full`}
             />
@@ -1138,8 +1386,9 @@ function MovementsTab({
       <div className="admin-card p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-gray-900 dark:text-white">Istorija prometa</h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <select
+              aria-label="Filter po skladištu"
               value={filterWarehouse}
               onChange={(e) => setFilterWarehouse(e.target.value)}
               className={inputClass}
@@ -1147,6 +1396,7 @@ function MovementsTab({
               {warehouseOptions}
             </select>
             <select
+              aria-label="Filter po artiklu"
               value={filterProduct}
               onChange={(e) => setFilterProduct(e.target.value)}
               className={inputClass}
@@ -1156,19 +1406,30 @@ function MovementsTab({
           </div>
         </div>
         {movementsQuery.isLoading ? (
-          <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+          <p role="status" className={`py-6 ${stateClass}`}>
+            Učitavanje…
+          </p>
+        ) : movementsQuery.isError ? (
+          <p role="alert" className="py-6 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati promet zaliha.
+          </p>
         ) : movements.length === 0 ? (
-          <p className="py-6 text-center text-gray-500">Nema zabeleženog prometa.</p>
+          <p role="status" className={`py-6 ${stateClass}`}>
+            Nema zabeleženog prometa.
+          </p>
         ) : (
           <table className="min-w-full text-left text-sm">
+            <caption className="sr-only">Istorija prometa zaliha</caption>
             <thead>
-              <tr className="border-b text-gray-500">
-                <th className="py-2">Datum</th>
-                <th>Tip</th>
-                <th>Artikal</th>
-                <th>Skladište</th>
-                <th>Količina</th>
-                <th>Napomena</th>
+              <tr className="border-b text-gray-600 dark:text-gray-400">
+                <th scope="col" className="py-2">
+                  Datum
+                </th>
+                <th scope="col">Tip</th>
+                <th scope="col">Artikal</th>
+                <th scope="col">Skladište</th>
+                <th scope="col">Količina</th>
+                <th scope="col">Napomena</th>
               </tr>
             </thead>
             <tbody>
