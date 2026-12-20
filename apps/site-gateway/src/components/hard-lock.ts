@@ -160,6 +160,15 @@ export class HardLockManager {
         reason: `Licenca nije aktivirana.${licence.activationError ? ` ${licence.activationError}` : ''}`,
       };
     }
+    if (licence.state === 'INVALID' && licence.reason === 'root_keyset_invalid') {
+      return {
+        isLocked: true,
+        reasonCode: 'ENTITLEMENT_MISSING',
+        reason:
+          'Pinovani skup ključeva (CENTRAL_ADMIN_ROOT_KEYSET) nije ispravan, pa se licenca ne može proveriti. ' +
+          'Ispravite ga (izlaz GET /v1/keys) i pokrenite gateway ponovo.',
+      };
+    }
     if (licence.state === 'INVALID') {
       return {
         isLocked: true,
