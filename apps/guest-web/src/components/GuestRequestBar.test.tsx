@@ -40,20 +40,22 @@ describe('GuestRequestBar cooldown', () => {
     act(() => {
       useGuestRequestStore.setState({ cooldownUntil: { call_waiter: Date.now() + 42_000 } });
     });
-    const alert = host.querySelector('[role="alert"]');
+    const alert = host.querySelector('.guest-request-error');
     expect(alert?.textContent).toContain('42 s');
+    // A per-second countdown must not be a live alert, or screen readers repeat it every tick.
+    expect(alert?.getAttribute('role')).toBeNull();
     expect(callButton().disabled).toBe(true);
     expect(callButton().textContent).toBe('Pozovi konobara');
 
     await act(async () => {
       vi.advanceTimersByTime(10_000);
     });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('32 s');
+    expect(host.querySelector('.guest-request-error')?.textContent).toContain('32 s');
 
     await act(async () => {
       vi.advanceTimersByTime(33_000);
     });
-    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('.guest-request-error')).toBeNull();
     expect(callButton().disabled).toBe(false);
   });
 });

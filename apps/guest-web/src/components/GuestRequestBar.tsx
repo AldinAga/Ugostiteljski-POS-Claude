@@ -136,7 +136,9 @@ export function GuestRequestBar() {
               <span>{buttonLabel(type, phase)}</span>
             </button>
             {error && (
-              <p className="guest-request-error" role="alert">
+              // The countdown changes every second; under role="alert" a screen reader would
+              // re-announce it each tick, so only real errors are alerts.
+              <p className="guest-request-error" role={wait > 0 ? undefined : 'alert'}>
                 {error}
               </p>
             )}
