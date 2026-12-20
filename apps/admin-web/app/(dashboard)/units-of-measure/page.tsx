@@ -20,6 +20,11 @@ function trimTrailingZeros(value: string): string {
   return /^-?\d+\.\d+$/.test(value) ? value.replace(/\.?0+$/, '') : value;
 }
 
+const inputClass =
+  'min-h-10 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+const actionClass =
+  'inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600';
+
 export default function UnitsOfMeasurePage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
   // Every write on /inventory/units-of-measure is behind
@@ -28,6 +33,7 @@ export default function UnitsOfMeasurePage() {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<UnitOfMeasure | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<string[]>([]);
 
   const unitsQuery = useUnitsOfMeasure(tenantId, { enabled: Boolean(tenantId) });
   const createUnit = useCreateUnitOfMeasure();
@@ -39,6 +45,7 @@ export default function UnitsOfMeasurePage() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setInvalid([]);
     const unitForm = event.currentTarget;
     const form = new FormData(unitForm);
     const code = String(form.get('code') ?? '').trim();
@@ -51,6 +58,7 @@ export default function UnitsOfMeasurePage() {
       : undefined;
 
     if (!code || !name || !abbreviation) {
+      setInvalid(['code', 'name', 'abbreviation'].filter((f) => !String(form.get(f) ?? '').trim()));
       setError('Kod, naziv i skraćenica su obavezni.');
       return;
     }
@@ -102,7 +110,7 @@ export default function UnitsOfMeasurePage() {
                 setEditing(null);
                 setShowForm((open) => !open);
               }}
-              className="btn-primary"
+              className="btn-primary min-h-10"
             >
               {showForm ? 'Zatvori' : 'Nova jedinica mere'}
             </button>
@@ -110,7 +118,11 @@ export default function UnitsOfMeasurePage() {
         }
       />
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && (
+        <p id="unit-error" role="alert" className="mb-4 text-sm text-red-700 dark:text-red-400">
+          {error}
+        </p>
+      )}
 
       {canManage && showForm && (
         <form
@@ -120,36 +132,40 @@ export default function UnitsOfMeasurePage() {
         >
           <input
             name="code"
+            aria-label="Kod"
+            aria-invalid={invalid.includes('code') || undefined}
+            aria-describedby={invalid.includes('code') ? 'unit-error' : undefined}
             defaultValue={editing?.code ?? ''}
             required
             placeholder="Kod (npr. kg, g, pcs)"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            className={inputClass}
           />
           <input
             name="name"
+            aria-label="Naziv"
+            aria-invalid={invalid.includes('name') || undefined}
+            aria-describedby={invalid.includes('name') ? 'unit-error' : undefined}
             defaultValue={editing?.name ?? ''}
             required
             placeholder="Naziv (npr. Kilogram)"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            className={inputClass}
           />
           <input
             name="abbreviation"
+            aria-label="Skraćenica"
+            aria-invalid={invalid.includes('abbreviation') || undefined}
+            aria-describedby={invalid.includes('abbreviation') ? 'unit-error' : undefined}
             defaultValue={editing?.abbreviation ?? ''}
             required
             placeholder="Skraćenica (npr. kg)"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            className={inputClass}
           />
           {editing ? (
-            <p className="rounded border px-3 py-2 dark:border-gray-600">
+            <p className="rounded border px-3 py-2 dark:border-gray-600 dark:text-gray-200">
               Tip: {editing.type ? unitTypeLabel(editing.type) : '—'}
             </p>
           ) : (
-            <select
-              name="type"
-              defaultValue="count"
-              aria-label="Tip"
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-            >
+            <select name="type" defaultValue="count" aria-label="Tip" className={inputClass}>
               {Object.entries(UNIT_TYPE_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
@@ -159,12 +175,14 @@ export default function UnitsOfMeasurePage() {
           )}
           <input
             name="baseUnitId"
+            aria-label="Bazna jedinica mere (ID)"
             defaultValue={editing?.baseUnitId ?? ''}
             placeholder="Bazna jedinica mere (ID)"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            className={inputClass}
           />
           <input
             name="conversionFactor"
+            aria-label="Faktor konverzije"
             type="number"
             step="any"
             defaultValue={
@@ -173,10 +191,10 @@ export default function UnitsOfMeasurePage() {
                 : ''
             }
             placeholder="Faktor konverzije"
-            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            className={inputClass}
           />
           <div className="md:col-span-2">
-            <button type="submit" className="btn-primary">
+            <button type="submit" className="btn-primary min-h-10">
               {editing ? 'Spremi izmene' : 'Kreiraj jedinicu mere'}
             </button>
           </div>
@@ -185,20 +203,43 @@ export default function UnitsOfMeasurePage() {
 
       <div className="overflow-x-auto admin-card">
         {unitsQuery.isLoading ? (
-          <p className="p-6 text-center text-gray-500">Učitavanje…</p>
+          <p role="status" className="p-6 text-center text-gray-600 dark:text-gray-400">
+            Učitavanje…
+          </p>
+        ) : unitsQuery.isError ? (
+          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati jedinice mere.
+          </p>
         ) : units.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">Nema jedinica mere. Kreirajte prvu.</p>
+          <p role="status" className="p-6 text-center text-gray-600 dark:text-gray-400">
+            Nema jedinica mere. Kreirajte prvu.
+          </p>
         ) : (
           <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <caption className="sr-only">Jedinice mere</caption>
+            <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-400">
               <tr>
-                <th className="px-4 py-3">Kod</th>
-                <th className="px-4 py-3">Naziv</th>
-                <th className="px-4 py-3">Skraćenica</th>
-                <th className="px-4 py-3">Tip</th>
-                <th className="px-4 py-3">Bazna JM</th>
-                <th className="px-4 py-3">Faktor</th>
-                <th className="px-4 py-3" />
+                <th scope="col" className="px-4 py-3">
+                  Kod
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Naziv
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Skraćenica
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Tip
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Bazna JM
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Faktor
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  <span className="sr-only">Radnje</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -217,7 +258,8 @@ export default function UnitsOfMeasurePage() {
                       <>
                         <button
                           type="button"
-                          className="text-primary-600 hover:underline"
+                          aria-label={`Uredi ${unit.name}`}
+                          className={`${actionClass} text-primary-700 dark:text-primary-400`}
                           onClick={() => {
                             setEditing(unit);
                             setShowForm(true);
@@ -227,7 +269,8 @@ export default function UnitsOfMeasurePage() {
                         </button>
                         <button
                           type="button"
-                          className="ml-2 text-red-600 hover:underline"
+                          aria-label={`Obriši ${unit.name}`}
+                          className={`${actionClass} ml-2 text-red-700 dark:text-red-400`}
                           onClick={() => onDelete(unit.id)}
                         >
                           Obriši

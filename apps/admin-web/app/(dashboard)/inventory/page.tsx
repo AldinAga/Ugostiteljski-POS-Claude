@@ -7,7 +7,10 @@ import { formatMinorAmount, formatQuantity } from '@/lib/money';
 import { PageHeader } from '@/components/PageHeader';
 import type { StockLevelItem, InventoryMovement } from '@/types';
 
-const inputClass = 'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+const inputClass =
+  'min-h-10 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+
+const stateClass = 'p-6 text-center text-gray-600 dark:text-gray-400';
 
 type StockStatus = 'OK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'NEGATIVE';
 
@@ -90,6 +93,7 @@ export default function InventoryDashboardPage() {
     [items]
   );
 
+  const summaryKnown = !stockLevelsQuery.isLoading && !stockLevelsQuery.isError;
   const summary = useMemo(() => {
     const active = enriched.filter((e) => e.item.isActive);
     return {
@@ -122,20 +126,39 @@ export default function InventoryDashboardPage() {
       <PageHeader title="Lager" description="Pregled trenutnog stanja zaliha po artiklima." />
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <SummaryCard label="Aktivnih artikala" value={summary.totalActive} tone="default" />
-        <SummaryCard label="Ispod minimuma" value={summary.belowMinimum} tone="amber" />
-        <SummaryCard label="Nema na stanju" value={summary.atZero} tone="gray" />
-        <SummaryCard label="Negativno stanje" value={summary.negative} tone="red" />
+        <SummaryCard
+          label="Aktivnih artikala"
+          value={summaryKnown ? summary.totalActive : null}
+          tone="default"
+        />
+        <SummaryCard
+          label="Ispod minimuma"
+          value={summaryKnown ? summary.belowMinimum : null}
+          tone="amber"
+        />
+        <SummaryCard
+          label="Nema na stanju"
+          value={summaryKnown ? summary.atZero : null}
+          tone="gray"
+        />
+        <SummaryCard
+          label="Negativno stanje"
+          value={summaryKnown ? summary.negative : null}
+          tone="red"
+        />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <input
+          type="search"
+          aria-label="Pretraga artikala"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Pretraga (naziv, šifra, barkod)"
           className={`${inputClass} w-64`}
         />
         <select
+          aria-label="Status zalihe"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as '' | StockStatus)}
           className={inputClass}
@@ -149,6 +172,7 @@ export default function InventoryDashboardPage() {
         </select>
         {categories.length > 0 && (
           <select
+            aria-label="Kategorija"
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
             className={inputClass}
@@ -162,6 +186,7 @@ export default function InventoryDashboardPage() {
           </select>
         )}
         <select
+          aria-label="Aktivnost artikla"
           value={activeFilter}
           onChange={(e) => setActiveFilter(e.target.value as 'active' | 'inactive' | 'all')}
           className={inputClass}
@@ -174,23 +199,46 @@ export default function InventoryDashboardPage() {
 
       <div className="overflow-x-auto admin-card">
         {stockLevelsQuery.isLoading ? (
-          <p className="p-6 text-center text-gray-500">Učitavanje…</p>
+          <p role="status" className={stateClass}>
+            Učitavanje…
+          </p>
         ) : stockLevelsQuery.isError ? (
-          <p className="p-6 text-center text-red-600">Greška pri učitavanju stanja zaliha.</p>
+          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+            Greška pri učitavanju stanja zaliha.
+          </p>
         ) : filtered.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">Nema artikala koji odgovaraju filterima.</p>
+          <p role="status" className={stateClass}>
+            Nema artikala koji odgovaraju filterima.
+          </p>
         ) : (
           <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <caption className="sr-only">Stanje zaliha po artiklima</caption>
+            <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-400">
               <tr>
-                <th className="px-4 py-3">Artikal</th>
-                <th className="px-4 py-3">Šifra</th>
-                <th className="px-4 py-3">Kategorija</th>
-                <th className="px-4 py-3">JM</th>
-                <th className="px-4 py-3">Na stanju</th>
-                <th className="px-4 py-3">Minimum</th>
-                <th className="px-4 py-3">Prosečna cena</th>
-                <th className="px-4 py-3">Status</th>
+                <th scope="col" className="px-4 py-3">
+                  Artikal
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Šifra
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Kategorija
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  JM
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Na stanju
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Minimum
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Prosečna cena
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Status
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -201,7 +249,17 @@ export default function InventoryDashboardPage() {
                   onClick={() => setDetailItem(item)}
                 >
                   <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
-                    {item.name}
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDetailItem(item);
+                      }}
+                      className="inline-flex min-h-10 items-center rounded text-left hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+                    >
+                      {item.name}
+                    </button>
                   </td>
                   <td className="px-4 py-3">{item.sku ?? '—'}</td>
                   <td className="px-4 py-3">{item.category ?? '—'}</td>
@@ -249,7 +307,7 @@ function SummaryCard({
   tone,
 }: {
   label: string;
-  value: number;
+  value: number | null;
   tone: 'default' | 'amber' | 'gray' | 'red';
 }) {
   const toneClass =
@@ -263,7 +321,7 @@ function SummaryCard({
   return (
     <div className="admin-card p-4">
       <p className="text-xs text-gray-500 dark:text-gray-400">{label}</p>
-      <p className={`mt-1 text-2xl font-bold ${toneClass}`}>{value}</p>
+      <p className={`mt-1 text-2xl font-bold ${toneClass}`}>{value ?? '—'}</p>
     </div>
   );
 }
@@ -292,10 +350,20 @@ function StockItemDetailModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-3xl rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stock-detail-title"
+        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
+      >
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{item.name}</h2>
+            <h2
+              id="stock-detail-title"
+              className="text-lg font-semibold text-gray-900 dark:text-white"
+            >
+              {item.name}
+            </h2>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               {item.sku ? `Šifra: ${item.sku}` : ''} {item.category ? `· ${item.category}` : ''}
             </p>
@@ -303,7 +371,7 @@ function StockItemDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded border px-3 py-1.5 text-sm dark:border-gray-600"
+            className="min-h-10 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
           >
             Zatvori
           </button>
@@ -337,22 +405,31 @@ function StockItemDetailModal({
         </div>
 
         <h3 className="mb-2 font-semibold text-gray-900 dark:text-white">Istorija prometa</h3>
-        <div className="max-h-80 overflow-y-auto admin-card p-3">
+        <div className="max-h-80 overflow-auto admin-card p-3">
           {movementsQuery.isLoading ? (
-            <p className="py-4 text-center text-gray-500">Učitavanje…</p>
+            <p role="status" className="py-4 text-center text-gray-600 dark:text-gray-400">
+              Učitavanje…
+            </p>
+          ) : movementsQuery.isError ? (
+            <p role="alert" className="py-4 text-center text-red-700 dark:text-red-400">
+              Greška pri učitavanju prometa.
+            </p>
           ) : movements.length === 0 ? (
-            <p className="py-4 text-center text-gray-500">
+            <p role="status" className="py-4 text-center text-gray-600 dark:text-gray-400">
               Nema zabeleženog prometa za ovaj artikal.
             </p>
           ) : (
             <table className="min-w-full text-left text-sm">
+              <caption className="sr-only">Istorija prometa za {item.name}</caption>
               <thead>
-                <tr className="border-b text-gray-500">
-                  <th className="py-2">Datum</th>
-                  <th>Tip</th>
-                  <th>Promena</th>
-                  <th>Referenca</th>
-                  <th>Napomena</th>
+                <tr className="border-b text-gray-600 dark:text-gray-400">
+                  <th scope="col" className="py-2">
+                    Datum
+                  </th>
+                  <th scope="col">Tip</th>
+                  <th scope="col">Promena</th>
+                  <th scope="col">Referenca</th>
+                  <th scope="col">Napomena</th>
                 </tr>
               </thead>
               <tbody>
