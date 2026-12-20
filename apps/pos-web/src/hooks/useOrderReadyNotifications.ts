@@ -4,6 +4,7 @@ import { useCartStore } from '@/stores/cart';
 import { useNotificationStore } from '@/stores/notifications';
 import {
   announceGuestRequest,
+  guestRequestToastKey,
   retractGuestRequest,
   useGuestRequestsStore,
   type GuestRequest,
@@ -51,6 +52,7 @@ export function useOrderReadyNotifications(): void {
         wsRef.current = ws;
 
         ws.onopen = () => {
+          useGuestRequestsStore.getState().setLive(true);
           ws.send(buildAuthMessage(ticket));
           ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }));
           // Same socket, independent subscription (KdsGateway ClientState).
@@ -70,7 +72,14 @@ export function useOrderReadyNotifications(): void {
               return;
             }
             if (message.type === 'guest-request:acknowledged') {
-              retractGuestRequest((message.payload as GuestRequest).id);
+              const request = message.payload as GuestRequest;
+              retractGuestRequest(request.id, request);
+              return;
+            }
+            if (message.type === 'guest-request:closed') {
+              const id = (message.payload as GuestRequest).id;
+              useGuestRequestsStore.getState().receiveClosed(id);
+              useNotificationStore.getState().removeToastsByKey(guestRequestToastKey(id));
               return;
             }
             if (message.type !== 'order:ready') return;
@@ -82,6 +91,7 @@ export function useOrderReadyNotifications(): void {
           }
         };
         ws.onclose = () => {
+          useGuestRequestsStore.getState().setLive(false);
           wsRef.current = null;
           if (!stoppedRef.current) timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS);
         };
@@ -102,6 +112,7 @@ export function useOrderReadyNotifications(): void {
       timerRef.current = null;
       wsRef.current?.close();
       wsRef.current = null;
+      useGuestRequestsStore.getState().setLive(false);
     };
   }, [isAuthenticated, resolveLocationId, addToast]);
 }

@@ -13,6 +13,9 @@ import {
   type GuestRequest,
 } from './guestRequests';
 
+// Staff text follows the device language; pin Serbian so these assertions are deterministic.
+Object.defineProperty(navigator, 'language', { value: 'sr-RS', configurable: true });
+
 const get = apiClient.get as unknown as ReturnType<typeof vi.fn>;
 const post = apiClient.post as unknown as ReturnType<typeof vi.fn>;
 
@@ -141,5 +144,76 @@ describe('guest requests store (pos-web)', () => {
       o: req('o', { createdAt: '2026-09-26T10:01:00Z' }),
     });
     expect(list.map((r) => r.id)).toEqual(['o', 'n']);
+  });
+
+  describe('Gotovo (close)', () => {
+    beforeEach(() => useGuestRequestsStore.setState({ closeUnavailable: false, live: false }));
+
+    it('an acknowledged request is kept as taken until closed, then it is gone everywhere', async () => {
+      useGuestRequestsStore.getState().receiveCreated(req('a'));
+      post.mockResolvedValueOnce({});
+      await useGuestRequestsStore.getState().acknowledge('a');
+      expect(Object.keys(useGuestRequestsStore.getState().open)).toEqual([]);
+      expect(Object.keys(useGuestRequestsStore.getState().taken)).toEqual(['a']);
+
+      post.mockResolvedValueOnce({});
+      expect(await useGuestRequestsStore.getState().close('a')).toBe('closed');
+      expect(post).toHaveBeenCalledWith('/guest-requests/a/close');
+      expect(useGuestRequestsStore.getState().taken).toEqual({});
+      // A late acknowledged push must not bring it back.
+      useGuestRequestsStore
+        .getState()
+        .receiveAcknowledged('a', req('a', { status: 'acknowledged' }));
+      expect(useGuestRequestsStore.getState().taken).toEqual({});
+    });
+
+    it('409 counts as already closed; other failures keep the request', async () => {
+      useGuestRequestsStore.getState().receiveAcknowledged('a', req('a'));
+      useGuestRequestsStore.getState().receiveAcknowledged('b', req('b'));
+      post.mockRejectedValueOnce(httpError(409));
+      expect(await useGuestRequestsStore.getState().close('a')).toBe('closed');
+      post.mockRejectedValueOnce(httpError(503));
+      expect(await useGuestRequestsStore.getState().close('b')).toBe('failed');
+      expect(Object.keys(useGuestRequestsStore.getState().taken)).toEqual(['b']);
+    });
+
+    it('404 means the feature is off: hide Gotovo and drop taken requests', async () => {
+      useGuestRequestsStore.getState().receiveAcknowledged('a', req('a'));
+      post.mockRejectedValueOnce(httpError(404));
+      expect(await useGuestRequestsStore.getState().close('a')).toBe('unavailable');
+      expect(useGuestRequestsStore.getState().closeUnavailable).toBe(true);
+      expect(useGuestRequestsStore.getState().taken).toEqual({});
+      // Later acknowledgements are not kept either.
+      useGuestRequestsStore.getState().receiveAcknowledged('b', req('b'));
+      expect(useGuestRequestsStore.getState().taken).toEqual({});
+    });
+
+    it('a closed request pushed or listed is not shown and removes the badge', () => {
+      useGuestRequestsStore.getState().receiveCreated(req('a'));
+      useGuestRequestsStore.getState().receiveClosed('a');
+      expect(useGuestRequestsStore.getState().open).toEqual({});
+      expect(useGuestRequestsStore.getState().receiveCreated(req('a'))).toBe(false);
+      expect(useGuestRequestsStore.getState().receiveCreated(req('z', { status: 'closed' }))).toBe(
+        false
+      );
+      expect(useGuestRequestsStore.getState().open).toEqual({});
+    });
+
+    it('a snapshot never shows a request the server reports as closed', () => {
+      const fresh = useGuestRequestsStore
+        .getState()
+        .applySnapshot([req('z', { status: 'closed' })], Date.now());
+      expect(fresh).toEqual([]);
+      expect(useGuestRequestsStore.getState().open).toEqual({});
+    });
+  });
+
+  it('formats text in the device language', () => {
+    vi.stubGlobal('navigator', { language: 'de-DE' });
+    try {
+      expect(guestRequestMessage(req('a', { type: 'request_bill' }))).toBe('Sto 4 — möchte zahlen');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
