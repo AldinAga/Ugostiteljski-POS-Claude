@@ -38,7 +38,7 @@ const licence = (over: object = {}) => ({
   currentPeriodEnd: inDays(60),
   graceUntil: null,
   modules: [],
-  limits: { maxLocations: 5, maxDevices: null },
+  limits: { locations: 5, devices: null, sms: 200, brand_new: 3 },
   usage: { locations: 3, devices: 9, users: 2 },
   ...over,
 });
@@ -59,7 +59,10 @@ describe('SubscriptionPage', () => {
     expect(bar.getAttribute('aria-valuemax')).toBe('5');
     expect(screen.getByText('3 od 5')).toBeTruthy();
     expect(screen.getByText('bez ograničenja')).toBeTruthy(); // devices: null limit
-    expect(screen.getByText('—')).toBeTruthy(); // users: key absent, never "0"
+    expect(screen.getByText('SMS poruke')).toBeTruthy(); // known key mapped
+    expect(screen.getByText('Limit: 200')).toBeTruthy(); // no usage field: limit only
+    expect(screen.getByText('brand_new')).toBeTruthy(); // unknown key shown raw
+    expect(screen.queryByText('Korisnici')).toBeNull(); // not in limits, no row
     expect(screen.getAllByRole('progressbar')).toHaveLength(1);
   });
 

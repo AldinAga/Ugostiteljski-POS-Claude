@@ -12,12 +12,12 @@ import {
   bannerFor,
   daysLeft,
   formatDate,
-  limitFor,
+  limitRowLabel,
+  limitRows,
   stateExplanation,
   stateLabel,
-  usageLabel,
   usageRatio,
-  type UsageKind,
+  type LimitRow,
 } from '@/lib/licence';
 import type { ModuleEffectiveReason, TenantModuleState } from '@/types/modules';
 import type { LicenceStatus } from '@/types/licence';
@@ -28,12 +28,6 @@ const REASON: Record<ModuleEffectiveReason, string> = {
   disabled_by_tenant: 'Isključeno u podešavanjima',
   dependency_disabled_by_tenant: 'Zavisi od modula koji je isključen u podešavanjima',
 };
-
-const USAGE_ROWS: { kind: UsageKind; label: string }[] = [
-  { kind: 'locations', label: 'Lokacije' },
-  { kind: 'devices', label: 'Uređaji' },
-  { kind: 'users', label: 'Korisnici' },
-];
 
 const isOn = (m: TenantModuleState) => m.effectiveState === true || m.effectiveState === 'enabled';
 const isDisabledByTenant = (r: ModuleEffectiveReason | null) =>
@@ -109,6 +103,7 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
   const banner = bannerFor(status, now);
   const end = formatDate(status.state === 'GRACE' ? status.graceUntil : status.currentPeriodEnd);
   const days = daysLeft(status.currentPeriodEnd, now);
+  const rows = limitRows(status);
   return (
     <section
       aria-labelledby="licence-heading"
@@ -142,30 +137,22 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
           </p>
         )}
       </div>
-      <ul className="space-y-3" aria-label="Iskorišćenost">
-        {USAGE_ROWS.map(({ kind, label }) => (
-          <UsageRow
-            key={kind}
-            label={label}
-            used={status.usage?.[kind]}
-            limit={limitFor(status, kind)}
-          />
-        ))}
-      </ul>
+      {rows.length > 0 ? (
+        <ul className="space-y-3" aria-label="Limiti i iskorišćenost">
+          {rows.map((r) => (
+            <UsageRow key={r.key} row={r} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-gray-700 dark:text-gray-300">Licenca ne navodi limite.</p>
+      )}
     </section>
   );
 }
 
-function UsageRow({
-  label,
-  used,
-  limit,
-}: {
-  label: string;
-  used: number | null | undefined;
-  limit: number | null | undefined;
-}) {
-  const text = usageLabel(used, limit);
+function UsageRow({ row }: { row: LimitRow }) {
+  const { label, used, limit } = row;
+  const text = limitRowLabel(row);
   const ratio = usageRatio(used, limit);
   const over = ratio !== null && ratio > 1;
   return (

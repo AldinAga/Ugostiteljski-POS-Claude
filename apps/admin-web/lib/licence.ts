@@ -2,14 +2,14 @@ import type { LicenceState, LicenceStatus, WarningLevel } from '@/types/licence'
 
 const DAY_MS = 86_400_000;
 
-/** UNVERIFIED key names inside `limits`; change them here only. */
-export const LIMIT_KEYS = {
-  locations: 'maxLocations',
-  devices: 'maxDevices',
-  users: 'maxUsers',
-} as const;
-
-export type UsageKind = keyof typeof LIMIT_KEYS;
+/** Serbian names for known limit keys; any other key is shown raw. */
+export const LIMIT_LABELS: Record<string, string> = {
+  locations: 'Lokacije',
+  devices: 'Uređaji',
+  users: 'Korisnici',
+  installations: 'Instalacije',
+  sms: 'SMS poruke',
+};
 
 /** Whole days until `iso` (rounded up, so 3 hours left is 1). <= 0 once passed; null if unparsable. */
 export function daysLeft(iso: string | null | undefined, now: Date): number | null {
@@ -41,9 +41,29 @@ export function usageLabel(used: number | null | undefined, limit: number | null
   return `${used} od ${limit}`;
 }
 
-export function limitFor(status: LicenceStatus, kind: UsageKind): number | null | undefined {
-  const key = LIMIT_KEYS[kind];
-  return Object.prototype.hasOwnProperty.call(status.limits, key) ? status.limits[key] : undefined;
+export interface LimitRow {
+  key: string;
+  label: string;
+  limit: number | null;
+  /** Only when `usage` has a numeric field of the same name; otherwise the row is limit-only. */
+  used: number | undefined;
+}
+
+/** One row per key of `limits`, in the order the server sent them. */
+export function limitRows(status: LicenceStatus): LimitRow[] {
+  const usage = (status.usage ?? {}) as unknown as Record<string, unknown>;
+  return Object.entries(status.limits ?? {}).map(([key, limit]) => ({
+    key,
+    label: LIMIT_LABELS[key] ?? key,
+    limit,
+    used: typeof usage[key] === 'number' ? (usage[key] as number) : undefined,
+  }));
+}
+
+/** Row text: "3 od 5" with usage, otherwise just the limit. */
+export function limitRowLabel({ limit, used }: LimitRow): string {
+  if (used !== undefined) return usageLabel(used, limit);
+  return limit === null ? 'bez ograničenja' : `Limit: ${limit}`;
 }
 
 /** dd.mm.gggg. in UTC, so the date does not depend on the viewer's time zone. */

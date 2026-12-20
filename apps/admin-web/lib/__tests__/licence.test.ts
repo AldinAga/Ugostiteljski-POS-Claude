@@ -3,7 +3,8 @@ import {
   bannerFor,
   daysLeft,
   formatDate,
-  limitFor,
+  limitRowLabel,
+  limitRows,
   stateExplanation,
   stateLabel,
   usageLabel,
@@ -71,11 +72,24 @@ describe('usage', () => {
     expect(usageRatio(undefined, 5)).toBeNull();
     expect(usageRatio(1, 0)).toBeNull();
   });
-  it('limitFor separates absent key (undefined) from null (unlimited)', () => {
-    const s = status({ limits: { maxUsers: null, maxDevices: 4 } });
-    expect(limitFor(s, 'users')).toBeNull();
-    expect(limitFor(s, 'devices')).toBe(4);
-    expect(limitFor(s, 'locations')).toBeUndefined();
+  it('limitRows lists every limits key, maps known names and keeps unknown raw', () => {
+    const s = status({ limits: { users: null, sms: 100, custom_x: 2, devices: 4 } });
+    expect(limitRows(s).map((r) => [r.key, r.label, r.limit, r.used])).toEqual([
+      ['users', 'Korisnici', null, 3],
+      ['sms', 'SMS poruke', 100, undefined],
+      ['custom_x', 'custom_x', 2, undefined],
+      ['devices', 'Uređaji', 4, 2],
+    ]);
+    expect(limitRows(status({ limits: {} }))).toEqual([]);
+  });
+  it('limitRowLabel: usage text, or limit only when usage is absent', () => {
+    const [users, sms, custom, devices] = limitRows(
+      status({ limits: { users: null, sms: 100, installations: null, devices: 4 } })
+    );
+    expect(limitRowLabel(users)).toBe('bez ograničenja');
+    expect(limitRowLabel(sms)).toBe('Limit: 100');
+    expect(limitRowLabel(custom)).toBe('bez ograničenja');
+    expect(limitRowLabel(devices)).toBe('2 od 4');
   });
 });
 

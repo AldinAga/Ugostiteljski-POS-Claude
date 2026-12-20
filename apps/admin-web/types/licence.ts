@@ -1,5 +1,5 @@
 // GET /licence/status. The endpoint is not in cloud-api yet; this is the contract agreed with the
-// backend chat. Limit key names inside `limits` are UNVERIFIED, see LIMIT_KEYS in lib/licence.ts.
+// backend chat. `limits` keys are free-form; `usage` only covers locations/devices/users.
 
 export type LicenceState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
