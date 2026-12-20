@@ -94,7 +94,7 @@ export default function LocationsComparePage() {
 
       {!canView ? (
         <div className="admin-card p-6 text-center text-gray-500 dark:text-gray-400">
-          Za prikaz poređenja lokacija potrebno je ovlaštenje <code>owner.dashboard.view</code>.
+          Za prikaz poređenja lokacija potrebno je ovlašćenje <code>owner.dashboard.view</code>.
         </div>
       ) : dashboardQuery.isLoading ? (
         <div role="status" className="admin-card p-6 text-center text-gray-600 dark:text-gray-400">

@@ -338,7 +338,7 @@ export default function LocationsPage() {
 
           <div className="md:col-span-2">
             <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Spremanje…' : editing ? 'Spremi izmene' : 'Kreiraj lokaciju'}
+              {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Kreiraj lokaciju'}
             </button>
           </div>
         </form>

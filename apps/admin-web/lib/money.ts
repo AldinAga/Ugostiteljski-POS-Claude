@@ -30,8 +30,13 @@ export function formatMoney(minor: number | null | undefined, currency = 'RSD'):
   return currency === 'RSD' ? formatDin(minor) : formatMinorMoney(minor, currency);
 }
 
-/** Editable text for a price field, no grouping: 123450 -> "1234,50". Integer math. */
-export function formatMinorInput(minor: number): string {
+/**
+ * Editable text for a price field, no grouping: 123450 -> "1234,50". Integer math.
+ * Unknown (null/undefined/NaN) is an empty field, never "0,00": a form prefilled with
+ * zero could be saved as a real price of zero.
+ */
+export function formatMinorInput(minor: number | null | undefined): string {
+  if (minor === null || minor === undefined || !Number.isFinite(minor)) return '';
   return formatMinorAmount(minor).replace(/\./g, '');
 }
 

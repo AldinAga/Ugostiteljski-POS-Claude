@@ -220,7 +220,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
           </select>
           <div className="md:col-span-2">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmene' : 'Kreiraj skladište'}
+              {editing ? 'Sačuvaj izmene' : 'Kreiraj skladište'}
             </button>
           </div>
         </form>
@@ -467,7 +467,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
           </label>
           <div className="md:col-span-3">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmene' : 'Kreiraj dobavljača'}
+              {editing ? 'Sačuvaj izmene' : 'Kreiraj dobavljača'}
             </button>
           </div>
         </form>
@@ -782,7 +782,7 @@ function ProductsTab({
           </div>
           <div className="md:col-span-3">
             <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Spremi izmene' : 'Kreiraj artikal'}
+              {editing ? 'Sačuvaj izmene' : 'Kreiraj artikal'}
             </button>
           </div>
         </form>

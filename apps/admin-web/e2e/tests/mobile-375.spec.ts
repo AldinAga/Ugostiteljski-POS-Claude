@@ -68,8 +68,8 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       await expect(page.getByRole('status').filter({ hasText: 'Status:' })).toContainText('U toku');
       void backend;
 
-      // Tabela se pomera unutar svog okvira; kolona Artikl ne sme da se svede na par slova.
-      const nameCol = await page.getByRole('columnheader', { name: 'Artikl' }).boundingBox();
+      // Tabela se pomera unutar svog okvira; kolona Artikal ne sme da se svede na par slova.
+      const nameCol = await page.getByRole('columnheader', { name: 'Artikal' }).boundingBox();
       expect(nameCol?.width ?? 0).toBeGreaterThanOrEqual(100);
       // Polje za unos brojanja mora da bude celo na ekranu, bez pomeranja tabele.
       const input = await page.getByLabel(`Izbrojano: ${PRODUCTS.coffee.name}`).boundingBox();
