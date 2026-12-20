@@ -8,6 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
 import { LicenceStateService } from './licence-state.service';
+import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
 
 /**
  * Hard lock on the licence Centralni admin granted this restaurant (tenant_licence_state).
@@ -32,6 +33,13 @@ export class LicenceGuard implements CanActivate {
       context.getClass(),
     ]);
     if (skip) return true;
+
+    // Authenticated routes that must still answer while locked (GET /licence/status).
+    const skipLicence = this.reflector.getAllAndOverride<boolean>(SKIP_LICENCE_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (skipLicence) return true;
 
     const request = context.switchToHttp().getRequest();
     // Only the tenant JwtAuthGuard/TenancyGuard verified: a client-sent header must never pick
