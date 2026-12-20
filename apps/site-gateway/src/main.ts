@@ -200,7 +200,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const devicePairing = new DevicePairingService(config, db, logger);
   const moduleAccess = new ModuleAccessResolver(config, licence);
   const printQueue = new PrintQueueService(db, logger);
-  const fiscalService = new FiscalizationService(db, logger);
+  const fiscalService = new FiscalizationService(db, logger, {
+    production: config.FISCAL_PRODUCTION === '1',
+  });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
   });
