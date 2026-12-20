@@ -1,3 +1,4 @@
+import { formatMinorInput } from '@/lib/money';
 import type { ModifierGroup, ProductModifierFields } from '@/types/modifiers';
 
 export interface GroupFormValues {
@@ -60,7 +61,7 @@ export function parsePriceDeltaMinor(text: string): number | null {
 }
 
 export function minorToInput(minor: number): string {
-  return (minor / 100).toFixed(2).replace('.', ',');
+  return formatMinorInput(minor);
 }
 
 /** Razumljiva poruka na srpskom za greške API-ja (400, 404, 409). */

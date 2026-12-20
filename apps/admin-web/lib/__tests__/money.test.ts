@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   formatIsoDate,
   formatMinorAmount,
+  formatDin,
+  formatMinorInput,
   formatMinorMoney,
+  formatMoney,
   formatQuantity,
   paymentMethodLabel,
   shareOfTotal,
@@ -81,5 +84,33 @@ describe('shareOfTotal', () => {
     expect(shareOfTotal(25, 100)).toBe(25);
     expect(shareOfTotal(1, 3)).toBeCloseTo(33.33, 1);
     expect(shareOfTotal(10, 0)).toBe(0);
+  });
+});
+
+describe('formatDin / formatMoney / formatMinorInput', () => {
+  it('prints RSD as „1.234,50 din.“ with a space before din.', () => {
+    expect(formatDin(123450)).toBe('1.234,50 din.');
+    expect(formatDin(5)).toBe('0,05 din.');
+    expect(formatDin(0)).toBe('0,00 din.');
+    expect(formatDin(-250)).toBe('-2,50 din.');
+  });
+
+  it('never turns an unknown amount into 0', () => {
+    expect(formatDin(null)).toBe('—');
+    expect(formatDin(undefined)).toBe('—');
+    expect(formatDin(Number.NaN)).toBe('—');
+    expect(formatMoney(null, 'RSD')).toBe('—');
+  });
+
+  it('formatMoney uses din. for RSD and keeps other currency codes', () => {
+    expect(formatMoney(123450)).toBe('1.234,50 din.');
+    expect(formatMoney(123450, 'RSD')).toBe('1.234,50 din.');
+    expect(formatMoney(1050, 'EUR')).toBe('10,50 EUR');
+  });
+
+  it('formatMinorInput gives an editable decimal-comma value without thousands dots', () => {
+    expect(formatMinorInput(123450)).toBe('1234,50');
+    expect(formatMinorInput(5)).toBe('0,05');
+    expect(formatMinorInput(1000000000)).toBe('10000000,00');
   });
 });

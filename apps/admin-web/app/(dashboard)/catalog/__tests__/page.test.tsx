@@ -4,6 +4,14 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 const CATEGORIES = [{ id: 'c1', name: 'Pića', imageUrl: null }];
 const PRODUCTS = [
   { id: 'p1', name: 'Kafa', basePriceMinor: 250, currency: 'BAM', isActive: true, imageUrl: null },
+  {
+    id: 'p2',
+    name: 'Pljeskavica',
+    basePriceMinor: 123450,
+    currency: 'RSD',
+    isActive: true,
+    imageUrl: null,
+  },
 ];
 
 const { state, mutation } = vi.hoisted(() => ({
@@ -104,5 +112,35 @@ describe('CatalogPage pristupačnost', () => {
     render(<CatalogPage />);
     expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
     state.error = false;
+  });
+
+  it('cena RSD se prikazuje kao „1.234,50 din.“, druga valuta zadržava šifru', () => {
+    render(<CatalogPage />);
+    expect(screen.getByText('1.234,50 din.')).toBeTruthy();
+    expect(screen.getByText('2,50 BAM')).toBeTruthy();
+  });
+
+  it('forma proizvoda: polje cene je u din., a izmena puni tačnu vrednost', () => {
+    render(<CatalogPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Uredi Pljeskavica' }));
+    const price = within(screen.getByRole('dialog')).getByLabelText(
+      'Cena (din.)'
+    ) as HTMLInputElement;
+    expect(price.value).toBe('1234.50');
+  });
+
+  it('novi proizvod nema BAM kao podrazumevanu valutu', () => {
+    render(<CatalogPage />);
+    fireEvent.click(screen.getByRole('button', { name: /Novi proizvod/ }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('Cena (din.)')).toBeTruthy();
+  });
+
+  it('ikonska dugmad na kartici imaju cilj dodira od najmanje 40px', () => {
+    render(<CatalogPage />);
+    const edit = screen.getByRole('button', { name: 'Uredi Kafa' });
+    expect(edit.className).toMatch(/\bh-10\b/);
+    expect(edit.className).toMatch(/\bw-10\b/);
+    const del = screen.getByRole('button', { name: 'Trajno obriši Kafa' });
+    expect(del.className).toMatch(/\bh-10\b/);
   });
 });

@@ -63,8 +63,8 @@ describe('Reports page — „Po načinu plaćanja“ tab', () => {
 
     expect(screen.getAllByText('Gotovina').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Kartica').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('1.234,00 RSD').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('500,00 RSD').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('1.234,00 din.').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('500,00 din.').length).toBeGreaterThan(0);
   });
 
   it('only enables the query while the tab is open', () => {

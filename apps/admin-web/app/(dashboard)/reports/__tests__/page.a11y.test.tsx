@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 const idle = { data: undefined, isLoading: false, isError: false };
-const over = vi.hoisted(() => ({ cash: undefined as unknown, margin: undefined as unknown }));
+const over = vi.hoisted(() => ({
+  cash: undefined as unknown,
+  margin: undefined as unknown,
+  item: undefined as unknown,
+}));
 
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (selector: (s: unknown) => unknown) =>
@@ -23,7 +27,7 @@ vi.mock('@/hooks', () => ({
     data: [{ id: 'loc-1', name: 'Centar', currency: 'RSD', timezone: 'Europe/Belgrade' }],
   }),
   useDailySalesReport: () => idle,
-  useItemSalesReport: () => idle,
+  useItemSalesReport: () => (over.item ? { ...idle, data: over.item } : idle),
   useEmployeeSalesReport: () => idle,
   useMarginByItemReport: () => (over.margin ? { ...idle, data: over.margin } : idle),
   usePurchasePriceVarianceReport: () => idle,
@@ -46,7 +50,9 @@ describe('Izveštaji: pristupačnost', () => {
     expect(screen.getByRole('button', { name: 'Izvezi CSV: Dnevna prodaja' }).className).toContain(
       'min-h-10'
     );
-    expect(screen.getByRole('button', { name: 'Zadnjih 7 dana' }).className).toContain('min-h-10');
+    expect(screen.getByRole('button', { name: 'Poslednjih 7 dana' }).className).toContain(
+      'min-h-10'
+    );
     expect(screen.getByLabelText('Lokacija').className).toContain('min-h-10');
   });
 
@@ -143,5 +149,17 @@ describe('Izveštaji: pristupačnost', () => {
     expect(neg.querySelector('.text-red-700')).not.toBeNull();
     expect(rows[2].querySelectorAll('td')[4].textContent).toBe('— nepoznato');
     over.margin = undefined;
+  });
+
+  it('tab Po artiklu: zaglavlje je srpsko „Artikal“, prihod ide kroz isti formatter', () => {
+    over.item = {
+      rows: [{ productId: 'p1', productName: 'Kafa', quantitySold: 3, revenueMinor: 123450 }],
+    };
+    render(<ReportsPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Po artiklu' }));
+    expect(screen.getByRole('columnheader', { name: 'Artikal' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Artikl' })).toBeNull();
+    expect(screen.getByText('1.234,50')).toBeTruthy();
+    over.item = undefined;
   });
 });

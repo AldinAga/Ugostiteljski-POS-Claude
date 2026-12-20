@@ -42,7 +42,7 @@ import type {
   RefundDisposition,
 } from '@/types';
 
-import { formatMinorMoney } from '@/lib/money';
+import { formatMinorInput, formatMoney } from '@/lib/money';
 import { ModifiersPanel } from '@/components/catalog/ModifiersPanel';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { COGS_ENABLED } from '@/lib/cogsFlag';
@@ -55,12 +55,12 @@ const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 dark:focus-visible:ring-primary-300 dark:focus-visible:ring-offset-gray-900';
 
 const inputClass =
-  'rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
+  'min-h-10 rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 
-// basePriceMinor je u parama/centima -- UI uvijek prikazuje i prima cijenu u
-// glavnoj valuti (npr. 12.50), a konverzija ide ovdje na jednom mjestu.
+// basePriceMinor je u parama -- polje cene prima i prikazuje glavnu valutu (npr. 12,50),
+// a konverzija ide ovde na jednom mestu. Polje je type=number, pa traži tačku kao decimalni znak.
 function minorToDisplay(minor: number): string {
-  return (minor / 100).toFixed(2);
+  return formatMinorInput(minor).replace(',', '.');
 }
 
 function displayToMinor(display: string): number {
@@ -237,7 +237,7 @@ export default function CatalogPage() {
 
       {!canManage && (
         <p className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-          Za upravljanje katalogom (dodavanje/izmena kategorija i proizvoda) potrebno je ovlaštenje{' '}
+          Za upravljanje katalogom (dodavanje/izmena kategorija i proizvoda) potrebno je ovlašćenje{' '}
           <code>catalog.manage</code>. Trenutno imate samo prikaz.
         </p>
       )}
@@ -557,14 +557,12 @@ function ProductCard({
           </div>
         )}
         {canManage && (
-          <div
-            className={`absolute right-2 top-2 flex gap-1.5 ${compact ? 'scale-75 origin-top-right' : ''}`}
-          >
+          <div className="absolute right-2 top-2 flex gap-1.5">
             <button
               type="button"
               onClick={onEdit}
               aria-label={`Uredi ${product.name}`}
-              className={`rounded-full p-2 bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
+              className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
             >
               <Pencil className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -573,7 +571,7 @@ function ProductCard({
               onClick={onDelete}
               aria-label={`Trajno obriši ${product.name}`}
               title="Trajno obriši"
-              className={`rounded-full p-2 bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
+              className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -591,7 +589,7 @@ function ProductCard({
             className={`font-semibold text-primary-600 dark:text-primary-400 ${spacious ? 'text-base' : 'text-sm'}`}
             data-numeric
           >
-            {formatMinorMoney(product.basePriceMinor, product.currency)}
+            {formatMoney(product.basePriceMinor, product.currency)}
           </span>
           {!product.isActive && !compact && (
             <span className="text-xs text-gray-500 dark:text-gray-400">Neaktivan</span>
@@ -1037,7 +1035,7 @@ function ProductFormModal({
           </div>
           <div className="flex flex-col">
             <label htmlFor="prod-price" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Cena ({product?.currency ?? 'BAM'})
+              Cena ({!product || product.currency === 'RSD' ? 'din.' : product.currency})
             </label>
             <input
               id="prod-price"
