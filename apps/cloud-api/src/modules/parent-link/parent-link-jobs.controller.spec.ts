@@ -1,6 +1,6 @@
 import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ParentLinkJobsController } from './parent-link-jobs.controller';
-import { ParentUnavailableError } from './parent-link.errors';
+import { ParentRequestError, ParentUnavailableError } from './parent-link.errors';
 
 const sync = (impl: () => Promise<unknown>) =>
   ({ syncFeed: jest.fn(impl), refreshAllLicences: jest.fn(impl) }) as any;
@@ -32,6 +32,19 @@ describe('ParentLinkJobsController', () => {
     );
     await expect(c.parentFeed('t')).rejects.toBeInstanceOf(ServiceUnavailableException);
     await expect(c.parentLicenceSweep('t')).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('503 (not a raw 500) when the parent refuses us, e.g. 401 after token rotation', async () => {
+    const c = new ParentLinkJobsController(
+      sync(async () => {
+        throw new ParentRequestError('unauthorized', 401, 'tajna poruka roditelja');
+      }),
+      't'
+    );
+    const e: any = await c.parentFeed('t').catch((x) => x);
+    expect(e).toBeInstanceOf(ServiceUnavailableException);
+    expect(e.message).toContain('401');
+    expect(e.message).not.toContain('tajna');
   });
 
   it('returns the sync body (including stuck/skipped counts) on success', async () => {

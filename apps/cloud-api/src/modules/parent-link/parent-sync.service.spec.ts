@@ -228,6 +228,31 @@ describe('ParentSyncService: the parent answers "I cannot tell" ({status:"error"
     expect(licenceWrites.map((w) => w.subscriptionId)).toEqual(['s-2', 's-3']);
   });
 
+  it.each([401, 403, 429])(
+    'a sweep answered %i aborts as an outage instead of reporting failed=N',
+    async (status) => {
+      const { service, sweepRows, licenceWrites, parent } = buildUnknown();
+      (parent.checkLicence as jest.Mock).mockRejectedValue(new ParentRequestError('nope', status));
+      sweepRows.push(
+        { tenantId: 'c-1', subscriptionId: 's-1' },
+        { tenantId: 'c-2', subscriptionId: 's-2' }
+      );
+      await expect(service.refreshAllLicences()).rejects.toBeInstanceOf(ParentUnavailableError);
+      expect(parent.checkLicence).toHaveBeenCalledTimes(1);
+      expect(licenceWrites).toHaveLength(0);
+    }
+  );
+
+  it('a 404 about one restaurant is per-restaurant: counted, sweep goes on', async () => {
+    const { service, sweepRows, parent } = buildUnknown();
+    (parent.checkLicence as jest.Mock).mockRejectedValueOnce(new ParentRequestError('nf', 404));
+    sweepRows.push(
+      { tenantId: 'c-1', subscriptionId: 's-1' },
+      { tenantId: 'c-2', subscriptionId: 's-2' }
+    );
+    expect(await service.refreshAllLicences()).toEqual({ configured: true, refreshed: 1, failed: 1 });
+  });
+
   it('refreshLicence itself still throws and writes nothing', async () => {
     const { service, licenceWrites } = buildUnknown();
     await expect(service.refreshLicence('c-1', 's-1')).rejects.toBeInstanceOf(

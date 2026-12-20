@@ -108,6 +108,16 @@ export class HttpParentLinkClient extends ParentLinkClient {
     if (typeof body.status !== 'string' || !LICENCE_STATUSES.has(body.status)) {
       throw new ParentUnavailableError('Centralni admin je vratio neočekivan odgovor o licenci');
     }
+    // An 'active' verdict is stored and later read as VALID/GRACE from graceUntil; an unparseable
+    // date would become an Invalid Date (NaN compares false against "now", i.e. never expires).
+    if (body.status === 'active') {
+      for (const f of ['currentPeriodEnd', 'graceUntil'] as const) {
+        const v = body[f];
+        if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) {
+          throw new ParentUnavailableError('Centralni admin je vratio neispravan rok licence');
+        }
+      }
+    }
     return {
       status: body.status as LicenceVerdict['status'],
       subscriptionStatus: (body.subscriptionStatus as string | undefined) ?? null,
@@ -184,7 +194,12 @@ export class HttpParentLinkClient extends ParentLinkClient {
       throw new ParentRequestError(
         err.code,
         res.status,
-        typeof err.message === 'string' ? err.message : undefined
+        // The parent's text ends up in logs and parent_feed_cursor.last_error: never our token.
+        typeof err.message === 'string'
+          ? this.token
+            ? err.message.split(this.token).join('[redacted]')
+            : err.message
+          : undefined
       );
     }
     // 5xx, redirects, 4xx without the documented shape: we do not know what happened.

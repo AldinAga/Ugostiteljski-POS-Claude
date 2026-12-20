@@ -184,6 +184,13 @@ export class ParentSyncService {
         // An outage ends the sweep (every remaining call would fail the same way) and fails
         // the job so it is visible; a refusal about one restaurant must not stop the others.
         if (e instanceof ParentUnavailableError) throw e;
+        // 401/403/429 are about our credentials or rate, not this restaurant: a rotated or
+        // revoked token would otherwise report "200, N failed" and look like a finished sweep.
+        if (e instanceof ParentRequestError && !isPermanentFailure(e)) {
+          throw new ParentUnavailableError(
+            `Centralni admin je odbio zahtev (HTTP ${e.status}, ${e.code}); proveriti servisni token`
+          );
+        }
         failed++;
         // "Cannot tell" (ParentLicenceUnknownError) lands here too: counted as failed, stored
         // state untouched, next restaurant.

@@ -12,6 +12,28 @@ function clientWith(fetchImpl: jest.Mock) {
   return new HttpParentLinkClient('http://parent.test/', 'sekret-token', fetchImpl as any);
 }
 
+describe('HttpParentLinkClient: trust boundary', () => {
+  it.each([
+    ['unparseable graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z', graceUntil: 'y' }],
+    ['missing graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z' }],
+    ['missing currentPeriodEnd', { graceUntil: '2026-12-08T00:00:00Z' }],
+  ])('an active verdict with %s is not stored as a verdict', async (_n, dates) => {
+    const f = jest.fn(async () => json(200, { status: 'active', modules: [], limits: {}, ...dates }));
+    await expect(clientWith(f).checkLicence('c1')).rejects.toBeInstanceOf(ParentUnavailableError);
+  });
+
+  it('never repeats the service token from a parent error message', async () => {
+    const f = jest.fn(async () =>
+      json(403, { code: 'forbidden', message: 'bad token sekret-token for you' })
+    );
+    const e: any = await clientWith(f)
+      .getClient('c')
+      .catch((x) => x);
+    expect(e).toBeInstanceOf(ParentRequestError);
+    expect(e.message).not.toContain('sekret-token');
+  });
+});
+
 describe('HttpParentLinkClient', () => {
   it('sends the bearer token and reads the change feed from a cursor', async () => {
     const fetchImpl = jest.fn(async () =>
@@ -35,8 +57,8 @@ describe('HttpParentLinkClient', () => {
         subscriptionStatus: 'active',
         modules: ['orders'],
         limits: { a: 1 },
-        currentPeriodEnd: 'x',
-        graceUntil: 'y',
+        currentPeriodEnd: '2026-12-01T00:00:00.000Z',
+        graceUntil: '2026-12-08T00:00:00.000Z',
       })
     );
     expect(await clientWith(ok).checkLicence('c1')).toMatchObject({
