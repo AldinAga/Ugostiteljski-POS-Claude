@@ -7,6 +7,7 @@ const indexCss = read('./index.css');
 const orderCardCss = read('./components/OrderCard.module.css');
 const settingsCss = read('./routes/Settings.module.css');
 const loginCss = read('./routes/Login.module.css');
+const footerCss = read('./components/Footer.module.css');
 const pinCss = read('./components/ManagerPinDialog.module.css');
 
 type Rgba = [number, number, number, number];
@@ -126,5 +127,17 @@ describe('reduced motion and focus visibility', () => {
     for (const css of [settingsCss, loginCss, pinCss, orderCardCss]) {
       expect(css).not.toMatch(/outline:\s*(none|0)\s*;/);
     }
+  });
+
+  it('drops every transition under prefers-reduced-motion in one global rule', () => {
+    const start = indexCss.indexOf('@media (prefers-reduced-motion: reduce)');
+    expect(start).toBeGreaterThan(-1);
+    expect(indexCss.slice(start)).toMatch(/transition-duration:\s*0\.01ms\s*!important/);
+  });
+
+  it('gives the footer credit link a 44px touch target without growing the pill', () => {
+    const link = block(footerCss, '.link');
+    expect(link).toMatch(/padding:\s*14px 8px/);
+    expect(link).toMatch(/margin:\s*-14px -8px/);
   });
 });
