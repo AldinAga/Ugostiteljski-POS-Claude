@@ -31,17 +31,20 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
   ],
-  webServer: {
-    command: `npx next dev --port ${PORT} --hostname ${HOST}`,
-    url: `${BASE_URL}/login`,
-    reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
-    stdout: 'pipe',
-    stderr: 'pipe',
-    env: {
-      // middleware.ts answers 503 on /api/backend/* without it; the value is never sent anywhere
-      // real because every /api/backend request is intercepted in the browser.
-      PROXY_IDENTITY_ADMIN_WEB: 'e2e-local-only',
-    },
-  },
+  // E2E_BASE_URL points at an already running build (e.g. staging): no local server is started.
+  webServer: process.env.E2E_BASE_URL
+    ? undefined
+    : {
+        command: `npx next dev --port ${PORT} --hostname ${HOST}`,
+        url: `${BASE_URL}/login`,
+        reuseExistingServer: !process.env.CI,
+        timeout: 180_000,
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: {
+          // middleware.ts answers 503 on /api/backend/* without it; the value is never sent anywhere
+          // real because every /api/backend request is intercepted in the browser.
+          PROXY_IDENTITY_ADMIN_WEB: 'e2e-local-only',
+        },
+      },
 });

@@ -382,7 +382,15 @@ export async function useTheme(page: Page, theme: Theme) {
 export const test = base.extend<{ backend: Backend }>({
   backend: async ({ page }, use) => {
     const backend = new Backend();
-    await page.route('**/api/backend/**', (route) => backend.handle(route));
+    // Every /api/* request of the page is answered here and none is ever continued to a server, so
+    // the same suite is safe against a staging build (E2E_BASE_URL). Anything outside /api/backend
+    // is aborted and recorded as unhandled, which fails the test below.
+    await page.route('**/api/**', (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname.startsWith('/api/backend/')) return backend.handle(route);
+      backend.unhandled.push(`${route.request().method()} ${pathname}`);
+      return route.abort();
+    });
     await use(backend);
     expect(backend.unhandled, 'requests the E2E backend does not model').toEqual([]);
   },
