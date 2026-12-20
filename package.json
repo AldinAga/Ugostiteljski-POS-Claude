@@ -41,6 +41,10 @@
       "@expo/cli>tar": "^8.1.10",
       "cacache>tar": "^8.1.10",
       "metro>image-size": "^2.4.0",
+      "exceljs>uuid": "^11.1.1",
+      "xcode>uuid": "^11.1.1",
+      "@expo/rudder-sdk-node>uuid": "^11.1.1",
+      "@expo/bunyan>uuid": "^11.1.1",
       "babel-plugin-react-compiler>zod": "^4.6.7",
       "@react-native-community/cli-platform-android>fast-xml-parser": "^5.12.1",
       "@react-native-community/cli-platform-apple>fast-xml-parser": "^5.12.1",
@@ -104,8 +108,7 @@
         "CVE-2026-118773",
         "CVE-2026-137196",
         "CVE-2026-140006",
-        "CVE-2026-144291",
-        "CVE-2026-41907"
+        "CVE-2026-144291"
       ]
     },
     "patchedDependencies": {
