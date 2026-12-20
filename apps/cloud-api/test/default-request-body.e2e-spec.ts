@@ -12,6 +12,8 @@ import { Test } from '@nestjs/testing';
 import * as http from 'http';
 import { AppModule } from '../src/app.module';
 import { defaultRequestBody } from '../src/common/middleware/default-request-body.middleware';
+import { MetricsService } from '../src/modules/metrics/metrics.service';
+import { TenantModule } from '../src/modules/tenant/tenant.module';
 
 // Two handlers shaped like the inline-typed ones in InventoryController: no ValidationPipe in front
 // of them, and the body is read directly.
@@ -20,6 +22,11 @@ class ProbeController {
   @Post('keys')
   keys(@Body() data: { a?: string }) {
     return { keys: Object.keys(data) };
+  }
+
+  @Post('deep/a/b')
+  deep() {
+    return { ok: true };
   }
 
   @Post('required')
@@ -94,16 +101,57 @@ describe('requests without a body (Express 5 leaves req.body undefined)', () => 
   });
 });
 
-describe('AppModule wiring', () => {
-  it('applies defaultRequestBody to every route', () => {
-    const applied: unknown[] = [];
-    const consumer = {
-      apply: (...middleware: unknown[]) => {
-        applied.push(...middleware);
-        return { forRoutes: jest.fn() };
-      },
-    };
+// Runs the REAL AppModule.configure and TenantModule.configure against a real Nest app, so the test
+// fails when the middleware list changes, not when a mock is told so. It cannot tell '*' from
+// '{*splat}': Nest converts a bare '*' silently ("all wildcard", no warning) to the same route, so
+// that rename is syntax only and has nothing to assert. What the tests below do prove is that the
+// pattern still matches every path, nested ones included.
+// Only observeHttpRequest is called by the middleware. (A catch-all Proxy stub looks thenable to
+// Nest, which then awaits it forever.)
+const metricsStub = { observeHttpRequest: () => undefined };
+
+@Module({
+  controllers: [ProbeController],
+  providers: [{ provide: MetricsService, useValue: metricsStub }],
+})
+class AppWiringModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
     new AppModule().configure(consumer);
-    expect(applied).toContain(defaultRequestBody);
+    new TenantModule().configure(consumer);
+  }
+}
+
+describe('AppModule and TenantModule middleware wiring', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppWiringModule] }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    await app.listen(0);
+  });
+
+  afterAll(() => app.close());
+
+  it('a bodiless request is defaulted to {} through the real AppModule middleware', async () => {
+    const res = await post(app, '/probe/keys');
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ keys: [] });
+  });
+
+  it('the wildcard also covers a nested path (correlation id is set on it)', async () => {
+    const addr: any = app.getHttpServer().address();
+    const headers = await new Promise<http.IncomingHttpHeaders>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: addr.port, path: '/probe/deep/a/b', method: 'POST' },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.headers));
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(headers['x-correlation-id']).toBeTruthy();
   });
 });
