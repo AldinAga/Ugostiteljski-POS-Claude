@@ -92,6 +92,35 @@ describe('retry with idempotency keys', () => {
     expect(keyOf(creates[0])).not.toBe(keyOf(creates[1]));
   });
 
+  it('against a server that dedupes by Idempotency-Key, a lost create response and a retry make one order', async () => {
+    // Fake server: the create is applied, then the response is lost. A request with no key can
+    // never be recognised as a retry, so it creates a second order -- the header is what matters.
+    const serverOrders = new Map<string, string>();
+    let created = 0;
+    let loseNextCreateResponse = true;
+    post.mockImplementation(
+      async (url: string, _body: unknown, cfg?: { headers?: Record<string, string> }) => {
+        if (url === '/orders') {
+          const key = cfg?.headers?.['Idempotency-Key'];
+          let id = key ? serverOrders.get(key) : undefined;
+          if (!id) {
+            id = `o${++created}`;
+            if (key) serverOrders.set(key, id);
+          }
+          if (loseNextCreateResponse) {
+            loseNextCreateResponse = false;
+            throw timeout();
+          }
+          return { id };
+        }
+        return {};
+      }
+    );
+    await useCartStore.getState().submitOrder();
+    await useCartStore.getState().submitOrder();
+    expect(created).toBe(1);
+  });
+
   it('a double tap sends one request chain', async () => {
     post.mockResolvedValue({ id: 'o1' });
     const first = useCartStore.getState().submitOrder();
