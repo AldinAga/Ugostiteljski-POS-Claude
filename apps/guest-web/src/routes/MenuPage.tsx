@@ -70,6 +70,9 @@ function CartSheet({
   );
 }
 
+/** Cards whose photo is above the fold on a phone (2 columns, first two rows). */
+const EAGER_IMAGES = 4;
+
 export function MenuPage() {
   const { t } = useT();
   const navigate = useNavigate();
@@ -201,6 +204,7 @@ export function MenuPage() {
       )}
 
       <header className="guest-header">
+        <h1 className="sr-only">{branding?.tenantName || 'Ugostiteljski POS'}</h1>
         <Logo
           wordmark={!hasHeroPhoto}
           logoUrl={branding?.logoUrl}
@@ -247,7 +251,7 @@ export function MenuPage() {
 
       <div className="product-grid">
         {catalogLoading && !loaded && <p className="guest-empty">{t('menu.loading')}</p>}
-        {visibleProducts.map((product) => {
+        {visibleProducts.map((product, index) => {
           const category = product.categoryId ? categoriesById.get(product.categoryId) : null;
           const hasOptions = sortedGroups(product.modifierGroups).length > 0;
           const cartItem = hasOptions ? undefined : itemsByProductId.get(product.id);
@@ -256,7 +260,13 @@ export function MenuPage() {
               <div className="product-card-image-wrap">
                 <span className="product-card-image">
                   {product.imageUrl ? (
-                    <img src={product.imageUrl} alt="" loading="lazy" />
+                    <img
+                      src={product.imageUrl}
+                      alt=""
+                      // The first row is the LCP; a lazy image waits for layout (React 18 has no fetchPriority prop).
+                      {...(index < EAGER_IMAGES ? {} : { loading: 'lazy' as const })}
+                      {...(index === 0 ? { fetchpriority: 'high' } : {})}
+                    />
                   ) : (
                     <CategoryIcon icon={category?.icon} />
                   )}
