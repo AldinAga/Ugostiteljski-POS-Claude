@@ -24,7 +24,8 @@ order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrade
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-09: 77 advisories (61 reach production dependencies). Rows are removed as the upgrades in
+Total on 2026-12-20: 8 advisories, all in production dependencies (measured with the allowlist emptied; it
+was 77 on 2026-12-09, 61 of them in production dependencies). Rows are removed as the upgrades in
 [`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
 
 | Package         | Severity | CVE             | GHSA                | Affected          | Fixed in | Prod | Title                                                                                                              |
