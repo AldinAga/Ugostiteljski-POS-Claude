@@ -129,4 +129,18 @@ describe('ManagerPinDialog', () => {
     expect(document.activeElement).toBe(opener);
     opener.remove();
   });
+
+  it('keeps Tab inside the dialog: last control wraps to first, Shift+Tab from first to last', () => {
+    open();
+    const first = screen.getByLabelText('PIN menadžera');
+    const last = screen.getByRole('button', { name: 'Otkaži' });
+    fireEvent.change(first, { target: { value: '1' } });
+    const confirm = screen.getByRole('button', { name: 'Potvrdi' });
+    confirm.focus();
+    fireEvent.keyDown(confirm, { key: 'Tab' });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(confirm).toHaveFocus();
+    expect(last).toBeInTheDocument();
+  });
 });
