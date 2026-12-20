@@ -19,6 +19,16 @@ proves wiring and rules, not the PFR.
   cloud mirror for analytics. Storno above a per-location threshold needs supervisor approval; the
   threshold is set in the cloud and pulled by the gateway.
 - All of it is proven against fixtures (`pfr-v1.json`) and the mock, never against a device.
+- Update of 2026-12-20: a demo gateway never reaches a real provider. The gateway asks the cloud
+  for demo or live, only an HTTP 200 answer decides, and an unknown answer holds the document
+  instead of sending it (PR #188, with the cloud's provider-mode route). **Rollout order: cloud
+  first, gateway second**, otherwise every `http` location holds its documents until the route
+  exists. The staging check of storno approval and of closing a table without payment (waiter
+  refused, manager with a reason allowed) has not been done by a person on a till yet.
+- Split bills: one receipt with several payment types already works. A receipt per guest is not
+  built and waits for the accountant (question 6 in the Admin Panel's accountant list); see
+  `docs/superpowers/specs/2026-12-20-b3-split-by-item-fiscal-draft.md`.
+- Devices without a location: none on staging (0 of 37 on 2026-12-20). Production was not checked.
 
 ## Owner (decisions and things only the owner can obtain)
 
