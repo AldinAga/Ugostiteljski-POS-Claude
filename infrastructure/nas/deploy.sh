@@ -60,14 +60,30 @@ if ! nas "mkdir -p $ROOT; find $LOCK -maxdepth 0 -mmin +120 -exec rmdir {} + 2>/
   echo "If none is running: ssh -i \"$KEY\" $NAS rmdir $LOCK" >&2
   exit 1
 fi
-trap 'nas "rmdir $LOCK" </dev/null' EXIT
+# The exit status is the truth: 0 only when every step below succeeded. On any other status the
+# trap names the step that failed (255 is ssh itself failing: connection lost, key refused), so the
+# log never ends on a silent non-zero code. Releasing the lock must not change that status.
+STEP="zaključavanje"
+on_exit() {
+  rc=$?
+  nas "rmdir $LOCK" </dev/null || true
+  if [ "$rc" -ne 0 ]; then
+    echo "==> DEPLOY NIJE USPEO u koraku: $STEP (izlazni kod $rc). Proveri poruke iznad." >&2
+    [ "$rc" -eq 255 ] && echo "    Kod 255 znači da je ssh veza prekinuta ili odbijena; proveri stanje na NAS-u pre ponavljanja." >&2
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
 
 echo "==> $SHA: shipping source to $NAS_HOST:$ROOT/src"
 # Synology SFTP is chrooted, so scp to an absolute path fails; tar over ssh.
+STEP="slanje izvornog koda na NAS"
 nas "rm -rf $ROOT/src && mkdir -p $ROOT/src" </dev/null
 git archive --format=tar "$REF" | nas "tar -x -C $ROOT/src"
 
+STEP="deploy na NAS-u (remote-deploy.sh: backup, migracije, podizanje, čišćenje, manifest)"
 nas "sh $ROOT/src/infrastructure/nas/remote-deploy.sh $SHA $NAS_HOST" </dev/null
+STEP="završetak"
 
 echo "==> staging $SHA:"
 echo "    admin-web          http://$NAS_HOST:13001"
