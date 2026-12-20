@@ -111,6 +111,17 @@ function formatMinorSigned(minor: number | undefined | null) {
   return `${(minor ?? 0) > 0 ? '+' : ''}${formatMinorAmount(minor)}`;
 }
 
+/** null means the figure is not known yet (e.g. an open cash session); never shown as 0,00. */
+function formatMinorOrUnknown(minor: number | null | undefined) {
+  return minor === null || minor === undefined ? (
+    <>
+      —<span className="sr-only"> nepoznato</span>
+    </>
+  ) : (
+    formatMinor(minor)
+  );
+}
+
 function formatMinutesAsHours(minutes: number | undefined | null) {
   return ((minutes ?? 0) / 60).toFixed(1).replace('.', ',');
 }
@@ -379,7 +390,7 @@ function ReportsView() {
             role="tab"
             id={`reports-tab-${key}`}
             aria-selected={tab === key}
-            aria-controls={`reports-panel-${key}`}
+            aria-controls={tab === key ? `reports-panel-${key}` : undefined}
             onClick={() => setTab(key)}
             className={`min-h-10 rounded-lg px-3 py-2 text-sm ${
               tab === key
@@ -749,9 +760,9 @@ function ReportsView() {
                           {row.closedAt ? formatDateTime(row.closedAt) : '—'}
                         </td>
                         <td className="px-4 py-3">{formatMinor(row.openingFloatMinor)}</td>
-                        <td className="px-4 py-3">{formatMinor(row.closingCountMinor)}</td>
-                        <td className="px-4 py-3">{formatMinor(row.expectedCashMinor)}</td>
-                        <td className="px-4 py-3">{formatMinor(row.varianceMinor)}</td>
+                        <td className="px-4 py-3">{formatMinorOrUnknown(row.closingCountMinor)}</td>
+                        <td className="px-4 py-3">{formatMinorOrUnknown(row.expectedCashMinor)}</td>
+                        <td className="px-4 py-3">{formatMinorOrUnknown(row.varianceMinor)}</td>
                         <td className="px-4 py-3">
                           {row.reconciliationStaleAt ? (
                             <span
@@ -1095,7 +1106,16 @@ function ReportsView() {
                           )}
                         </td>
                         <td className="px-4 py-3">
-                          {row.marginMinor === null ? '—' : formatMinor(row.marginMinor)}
+                          {row.marginMinor === null ? (
+                            formatMinorOrUnknown(null)
+                          ) : row.marginMinor < 0 ? (
+                            <span className="font-semibold text-red-700 dark:text-red-400">
+                              {formatMinor(row.marginMinor)}
+                              <span className="sr-only"> (gubitak)</span>
+                            </span>
+                          ) : (
+                            formatMinor(row.marginMinor)
+                          )}
                         </td>
                       </tr>
                     ))}
