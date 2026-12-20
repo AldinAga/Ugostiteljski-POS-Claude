@@ -27,6 +27,7 @@ import {
   OwnerDashboardResponse,
   OwnerLiveResponse,
 } from '../api/dashboardApi';
+import { config } from '../utils/config';
 import { formatCurrency, formatDate, formatMinor } from '../utils';
 import { analyticsApi, toBusinessDate } from '../api/analyticsApi';
 import { useLocations } from '../hooks/useLocations';
@@ -172,6 +173,17 @@ export function DashboardScreen() {
       color: theme.colors.warning,
       onPress: () => navigation.navigate('Inventory'),
     },
+    ...(config.features.cogsMargin
+      ? [
+          {
+            label: 'Marža (COGS)',
+            hint: 'Otvara maržu iz snimljenog troška',
+            icon: 'trending-up-outline' as keyof typeof Ionicons.glyphMap,
+            color: theme.colors.accentText,
+            onPress: () => navigation.navigate('CogsMargin'),
+          },
+        ]
+      : []),
     {
       label: 'Restorani',
       hint: 'Otvara listu restorana',
