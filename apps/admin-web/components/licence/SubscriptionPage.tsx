@@ -10,6 +10,7 @@ import { LICENCE_STATUS_ENABLED } from '@/lib/licenceStatusFlag';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
   bannerFor,
+  TONE_CLASS,
   daysLeft,
   formatDate,
   limitRowLabel,
@@ -83,7 +84,7 @@ function LicenceSection() {
     if (status === 404 || status === 403) return <Unavailable />;
     return (
       <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-        Stanje licence nije učitano.{' '}
+        Ne možemo da proverimo licencu. Proverite vezu i pokušajte ponovo.{' '}
         <button
           type="button"
           onClick={() => q.refetch()}
@@ -112,11 +113,7 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       {banner && (
         <p
           role={banner.role}
-          className={`flex items-center gap-2 rounded-md p-3 text-sm font-medium ${
-            banner.tone === 'danger'
-              ? 'bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100'
-              : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100'
-          }`}
+          className={`flex items-center gap-2 rounded-md p-3 text-sm font-medium ${TONE_CLASS[banner.tone]}`}
         >
           <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
           {banner.text}
