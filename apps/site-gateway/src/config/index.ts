@@ -39,6 +39,9 @@ const ConfigSchema = Type.Object({
   CENTRAL_ADMIN_ALLOW_INSECURE: Type.Optional(Type.String()),
   // Only read by assertInsecureParentAllowed (parity with cloud-api, which checks it too).
   APP_ENV: Type.Optional(Type.String()),
+  // '1' marks a real restaurant's gateway: a 'mock' fiscal profile then never issues documents on a
+  // live location. NODE_ENV cannot carry this, the installer writes production on staging boxes too.
+  FISCAL_PRODUCTION: Type.Optional(Type.String()),
   LICENCE_HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000, minimum: 10000 })),
   ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
     Type.String({
@@ -198,9 +201,23 @@ export function assertInsecureParentAllowed(env: {
   }
 }
 
+/**
+ * FISCAL_PRODUCTION is fail-open by nature (absent = guard off), so a typo must not pass for "off":
+ * only '1' (on) and an absent or empty value (off) are accepted. 'true' or 'yes' on a production
+ * server would otherwise silently leave mock profiles unguarded.
+ */
+export function parseFiscalProduction(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '') return false;
+  if (raw === '1') return true;
+  throw new Error(
+    `FISCAL_PRODUCTION=${JSON.stringify(raw)} is not valid. Use 1 on a production gateway, or leave it unset elsewhere.`
+  );
+}
+
 export function loadConfig(): Config {
   const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
   assertInsecureParentAllowed(env);
+  parseFiscalProduction(env.FISCAL_PRODUCTION);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 
   const dataDir = env.DATA_DIR ?? getDefaultDataDir();

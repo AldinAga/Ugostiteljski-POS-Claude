@@ -28,7 +28,7 @@ it('every order form control has an accessible name', () => {
   for (const name of [
     'Dobavljač',
     'Skladište',
-    'Artikl, stavka 1',
+    'Artikal, stavka 1',
     'Količina, stavka 1',
     'Cena po jedinici (minor), stavka 1',
     'Napomena',

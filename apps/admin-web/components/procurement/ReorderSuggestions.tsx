@@ -116,7 +116,7 @@ export default function ReorderSuggestions({
                   <th>Na stanju</th>
                   <th>Min.</th>
                   <th>Količina</th>
-                  <th>Cena (din.)</th>
+                  <th>Cena</th>
                 </tr>
               </thead>
               <tbody>

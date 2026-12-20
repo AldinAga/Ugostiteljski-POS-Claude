@@ -129,6 +129,14 @@ describe('CatalogPage pristupačnost', () => {
     expect(price.value).toBe('1234.50');
   });
 
+  it('forma BAM proizvoda ne piše „din.“ nego BAM, a izmena puni tačnu vrednost', () => {
+    render(<CatalogPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Uredi Kafa' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.queryByLabelText('Cena (din.)')).toBeNull();
+    expect((dialog.getByLabelText('Cena (BAM)') as HTMLInputElement).value).toBe('2.50');
+  });
+
   it('novi proizvod nema BAM kao podrazumevanu valutu', () => {
     render(<CatalogPage />);
     fireEvent.click(screen.getByRole('button', { name: /Novi proizvod/ }));

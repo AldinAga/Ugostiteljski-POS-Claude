@@ -54,6 +54,9 @@ const sr = {
   'cart.sending': 'Slanje…',
   'cart.submit': 'Pošalji narudžbinu ({count}) · {total}',
   'cart.submitFailed': 'Slanje narudžbine nije uspelo.',
+  'offline.banner': 'Nema internet veze. Meni možete da pregledate, a korpa ostaje sačuvana.',
+  'order.retry.network':
+    'Nema veze sa serverom. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
 
   'options.pickOne': 'Izaberite jedno',
   'options.optional': 'Opciono',
@@ -64,6 +67,29 @@ const sr = {
   'options.notePlaceholder': 'npr. bez luka, alergija na orahe',
   'options.required': 'Izaberite obavezne opcije.',
   'options.add': 'Dodaj · {price}',
+
+  'allergen.gluten': 'Gluten (žitarice)',
+  'allergen.crustaceans': 'Rakovi',
+  'allergen.eggs': 'Jaja',
+  'allergen.fish': 'Riba',
+  'allergen.peanuts': 'Kikiriki',
+  'allergen.soy': 'Soja',
+  'allergen.milk': 'Mleko (laktoza)',
+  'allergen.tree_nuts': 'Orašasti plodovi',
+  'allergen.celery': 'Celer',
+  'allergen.mustard': 'Senf',
+  'allergen.sesame': 'Susam',
+  'allergen.sulphites': 'Sumpor-dioksid i sulfiti',
+  'allergen.lupin': 'Lupina',
+  'allergen.molluscs': 'Mekušci',
+  'allergen.contains': 'Sadrži',
+  'allergen.traces': 'Može da sadrži tragove',
+  'allergen.unknown': 'Alergeni: nepoznato. Pitajte osoblje.',
+  'allergen.noneDeclared':
+    'Prema podacima koje je uneo ugostitelj, ovo jelo ne sadrži nijedan od 14 označenih alergena.',
+  'allergen.disclaimer':
+    'Podatke o alergenima unosi ugostitelj. Jela se pripremaju u kuhinji u kojoj se koriste svi alergeni, pa tragovi su mogući. Ako imate alergiju ili preosetljivost, obavezno pitajte osoblje pre naručivanja.',
+  'allergen.filter': 'Sakrij jela koja sadrže',
 
   'request.group': 'Pozovite osoblje',
   'request.sending': 'Šaljem…',
@@ -134,6 +160,10 @@ const en: Record<MessageKey, string> = {
   'cart.sending': 'Sending…',
   'cart.submit': 'Send order ({count}) · {total}',
   'cart.submitFailed': 'Could not send the order.',
+  'offline.banner':
+    'No internet connection. You can keep browsing the menu and your cart stays saved.',
+  'order.retry.network':
+    'Could not reach the server. Your cart is saved. Try again; the order will not be duplicated.',
 
   'options.pickOne': 'Choose one',
   'options.optional': 'Optional',
@@ -144,6 +174,29 @@ const en: Record<MessageKey, string> = {
   'options.notePlaceholder': 'e.g. no onions, nut allergy',
   'options.required': 'Please choose the required options.',
   'options.add': 'Add · {price}',
+
+  'allergen.gluten': 'Gluten (cereals)',
+  'allergen.crustaceans': 'Crustaceans',
+  'allergen.eggs': 'Eggs',
+  'allergen.fish': 'Fish',
+  'allergen.peanuts': 'Peanuts',
+  'allergen.soy': 'Soy',
+  'allergen.milk': 'Milk (lactose)',
+  'allergen.tree_nuts': 'Tree nuts',
+  'allergen.celery': 'Celery',
+  'allergen.mustard': 'Mustard',
+  'allergen.sesame': 'Sesame',
+  'allergen.sulphites': 'Sulphur dioxide and sulphites',
+  'allergen.lupin': 'Lupin',
+  'allergen.molluscs': 'Molluscs',
+  'allergen.contains': 'Contains',
+  'allergen.traces': 'May contain traces of',
+  'allergen.unknown': 'Allergens: unknown. Please ask our staff.',
+  'allergen.noneDeclared':
+    'According to the restaurant, this dish contains none of the 14 listed allergens.',
+  'allergen.disclaimer':
+    'Allergen information is entered by the restaurant. Dishes are prepared in a kitchen that handles all allergens, so traces are possible. If you have an allergy or intolerance, please ask our staff before you order.',
+  'allergen.filter': 'Hide dishes containing',
 
   'request.group': 'Call the staff',
   'request.sending': 'Sending…',
@@ -215,6 +268,10 @@ const de: Record<MessageKey, string> = {
   'cart.sending': 'Wird gesendet…',
   'cart.submit': 'Bestellung senden ({count}) · {total}',
   'cart.submitFailed': 'Die Bestellung konnte nicht gesendet werden.',
+  'offline.banner':
+    'Keine Internetverbindung. Sie können die Speisekarte weiter ansehen, der Warenkorb bleibt gespeichert.',
+  'order.retry.network':
+    'Server nicht erreichbar. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
 
   'options.pickOne': 'Eine Option wählen',
   'options.optional': 'Optional',
@@ -225,6 +282,29 @@ const de: Record<MessageKey, string> = {
   'options.notePlaceholder': 'z. B. ohne Zwiebeln, Nussallergie',
   'options.required': 'Bitte wählen Sie die erforderlichen Optionen.',
   'options.add': 'Hinzufügen · {price}',
+
+  'allergen.gluten': 'Gluten (Getreide)',
+  'allergen.crustaceans': 'Krebstiere',
+  'allergen.eggs': 'Eier',
+  'allergen.fish': 'Fisch',
+  'allergen.peanuts': 'Erdnüsse',
+  'allergen.soy': 'Soja',
+  'allergen.milk': 'Milch (Laktose)',
+  'allergen.tree_nuts': 'Schalenfrüchte',
+  'allergen.celery': 'Sellerie',
+  'allergen.mustard': 'Senf',
+  'allergen.sesame': 'Sesam',
+  'allergen.sulphites': 'Schwefeldioxid und Sulfite',
+  'allergen.lupin': 'Lupinen',
+  'allergen.molluscs': 'Weichtiere',
+  'allergen.contains': 'Enthält',
+  'allergen.traces': 'Kann Spuren enthalten von',
+  'allergen.unknown': 'Allergene: unbekannt. Bitte fragen Sie unser Personal.',
+  'allergen.noneDeclared':
+    'Laut Angaben des Lokals enthält dieses Gericht keines der 14 gekennzeichneten Allergene.',
+  'allergen.disclaimer':
+    'Die Allergenangaben werden vom Lokal erfasst. Die Speisen werden in einer Küche zubereitet, in der alle Allergene verwendet werden, Spuren sind daher möglich. Bei Allergien oder Unverträglichkeiten fragen Sie bitte vor der Bestellung unser Personal.',
+  'allergen.filter': 'Gerichte ausblenden mit',
 
   'request.group': 'Personal rufen',
   'request.sending': 'Wird gesendet…',

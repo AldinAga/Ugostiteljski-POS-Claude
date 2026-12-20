@@ -32,7 +32,7 @@ describe('ReportCharts', () => {
   it('margin chart keeps the top 10 and says how many items had unknown cost', () => {
     const rows = Array.from({ length: 12 }, (_, i) => ({
       productId: `p${i}`,
-      productName: `Artikl ${i}`,
+      productName: `Artikal ${i}`,
       quantitySold: 1,
       revenueMinor: 1000,
       cogsMinor: 100,
@@ -49,8 +49,8 @@ describe('ReportCharts', () => {
     render(<MarginTopChart rows={rows} />);
     const label = screen.getByRole('img').getAttribute('aria-label') ?? '';
     expect(label.split(';').length).toBe(10);
-    expect(label).toContain('Artikl 11 +12,00');
-    expect(label).not.toContain('Artikl 0 ');
+    expect(label).toContain('Artikal 11 +12,00');
+    expect(label).not.toContain('Artikal 0 ');
     expect(screen.getByText(/1 artikala nije prikazano/)).toBeTruthy();
   });
 
