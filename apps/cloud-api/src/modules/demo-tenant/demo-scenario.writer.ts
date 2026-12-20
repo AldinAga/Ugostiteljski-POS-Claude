@@ -5,6 +5,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 import * as schema from '../../database/schema';
 import { DEMO_EMPLOYEE_PASSWORD, hashPassword, hashPin } from '../../database/seed-credentials';
 import { pinLookup, requirePinLookupKey } from '../../common/auth/pin-lookup';
+import { PaymentService } from '../payments/payment.service';
 import type { DemoScenario } from './scenario/demo-scenario.types';
 
 export type DemoTx = NodePgDatabase<typeof schema>;
@@ -504,10 +505,12 @@ export async function writeDemoScenario(
 
   // --- orders ---
   const businessDate = s.businessDate;
+  // The split bill goes in unpaid, like any open order; its payments are captured further down.
+  const allOrders = [...s.orders, s.splitBill.order];
   await insert(
     schema.orders,
     'orders',
-    s.orders.map((o) => ({
+    allOrders.map((o) => ({
       id: key('order', o.key),
       tenantId,
       locationId,
@@ -537,7 +540,7 @@ export async function writeDemoScenario(
   await insert(
     schema.orderItems,
     'order_items',
-    s.orders.flatMap((o) =>
+    allOrders.flatMap((o) =>
       o.items.map((it, idx) => ({
         id: key('item', it.key),
         orderId: key('order', o.key),
@@ -564,7 +567,7 @@ export async function writeDemoScenario(
   await insert(
     schema.orderItemModifiers,
     'order_item_modifiers',
-    s.orders.flatMap((o) =>
+    allOrders.flatMap((o) =>
       o.items.flatMap((it) =>
         it.modifiers.map((m) => ({
           id: randomUUID(),
@@ -582,7 +585,7 @@ export async function writeDemoScenario(
   await insert(
     schema.orderStatusHistory,
     'order_status_history',
-    s.orders.flatMap((o) => {
+    allOrders.flatMap((o) => {
       const rows = [
         {
           id: randomUUID(),
@@ -695,6 +698,38 @@ export async function writeDemoScenario(
         createdAt: p.capturedAt,
       })),
   ]);
+
+  // --- split bill: paid per line through the till's own service, never by a direct insert ---
+  // PaymentService runs on this transaction (its own transaction becomes a savepoint), so a
+  // refused allocation rolls the whole demo load back instead of leaving a half-paid bill.
+  // No notifications/inventory are passed: the demo has no external effects.
+  const till = new PaymentService(tx);
+  const splitOrderId = key('order', s.splitBill.order.key);
+  for (const share of s.splitBill.shares) {
+    await till.capturePayment({
+      tenantId,
+      locationId,
+      orderId: splitOrderId,
+      paymentMethodId: key('pm', share.method),
+      methodType: share.method === 'CASH' ? 'cash' : 'card',
+      amountMinor: share.allocations.reduce((sum, a) => sum + a.amountMinor, 0),
+      reference: share.reference ?? undefined,
+      employeeId: key('emp', 'cashier'),
+      cashSessionId: share.method === 'CASH' ? key('cs', 'cs-evening') : undefined,
+      allocations: share.allocations.map((a) => ({
+        orderItemId: key('item', a.itemKey),
+        amountMinor: a.amountMinor,
+      })),
+    });
+  }
+  // The service wrote these rows, not `insert`, so the reported counts are topped up by hand.
+  const bump = (name: string, n: number) => (counts[name] = (counts[name] ?? 0) + n);
+  bump('payments', s.splitBill.shares.length);
+  bump(
+    'payment_allocations',
+    s.splitBill.shares.reduce((n, sh) => n + sh.allocations.length, 0)
+  );
+  bump('cash_movements', s.splitBill.shares.filter((sh) => sh.method === 'CASH').length);
 
   // --- KDS ---
   await insert(

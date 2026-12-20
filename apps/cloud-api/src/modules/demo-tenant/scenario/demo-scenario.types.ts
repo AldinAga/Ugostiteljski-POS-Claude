@@ -150,6 +150,21 @@ export interface DemoOrder {
   totals: OrderTotals;
   payments: DemoPayment[];
 }
+/** One payment of a bill split by items: what it pays, line by line (integer minor units). */
+export interface DemoSplitShare {
+  method: 'CASH' | 'CARD';
+  reference: string | null;
+  allocations: Array<{ itemKey: string; amountMinor: number }>;
+}
+/**
+ * A bill that is paid by several guests, each for their own lines. It is deliberately NOT in
+ * `orders`: the writer inserts the order unpaid and settles it through PaymentService, so the
+ * allocations come from the same code the till uses, never from a direct insert.
+ */
+export interface DemoSplitBill {
+  order: DemoOrder;
+  shares: DemoSplitShare[];
+}
 export interface DemoCashSession {
   key: string;
   employeeKey: string;
@@ -212,6 +227,7 @@ export interface DemoScenario {
   stations: DemoStation[];
   areas: DemoArea[];
   orders: DemoOrder[];
+  splitBill: DemoSplitBill;
   cashSessions: DemoCashSession[];
   productionTickets: DemoProductionTicket[];
   guestRequests: DemoGuestRequest[];

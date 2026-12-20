@@ -220,7 +220,7 @@ function StaffView() {
       </div>
 
       {error && (
-        <p role="alert" className="mb-4 text-sm text-red-600">
+        <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}
@@ -383,22 +383,22 @@ function StaffView() {
 
       <div className="overflow-x-auto admin-card">
         {employeesQuery.isLoading ? (
-          <p role="status" className="p-6 text-center text-gray-500">
+          <p role="status" className="p-6 text-center text-gray-500 dark:text-gray-400">
             Učitavanje…
           </p>
         ) : employeesQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-600">
+          <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
             Nije moguće učitati zaposlenike
             {employeesQuery.error instanceof Error ? `: ${employeesQuery.error.message}` : '.'}
           </p>
         ) : employees.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">
+          <p role="status" className="p-6 text-center text-gray-500 dark:text-gray-400">
             Nema zaposlenika. Dodajte prvog zaposlenika.
           </p>
         ) : (
           <table className="min-w-full text-left text-sm">
             <caption className="sr-only">Popis zaposlenika</caption>
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400">
               <tr>
                 <th scope="col" className="px-4 py-3">
                   Ime i prezime
@@ -529,21 +529,23 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
       </div>
 
       {error && (
-        <p role="alert" className="mb-3 text-sm text-red-600">
+        <p role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}
 
       {rolesQuery.isLoading || assignedQuery.isLoading ? (
-        <p role="status" className="py-4 text-center text-gray-500">
+        <p role="status" className="py-4 text-center text-gray-500 dark:text-gray-400">
           Učitavanje…
         </p>
-      ) : rolesQuery.isError ? (
-        <p role="alert" className="py-4 text-center text-red-600">
+      ) : rolesQuery.isError || assignedQuery.isError ? (
+        <p role="alert" className="py-4 text-center text-red-600 dark:text-red-400">
           Nije moguće učitati uloge.
         </p>
       ) : allRoles.length === 0 ? (
-        <p className="py-4 text-center text-gray-500">Nema definiranih uloga.</p>
+        <p role="status" className="py-4 text-center text-gray-500 dark:text-gray-400">
+          Nema definiranih uloga.
+        </p>
       ) : (
         <ul className="space-y-2" role="list">
           {allRoles.map((role) => {
@@ -563,7 +565,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
                   onClick={() => onToggle(role.id, isAssigned)}
                   className={`min-h-10 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                     isAssigned
-                      ? 'border-red-300 text-red-600'
+                      ? 'border-red-300 text-red-600 dark:border-red-700 dark:text-red-400'
                       : 'border-gray-300 text-primary-600 dark:border-gray-600'
                   }`}
                 >
