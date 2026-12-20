@@ -87,6 +87,13 @@ describe('Povezivanje restorana: pristupačnost', () => {
     });
     const remove = screen.getByRole('button', { name: 'Ukloni uređaj Kasa 1' });
     expect(remove.className).toContain('min-h-10');
+    expect(remove.className).toContain('dark:text-red-400');
+    // Device captions are muted text: readable in dark theme (icon tiles are not text).
+    const muted = Array.from(document.querySelectorAll('[class*="text-gray-500"]')).filter(
+      (el) => !el.className.includes('dark:bg-white/10')
+    );
+    expect(muted.length).toBeGreaterThan(0);
+    for (const el of muted) expect(el.className).toContain('dark:text-gray-400');
     fireEvent.click(remove);
     for (const name of ['Otkaži', 'Potvrdi']) {
       expect(screen.getByRole('button', { name }).className).toContain('min-h-10');

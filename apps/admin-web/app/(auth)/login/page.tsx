@@ -143,10 +143,13 @@ export default function LoginPage() {
             <input
               id="email"
               type="email"
+              autoComplete="username"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'login-error' : undefined}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="login-input"
+              className="login-input min-h-10"
               placeholder="admin@pos.local"
             />
           </div>
@@ -164,10 +167,13 @@ export default function LoginPage() {
             <input
               id="password"
               type="password"
+              autoComplete="current-password"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'login-error' : undefined}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              className="login-input"
+              className="login-input min-h-10"
               placeholder="••••••••"
             />
           </div>
@@ -182,7 +188,7 @@ export default function LoginPage() {
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          <p id="login-error" role="alert" className="text-sm text-red-600 dark:text-red-400">
             {error}
           </p>
         )}

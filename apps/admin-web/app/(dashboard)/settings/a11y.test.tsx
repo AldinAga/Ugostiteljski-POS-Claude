@@ -1,6 +1,6 @@
 /** @author Ald1n <https://ald1n.com> */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 const modulesQuery = vi.fn();
 const auditQuery = vi.fn();
@@ -92,7 +92,7 @@ describe('Podešavanja: pristupačnost', () => {
 
   it('webhook actions have 40px touch targets', () => {
     render(<SettingsPage />);
-    for (const name of ['Regeneriši secret', 'Ukloni', 'Uključen']) {
+    for (const name of [/^Regeneriši secret/, /^Ukloni/, /uključen$/]) {
       expect(screen.getByRole('button', { name }).className).toContain('min-h-10');
     }
   });
@@ -102,5 +102,55 @@ describe('Podešavanja: pristupačnost', () => {
     const hint = screen.getByText('Nema loga');
     expect(hint.classList.contains('text-gray-400')).toBe(false);
     expect(hint.className).toContain('text-gray-500');
+  });
+
+  it('webhook action buttons say which endpoint they act on', () => {
+    render(<SettingsPage />);
+    expect(
+      screen.getByRole('button', { name: 'Regeneriši secret za https://erp.example.rs/hook' })
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Ukloni endpoint https://erp.example.rs/hook' })
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Endpoint https://erp.example.rs/hook: uključen' })
+    ).toBeTruthy();
+  });
+
+  it('webhook table headers are column headers', () => {
+    render(<SettingsPage />);
+    for (const th of screen.getAllByRole('columnheader')) {
+      expect(th.getAttribute('scope')).toBe('col');
+    }
+  });
+
+  it('logo and cover uploads are reachable by keyboard (not display:none)', () => {
+    render(<SettingsPage />);
+    for (const name of ['Otpremi logo restorana', 'Otpremi naslovnu fotografiju']) {
+      const input = screen.getByLabelText(name);
+      expect(input.classList.contains('hidden')).toBe(false);
+      expect(input.classList.contains('sr-only')).toBe(true);
+    }
+  });
+
+  it('no gray-500 text is left without a dark variant', () => {
+    const { container } = render(<SettingsPage />);
+    const bare = Array.from(container.querySelectorAll('[class*="text-gray-500"]')).filter(
+      (el) => !el.className.includes('dark:text-gray-400')
+    );
+    expect(bare.map((el) => el.outerHTML.slice(0, 80))).toEqual([]);
+  });
+
+  it('an empty organization name is announced and tied to the field', async () => {
+    render(<SettingsPage />);
+    const name = screen.getByLabelText('Naziv');
+    expect(name.className).toContain('min-h-10');
+    fireEvent.change(name, { target: { value: '   ' } });
+    fireEvent.submit(name.closest('form')!);
+    const alert = await waitFor(() => screen.getByText('Naziv je obavezan.'));
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.className).toContain('dark:text-red-400');
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(name.getAttribute('aria-describedby')).toBe(alert.id);
   });
 });

@@ -101,16 +101,18 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
       <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">Organizacija</h2>
 
       {tenantQuery.isLoading ? (
-        <p role="status" className="py-4 text-center text-gray-500">
+        <p role="status" className="py-4 text-center text-gray-500 dark:text-gray-400">
           Učitavanje…
         </p>
       ) : tenantQuery.isError ? (
-        <p role="alert" className="py-4 text-center text-red-600">
+        <p role="alert" className="py-4 text-center text-red-600 dark:text-red-400">
           Nije moguće učitati podatke o organizaciji
           {tenantQuery.error instanceof Error ? `: ${tenantQuery.error.message}` : '.'}
         </p>
       ) : !tenant ? (
-        <p className="py-4 text-center text-gray-500">Nema podataka o organizaciji.</p>
+        <p className="py-4 text-center text-gray-500 dark:text-gray-400">
+          Nema podataka o organizaciji.
+        </p>
       ) : (
         <form onSubmit={onSubmit} className="grid gap-4 md:grid-cols-2">
           <div className="flex flex-col">
@@ -123,7 +125,9 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
               defaultValue={tenant.name}
               disabled={!canEdit}
               required
-              className="rounded border px-3 py-2 disabled:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:disabled:bg-gray-700"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'tenant-error' : undefined}
+              className="min-h-10 rounded border px-3 py-2 disabled:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:disabled:bg-gray-700"
             />
           </div>
           <div className="flex flex-col">
@@ -134,7 +138,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
               id="tenant-slug"
               value={tenant.slug}
               readOnly
-              className="rounded border bg-gray-100 px-3 py-2 dark:border-gray-600 dark:bg-gray-700"
+              className="min-h-10 rounded border bg-gray-100 px-3 py-2 dark:border-gray-600 dark:bg-gray-700"
             />
           </div>
           <p className="text-sm text-gray-500 dark:text-gray-400 md:col-span-2">
@@ -142,12 +146,16 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
           </p>
 
           {error && (
-            <p role="alert" className="text-sm text-red-600 md:col-span-2">
+            <p
+              id="tenant-error"
+              role="alert"
+              className="text-sm text-red-600 dark:text-red-400 md:col-span-2"
+            >
               {error}
             </p>
           )}
           {saved && (
-            <p role="status" className="text-sm text-green-600 md:col-span-2">
+            <p role="status" className="text-sm text-green-600 dark:text-green-400 md:col-span-2">
               Spremljeno.
             </p>
           )}
@@ -254,7 +262,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
         <div>
           <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">Logo</p>
           <label
-            className={`group relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-gray-100 to-gray-200 ring-1 ring-gray-200 dark:from-gray-700 dark:to-gray-900 dark:ring-gray-700 ${canEdit ? 'cursor-pointer' : ''}`}
+            className={`group relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-gray-100 to-gray-200 ring-1 ring-gray-200 focus-within:ring-2 focus-within:ring-primary-600 dark:from-gray-700 dark:to-gray-900 dark:ring-gray-700 dark:focus-within:ring-primary-500 ${canEdit ? 'cursor-pointer' : ''}`}
           >
             {branding.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -270,12 +278,15 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                className="hidden"
+                aria-label="Otpremi logo restorana"
+                className="sr-only"
                 onChange={(e) => handleLogoChange(e.target.files?.[0])}
               />
             )}
           </label>
-          {uploadLogo.isPending && <p className="mt-2 text-xs text-gray-500">Otpremanje…</p>}
+          {uploadLogo.isPending && (
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Otpremanje…</p>
+          )}
         </div>
 
         <div>
@@ -283,7 +294,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
             Naslovna fotografija (guest-web meni)
           </p>
           <label
-            className={`group relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-100 to-gray-200 ring-1 ring-gray-200 dark:from-gray-700 dark:to-gray-900 dark:ring-gray-700 ${canEdit ? 'cursor-pointer' : ''}`}
+            className={`group relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-100 to-gray-200 ring-1 ring-gray-200 focus-within:ring-2 focus-within:ring-primary-600 dark:from-gray-700 dark:to-gray-900 dark:ring-gray-700 dark:focus-within:ring-primary-500 ${canEdit ? 'cursor-pointer' : ''}`}
           >
             {branding.backgroundImageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -299,12 +310,15 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
-                className="hidden"
+                aria-label="Otpremi naslovnu fotografiju"
+                className="sr-only"
                 onChange={(e) => handleBackgroundChange(e.target.files?.[0])}
               />
             )}
           </label>
-          {uploadBackground.isPending && <p className="mt-2 text-xs text-gray-500">Otpremanje…</p>}
+          {uploadBackground.isPending && (
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Otpremanje…</p>
+          )}
         </div>
       </div>
 
@@ -326,12 +340,12 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
       </div>
 
       {error && (
-        <p role="alert" className="mt-3 text-sm text-red-600">
+        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}
       {saved && (
-        <p role="status" className="mt-3 text-sm text-green-600">
+        <p role="status" className="mt-3 text-sm text-green-600 dark:text-green-400">
           Spremljeno.
         </p>
       )}
@@ -418,11 +432,11 @@ function DeliverySettingsSection() {
       )}
 
       {locationsQuery.isLoading ? (
-        <p role="status" className="py-4 text-center text-sm text-gray-500">
+        <p role="status" className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
           Učitavanje…
         </p>
       ) : !activeLocationId ? (
-        <p className="py-4 text-center text-sm text-gray-500">Nema lokacija.</p>
+        <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">Nema lokacija.</p>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {PLATFORMS.map((platform) => (
@@ -525,7 +539,7 @@ function DeliveryPlatformForm({
             id={`${platform}-venue`}
             name="externalVenueId"
             defaultValue={existing?.externalVenueId ?? ''}
-            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
         </div>
         <div className="flex flex-col">
@@ -545,7 +559,7 @@ function DeliveryPlatformForm({
                 ? '•••••••• (već podešeno, ostavi prazno da zadržiš)'
                 : 'Unesite API ključ'
             }
-            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
           <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             {existing?.hasApiKey ? 'Podešeno ✓' : 'Nije podešeno'}
@@ -568,7 +582,7 @@ function DeliveryPlatformForm({
                 ? '•••••••• (već podešeno, ostavi prazno da zadržiš)'
                 : 'Unesite webhook secret'
             }
-            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
           <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             {existing?.hasWebhookSecret ? 'Podešeno ✓' : 'Nije podešeno'}
@@ -577,12 +591,12 @@ function DeliveryPlatformForm({
       </div>
 
       {error && (
-        <p role="alert" className="mt-3 text-sm text-red-600">
+        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}
       {saved && (
-        <p role="status" className="mt-3 text-sm text-green-600">
+        <p role="status" className="mt-3 text-sm text-green-600 dark:text-green-400">
           Spremljeno.
         </p>
       )}
@@ -695,18 +709,26 @@ function WebhookEndpointsSection() {
       )}
 
       {endpointsQuery.isLoading ? (
-        <p className="py-4 text-sm text-gray-500">Učitavanje…</p>
+        <p className="py-4 text-sm text-gray-500 dark:text-gray-400">Učitavanje…</p>
       ) : endpoints.length === 0 ? (
         <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">Nema podešenih endpoint-a.</p>
       ) : (
         <div className="mb-6 overflow-x-auto">
           <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400">
               <tr>
-                <th className="px-3 py-2">URL</th>
-                <th className="px-3 py-2">Opis</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Akcije</th>
+                <th scope="col" className="px-3 py-2">
+                  URL
+                </th>
+                <th scope="col" className="px-3 py-2">
+                  Opis
+                </th>
+                <th scope="col" className="px-3 py-2">
+                  Status
+                </th>
+                <th scope="col" className="px-3 py-2">
+                  Akcije
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -720,6 +742,7 @@ function WebhookEndpointsSection() {
                     <button
                       type="button"
                       onClick={() => onToggleEnabled(endpoint)}
+                      aria-label={`Endpoint ${endpoint.url}: ${endpoint.enabled ? 'uključen' : 'isključen'}`}
                       disabled={updateEndpoint.isPending}
                       className={`min-h-10 rounded px-3 py-1 text-xs font-medium ${
                         endpoint.enabled
@@ -734,6 +757,7 @@ function WebhookEndpointsSection() {
                     <button
                       type="button"
                       onClick={() => onRegenerateSecret(endpoint)}
+                      aria-label={`Regeneriši secret za ${endpoint.url}`}
                       disabled={updateEndpoint.isPending}
                       className="inline-flex min-h-10 items-center text-xs text-primary-600 hover:underline dark:text-primary-400"
                     >
@@ -742,6 +766,7 @@ function WebhookEndpointsSection() {
                     <button
                       type="button"
                       onClick={() => onDelete(endpoint)}
+                      aria-label={`Ukloni endpoint ${endpoint.url}`}
                       disabled={deleteEndpoint.isPending}
                       className="inline-flex min-h-10 items-center text-xs text-red-600 hover:underline dark:text-red-400"
                     >
@@ -766,7 +791,7 @@ function WebhookEndpointsSection() {
             type="url"
             required
             placeholder="https://vas-server.rs/hooks/pos"
-            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
         </div>
         <div className="flex flex-1 min-w-[180px] flex-col">
@@ -782,7 +807,7 @@ function WebhookEndpointsSection() {
             type="text"
             maxLength={255}
             placeholder="npr. ERP integracija"
-            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
         </div>
         <button type="submit" disabled={createEndpoint.isPending} className="btn-primary press">
@@ -790,7 +815,7 @@ function WebhookEndpointsSection() {
         </button>
       </form>
       {formError && (
-        <p role="alert" className="mt-3 text-sm text-red-600">
+        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
           {formError}
         </p>
       )}
