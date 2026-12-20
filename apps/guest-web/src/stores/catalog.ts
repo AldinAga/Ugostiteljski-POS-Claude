@@ -38,6 +38,14 @@ export interface Product {
   isActive: boolean;
   displayOrder: number;
   imageUrl?: string | null;
+  /** Legacy single-language description; fallback when no per-language text exists. */
+  description?: string | null;
+  descriptions?: { sr?: string; en?: string; de?: string };
+  /** Codes the dish contains / may contain traces of. Only meaningful when allergensDeclared. */
+  allergens?: string[];
+  allergenTraces?: string[];
+  /** false or absent = the owner never declared: UI shows "unknown", never "contains none". */
+  allergensDeclared?: boolean;
   modifierGroups?: ProductModifierGroup[];
 }
 

@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDialogA11y } from '@/hooks/useDialogA11y';
-import { CategoryIcon, DemoChip, GuestRequestBar, ItemOptionsSheet, Logo } from '@/components';
+import {
+  AllergenInfo,
+  CategoryIcon,
+  DemoChip,
+  GuestRequestBar,
+  ItemOptionsSheet,
+  Logo,
+} from '@/components';
+import {
+  ALLERGEN_CODES,
+  allergenKey,
+  hiddenByAllergenFilter,
+  pickDescription,
+  type AllergenCode,
+} from '@/utils/allergens';
 import { sortedGroups, type CartModifier } from '@/utils/modifierSelection';
 import { useSessionStore } from '@/stores/session';
 import { useCatalogStore, type Category, type Product } from '@/stores/catalog';
@@ -71,9 +85,13 @@ function CartSheet({
 }
 
 export function MenuPage() {
-  const { t } = useT();
+  const { t, lang } = useT();
   const navigate = useNavigate();
   const session = useSessionStore((state) => state.session);
+  // Flags are OFF unless the session says otherwise: no flag, no change to the menu.
+  const showAllergens = session?.menu?.showAllergens === true;
+  const showDescriptions = session?.menu?.showDescriptions === true;
+  const [avoid, setAvoid] = useState<AllergenCode[]>([]);
   const {
     categories,
     products,
@@ -154,8 +172,13 @@ export function MenuPage() {
   }, [items]);
 
   const visibleProducts = useMemo(
-    () => products.filter((p) => (activeCategoryId ? p.categoryId === activeCategoryId : true)),
-    [products, activeCategoryId]
+    () =>
+      products.filter(
+        (p) =>
+          (activeCategoryId ? p.categoryId === activeCategoryId : true) &&
+          !(showAllergens && hiddenByAllergenFilter(p, avoid))
+      ),
+    [products, activeCategoryId, showAllergens, avoid]
   );
 
   const totalMinor = useMemo(
@@ -245,6 +268,26 @@ export function MenuPage() {
         })}
       </div>
 
+      {showAllergens && (
+        <div className="allergen-filter" role="group" aria-label={t('allergen.filter')}>
+          <span className="allergen-filter-label">{t('allergen.filter')}:</span>
+          {ALLERGEN_CODES.map((code) => {
+            const on = avoid.includes(code);
+            return (
+              <button
+                key={code}
+                type="button"
+                className={`allergen-filter-chip${on ? ' allergen-filter-chip--on' : ''}`}
+                aria-pressed={on}
+                onClick={() => setAvoid((a) => (on ? a.filter((c) => c !== code) : [...a, code]))}
+              >
+                {t(allergenKey(code))}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="product-grid">
         {catalogLoading && !loaded && <p className="guest-empty">{t('menu.loading')}</p>}
         {visibleProducts.map((product) => {
@@ -296,12 +339,17 @@ export function MenuPage() {
                 <p className="product-card-price">
                   {formatMinor(product.basePriceMinor, currency)}
                 </p>
+                {showDescriptions && pickDescription(product, lang) && (
+                  <p className="product-card-desc">{pickDescription(product, lang)}</p>
+                )}
+                {showAllergens && <AllergenInfo product={product} />}
               </div>
             </div>
           );
         })}
         {loaded && visibleProducts.length === 0 && <p className="guest-empty">{t('menu.empty')}</p>}
       </div>
+      {showAllergens && <p className="allergen-disclaimer">{t('allergen.disclaimer')}</p>}
 
       {itemCount > 0 && (
         <button
