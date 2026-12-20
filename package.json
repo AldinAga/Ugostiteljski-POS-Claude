@@ -45,6 +45,9 @@
       "xcode>uuid": "^11.1.1",
       "@expo/rudder-sdk-node>uuid": "^11.1.1",
       "@expo/bunyan>uuid": "^11.1.1",
+      "@fastify/static>glob": "^14.0.6",
+      "rimraf@^5>glob": "^14.0.6",
+      "cacache>glob": "^14.0.6",
       "babel-plugin-react-compiler>zod": "^4.6.7",
       "@react-native-community/cli-platform-android>fast-xml-parser": "^5.12.1",
       "@react-native-community/cli-platform-apple>fast-xml-parser": "^5.12.1",
@@ -104,10 +107,6 @@
     },
     "auditConfig": {
       "ignoreCves": [
-        "CVE-2026-118764",
-        "CVE-2026-118773",
-        "CVE-2026-137196",
-        "CVE-2026-140006",
         "CVE-2026-144291"
       ]
     },

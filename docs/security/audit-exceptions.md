@@ -24,17 +24,13 @@ order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrade
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-20: 5 advisories, all in production dependencies (measured with the allowlist emptied; it
+Total on 2026-12-20: 1 advisory, all in production dependencies (measured with the allowlist emptied; it
 was 77 on 2026-12-09, 61 of them in production dependencies). Rows are removed as the upgrades in
 [`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
 
-| Package   | Severity | CVE             | GHSA                | Affected          | Fixed in | Prod | Title                                                                                    |
-| --------- | -------- | --------------- | ------------------- | ----------------- | -------- | ---- | ---------------------------------------------------------------------------------------- |
-| glob      | moderate | CVE-2026-118773 | GHSA-3g3m-2fjr-6pw4 | >=9.0.0 <13.0.7   | >=13.0.7 | yes  | Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal           |
-| glob      | moderate | CVE-2026-137196 | GHSA-qxr8-q827-836c | >=13.0.5 <=14.0.5 | >=14.0.6 | yes  | Glob : `ignore` patterns lack the braceExpandMax limit applied to `pattern`              |
-| glob      | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5          | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces |
-| minimatch | moderate | CVE-2026-118764 | GHSA-g3hv-75wg-m249 | >=7.0.0 <11.0.1   | >=11.0.1 | yes  | minimatch has potential denial of service via globparts amplification                    |
-| minimatch | moderate | CVE-2026-140006 | GHSA-c859-jr93-m5j4 | >=7.4.0 <=11.0.7  | >=11.0.8 | yes  | minimatch: minimatch.escape() output matches more or less than the literal input         |
+| Package | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                                                    |
+| ------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ---------------------------------------------------------------------------------------- |
+| glob    | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5 | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces |
 
 ## Plan to zero: what blocks each package and by when
 
@@ -45,9 +41,9 @@ leaves at least two days of buffer. Nothing in this section was installed or run
 from walking `pnpm-lock.yaml` from the importers' `dependencies` (the scope of `pnpm audit --prod`), and
 "fixed by" comes from `npm view` on 2026-12-20.
 
-| Package (rows)          | Who pulls it in, resolved version                                                                                                                                                                                                                          | What blocks it                                                                                                                                                                                                      | Fix and how it is checked                                                                                                                                                                                                              | Target merge |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| glob (3), minimatch (2) | `glob` 13.0.6 and `minimatch` 10.2.6 through `@fastify/static` 10.1.7 in site-gateway (a direct, exact pin). Older copies through `exceljs > archiver`, through `rimraf` in the OpenTelemetry auto-instrumentations chain, and through `expo > @expo/cli`. | `@fastify/static` 10 pins the vulnerable `glob` 13 line. The older copies are pinned by `archiver-utils`, `rimraf`, `@expo/cli` and `@expo/config`, which are not ours to bump, and `glob` 7 to 14 changes its API. | Move site-gateway to `@fastify/static` 11, which depends on `glob ^14` (fixed from 14.0.6), and run its tests. For the old copies, try scoped overrides and run the Excel export tests, the OpenTelemetry boot test and `expo export`. | 2026-12-30   |
+| Package (rows) | Who pulls it in, resolved version                                                                                                                                                                                                                                                                                                                                        | What blocks it                                                                                                                                                              | Fix and how it is checked                                                                                                                                                                                                                                                             | Target merge |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| glob (1)       | The last copies are `glob` 7.2.3 and 7.1.6: `exceljs > archiver > archiver-utils` 2.1.0 (cloud-api), `@expo/config`, `@expo/cli` and `react-native` (owner-mobile, ui-mobile). The glob 10 and 13 copies and their `minimatch` 9 and 10 moved to `glob` 14.0.9 and `minimatch` 11.0.19 with scoped overrides (`@fastify/static>glob`, `rimraf@^5>glob`, `cacache>glob`). | These four packages call the glob 7 API (`glob.sync(pattern, options)` and, in the Expo tools, callback forms), and `glob` 14 dropped the callback API and several options. | Try scoped overrides to `glob` ^14.0.6 for each of the four and run the Excel export tests in cloud-api and `expo export`. If one breaks, the fallback is to keep this one CVE id on the allowlist with a dated expiry, which moves the December deadline and so is the owner's call. | 2026-12-30   |
 
 Two things are open and need the owner if they fail their check:
 
@@ -56,6 +52,6 @@ Two things are open and need the owner if they fail their check:
   expiry. That second choice would move the December deadline, so it is the owner's call, not this plan's.
 - **Nest 11** is done in the Nest 11 pull request (`@nestjs/core` and `file-type`, three ids).
 
-Order of the pull requests: Nest 11 (done), fast-xml-parser (done), uuid (done), glob and
-minimatch (12-30). Each removes its ids from `pnpm.auditConfig.ignoreCves` and its row above in the same PR,
+Order of the pull requests: Nest 11 (done), fast-xml-parser (done), uuid (done), glob 10 and 13 with
+minimatch (done), glob 7 copies (12-30). Each removes its ids from `pnpm.auditConfig.ignoreCves` and its row above in the same PR,
 as in [`major-upgrades-plan.md`](./major-upgrades-plan.md#after-each-upgrade).
