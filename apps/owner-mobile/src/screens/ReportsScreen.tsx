@@ -1,5 +1,13 @@
-import React, { useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  RefreshControl,
+  TextInput,
+  TouchableOpacity,
+} from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
 import { useBackToTop } from '../components/BackToTop';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
@@ -31,6 +39,18 @@ import {
   buildAllLocationsReport,
   settleLocationReports,
 } from '../utils/locationsReport';
+import {
+  applyLocationView,
+  DEFAULT_COMPARISON_VIEW,
+  FILTER_OPTIONS,
+  isComparisonViewActive,
+  LocationComparisonView,
+  LocationFilterMode,
+  LocationSortKey,
+  SORT_KEY_OPTIONS,
+  sumVisible,
+} from '../utils/locationComparison';
+import { MIN_TOUCH_TARGET } from '../utils/contrast';
 
 const RANGE_OPTIONS: Array<ChipOption<RangePresetKey>> = RANGE_PRESETS.map((preset) => ({
   value: preset.key,
@@ -134,6 +154,11 @@ export function ReportsScreen() {
     [tab, rows]
   );
   const comparison = multi ? (all.data?.locations ?? []) : [];
+  // Sort/filter view is session-only on purpose: a stale filter hiding locations after a restart would mislead.
+  const [view, setView] = useState<LocationComparisonView>(DEFAULT_COMPARISON_VIEW);
+  const visibleComparison = useMemo(() => applyLocationView(comparison, view), [comparison, view]);
+  const viewActive = isComparisonViewActive(view);
+  const visibleSum = useMemo(() => sumVisible(visibleComparison), [visibleComparison]);
 
   const itemRevenueTotal = useMemo(
     () =>
@@ -232,7 +257,83 @@ export function ReportsScreen() {
                     <Text style={[styles.comparisonTitle, { color: theme.colors.text }]}>
                       Poređenje lokacija
                     </Text>
-                    {comparison.map((loc) => (
+                    <TextInput
+                      style={[
+                        styles.searchInput,
+                        {
+                          backgroundColor: theme.colors.surface,
+                          borderColor: theme.colors.inputBorder,
+                          color: theme.colors.text,
+                        },
+                      ]}
+                      accessibilityLabel="Pretraga lokacija po nazivu"
+                      placeholder="Pretraži lokacije..."
+                      placeholderTextColor={theme.colors.textSecondary}
+                      value={view.query}
+                      onChangeText={(query) => setView((v) => ({ ...v, query }))}
+                      autoCorrect={false}
+                      returnKeyType="search"
+                    />
+                    <FilterChips<LocationFilterMode>
+                      groupLabel="Filter lokacija"
+                      options={FILTER_OPTIONS}
+                      selected={view.filter}
+                      onSelect={(filter) => setView((v) => ({ ...v, filter }))}
+                    />
+                    <FilterChips<LocationSortKey>
+                      groupLabel="Sortiranje po"
+                      options={SORT_KEY_OPTIONS}
+                      selected={view.sortKey}
+                      onSelect={(sortKey) => setView((v) => ({ ...v, sortKey }))}
+                    />
+                    <TouchableOpacity
+                      style={[
+                        styles.dirButton,
+                        {
+                          backgroundColor: theme.colors.surface,
+                          borderColor: theme.colors.border,
+                        },
+                      ]}
+                      onPress={() =>
+                        setView((v) => ({
+                          ...v,
+                          direction: v.direction === 'asc' ? 'desc' : 'asc',
+                        }))
+                      }
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        view.direction === 'asc'
+                          ? 'Redosled: rastuće. Dodirnite za opadajuće'
+                          : 'Redosled: opadajuće. Dodirnite za rastuće'
+                      }
+                    >
+                      <Text style={[styles.dirText, { color: theme.colors.text }]}>
+                        {view.direction === 'asc' ? '↑ Rastuće' : '↓ Opadajuće'}
+                      </Text>
+                    </TouchableOpacity>
+                    {viewActive && (
+                      <View accessible accessibilityLiveRegion="polite">
+                        <Text style={[styles.rowSub, { color: theme.colors.textSecondary }]}>
+                          Filtrirano: prikazano {visibleComparison.length} od {comparison.length}{' '}
+                          lokacija · zbir prikazanih {formatMinor(visibleSum.grossRevenueMinor)},{' '}
+                          {visibleSum.orderCount} {accountWord(visibleSum.orderCount)}. Ukupan
+                          promet iznad obuhvata sve lokacije.
+                        </Text>
+                      </View>
+                    )}
+                    {viewActive && visibleComparison.length === 0 && (
+                      <TouchableOpacity
+                        style={[styles.dirButton, { borderColor: theme.colors.border }]}
+                        onPress={() => setView(DEFAULT_COMPARISON_VIEW)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Nijedna lokacija ne odgovara filteru. Dodirnite da obrišete filter"
+                      >
+                        <Text style={[styles.dirText, { color: theme.colors.text }]}>
+                          Nema rezultata · obriši filter
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    {visibleComparison.map((loc) => (
                       <View
                         key={loc.locationId}
                         style={[
@@ -397,6 +498,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 4,
   },
+  searchInput: {
+    minHeight: MIN_TOUCH_TARGET,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    fontSize: 15,
+  },
+  dirButton: {
+    minHeight: MIN_TOUCH_TARGET,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+  },
+  dirText: { fontSize: 13, fontWeight: '600' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
