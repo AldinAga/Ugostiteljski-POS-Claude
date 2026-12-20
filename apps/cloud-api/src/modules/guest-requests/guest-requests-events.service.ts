@@ -4,6 +4,7 @@ import type { GuestRequestEvent } from './guest-requests.types';
 
 const CREATED = 'guest-request.created';
 const ACKNOWLEDGED = 'guest-request.acknowledged';
+const CLOSED = 'guest-request.closed';
 
 /**
  * Same decoupling as KdsEventsService: the service emits after its write has
@@ -29,5 +30,15 @@ export class GuestRequestsEventsService {
 
   onAcknowledged(listener: (event: GuestRequestEvent) => void): void {
     this.emitter.on(ACKNOWLEDGED, listener);
+  }
+
+  // Not yet forwarded to /ws/kds sockets: the till learns of a close from its 15 s REST refresh
+  // until KdsGateway subscribes to this (follow-up, spec section 5).
+  emitClosed(event: GuestRequestEvent): void {
+    this.emitter.emit(CLOSED, event);
+  }
+
+  onClosed(listener: (event: GuestRequestEvent) => void): void {
+    this.emitter.on(CLOSED, listener);
   }
 }
