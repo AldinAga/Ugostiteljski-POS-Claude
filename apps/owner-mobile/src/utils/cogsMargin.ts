@@ -164,3 +164,13 @@ export function buildMarginView(report: CogsMarginReport): MarginView {
     notes,
   };
 }
+
+/** Cache identity of one margin query; must carry every loader parameter. */
+export function cogsResourceKey(
+  groupBy: string,
+  locationId: string,
+  from: string,
+  to: string
+): string {
+  return `cogs:${groupBy}:${locationId}:${from}:${to}`;
+}

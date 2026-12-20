@@ -13,7 +13,7 @@ import { useLocationScope } from '../stores/LocationScopeContext';
 import { resolveReportLocation } from '../utils/locationScope';
 import { RANGE_PRESETS, RangePresetKey, presetRange } from '../api/analyticsApi';
 import { cogsMarginApi, CogsGroupBy, CogsMarginReport } from '../api/cogsMarginApi';
-import { buildMarginView, MarginRowView, MarginView } from '../utils/cogsMargin';
+import { buildMarginView, cogsResourceKey, MarginRowView, MarginView } from '../utils/cogsMargin';
 import { formatIsoDay } from '../utils';
 
 const GROUP_OPTIONS: Array<ChipOption<CogsGroupBy>> = [
@@ -57,7 +57,7 @@ export function CogsMarginScreen() {
     [locationId, range.from, range.to, groupBy]
   );
   const report = useResource<CogsMarginReport>({
-    key: `cogs:${groupBy}:${locationId}:${range.from}:${range.to}`,
+    key: cogsResourceKey(groupBy, locationId, range.from, range.to),
     load,
     enabled: Boolean(locationId),
     errorMessage: 'Nije moguće učitati maržu.',
