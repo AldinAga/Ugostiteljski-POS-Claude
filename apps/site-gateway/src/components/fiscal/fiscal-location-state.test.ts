@@ -247,6 +247,20 @@ describe('FiscalizationService with a real-provider profile', () => {
     expect(service.getById(held.id)!.invoice_number).toBe('REAL-1');
   });
 
+  it('parking a document never undoes one that already settled', async () => {
+    state.record(false);
+    const done = await service.issue(input('o-settled'));
+    expect(done.status).toBe('succeeded');
+    // A racing attempt may finish between the read and the hold; the hold must lose to it.
+    (service as unknown as { holdUntilModeKnown(id: string, m: string): void }).holdUntilModeKnown(
+      done.id,
+      'late'
+    );
+    const after = service.getById(done.id)!;
+    expect(after.status).toBe('succeeded');
+    expect(after.invoice_number).toBe('REAL-1');
+  });
+
   it('a held document goes out for real once the cloud confirms live', async () => {
     const held = await service.issue(input('o-held'));
     expect(held.status).toBe('failed_retryable');
