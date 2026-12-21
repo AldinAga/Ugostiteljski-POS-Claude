@@ -1,15 +1,15 @@
 # Owner-mobile: licence endpoint
 
-owner-mobile and admin-web (PR #208) use the same contract. The endpoint is NOT in cloud-api yet
-(checked on master 56a7fb36 and later: no `licence/status` route), so the owner-mobile screen is
-behind `EXPO_PUBLIC_FEATURE_LICENSE=true` and defaults to off.
+owner-mobile and admin-web use the same contract. The route exists in cloud-api (PR #231,
+`apps/cloud-api/src/modules/licence/licence-status.controller.ts`, `@SkipLicence()`), so the owner-mobile
+screen only waits for the flag `EXPO_PUBLIC_FEATURE_LICENSE=true` (default off).
 
 `GET /api/v1/licence/status`
 
-- Tenant comes from the session. No tenant id in path, query or body.
-- Must keep answering when the licence is EXPIRED or hard-locked (no 402/403 from the licence
-  guard on this route). The apps show it exactly then.
-- Response:
+- Tenant comes from the verified session token. No tenant id in path, query or body.
+- Answers while the licence is EXPIRED or hard-locked (no 402 from the licence guard). Any signed-in
+  employee of the tenant may read it.
+- Response (`LicenceStatusService.getStatus`):
 
 ```json
 {
@@ -22,9 +22,18 @@ behind `EXPO_PUBLIC_FEATURE_LICENSE=true` and defaults to off.
 }
 ```
 
-- `limits` keys are free-form. `null` is unlimited, an absent key is unknown.
-- `usage` is optional per key. A bar or "3 od 5" appears only where `usage` has a same-named field.
-- `modules` are keys only. owner-mobile shows the key as sent, including keys it does not know.
-- Cache-Control: no-store.
+- There is no separate suspended state. The route returns EXPIRED for every stored status except
+  an active one (a suspended licence included), and NONE when there is no row or the parent says
+  none. owner-mobile therefore shows EXPIRED as "Licenca je istekla"; a state it does not know is
+  shown as "Stanje licence trenutno nije poznato", never as active.
+- EXPIRED and NONE carry empty `modules` and `limits`; the screen hides the limits section for them.
+- `currentPeriodEnd` and `graceUntil` are ISO strings or null. `usage` always has `locations`,
+  `devices` and `users`; limits keys are free-form, `null` is unlimited.
+- `modules` are keys only. owner-mobile shows the key as sent.
 
-If the call fails, owner-mobile shows "Podaci o licenci nisu dostupni." and no numbers.
+While a licence lock (402) is active, the app asks this route once when it returns to the
+foreground and every 10 minutes, and lifts the banner on a VALID or GRACE answer. It does not poll
+when no lock is active.
+
+If the call fails or the body is empty, owner-mobile shows "Podaci o licenci nisu dostupni." and no
+numbers, and caches nothing.

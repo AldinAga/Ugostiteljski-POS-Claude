@@ -50,3 +50,18 @@ describe('licence client contract (client side only; the backend route is not te
     await expect(licenseApi.status()).resolves.toMatchObject({ state: 'EXPIRED' });
   });
 });
+
+describe('the status poll lifts the lock through the client', () => {
+  it.each([
+    ['VALID', null],
+    ['GRACE', null],
+    ['EXPIRED', 'subscription_expired'],
+  ] as const)('a %s answer leaves lock %s', async (state, expected) => {
+    const { setLicenceLock, getLicenceLock } = await import('../licence/licenceLock');
+    setLicenceLock('subscription_expired');
+    reply(200, { state, currentPeriodEnd: null, graceUntil: null, modules: [], limits: {} });
+    await licenseApi.status();
+    expect(getLicenceLock()).toBe(expected);
+    setLicenceLock(null);
+  });
+});

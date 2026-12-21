@@ -85,3 +85,15 @@ describe('licence offline cache', () => {
     expect(s.error).not.toBeNull();
   });
 });
+
+describe('empty answers', () => {
+  it.each([null, ''])('a %j body is an error and is never cached', async (body) => {
+    get.mockResolvedValueOnce(body);
+    const s = await run(ownerA);
+    expect(s.data).toBeNull();
+    expect(s.error).toBe('Podaci o licenci nisu dostupni.');
+    get.mockRejectedValueOnce(networkError());
+    const later = await run(ownerA);
+    expect(later.data).toBeNull();
+  });
+});

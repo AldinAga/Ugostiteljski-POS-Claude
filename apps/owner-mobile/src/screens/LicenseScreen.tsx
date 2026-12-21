@@ -16,9 +16,9 @@ import {
 } from '../utils/license';
 
 /**
- * Read-only licence and subscription view, behind config.features.license. The endpoint is
- * not in cloud-api yet (docs/owner-mobile-license-backend-needs.md), so a failed load says
- * the data is unavailable instead of showing made-up numbers.
+ * Read-only licence and subscription view, behind config.features.license. Endpoint contract:
+ * docs/owner-mobile-license-backend-needs.md. A failed or empty load says the data is
+ * unavailable instead of showing made-up numbers.
  */
 export function LicenseScreen() {
   const { theme } = useTheme();
@@ -43,7 +43,12 @@ export function LicenseScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <DataFreshnessBar lastUpdatedAt={res.lastUpdatedAt} offline={res.offline} />
+      {/* One alert per state: the lock banner shows only when this screen has no banner of its own. */}
+      <DataFreshnessBar
+        lastUpdatedAt={res.lastUpdatedAt}
+        offline={res.offline}
+        licenceBanner={!view?.banner}
+      />
       <ScrollView
         {...scrollProps}
         contentContainerStyle={styles.content}
@@ -93,13 +98,15 @@ export function LicenseScreen() {
                 { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
               ]}
               accessible
-              accessibilityLabel={`Status licence: ${view.statusLabel}. ${view.expiryText}.`}
+              accessibilityLabel={`Status licence: ${view.statusLabel}.${view.expiryText ? ` ${view.expiryText}.` : ''}`}
             >
               <View style={styles.flex}>
                 <Text style={[styles.title, { color: theme.colors.text }]}>{view.statusLabel}</Text>
-                <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
-                  {view.expiryText}
-                </Text>
+                {view.expiryText ? (
+                  <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
+                    {view.expiryText}
+                  </Text>
+                ) : null}
               </View>
             </View>
 
@@ -133,30 +140,37 @@ export function LicenseScreen() {
               </>
             ) : null}
 
-            <Text style={[styles.heading, { color: theme.colors.text }]} accessibilityRole="header">
-              Ograničenja
-            </Text>
-            {view.limits.length === 0 ? (
-              <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
-                Nema definisanih ograničenja.
-              </Text>
-            ) : (
-              view.limits.map((l) => (
-                <View
-                  key={l.key}
-                  style={[
-                    styles.row,
-                    { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
-                  ]}
-                  accessible
-                  accessibilityLabel={`${l.label}: ${l.text}`}
+            {view.showLimits ? (
+              <>
+                <Text
+                  style={[styles.heading, { color: theme.colors.text }]}
+                  accessibilityRole="header"
                 >
-                  <Text style={[styles.body, { color: theme.colors.text }]}>
-                    {l.label}: {l.text}
+                  Ograničenja
+                </Text>
+                {view.limits.length === 0 ? (
+                  <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
+                    Nema definisanih ograničenja.
                   </Text>
-                </View>
-              ))
-            )}
+                ) : (
+                  view.limits.map((l) => (
+                    <View
+                      key={l.key}
+                      style={[
+                        styles.row,
+                        { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+                      ]}
+                      accessible
+                      accessibilityLabel={`${l.label}: ${l.text}`}
+                    >
+                      <Text style={[styles.body, { color: theme.colors.text }]}>
+                        {l.label}: {l.text}
+                      </Text>
+                    </View>
+                  ))
+                )}
+              </>
+            ) : null}
           </>
         ) : null}
       </ScrollView>

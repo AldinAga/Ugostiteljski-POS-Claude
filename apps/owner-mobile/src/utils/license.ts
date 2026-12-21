@@ -120,7 +120,22 @@ export interface LicenseView {
   banner: LicenseBanner | null;
   /** Raw module keys, nothing hidden or renamed. Empty when the licence is not active. */
   modules: string[];
+  /** False when the state is unknown or lapsed: no limits section, not even "none defined". */
+  showLimits: boolean;
   limits: Array<{ key: string; label: string; text: string }>;
+}
+
+/** Empty when there is nothing true to say; the screen then hides the line. */
+function expiryTextFor(
+  s: LicenseStatus,
+  known: boolean,
+  end: string | null,
+  days: number | null
+): string {
+  if (!known) return '';
+  if (s.state === 'VALID') return end ? `Važi do ${end}` : 'Datum isteka nije poznat';
+  // EXPIRED, NONE, GRACE: never "Važi do"; a date is shown only when it really is in the past.
+  return end && days !== null && days <= 0 ? `Istekla ${end}` : '';
 }
 
 export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
@@ -143,19 +158,24 @@ export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
             ? 'Prelazni rok'
             : 'Licenca je aktivna',
     active,
-    expiryText: end ? `Važi do ${end}` : 'Datum isteka nije poznat',
+    expiryText: expiryTextFor(s, known, end, days),
     banner,
     modules: lapsed || !known ? [] : (s.modules ?? []),
-    limits: Object.entries(s.limits ?? {}).map(([key, limit]) => {
-      const used = usage[key];
-      const text =
-        limit === null
-          ? 'bez ograničenja'
-          : typeof used === 'number'
-            ? `${used} od ${limit}`
-            : `najviše ${limit}`;
-      return { key, label: LIMIT_LABELS[key] ?? key, text };
-    }),
+    showLimits: known && !lapsed,
+    // A lapsed or unknown licence carries no limits; "no limits defined" would read as unlimited.
+    limits:
+      lapsed || !known
+        ? []
+        : Object.entries(s.limits ?? {}).map(([key, limit]) => {
+            const used = usage[key];
+            const text =
+              limit === null
+                ? 'bez ograničenja'
+                : typeof used === 'number'
+                  ? `${used} od ${limit}`
+                  : `najviše ${limit}`;
+            return { key, label: LIMIT_LABELS[key] ?? key, text };
+          }),
   };
 }
 

@@ -152,3 +152,35 @@ describe('contrast in both themes', () => {
     });
   }
 });
+
+describe('unknown and lapsed states say nothing untrue', () => {
+  it('an unknown state shows no expiry line, no limits section', () => {
+    const v = view({
+      state: 'SUSPENDED' as never,
+      currentPeriodEnd: endIn(30),
+      limits: { locations: 3 },
+    });
+    expect(v.statusLabel).toBe('Stanje licence trenutno nije poznato');
+    expect(v.expiryText).toBe('');
+    expect(v.limits).toEqual([]);
+    expect(v.showLimits).toBe(false);
+  });
+
+  it('EXPIRED with a future date never says "Važi do"', () => {
+    const v = view({ state: 'EXPIRED', currentPeriodEnd: endIn(30) });
+    expect(v.expiryText).toBe('');
+    expect(v.showLimits).toBe(false);
+  });
+
+  it('EXPIRED and GRACE with a past date say "Istekla", NONE says nothing', () => {
+    expect(view({ state: 'EXPIRED', currentPeriodEnd: endIn(-3) }).expiryText).toMatch(/^Istekla /);
+    expect(view({ state: 'GRACE', currentPeriodEnd: endIn(-3) }).expiryText).toMatch(/^Istekla /);
+    expect(view({ state: 'NONE', currentPeriodEnd: null }).expiryText).toBe('');
+  });
+
+  it('a VALID licence still shows its date and limits', () => {
+    const v = view({ state: 'VALID', currentPeriodEnd: endIn(30), limits: { locations: 3 } });
+    expect(v.expiryText).toMatch(/^Važi do /);
+    expect(v.showLimits).toBe(true);
+  });
+});
