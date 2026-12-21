@@ -87,8 +87,8 @@ describe('ReceiptDetailSection', () => {
     expect(get).toHaveBeenCalledWith(`/orders/${ID}`);
     expect(get).toHaveBeenCalledWith(`/orders/${ID}/item-balances`);
     const items = screen.getAllByRole('listitem');
-    expect(items[0].textContent).toContain('200,00 RSD');
-    expect(items[0].textContent).toContain('400,00 RSD');
+    expect(items[0].textContent).toContain('200,00 din.');
+    expect(items[0].textContent).toContain('400,00 din.');
     expect(items[0].textContent).not.toContain('Plaćeno ✓');
     expect(items[0].querySelector('[data-testid="line-status"]')?.textContent).toBe('Delimično');
     expect(items[1].querySelector('[data-testid="line-status"]')?.textContent).toContain('Plaćeno');

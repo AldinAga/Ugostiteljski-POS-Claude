@@ -46,7 +46,7 @@ it('a failed sales report is a red alert readable in dark theme', () => {
   sales = q({ isError: true, error: new Error('server') });
   items = q({});
   const { container } = render(<DashboardPage />);
-  expect(screen.getByLabelText('Lokacija').className).toContain('min-h-10');
+  expect(screen.getByLabelText('Lokacija').className).toContain('min-h-11');
   expect(screen.getByRole('alert').className).toContain('dark:text-red-400');
   assertDarkReadable(container);
 });
@@ -76,4 +76,16 @@ it('items loading is a status line readable in dark theme', () => {
   const { container } = render(<DashboardPage />);
   expect(screen.getByRole('status').className).toContain('dark:text-gray-400');
   assertDarkReadable(container);
+});
+
+it('today revenue shows din. for RSD, never the raw currency code', () => {
+  const today = new Date();
+  const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  sales = q({
+    data: { rows: [{ date: iso, grossRevenueMinor: 123450, discountMinor: 0, orderCount: 1 }] },
+  });
+  items = q({});
+  const { container } = render(<DashboardPage />);
+  expect(container.textContent).toContain('1.234,50 din.');
+  expect(container.textContent).not.toContain('RSD');
 });

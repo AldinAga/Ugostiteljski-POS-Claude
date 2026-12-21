@@ -25,8 +25,8 @@ describe('Prijava: pristupačnost', () => {
     const password = screen.getByLabelText('Lozinka');
     expect(email.getAttribute('autocomplete')).toBe('username');
     expect(password.getAttribute('autocomplete')).toBe('current-password');
-    expect(email.className).toContain('min-h-10');
-    expect(password.className).toContain('min-h-10');
+    expect(email.className).toContain('min-h-11');
+    expect(password.className).toContain('min-h-11');
   });
 
   it('a refused login is announced and tied to both fields', async () => {

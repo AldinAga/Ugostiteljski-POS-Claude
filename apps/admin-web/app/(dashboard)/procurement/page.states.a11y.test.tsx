@@ -60,7 +60,7 @@ it('orders table has caption, column scopes, a named actions column, scroll wrap
   const row = screen.getByRole('row', { name: /#7/ });
   for (const button of within(row).getAllByRole('button')) {
     expect(button.className).toContain('focus-visible:ring-2');
-    expect(button.className).toContain('min-h-10');
+    expect(button.className).toContain('min-h-11');
   }
   expect(within(row).getByRole('button', { name: /Otkaži/ }).className).toContain(
     'dark:text-red-400'
@@ -70,5 +70,5 @@ it('orders table has caption, column scopes, a named actions column, scroll wrap
 it('tabs are a named group and the status filter has a 40px target', () => {
   render(<ProcurementPage />);
   expect(screen.getByRole('group', { name: 'Odeljci nabave' })).toBeTruthy();
-  expect(screen.getByLabelText('Filter po statusu').className).toContain('min-h-10');
+  expect(screen.getByLabelText('Filter po statusu').className).toContain('min-h-11');
 });
