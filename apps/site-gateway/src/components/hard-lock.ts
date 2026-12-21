@@ -55,12 +55,31 @@ export function hardLockAllowlist(config: Pick<Config, 'ENTITLEMENT_HARD_LOCK_AC
 }
 
 /**
- * Write routes that stay open while locked, matched against the whole clean pathname.
+ * Exact method + pathname pairs that stay open while locked, because they are how a locked
+ * gateway re-binds to Centralni admin (identity, licence, pairing, refresh) or reports health.
+ * A new route under the same prefix is NOT exempt until it is listed here: in particular
+ * DELETE/PATCH /api/pairing/devices/:id stay locked.
  * /api/cloud-link: linking is how a locked gateway gets an identity and a licence at all, so
  * locking it out would make the lock permanent (the route itself is admin-token only).
  */
-const EXEMPT_PATH =
-  /^(?:\/(?:live|ready|health|build-info|metrics)(?:\/.*)?|\/(?:api\/)?(?:hard-lock|pairing)(?:\/.*)?|\/(?:api\/)?entitlement\/refresh|\/api\/cloud-link)$/;
+const EXEMPT_ROUTES: ReadonlyArray<{ method: string; path: RegExp }> = [
+  ...['/live', '/ready', '/health', '/build-info', '/metrics'].map((p) => ({
+    method: '*',
+    path: new RegExp(`^${p}$`),
+  })),
+  { method: 'POST', path: /^\/hard-lock\/refresh$/ },
+  { method: 'POST', path: /^\/api\/hard-lock\/refresh$/ },
+  { method: 'POST', path: /^\/api\/entitlement\/refresh$/ },
+  { method: 'POST', path: /^\/api\/cloud-link$/ },
+  { method: 'POST', path: /^\/api\/pairing\/adopt$/ },
+  { method: 'POST', path: /^\/api\/pairing\/requests$/ },
+  { method: 'POST', path: /^\/api\/pairing\/requests\/[^/]+\/approve-local$/ },
+];
+
+function isExemptRoute(method: string, path: string | null): boolean {
+  if (path === null) return false;
+  return EXEMPT_ROUTES.some((r) => (r.method === '*' || r.method === method) && r.path.test(path));
+}
 
 /**
  * Routes that finish or print an ALREADY OPEN bill, which must keep working while locked.
@@ -85,11 +104,12 @@ function allowlistedRouteAction(method: string, path: string | null): string | u
 /**
  * The pathname of a request URL, or null when it is ambiguous. Fastify and an attacker can
  * read '/a/../pairing', '//pairing' or '/%70airing' differently, so anything with dot segments,
- * empty segments, backslashes or percent-escapes is treated as "not a known path" (stays locked).
+ * empty segments, backslashes, percent-escapes, ';' (path parameters) or '#' is treated as
+ * "not a known path" (stays locked).
  */
 export function cleanPathname(url: string): string | null {
-  const path = url.split(/[?#]/, 1)[0] ?? '';
-  if (!path.startsWith('/') || /[\\%]|\/\/|\/\.{1,2}(?:\/|$)/.test(path)) return null;
+  const path = url.split('?', 1)[0] ?? '';
+  if (!path.startsWith('/') || /[\\%;#]|\/\/|\/\.{1,2}(?:\/|$)/.test(path)) return null;
   return path;
 }
 
@@ -326,10 +346,10 @@ export class HardLockManager {
     }
 
     const url = request.url ?? '';
-    // Exemptions are decided on the clean pathname only (no query string), never on a substring
-    // of the whole URL, and an ambiguous path (dot segments, '//', percent-escapes) is never exempt.
+    // Exemptions are exact method + clean pathname pairs (no query string, never a substring or
+    // a prefix); an ambiguous path (dot segments, '//', escapes, ';', '#') is never exempt.
     const path = cleanPathname(url);
-    if (path !== null && EXEMPT_PATH.test(path)) {
+    if (isExemptRoute(method, path)) {
       return;
     }
 
@@ -338,14 +358,13 @@ export class HardLockManager {
       return;
     }
 
-    // The action comes from the method and the matched route, never from the request: an
-    // X-Action header or a body field is client-controlled and would let any caller name an
-    // allow-listed action (e.g. close_order) on any business route.
-    const action =
-      allowlistedRouteAction(method, path) ??
-      this.deriveActionFromRoute(request.routeOptions?.url ?? url, method);
+    // The action comes only from the ALLOWLISTED_ROUTES table (exact method + pathname), never
+    // from the request: an X-Action header or a body field is client-controlled, and an action
+    // derived from the resource name would let one configured value unlock a whole prefix.
+    // A route that is not in the table has no action and stays locked.
+    const action = allowlistedRouteAction(method, path);
 
-    if (this.isActionAllowed(action)) {
+    if (action !== undefined && this.isActionAllowed(action)) {
       return;
     }
 
@@ -355,26 +374,9 @@ export class HardLockManager {
       reason: state.reason,
       reasonCode: state.reasonCode,
       allowlistedActions: state.allowlistedActions,
-      requestedAction: action,
+      requestedAction: action ?? 'unmapped_route',
       retryAfter: 60,
     });
-  }
-
-  private deriveActionFromRoute(route: string, method: string): string {
-    const pathOnly = route.split('?')[0] ?? route;
-    const parts = pathOnly.replace(/^\//, '').split('/').filter(Boolean);
-    // Skip api prefix
-    const resource = parts[0] === 'api' ? (parts[1] ?? 'unknown') : (parts[0] ?? 'unknown');
-
-    const methodMap: Record<string, string> = {
-      POST: 'create',
-      PUT: 'update',
-      PATCH: 'update',
-      DELETE: 'delete',
-    };
-
-    const verb = methodMap[method] ?? 'write';
-    return `${verb}_${resource}`;
   }
 
   async forceRefresh(): Promise<HardLockState> {

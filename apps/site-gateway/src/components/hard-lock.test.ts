@@ -1,13 +1,64 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../config/index.js';
+import { createGateway } from '../core/gateway.js';
 import { cleanPathname, HardLockManager } from './hard-lock.js';
 
 /**
  * The hard lock must decide from the method and the path, never from anything the client claims.
- * These run real Fastify routing (inject), so what the lock sees is what a route would see.
+ * These run on the real gateway instance (createGateway) and its routing via inject, so what the
+ * lock sees is what a route would see.
  */
 const silent = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
+
+/** A locked gateway with the lock hook and a recording handler on every route the tests use. */
+async function lockedGateway(config: Partial<Config>, reached: string[]): Promise<FastifyInstance> {
+  const lock = new HardLockManager(config as Config, {} as any, silent);
+  vi.spyOn(lock, 'getHardLockState').mockResolvedValue({
+    isLocked: true,
+    reason: 'zaključano',
+    reasonCode: 'ENTITLEMENT_EXPIRED',
+    allowlistedActions: [],
+  });
+  const app = createGateway(config as Config, silent);
+  app.addHook('onRequest', async (request, reply) => {
+    await lock.hardLockMiddleware(request as any, reply as any);
+  });
+  const record = (name: string) => async () => {
+    reached.push(name);
+    return { ok: true };
+  };
+  app.post('/fiscal/invoices', record('issue'));
+  app.post('/fiscal/invoices/:id/refund', record('refund'));
+  app.post('/fiscal/invoices/:id/copy', record('copy'));
+  app.post('/api/pairing/adopt', record('adopt'));
+  app.post('/api/pairing/requests', record('pairing'));
+  app.post('/api/pairing/requests/:id/approve-local', record('approve-local'));
+  app.delete('/api/pairing/devices/:id', record('delete-device'));
+  app.patch('/api/pairing/devices/:id', record('patch-device'));
+  app.post('/api/pairing/brand-new', record('brand-new-pairing'));
+  app.get('/pairing/x', record('get-pairing-x'));
+  app.post('/pairing/x', record('post-pairing-x'));
+  app.delete('/pairing/devices/:id', record('delete-device-bare'));
+  app.patch('/pairing/devices/:id', record('patch-device-bare'));
+  app.post('/hard-lock/refresh', record('hard-lock-bare'));
+  app.post('/api/hard-lock/refresh', record('hard-lock'));
+  app.post('/api/hard-lock/brand-new', record('brand-new-hard-lock'));
+  app.post('/api/entitlement/refresh', record('entitlement'));
+  app.post('/api/entitlement/module/:id', record('entitlement-module'));
+  app.post('/api/cloud-link', record('cloud-link'));
+  app.post('/orders', record('create-order'));
+  app.post('/orders/:id/items', record('add-item'));
+  app.post('/orders/:id/items/:itemId/void', record('void-item'));
+  app.post('/orders/:id/payments', record('pay'));
+  app.post('/orders/:id/payments/:pid/void', record('void-payment'));
+  app.post('/print/jobs', record('print'));
+  app.post('/print/jobs/:id/reprint', record('reprint'));
+  // The cloud proxy is one wildcard route, so routeOptions.url says nothing about the call.
+  app.route({ method: ['POST', 'PATCH'], url: '/api/backend/*', handler: record('backend') });
+  await app.ready();
+  return app;
+}
 
 describe('hard lock: bypass attempts', () => {
   let app: FastifyInstance;
@@ -15,38 +66,7 @@ describe('hard lock: bypass attempts', () => {
 
   beforeEach(async () => {
     reached = [];
-    const lock = new HardLockManager({} as Config, {} as any, silent);
-    vi.spyOn(lock, 'getHardLockState').mockResolvedValue({
-      isLocked: true,
-      reason: 'zaključano',
-      reasonCode: 'ENTITLEMENT_EXPIRED',
-      allowlistedActions: [],
-    });
-    app = Fastify();
-    app.addHook('onRequest', async (request, reply) => {
-      await lock.hardLockMiddleware(request as any, reply as any);
-    });
-    const record = (name: string) => async () => {
-      reached.push(name);
-      return { ok: true };
-    };
-    app.post('/fiscal/invoices', record('issue'));
-    app.post('/fiscal/invoices/:id/refund', record('refund'));
-    app.post('/fiscal/invoices/:id/copy', record('copy'));
-    app.post('/api/pairing/requests', record('pairing'));
-    app.post('/api/hard-lock/refresh', record('hard-lock'));
-    app.post('/api/entitlement/refresh', record('entitlement'));
-    app.post('/api/cloud-link', record('cloud-link'));
-    app.post('/orders', record('create-order'));
-    app.post('/orders/:id/items', record('add-item'));
-    app.post('/orders/:id/items/:itemId/void', record('void-item'));
-    app.post('/orders/:id/payments', record('pay'));
-    app.post('/orders/:id/payments/:pid/void', record('void-payment'));
-    app.post('/print/jobs', record('print'));
-    app.post('/print/jobs/:id/reprint', record('reprint'));
-    // The cloud proxy is one wildcard route, so routeOptions.url says nothing about the call.
-    app.route({ method: ['POST', 'PATCH'], url: '/api/backend/*', handler: record('backend') });
-    await app.ready();
+    app = await lockedGateway({}, reached);
   });
 
   afterEach(async () => {
@@ -123,8 +143,11 @@ describe('hard lock: bypass attempts', () => {
   });
 
   it.each([
+    ['/api/pairing/adopt', 'adopt'],
     ['/api/pairing/requests', 'pairing'],
+    ['/api/pairing/requests/r-1/approve-local', 'approve-local'],
     ['/api/hard-lock/refresh', 'hard-lock'],
+    ['/hard-lock/refresh', 'hard-lock-bare'],
     ['/api/entitlement/refresh', 'entitlement'],
     ['/api/cloud-link', 'cloud-link'],
     ['/api/cloud-link?retry=1', 'cloud-link'],
@@ -132,6 +155,30 @@ describe('hard lock: bypass attempts', () => {
     const res = await app.inject({ method: 'POST', url });
     expect(res.statusCode).toBe(200);
     expect(reached).toEqual([name]);
+  });
+
+  it.each([
+    ['DELETE', '/api/pairing/devices/d-1'],
+    ['PATCH', '/api/pairing/devices/d-1'],
+    ['DELETE', '/pairing/devices/d-1'],
+    ['PATCH', '/pairing/devices/d-1'],
+    // A new route under an exempt prefix is not exempt until it is listed.
+    ['POST', '/api/pairing/brand-new'],
+    ['POST', '/api/hard-lock/brand-new'],
+    ['POST', '/pairing/x'],
+    ['POST', '/api/entitlement/module/m-1'],
+    // Path parameters never match an exact route ('#' never reaches a server; see cleanPathname).
+    ['POST', '/api/pairing/requests;x=1'],
+  ])('%s %s is locked: only exact method+path pairs are exempt', async (method, url) => {
+    const res = await app.inject({ method: method as 'POST', url });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+  });
+
+  it('negative control: a GET under the pairing prefix is a read and is not locked', async () => {
+    const res = await app.inject({ method: 'GET', url: '/pairing/x' });
+    expect(res.statusCode).toBe(200);
+    expect(reached).toEqual(['get-pairing-x']);
   });
 
   it.each([
@@ -183,26 +230,42 @@ describe('hard lock: bypass attempts', () => {
 });
 
 describe('hard lock: allow-list by route', () => {
-  it('a business route whose derived action is allow-listed still works while locked', async () => {
-    // The allow-list names actions; a write is let through only when ITS ROUTE derives to one.
-    const lock = new HardLockManager(
-      { ENTITLEMENT_HARD_LOCK_ACTIONS: 'create_orders,close_order' } as Config,
-      {} as any,
-      silent
+  afterEach(() => vi.restoreAllMocks());
+
+  it('no ENTITLEMENT_HARD_LOCK_ACTIONS value can unlock a resource prefix', async () => {
+    // Actions a resource-derived name could produce for these routes, plus the real ones.
+    const reached: string[] = [];
+    const app = await lockedGateway(
+      {
+        ENTITLEMENT_HARD_LOCK_ACTIONS:
+          'create_orders,update_orders,delete_orders,create_backend,create_api,update_api,create_pairing,create_print,create_fiscal',
+      },
+      reached
     );
-    vi.spyOn(lock, 'getHardLockState').mockResolvedValue({ isLocked: true } as any);
-    const send = vi.fn();
-    const reply = { code: vi.fn(() => ({ send })) };
-    await lock.hardLockMiddleware(
-      { method: 'POST', url: '/api/orders', routeOptions: { url: '/api/orders' } } as any,
-      reply as any
+    for (const [method, url] of [
+      ['POST', '/orders'],
+      ['POST', '/orders/o-1/items'],
+      ['POST', '/orders/o-1/items/i-1/void'],
+      ['POST', '/orders/o-1/payments/p-1/void'],
+      ['POST', '/api/backend/orders'],
+      ['PATCH', '/api/backend/orders/o-1/status'],
+      ['POST', '/fiscal/invoices'],
+    ] as const) {
+      const res = await app.inject({ method, url });
+      expect(res.statusCode, `${method} ${url}`).toBe(423);
+    }
+    expect(reached).toEqual([]);
+    await app.close();
+  });
+
+  it('a mapped route follows the configured list: dropping close_order locks the payment', async () => {
+    const reached: string[] = [];
+    const app = await lockedGateway({ ENTITLEMENT_HARD_LOCK_ACTIONS: 'print_receipt' }, reached);
+    expect((await app.inject({ method: 'POST', url: '/orders/o-1/payments' })).statusCode).toBe(
+      423
     );
-    expect(reply.code).not.toHaveBeenCalled();
-    await lock.hardLockMiddleware(
-      { method: 'POST', url: '/api/payments', routeOptions: { url: '/api/payments' } } as any,
-      reply as any
-    );
-    expect(reply.code).toHaveBeenCalledWith(423);
+    expect((await app.inject({ method: 'POST', url: '/print/jobs' })).statusCode).toBe(200);
+    await app.close();
   });
 
   it('close_order stays on the allow-list by default', () => {
@@ -221,6 +284,9 @@ describe('cleanPathname', () => {
     expect(cleanPathname('/a//b')).toBeNull();
     expect(cleanPathname('/a\\b')).toBeNull();
     expect(cleanPathname('/a%2Fb')).toBeNull();
+    expect(cleanPathname('/api/pairing/requests;x=1')).toBeNull();
+    expect(cleanPathname('/api/pairing/requests#x')).toBeNull();
+    expect(cleanPathname('/a?x=1;2#3')).toBe('/a');
     expect(cleanPathname('pairing')).toBeNull();
     expect(cleanPathname('/a/.hidden')).toBe('/a/.hidden');
   });
