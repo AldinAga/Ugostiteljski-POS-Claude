@@ -12,6 +12,7 @@ import { snapshotKey } from './snapshotScope';
 import { clearSnapshots, readSnapshot, writeSnapshot } from './snapshotCache';
 import { clearSessionData } from './sessionReset';
 import { cogsResourceKey } from './cogsMargin';
+import { alertsKey, cashKey, liveKey, reportAllKey, reportKey, topItemsKey } from './resourceKeys';
 
 const A = { tenantId: 't1', id: 'u1' };
 const src = (rel: string) => readFileSync(resolve(__dirname, '..', rel), 'utf8');
@@ -30,19 +31,36 @@ describe('offline cache never crosses tenant, user or location', () => {
     expect(get({ tenantId: 't1', id: 'u2' }, 'owner:live:loc-1')).toBeNull();
   });
 
-  it('location-dependent screen keys differ per location and for "all"', () => {
-    const live = (scope: string) =>
-      src('screens/DashboardScreen.tsx').includes('`owner:live:${scope}`') && scope;
-    expect(live('loc-1')).toBe('loc-1');
-    expect(cogsResourceKey('category', 'loc-1', '2026-01-01', '2026-01-02')).not.toBe(
-      cogsResourceKey('category', 'loc-2', '2026-01-01', '2026-01-02')
-    );
-    // Each location-dependent useResource key must interpolate its location input.
-    expect(src('screens/DashboardScreen.tsx')).toContain('`owner:top-items:${topKey}`');
-    expect(src('screens/CashSessionsScreen.tsx')).toContain('${scope}:${locationIdsInScope.join(');
-    expect(src('screens/ReportsScreen.tsx')).toContain('${effectiveLocationId}');
-    expect(src('screens/ReportsScreen.tsx')).toContain('analytics:all:${locationIdsKey}');
-    expect(src('screens/AlertsScreen.tsx')).toContain('${locationFilter}');
+  it('every location-dependent screen key changes with the location input', () => {
+    const r = ['2026-01-01', '2026-01-02'] as const;
+    const pairs: Array<[string, string]> = [
+      [liveKey('loc-1'), liveKey('loc-2')],
+      [liveKey('loc-1'), liveKey('all')],
+      [topItemsKey('loc-1'), topItemsKey('loc-1,loc-2')],
+      [cashKey('loc-1', 'loc-1', ...r), cashKey('loc-2', 'loc-2', ...r)],
+      [cashKey('all', 'a,b', ...r), cashKey('all', 'a,b,c', ...r)],
+      [reportKey('sales', 'loc-1', ...r), reportKey('sales', 'loc-2', ...r)],
+      [reportAllKey('a,b', ...r), reportAllKey('a,b,c', ...r)],
+      [alertsKey('open', 'all', 'loc-1'), alertsKey('open', 'all', 'loc-2')],
+      [cogsResourceKey('category', 'loc-1', ...r), cogsResourceKey('category', 'loc-2', ...r)],
+    ];
+    for (const [a, b] of pairs) expect(a).not.toBe(b);
+  });
+
+  it('after a location switch the old location snapshot is not served', () => {
+    put(A, liveKey('loc-1'), { revenueMinor: 100 });
+    expect(get(A, liveKey('loc-1'))).toMatchObject({ data: { revenueMinor: 100 } });
+    expect(get(A, liveKey('loc-2'))).toBeNull();
+    put(A, alertsKey('open', 'all', 'loc-1'), [{ id: 'n1' }]);
+    expect(get(A, alertsKey('open', 'all', 'loc-2'))).toBeNull();
+  });
+
+  it('screens build their keys through resourceKeys (no inline template)', () => {
+    // Guards the wiring only; the key behaviour is proven above.
+    expect(src('screens/DashboardScreen.tsx')).toContain('liveKey(scope)');
+    expect(src('screens/CashSessionsScreen.tsx')).toContain('cashKey(');
+    expect(src('screens/ReportsScreen.tsx')).toContain('reportAllKey(');
+    expect(src('screens/AlertsScreen.tsx')).toContain('alertsKey(');
   });
 
   it('sign-out / account change wipes every snapshot', async () => {

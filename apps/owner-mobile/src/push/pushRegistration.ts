@@ -39,11 +39,22 @@ export async function registerPush(d: PushDeps): Promise<PushStatus> {
 
   try {
     const token = await d.getExpoToken(d.projectId);
-    // A previous account on this device (expired session, no logout) may have
-    // left its row behind; drop it first so it stops receiving this device's pushes.
-    await unregisterPush(d);
+    const oldId = await d.readTokenId();
     const { id } = await d.postToken({ token, platform: d.platform });
     await d.saveTokenId(id);
+    // A previous account (expired session, no logout) may have left its row. Drop it
+    // only AFTER a successful POST, so a failed POST never leaves the device with no
+    // registration, and never when the server returned the same row (same account).
+    // shortcut: the server rejects a cross-account DELETE (404), so that case stays
+    // open until the backend revokes the same Expo token elsewhere
+    // (docs/owner-mobile-push-backend-needs.md, section 4).
+    if (oldId && oldId !== id) {
+      try {
+        await d.deleteToken(oldId);
+      } catch {
+        // best effort, see above
+      }
+    }
     return { state: 'registered' };
   } catch (err) {
     switch (classifyApiError(err)) {

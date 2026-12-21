@@ -32,21 +32,33 @@ function deps(initialId: string | null, over: Partial<PushDeps> = {}) {
 }
 
 describe('push token on account change at the same device', () => {
-  it('removes the previous account token on the backend and locally BEFORE registering the new one', async () => {
+  it('registers the new token first, then removes the previous account token on the backend', async () => {
     const { d, calls, stored } = deps('old-id');
     await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
-    expect(calls).toEqual(['delete:old-id', 'clear', 'post', 'save:new-id']);
+    expect(calls).toEqual(['post', 'save:new-id', 'delete:old-id']);
     expect(stored()).toBe('new-id');
   });
 
-  it('a failed DELETE of the old token still forgets it locally and registers the new one', async () => {
+  it('a failed DELETE of the old token (cross-account 404) leaves the new registration intact', async () => {
     const { d, calls } = deps('old-id', {
       deleteToken: vi.fn(async () => {
         throw new Error('401');
       }),
     });
     await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
-    expect(calls).toEqual(['clear', 'post', 'save:new-id']);
+    expect(calls).toEqual(['post', 'save:new-id']);
+  });
+
+  it('DELETE would pass but POST fails: old row is never deleted and the stored id is kept', async () => {
+    const { d, calls, stored } = deps('old-id', {
+      postToken: vi.fn(async () => {
+        throw new Error('503');
+      }),
+    });
+    await expect(registerPush(d)).resolves.toMatchObject({ state: 'error' });
+    expect(calls).toEqual([]);
+    expect(d.deleteToken).not.toHaveBeenCalled();
+    expect(stored()).toBe('old-id');
   });
 
   it('first registration with nothing stored does not call DELETE', async () => {
