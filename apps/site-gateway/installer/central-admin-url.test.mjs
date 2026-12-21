@@ -4,15 +4,17 @@
 // tests of configure.js (configure.test.ts) are Windows-only; see "Manual check of the wizard"
 // in the gateway README for what a Windows run adds.
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { checkLine } from '../src/installer/check-central-admin-url.ts';
 import {
   checkCentralAdminUrl,
   parseBuildEnv,
   parseInstallerDefaults,
-} from '../src/installer/central-admin-url.ts';
+} from '../src/installer/central-admin-url.js';
 import { mergeEnv, prepareInstallEnv } from '../src/installer/configure.ts';
-import { installerDefaultsJson, readInputs } from './build.mjs';
+import { installerDefaultsJson, PREFLIGHT_DIST_FILES, readInputs } from './build.mjs';
 
 // [address, production: normalized address or null, staging: normalized address or null, foreign in production]
 const CASES = [
@@ -245,6 +247,58 @@ describe('check-central-admin-url (the line gateway.iss reads)', () => {
     expect(checkLine(production, '  ')).toMatch(/^error\t/);
     expect(checkLine('', 'https://admin.ald1n.com')).toMatch(/^error\t.*BUILD_ENV|^error\t.*JSON/);
     expect(checkLine('{}', 'https://admin.ald1n.com')).toMatch(/^error\t.*BUILD_ENV/);
+  });
+});
+
+describe('the release build runs on Node 20', () => {
+  // Node 20 cannot load a .ts file, so nothing build.mjs imports (directly or through its
+  // relative imports) may be one. Static `import ... from` and `export ... from` are followed.
+  const importGraph = (entry) => {
+    const seen = new Set();
+    const specifiers = [];
+    const visit = (file) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const source = fs.readFileSync(file, 'utf8');
+      for (const m of source.matchAll(
+        /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/gm
+      )) {
+        specifiers.push([file, m[1]]);
+        if (m[1].startsWith('.')) visit(path.resolve(path.dirname(file), m[1]));
+      }
+      for (const m of source.matchAll(/^\s*import\s*['"]([^'"]+)['"]/gm))
+        specifiers.push([file, m[1]]);
+    };
+    visit(entry);
+    return { files: [...seen], specifiers };
+  };
+
+  it('build.mjs has no .ts anywhere in its import chain, and every relative import exists', () => {
+    const { files, specifiers } = importGraph(
+      fileURLToPath(new URL('./build.mjs', import.meta.url))
+    );
+    expect(files.some((f) => f.endsWith('central-admin-url.js'))).toBe(true);
+    expect(specifiers.filter(([, s]) => /\.[cm]?tsx?$/.test(s))).toEqual([]);
+    expect(files.filter((f) => /\.[cm]?tsx?$/.test(f) || !fs.existsSync(f))).toEqual([]);
+  });
+
+  it('the shared rules are plain JavaScript, and the staged check is the compiled .js of that source', () => {
+    expect(fs.existsSync(new URL('../src/installer/central-admin-url.js', import.meta.url))).toBe(
+      true
+    );
+    expect(fs.existsSync(new URL('../src/installer/central-admin-url.ts', import.meta.url))).toBe(
+      false
+    );
+    expect(PREFLIGHT_DIST_FILES).toEqual(
+      expect.arrayContaining([
+        'installer/central-admin-url.js',
+        'installer/check-central-admin-url.js',
+      ])
+    );
+    expect(PREFLIGHT_DIST_FILES.filter((f) => !f.endsWith('.js'))).toEqual([]);
+    const iss = fs.readFileSync(new URL('./gateway.iss', import.meta.url), 'utf8');
+    expect(iss).toContain('check-central-admin-url.js');
+    expect(iss).not.toMatch(/central-admin-url\.ts/);
   });
 });
 

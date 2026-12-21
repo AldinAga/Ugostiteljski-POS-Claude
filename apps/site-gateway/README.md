@@ -321,9 +321,11 @@ key set, not in the domain, so a host outside `ald1n.com` is allowed but needs c
 case, no trailing dot (Node's TLS does not match a host with one), no default port, no trailing
 slash. A staging build without an address leaves the wizard field empty.
 
-The rules exist once, in `src/installer/central-admin-url.ts`. `build.mjs` imports it as source (Node 22.18
-or newer strips the types), `configure.js` uses it, and Setup runs the compiled
-`check-central-admin-url.js` with its bundled `node.exe`; `gateway.iss` has no rules of its own.
+The rules exist once, in `src/installer/central-admin-url.js` (plain JavaScript with JSDoc types, so
+the release build needs no type stripping and runs on Node 20). `build.mjs` imports that file,
+`configure.ts` imports it (tsc compiles it with `allowJs` into `dist/installer/`), and Setup runs the
+compiled `dist/installer/check-central-admin-url.js` with its bundled `node.exe` (Node 24.22.3, see
+`installer/versions.json`); `gateway.iss` has no rules of its own.
 
 Setup.exe asks for the Centralni Admin address in one wizard step that is always shown. Prefill, in
 order: `/CentralAdminUrl=<url>` on the command line, the address already in the installed `.env`
@@ -345,6 +347,27 @@ every OS (`installer/central-admin-url.test.mjs`, `installer/production-build-ur
 tests of `configure.js` (`src/installer/configure.test.ts`, "CLI") run only on Windows, and the Pascal
 in `installer/gateway.iss` is not run by any test. A Windows run (the CLI tests, plus the sandbox
 check below) covers them before a release.
+
+Windows Sandbox checklist for the Pascal parts (production Setup.exe, built with
+`UGPOS_BUILD_ENV=production`; run the commands in an elevated PowerShell in the folder with the
+installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
+
+1. BOM: `(Get-Content .\gateway.iss -Encoding Byte -TotalCount 3) -join ' '` in `installer\` prints
+   `239 187 191`. Open the wizard and check that Serbian letters (č, š, ž) display correctly.
+2. Silent, host outside ald1n.com, no switch: install once so the service exists, then run
+   `& $S /VERYSILENT /CentralAdminUrl=https://admin.example.rs; $LASTEXITCODE`. Expect exit code 1,
+   the service still `Running` (`sc.exe query UgostiteljskiPOS-Gateway`), and no new folder under
+   `C:\ProgramData\UgostiteljskiPOS\Gateway\installs\`. The Setup log (`/LOG=setup.log`) has
+   "Central admin address refused".
+3. Same command with `/AllowOtherCentralAdmin=1` added: exit code 0, and `.env` has
+   `CENTRAL_ADMIN_URL=https://admin.example.rs`.
+4. Silent, refused address (`/CentralAdminUrl=https://nas.local.` and `http://admin.ald1n.com`): exit
+   code 1 and the service untouched.
+5. Wizard: run `& $S /CentralAdminUrl=https://admin.other.example`. On the "Centralni Admin" step press
+   Next. The message "Adresa nije admin.ald1n.com. Nastavi samo ako je to namerno." appears with the
+   address below it; "No" stays on the step, "Yes" continues.
+6. Wizard: the same step with `https://admin.ald1n.com` goes on without a message; with
+   `https://192.168.1.199` or an address with a path it shows the refusal and stays.
 
 Manual check on a clean Windows Sandbox with a production Setup.exe: the step shows
 `https://admin.ald1n.com`; `http://admin.ald1n.com`, `https://admin.stg.ald1n.com`,

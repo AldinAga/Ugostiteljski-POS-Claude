@@ -23,9 +23,9 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import AdmZip from 'adm-zip';
-// The address rules are shared with configure.js and Setup. Node >= 22.18 strips the types of this
-// file as it loads (vitest does it for the tests); the installer build runs on the owner's machine.
-import { checkCentralAdminUrl, parseBuildEnv } from '../src/installer/central-admin-url.ts';
+// The address rules are shared with configure.js and Setup: one plain-JS file, so this build runs on
+// Node 20 without type stripping (a test asserts the import chain holds no .ts).
+import { checkCentralAdminUrl, parseBuildEnv } from '../src/installer/central-admin-url.js';
 
 const SERVICE_EXE = 'UgostiteljskiPOS-Gateway.exe';
 

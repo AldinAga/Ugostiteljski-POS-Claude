@@ -4,8 +4,9 @@
  * wizard) and, compiled and run with the bundled node.exe, by Setup itself (check-central-admin-url.ts),
  * so the three can never disagree. gateway.iss keeps no rules of its own.
  *
- * Keep this file free of imports other than node:* and free of TypeScript-only runtime syntax
- * (enums, parameter properties): build.mjs imports it as source, through Node's type stripping.
+ * Plain JavaScript on purpose: build.mjs imports this file directly, and the release build must run
+ * on Node 20 (no type stripping). tsc compiles it (allowJs) into dist/installer/ next to configure.js,
+ * which is what Setup unpacks. Import nothing but node:* here.
  *
  * Trust in the licence parent lies in the pinned root key set, not in the domain. A production
  * Setup therefore accepts any PUBLIC https host, and only warns (`foreign`) when it is not
@@ -13,10 +14,8 @@
  */
 import { isIP } from 'node:net';
 
-export type BuildEnv = 'production' | 'staging';
-
-export type CentralAdminCheck =
-  { ok: true; url: string; foreign: boolean } | { ok: false; problem: string };
+/** @typedef {'production' | 'staging'} BuildEnv */
+/** @typedef {{ ok: true, url: string, foreign: boolean } | { ok: false, problem: string }} CentralAdminCheck */
 
 // Names that only resolve inside a network: never a parent a production till can reach.
 const NON_PUBLIC_SUFFIXES = new Set([
@@ -34,8 +33,12 @@ const NON_PUBLIC_SUFFIXES = new Set([
   'arpa',
 ]);
 
-/** "production" or "staging", nothing else: a mistyped value must not switch the gate off. */
-export function parseBuildEnv(value: unknown): BuildEnv {
+/**
+ * "production" or "staging", nothing else: a mistyped value must not switch the gate off.
+ * @param {unknown} value
+ * @returns {BuildEnv}
+ */
+export function parseBuildEnv(value) {
   if (value === 'production' || value === 'staging') return value;
   throw new Error(`BUILD_ENV must be "production" or "staging": ${String(value)}`);
 }
@@ -43,16 +46,15 @@ export function parseBuildEnv(value: unknown): BuildEnv {
 /**
  * Splits installer-defaults.json into the build environment and the keys written to `.env`.
  * BUILD_ENV is required: a Setup without it is refused instead of being treated as staging.
+ * @param {string} text
+ * @returns {{ buildEnv: BuildEnv, env: Record<string, string | undefined> }}
  */
-export function parseInstallerDefaults(text: string): {
-  buildEnv: BuildEnv;
-  env: Record<string, string | undefined>;
-} {
-  const raw: unknown = JSON.parse(text);
+export function parseInstallerDefaults(text) {
+  const raw = JSON.parse(text);
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('installer-defaults.json is not an object');
   }
-  const { BUILD_ENV, ...env } = raw as Record<string, string | undefined>;
+  const { BUILD_ENV, ...env } = raw;
   return { buildEnv: parseBuildEnv(BUILD_ENV), env };
 }
 
@@ -60,13 +62,16 @@ export function parseInstallerDefaults(text: string): {
  * Validates and normalizes an address: scheme and host lower case, no trailing dot (Node's TLS
  * does not match a host with one), no default port, no trailing slash. The `problem` text is
  * Serbian and reads after "Adresa Centralnog Admina".
+ * @param {string} value
+ * @param {BuildEnv} buildEnv
+ * @returns {CentralAdminCheck}
  */
-export function checkCentralAdminUrl(value: string, buildEnv: BuildEnv): CentralAdminCheck {
+export function checkCentralAdminUrl(value, buildEnv) {
   const production = buildEnv === 'production';
   const raw = value.trim();
   // `new URL` drops an empty "#" or "?", so the characters themselves are refused.
   if (/[?#]/.test(raw)) return refuse('mora biti adresa bez putanje');
-  let url: URL;
+  let url;
   try {
     url = new URL(raw);
   } catch {
@@ -84,12 +89,13 @@ export function checkCentralAdminUrl(value: string, buildEnv: BuildEnv): Central
   let foreign = false;
   if (production) {
     const labels = host.split('.');
+    const last = labels[labels.length - 1];
     if (host.startsWith('[') || isIP(host) !== 0) return refuse('ne sme biti IP adresa');
     if (labels.includes('')) return refuse('nije ispravno ime domena');
-    if (labels.length < 2 || NON_PUBLIC_SUFFIXES.has(labels[labels.length - 1]!)) {
+    if (labels.length < 2 || NON_PUBLIC_SUFFIXES.has(last)) {
       return refuse('nije javna adresa (localhost, .local i slična imena ne dolaze u obzir)');
     }
-    if (/^\d+$/.test(labels[labels.length - 1]!)) return refuse('nije ispravno ime domena');
+    if (/^\d+$/.test(last)) return refuse('nije ispravno ime domena');
     if (labels.some((label) => label === 'stg' || label === 'staging')) {
       return refuse('je adresa probnog (staging) okruženja');
     }
@@ -104,6 +110,7 @@ export function checkCentralAdminUrl(value: string, buildEnv: BuildEnv): Central
   };
 }
 
-function refuse(problem: string): CentralAdminCheck {
+/** @param {string} problem @returns {CentralAdminCheck} */
+function refuse(problem) {
   return { ok: false, problem };
 }
