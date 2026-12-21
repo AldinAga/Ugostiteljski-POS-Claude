@@ -78,12 +78,14 @@ describe('LicenceStatusService (tenant-scoped usage and state)', () => {
     await device(a, 'revoked');
     await device(b);
     await device(b);
+    // Three active employees (!= 2 locations, != 1 device) so swapping two counters fails.
+    await employee(a);
     await employee(a);
     await employee(a);
     await employee(a, false);
     await employee(b);
 
-    expect((await service.getStatus(a)).usage).toEqual({ locations: 2, devices: 1, users: 2 });
+    expect((await service.getStatus(a)).usage).toEqual({ locations: 2, devices: 1, users: 3 });
     expect((await service.getStatus(b)).usage).toEqual({ locations: 1, devices: 2, users: 1 });
   });
 

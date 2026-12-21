@@ -34,13 +34,6 @@ export class LicenceGuard implements CanActivate {
     ]);
     if (skip) return true;
 
-    // Authenticated routes that must still answer while locked (GET /licence/status).
-    const skipLicence = this.reflector.getAllAndOverride<boolean>(SKIP_LICENCE_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (skipLicence) return true;
-
     const request = context.switchToHttp().getRequest();
     // Only the tenant JwtAuthGuard/TenancyGuard verified: a client-sent header must never pick
     // whose licence applies.
@@ -51,6 +44,14 @@ export class LicenceGuard implements CanActivate {
         HttpStatus.FORBIDDEN
       );
     }
+
+    // Authenticated routes that must still answer while locked (GET /licence/status). Checked
+    // after the tenant so a future @SkipLicence + @SkipTenancy route is not left unguarded.
+    const skipLicence = this.reflector.getAllAndOverride<boolean>(SKIP_LICENCE_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (skipLicence) return true;
 
     const licence = await this.licenceState.getForTenant(tenantId);
 

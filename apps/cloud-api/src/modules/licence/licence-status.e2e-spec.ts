@@ -4,7 +4,16 @@
  * authentication and tenancy. Counting and tenant scoping of the numbers are proven against real
  * SQL in test/postgres/licence-status.postgres.spec.ts.
  */
-import { Controller, Get, INestApplication } from '@nestjs/common';
+import {
+  CanActivate,
+  Controller,
+  ExecutionContext,
+  Get,
+  INestApplication,
+  Injectable,
+} from '@nestjs/common';
+import { PermissionGuard } from '../../common/guards/permission.guard';
+import { RbacService } from '../auth/rbac.service';
 import { Test } from '@nestjs/testing';
 import { APP_GUARD, Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -19,6 +28,20 @@ import { LicenceGuard } from './licence.guard';
 import { LicenceStateService } from './licence-state.service';
 import { LicenceStatusController } from './licence-status.controller';
 import { LicenceStatusService } from './licence-status.service';
+
+// Stands in for GatewayTerminalGuard: the header value is the tenant the gateway belongs to.
+@Injectable()
+class FakeGatewayTerminalGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest();
+    const tenant = request.headers['x-test-kds-terminal'];
+    if (tenant) {
+      request.gatewayTerminal = { terminalType: 'kds', terminalId: 'kds-1', tenantId: tenant };
+      request.tenantId = tenant;
+    }
+    return true;
+  }
+}
 
 @Controller()
 class LockedController {
@@ -103,8 +126,11 @@ describe('GET /licence/status (guard chain)', () => {
         { provide: 'DRIZZLE_DB', useValue: fakeDb },
         LicenceStateService,
         LicenceStatusService,
+        { provide: RbacService, useValue: { canAccess: async () => true } },
+        { provide: APP_GUARD, useClass: FakeGatewayTerminalGuard },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: TenancyGuard },
+        { provide: APP_GUARD, useClass: PermissionGuard },
         { provide: APP_GUARD, useClass: LicenceGuard },
       ],
     }).compile();
@@ -163,6 +189,29 @@ describe('GET /licence/status (guard chain)', () => {
       modules: ['orders'],
       limits: { maxLocations: 2 },
     });
+  });
+
+  it('keeps "suspended" as EXPIRED: the four-state contract the till, kitchen and owner UIs read', async () => {
+    storedRow = row({ status: 'suspended' });
+    const res = await httpCall(app, '/licence/status', auth());
+    expect(res.status).toBe(200);
+    expect(res.body.state).toBe('EXPIRED');
+    expect((await httpCall(app, '/orders', auth())).status).toBe(402);
+  });
+
+  it('lets a kitchen screen (gateway credential, no employee) read it, with PermissionGuard in the chain', async () => {
+    storedRow = row({ status: 'expired' });
+    const res = await httpCall(app, '/licence/status', {
+      'x-test-kds-terminal': TENANT,
+      'x-tenant-id': TENANT,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.state).toBe('EXPIRED');
+    // The same screen is still refused on a route that did not opt in (default closed).
+    expect(
+      (await httpCall(app, '/orders', { 'x-test-kds-terminal': TENANT, 'x-tenant-id': TENANT }))
+        .status
+    ).toBe(403);
   });
 
   it('is still behind authentication: no token is 401, not bypassed', async () => {
