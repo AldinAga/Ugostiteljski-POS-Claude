@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { isServiceUnavailable } from '@/api/unavailable';
-import { t } from '@/i18n';
+import { t, type MessageKey } from '@/i18n';
 
 export interface Category {
   id: string;
@@ -60,6 +60,8 @@ interface CatalogState {
   products: Product[];
   isLoading: boolean;
   error: string | null;
+  /** Lets the view re-translate the error after a language switch. */
+  errorKey: MessageKey | null;
   loaded: boolean;
   /** Module off or licence lapsed (see isServiceUnavailable): show the notice, do not retry. */
   unavailable: boolean;
@@ -71,12 +73,13 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   products: [],
   isLoading: false,
   error: null,
+  errorKey: null,
   loaded: false,
   unavailable: false,
 
   fetchCatalog: async () => {
     if (get().isLoading) return;
-    set({ isLoading: true, error: null, unavailable: false });
+    set({ isLoading: true, error: null, errorKey: null, unavailable: false });
     try {
       const [categories, productsPage] = await Promise.all([
         apiClient.get<Category[]>('/catalog/categories', { params: { activeOnly: 'true' } }),
@@ -92,7 +95,7 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
         return;
       }
       // Axios's own message is English and not for guests; show the translated generic one.
-      set({ isLoading: false, error: t('menu.loadFailed') });
+      set({ isLoading: false, error: t('menu.loadFailed'), errorKey: 'menu.loadFailed' });
     }
   },
 }));

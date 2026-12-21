@@ -99,6 +99,7 @@ export function MenuPage() {
     products,
     isLoading: catalogLoading,
     error: catalogError,
+    errorKey: catalogErrorKey,
     loaded,
     unavailable,
     fetchCatalog,
@@ -107,6 +108,7 @@ export function MenuPage() {
     items,
     isSubmitting,
     error: cartError,
+    errorKey: cartErrorKey,
     lastOrderId,
     addProduct,
     setNote,
@@ -241,12 +243,12 @@ export function MenuPage() {
       <OfflineBar />
       {catalogError && (
         <div className="banner banner--error" role="alert">
-          {catalogError}
+          {catalogErrorKey ? t(catalogErrorKey) : catalogError}
         </div>
       )}
       {cartError && (
         <div className="banner banner--error" role="alert">
-          {cartError}
+          {cartErrorKey ? t(cartErrorKey) : cartError}
           <button type="button" className="banner-dismiss" onClick={clearError}>
             {t('menu.ok')}
           </button>

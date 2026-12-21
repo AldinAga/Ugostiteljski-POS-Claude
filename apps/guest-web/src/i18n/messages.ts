@@ -110,10 +110,12 @@ const sr = {
   'unavailable.status': 'Status narudžbine trenutno ne možemo da prikažemo. Obratite se osoblju.',
 
   backToTop: 'Nazad na vrh',
-  'footer.developedBy': 'Developed by:',
+  'footer.developedBy': 'Izrada:',
+  'meta.title': 'Meni',
+  'meta.description': 'Meni i samostalno naručivanje',
   'demo.label': 'Demo restoran — podaci nisu stvarni',
   'logo.alt': 'Logo restorana',
-  'logo.altNamed': '{name} logo',
+  'logo.altNamed': 'Logo: {name}',
 } as const;
 
 export type MessageKey = keyof typeof sr;
@@ -224,6 +226,8 @@ const en: Record<MessageKey, string> = {
 
   backToTop: 'Back to top',
   'footer.developedBy': 'Developed by:',
+  'meta.title': 'Menu',
+  'meta.description': 'Menu and self-service ordering',
   'demo.label': 'Demo restaurant — data is not real',
   'logo.alt': 'Restaurant logo',
   'logo.altNamed': '{name} logo',
@@ -339,7 +343,9 @@ const de: Record<MessageKey, string> = {
     'Den Bestellstatus können wir derzeit nicht anzeigen. Bitte wenden Sie sich an das Personal.',
 
   backToTop: 'Nach oben',
-  'footer.developedBy': 'Developed by:',
+  'footer.developedBy': 'Entwickelt von:',
+  'meta.title': 'Speisekarte',
+  'meta.description': 'Speisekarte und Selbstbestellung',
   'demo.label': 'Demo-Restaurant — Daten sind nicht echt',
   'logo.alt': 'Restaurant-Logo',
   'logo.altNamed': '{name} Logo',
