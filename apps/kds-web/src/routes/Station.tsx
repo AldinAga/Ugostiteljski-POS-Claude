@@ -9,6 +9,7 @@ import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { OrderCard } from '@/components/OrderCard';
 import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
+import { LICENCE_LOCK_MESSAGE } from '@/utils/licenceLock';
 import { staleLabel } from '@/utils/staleLabel';
 import styles from './Station.module.css';
 
@@ -23,6 +24,7 @@ export function Station() {
   const orders = useKDSStore((s) => s.orders);
   const isConnected = useKDSStore((s) => s.isConnected);
   const error = useKDSStore((s) => s.error);
+  const licenceLocked = useKDSStore((s) => s.licenceLocked);
   const lastUpdatedAt = useKDSStore((s) => s.lastUpdatedAt);
 
   const { isFullscreen, toggleFullscreen } = useFullscreen();
@@ -77,6 +79,11 @@ export function Station() {
       <div role="alert" className={connectionLost ? styles.errorText : undefined}>
         {connectionLost ? 'Veza sa serverom je prekinuta. Provjerite mrežu.' : ''}
       </div>
+      {licenceLocked && (
+        <div role="alert" className={styles.errorText}>
+          {LICENCE_LOCK_MESSAGE}
+        </div>
+      )}
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
           {!gateway && (

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { BoardOrder, BoardResponse, BumpTarget, ItemStatus } from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
+import { isLicenceLockedError } from '@/utils/licenceLock';
 
 interface KDSState {
   /** ID trenutne kuhinjske stanice. */
@@ -29,6 +30,8 @@ interface KDSState {
   pendingBumps: Record<string, { to: BumpTarget; from: ItemStatus }>;
   /** Prekid komunikacije → prikaži u UI. */
   error: string | null;
+  /** Cloud je odgovorio 402 (licenca istekla): primljene narudžbe ostaju, nove akcije stoje. */
+  licenceLocked: boolean;
 
   setStation: (station: {
     id: string;
@@ -40,6 +43,7 @@ interface KDSState {
   setConnected: (connected: boolean) => void;
   setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
+  setLicenceLocked: (locked: boolean) => void;
   /** Zamijeni cijeli board (poll / ws board:sync). */
   setBoard: (board: BoardResponse) => void;
   /** Optimistički bump stavke; pri grešci vraća prethodni status. */
@@ -72,6 +76,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   bumpingIds: [],
   pendingBumps: {},
   error: null,
+  licenceLocked: false,
 
   setStation: (station) =>
     set({
@@ -101,6 +106,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   setWsConnected: (connected) => set({ wsConnected: connected }),
 
   setError: (error) => set({ error }),
+
+  setLicenceLocked: (locked) => set({ licenceLocked: locked }),
 
   setBoard: (board) => {
     const prev = get();
@@ -142,6 +149,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       stationName: board.station?.name ?? prev.stationName,
       stationCode: board.station?.code ?? prev.stationCode,
       error: null,
+      licenceLocked: false,
       isConnected: true,
     });
 
@@ -185,6 +193,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
+      if (isLicenceLockedError(err)) set({ licenceLocked: true });
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
       set((s) => {
         const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
