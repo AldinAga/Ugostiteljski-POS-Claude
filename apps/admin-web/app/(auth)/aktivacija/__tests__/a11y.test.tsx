@@ -20,7 +20,7 @@ describe('Aktivacija: pristupačnost', () => {
   it('every field is at least 40px high', () => {
     render(<ActivationPage />);
     for (const label of LABELS) {
-      expect(screen.getByLabelText(label).className).toContain('min-h-10');
+      expect(screen.getByLabelText(label).className).toContain('min-h-11');
     }
   });
 

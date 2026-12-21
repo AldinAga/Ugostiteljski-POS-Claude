@@ -48,12 +48,12 @@ describe('Izveštaji: pristupačnost', () => {
   it('export, reset and filter controls have 40px targets', () => {
     render(<ReportsPage />);
     expect(screen.getByRole('button', { name: 'Izvezi CSV: Dnevna prodaja' }).className).toContain(
-      'min-h-10'
+      'min-h-11'
     );
     expect(screen.getByRole('button', { name: 'Poslednjih 7 dana' }).className).toContain(
-      'min-h-10'
+      'min-h-11'
     );
-    expect(screen.getByLabelText('Lokacija').className).toContain('min-h-10');
+    expect(screen.getByLabelText('Lokacija').className).toContain('min-h-11');
   });
 
   it('cash tab: aria-controls points at the real report panel, not at the filter', () => {
@@ -63,10 +63,10 @@ describe('Izveštaji: pristupačnost', () => {
     expect(panel.getAttribute('role')).toBe('tabpanel');
     expect(panel.textContent).toContain('Gotovinske sesije (varijansa)');
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
-    expect(screen.getByLabelText('Zaposleni').className).toContain('min-h-10');
+    expect(screen.getByLabelText('Zaposleni').className).toContain('min-h-11');
     expect(
       screen.getByRole('button', { name: 'Izvezi CSV: Gotovinske sesije' }).className
-    ).toContain('min-h-10');
+    ).toContain('min-h-11');
   });
 
   it('kds tab: the panel wraps the report and the station filter is 40px', () => {
@@ -76,7 +76,7 @@ describe('Izveštaji: pristupačnost', () => {
     expect(panel.getAttribute('role')).toBe('tabpanel');
     expect(panel.textContent).toContain('KDS performanse (item-level ready-latency)');
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
-    expect(screen.getByLabelText('Stanica').className).toContain('min-h-10');
+    expect(screen.getByLabelText('Stanica').className).toContain('min-h-11');
   });
 
   it('inactive tabs do not point aria-controls at a panel that is not rendered', () => {

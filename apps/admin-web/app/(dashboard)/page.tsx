@@ -11,7 +11,7 @@ import { Sparkline } from '@/components/charts/Sparkline';
 import { BarChart } from '@/components/charts/BarChart';
 import FirstRunCard from '@/components/FirstRunCard';
 import { PageHeader } from '@/components/PageHeader';
-import { formatIsoDate, formatMinorMoney } from '@/lib/money';
+import { formatIsoDate, formatMoney } from '@/lib/money';
 
 function toIsoDate(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -22,10 +22,6 @@ function last7Days() {
   const from = new Date();
   from.setDate(from.getDate() - 6);
   return { from: toIsoDate(from), to: toIsoDate(to) };
-}
-
-function formatMoney(minor: number, currency: string) {
-  return formatMinorMoney(minor, currency);
 }
 
 export default function DashboardPage() {
@@ -118,7 +114,7 @@ export default function DashboardPage() {
             id="dashboard-location"
             value={effectiveLocationId}
             onChange={(event) => setLocationId(event.target.value)}
-            className="min-h-10 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+            className="min-h-11 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
           >
             {locations.map((location) => (
               <option key={location.id} value={location.id}>
