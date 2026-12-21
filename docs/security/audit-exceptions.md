@@ -14,6 +14,19 @@ until the Expo SDK upgrade of the owner app, which must land **before that app's
 server does not depend on it: the production server release is not blocked by this row. The steps are in
 [`../deps/major-plan.md`](../deps/major-plan.md#expo-sdk-upgrade-owner-mobile).
 
+The same rule covers CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp), added 2026-12-22 after it
+turned the CI gate red on master. The advisory was published 2026-11-06; it reached the gate later. Why it
+is safe to allow: the path is build tooling only (`apps/owner-mobile > expo > @expo/cli > @expo/config-plugins
+
+> xcode > simple-plist > plist`), so it never ships in the app or runs on the server, and it parses only the
+project's own Expo plist files during a build. The bug is uncontrolled recursion in the binary plist parser.
+Why not fix it now: the fix is plist 5, which is ESM-only, while `simple-plist`(latest 1.3.1, and 1.4.0 and
+2.0.0-rc.0 still ask for`^3.0.5`) loads it with `require()`and expects the plist 3 API, so an override would
+break`expo prebuild` (not run; read from the package manifests). Deadline: the same Expo SDK upgrade, before
+the owner app's first store release; that upgrade must drop this row too (see
+[`../owner-mobile/expo-upgrade-plan.md`](../owner-mobile/expo-upgrade-plan.md)). Relayed by the orchestrator
+> session as the owner's decision; not confirmed by the owner in this session.
+
 - Source: `pnpm audit --json` with `pnpm.auditConfig.ignoreCves` emptied, on the lockfile of branch ci/nas-runner.
 - Allowed by CVE: the `ignoreCves` list in the root `package.json`.
 - Allowed by step: the "Audit development dependencies" step in `.github/workflows/ci.yml` runs with
@@ -31,13 +44,15 @@ server does not depend on it: the production server release is not blocked by th
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-20: 1 advisory, all in production dependencies (measured with the allowlist emptied; it
+Total on 2026-12-22: 2 advisories, both in production dependencies and both only through the Expo build
+toolchain (measured with the allowlist emptied on master `947d935c` for plist; glob counted on 2026-12-20; it
 was 77 on 2026-12-09, 61 of them in production dependencies). Rows are removed as the upgrades in
 [`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
 
 | Package | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                                                    |
 | ------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ---------------------------------------------------------------------------------------- |
 | glob    | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5 | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces |
+| plist   | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1   | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                      |
 
 ## Plan to zero: what blocks each package and by when
 

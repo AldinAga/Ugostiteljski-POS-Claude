@@ -107,7 +107,8 @@
     },
     "auditConfig": {
       "ignoreCves": [
-        "CVE-2026-144291"
+        "CVE-2026-144291",
+        "CVE-2026-124078"
       ]
     },
     "patchedDependencies": {
