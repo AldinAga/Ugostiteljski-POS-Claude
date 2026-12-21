@@ -52,7 +52,7 @@
       "@react-native-community/cli-platform-android>fast-xml-parser": "^5.12.1",
       "@react-native-community/cli-platform-apple>fast-xml-parser": "^5.12.1",
       "@platform/fiscal-rs": "file:vendor/platform/platform-fiscal-rs-0.1.1.tgz",
-      "@platform/licensing": "file:vendor/platform/platform-licensing-0.3.0.tgz",
+      "@platform/licensing": "file:vendor/platform/platform-licensing-0.4.0.tgz",
       "@platform/onboarding": "file:vendor/platform/platform-onboarding-0.1.0.tgz",
       "@platform/money": "file:vendor/platform/platform-money-0.2.1.tgz",
       "send@>=0.0.0 <0.19.0": ">=0.19.0 <1.0.0",

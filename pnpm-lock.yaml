@@ -24,7 +24,7 @@ overrides:
   '@react-native-community/cli-platform-android>fast-xml-parser': ^5.12.1
   '@react-native-community/cli-platform-apple>fast-xml-parser': ^5.12.1
   '@platform/fiscal-rs': file:vendor/platform/platform-fiscal-rs-0.1.1.tgz
-  '@platform/licensing': file:vendor/platform/platform-licensing-0.3.0.tgz
+  '@platform/licensing': file:vendor/platform/platform-licensing-0.4.0.tgz
   '@platform/onboarding': file:vendor/platform/platform-onboarding-0.1.0.tgz
   '@platform/money': file:vendor/platform/platform-money-0.2.1.tgz
   send@>=0.0.0 <0.19.0: '>=0.19.0 <1.0.0'
@@ -796,8 +796,8 @@ importers:
         specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.1.tgz
         version: file:vendor/platform/platform-fiscal-rs-0.1.1.tgz
       '@platform/licensing':
-        specifier: file:../../vendor/platform/platform-licensing-0.3.0.tgz
-        version: file:vendor/platform/platform-licensing-0.3.0.tgz
+        specifier: file:../../vendor/platform/platform-licensing-0.4.0.tgz
+        version: file:vendor/platform/platform-licensing-0.4.0.tgz
       '@platform/onboarding':
         specifier: file:../../vendor/platform/platform-onboarding-0.1.0.tgz
         version: file:vendor/platform/platform-onboarding-0.1.0.tgz
@@ -4375,9 +4375,9 @@ packages:
     version: 0.1.1
     engines: {node: '>=20'}
 
-  '@platform/licensing@file:vendor/platform/platform-licensing-0.3.0.tgz':
-    resolution: {integrity: sha512-fKWh523RNzYtqislw9yPtOFNwtrUHtqmSTeKp9HW+Mg2L62aeFVsVsL6Ns7I2I5WGSd3mpqVt1YmuQ/bOfzgNQ==, tarball: file:vendor/platform/platform-licensing-0.3.0.tgz}
-    version: 0.3.0
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.4.0.tgz':
+    resolution: {integrity: sha512-PYuTgxOVFbyerPx6XLNLNXQHpIrp0MfL0JhMAgMa//YQ1mpmK9j/erBaOMARB1Vq9SIPxVdxad40iYgUu8Z+tQ==, tarball: file:vendor/platform/platform-licensing-0.4.0.tgz}
+    version: 0.4.0
     engines: {node: '>=20'}
 
   '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz':
@@ -7624,6 +7624,7 @@ packages:
 
   fontfaceobserver@2.3.0:
     resolution: {integrity: sha512-6FPvD/IVyT4ZlNe7Wcn5Fb/4ChigpucKYSvD6a+0iMoLn2inpo711eyIcKjmDtE5XNcgAkSH9uN/nfAeZzHEfg==}
+    deprecated: No longer maintained. All modern browsers support the CSS Font Loading API (document.fonts and FontFace); use that instead.
 
   for-each@0.3.5:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
@@ -15717,7 +15718,7 @@ snapshots:
 
   '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.1.tgz': {}
 
-  '@platform/licensing@file:vendor/platform/platform-licensing-0.3.0.tgz': {}
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.4.0.tgz': {}
 
   '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz': {}
 
