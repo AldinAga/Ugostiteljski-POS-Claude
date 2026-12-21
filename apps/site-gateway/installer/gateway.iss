@@ -1,4 +1,4 @@
-﻿#ifndef AppVersion
+#ifndef AppVersion
   #error AppVersion is required
 #endif
 #ifndef CloudApiUrl
@@ -12,8 +12,10 @@
 #endif
 
 ; Prefill of the "Centralni Admin" wizard step (build.mjs passes the build's UGPOS_CENTRAL_ADMIN_URL).
+; build.mjs always passes it for a production build; a staging build without an address gets an empty
+; field, never a quiet pointer at production.
 #ifndef CentralAdminUrl
-  #define CentralAdminUrl "https://admin.ald1n.com"
+  #define CentralAdminUrl ""
 #endif
 
 #define GatewayRoot "UgostiteljskiPOS\Gateway"
@@ -157,9 +159,8 @@ end;
 // (configure.js re-checks the value, which also covers /VERYSILENT runs). '' means acceptable.
 function CentralAdminUrlProblem(const Value: String): String;
 var
-  Url, Rest, Host, Numeric, Octet1, Octet2: String;
-  P, A, B: Integer;
-  AllDigits: Boolean;
+  Url, Rest, Host: String;
+  P: Integer;
 begin
   Result := '';
   Url := Trim(Value);
@@ -197,47 +198,20 @@ begin
   if not IsProductionBuild then
     exit;
 
+  // Positive list (same as build.mjs): a forbidden-suffix list is bypassed by "nas.local." and the like.
   Host := Lowercase(Rest);
-  if Pos('[', Host) > 0 then
-  begin
-    Result := 'Upišite ime domena, ne IPv6 adresu.';
-    exit;
-  end;
   P := Pos(':', Host);
   if P > 0 then
     Host := Copy(Host, 1, P - 1);
+  if EndsWithText(Host, '.') then
+    Host := Copy(Host, 1, Length(Host) - 1);
 
-  Numeric := Host;
-  AllDigits := Numeric <> '';
-  for P := 1 to Length(Numeric) do
-    if not (((Numeric[P] >= '0') and (Numeric[P] <= '9')) or (Numeric[P] = '.')) then
-      AllDigits := False;
-  P := Pos('.', Numeric);
-  if AllDigits and (P > 0) then
-  begin
-    // A dotted number: refuse private, loopback and link-local ranges.
-    Octet1 := Copy(Numeric, 1, P - 1);
-    Numeric := Copy(Numeric, P + 1, Length(Numeric));
-    P := Pos('.', Numeric);
-    if P > 0 then
-      Octet2 := Copy(Numeric, 1, P - 1)
-    else
-      Octet2 := Numeric;
-    A := StrToIntDef(Octet1, -1);
-    B := StrToIntDef(Octet2, -1);
-    if (A = 0) or (A = 10) or (A = 127) or ((A = 169) and (B = 254)) or
-       ((A = 172) and (B >= 16) and (B <= 31)) or ((A = 192) and (B = 168)) then
-      Result := 'Adresa ne sme biti iz lokalne mreže.';
-    exit;
-  end;
-
-  if Pos('.', Host) = 0 then
-    Result := 'Upišite pun naziv domena (na primer admin.ald1n.com).'
+  if (Host = '') or (Copy(Host, 1, 1) = '.') or (Pos('..', Host) > 0) then
+    Result := 'Upišite ispravno ime domena (na primer admin.ald1n.com).'
   else if (Pos('.stg.', '.' + Host + '.') > 0) or (Pos('.staging.', '.' + Host + '.') > 0) then
     Result := 'To je adresa probnog (staging) okruženja. Setup za produkciju je ne prihvata.'
-  else if EndsWithText(Host, '.local') or EndsWithText(Host, '.lan') or
-          EndsWithText(Host, '.internal') or EndsWithText(Host, '.localhost') then
-    Result := 'Adresa ne sme biti ime iz lokalne mreže.';
+  else if (Host <> 'admin.ald1n.com') and not EndsWithText(Host, '.ald1n.com') then
+    Result := 'Setup za produkciju prihvata samo adrese sa domena ald1n.com (admin.ald1n.com).';
 end;
 
 // CENTRAL_ADMIN_URL of an installed gateway ('' when there is no .env or no such line).
@@ -734,8 +708,9 @@ begin
     ' --version ' + QuoteArg('{#AppVersion}');
   if UpgradeDetected then
     Params := Params + ' --upgrade';
-  // An address already in .env is kept; configure.js applies the typed one only when there is none.
-  if ExistingCentralAdminUrl = '' then
+  // The page was prefilled from .env on an upgrade, so what it holds is what the owner confirmed
+  // (or passed as /CentralAdminUrl=); configure.js validates it again and writes it to .env.
+  if Trim(CentralAdminPage.Values[0]) <> '' then
   begin
     Params := Params + ' --central-admin-url ' + QuoteArg(Trim(CentralAdminPage.Values[0]));
     if IsProductionBuild then
@@ -849,8 +824,7 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (ConfigureFailed and (PageID = LinkPage.ID)) or
-    ((PageID = CentralAdminPage.ID) and (ExistingCentralAdminUrl <> ''));
+  Result := ConfigureFailed and (PageID = LinkPage.ID);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -899,7 +873,9 @@ begin
   );
   PreflightRetryButton.OnClick := @PreflightRetryButtonClick;
 
-  // One field. /CentralAdminUrl=<url> on the command line overrides the prefill (silent installs).
+  // One field, always shown. Prefill: /CentralAdminUrl=<url>, else the address already in .env (so an
+  // upgrade keeps it, and a staging address left there is refused by the production check), else the
+  // build's address.
   CentralAdminPage := CreateInputQueryPage(
     PreflightPage.ID,
     'Centralni Admin',
@@ -908,6 +884,8 @@ begin
   );
   CentralAdminPage.Add('Adresa:', False);
   CentralAdminPage.Values[0] := ExpandConstant('{param:CentralAdminUrl|}');
+  if CentralAdminPage.Values[0] = '' then
+    CentralAdminPage.Values[0] := ExistingCentralAdminUrl;
   if CentralAdminPage.Values[0] = '' then
     CentralAdminPage.Values[0] := '{#CentralAdminUrl}';
 

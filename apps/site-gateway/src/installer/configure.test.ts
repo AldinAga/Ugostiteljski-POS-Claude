@@ -498,7 +498,9 @@ describe('rootProblem', () => {
   });
 });
 
-// main() drives real Windows-style paths; the installer itself only ever runs on Windows.
+// main() drives real Windows-style paths; the installer itself only ever runs on Windows. The
+// platform-independent address logic (centralAdminChoice, mergeEnv overrides) is covered on every OS
+// in installer/central-admin-url.test.mjs; only the end-to-end CLI wiring is Windows-only here.
 describe.skipIf(process.platform !== 'win32')('CLI', () => {
   interface Env {
     dir: string;
@@ -623,29 +625,29 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     const code = await main(
       [
         ...['--app', env.app, '--root', env.root, '--version', VERSION],
-        ...['--central-admin-url', 'https://admin.example.rs/', '--production'],
+        ...['--central-admin-url', 'https://admin.ald1n.com/', '--production'],
       ],
       { exec: scripted(env, []), waitForLive: async () => true }
     );
     expect(code).toBe(0);
     const envText = await fs.readFile(env.envPath, 'utf8');
-    expect(envValue(envText, 'CENTRAL_ADMIN_URL')).toBe('https://admin.example.rs');
+    expect(envValue(envText, 'CENTRAL_ADMIN_URL')).toBe('https://admin.ald1n.com');
     await fs.rm(env.dir, { recursive: true, force: true });
   });
 
-  it('central admin address: an upgrade keeps the value already in .env', async () => {
+  it('central admin address: an upgrade replaces the value in .env with the confirmed one', async () => {
     const env = await setup();
     await fs.writeFile(env.envPath, 'CENTRAL_ADMIN_URL=https://owner.example.rs\n');
     const code = await main(
       [
         ...['--app', env.app, '--root', env.root, '--version', VERSION, '--upgrade'],
-        ...['--central-admin-url', 'https://admin.example.rs', '--production'],
+        ...['--central-admin-url', 'https://admin.ald1n.com', '--production'],
       ],
       { exec: scripted(env, []), waitForLive: async () => true, sleep: async () => {} }
     );
     expect(code).toBe(0);
     const envText = await fs.readFile(env.envPath, 'utf8');
-    expect(envValue(envText, 'CENTRAL_ADMIN_URL')).toBe('https://owner.example.rs');
+    expect(envValue(envText, 'CENTRAL_ADMIN_URL')).toBe('https://admin.ald1n.com');
     await fs.rm(env.dir, { recursive: true, force: true });
   });
 
@@ -655,7 +657,7 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     const code = await main(
       [
         ...['--app', env.app, '--root', env.root, '--version', VERSION],
-        ...['--central-admin-url', 'https://admin.stg.example.rs', '--production'],
+        ...['--central-admin-url', 'https://admin.stg.ald1n.com', '--production'],
       ],
       { exec: scripted(env, calls), waitForLive: async () => true }
     );

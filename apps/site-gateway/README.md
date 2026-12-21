@@ -300,10 +300,26 @@ also picks up the parent's `node_modules/@types`. The first build takes about
 | `UGPOS_BUILD_ENV`                     | no       | `production` or `staging` (default)     |
 
 `UGPOS_BUILD_ENV=production` makes `UGPOS_CENTRAL_ADMIN_URL` mandatory and accepts only an https
-address without path or credentials that is not a staging (`*.stg.*`), LAN or loopback host. Setup.exe
-asks for the Centralni Admin address in one wizard step (default `https://admin.ald1n.com`, or
-`/CentralAdminUrl=<url>` on the command line) and applies the same rules; an address already in the
-installed `.env` is kept on upgrade and the step is skipped.
+address without path or credentials on `admin.ald1n.com` or another `*.ald1n.com` name without a
+`stg`/`staging` label (a trailing dot is ignored). A staging build without an address leaves the
+wizard field empty.
+
+Setup.exe asks for the Centralni Admin address in one wizard step that is always shown. Prefill, in
+order: `/CentralAdminUrl=<url>` on the command line, the address already in the installed `.env`
+(an empty `CENTRAL_ADMIN_URL=` counts as none), the build's address. What the step holds is written
+to `.env`, so this is also how the address is changed later (run Setup again, or
+`/CentralAdminUrl=` in a silent run). A production Setup applies the production rules to it, so a
+staging address left in `.env` blocks the upgrade until it is changed.
+
+#### Manual check of the wizard (Windows Sandbox, production Setup.exe)
+
+The Pascal copy of the rules in `installer/gateway.iss` is not run by any test. Try, on a clean
+Sandbox: the step shows `https://admin.ald1n.com`; `http://admin.ald1n.com`,
+`https://admin.stg.ald1n.com`, `https://nas.local.`, `https://192.168.1.199`, an address with a path
+and one with `user@` are refused with a message; after install `.env` has the typed value; running
+Setup again shows the `.env` value, and changing it changes `.env`; with `CENTRAL_ADMIN_URL=https://x.stg.ald1n.com`
+in `.env` the upgrade stops at the step; `/VERYSILENT /CentralAdminUrl=https://nas.local.` exits 4
+with a Serbian line in `logs\install-last-error.txt`.
 
 Without one of the two required values the build refuses to start. Missing
 optional values are listed in the first build step ("inputs and toolchain

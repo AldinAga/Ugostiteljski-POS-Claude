@@ -61,8 +61,9 @@ function httpUrl(env, name) {
 
 /**
  * Why a Centralni Admin address is not acceptable, or null. Always: http(s) origin only (no path,
- * query or credentials). `production`: https only, and no staging, LAN or loopback host, because a
- * till that trusts such a parent would never get a real licence.
+ * query or credentials). `production`: https only, and only admin.ald1n.com or another
+ * *.ald1n.com name without a stg/staging label (a till that trusts any other parent would never
+ * get a real licence). A trailing dot on the host is ignored.
  * Kept in step with centralAdminUrlProblem in src/installer/configure.ts (shared case table in
  * installer/central-admin-url.test.mjs) and with CentralAdminUrlProblem in gateway.iss.
  */
@@ -78,24 +79,13 @@ export function centralAdminUrlProblem(value, { production }) {
   if (url.username || url.password) return 'must not carry credentials';
   if (url.pathname !== '/' || url.search || url.hash) return 'must be an address without a path';
   if (!production) return null;
-  const host = url.hostname.toLowerCase();
-  if (host.startsWith('[')) return 'must be a DNS name, not an IPv6 literal';
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const [a, b] = host.split('.').map(Number);
-    const privateRange =
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168);
-    return privateRange ? 'must not be a private or loopback address' : null;
-  }
+  // Positive list: a forbidden-suffix list is bypassed by "nas.local." (trailing dot) and the like.
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
   const labels = host.split('.');
-  if (labels.length < 2) return 'must be a fully qualified name';
+  if (labels.includes('')) return 'is not a valid host name';
   if (labels.some((label) => label === 'stg' || label === 'staging')) return 'is a staging host';
-  if (['local', 'lan', 'internal', 'localhost'].includes(labels[labels.length - 1]))
-    return 'is a local-network host';
+  if (host !== 'admin.ald1n.com' && !host.endsWith('.ald1n.com'))
+    return 'is not an ald1n.com address';
   return null;
 }
 
@@ -458,7 +448,8 @@ export function isccArgs({
     `/DStageDir=${stageDir}`,
     `/O${win32.dirname(stageDir)}`,
   ];
-  // Prefill of the wizard's Centralni Admin step; gateway.iss falls back to https://admin.ald1n.com.
+  // Prefill of the wizard's Centralni Admin step. A build without an address leaves the field empty
+  // (a staging Setup must never quietly point at production).
   if (defaults?.CENTRAL_ADMIN_URL) args.push(`/DCentralAdminUrl=${defaults.CENTRAL_ADMIN_URL}`);
   // The wizard applies the same production rules as readInputs only in a production Setup.exe.
   if (production) args.push('/DProductionBuild=1');

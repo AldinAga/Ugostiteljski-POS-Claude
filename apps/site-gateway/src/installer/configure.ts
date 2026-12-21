@@ -91,26 +91,30 @@ export function centralAdminUrlProblem(
   if (url.username || url.password) return 'ne sme sadržati korisničko ime ni lozinku';
   if (url.pathname !== '/' || url.search || url.hash) return 'mora biti adresa bez putanje';
   if (!production) return null;
-  const host = url.hostname.toLowerCase();
-  if (host.startsWith('[')) return 'mora biti ime domena, ne IPv6 adresa';
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const [a, b] = host.split('.').map(Number) as [number, number];
-    const privateRange =
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168);
-    return privateRange ? 'ne sme biti adresa iz lokalne mreže' : null;
-  }
+  // Positive list: a forbidden-suffix list is bypassed by "nas.local." (trailing dot) and the like.
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
   const labels = host.split('.');
-  if (labels.length < 2) return 'mora biti pun naziv domena';
+  if (labels.includes('')) return 'nije ispravno ime domena';
   if (labels.some((label) => label === 'stg' || label === 'staging'))
     return 'je adresa probnog (staging) okruženja';
-  if (['local', 'lan', 'internal', 'localhost'].includes(labels[labels.length - 1]!))
-    return 'ne sme biti ime iz lokalne mreže';
+  if (host !== 'admin.ald1n.com' && !host.endsWith('.ald1n.com'))
+    return 'nije adresa sa domena ald1n.com';
   return null;
+}
+
+/**
+ * The wizard's address as configure.js uses it: undefined when none was typed, otherwise the
+ * normalized value or the Serbian reason it was refused. Pure, so it is tested on every OS.
+ */
+export function centralAdminChoice(
+  typed: string | undefined,
+  production: boolean
+): { url?: string; problem?: string } {
+  const value = typed?.trim();
+  if (!value) return {};
+  const reason = centralAdminUrlProblem(value, { production });
+  if (reason) return { problem: `Adresa Centralnog Admina ${reason}: „${value}”.` };
+  return { url: value.replace(/\/+$/, '') };
 }
 
 /** The root keyset may arrive as JSON (the output of /v1/keys); the gateway accepts base64 of it. */
@@ -130,9 +134,16 @@ function keysetAsBase64(value: string): string {
 /**
  * Merges the installer's keys into the owner's `.env` text. Installer-owned keys are rewritten in
  * place (first occurrence; later duplicates dropped, since dotenv would let the last one win);
- * set-if-absent keys never override the owner; every other line is kept verbatim and in order.
+ * set-if-absent keys never override the owner (an empty `KEY=` counts as absent); every other
+ * line is kept verbatim and in order. `overrides.centralAdminUrl` is the address the owner
+ * confirmed in the wizard: it replaces whatever `.env` holds.
  */
-export function mergeEnv(existingText: string, defaults: EnvDefaults, paths: EnvPaths): string {
+export function mergeEnv(
+  existingText: string,
+  defaults: EnvDefaults,
+  paths: EnvPaths,
+  overrides: { centralAdminUrl?: string } = {}
+): string {
   for (const key of Object.keys(defaults)) {
     if (key === 'CENTRAL_ADMIN_ALLOW_INSECURE') {
       throw new Error(
@@ -160,6 +171,10 @@ export function mergeEnv(existingText: string, defaults: EnvDefaults, paths: Env
     if (value === undefined) continue;
     ifAbsent[key] = key === 'CENTRAL_ADMIN_ROOT_KEYSET' ? keysetAsBase64(value) : value;
   }
+  if (overrides.centralAdminUrl) {
+    delete ifAbsent.CENTRAL_ADMIN_URL;
+    always.CENTRAL_ADMIN_URL = overrides.centralAdminUrl;
+  }
 
   const eol = existingText.includes('\r\n') ? '\r\n' : '\n';
   const lines = existingText === '' ? [] : existingText.split(/\r?\n/);
@@ -168,7 +183,18 @@ export function mergeEnv(existingText: string, defaults: EnvDefaults, paths: Env
   const seen = new Set<string>();
   const out: string[] = [];
   for (const line of lines) {
-    const key = ASSIGNMENT.exec(line)?.[1];
+    const assignment = ASSIGNMENT.exec(line);
+    const key = assignment?.[1];
+    if (
+      key !== undefined &&
+      key in ifAbsent &&
+      /^\s*(?:''|"")?\s*(?:#.*)?$/.test(line.slice(assignment![0].length))
+    ) {
+      // `KEY=` with nothing after it is "absent": a blank value must not keep the gateway locked.
+      if (!seen.has(key)) out.push(`${key}=${envLiteral(key, ifAbsent[key]!)}`);
+      seen.add(key);
+      continue;
+    }
     if (key !== undefined && key in always) {
       if (!seen.has(key)) out.push(`${key}=${envLiteral(key, always[key]!)}`);
       seen.add(key);
@@ -831,17 +857,18 @@ export async function main(
     const defaults = JSON.parse(
       readFileSync(path.join(installDir, 'installer-defaults.json'), 'utf8')
     ) as EnvDefaults;
-    // The address typed in the wizard replaces the baked default; an existing .env value still
-    // wins in mergeEnv (set-if-absent), which is what keeps it across an upgrade.
-    const typedUrl = values['central-admin-url']?.trim();
-    if (typedUrl) {
-      const problem = centralAdminUrlProblem(typedUrl, { production: values.production === true });
-      if (problem) return fail(`Adresa Centralnog Admina ${problem}: „${typedUrl}”.`);
-      defaults.CENTRAL_ADMIN_URL = typedUrl.replace(/\/+$/, '');
-    }
+    // The wizard always passes the address the owner confirmed (prefilled from .env on an upgrade),
+    // so it replaces the .env value; a refused address stops here, before the machine changes.
+    const choice = centralAdminChoice(values['central-admin-url'], values.production === true);
+    if (choice.problem) return fail(choice.problem);
     const envPath = path.join(root, '.env');
     const existing = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
-    const envText = mergeEnv(existing, defaults, { root, version });
+    const envText = mergeEnv(
+      existing,
+      defaults,
+      { root, version },
+      { centralAdminUrl: choice.url }
+    );
     const upgrade = values.upgrade === true;
 
     // The ACL goes first so the secrets written below are never world-readable.
