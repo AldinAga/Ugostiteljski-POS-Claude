@@ -154,11 +154,11 @@ export function Station() {
           <p>Nove narudžbe za ovu stanicu će se pojaviti ovdje.</p>
         </div>
       ) : (
-        <main className={styles.board} data-no-select="true">
+        <div className={styles.board} data-no-select="true">
           {liveOrders.map((order) => (
             <OrderCard key={order.orderId} order={order} />
           ))}
-        </main>
+        </div>
       )}
     </div>
   );
