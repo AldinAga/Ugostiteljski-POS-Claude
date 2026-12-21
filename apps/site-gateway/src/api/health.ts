@@ -43,7 +43,7 @@ export function registerHealthRoutes(
   config: Config,
   hardLockManager: HardLockManager,
   devicePairing: DevicePairingService,
-  fiscal?: { drainStatus(): { locked: boolean; reasonCode?: string; documents: number } }
+  fiscal?: { drainStatus(): { locked: boolean; reasonCode?: string; waiting: number } }
 ): void {
   gateway.get('/live', async (_request, reply) => {
     reply.send({ status: 'alive', timestamp: new Date().toISOString() });

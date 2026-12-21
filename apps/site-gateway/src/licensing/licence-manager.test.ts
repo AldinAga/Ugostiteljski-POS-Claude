@@ -364,6 +364,19 @@ describe('fiscalization under a hard lock', () => {
         },
       },
     });
+    service.upsertProfile({
+      id: 'p-1',
+      tenant_id: 't',
+      location_id: 'l',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'optional',
+    });
     // Accepted while unlocked: the first send fails, so the document waits for the worker.
     const waiting = await service.issue({
       tenantId: 't',
@@ -381,6 +394,7 @@ describe('fiscalization under a hard lock', () => {
     await g.licence.refreshLicence();
     fdb.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(waiting.id);
     await service.tick();
+    await service.lockNoteSettled();
 
     // The worker sent it and logged why it is still working.
     expect(service.getById(waiting.id)!.invoice_number).toBe('REAL-1');
@@ -389,7 +403,7 @@ describe('fiscalization under a hard lock', () => {
       reasonCode: 'INSTALLATION_REVOKED',
     });
     expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ reasonCode: 'INSTALLATION_REVOKED', documents: 1 }),
+      expect.objectContaining({ reasonCode: 'INSTALLATION_REVOKED', waiting: 1 }),
       expect.stringMatching(/ispražnjavam 1/)
     );
 
@@ -428,7 +442,7 @@ describe('fiscalization under a hard lock', () => {
       { lockState: () => g.hardLock.getHardLockState() }
     );
     await service.tick();
-    expect(service.drainStatus()).toEqual({ locked: false, documents: 0 });
+    expect(service.drainStatus()).toEqual({ locked: false, waiting: 0 });
     expect(warn).not.toHaveBeenCalled();
     fdb.close();
   });

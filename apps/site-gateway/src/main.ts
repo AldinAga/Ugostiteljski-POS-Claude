@@ -75,6 +75,7 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { HttpStornoThresholdClient } from './components/fiscal/storno-threshold-client.js';
 import { StornoThresholdPuller } from './components/fiscal/storno-threshold-puller.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
+import { fiscalLockState, registerHardLockHook } from './components/fiscal/fiscal-lock-wiring.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
 import { PairingRequestStore } from './components/pairing-requests.js';
@@ -204,7 +205,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger, {
     production: config.FISCAL_PRODUCTION === '1',
-    lockState: () => hardLockManager.getHardLockState(),
+    lockState: fiscalLockState(hardLockManager),
   });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
@@ -257,10 +258,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   });
 
   // Hard-lock middleware (before business routes; health/pairing exempt inside)
-  gateway.addHook('onRequest', async (request, reply) => {
-    await hardLockManager.hardLockMiddleware(request as any, reply as any);
-    if (reply.sent) return;
-  });
+  registerHardLockHook(gateway, hardLockManager);
 
   // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
   registerWsTicketRoute(gateway, wsTickets);

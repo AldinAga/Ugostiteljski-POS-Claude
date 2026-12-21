@@ -1,0 +1,210 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import Fastify from 'fastify';
+import { describe, expect, it, vi } from 'vitest';
+import { registerHealthRoutes } from '../../api/health.js';
+import { runMigrations } from '../../database/migrate.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
+import { makeKeyPair } from '../../test-support/employee-assertion.js';
+import { fiscalLockState, registerHardLockHook } from './fiscal-lock-wiring.js';
+import { registerFiscalRoutes } from './fiscal-routes.js';
+import { FiscalizationService } from './fiscalization.service.js';
+import { FiscalProviderError, type FiscalizationProvider } from './types.js';
+
+/**
+ * The real wiring between the hard lock and fiscalization: the hook that answers 423, the lock
+ * state the worker reads, and /health. main.ts calls these exact functions (checked below), so a
+ * test that passes here is a test of the production path, not of a copy built for the test.
+ */
+
+function makeLogger() {
+  return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+}
+
+const okProvider: FiscalizationProvider = {
+  issueInvoice: async () => ({
+    invoiceNumber: 'REAL-1',
+    verificationUrl: 'https://example.invalid/v',
+    qrCodeBase64: 'qr',
+    signature: 'sig',
+    taxItems: [],
+    invoiceImageBase64: 'img',
+    sdcDateTime: '2026-12-21T10:00:00.0000000+01:00',
+    totalAmount: 0,
+  }),
+};
+
+function saleInput(orderId: string) {
+  return {
+    tenantId: 't',
+    locationId: 'l',
+    orderId,
+    totalAmountMinor: 100,
+    items: [
+      { name: 'Kafa', taxLabel: 'Đ', totalAmountMinor: 100, unitPriceMinor: 100, quantity: 1 },
+    ],
+    payments: [{ amountMinor: 100, paymentType: 'Cash' as const }],
+  };
+}
+
+/** A lock manager that is locked, with the same two methods main.ts hands the helpers. */
+function lockedManager(state: Promise<{ isLocked: boolean; reasonCode?: string }>) {
+  return {
+    hardLockMiddleware: async (_request: any, reply: any) => {
+      reply.code(423).send({ error: 'Locked', reasonCode: 'INSTALLATION_REVOKED' });
+    },
+    getHardLockState: () => state,
+    getStatus: async () => ({
+      isLocked: true,
+      reason: 'x',
+      reasonCode: 'INSTALLATION_REVOKED',
+      cloudReachable: false,
+    }),
+  };
+}
+
+describe('the hard lock wired to fiscalization', () => {
+  async function setup(retryableFirst: boolean) {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const logger = makeLogger();
+    const manager = lockedManager(
+      Promise.resolve({ isLocked: true, reasonCode: 'INSTALLATION_REVOKED' })
+    );
+    let failFirst = retryableFirst;
+    const provider: FiscalizationProvider = {
+      issueInvoice: async (profile, request) => {
+        if (failFirst) {
+          failFirst = false;
+          throw new FiscalProviderError('PFR privremeno nedostupan', true);
+        }
+        return okProvider.issueInvoice(profile, request);
+      },
+    };
+    const service = new FiscalizationService(db, logger, {
+      baseBackoffMs: 0,
+      provider,
+      lockState: fiscalLockState(manager),
+    });
+    service.upsertProfile({
+      id: 'p-1',
+      tenant_id: 't',
+      location_id: 'l',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'optional',
+    });
+    const app = Fastify();
+    registerHardLockHook(app, manager);
+    registerFiscalRoutes(
+      app,
+      service,
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: makeKeyPair().publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
+    );
+    registerHealthRoutes(app, {} as any, manager as any, {} as any, service);
+    return { db, service, app, manager };
+  }
+
+  it('answers 423 to a new fiscal document and writes nothing', async () => {
+    const { db, app } = await setup(false);
+    const res = await app.inject({ method: 'POST', url: '/fiscal/invoices', payload: {} });
+    expect(res.statusCode).toBe(423);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM fiscal_documents').get() as any).c).toBe(0);
+    await app.close();
+    db.close();
+  });
+
+  it('/health reports the documents still waiting, and the count falls as they are sent', async () => {
+    const { db, service, app } = await setup(true);
+    // Accepted before the lock; the first send fails, so it waits, not yet due.
+    const doc = await service.issue(saleInput('o-1'));
+    expect(doc.status).toBe('failed_retryable');
+    db.prepare(`UPDATE fiscal_documents SET next_attempt_at = ? WHERE id = ?`).run(
+      new Date(Date.now() + 3_600_000).toISOString(),
+      doc.id
+    );
+
+    await service.tick();
+    await service.lockNoteSettled();
+    let health = (await app.inject({ method: 'GET', url: '/health' })).json();
+    // Not due yet, so not sent, but still counted as waiting.
+    expect(health.fiscalDrain).toEqual({
+      locked: true,
+      reasonCode: 'INSTALLATION_REVOKED',
+      waiting: 1,
+    });
+
+    db.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(doc.id);
+    await service.tick();
+    health = (await app.inject({ method: 'GET', url: '/health' })).json();
+    expect(service.getById(doc.id)!.invoice_number).toBe('REAL-1');
+    expect(health.fiscalDrain.waiting).toBe(0);
+    await app.close();
+    db.close();
+  });
+
+  it('never delays a send while the lock state is being read', async () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    // A cloud that never answers: reading the lock state hangs for good.
+    const hung = new Promise<{ isLocked: boolean }>(() => {});
+    let failFirst = true;
+    const service = new FiscalizationService(db, makeLogger(), {
+      baseBackoffMs: 0,
+      lockState: fiscalLockState(lockedManager(hung as any)),
+      provider: {
+        issueInvoice: async (profile, request) => {
+          if (failFirst) {
+            failFirst = false;
+            throw new FiscalProviderError('PFR privremeno nedostupan', true);
+          }
+          return okProvider.issueInvoice(profile, request);
+        },
+      },
+    });
+    service.upsertProfile({
+      id: 'p-1',
+      tenant_id: 't',
+      location_id: 'l',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'optional',
+    });
+    const doc = await service.issue(saleInput('o-2'));
+    expect(doc.status).toBe('failed_retryable');
+    db.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(doc.id);
+    // Would never return if the worker waited for the lock state before sending.
+    await service.tick();
+    expect(service.getById(doc.id)!.invoice_number).toBe('REAL-1');
+    db.close();
+  });
+});
+
+describe('main.ts uses the wiring', () => {
+  const main = readFileSync(fileURLToPath(new URL('../../main.ts', import.meta.url)), 'utf8');
+
+  it.each([
+    'registerHardLockHook(gateway, hardLockManager)',
+    'lockState: fiscalLockState(hardLockManager)',
+    'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService)',
+  ])('contains %s', (line) => {
+    expect(main).toContain(line);
+  });
+});
