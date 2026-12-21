@@ -51,6 +51,23 @@ export interface HardLockDeps {
   isPaidOrder?: (scope: { tenantId: string; locationId: string }, orderId: string) => boolean;
 }
 
+/**
+ * The isPaidOrder dependency over local_orders: a bill of this tenant AND location that is
+ * closed. A device with no location (empty string) matches nothing, so a gateway configured
+ * without LOCATION_ID prints no receipt while locked rather than any location's.
+ */
+export function paidOrderLookup(db: Database.Database): NonNullable<HardLockDeps['isPaidOrder']> {
+  return (scope, orderId) =>
+    scope.tenantId !== '' &&
+    scope.locationId !== '' &&
+    db
+      .prepare(
+        `SELECT 1 FROM local_orders
+          WHERE id = ? AND tenant_id = ? AND location_id = ? AND closed_at IS NOT NULL`
+      )
+      .get(orderId, scope.tenantId, scope.locationId) !== undefined;
+}
+
 /** The local_config row that holds lockedAt; PUT /api/config/:key refuses to write it. */
 export const HARD_LOCK_LOCKED_AT_KEY = 'hard_lock_locked_at';
 const LOCKED_AT_KEY = HARD_LOCK_LOCKED_AT_KEY;
@@ -201,6 +218,8 @@ export class HardLockManager {
   private stateCacheTtl = 5_000;
   private cachedHardLockState: HardLockState | null = null;
   private lockedAt: string | undefined;
+  /** When this process first saw the current lock; memory only, see trackLockedAt. */
+  private firstSeenLockedAt: string | undefined;
 
   constructor(config: Config, deps: HardLockDeps, logger: Logger) {
     this.config = config;
@@ -326,31 +345,47 @@ export class HardLockManager {
 
   /**
    * lockedAt moves only on an unlocked -> locked transition: a row already in local_config means
-   * "still the same lock" (also after a restart), and unlocking deletes it. A failing database
-   * must not change the lock decision, but it must not invent a time either: a lockedAt that was
-   * not stored would be newer after the next restart and would widen the set of bills counted as
-   * "open before the lock". So on any error, and without a database, lockedAt is undefined.
+   * "still the same lock" (also after a restart), and unlocking deletes it.
+   *
+   * The time written is the moment this process FIRST saw the lock (firstSeenLockedAt, memory
+   * only, never handed out), not the moment the write finally succeeded: if the database fails
+   * from 10:00 to 12:00, the row must still say 10:00, or a bill adopted at 10:30 would count as
+   * "open before the lock". The write is a claim (INSERT ... DO NOTHING, then read back), so a
+   * second process that got there first keeps its time. A database that cannot be read or
+   * written, or a stored value that is not a date, gives an undefined lockedAt (consumers refuse);
+   * it never gives an invented time. A restart that finds no row starts a new time.
    */
   private trackLockedAt(isLocked: boolean): string | undefined {
+    if (!isLocked) {
+      this.firstSeenLockedAt = undefined;
+      this.lockedAt = undefined;
+    } else if (this.firstSeenLockedAt === undefined) {
+      this.firstSeenLockedAt = (this.deps.clock.getTrustedNow?.() ?? new Date()).toISOString();
+    }
     const db = this.deps.db;
     if (!db) return undefined;
     try {
-      const row = db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(LOCKED_AT_KEY) as
-        { value: string } | undefined;
-      this.lockedAt = row?.value;
+      const read = () =>
+        (
+          db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(LOCKED_AT_KEY) as
+            { value: string } | undefined
+        )?.value;
       if (!isLocked) {
-        if (this.lockedAt !== undefined) {
+        if (read() !== undefined) {
           db.prepare(`DELETE FROM local_config WHERE key = ?`).run(LOCKED_AT_KEY);
         }
-        this.lockedAt = undefined;
-      } else if (this.lockedAt === undefined) {
-        const at = (this.deps.clock.getTrustedNow?.() ?? new Date()).toISOString();
+        return undefined;
+      }
+      let stored = read();
+      if (stored === undefined) {
         db.prepare(
           `INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
-           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
-        ).run(LOCKED_AT_KEY, at);
-        this.lockedAt = at;
+           ON CONFLICT(key) DO NOTHING`
+        ).run(LOCKED_AT_KEY, this.firstSeenLockedAt);
+        stored = read();
       }
+      this.lockedAt =
+        stored !== undefined && !Number.isNaN(Date.parse(stored)) ? stored : undefined;
     } catch (err) {
       this.lockedAt = undefined;
       this.logger.warn({ err }, 'Could not read or persist hard lock lockedAt');

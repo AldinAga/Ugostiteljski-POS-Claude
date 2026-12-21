@@ -3,7 +3,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../config/index.js';
 import { createGateway } from '../core/gateway.js';
-import { cleanPathname, HardLockManager, installHardLock } from './hard-lock.js';
+import Database from 'better-sqlite3';
+import { runMigrations } from '../database/migrate.js';
+import { cleanPathname, HardLockManager, installHardLock, paidOrderLookup } from './hard-lock.js';
 
 /**
  * The hard lock must decide from the method and the path, never from anything the client claims.
@@ -585,6 +587,42 @@ describe('hard lock: fail closed and wiring', () => {
     expect(install).toBeGreaterThan(-1);
     expect(install).toBeGreaterThan(main.indexOf('registerDeviceAuth('));
     expect(main).not.toMatch(/hardLockMiddleware|hardLockPreHandler/);
+    // Without the paid-bill lookup a locked gateway prints nothing at all.
+    expect(main).toMatch(/isPaidOrder:\s*paidOrderLookup\(db\)/);
+  });
+});
+
+describe('paidOrderLookup (what a locked gateway may print a receipt for)', () => {
+  let db: Database.Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    const add = db.prepare(
+      `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, closed_at)
+       VALUES (?, ?, ?, '2026-12-01', ?, ?)`
+    );
+    add.run('o-paid', 't1', 'l1', 1, '2026-12-01T10:00:00Z');
+    add.run('o-open', 't1', 'l1', 2, null);
+    add.run('o-paid-l2', 't1', 'l2', 3, '2026-12-01T10:00:00Z');
+    add.run('o-paid-t2', 't2', 'l1', 4, '2026-12-01T10:00:00Z');
+    // A bill stored with no location (a gateway configured without LOCATION_ID).
+    add.run('o-paid-noloc', 't1', '', 5, '2026-12-01T10:00:00Z');
+  });
+  afterEach(() => db.close());
+
+  it.each([
+    ['t1', 'l1', 'o-paid', true],
+    ['t1', 'l1', 'o-open', false],
+    ['t1', 'l1', 'o-paid-l2', false],
+    ['t1', 'l1', 'o-paid-t2', false],
+    ['t1', 'l1', 'made-up', false],
+    // A device with no location matches no bill (it must not reach every location's bills).
+    ['t1', '', 'o-paid', false],
+    ['t1', '', 'o-paid-l2', false],
+    ['t1', '', 'o-paid-noloc', false],
+    ['', 'l1', 'o-paid', false],
+  ])('tenant %j location %j order %j -> %s', (tenantId, locationId, orderId, expected) => {
+    expect(paidOrderLookup(db)({ tenantId, locationId }, orderId)).toBe(expected);
   });
 });
 

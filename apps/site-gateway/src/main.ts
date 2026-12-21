@@ -45,7 +45,12 @@ import {
 } from './components/terminal-report.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
-import { HardLockManager, hardLockAllowlist, installHardLock } from './components/hard-lock.js';
+import {
+  HardLockManager,
+  hardLockAllowlist,
+  installHardLock,
+  paidOrderLookup,
+} from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
 import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
@@ -196,14 +201,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       clock: trustedClock,
       db,
       // A receipt may be printed while locked only for a bill of this location that is paid.
-      isPaidOrder: (scope, orderId) =>
-        db
-          .prepare(
-            `SELECT 1 FROM local_orders
-              WHERE id = ? AND tenant_id = ? AND (? = '' OR location_id = ?)
-                AND closed_at IS NOT NULL`
-          )
-          .get(orderId, scope.tenantId, scope.locationId, scope.locationId) !== undefined,
+      isPaidOrder: paidOrderLookup(db),
     },
     logger
   );

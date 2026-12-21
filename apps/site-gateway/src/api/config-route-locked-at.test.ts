@@ -54,6 +54,31 @@ describe('PUT /api/config/:key and the hard lock time', () => {
     expect(lockedAtRow()).toBeUndefined();
   });
 
+  // Fastify decodes the path parameter, so an escaped spelling is the same key.
+  it.each([
+    '/api/config/hard%5Flock%5Flocked%5Fat',
+    '/api/config/hard_lock%5Flocked_at',
+    '/api/config/%68ard_lock_locked_at',
+  ])('the escaped spelling %s is refused too', async (url) => {
+    const res = await app.inject({
+      method: 'PUT',
+      url,
+      payload: { value: '2020-01-01T00:00:00Z' },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(lockedAtRow()).toBeUndefined();
+  });
+
+  it('another case is a different key and never becomes the lock time', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/config/HARD_LOCK_LOCKED_AT',
+      payload: { value: '2020-01-01T00:00:00Z' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(lockedAtRow()).toBeUndefined();
+  });
+
   it('negative control: any other key is still written', async () => {
     const res = await app.inject({
       method: 'PUT',
