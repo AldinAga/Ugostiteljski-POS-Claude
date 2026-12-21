@@ -5,6 +5,7 @@ import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from '
 import client from '@/api/client';
 import { Expo } from '@/routes/Expo';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useKDSStore } from '@/stores/kdsStore';
 import type { ExpoOrder, ExpoResponse, ExpoStation, ExpoStationStatus } from '@/types/kds';
 
 // Only the network is faked: the real axios client (with its interceptors), expoApi,
@@ -14,11 +15,14 @@ let replies: Reply[] = [];
 let last: Reply = { orders: [] };
 const requests: InternalAxiosRequestConfig[] = [];
 const originalAdapter = client.defaults.adapter;
+let licenceState = 'VALID';
+let statusReads = 0;
 
 const adapter: AxiosAdapter = async (config) => {
   // The licence banner reads this on mount; it is not a poll, so it must not skew the request counts.
   if (config.url === '/licence/status') {
-    return { data: { state: 'VALID' }, status: 200, statusText: 'OK', headers: {}, config };
+    statusReads += 1;
+    return { data: { state: licenceState }, status: 200, statusText: 'OK', headers: {}, config };
   }
   requests.push(config);
   const reply = replies.length > 0 ? replies.shift()! : last;
@@ -77,6 +81,9 @@ beforeEach(() => {
   last = { orders: [] };
   client.defaults.adapter = adapter;
   useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
+  useKDSStore.setState({ licenceLocked: null });
+  licenceState = 'VALID';
+  statusReads = 0;
 });
 
 afterEach(() => {
@@ -86,6 +93,22 @@ afterEach(() => {
 });
 
 describe('Expo screen (e2e over a faked network)', () => {
+  it('re-reads /licence/status every 5 minutes of the screen clock, and lifts the banner on renewal', async () => {
+    licenceState = 'EXPIRED';
+    renderExpo();
+    await flush();
+    expect(statusReads).toBe(1);
+    expect(screen.getByText(/^Licenca je istekla\./)).toHaveAttribute('role', 'alert');
+
+    await tick(5 * 60_000 - 1000);
+    expect(statusReads).toBe(1);
+
+    licenceState = 'VALID';
+    await tick(1000);
+    expect(statusReads).toBe(2);
+    expect(screen.queryByText(/^Licenca je istekla\./)).toBeNull();
+  });
+
   it('shows every station of an order as a chip with its Serbian status', async () => {
     replies = [
       {

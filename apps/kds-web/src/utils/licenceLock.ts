@@ -34,10 +34,6 @@ export function licenceLockOf(err: unknown): LicenceLock | null {
   return LOCK_BY_CODE.get(code) ?? null;
 }
 
-export function isLicenceLockedError(err: unknown): boolean {
-  return licenceLockOf(err) !== null;
-}
-
 /**
  * GET /licence/status `state` as a lock: null for VALID/GRACE, undefined for anything else (a
  * missing field, an unknown name, the gateway's HTML fallback), which must change nothing.

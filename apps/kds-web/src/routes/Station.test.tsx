@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { CONNECTION_LOSS_THRESHOLD_MS } from '@/hooks/useConnectionLossAlert';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn() }));
+// The banner's status read stays pending: these tests set the lock themselves.
+vi.mock('@/api/endpoints', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/endpoints')>()),
+  licenceApi: { status: () => new Promise(() => {}) },
+}));
 
 import { Station } from './Station';
 
@@ -20,7 +26,13 @@ function renderStation() {
 
 describe('Station offline', () => {
   beforeEach(() => {
-    useKDSStore.setState({ orders: [], isConnected: false, lastUpdatedAt: null } as never);
+    useKDSStore.setState({
+      orders: [],
+      isConnected: false,
+      lastUpdatedAt: null,
+      licenceLocked: null,
+      cachedAt: null,
+    } as never);
     useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
   });
 
@@ -77,6 +89,27 @@ describe('Station offline', () => {
     renderStation();
     expect(screen.getByText('Narudžbe trenutno nisu dostupne')).toBeInTheDocument();
     expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
+  });
+
+  it('under the licence lock a dead WS does not tell the kitchen to check the network', async () => {
+    vi.useFakeTimers();
+    try {
+      useKDSStore.setState({ wsConnected: false, licenceLocked: 'expired' } as never);
+      renderStation();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CONNECTION_LOSS_THRESHOLD_MS + 1000);
+      });
+      expect(screen.queryByText(/Provjerite mrežu/)).toBeNull();
+
+      // Control: the same dead link without the lock does raise it.
+      act(() => useKDSStore.setState({ licenceLocked: null }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CONNECTION_LOSS_THRESHOLD_MS + 1000);
+      });
+      expect(screen.getByText(/Provjerite mrežu/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows no stale notice while connected', () => {

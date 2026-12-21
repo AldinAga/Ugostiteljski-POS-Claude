@@ -58,7 +58,9 @@ export function Station() {
   const effectiveStationId = stationId;
   const ready = !!effectiveStationId && !!locationId;
 
-  const connectionLost = useConnectionLossAlert(ready);
+  // Under the licence lock the cloud is reachable and refusing (the WS ticket too): "check the
+  // network" and its beep would send the kitchen after the wrong problem.
+  const connectionLost = useConnectionLossAlert(ready && !licenceLocked);
 
   const liveOrders = ready
     ? orders.map((o) => {

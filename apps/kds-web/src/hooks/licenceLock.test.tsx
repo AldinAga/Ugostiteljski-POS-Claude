@@ -178,6 +178,17 @@ describe('saved board snapshot (restart while reads are refused)', () => {
     expect(useKDSStore.getState().lastUpdatedAt).toBeNull();
   });
 
+  it('brings the station name back with the snapshot', () => {
+    useKDSStore.getState().setBoard({
+      ...board([received]),
+      station: { id: 's1', code: 'R', name: 'Roštilj' },
+    } as never);
+    restart();
+    useKDSStore.setState({ stationName: null });
+    useKDSStore.getState().restoreCachedBoard();
+    expect(useKDSStore.getState().stationName).toBe('Roštilj');
+  });
+
   it('also comes back when the cloud is unreachable', async () => {
     useKDSStore.getState().setBoard(board([received]) as never);
     restart();

@@ -133,7 +133,11 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     const s = get();
     const cached = loadBoardCache<BoardResponse>(boardCacheKey(s.locationId, s.stationId));
     if (!cached || !Array.isArray(cached.data.orders)) return;
-    set({ orders: sortOrders(cached.data.orders), cachedAt: cached.savedAt });
+    set({
+      orders: sortOrders(cached.data.orders),
+      cachedAt: cached.savedAt,
+      stationName: cached.data.station?.name ?? s.stationName,
+    });
   },
 
   setBoard: (board) => {
