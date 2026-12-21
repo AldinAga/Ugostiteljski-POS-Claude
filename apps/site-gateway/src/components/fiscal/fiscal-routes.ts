@@ -7,7 +7,11 @@ import {
   requireStornoApproval,
   type EmployeeAssertionVerifier,
 } from '../../core/employee-assertion.js';
-import { FiscalProfileOwnershipError, type FiscalizationService } from './fiscalization.service.js';
+import {
+  FiscalLockedError,
+  FiscalProfileOwnershipError,
+  type FiscalizationService,
+} from './fiscalization.service.js';
 import {
   checkInvoiceInput,
   DEFAULT_COMPLIANCE_MODE,
@@ -183,6 +187,16 @@ export function registerFiscalRoutes(
         const status = document.status === 'succeeded' ? 201 : 202;
         return reply.status(status).send({ document });
       } catch (error) {
+        if (error instanceof FiscalLockedError) {
+          return reply.status(423).send({
+            error: 'Locked',
+            message:
+              'Gateway je zaključan; novi fiskalni dokument se ne izdaje. Samo već prihvaćen račun dobija fiskalni račun.',
+            reasonCode: error.reasonCode,
+            requestedAction: 'create_fiscal',
+            retryAfter: 60,
+          });
+        }
         logger.error({ err: error }, 'Failed to issue fiscal document');
         return reply.status(500).send({ error: 'Failed to issue fiscal document' });
       }

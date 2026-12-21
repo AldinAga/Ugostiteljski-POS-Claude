@@ -131,7 +131,7 @@ export interface FiscalizationServiceOptions {
    */
   production?: boolean;
   /** The hard-lock state, read on each worker tick only to log and report the draining. */
-  lockState?: () => Promise<{ isLocked: boolean; reasonCode?: string }>;
+  lockState?: () => Promise<FiscalLockState>;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -200,6 +200,32 @@ function orderKeyFor(invoiceType: InvoiceType, orderId: string): string {
     : orderId;
 }
 
+/** What the hard lock tells the fiscal side. `lockedAt` is when the lock began (ISO). */
+export interface FiscalLockState {
+  isLocked: boolean;
+  reasonCode?: string;
+  lockedAt?: string;
+}
+
+/**
+ * A new fiscal document was refused because the gateway is hard-locked. Only a sale that was
+ * already accepted before the lock may still get its receipt (the guest holds it), so the route
+ * answers 423 for everything else, in the same shape as the hard-lock middleware.
+ */
+export class FiscalLockedError extends Error {
+  constructor(
+    readonly reasonCode: string | undefined,
+    readonly why: string
+  ) {
+    super(`Fiscal document refused while the gateway is locked: ${why}`);
+  }
+}
+
+/** A SQLite datetime('now') value has no zone and is UTC; an ISO value carries its own. */
+function toEpochMs(value: string): number {
+  const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : `${value.replace(' ', 'T')}Z`;
+  return Date.parse(iso);
+}
 /** A profile id that is already used by another tenant or location. */
 export class FiscalProfileOwnershipError extends Error {
   constructor(readonly profileId: string) {
@@ -216,7 +242,7 @@ export class FiscalizationService {
   private readonly explicitProvider: FiscalizationProvider | undefined;
   private readonly copyDedupeWindowSeconds: number;
   private readonly production: boolean;
-  private readonly lockState?: () => Promise<{ isLocked: boolean; reasonCode?: string }>;
+  private readonly lockState?: () => Promise<FiscalLockState>;
   private drain: { locked: boolean; reasonCode?: string } = { locked: false };
   private lockNote: Promise<void> | null = null;
   private drainWarned: string | null = null;
@@ -306,6 +332,14 @@ export class FiscalizationService {
       }
     }
 
+    await this.assertIssuableUnderLock({
+      tenantId,
+      locationId,
+      orderId,
+      invoiceType,
+      transactionType,
+    });
+
     const id = newRequestId(); // 32 hex chars -- also the PFR RequestId
     // Persisted in the SAME statement that creates the document: a crash between the two
     // would leave a pending document that can never be faithfully retried.
@@ -347,6 +381,48 @@ export class FiscalizationService {
     const created = this.getById(id);
     if (!created) throw new Error('Failed to read back fiscal document');
     return created;
+  }
+
+  /**
+   * Under a hard lock a NEW fiscal document is refused, with one exception: the receipt for a
+   * sale the till already accepted. That is a Normal sale for an order that exists here for this
+   * tenant and location, was opened before the lock began, and has a captured payment. Everything
+   * the client sends (order id, type) is only the key to look the order up; the decision comes from
+   * the gateway's own rows. Fail-closed: a lock with no start time allows nothing. An existing
+   * document is returned before this runs, so a retry never needs the exception twice.
+   */
+  private async assertIssuableUnderLock(input: {
+    tenantId: string;
+    locationId: string;
+    orderId: string;
+    invoiceType: InvoiceType;
+    transactionType: TransactionType;
+  }): Promise<void> {
+    if (!this.lockState) return;
+    const state = await this.lockState();
+    if (!state.isLocked) return;
+    const refuse = (why: string): never => {
+      throw new FiscalLockedError(state.reasonCode, why);
+    };
+    if (input.invoiceType !== 'Normal' || input.transactionType !== 'Sale') {
+      refuse('only a Normal sale for an already accepted order may be issued');
+    }
+    const lockedAtMs = state.lockedAt ? toEpochMs(state.lockedAt) : Number.NaN;
+    if (Number.isNaN(lockedAtMs)) refuse('the lock has no start time');
+    const order = this.db
+      .prepare(
+        `SELECT o.created_at AS createdAt
+           FROM local_orders o
+          WHERE o.id = ? AND o.tenant_id = ? AND o.location_id = ?
+            AND EXISTS (SELECT 1 FROM local_payments p
+                         WHERE p.local_order_id = o.id AND p.status = 'captured')`
+      )
+      .get(input.orderId, input.tenantId, input.locationId) as { createdAt: string } | undefined;
+    if (!order) refuse('no accepted order with a captured payment');
+    const createdMs = toEpochMs(order!.createdAt);
+    if (Number.isNaN(createdMs) || createdMs >= lockedAtMs) {
+      refuse('the order was opened after the lock began');
+    }
   }
 
   private insertPending(row: {

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import type { FiscalLockState } from './fiscalization.service.js';
 
 /**
  * The two places main.ts connects the hard lock to fiscalization, as functions so a test can run
@@ -8,7 +9,7 @@ import type { FastifyInstance } from 'fastify';
 
 interface LockManagerLike {
   hardLockMiddleware(request: any, reply: any): Promise<void>;
-  getHardLockState(): Promise<{ isLocked: boolean; reasonCode?: string }>;
+  getHardLockState(): Promise<FiscalLockState>;
 }
 
 /**
@@ -23,8 +24,6 @@ export function registerHardLockHook(gateway: FastifyInstance, manager: LockMana
 }
 
 /** What the fiscal worker reads to log and report that it is draining under a lock. */
-export function fiscalLockState(
-  manager: LockManagerLike
-): () => Promise<{ isLocked: boolean; reasonCode?: string }> {
+export function fiscalLockState(manager: LockManagerLike): () => Promise<FiscalLockState> {
   return () => manager.getHardLockState();
 }

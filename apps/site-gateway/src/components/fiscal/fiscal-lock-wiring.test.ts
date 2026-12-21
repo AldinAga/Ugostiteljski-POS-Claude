@@ -48,8 +48,21 @@ function saleInput(orderId: string) {
   };
 }
 
+/** An order the till accepted before the lock (opened 08:00 UTC, one captured payment). */
+function seedAcceptedOrder(db: Database.Database, id: string): void {
+  db.prepare(
+    `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, created_at)
+     VALUES (?, 't', 'l', '2026-12-21', 1, '2026-12-21 08:00:00')`
+  ).run(id);
+  db.prepare(
+    `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
+     VALUES (?, ?, 't', 'l', 100, 'captured')`
+  ).run(`pay-${id}`, id);
+}
 /** A lock manager that is locked, with the same two methods main.ts hands the helpers. */
-function lockedManager(state: Promise<{ isLocked: boolean; reasonCode?: string }>) {
+function lockedManager(
+  state: Promise<{ isLocked: boolean; reasonCode?: string; lockedAt?: string }>
+) {
   return {
     hardLockMiddleware: async (request: any, reply: any) => {
       // The real allow-list lets /health through; without it monitoring could not see a locked gateway.
@@ -72,7 +85,11 @@ describe('the hard lock wired to fiscalization', () => {
     runMigrations(db);
     const logger = makeLogger();
     const manager = lockedManager(
-      Promise.resolve({ isLocked: true, reasonCode: 'INSTALLATION_REVOKED' })
+      Promise.resolve({
+        isLocked: true,
+        reasonCode: 'INSTALLATION_REVOKED',
+        lockedAt: '2026-12-21T09:00:00Z',
+      })
     );
     let failFirst = retryableFirst;
     const provider: FiscalizationProvider = {
@@ -131,6 +148,7 @@ describe('the hard lock wired to fiscalization', () => {
   it('/health reports the documents still waiting, and the count falls as they are sent', async () => {
     const { db, service, app } = await setup(true);
     // Accepted before the lock; the first send fails, so it waits, not yet due.
+    seedAcceptedOrder(db, 'o-1');
     const doc = await service.issue(saleInput('o-1'));
     expect(doc.status).toBe('failed_retryable');
     db.prepare(`UPDATE fiscal_documents SET next_attempt_at = ? WHERE id = ?`).run(
@@ -161,11 +179,12 @@ describe('the hard lock wired to fiscalization', () => {
     const db = new Database(':memory:');
     runMigrations(db);
     // A cloud that never answers: reading the lock state hangs for good.
+    let hang = false;
     const hung = new Promise<{ isLocked: boolean }>(() => {});
     let failFirst = true;
     const service = new FiscalizationService(db, makeLogger(), {
       baseBackoffMs: 0,
-      lockState: fiscalLockState(lockedManager(hung as any)),
+      lockState: () => (hang ? hung : Promise.resolve({ isLocked: false })),
       provider: {
         issueInvoice: async (profile, request) => {
           if (failFirst) {
@@ -192,6 +211,7 @@ describe('the hard lock wired to fiscalization', () => {
     const doc = await service.issue(saleInput('o-2'));
     expect(doc.status).toBe('failed_retryable');
     db.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(doc.id);
+    hang = true;
     // Would never return if the worker waited for the lock state before sending.
     await service.tick();
     expect(service.getById(doc.id)!.invoice_number).toBe('REAL-1');
