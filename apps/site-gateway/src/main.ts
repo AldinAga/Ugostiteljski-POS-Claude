@@ -1,5 +1,5 @@
 import { createGateway } from './core/gateway.js';
-import { loadConfig } from './config/index.js';
+import { loadConfig, parseSplitByItem } from './config/index.js';
 import { resolveGatewaySecrets } from './bootstrap/resolve-secrets.js';
 import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
@@ -320,7 +320,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   });
 
   registerPrintRoutes(gateway, printQueue, logger);
-  registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier);
+  registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier, {
+    splitByItem: parseSplitByItem(config.FISCAL_SPLIT_BY_ITEM),
+  });
   registerOrderRoutes(gateway, localOrderService, logger, employeeVerifier, cloudOrders);
   registerMetricsRoutes(gateway, metricsService);
 

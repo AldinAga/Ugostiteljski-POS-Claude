@@ -1,7 +1,7 @@
 # B3: fiskalni račun pri podeli po stavkama (nacrt, bez koda)
 
-Status: nacrt. Kod se ne piše dok računovođa ne odgovori na pitanje 6 u
-`docs/billing/pitanja-za-knjigovodju.md` (Admin Panel repo).
+Status: nacrt plus skelet iza flag-a (vidi „Skelet“ niže). Logika izdavanja se ne piše dok računovođa
+ne odgovori na pitanje 6 u `docs/billing/pitanja-za-knjigovodju.md` (Admin Panel repo).
 
 ## Šta danas radi
 
@@ -39,6 +39,24 @@ Račun po gostu je običan `Normal` račun sa podskupom stavki. Novi tip računa
 - Iza flag-a koji je isključen. Dok je isključen, ponašanje je tačno današnje (Varijanta A).
 - Test koji pada bez izmene: dva računa za istu porudžbinu prolaze samo uz flag i novi indeks; zbir
   stavki koji ne daje ukupan iznos se odbija.
+
+## Skelet (u kodu, iza flag-a, bez izdavanja)
+
+- `FISCAL_SPLIT_BY_ITEM=1` (podrazumevano isključen; svaka druga vrednost osim `1` i praznog odbija start).
+- Šema v28: `fiscal_documents.split_index INTEGER NOT NULL DEFAULT 0` i jedinstveni indeks proširen na
+  (tenant, lokacija, porudžbina, `transaction_type`, `split_index`). Sve postojeće i obične račune nosi
+  `split_index = 0`, pa je pravilo „jedan račun po porudžbini“ nepromenjeno.
+- API: `POST /fiscal/invoices` prima opcionalno `split: { index, count }`. Bez flag-a: 409
+  `SPLIT_BY_ITEM_DISABLED`. Sa flag-om: 400 ako je `index` veći od `count`, inače 501
+  `SPLIT_BY_ITEM_NOT_IMPLEMENTED`. U oba slučaja nijedan dokument ni događaj nije upisan.
+- Izdavanje (atomska podela, provera zbira stavki, storno po računu) nije napisano; čeka odgovor.
+
+## Pitanje za računovođu (tačan tekst, dopuna pitanja 6)
+
+Kad se račun za sto deli po stavkama, da li je za svakog gosta obavezan poseban fiskalni račun sa
+njegovim stavkama, ili je dovoljan jedan fiskalni račun za ceo sto sa više načina plaćanja? Ako je
+potreban račun po gostu: kako se računa deo jedne stavke (trećina pice), da li bakšiš ulazi u promet,
+i da li se storno radi po računu gosta ili za ceo sto?
 
 ## Otvoreno
 

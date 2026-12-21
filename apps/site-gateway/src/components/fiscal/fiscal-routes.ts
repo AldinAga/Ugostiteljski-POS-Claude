@@ -41,7 +41,8 @@ export function registerFiscalRoutes(
   gateway: FastifyInstance,
   fiscalService: FiscalizationService,
   logger: Logger,
-  employeeAuth: EmployeeAssertionVerifier
+  employeeAuth: EmployeeAssertionVerifier,
+  options: { splitByItem?: boolean } = {}
 ): void {
   gateway.post(
     '/fiscal/invoices',
@@ -91,6 +92,16 @@ export function registerFiscalRoutes(
             cashier: Type.Optional(Type.String({ maxLength: 100 })),
             referentDocumentNumber: Type.Optional(Type.String({ maxLength: 100 })),
             referentDocumentDT: Type.Optional(Type.String({ maxLength: 40 })),
+            // B3 skeleton: one per-guest receipt of a split bill. Shape only; see below.
+            split: Type.Optional(
+              Type.Object(
+                {
+                  index: Type.Integer({ minimum: 1, maximum: 50 }),
+                  count: Type.Integer({ minimum: 2, maximum: 50 }),
+                },
+                { additionalProperties: false }
+              )
+            ),
           },
           { additionalProperties: false }
         ),
@@ -98,6 +109,7 @@ export function registerFiscalRoutes(
     },
     async (request, reply) => {
       const body = request.body as {
+        split?: { index: number; count: number };
         tenantId?: string;
         locationId?: string;
         orderId: string;
@@ -119,6 +131,29 @@ export function registerFiscalRoutes(
 
       const scope = resolveTenantScope(request, reply, body);
       if (!scope) return reply;
+
+      // Split receipts are not issued by this gateway yet. Without the flag the field is refused as
+      // it always was (the old schema rejected unknown fields); with it the shape is accepted and
+      // still nothing is issued, so no document and no outbox event can come out of a split.
+      if (body.split) {
+        if (!options.splitByItem) {
+          return reply.status(409).send({
+            error: 'Podela računa po gostu nije uključena na ovom gateway-u.',
+            code: 'SPLIT_BY_ITEM_DISABLED',
+          });
+        }
+        if (body.split.index > body.split.count) {
+          return reply.status(400).send({
+            error: `Redni broj računa (${body.split.index}) je veći od broja računa (${body.split.count}).`,
+            code: 'SPLIT_INDEX_OUT_OF_RANGE',
+          });
+        }
+        return reply.status(501).send({
+          error:
+            'Izdavanje računa po gostu još nije podržano; čeka se odgovor računovođe. Nijedan račun nije izdat.',
+          code: 'SPLIT_BY_ITEM_NOT_IMPLEMENTED',
+        });
+      }
 
       // The checks and their order (referent, payments, items) live in the package; the status
       // and the Serbian bodies stay here. A split bill reaches this route as several tenders:

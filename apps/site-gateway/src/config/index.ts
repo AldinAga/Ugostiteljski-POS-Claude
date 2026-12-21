@@ -39,6 +39,9 @@ const ConfigSchema = Type.Object({
   CENTRAL_ADMIN_ALLOW_INSECURE: Type.Optional(Type.String()),
   // Only read by assertInsecureParentAllowed (parity with cloud-api, which checks it too).
   APP_ENV: Type.Optional(Type.String()),
+  // '1' switches on the B3 split-by-item API surface. Skeleton only: with it on the route still
+  // issues nothing (see docs/superpowers/specs/2026-12-20-b3-split-by-item-fiscal-draft.md).
+  FISCAL_SPLIT_BY_ITEM: Type.Optional(Type.String()),
   // '1' marks a real restaurant's gateway: a 'mock' fiscal profile then never issues documents on a
   // live location. NODE_ENV cannot carry this, the installer writes production on staging boxes too.
   FISCAL_PRODUCTION: Type.Optional(Type.String()),
@@ -201,9 +204,19 @@ export function assertInsecureParentAllowed(env: {
   }
 }
 
+/** Only '1' switches the flag on; absent or empty is off; anything else refuses to start. */
+export function parseSplitByItem(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '') return false;
+  if (raw === '1') return true;
+  throw new Error(
+    `FISCAL_SPLIT_BY_ITEM=${JSON.stringify(raw)} is not valid. Use 1 to switch it on, or leave it unset.`
+  );
+}
+
 export function loadConfig(): Config {
   const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
   assertInsecureParentAllowed(env);
+  parseSplitByItem(env.FISCAL_SPLIT_BY_ITEM);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 
   const dataDir = env.DATA_DIR ?? getDefaultDataDir();
