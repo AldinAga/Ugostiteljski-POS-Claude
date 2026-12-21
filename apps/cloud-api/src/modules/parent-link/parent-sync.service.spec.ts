@@ -250,7 +250,11 @@ describe('ParentSyncService: the parent answers "I cannot tell" ({status:"error"
       { tenantId: 'c-1', subscriptionId: 's-1' },
       { tenantId: 'c-2', subscriptionId: 's-2' }
     );
-    expect(await service.refreshAllLicences()).toEqual({ configured: true, refreshed: 1, failed: 1 });
+    expect(await service.refreshAllLicences()).toEqual({
+      configured: true,
+      refreshed: 1,
+      failed: 1,
+    });
   });
 
   it('refreshLicence itself still throws and writes nothing', async () => {

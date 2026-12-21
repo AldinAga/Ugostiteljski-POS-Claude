@@ -18,7 +18,9 @@ describe('HttpParentLinkClient: trust boundary', () => {
     ['missing graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z' }],
     ['missing currentPeriodEnd', { graceUntil: '2026-12-08T00:00:00Z' }],
   ])('an active verdict with %s is not stored as a verdict', async (_n, dates) => {
-    const f = jest.fn(async () => json(200, { status: 'active', modules: [], limits: {}, ...dates }));
+    const f = jest.fn(async () =>
+      json(200, { status: 'active', modules: [], limits: {}, ...dates })
+    );
     await expect(clientWith(f).checkLicence('c1')).rejects.toBeInstanceOf(ParentUnavailableError);
   });
 
