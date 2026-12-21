@@ -374,7 +374,7 @@ export function CogsMarginPanel({
             id="cogs-group-by"
             value={groupBy}
             onChange={(e) => setGroupBy(e.target.value as CogsGroupBy)}
-            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
+            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
           >
             {GROUP_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>

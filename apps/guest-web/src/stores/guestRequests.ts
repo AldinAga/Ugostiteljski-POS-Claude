@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import axios from 'axios';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
-import { t } from '@/i18n';
+import { t, type MessageKey } from '@/i18n';
 
 export type GuestRequestType = 'call_waiter' | 'request_bill';
 export type ButtonPhase = 'idle' | 'sending' | 'open' | 'acknowledged';
@@ -22,6 +22,8 @@ interface GuestRequestState {
   latest: Partial<Record<GuestRequestType, GuestRequestRow>>;
   sending: Partial<Record<GuestRequestType, boolean>>;
   errors: Partial<Record<GuestRequestType, string>>;
+  /** Same errors as keys, so the bar re-translates them after a language switch. */
+  errorKeys: Partial<Record<GuestRequestType, MessageKey>>;
   /** Epoch ms until which the server refuses a new request of this type (429 cooldown). */
   cooldownUntil: Partial<Record<GuestRequestType, number>>;
   send: (type: GuestRequestType) => Promise<void>;
@@ -53,6 +55,7 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
   latest: {},
   sending: {},
   errors: {},
+  errorKeys: {},
   cooldownUntil: {},
 
   send: async (type) => {
@@ -60,6 +63,7 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
     set({
       sending: { ...get().sending, [type]: true },
       errors: { ...get().errors, [type]: undefined },
+      errorKeys: { ...get().errorKeys, [type]: undefined },
     });
     try {
       const row = await apiClient.post<GuestRequestRow>('/guest/requests', { type });
@@ -79,7 +83,10 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
       } else {
         // No background retry: the guest's tap is the only trigger, so a call can't fire later.
         const key = isOffline(err) ? 'request.offline' : 'request.error';
-        set({ errors: { ...get().errors, [type]: t(key) } });
+        set({
+          errors: { ...get().errors, [type]: t(key) },
+          errorKeys: { ...get().errorKeys, [type]: key },
+        });
       }
     } finally {
       set({ sending: { ...get().sending, [type]: false } });
@@ -94,20 +101,22 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
       for (const row of rows) if (!latest[row.type]) latest[row.type] = row;
       // Tell the guest once when a request they were waiting on gets closed.
       const errors = { ...get().errors };
+      const errorKeys = { ...get().errorKeys };
       for (const type of Object.keys(latest) as GuestRequestType[]) {
         const prev = get().latest[type]?.status;
         if (latest[type]?.status === 'closed' && (prev === 'open' || prev === 'acknowledged')) {
           errors[type] = t('request.closed');
+          errorKeys[type] = 'request.closed';
         }
       }
-      set({ latest, errors });
+      set({ latest, errors, errorKeys });
     } catch (err) {
       // A missed poll must not flip "pozvan" back to idle; the next one retries.
       if (isUnauthorized(err)) useSessionStore.getState().clearSession();
     }
   },
 
-  reset: () => set({ latest: {}, sending: {}, errors: {}, cooldownUntil: {} }),
+  reset: () => set({ latest: {}, sending: {}, errors: {}, errorKeys: {}, cooldownUntil: {} }),
 }));
 
 export function phaseOf(

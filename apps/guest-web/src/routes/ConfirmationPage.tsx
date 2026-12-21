@@ -23,7 +23,7 @@ export function ConfirmationPage() {
   }
 
   return (
-    <div className="redeem-page">
+    <main className="redeem-page">
       <Logo
         wordmark={false}
         logoUrl={session.branding?.logoUrl}
@@ -35,6 +35,6 @@ export function ConfirmationPage() {
       <button type="button" className="guest-submit-button" onClick={handleOrderMore}>
         {t('confirm.orderMore')}
       </button>
-    </div>
+    </main>
   );
 }

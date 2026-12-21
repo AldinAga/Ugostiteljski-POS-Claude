@@ -107,7 +107,7 @@ export default function ActivationPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="login-input min-h-10"
+              className="login-input min-h-11"
             />
           </div>
         </div>
@@ -132,7 +132,7 @@ export default function ActivationPage() {
               value={code}
               onChange={(e) => setCode(e.target.value)}
               required
-              className="login-input min-h-10"
+              className="login-input min-h-11"
             />
           </div>
         </div>
@@ -157,7 +157,7 @@ export default function ActivationPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              className="login-input min-h-10"
+              className="login-input min-h-11"
             />
           </div>
           <p
@@ -186,7 +186,7 @@ export default function ActivationPage() {
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               required
-              className="login-input min-h-10"
+              className="login-input min-h-11"
             />
           </div>
         </div>

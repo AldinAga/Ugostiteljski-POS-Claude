@@ -222,6 +222,61 @@ describe('package adoption', () => {
       expect(fetchFn.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/invoices');
     });
 
+    // The usual setting of a real PFR device is a URL with a path. Whatever slashes and spaces are
+    // around it, the request goes to <url>/api/invoices with exactly one slash before "api": a
+    // package change that doubles it or keeps the spaces would make every fiscal request fail.
+    it.each(['http://host:9000/pfr/', 'http://host:9000/pfr', '  http://host:9000/pfr/  '])(
+      'a base_url of %j with a path calls .../pfr/api/invoices',
+      async (baseUrl) => {
+        const fetchFn = vi.fn().mockImplementation(async () => okResponse());
+        const service = httpService(fetchFn, baseUrl);
+
+        const doc = await service.issue(issueInput);
+
+        expect(doc.status).toBe('succeeded');
+        expect(fetchFn).toHaveBeenCalledTimes(1);
+        expect(fetchFn.mock.calls[0][0]).toBe('http://host:9000/pfr/api/invoices');
+      }
+    );
+
+    // 0.1.2: before it, a base_url of "  " or " // " went out as a request to "  /api/invoices".
+    it('a base_url with spaces around it calls the trimmed address once', async () => {
+      const fetchFn = vi.fn().mockImplementation(async () => okResponse());
+      const service = httpService(fetchFn, '  http://127.0.0.1:9000/  ');
+
+      const doc = await service.issue(issueInput);
+
+      expect(doc.status).toBe('succeeded');
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(fetchFn.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/invoices');
+    });
+
+    it.each(['/', '  ', ' // '])(
+      'a base_url of %j has no address: fails terminally, with a clear reason and no request',
+      async (baseUrl) => {
+        const fetchFn = vi.fn();
+        const service = httpService(fetchFn, baseUrl);
+
+        const doc = await service.issue(issueInput);
+
+        expect(doc.status).toBe('failed_terminal');
+        expect(doc.attempt_count).toBe(1);
+        expect(doc.last_error).toContain('baseUrl has no address');
+        expect(fetchFn).not.toHaveBeenCalled();
+      }
+    );
+
+    it('an empty base_url keeps the 0.1.1 message and sends nothing', async () => {
+      const fetchFn = vi.fn();
+      const service = httpService(fetchFn, '');
+
+      const doc = await service.issue(issueInput);
+
+      expect(doc.status).toBe('failed_terminal');
+      expect(doc.last_error).toContain('missing base_url');
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
     it('upsertProfile without a mode stores DEFAULT_COMPLIANCE_MODE', () => {
       const service = new FiscalizationService(db, makeLogger());
       const { created_at: _c, updated_at: _u, ...row } = httpProfile({ id: 'p-default' });

@@ -1,3 +1,5 @@
+import { memo } from 'react';
+import { sameData } from './OrderCardEqual';
 import { BoardItem, BoardOrder, BumpTarget, ReadyBoardItem } from '@/types/kds';
 import { useKDSStore } from '@/stores/kdsStore';
 import { formatElapsedClock } from '@/utils/format';
@@ -19,71 +21,76 @@ function bumpLabel(status: BoardItem['status']): string {
   return 'Done';
 }
 
-function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
-  const bumpItem = useKDSStore((s) => s.bumpItem);
-  const bumpingIds = useKDSStore((s) => s.bumpingIds);
-  const isBumping = bumpingIds.includes(item.id);
-  const target = nextBump(item.status);
-  const ready = item.status === 'ready';
+const ItemRow = memo(
+  function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
+    const bumpItem = useKDSStore((s) => s.bumpItem);
+    // Boolean selector: a bump re-renders only the row it concerns, not every row.
+    const isBumping = useKDSStore((s) => s.bumpingIds.includes(item.id));
+    const target = nextBump(item.status);
+    const ready = item.status === 'ready';
 
-  const onBump = () => {
-    if (!target || isBumping) return;
-    void bumpItem(orderId, item.id, target);
-  };
+    const onBump = () => {
+      if (!target || isBumping) return;
+      void bumpItem(orderId, item.id, target);
+    };
 
-  return (
-    <div
-      className={`${styles.item} ${styles[`item_${item.status}`]} ${styles[`sla_${item.slaState}`] ?? ''}`}
-      data-status={item.status}
-      data-sla={item.slaState}
-    >
-      <div className={styles.itemMain}>
-        <div className={styles.itemTitle}>
-          <span className={styles.qty}>{item.quantity}×</span>
-          <span className={styles.name}>{item.productName}</span>
-          {item.variantName && <span className={styles.variant}>{item.variantName}</span>}
+    return (
+      <div
+        className={`${styles.item} ${styles[`item_${item.status}`]} ${styles[`sla_${item.slaState}`] ?? ''}`}
+        data-status={item.status}
+        data-sla={item.slaState}
+      >
+        <div className={styles.itemMain}>
+          <div className={styles.itemTitle}>
+            <span className={styles.qty}>{item.quantity}×</span>
+            <span className={styles.name}>{item.productName}</span>
+            {item.variantName && <span className={styles.variant}>{item.variantName}</span>}
+          </div>
+
+          {(item.modifiers.length > 0 || item.note || item.seatNumber != null) && (
+            <div className={styles.itemMeta}>
+              {item.seatNumber != null && (
+                <span className={styles.seat}>Stol {item.seatNumber}</span>
+              )}
+              {item.modifiers.map((m) => (
+                <span key={m.id} className={styles.modifier}>
+                  {m.quantity > 1 ? `${m.quantity}× ` : ''}
+                  {m.name}
+                </span>
+              ))}
+              {item.note && <span className={styles.note}>„{item.note}”</span>}
+            </div>
+          )}
         </div>
 
-        {(item.modifiers.length > 0 || item.note || item.seatNumber != null) && (
-          <div className={styles.itemMeta}>
-            {item.seatNumber != null && <span className={styles.seat}>Stol {item.seatNumber}</span>}
-            {item.modifiers.map((m) => (
-              <span key={m.id} className={styles.modifier}>
-                {m.quantity > 1 ? `${m.quantity}× ` : ''}
-                {m.name}
-              </span>
-            ))}
-            {item.note && <span className={styles.note}>„{item.note}”</span>}
-          </div>
-        )}
-      </div>
-
-      <div className={styles.itemActions}>
-        {item.slaState !== 'ok' && (
-          <span
-            className={`${styles.slaBadge} ${styles[`slaBadge_${item.slaState}`]}`}
-            role="status"
+        <div className={styles.itemActions}>
+          {item.slaState !== 'ok' && (
+            <span
+              className={`${styles.slaBadge} ${styles[`slaBadge_${item.slaState}`]}`}
+              role="status"
+            >
+              {item.slaState === 'critical' ? 'KASNI' : 'Sporo'}
+            </span>
+          )}
+          <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
+          <button
+            className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
+            onClick={onBump}
+            disabled={!target || isBumping}
+            aria-label={
+              ready
+                ? `Stavka gotova: ${item.productName}`
+                : `${bumpLabel(item.status)} stavku ${item.productName}`
+            }
           >
-            {item.slaState === 'critical' ? 'KASNI' : 'Sporo'}
-          </span>
-        )}
-        <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
-        <button
-          className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
-          onClick={onBump}
-          disabled={!target || isBumping}
-          aria-label={
-            ready
-              ? `Stavka gotova: ${item.productName}`
-              : `${bumpLabel(item.status)} stavku ${item.productName}`
-          }
-        >
-          {isBumping ? '…' : ready ? '✓' : bumpLabel(item.status)}
-        </button>
+            {isBumping ? '…' : ready ? '✓' : bumpLabel(item.status)}
+          </button>
+        </div>
       </div>
-    </div>
-  );
-}
+    );
+  },
+  (a, b) => a.orderId === b.orderId && sameData(a.item, b.item)
+);
 
 /**
  * Recall lane (FAZA 3 §27): a ready item is NOT part of the active
@@ -94,99 +101,104 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
  * rather than mixed into `.items` — a ready item is "done", recall is the
  * exception, not the normal flow.
  */
-function ReadyItemRow({ item, orderId }: { item: ReadyBoardItem; orderId: string }) {
-  const recallItem = useKDSStore((s) => s.recallItem);
-  const bumpingIds = useKDSStore((s) => s.bumpingIds);
-  const isRecalling = bumpingIds.includes(item.id);
+const ReadyItemRow = memo(
+  function ReadyItemRow({ item, orderId }: { item: ReadyBoardItem; orderId: string }) {
+    const recallItem = useKDSStore((s) => s.recallItem);
+    const isRecalling = useKDSStore((s) => s.bumpingIds.includes(item.id));
 
-  const onRecall = () => {
-    if (isRecalling) return;
-    void recallItem(orderId, item.id);
-  };
+    const onRecall = () => {
+      if (isRecalling) return;
+      void recallItem(orderId, item.id);
+    };
 
-  return (
-    <div
-      className={`${styles.item} ${styles.item_ready_lane}`}
-      data-status="ready"
-      data-recallable="true"
-    >
-      <div className={styles.itemMain}>
-        <div className={styles.itemTitle}>
-          <span className={styles.qty}>{item.quantity}×</span>
-          <span className={styles.name}>{item.productName}</span>
-          {item.variantName && <span className={styles.variant}>{item.variantName}</span>}
-        </div>
-        {(item.modifiers.length > 0 || item.note) && (
-          <div className={styles.itemMeta}>
-            {item.modifiers.map((m) => (
-              <span key={m.id} className={styles.modifier}>
-                {m.quantity > 1 ? `${m.quantity}× ` : ''}
-                {m.name}
-              </span>
-            ))}
-            {item.note && <span className={styles.note}>„{item.note}”</span>}
+    return (
+      <div
+        className={`${styles.item} ${styles.item_ready_lane}`}
+        data-status="ready"
+        data-recallable="true"
+      >
+        <div className={styles.itemMain}>
+          <div className={styles.itemTitle}>
+            <span className={styles.qty}>{item.quantity}×</span>
+            <span className={styles.name}>{item.productName}</span>
+            {item.variantName && <span className={styles.variant}>{item.variantName}</span>}
           </div>
-        )}
-      </div>
-
-      <div className={styles.itemActions}>
-        <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
-        <button
-          className={`${styles.bumpButton} ${styles.recallButton}`}
-          onClick={onRecall}
-          disabled={isRecalling}
-          aria-label={`Recall stavku ${item.productName}`}
-          title="Vrati stavku na pripremu (pogrešan bump)"
-        >
-          {isRecalling ? '…' : 'Recall'}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export function OrderCard({ order }: OrderCardProps) {
-  const urgent = order.type === 'urgent';
-  const elapsedMin = Math.floor(order.elapsedSeconds / 60);
-  const preparing = order.items.some((item) => item.status === 'preparing');
-
-  return (
-    <article
-      className={`${styles.card} ${urgent ? styles.urgent : ''} ${preparing ? styles.card_preparing : ''} ${styles[`card_sla_${order.slaState}`] ?? ''}`}
-      data-urgent={urgent || undefined}
-      data-sla={order.slaState}
-    >
-      <header className={styles.header}>
-        <div className={styles.headerLeft}>
-          <span className={styles.orderNumber}>#{order.orderNumber}</span>
-          <span className={styles.table}>
-            {order.tableName ?? `Sto ${order.guestCount ?? '?'}`}
-          </span>
+          {(item.modifiers.length > 0 || item.note) && (
+            <div className={styles.itemMeta}>
+              {item.modifiers.map((m) => (
+                <span key={m.id} className={styles.modifier}>
+                  {m.quantity > 1 ? `${m.quantity}× ` : ''}
+                  {m.name}
+                </span>
+              ))}
+              {item.note && <span className={styles.note}>„{item.note}”</span>}
+            </div>
+          )}
         </div>
-        <div className={styles.headerRight}>
-          {urgent && <span className={styles.urgentBadge}>URGENTNO</span>}
-          <span className={styles.elapsed}>{formatElapsedClock(order.elapsedSeconds)}</span>
-          {elapsedMin >= 10 && <span className={styles.lateBadge}>Dugo čeka</span>}
+
+        <div className={styles.itemActions}>
+          <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
+          <button
+            className={`${styles.bumpButton} ${styles.recallButton}`}
+            onClick={onRecall}
+            disabled={isRecalling}
+            aria-label={`Recall stavku ${item.productName}`}
+            title="Vrati stavku na pripremu (pogrešan bump)"
+          >
+            {isRecalling ? '…' : 'Recall'}
+          </button>
         </div>
-      </header>
-
-      {order.areaName && <div className={styles.area}>{order.areaName}</div>}
-      {order.note && <div className={styles.orderNote}>Napomena: {order.note}</div>}
-
-      <div className={styles.items}>
-        {order.items.map((item) => (
-          <ItemRow key={item.id} item={item} orderId={order.orderId} />
-        ))}
       </div>
+    );
+  },
+  (a, b) => a.orderId === b.orderId && sameData(a.item, b.item)
+);
 
-      {order.readyItems.length > 0 && (
-        <div className={styles.readyLane}>
-          <div className={styles.readyLaneLabel}>Gotovo — dostupno za recall</div>
-          {order.readyItems.map((item) => (
-            <ReadyItemRow key={item.id} item={item} orderId={order.orderId} />
+export const OrderCard = memo(
+  function OrderCard({ order }: OrderCardProps) {
+    const urgent = order.type === 'urgent';
+    const elapsedMin = Math.floor(order.elapsedSeconds / 60);
+    const preparing = order.items.some((item) => item.status === 'preparing');
+
+    return (
+      <article
+        className={`${styles.card} ${urgent ? styles.urgent : ''} ${preparing ? styles.card_preparing : ''} ${styles[`card_sla_${order.slaState}`] ?? ''}`}
+        data-urgent={urgent || undefined}
+        data-sla={order.slaState}
+      >
+        <header className={styles.header}>
+          <div className={styles.headerLeft}>
+            <span className={styles.orderNumber}>#{order.orderNumber}</span>
+            <span className={styles.table}>
+              {order.tableName ?? `Sto ${order.guestCount ?? '?'}`}
+            </span>
+          </div>
+          <div className={styles.headerRight}>
+            {urgent && <span className={styles.urgentBadge}>URGENTNO</span>}
+            <span className={styles.elapsed}>{formatElapsedClock(order.elapsedSeconds)}</span>
+            {elapsedMin >= 10 && <span className={styles.lateBadge}>Dugo čeka</span>}
+          </div>
+        </header>
+
+        {order.areaName && <div className={styles.area}>{order.areaName}</div>}
+        {order.note && <div className={styles.orderNote}>Napomena: {order.note}</div>}
+
+        <div className={styles.items}>
+          {order.items.map((item) => (
+            <ItemRow key={item.id} item={item} orderId={order.orderId} />
           ))}
         </div>
-      )}
-    </article>
-  );
-}
+
+        {order.readyItems.length > 0 && (
+          <div className={styles.readyLane}>
+            <div className={styles.readyLaneLabel}>Gotovo — dostupno za recall</div>
+            {order.readyItems.map((item) => (
+              <ReadyItemRow key={item.id} item={item} orderId={order.orderId} />
+            ))}
+          </div>
+        )}
+      </article>
+    );
+  },
+  (a, b) => sameData(a.order, b.order)
+);

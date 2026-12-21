@@ -299,7 +299,7 @@ describe('Prvo pokretanje wizard', () => {
     );
     render(<PrvoPokretanjePage />);
     const input = screen.getByLabelText('PIN') as HTMLInputElement;
-    expect(input.className).toContain('min-h-10');
+    expect(input.className).toContain('min-h-11');
     expect(input.getAttribute('aria-invalid')).toBeNull();
     fireEvent.change(input, { target: { value: '1234' } });
     await act(async () => {

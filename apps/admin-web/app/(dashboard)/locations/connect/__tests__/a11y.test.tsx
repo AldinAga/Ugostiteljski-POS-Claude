@@ -86,7 +86,7 @@ describe('Povezivanje restorana: pristupačnost', () => {
       fireEvent.click(screen.getByRole('button', { name: /Dalje: uređaji/ }));
     });
     const remove = screen.getByRole('button', { name: 'Ukloni uređaj Kasa 1' });
-    expect(remove.className).toContain('min-h-10');
+    expect(remove.className).toContain('min-h-11');
     expect(remove.className).toContain('dark:text-red-400');
     // Device captions are muted text: readable in dark theme (icon tiles are not text).
     const muted = Array.from(document.querySelectorAll('[class*="text-gray-500"]')).filter(
@@ -96,10 +96,10 @@ describe('Povezivanje restorana: pristupačnost', () => {
     for (const el of muted) expect(el.className).toContain('dark:text-gray-400');
     fireEvent.click(remove);
     for (const name of ['Otkaži', 'Potvrdi']) {
-      expect(screen.getByRole('button', { name }).className).toContain('min-h-10');
+      expect(screen.getByRole('button', { name }).className).toContain('min-h-11');
     }
     expect(screen.getByRole('button', { name: 'Poveži još jedan restoran' }).className).toContain(
-      'min-h-10'
+      'min-h-11'
     );
   });
 
@@ -116,12 +116,12 @@ describe('Povezivanje restorana: pristupačnost', () => {
       fireEvent.click(screen.getByRole('button', { name: /Dalje: kod/ }));
     });
     const link = screen.getByRole('button', { name: 'Gateway ne prikazuje kod?' });
-    expect(link.className).toContain('min-h-10');
+    expect(link.className).toContain('min-h-11');
     await act(async () => {
       fireEvent.click(link);
     });
     const copy = screen.getByRole('button', { name: /Kopiraj kod/ });
-    expect(copy.className).toContain('min-h-10');
+    expect(copy.className).toContain('min-h-11');
     await act(async () => {
       fireEvent.click(copy);
     });

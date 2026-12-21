@@ -45,6 +45,6 @@ it('tabs expose the selected state and have 40px targets', () => {
   expect(screen.getByRole('button', { name: 'Prijemnice' }).getAttribute('aria-pressed')).toBe(
     'false'
   );
-  expect(tab.className).toContain('min-h-10');
-  expect(screen.getByRole('button', { name: 'Dodaj stavku' }).className).toContain('min-h-10');
+  expect(tab.className).toContain('min-h-11');
+  expect(screen.getByRole('button', { name: 'Dodaj stavku' }).className).toContain('min-h-11');
 });

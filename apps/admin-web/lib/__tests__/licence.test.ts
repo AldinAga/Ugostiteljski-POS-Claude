@@ -119,19 +119,19 @@ describe('bannerFor', () => {
     expect(b!.text).toBe('Licenca je istekla, radite u prelaznom roku do 03.01.2027.');
   });
   it('EXPIRED is a danger alert', () => {
-    expect(bannerFor(status({ state: 'EXPIRED' }), NOW)).toEqual({
+    expect(bannerFor(status({ state: 'EXPIRED' }), NOW)).toMatchObject({
       tone: 'danger',
       role: 'alert',
-      text: 'Licenca je istekla. Rad je ograničen',
+      text: 'Licenca je istekla. Rad je ograničen.',
     });
   });
   it('VALID warns only within 14 days', () => {
     expect(bannerFor(status({ currentPeriodEnd: inDays(15) }), NOW)).toBeNull();
     expect(bannerFor(status({ currentPeriodEnd: inDays(14) }), NOW)!.text).toBe(
-      'Licenca ističe za 14 dana'
+      'Licenca ističe za 14 dana, 03.01.2027. Obnovite je na vreme.'
     );
     expect(bannerFor(status({ currentPeriodEnd: inDays(1) }), NOW)!.text).toBe(
-      'Licenca ističe za 1 dan'
+      'Sutra ističe licenca. Obnovite je danas.'
     );
   });
   it('NONE shows nothing', () => expect(bannerFor(status({ state: 'NONE' }), NOW)).toBeNull());

@@ -23,7 +23,7 @@ interface Props {
 
 const rowKey = (i: ReorderReportItem) => `${i.inventoryProductId}|${i.warehouseId}`;
 const field =
-  'min-h-[40px] rounded-lg border border-gray-300 bg-white px-2 text-sm dark:border-gray-600 dark:bg-gray-900';
+  'min-h-11 rounded-lg border border-gray-300 bg-white px-2 text-sm dark:border-gray-600 dark:bg-gray-900';
 
 /** Tab "Predlozi": označi stavke, izaberi dobavljača, napravi nacrt narudžbenice. */
 export default function ReorderSuggestions({
@@ -110,7 +110,7 @@ export default function ReorderSuggestions({
             <table className="min-w-full text-left text-sm">
               <thead>
                 <tr className="border-b text-gray-500">
-                  {canCreate && <th className="w-10 py-2">Izbor</th>}
+                  {canCreate && <th className="w-11 py-2">Izbor</th>}
                   <th className="py-2">Artikal</th>
                   <th>Skladište</th>
                   <th>Na stanju</th>
@@ -127,13 +127,15 @@ export default function ReorderSuggestions({
                     <tr key={key} className="border-b border-gray-100 dark:border-gray-700">
                       {canCreate && (
                         <td className="py-1">
-                          <input
-                            type="checkbox"
-                            className="h-5 w-5"
-                            aria-label={`Izaberi ${item.name}`}
-                            checked={on}
-                            onChange={() => toggle(key)}
-                          />
+                          <label className="flex h-11 w-11 items-center justify-center">
+                            <input
+                              type="checkbox"
+                              className="h-5 w-5"
+                              aria-label={`Izaberi ${item.name}`}
+                              checked={on}
+                              onChange={() => toggle(key)}
+                            />
+                          </label>
                         </td>
                       )}
                       <td className="py-2">{item.name}</td>
@@ -190,7 +192,7 @@ export default function ReorderSuggestions({
               </label>
               <button
                 type="button"
-                className="btn-primary min-h-[40px] px-4 text-sm"
+                className="btn-primary min-h-11 px-4 text-sm"
                 disabled={selected.size === 0 || createPo.isPending}
                 onClick={onCreate}
               >
