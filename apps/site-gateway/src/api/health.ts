@@ -82,6 +82,8 @@ export function registerHealthRoutes(
       cloudReachable: hardLock.cloudReachable,
       // Locked gateway still sending already accepted fiscal documents: how many are waiting.
       ...(fiscal ? { fiscalDrain: fiscal.drainStatus() } : {}),
+      // Monitoring reads this: on a production gateway it must be 'on'.
+      mockProfileGuard: config.FISCAL_PRODUCTION === '1' ? 'on' : 'off',
       timestamp: new Date().toISOString(),
     });
   });

@@ -54,6 +54,9 @@ const sr = {
   'cart.sending': 'Slanje…',
   'cart.submit': 'Pošalji narudžbinu ({count}) · {total}',
   'cart.submitFailed': 'Slanje narudžbine nije uspelo.',
+  'offline.banner': 'Nema internet veze. Meni možete da pregledate, a korpa ostaje sačuvana.',
+  'order.retry.network':
+    'Nema veze sa serverom. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
 
   'options.pickOne': 'Izaberite jedno',
   'options.optional': 'Opciono',
@@ -101,10 +104,12 @@ const sr = {
   'request.closed': 'Zahtev je zatvoren',
 
   backToTop: 'Nazad na vrh',
-  'footer.developedBy': 'Developed by:',
+  'footer.developedBy': 'Izrada:',
+  'meta.title': 'Meni',
+  'meta.description': 'Meni i samostalno naručivanje',
   'demo.label': 'Demo restoran — podaci nisu stvarni',
   'logo.alt': 'Logo restorana',
-  'logo.altNamed': '{name} logo',
+  'logo.altNamed': 'Logo: {name}',
 } as const;
 
 export type MessageKey = keyof typeof sr;
@@ -157,6 +162,10 @@ const en: Record<MessageKey, string> = {
   'cart.sending': 'Sending…',
   'cart.submit': 'Send order ({count}) · {total}',
   'cart.submitFailed': 'Could not send the order.',
+  'offline.banner':
+    'No internet connection. You can keep browsing the menu and your cart stays saved.',
+  'order.retry.network':
+    'Could not reach the server. Your cart is saved. Try again; the order will not be duplicated.',
 
   'options.pickOne': 'Choose one',
   'options.optional': 'Optional',
@@ -205,6 +214,8 @@ const en: Record<MessageKey, string> = {
 
   backToTop: 'Back to top',
   'footer.developedBy': 'Developed by:',
+  'meta.title': 'Menu',
+  'meta.description': 'Menu and self-service ordering',
   'demo.label': 'Demo restaurant — data is not real',
   'logo.alt': 'Restaurant logo',
   'logo.altNamed': '{name} logo',
@@ -261,6 +272,10 @@ const de: Record<MessageKey, string> = {
   'cart.sending': 'Wird gesendet…',
   'cart.submit': 'Bestellung senden ({count}) · {total}',
   'cart.submitFailed': 'Die Bestellung konnte nicht gesendet werden.',
+  'offline.banner':
+    'Keine Internetverbindung. Sie können die Speisekarte weiter ansehen, der Warenkorb bleibt gespeichert.',
+  'order.retry.network':
+    'Server nicht erreichbar. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
 
   'options.pickOne': 'Eine Option wählen',
   'options.optional': 'Optional',
@@ -308,7 +323,9 @@ const de: Record<MessageKey, string> = {
   'request.closed': 'Anfrage abgeschlossen',
 
   backToTop: 'Nach oben',
-  'footer.developedBy': 'Developed by:',
+  'footer.developedBy': 'Entwickelt von:',
+  'meta.title': 'Speisekarte',
+  'meta.description': 'Speisekarte und Selbstbestellung',
   'demo.label': 'Demo-Restaurant — Daten sind nicht echt',
   'logo.alt': 'Restaurant-Logo',
   'logo.altNamed': '{name} Logo',
