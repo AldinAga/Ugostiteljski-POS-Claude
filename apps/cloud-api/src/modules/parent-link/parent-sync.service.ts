@@ -146,8 +146,8 @@ export class ParentSyncService {
       subscriptionStatus: verdict.subscriptionStatus ?? null,
       modules: verdict.modules,
       limits: verdict.limits,
-      currentPeriodEnd: verdict.currentPeriodEnd ? new Date(verdict.currentPeriodEnd) : null,
-      graceUntil: verdict.graceUntil ? new Date(verdict.graceUntil) : null,
+      currentPeriodEnd: this.parseDate(tenantId, 'currentPeriodEnd', verdict.currentPeriodEnd),
+      graceUntil: this.parseDate(tenantId, 'graceUntil', verdict.graceUntil),
       checkedAt: askedAt,
     };
     await this.db
@@ -158,6 +158,24 @@ export class ParentSyncService {
         set: values,
         setWhere: sql`${schema.tenantLicenceState.checkedAt} is null or ${schema.tenantLicenceState.checkedAt} <= excluded.checked_at`,
       });
+  }
+
+  /**
+   * An unparseable date from the parent would become an Invalid Date and make the insert throw
+   * a RangeError, which would also keep a suspension from being applied. Active verdicts with a
+   * bad date are rejected earlier (client); for the other statuses the date is not needed to
+   * apply the verdict, so it is stored as null and the problem is logged loudly.
+   */
+  private parseDate(tenantId: string, field: string, raw?: string | null): Date | null {
+    if (!raw) return null;
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) {
+      this.logger.error(
+        `Centralni admin je vratio neispravan datum (${field}) za restoran ${tenantId}; čuva se bez datuma`
+      );
+      return null;
+    }
+    return d;
   }
 
   /** Hourly sweep: catches licences that lapse by date, which produce no feed row. */
@@ -184,9 +202,12 @@ export class ParentSyncService {
         // An outage ends the sweep (every remaining call would fail the same way) and fails
         // the job so it is visible; a refusal about one restaurant must not stop the others.
         if (e instanceof ParentUnavailableError) throw e;
-        // 401/403/429 are about our credentials or rate, not this restaurant: a rotated or
-        // revoked token would otherwise report "200, N failed" and look like a finished sweep.
-        if (e instanceof ParentRequestError && !isPermanentFailure(e)) {
+        // 401/429 are about our credentials or rate, not this restaurant: a rotated or revoked
+        // token would otherwise report "200, N failed" and look like a finished sweep. A 403 is
+        // not in that set on purpose: the parent never documents it for a token, so it is read
+        // as a refusal about this one restaurant and must not stop the restaurants behind it
+        // (their graceUntil would lapse and lock them).
+        if (e instanceof ParentRequestError && (e.status === 401 || e.status === 429)) {
           throw new ParentUnavailableError(
             `Centralni admin je odbio zahtev (HTTP ${e.status}, ${e.code}); proveriti servisni token`
           );

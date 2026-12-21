@@ -21,7 +21,22 @@ describe('HttpParentLinkClient: trust boundary', () => {
     const f = jest.fn(async () =>
       json(200, { status: 'active', modules: [], limits: {}, ...dates })
     );
-    await expect(clientWith(f).checkLicence('c1')).rejects.toBeInstanceOf(ParentUnavailableError);
+    // "Cannot tell" about this one restaurant, never an outage: an outage error ends the sweep.
+    const rejected = await clientWith(f)
+      .checkLicence('c1')
+      .catch((x) => x);
+    expect(rejected).toBeInstanceOf(ParentLicenceUnknownError);
+    expect(rejected).not.toBeInstanceOf(ParentUnavailableError);
+  });
+
+  it('never repeats the service token from the parent error code either', async () => {
+    const f = jest.fn(async () => json(403, { code: 'bad_sekret-token_code', message: 'x' }));
+    const e: any = await clientWith(f)
+      .getClient('c')
+      .catch((x) => x);
+    expect(e).toBeInstanceOf(ParentRequestError);
+    expect(e.code).not.toContain('sekret-token');
+    expect(e.code).toContain('[redacted]');
   });
 
   it('never repeats the service token from a parent error message', async () => {

@@ -114,7 +114,9 @@ export class HttpParentLinkClient extends ParentLinkClient {
       for (const f of ['currentPeriodEnd', 'graceUntil'] as const) {
         const v = body[f];
         if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) {
-          throw new ParentUnavailableError('Centralni admin je vratio neispravan rok licence');
+          // One restaurant's broken answer is "cannot tell", not an outage: an outage error
+          // would end the whole sweep and lapse every restaurant queued behind this one.
+          throw new ParentLicenceUnknownError('Centralni admin je vratio neispravan rok licence');
         }
       }
     }
@@ -192,7 +194,8 @@ export class HttpParentLinkClient extends ParentLinkClient {
     const err = parsed as { code?: unknown; message?: unknown } | undefined;
     if (res.status >= 400 && res.status < 500 && typeof err?.code === 'string') {
       throw new ParentRequestError(
-        err.code,
+        // The code also reaches the log and the 503 body, so it gets the same redaction.
+        this.token ? err.code.split(this.token).join('[redacted]') : err.code,
         res.status,
         // The parent's text ends up in logs and parent_feed_cursor.last_error: never our token.
         typeof err.message === 'string'

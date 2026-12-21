@@ -228,7 +228,43 @@ describe('ParentSyncService: the parent answers "I cannot tell" ({status:"error"
     expect(licenceWrites.map((w) => w.subscriptionId)).toEqual(['s-2', 's-3']);
   });
 
-  it.each([401, 403, 429])(
+  it('a 403 about one restaurant is per-restaurant: counted, the restaurants behind it are still refreshed', async () => {
+    const { service, sweepRows, parent, licenceWrites } = buildUnknown();
+    (parent.checkLicence as jest.Mock).mockRejectedValueOnce(new ParentRequestError('no', 403));
+    sweepRows.push(
+      { tenantId: 'c-1', subscriptionId: 's-1' },
+      { tenantId: 'c-2', subscriptionId: 's-2' }
+    );
+    expect(await service.refreshAllLicences()).toEqual({
+      configured: true,
+      refreshed: 1,
+      failed: 1,
+    });
+    expect(licenceWrites.map((w) => w.subscriptionId)).toEqual(['s-2']);
+  });
+
+  it.each(['suspended', 'expired'] as const)(
+    'a %s verdict with an unparseable date is still applied, without the date',
+    async (status) => {
+      const { service, parent, licenceWrites } = buildUnknown();
+      (parent.checkLicence as jest.Mock).mockResolvedValueOnce({
+        status,
+        modules: [],
+        limits: {},
+        currentPeriodEnd: 'garbage',
+        graceUntil: 'garbage',
+      });
+      await service.refreshLicence('c-9', 's-9');
+      expect(licenceWrites).toHaveLength(1);
+      expect(licenceWrites[0]).toMatchObject({
+        status,
+        currentPeriodEnd: null,
+        graceUntil: null,
+      });
+    }
+  );
+
+  it.each([401, 429])(
     'a sweep answered %i aborts as an outage instead of reporting failed=N',
     async (status) => {
       const { service, sweepRows, licenceWrites, parent } = buildUnknown();
