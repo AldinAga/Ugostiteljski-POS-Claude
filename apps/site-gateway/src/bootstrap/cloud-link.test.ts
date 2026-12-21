@@ -28,7 +28,7 @@ import { HardLockManager } from '../components/hard-lock.js';
 import { DeviceAuthService, registerDeviceAuth, sha256Hex } from '../core/device-auth.js';
 import { runMigrations } from '../database/migrate.js';
 import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
-import type { Config } from '../config/index.js';
+import { loadConfig, type Config } from '../config/index.js';
 
 // Passthrough by default; a test makes unprotectSecret throw to prove a path never decrypts.
 vi.mock('../core/dpapi.js', async (importOriginal) => {
@@ -154,6 +154,38 @@ describe('applyCloudLink', () => {
     applyCloudLink(dataDir, env);
     expect(env.CLOUD_API_URL).toBe('http://cloud-api:3000');
     expect(env.DEVICE_ID).toBe(DEVICE);
+  });
+
+  it('sees CLOUD_API_URL and the assertion key the owner wrote in .env as set', () => {
+    // The installer writes both into .env (installer/configure.ts). loadConfig must put .env values
+    // into process.env, or this check reads them as unset and cloud-link.json overwrites them.
+    writeLink();
+    const keys = ['CLOUD_API_URL', 'EMPLOYEE_ASSERTION_PUBLIC_KEY', 'DATA_DIR'];
+    const saved = keys.map((k) => process.env[k]);
+    const cwd = process.cwd();
+    keys.forEach((k) => delete process.env[k]);
+    fs.writeFileSync(
+      path.join(dataDir, '.env'),
+      `DATA_DIR=${dataDir.replace(/\\/g, '/')}\r\nCLOUD_API_URL=http://lan-cloud:3000\r\nEMPLOYEE_ASSERTION_PUBLIC_KEY=ENVKEY\r\n`
+    );
+    try {
+      process.chdir(dataDir);
+      loadConfig();
+      const result = applyCloudLink(dataDir);
+      expect(process.env.CLOUD_API_URL).toBe('http://lan-cloud:3000');
+      expect(process.env.EMPLOYEE_ASSERTION_PUBLIC_KEY).toBe('ENVKEY');
+      expect(result.applied).not.toContain('CLOUD_API_URL');
+      expect(result.applied).toContain('DEVICE_ID');
+    } finally {
+      process.chdir(cwd);
+      keys.forEach((k, i) => {
+        if (saved[i] === undefined) delete process.env[k];
+        else process.env[k] = saved[i];
+      });
+      ['DEVICE_ID', 'DEVICE_CREDENTIAL', 'SITE_ID', 'TENANT_ID', 'LOCATION_ID'].forEach(
+        (k) => delete process.env[k]
+      );
+    }
   });
 
   it('takes tenant and location from the link even when the environment names others', () => {

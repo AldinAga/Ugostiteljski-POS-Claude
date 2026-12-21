@@ -149,7 +149,7 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="login-input min-h-10"
+              className="login-input min-h-11"
               placeholder="admin@pos.local"
             />
           </div>
@@ -173,7 +173,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              className="login-input min-h-10"
+              className="login-input min-h-11"
               placeholder="••••••••"
             />
           </div>

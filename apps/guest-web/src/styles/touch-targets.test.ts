@@ -38,3 +38,12 @@ describe('touch targets', () => {
     expect(px(selector, h), `${selector} height`).toBeGreaterThanOrEqual(TOUCH_MIN);
   });
 });
+
+// axe color-contrast: the dismiss button sits on the red-tinted error banner, where the accent
+// text colour measured 4.23:1 (< 4.5). It must use the primary text colour, which passes in both themes.
+describe('error banner dismiss button', () => {
+  it('uses the primary text colour, not the accent text colour', () => {
+    const rule = /\.banner-dismiss\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/color:\s*var\(--color-text-primary\)/);
+  });
+});

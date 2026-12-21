@@ -55,7 +55,7 @@ const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 dark:focus-visible:ring-primary-300 dark:focus-visible:ring-offset-gray-900';
 
 const inputClass =
-  'min-h-10 rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
+  'min-h-11 rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 
 // basePriceMinor je u parama -- polje cene prima i prikazuje glavnu valutu (npr. 12,50),
 // a konverzija ide ovde na jednom mestu. Polje je type=number, pa traži tačku kao decimalni znak.
@@ -277,7 +277,7 @@ export default function CatalogPage() {
               type="button"
               onClick={() => changeCategory(null)}
               aria-pressed={selectedCategoryId === null}
-              className={`min-h-10 rounded-full px-4 py-2 text-sm font-medium transition ${focusRing} ${
+              className={`min-h-11 rounded-full px-4 py-2 text-sm font-medium transition ${focusRing} ${
                 selectedCategoryId === null
                   ? 'bg-primary-500 text-on-primary shadow-sm'
                   : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -291,7 +291,7 @@ export default function CatalogPage() {
                   type="button"
                   onClick={() => changeCategory(category.id)}
                   aria-pressed={selectedCategoryId === category.id}
-                  className={`flex min-h-10 items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-medium transition ${focusRing} ${
+                  className={`flex min-h-11 items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-medium transition ${focusRing} ${
                     selectedCategoryId === category.id
                       ? 'bg-primary-500 text-on-primary shadow-sm'
                       : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -382,7 +382,7 @@ export default function CatalogPage() {
                 onClick={() => changeDensity(key)}
                 aria-pressed={density === key}
                 title={`Veličina kartica: ${label}`}
-                className={`flex min-h-10 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${focusRing} ${
+                className={`flex min-h-11 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${focusRing} ${
                   density === key
                     ? 'bg-white text-primary-600 shadow-sm dark:bg-gray-700 dark:text-primary-300'
                     : 'text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
@@ -402,7 +402,7 @@ export default function CatalogPage() {
               id="catalog-page-size"
               value={pageSize}
               onChange={(e) => changePageSize(Number(e.target.value))}
-              className={`min-h-10 rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900 dark:text-white ${focusRing}`}
+              className={`min-h-11 rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900 dark:text-white ${focusRing}`}
             >
               {PAGE_SIZE_OPTIONS.map((size) => (
                 <option key={size} value={size}>
@@ -464,7 +464,7 @@ export default function CatalogPage() {
                     type="button"
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
                     disabled={page <= 1}
-                    className={`press flex h-10 w-10 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
+                    className={`press flex h-11 w-11 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
                     aria-label="Prethodna stranica"
                   >
                     <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -476,7 +476,7 @@ export default function CatalogPage() {
                     type="button"
                     onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
                     disabled={page >= pageCount}
-                    className={`press flex h-10 w-10 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
+                    className={`press flex h-11 w-11 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
                     aria-label="Sledeća stranica"
                   >
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -562,7 +562,7 @@ function ProductCard({
               type="button"
               onClick={onEdit}
               aria-label={`Uredi ${product.name}`}
-              className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
+              className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
             >
               <Pencil className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -571,7 +571,7 @@ function ProductCard({
               onClick={onDelete}
               aria-label={`Trajno obriši ${product.name}`}
               title="Trajno obriši"
-              className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
+              className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -710,7 +710,7 @@ function CategoryFormModal({
             type="button"
             onClick={onClose}
             aria-label="Zatvori"
-            className={`flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -789,7 +789,7 @@ function CategoryFormModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className={`min-h-10 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
+            className={`min-h-11 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
           >
             Otkaži
           </button>
@@ -984,7 +984,7 @@ function ProductFormModal({
             type="button"
             onClick={onClose}
             aria-label="Zatvori"
-            className={`flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -1134,7 +1134,7 @@ function ProductFormModal({
               ).map(([value, label, hint]) => (
                 <label
                   key={value}
-                  className="flex min-h-10 items-start gap-2 py-1 text-sm text-gray-800 dark:text-gray-200"
+                  className="flex min-h-11 items-start gap-2 py-1 text-sm text-gray-800 dark:text-gray-200"
                 >
                   <input
                     type="radio"
@@ -1166,7 +1166,7 @@ function ProductFormModal({
               .map((g) => (
                 <label
                   key={g.id}
-                  className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200"
+                  className="flex min-h-11 items-center gap-2 text-sm text-gray-800 dark:text-gray-200"
                 >
                   <input
                     type="checkbox"
@@ -1198,7 +1198,7 @@ function ProductFormModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className={`min-h-10 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
+            className={`min-h-11 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
           >
             Otkaži
           </button>

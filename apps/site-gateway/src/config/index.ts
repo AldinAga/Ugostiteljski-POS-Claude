@@ -4,6 +4,7 @@ import { Type } from '@sinclair/typebox';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
+import * as util from 'util';
 
 const ConfigSchema = Type.Object({
   NODE_ENV: Type.Optional(
@@ -39,6 +40,9 @@ const ConfigSchema = Type.Object({
   CENTRAL_ADMIN_ALLOW_INSECURE: Type.Optional(Type.String()),
   // Only read by assertInsecureParentAllowed (parity with cloud-api, which checks it too).
   APP_ENV: Type.Optional(Type.String()),
+  // '1' switches on the B3 split-by-item API surface. Skeleton only: with it on the route still
+  // issues nothing (see docs/superpowers/specs/2026-12-20-b3-split-by-item-fiscal-draft.md).
+  FISCAL_SPLIT_BY_ITEM: Type.Optional(Type.String()),
   // '1' marks a real restaurant's gateway: a 'mock' fiscal profile then never issues documents on a
   // live location. NODE_ENV cannot carry this, the installer writes production on staging boxes too.
   FISCAL_PRODUCTION: Type.Optional(Type.String()),
@@ -201,6 +205,15 @@ export function assertInsecureParentAllowed(env: {
   }
 }
 
+/** Only '1' switches the flag on; absent or empty is off; anything else refuses to start. */
+export function parseSplitByItem(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '') return false;
+  if (raw === '1') return true;
+  throw new Error(
+    `FISCAL_SPLIT_BY_ITEM=${JSON.stringify(raw)} is not valid. Use 1 to switch it on, or leave it unset.`
+  );
+}
+
 /**
  * FISCAL_PRODUCTION is fail-open by nature (absent = guard off), so a typo must not pass for "off":
  * only '1' (on) and an absent or empty value (off) are accepted. 'true' or 'yes' on a production
@@ -214,9 +227,36 @@ export function parseFiscalProduction(raw: string | undefined): boolean {
   );
 }
 
+// Node's own parser (env-schema 7+ uses the same one); typed loosely because older @types/node lack it.
+const parseDotenv = (util as unknown as { parseEnv(text: string): Record<string, string> })
+  .parseEnv;
+
+/**
+ * The working directory's `.env`, read here (not by env-schema) so a Notepad BOM cannot swallow its
+ * first line: parseEnv keeps the BOM in the first key name. A missing file is not an error.
+ */
+function readDotenv(): Record<string, string> {
+  try {
+    const text = fs.readFileSync(path.resolve('.env'), 'utf8');
+    // Compared by code point: a literal BOM in the source trips no-irregular-whitespace.
+    return parseDotenv(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
 export function loadConfig(): Config {
-  const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
+  // Same as dotenv.config() did under env-schema 6: the .env values go INTO process.env (never over
+  // a variable already there, even an empty one). Code outside this file reads process.env directly
+  // -- FISCAL_PROFILE_*_API_KEY (http-provider), GATEWAY_PUBLIC_URL (lan-urls), and applyCloudLink's
+  // "is CLOUD_API_URL already set" check -- and must keep seeing what the owner wrote in .env.
+  for (const [key, value] of Object.entries(readDotenv())) {
+    if (!Object.prototype.hasOwnProperty.call(process.env, key)) process.env[key] = value;
+  }
+  const env = envSchema({ schema: ConfigSchema }) as EnvConfig;
   assertInsecureParentAllowed(env);
+  parseSplitByItem(env.FISCAL_SPLIT_BY_ITEM);
   parseFiscalProduction(env.FISCAL_PRODUCTION);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 

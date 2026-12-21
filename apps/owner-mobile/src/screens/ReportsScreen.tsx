@@ -15,6 +15,7 @@ import { EmptyState, ErrorState, LoadingState, NotEntitledState } from '../compo
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { StatCard } from '../components/StatCard';
 import { useResource } from '../hooks/useResource';
+import { reportAllKey, reportKey } from '../utils/resourceKeys';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { resolveReportLocation } from '../utils/locationScope';
 import { LocationSwitcher } from '../components/LocationSwitcher';
@@ -133,14 +134,14 @@ export function ReportsScreen() {
   }, [locationIdsKey, params]);
 
   const single = useResource<AnyRow[]>({
-    key: `analytics:${tab}:${effectiveLocationId}:${range.from}:${range.to}`,
+    key: reportKey(tab, effectiveLocationId, range.from, range.to),
     load,
     enabled: hasLocation && !multi,
     errorMessage: 'Nije moguće učitati izveštaj.',
   });
 
   const all = useResource<AllLocationsReport>({
-    key: `analytics:all:${locationIdsKey}:${range.from}:${range.to}`,
+    key: reportAllKey(locationIdsKey, range.from, range.to),
     load: loadAll,
     enabled: multi,
     errorMessage: 'Nije moguće učitati izveštaj za sve lokacije.',

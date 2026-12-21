@@ -114,6 +114,47 @@ describe('registerPush under a licence lock', () => {
   });
 });
 
+describe('registerPush with a leftover row from a previous account', () => {
+  it('POST fails: the old row is NOT deleted and the stored id survives', async () => {
+    const d = deps({
+      postToken: vi.fn(async () => {
+        throw httpErr(500, 'boom');
+      }),
+    });
+    d.store.set('id', 'old-1');
+    await expect(registerPush(d)).resolves.toMatchObject({ state: 'error' });
+    expect(d.deleteToken).not.toHaveBeenCalled();
+    expect(d.store.get('id')).toBe('old-1');
+  });
+
+  it('POST ok with a different id: old row is deleted after, new id is stored', async () => {
+    const d = deps();
+    d.store.set('id', 'old-1');
+    await registerPush(d);
+    expect(d.deleteToken).toHaveBeenCalledWith('old-1');
+    expect(d.store.get('id')).toBe('tok-1');
+  });
+
+  it('same id returned (same account, cold start): nothing is deleted', async () => {
+    const d = deps();
+    d.store.set('id', 'tok-1');
+    await registerPush(d);
+    expect(d.deleteToken).not.toHaveBeenCalled();
+    expect(d.store.get('id')).toBe('tok-1');
+  });
+
+  it('old DELETE fails (cross-account 404): still registered, new id kept', async () => {
+    const d = deps({
+      deleteToken: vi.fn(async () => {
+        throw httpErr(404, 'Push token not found');
+      }),
+    });
+    d.store.set('id', 'old-1');
+    await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
+    expect(d.store.get('id')).toBe('tok-1');
+  });
+});
+
 describe('unregisterPush', () => {
   it('deletes the server token and forgets the id', async () => {
     const d = deps();

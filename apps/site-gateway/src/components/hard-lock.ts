@@ -1,3 +1,4 @@
+import type { FastifyInstance } from 'fastify';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
@@ -30,6 +31,12 @@ export interface TrustedClockLike {
 export interface HardLockDeps {
   licence: LicenceSource;
   clock: TrustedClockLike;
+  /**
+   * True when `orderId` is a bill of this tenant and location that has been paid in full (closed).
+   * While locked, POST /print/jobs prints only such a bill's receipt; without this dependency
+   * every print is refused (fail closed).
+   */
+  isPaidOrder?: (scope: { tenantId: string; locationId: string }, orderId: string) => boolean;
 }
 
 const DEFAULT_ALLOWLIST = [
@@ -52,6 +59,95 @@ export function hardLockAllowlist(config: Pick<Config, 'ENTITLEMENT_HARD_LOCK_AC
     .map((s) => s.trim())
     .filter(Boolean);
   return list.length > 0 ? list : [...DEFAULT_ALLOWLIST];
+}
+
+/**
+ * Exact method + pathname pairs that stay open while locked, because they are how a locked
+ * gateway re-binds to Centralni admin (identity, licence, pairing, refresh) or reports health.
+ * A new route under the same prefix is NOT exempt until it is listed here: in particular
+ * DELETE/PATCH /api/pairing/devices/:id stay locked.
+ * /api/cloud-link: linking is how a locked gateway gets an identity and a licence at all, so
+ * locking it out would make the lock permanent (the route itself is admin-token only).
+ */
+const EXEMPT_ROUTES: ReadonlyArray<{ method: string; path: RegExp }> = [
+  ...['/live', '/ready', '/health', '/build-info', '/metrics'].map((p) => ({
+    method: '*',
+    path: new RegExp(`^${p}$`),
+  })),
+  { method: 'POST', path: /^\/hard-lock\/refresh$/ },
+  { method: 'POST', path: /^\/api\/hard-lock\/refresh$/ },
+  { method: 'POST', path: /^\/api\/entitlement\/refresh$/ },
+  { method: 'POST', path: /^\/api\/cloud-link$/ },
+  { method: 'POST', path: /^\/api\/pairing\/adopt$/ },
+  { method: 'POST', path: /^\/api\/pairing\/requests$/ },
+  { method: 'POST', path: /^\/api\/pairing\/requests\/[^/]+\/approve-local$/ },
+  // approve-local needs a manager's employee assertion, which the till gets from cloud-api here.
+  // The route grants nothing by itself: cloud-api signs it only for an employee who has just
+  // logged in, and the voids that also read it stay locked at the gateway.
+  { method: 'POST', path: /^\/api\/backend\/auth\/gateway-assertion$/ },
+  // A QR bill that already exists in the cloud (opened before the licence ran out; the cloud
+  // refuses new ones afterwards) must still be taken over so it can be paid. Creating a new
+  // order (POST /orders) and adding items stay locked.
+  { method: 'POST', path: /^\/orders\/[^/]+\/adopt$/ },
+];
+
+function isExemptRoute(method: string, path: string | null): boolean {
+  if (path === null) return false;
+  return EXEMPT_ROUTES.some((r) => (r.method === '*' || r.method === method) && r.path.test(path));
+}
+
+/**
+ * Routes that finish or print an ALREADY OPEN bill, which must keep working while locked.
+ * Matched on method + clean pathname only. Creating an order, adding or voiding items,
+ * voiding a payment and every other write are deliberately absent.
+ *  - POST /orders/:id/payments           payment capture on the till (closes the bill when paid)
+ *  - POST /print/jobs                    receipt printing; only the receipt of a paid bill of this
+ *                                        till's location passes, see hardLockPreHandler (the body
+ *                                        is not parsed in onRequest)
+ *  - POST /api/backend/employees/verify-pin, /auth/login, /auth/logout   the cashier's PIN login
+ *    and logout, without which a locked till cannot finish a bill after a restart
+ * Reprints (/print/jobs/:id/reprint, /print/reprint) are NOT listed: what is reprinted is a stored
+ * job whose type is unknown here, so they stay locked. The till never calls cloud-api's
+ * POST /orders/:id/close (it pays through the gateway), so that route is not listed either.
+ */
+const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
+  { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
+  { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
+  { method: 'POST', path: /^\/api\/backend\/employees\/verify-pin$/, action: 'login' },
+  { method: 'POST', path: /^\/api\/backend\/auth\/login$/, action: 'login' },
+  { method: 'POST', path: /^\/api\/backend\/auth\/logout$/, action: 'logout' },
+];
+
+function allowlistedRouteAction(method: string, path: string | null): string | undefined {
+  if (path === null) return undefined;
+  return ALLOWLISTED_ROUTES.find((r) => r.method === method && r.path.test(path))?.action;
+}
+
+/**
+ * The pathname of a request URL, or null when it is ambiguous. Fastify and an attacker can
+ * read '/a/../pairing', '//pairing' or '/%70airing' differently, so anything with dot segments,
+ * empty segments, backslashes, percent-escapes, ';' (path parameters) or '#' is treated as
+ * "not a known path" (stays locked).
+ */
+export function cleanPathname(url: string): string | null {
+  const path = url.split('?', 1)[0] ?? '';
+  if (!path.startsWith('/') || /[\\%;#]|\/\/|\/\.{1,2}(?:\/|$)/.test(path)) return null;
+  return path;
+}
+
+/**
+ * Installs the hard lock on a gateway: the onRequest stage (route table) and the preHandler stage
+ * (print body). main.ts and the tests call this one function, so a test that exercises it
+ * exercises the wiring production uses.
+ */
+export function installHardLock(gateway: FastifyInstance, lock: HardLockManager): void {
+  gateway.addHook('onRequest', async (request, reply) => {
+    await lock.hardLockMiddleware(request as any, reply as any);
+  });
+  // The body is parsed only after onRequest, so what a locked gateway may print is decided here.
+  gateway.addHook('preHandler', async (request, reply) => {
+    await lock.hardLockPreHandler(request as any, reply as any);
+  });
 }
 
 function formatDate(iso: string | null): string {
@@ -287,19 +383,10 @@ export class HardLockManager {
     }
 
     const url = request.url ?? '';
-    if (
-      url.startsWith('/live') ||
-      url.startsWith('/ready') ||
-      url.startsWith('/health') ||
-      url.startsWith('/build-info') ||
-      url.startsWith('/metrics') ||
-      url.includes('/entitlement/refresh') ||
-      url.includes('/hard-lock') ||
-      url.includes('/pairing') ||
-      // Linking to the cloud is how a locked gateway gets an identity and a licence at all;
-      // locking it out would make the lock permanent. The route itself is admin-token only.
-      url.split('?')[0] === '/api/cloud-link'
-    ) {
+    // Exemptions are exact method + clean pathname pairs (no query string, never a substring or
+    // a prefix); an ambiguous path (dot segments, '//', escapes, ';', '#') is never exempt.
+    const path = cleanPathname(url);
+    if (isExemptRoute(method, path)) {
       return;
     }
 
@@ -308,12 +395,13 @@ export class HardLockManager {
       return;
     }
 
-    const action =
-      (request.headers?.['x-action'] as string | undefined) ??
-      request.body?.action ??
-      this.deriveActionFromRoute(request.routeOptions?.url ?? url, method);
+    // The action comes only from the ALLOWLISTED_ROUTES table (exact method + pathname), never
+    // from the request: an X-Action header or a body field is client-controlled, and an action
+    // derived from the resource name would let one configured value unlock a whole prefix.
+    // A route that is not in the table has no action and stays locked.
+    const action = allowlistedRouteAction(method, path);
 
-    if (this.isActionAllowed(action)) {
+    if (action !== undefined && this.isActionAllowed(action)) {
       return;
     }
 
@@ -323,26 +411,58 @@ export class HardLockManager {
       reason: state.reason,
       reasonCode: state.reasonCode,
       allowlistedActions: state.allowlistedActions,
-      requestedAction: action,
+      requestedAction: action ?? 'unmapped_route',
       retryAfter: 60,
     });
   }
 
-  private deriveActionFromRoute(route: string, method: string): string {
-    const pathOnly = route.split('?')[0] ?? route;
-    const parts = pathOnly.replace(/^\//, '').split('/').filter(Boolean);
-    // Skip api prefix
-    const resource = parts[0] === 'api' ? (parts[1] ?? 'unknown') : (parts[0] ?? 'unknown');
+  /**
+   * Second stage, registered as a preHandler (the body only exists after parsing, so the
+   * onRequest middleware cannot read it). While locked, POST /print/jobs prints receipts only:
+   * a kitchen ticket or any other document type is refused with 423.
+   */
+  async hardLockPreHandler(
+    request: {
+      method?: string;
+      url?: string;
+      body?: unknown;
+      tenantId?: string;
+      locationId?: string;
+    },
+    reply: { code: (n: number) => { send: (body: unknown) => void } }
+  ): Promise<void> {
+    if (request.method?.toUpperCase() !== 'POST') return;
+    if (cleanPathname(request.url ?? '') !== '/print/jobs') return;
 
-    const methodMap: Record<string, string> = {
-      POST: 'create',
-      PUT: 'update',
-      PATCH: 'update',
-      DELETE: 'delete',
-    };
+    const state = await this.getHardLockState();
+    if (!state.isLocked) return;
 
-    const verb = methodMap[method] ?? 'write';
-    return `${verb}_${resource}`;
+    // documentType is a client label, so on its own it proves nothing: the document must be a bill
+    // of this device's tenant and location that was paid in full. The scope comes from the
+    // authenticated device, never from the body.
+    const body = request.body as { documentType?: unknown; documentId?: unknown } | undefined;
+    if (
+      body?.documentType === 'receipt' &&
+      typeof body.documentId === 'string' &&
+      body.documentId.length > 0 &&
+      request.tenantId &&
+      this.deps.isPaidOrder?.(
+        { tenantId: request.tenantId, locationId: request.locationId ?? '' },
+        body.documentId
+      ) === true
+    ) {
+      return;
+    }
+
+    reply.code(423).send({
+      error: 'Locked',
+      message: 'Gateway je zaključan; dok je zaključan može da se štampa samo račun.',
+      reason: state.reason,
+      reasonCode: state.reasonCode,
+      allowlistedActions: state.allowlistedActions,
+      requestedAction: 'print_receipt',
+      retryAfter: 60,
+    });
   }
 
   async forceRefresh(): Promise<HardLockState> {
