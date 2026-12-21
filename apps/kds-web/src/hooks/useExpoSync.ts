@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { expoApi } from '@/api/endpoints';
 import { useInterval } from '@/hooks/useInterval';
+import { useKDSStore } from '@/stores/kdsStore';
 import { cloudFailureMessage } from '@/utils/deviceRejected';
+import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
+import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 import { logger } from '@/utils/logger';
 import { ExpoOrder } from '@/types/kds';
 
@@ -17,10 +20,15 @@ export function useExpoSync(locationId: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  /** The last read was refused by the licence lock (the banner explains it, not `error`). */
+  const [refused, setRefused] = useState(false);
+  /** Orders on screen are the saved snapshot from this time, not live. */
+  const [cachedAt, setCachedAt] = useState<number | null>(null);
 
   // Holds the locationId the latest fetch belongs to; cleared on unmount, so a
   // response for a previous location (or after unmount) is dropped.
   const currentLocation = useRef<string | null>(null);
+  const loadedLive = useRef(false);
 
   // Polls must not overlap: a slow response would otherwise be raced by the next tick.
   const inFlight = useRef(false);
@@ -32,11 +40,30 @@ export function useExpoSync(locationId: string | null) {
     try {
       const res = await expoApi.get(lid);
       if (currentLocation.current !== lid) return;
+      loadedLive.current = true;
       setOrders(res.orders);
       setError(null);
+      setRefused(false);
+      setCachedAt(null);
       setLastUpdatedAt(Date.now());
+      saveBoardCache(boardCacheKey(lid, 'expo'), res.orders);
     } catch (err) {
       if (currentLocation.current !== lid) return;
+      if (!loadedLive.current) {
+        const cached = loadBoardCache<ExpoOrder[]>(boardCacheKey(lid, 'expo'));
+        if (cached && Array.isArray(cached.data)) {
+          setOrders(cached.data);
+          setCachedAt(cached.savedAt);
+        }
+      }
+      const lock = licenceLockOf(err);
+      if (lock) {
+        // The cloud is up and refusing; "Nema veze" would send someone to check the network.
+        useKDSStore.getState().setLicenceLocked(lock);
+        setRefused(true);
+        setError(null);
+        return;
+      }
       logger.warn('Učitavanje expo pregleda nije uspjelo', err);
       setError(cloudFailureMessage(err) ?? 'Nema veze sa serverom.');
     } finally {
@@ -51,8 +78,11 @@ export function useExpoSync(locationId: string | null) {
   useEffect(() => {
     currentLocation.current = locationId;
     inFlight.current = false;
+    loadedLive.current = false;
     setOrders([]);
     setError(null);
+    setRefused(false);
+    setCachedAt(null);
     setLastUpdatedAt(null);
     setLoading(!!locationId);
     void fetchExpo();
@@ -61,7 +91,10 @@ export function useExpoSync(locationId: string | null) {
     };
   }, [locationId, fetchExpo]);
 
-  useInterval(() => void fetchExpo(), locationId ? EXPO_POLL_INTERVAL_MS : null);
+  useInterval(
+    () => void fetchExpo(),
+    !locationId ? null : refused ? LICENCE_LOCK_POLL_INTERVAL_MS : EXPO_POLL_INTERVAL_MS
+  );
 
-  return { orders, error, loading, lastUpdatedAt };
+  return { orders, error, loading, lastUpdatedAt, refused, cachedAt };
 }

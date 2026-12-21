@@ -82,7 +82,8 @@ export class TenantModuleController {
     @Body() patch: SetTenantModuleLocalDisableDto,
     @Req() request: any
   ) {
-    return this.tenantModuleService.setLocalDisable(request.tenantId, moduleKey as any, {
+    if (!getModule(moduleKey)) throw new NotFoundException('Nepoznat modul.');
+    return this.tenantModuleService.setLocalDisable(this.tenantOf(request), moduleKey as any, {
       enabled: patch.enabled,
       setBy: request.employeeId,
       reason: patch.reason,

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { getLicenceLock, setLicenceLock } from '../licence/licenceLock';
 import { clearSessionData } from './sessionReset';
 import {
   __setSnapshotStorage,
@@ -137,6 +138,12 @@ describe('clearSessionData', () => {
 
     expect(getPreference('alerts.severity', 'all')).toBe('critical');
     expect(getPreference('reports.range', '7d')).toBe('30d');
+  });
+
+  it('clears the licence lock so the next account does not inherit the banner', async () => {
+    setLicenceLock('subscription_expired');
+    await clearSessionData();
+    expect(getLicenceLock()).toBeNull();
   });
 
   it('is safe to call with nothing cached (first launch, repeated sign-outs)', async () => {

@@ -47,6 +47,8 @@ export default defineConfig({
           PROXY_IDENTITY_ADMIN_WEB: 'e2e-local-only',
           // Default-off feature: the receipt-detail panel (Izveštaji -> Po načinu plaćanja).
           NEXT_PUBLIC_ITEM_BALANCES_ENABLED: 'true',
+          // Default-off feature: licence banner and /pretplata limits (GET /licence/status is mocked).
+          NEXT_PUBLIC_LICENCE_STATUS_ENABLED: 'true',
         },
       },
 });

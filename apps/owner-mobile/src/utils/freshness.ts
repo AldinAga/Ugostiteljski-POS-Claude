@@ -92,6 +92,8 @@ export interface DescribeFreshnessOptions {
   now: number;
   /** True when the most recent attempt failed for transport reasons. */
   offline: boolean;
+  /** A licence lock (not connectivity) is why nothing fresh arrived. */
+  licenceLocked?: boolean;
   staleAfterMs?: number;
 }
 
@@ -104,8 +106,15 @@ export function describeFreshness({
   lastUpdatedAt,
   now,
   offline,
+  licenceLocked = false,
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
 }: DescribeFreshnessOptions): Freshness {
+  // A 402 is an answer from the server, so runResource reports offline=false for it; the lock must
+  // not depend on the connectivity flag.
+  if (licenceLocked && lastUpdatedAt === null) {
+    return { state: 'offline', label: 'LICENCA ZAKLJUČANA', detail: 'Nema keširanih podataka' };
+  }
+
   if (offline) {
     if (lastUpdatedAt === null) {
       return { state: 'offline', label: 'OFFLINE PODACI', detail: 'Nema keširanih podataka' };

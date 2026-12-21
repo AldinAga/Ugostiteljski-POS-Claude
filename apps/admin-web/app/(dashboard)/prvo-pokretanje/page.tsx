@@ -102,7 +102,7 @@ function SkipButton({ stepKey, busy }: { stepKey: OnboardingStepKey; busy: boole
     <>
       <button
         type="button"
-        className="rounded-lg px-4 py-2 text-sm font-medium min-h-[40px] text-gray-600 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-white/10 dark:focus-visible:ring-primary-500"
+        className="rounded-lg px-4 py-2 text-sm font-medium min-h-11 text-gray-600 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-white/10 dark:focus-visible:ring-primary-500"
         disabled={busy || guard.pending}
         onClick={() => guard.run(() => skip.mutateAsync(stepKey))}
       >
@@ -114,7 +114,7 @@ function SkipButton({ stepKey, busy }: { stepKey: OnboardingStepKey; busy: boole
 }
 
 const INPUT_CLASS =
-  'min-h-10 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500';
+  'min-h-11 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500';
 
 function LocationStep() {
   const prefill = useOnboardingPrefill();
@@ -158,7 +158,7 @@ function LocationStep() {
       </p>
       {existing.length > 0 && (
         <div className="space-y-2">
-          <label className="flex min-h-[40px] items-center gap-3 text-sm">
+          <label className="flex min-h-11 items-center gap-3 text-sm">
             <input type="checkbox" checked={adopt} onChange={(e) => setAdopt(e.target.checked)} />
             Koristi postojeći lokal
           </label>
@@ -238,7 +238,7 @@ function StationsStep() {
       </p>
       <div className="space-y-2">
         {STATION_OPTIONS.map((station) => (
-          <label key={station.code} className="flex min-h-[40px] items-center gap-3 text-sm">
+          <label key={station.code} className="flex min-h-11 items-center gap-3 text-sm">
             <input
               type="checkbox"
               checked={chosen.includes(station.code)}
@@ -358,7 +358,7 @@ function MenuStep() {
         <SkipButton stepKey="menu" busy={guard.pending} />
         <button
           type="button"
-          className="min-h-[40px] rounded-lg border px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:border-gray-600 dark:focus-visible:ring-primary-500"
+          className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:border-gray-600 dark:focus-visible:ring-primary-500"
           disabled={guard.pending}
           onClick={() => guard.run(() => step.mutateAsync({ mode: 'empty' }))}
         >
@@ -445,7 +445,7 @@ function SampleMenuAction() {
       {result && <p>{result}</p>}
       <button
         type="button"
-        className="min-h-[40px] rounded-lg border px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:border-gray-600 dark:focus-visible:ring-primary-500"
+        className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:opacity-50 dark:border-gray-600 dark:focus-visible:ring-primary-500"
         disabled={guard.pending}
         onClick={() =>
           guard.run(async () => {

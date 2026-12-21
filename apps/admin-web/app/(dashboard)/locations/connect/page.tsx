@@ -617,7 +617,7 @@ export default function ConnectRestaurantPage() {
                     setClaimedHost(null);
                     setTyped('');
                   }}
-                  className="inline-flex min-h-10 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 dark:text-primary-300"
+                  className="inline-flex min-h-11 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 dark:text-primary-300"
                 >
                   Unesite drugi kod
                 </button>
@@ -626,7 +626,7 @@ export default function ConnectRestaurantPage() {
                 type="button"
                 onClick={createCode}
                 disabled={generate.isPending}
-                className="inline-flex min-h-10 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-60 dark:text-primary-300"
+                className="inline-flex min-h-11 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-60 dark:text-primary-300"
               >
                 Gateway ne prikazuje kod?
               </button>
@@ -671,7 +671,7 @@ export default function ConnectRestaurantPage() {
                   <button
                     type="button"
                     onClick={copyCode}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
                   >
                     {copied ? (
                       <Check className="h-4 w-4 text-emerald-600" aria-hidden />
@@ -842,7 +842,7 @@ export default function ConnectRestaurantPage() {
                           type="button"
                           onClick={() => setConfirm({ kind: 'device', id: t.id })}
                           aria-label={`Ukloni uređaj ${t.name}`}
-                          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden /> Ukloni uređaj
                         </button>
@@ -905,7 +905,7 @@ export default function ConnectRestaurantPage() {
               <button
                 type="button"
                 onClick={restart}
-                className="min-h-10 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
+                className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
               >
                 Poveži još jedan restoran
               </button>
@@ -984,7 +984,7 @@ function ConfirmBar({
         <button
           type="button"
           onClick={onCancel}
-          className="min-h-10 rounded-lg border border-red-200 px-3 py-1.5 font-medium transition hover:bg-white/60 dark:border-red-900"
+          className="min-h-11 rounded-lg border border-red-200 px-3 py-1.5 font-medium transition hover:bg-white/60 dark:border-red-900"
         >
           Otkaži
         </button>
@@ -992,7 +992,7 @@ function ConfirmBar({
           type="button"
           disabled={busy}
           onClick={onConfirm}
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white transition hover:bg-red-700 disabled:opacity-60"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white transition hover:bg-red-700 disabled:opacity-60"
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
           Potvrdi

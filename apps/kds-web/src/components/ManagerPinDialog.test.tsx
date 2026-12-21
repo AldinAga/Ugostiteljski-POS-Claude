@@ -5,6 +5,7 @@ const api = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('@/api/client', () => ({ api, default: {} }));
 
 import { ManagerPinDialog } from './ManagerPinDialog';
+import { useKDSStore } from '@/stores/kdsStore';
 
 beforeEach(() => {
   api.post.mockReset();
@@ -102,6 +103,19 @@ describe('ManagerPinDialog', () => {
     enter('0000');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Provera PIN-a nije uspela');
+  });
+
+  it('a 402 says the licence is the problem and raises the screen banner, not "PIN check failed"', async () => {
+    api.post.mockRejectedValue({
+      response: { status: 402, data: { statusCode: 402, code: 'subscription_expired' } },
+    });
+    useKDSStore.setState({ licenceLocked: null });
+    open();
+
+    enter('1234');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Licenca je istekla.');
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
   });
 
   it('cancels without sending anything', () => {
