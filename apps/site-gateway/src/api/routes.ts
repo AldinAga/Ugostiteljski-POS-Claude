@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
-import type { HardLockManager } from '../components/hard-lock.js';
+import { HARD_LOCK_LOCKED_AT_KEY, type HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import {
@@ -253,6 +253,11 @@ export function registerApiRoutes(
     async (request, reply) => {
       const { key } = request.params as { key: string };
       const { value } = request.body as { value: unknown };
+
+      // The hard lock owns this row: writing it while unlocked would plant a lockedAt for later.
+      if (key === HARD_LOCK_LOCKED_AT_KEY) {
+        return reply.status(403).send({ error: 'This key is managed by the gateway' });
+      }
 
       db.prepare(
         `INSERT INTO local_config (key, value)

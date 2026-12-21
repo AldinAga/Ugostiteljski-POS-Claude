@@ -93,6 +93,66 @@ describe('hard lock: lockedAt', () => {
     expect(again.lockedAt).toBe(first.lockedAt);
   });
 
+  it('a time that cannot be stored is not handed out: locked, but lockedAt is absent, then retried', async () => {
+    const db = open();
+    db.exec(`CREATE TRIGGER refuse_lock_time BEFORE INSERT ON local_config
+             WHEN NEW.key = 'hard_lock_locked_at'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    const { lock } = manager(db);
+
+    const failed = await lock.forceRefresh();
+    expect(failed.isLocked).toBe(true);
+    expect(failed.lockedAt).toBeUndefined();
+    // Nothing is cached in memory either: a later restart could not reproduce that time.
+    expect((await lock.forceRefresh()).lockedAt).toBeUndefined();
+
+    db.exec('DROP TRIGGER refuse_lock_time');
+    expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
+  });
+
+  it('a database that stops answering later does not keep serving the cached time', async () => {
+    const db = open();
+    const { lock } = manager(db);
+    expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
+
+    db.exec('ALTER TABLE local_config RENAME TO local_config_gone');
+    const state = await lock.forceRefresh();
+    expect(state.isLocked).toBe(true);
+    expect(state.lockedAt).toBeUndefined();
+  });
+
+  it('without a database there is no lockedAt (it could not survive a restart)', async () => {
+    const lock = new HardLockManager(
+      {} as Config,
+      {
+        licence: { evaluate: () => ({ activated: true, state: 'EXPIRED' }) as any },
+        clock: { isRollbackSuspected: () => false, getLastTrustedTime: () => null },
+      },
+      silent
+    );
+    const state = await lock.forceRefresh();
+    expect(state.isLocked).toBe(true);
+    expect(state.lockedAt).toBeUndefined();
+  });
+
+  it('is dated by the trusted clock, not the local one', async () => {
+    const lock = new HardLockManager(
+      {} as Config,
+      {
+        licence: { evaluate: () => ({ activated: true, state: 'EXPIRED' }) as any },
+        clock: {
+          isRollbackSuspected: () => false,
+          getLastTrustedTime: () => null,
+          // The local clock was set back to 10:00; the trusted floor says it is later.
+          getTrustedNow: () => new Date('2026-12-01T12:00:00.000Z'),
+        },
+        db: open(),
+      },
+      silent
+    );
+    expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T12:00:00.000Z');
+  });
+
   it('unlocking deletes it, so the next lock gets a new time', async () => {
     const db = open();
     const { lock } = manager(db);

@@ -1,0 +1,68 @@
+import Database from 'better-sqlite3';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PairingRequestStore } from '../components/pairing-requests.js';
+import { DevicePairingService } from '../components/device-pairing.js';
+import type { Config } from '../config/index.js';
+import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
+import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
+import { runMigrations } from '../database/migrate.js';
+import { registerApiRoutes } from './routes.js';
+
+/**
+ * hard_lock_locked_at is the gateway's own record of when the lock began. PUT /api/config/:key
+ * is open while the gateway is NOT locked, so without a guard anyone with API access could plant
+ * that row first and have it adopted as the lock time later.
+ */
+const silent = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
+
+describe('PUT /api/config/:key and the hard lock time', () => {
+  let db: Database.Database;
+  let app: FastifyInstance;
+  let pairing: DevicePairingService;
+
+  beforeEach(async () => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    const config = { SITE_ID: 's', TENANT_ID: 't', LOCATION_ID: 'l', dataDir: '.' } as Config;
+    pairing = new DevicePairingService(config, db, silent);
+    app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
+    registerApiRoutes(app, db, silent, {} as never, {} as never, pairing, {} as never, {
+      pairingRequests: new PairingRequestStore(db),
+      pairingLimiter: new PairingAttemptLimiter({ maxPerClient: 3 }),
+      isCloudLinked: () => true,
+    });
+    await app.ready();
+  });
+
+  afterEach(async () => {
+    pairing.stop();
+    await app.close();
+    db.close();
+  });
+
+  const lockedAtRow = () =>
+    db.prepare(`SELECT value FROM local_config WHERE key = 'hard_lock_locked_at'`).get();
+
+  it('refuses to write hard_lock_locked_at and stores nothing', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/config/hard_lock_locked_at',
+      payload: { value: '2020-01-01T00:00:00.000Z' },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(lockedAtRow()).toBeUndefined();
+  });
+
+  it('negative control: any other key is still written', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/config/pos_theme',
+      payload: { value: 'dark' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(
+      db.prepare(`SELECT value FROM local_config WHERE key = 'pos_theme'`).get()
+    ).toBeDefined();
+  });
+});

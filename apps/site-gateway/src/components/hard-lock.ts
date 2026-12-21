@@ -27,6 +27,8 @@ export interface LicenceSource {
 
 /** The rollback-resistant clock (licensing/trusted-clock.ts). */
 export interface TrustedClockLike {
+  /** max(local clock, trusted floor); lockedAt uses it so a set-back clock cannot date a lock early. */
+  getTrustedNow?(): Date;
   isRollbackSuspected(): boolean;
   getLastTrustedTime(): string | null;
 }
@@ -34,7 +36,12 @@ export interface TrustedClockLike {
 export interface HardLockDeps {
   licence: LicenceSource;
   clock: TrustedClockLike;
-  /** Where lockedAt survives a restart (local_config). Without it lockedAt is not tracked. */
+  /**
+   * Where lockedAt survives a restart (local_config). Without it, or when it cannot be read or
+   * written, lockedAt is left out of the state (the lock itself still holds): a consumer that
+   * needs the time, such as a fiscal exemption for bills opened before the lock, must treat a
+   * missing lockedAt as "refuse".
+   */
   db?: Database.Database;
   /**
    * True when `orderId` is a bill of this tenant and location that has been paid in full (closed).
@@ -44,7 +51,9 @@ export interface HardLockDeps {
   isPaidOrder?: (scope: { tenantId: string; locationId: string }, orderId: string) => boolean;
 }
 
-const LOCKED_AT_KEY = 'hard_lock_locked_at';
+/** The local_config row that holds lockedAt; PUT /api/config/:key refuses to write it. */
+export const HARD_LOCK_LOCKED_AT_KEY = 'hard_lock_locked_at';
+const LOCKED_AT_KEY = HARD_LOCK_LOCKED_AT_KEY;
 
 const DEFAULT_ALLOWLIST = [
   'close_order',
@@ -111,9 +120,6 @@ function isExemptRoute(method: string, path: string | null): boolean {
  *  - POST /print/jobs                    receipt printing; only the receipt of a paid bill of this
  *                                        till's location passes, see hardLockPreHandler (the body
  *                                        is not parsed in onRequest)
- *  - POST /fiscal/invoices               fiscalising the bill being closed (the action is close_order,
- *                                        so create_fiscal is not a default action). Only this exact
- *                                        pair: /refund, /copy, /profiles and reads stay as they are.
  *  - POST /api/backend/employees/verify-pin, /auth/login, /auth/logout   the cashier's PIN login
  *    and logout, without which a locked till cannot finish a bill after a restart
  * Reprints (/print/jobs/:id/reprint, /print/reprint) are NOT listed: what is reprinted is a stored
@@ -122,7 +128,6 @@ function isExemptRoute(method: string, path: string | null): boolean {
  */
 const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
   { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
-  { method: 'POST', path: /^\/fiscal\/invoices$/, action: 'close_order' },
   { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
   { method: 'POST', path: /^\/api\/backend\/employees\/verify-pin$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/login$/, action: 'login' },
@@ -322,31 +327,33 @@ export class HardLockManager {
   /**
    * lockedAt moves only on an unlocked -> locked transition: a row already in local_config means
    * "still the same lock" (also after a restart), and unlocking deletes it. A failing database
-   * must not change the lock decision, so errors are logged and the in-memory value is used.
+   * must not change the lock decision, but it must not invent a time either: a lockedAt that was
+   * not stored would be newer after the next restart and would widen the set of bills counted as
+   * "open before the lock". So on any error, and without a database, lockedAt is undefined.
    */
   private trackLockedAt(isLocked: boolean): string | undefined {
     const db = this.deps.db;
+    if (!db) return undefined;
     try {
-      if (db) {
-        const row = db
-          .prepare(`SELECT value FROM local_config WHERE key = ?`)
-          .get(LOCKED_AT_KEY) as { value: string } | undefined;
-        this.lockedAt = row?.value;
-      }
+      const row = db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(LOCKED_AT_KEY) as
+        { value: string } | undefined;
+      this.lockedAt = row?.value;
       if (!isLocked) {
         if (this.lockedAt !== undefined) {
-          db?.prepare(`DELETE FROM local_config WHERE key = ?`).run(LOCKED_AT_KEY);
+          db.prepare(`DELETE FROM local_config WHERE key = ?`).run(LOCKED_AT_KEY);
         }
         this.lockedAt = undefined;
       } else if (this.lockedAt === undefined) {
-        this.lockedAt = new Date().toISOString();
-        db?.prepare(
+        const at = (this.deps.clock.getTrustedNow?.() ?? new Date()).toISOString();
+        db.prepare(
           `INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
-        ).run(LOCKED_AT_KEY, this.lockedAt);
+        ).run(LOCKED_AT_KEY, at);
+        this.lockedAt = at;
       }
     } catch (err) {
-      this.logger.warn({ err }, 'Could not persist hard lock lockedAt');
+      this.lockedAt = undefined;
+      this.logger.warn({ err }, 'Could not read or persist hard lock lockedAt');
     }
     return isLocked ? this.lockedAt : undefined;
   }

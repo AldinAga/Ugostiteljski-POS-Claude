@@ -394,13 +394,22 @@ describe('hard lock: fiscal issue while locked', () => {
     vi.restoreAllMocks();
   });
 
-  it('the exact pair POST /fiscal/invoices passes', async () => {
-    const res = await app.inject({ method: 'POST', url: '/fiscal/invoices' });
-    expect(res.statusCode).toBe(200);
-    expect(reached).toEqual(['issue']);
+  // The route trusts orderId, totals, items and payments from the body and never reads
+  // local_orders, so a locked gateway must not issue a fiscal document at all until a check that
+  // the bill exists and was open before the lock is in place (that check ships with the fiscal
+  // change, not here).
+  it('POST /fiscal/invoices with an invented order is refused while locked', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      payload: { orderId: 'made-up', totalAmountMinor: 100, items: [], payments: [] },
+    });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
   });
 
   it.each([
+    ['POST', '/fiscal/invoices'],
     ['POST', '/fiscal/invoices/x/refund'],
     ['POST', '/fiscal/invoices/x/copy'],
     ['POST', '/fiscal/invoices/profiles'],
@@ -428,12 +437,16 @@ describe('hard lock: fiscal issue while locked', () => {
     expect(res.statusCode).not.toBe(423);
   });
 
-  it('create_fiscal is not a default action, and a config without close_order locks the issue', async () => {
+  it('create_fiscal is not a default action, and close_order does not open the issue', async () => {
     const lock = new HardLockManager({} as Config, {} as any, silent);
     expect(lock.isActionAllowed('create_fiscal')).toBe(false);
     const reached2: string[] = [];
-    const app2 = await lockedGateway({ ENTITLEMENT_HARD_LOCK_ACTIONS: 'print_receipt' }, reached2);
+    const app2 = await lockedGateway(
+      { ENTITLEMENT_HARD_LOCK_ACTIONS: 'close_order,create_fiscal' },
+      reached2
+    );
     expect((await app2.inject({ method: 'POST', url: '/fiscal/invoices' })).statusCode).toBe(423);
+    expect(reached2).toEqual([]);
     await app2.close();
   });
 });
