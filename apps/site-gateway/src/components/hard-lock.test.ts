@@ -24,6 +24,10 @@ async function lockedGateway(config: Partial<Config>, reached: string[]): Promis
   app.addHook('onRequest', async (request, reply) => {
     await lock.hardLockMiddleware(request as any, reply as any);
   });
+  // Same wiring as main.ts: onRequest for the route table, preHandler for what needs the body.
+  app.addHook('preHandler', async (request, reply) => {
+    await lock.hardLockPreHandler(request as any, reply as any);
+  });
   const record = (name: string) => async () => {
     reached.push(name);
     return { ok: true };
@@ -54,6 +58,7 @@ async function lockedGateway(config: Partial<Config>, reached: string[]): Promis
   app.post('/orders/:id/payments/:pid/void', record('void-payment'));
   app.post('/print/jobs', record('print'));
   app.post('/print/jobs/:id/reprint', record('reprint'));
+  app.post('/print/reprint', record('reprint-alias'));
   // The cloud proxy is one wildcard route, so routeOptions.url says nothing about the call.
   app.route({ method: ['POST', 'PATCH'], url: '/api/backend/*', handler: record('backend') });
   await app.ready();
@@ -88,14 +93,83 @@ describe('hard lock: bypass attempts', () => {
     expect(reached).toEqual([]);
   });
 
-  it('a body "action" field does not unlock a business write either', async () => {
+  it.each([
+    { documentType: 'kitchen_ticket', payload: 'AA==' },
+    { documentType: 'kitchen_ticket', action: 'print_receipt' },
+    { documentType: ['receipt'] },
+    { documentType: 'Receipt' },
+    {},
+  ])('POST /print/jobs prints receipts only while locked: body %j', async (body) => {
+    const res = await app.inject({ method: 'POST', url: '/print/jobs', payload: body });
+    expect(res.statusCode).toBe(423);
+    expect(res.json().message).toMatch(/samo račun/);
+    expect(reached).toEqual([]);
+  });
+
+  it('POST /print/jobs without a body is refused too', async () => {
+    const res = await app.inject({ method: 'POST', url: '/print/jobs' });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+  });
+
+  it('a receipt print passes while locked', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/fiscal/invoices',
-      payload: { action: 'close_order' },
+      url: '/print/jobs',
+      payload: { documentType: 'receipt', documentId: 'o-1' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(reached).toEqual(['print']);
+  });
+
+  it.each([
+    ['POST', '/print/jobs/j-1/reprint'],
+    ['POST', '/print/reprint'],
+  ])('a reprint stays locked (the stored job type is unknown here): %s %s', async (m, url) => {
+    const res = await app.inject({
+      method: m as 'POST',
+      url,
+      payload: { documentType: 'receipt', jobId: 'j-1' },
     });
     expect(res.statusCode).toBe(423);
     expect(reached).toEqual([]);
+  });
+
+  it.each([
+    ['/api/backend/employees/verify-pin', 'backend'],
+    ['/api/backend/auth/login', 'backend'],
+    ['/api/backend/auth/logout', 'backend'],
+  ])('the cashier PIN login and logout pass while locked: POST %s', async (url, name) => {
+    const res = await app.inject({ method: 'POST', url });
+    expect(res.statusCode).toBe(200);
+    expect(reached).toEqual([name]);
+  });
+
+  it.each([
+    '/api/backend/auth/gateway-assertion',
+    '/api/backend/auth/approval-assertion',
+    '/api/backend/employees',
+    '/api/backend/auth/login/discover',
+  ])('other proxied auth writes stay locked: POST %s', async (url) => {
+    const res = await app.inject({ method: 'POST', url });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+  });
+
+  // The path-ending [^/]+ of an allow-listed route would accept '..', so it is the dot-segment
+  // rule in cleanPathname that must refuse these. light-my-request resolves dot segments before
+  // the server sees them, but a raw socket does not: feed the raw URL to the middleware.
+  it.each([
+    '/orders/../payments',
+    '/orders/./payments',
+    '/api/backend/orders/../close',
+    '/api/backend/orders/./close',
+  ])('a raw dot-segment path never reaches an allow-listed route: POST %s', async (url) => {
+    const lock = new HardLockManager({} as Config, {} as any, silent);
+    vi.spyOn(lock, 'getHardLockState').mockResolvedValue({ isLocked: true } as any);
+    const reply = { code: vi.fn(() => ({ send: vi.fn() })) };
+    await lock.hardLockMiddleware({ method: 'POST', url } as any, reply as any);
+    expect(reply.code).toHaveBeenCalledWith(423);
   });
 
   it.each([
@@ -183,10 +257,8 @@ describe('hard lock: bypass attempts', () => {
 
   it.each([
     ['POST', '/orders/o-1/payments'],
-    ['POST', '/print/jobs'],
-    ['POST', '/print/jobs/j-1/reprint'],
     ['POST', '/api/backend/orders/o-1/close'],
-  ])('finishing or printing an open bill passes while locked: %s %s', async (method, url) => {
+  ])('finishing an open bill passes while locked: %s %s', async (method, url) => {
     const res = await app.inject({ method: method as 'POST', url });
     expect(res.statusCode).toBe(200);
     expect(reached).toHaveLength(1);
@@ -264,7 +336,12 @@ describe('hard lock: allow-list by route', () => {
     expect((await app.inject({ method: 'POST', url: '/orders/o-1/payments' })).statusCode).toBe(
       423
     );
-    expect((await app.inject({ method: 'POST', url: '/print/jobs' })).statusCode).toBe(200);
+    const print = await app.inject({
+      method: 'POST',
+      url: '/print/jobs',
+      payload: { documentType: 'receipt' },
+    });
+    expect(print.statusCode).toBe(200);
     await app.close();
   });
 

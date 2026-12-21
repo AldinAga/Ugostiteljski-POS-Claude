@@ -266,6 +266,12 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     await hardLockManager.hardLockMiddleware(request as any, reply as any);
     if (reply.sent) return;
   });
+  // The body is parsed only after onRequest, so what a locked gateway may print (receipts only)
+  // is decided here.
+  gateway.addHook('preHandler', async (request, reply) => {
+    await hardLockManager.hardLockPreHandler(request as any, reply as any);
+    if (reply.sent) return;
+  });
 
   // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
   registerWsTicketRoute(gateway, wsTickets);

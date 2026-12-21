@@ -87,13 +87,21 @@ function isExemptRoute(method: string, path: string | null): boolean {
  * voiding a payment and every other write are deliberately absent.
  *  - POST /orders/:id/payments           payment capture on the till (closes the bill when paid)
  *  - POST /api/backend/orders/:id/close  cloud-api POST /orders/:id/close via the proxy
- *  - POST /print/jobs, /print/jobs/:id/reprint   receipt printing
+ *  - POST /print/jobs                    receipt printing; only documentType 'receipt' passes, see
+ *                                        hardLockPreHandler (the body is not parsed in onRequest)
+ *  - POST /api/backend/employees/verify-pin, /auth/login, /auth/logout   the cashier's PIN login
+ *    and logout, without which a locked till cannot finish a bill after a restart
+ * Reprints (/print/jobs/:id/reprint, /print/reprint) are NOT listed: what is reprinted is a stored
+ * job whose type is unknown here, so they stay locked. /auth/gateway-assertion is not listed
+ * either; it only feeds the void routes, which stay locked.
  */
 const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
   { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
   { method: 'POST', path: /^\/api\/backend\/orders\/[^/]+\/close$/, action: 'close_order' },
   { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
-  { method: 'POST', path: /^\/print\/jobs\/[^/]+\/reprint$/, action: 'print_receipt' },
+  { method: 'POST', path: /^\/api\/backend\/employees\/verify-pin$/, action: 'login' },
+  { method: 'POST', path: /^\/api\/backend\/auth\/login$/, action: 'login' },
+  { method: 'POST', path: /^\/api\/backend\/auth\/logout$/, action: 'logout' },
 ];
 
 function allowlistedRouteAction(method: string, path: string | null): string | undefined {
@@ -375,6 +383,35 @@ export class HardLockManager {
       reasonCode: state.reasonCode,
       allowlistedActions: state.allowlistedActions,
       requestedAction: action ?? 'unmapped_route',
+      retryAfter: 60,
+    });
+  }
+
+  /**
+   * Second stage, registered as a preHandler (the body only exists after parsing, so the
+   * onRequest middleware cannot read it). While locked, POST /print/jobs prints receipts only:
+   * a kitchen ticket or any other document type is refused with 423.
+   */
+  async hardLockPreHandler(
+    request: { method?: string; url?: string; body?: unknown },
+    reply: { code: (n: number) => { send: (body: unknown) => void } }
+  ): Promise<void> {
+    if (request.method?.toUpperCase() !== 'POST') return;
+    if (cleanPathname(request.url ?? '') !== '/print/jobs') return;
+
+    const state = await this.getHardLockState();
+    if (!state.isLocked) return;
+
+    const documentType = (request.body as { documentType?: unknown } | undefined)?.documentType;
+    if (documentType === 'receipt') return;
+
+    reply.code(423).send({
+      error: 'Locked',
+      message: 'Gateway je zaključan; dok je zaključan može da se štampa samo račun.',
+      reason: state.reason,
+      reasonCode: state.reasonCode,
+      allowlistedActions: state.allowlistedActions,
+      requestedAction: 'print_receipt',
       retryAfter: 60,
     });
   }
