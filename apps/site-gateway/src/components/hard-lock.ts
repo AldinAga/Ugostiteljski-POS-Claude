@@ -54,6 +54,25 @@ export function hardLockAllowlist(config: Pick<Config, 'ENTITLEMENT_HARD_LOCK_AC
   return list.length > 0 ? list : [...DEFAULT_ALLOWLIST];
 }
 
+/**
+ * Write routes that stay open while locked, matched against the whole clean pathname.
+ * /api/cloud-link: linking is how a locked gateway gets an identity and a licence at all, so
+ * locking it out would make the lock permanent (the route itself is admin-token only).
+ */
+const EXEMPT_PATH =
+  /^(?:\/(?:live|ready|health|build-info|metrics)(?:\/.*)?|\/(?:api\/)?(?:hard-lock|pairing)(?:\/.*)?|\/(?:api\/)?entitlement\/refresh|\/api\/cloud-link)$/;
+
+/**
+ * The pathname of a request URL, or null when it is ambiguous. Fastify and an attacker can
+ * read '/a/../pairing', '//pairing' or '/%70airing' differently, so anything with dot segments,
+ * empty segments, backslashes or percent-escapes is treated as "not a known path" (stays locked).
+ */
+export function cleanPathname(url: string): string | null {
+  const path = url.split(/[?#]/, 1)[0] ?? '';
+  if (!path.startsWith('/') || /[\\%]|\/\/|\/\.{1,2}(?:\/|$)/.test(path)) return null;
+  return path;
+}
+
 function formatDate(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -287,19 +306,10 @@ export class HardLockManager {
     }
 
     const url = request.url ?? '';
-    if (
-      url.startsWith('/live') ||
-      url.startsWith('/ready') ||
-      url.startsWith('/health') ||
-      url.startsWith('/build-info') ||
-      url.startsWith('/metrics') ||
-      url.includes('/entitlement/refresh') ||
-      url.includes('/hard-lock') ||
-      url.includes('/pairing') ||
-      // Linking to the cloud is how a locked gateway gets an identity and a licence at all;
-      // locking it out would make the lock permanent. The route itself is admin-token only.
-      url.split('?')[0] === '/api/cloud-link'
-    ) {
+    // Exemptions are decided on the clean pathname only (no query string), never on a substring
+    // of the whole URL, and an ambiguous path (dot segments, '//', percent-escapes) is never exempt.
+    const path = cleanPathname(url);
+    if (path !== null && EXEMPT_PATH.test(path)) {
       return;
     }
 
@@ -308,10 +318,10 @@ export class HardLockManager {
       return;
     }
 
-    const action =
-      (request.headers?.['x-action'] as string | undefined) ??
-      request.body?.action ??
-      this.deriveActionFromRoute(request.routeOptions?.url ?? url, method);
+    // The action comes from the method and the matched route, never from the request: an
+    // X-Action header or a body field is client-controlled and would let any caller name an
+    // allow-listed action (e.g. close_order) on any business route.
+    const action = this.deriveActionFromRoute(request.routeOptions?.url ?? url, method);
 
     if (this.isActionAllowed(action)) {
       return;
