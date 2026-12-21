@@ -50,12 +50,17 @@ export function useBoardSync(): void {
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
 
+  // Bumped by every WS snapshot. A REST answer that was requested before one is older than it.
+  const snapshotSeqRef = useRef(0);
+
   const fetchBoard = useCallback(async () => {
     const sid = stationIdRef.current;
     const lid = locationIdRef.current;
     if (!sid || !lid) return;
+    const seq = snapshotSeqRef.current;
     try {
       const board = await boardApi.get(lid, sid);
+      if (seq !== snapshotSeqRef.current) return;
       setBoardRef.current(board);
     } catch (err) {
       logger.warn('Učitavanje board-a nije uspjelo', err);
@@ -117,6 +122,7 @@ export function useBoardSync(): void {
       switch (detail.type) {
         case WS_MESSAGE_TYPES.BOARD_SYNC:
         case WS_MESSAGE_TYPES.ORDERS_SYNC:
+          snapshotSeqRef.current += 1;
           setBoardRef.current(detail.payload as BoardResponse);
           break;
         case WS_MESSAGE_TYPES.ORDER_UPDATED:

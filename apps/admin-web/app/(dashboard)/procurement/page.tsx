@@ -171,7 +171,7 @@ export default function ProcurementPage() {
             type="button"
             onClick={() => setTab(key)}
             aria-pressed={tab === key}
-            className={`min-h-10 rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-500 text-on-primary press' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
+            className={`min-h-11 rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-500 text-on-primary press' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
           >
             {label}
           </button>
@@ -289,7 +289,7 @@ export default function ProcurementPage() {
                   onClick={() =>
                     setLines([...lines, { inventoryProductId: '', quantity: 1, unitCostMinor: 0 }])
                   }
-                  className="min-h-10 rounded border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:focus-visible:ring-primary-500"
+                  className="min-h-11 rounded border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:focus-visible:ring-primary-500"
                 >
                   Dodaj stavku
                 </button>
@@ -313,7 +313,7 @@ export default function ProcurementPage() {
                 value={status}
                 aria-label="Filter po statusu"
                 onChange={(e) => setStatus(e.target.value)}
-                className="min-h-10 rounded border px-2 py-1 text-sm dark:border-gray-600 dark:bg-gray-900"
+                className="min-h-11 rounded border px-2 py-1 text-sm dark:border-gray-600 dark:bg-gray-900"
               >
                 <option value="">Svi statusi</option>
                 {Object.entries(PO_STATUS).map(([value, label]) => (
@@ -363,7 +363,7 @@ export default function ProcurementPage() {
                           {canSubmitPo && order.status === 'draft' && (
                             <button
                               type="button"
-                              className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                              className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
                               aria-label={`Pošalji narudžbenicu #${order.orderNumber}`}
                               onClick={() => runAction('submit', order)}
                             >
@@ -373,7 +373,7 @@ export default function ProcurementPage() {
                           {canReceivePo && RECEIVABLE_STATUSES.includes(order.status) && (
                             <button
                               type="button"
-                              className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                              className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
                               aria-label={`Primi robu za narudžbenicu #${order.orderNumber}`}
                               onClick={() => {
                                 setReceiveError(null);
@@ -387,7 +387,7 @@ export default function ProcurementPage() {
                           {canCancelPo && !['received', 'cancelled'].includes(order.status) && (
                             <button
                               type="button"
-                              className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
+                              className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
                               aria-label={`Otkaži narudžbenicu #${order.orderNumber}`}
                               onClick={() => runAction('cancel', order)}
                             >

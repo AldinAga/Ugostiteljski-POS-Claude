@@ -127,7 +127,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
               required
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? 'tenant-error' : undefined}
-              className="min-h-10 rounded border px-3 py-2 disabled:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:disabled:bg-gray-700"
+              className="min-h-11 rounded border px-3 py-2 disabled:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:disabled:bg-gray-700"
             />
           </div>
           <div className="flex flex-col">
@@ -138,7 +138,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
               id="tenant-slug"
               value={tenant.slug}
               readOnly
-              className="min-h-10 rounded border bg-gray-100 px-3 py-2 dark:border-gray-600 dark:bg-gray-700"
+              className="min-h-11 rounded border bg-gray-100 px-3 py-2 dark:border-gray-600 dark:bg-gray-700"
             />
           </div>
           <p className="text-sm text-gray-500 dark:text-gray-400 md:col-span-2">
@@ -332,7 +332,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
           disabled={!canEdit}
           defaultValue={branding.primaryColor ?? DEFAULT_ACCENT}
           onChange={(e) => handleColorChange(e.target.value)}
-          className="h-9 w-14 cursor-pointer rounded border disabled:cursor-not-allowed dark:border-gray-600"
+          className="h-11 w-14 cursor-pointer rounded border disabled:cursor-not-allowed dark:border-gray-600"
         />
         <span className="text-xs text-gray-500 dark:text-gray-400">
           {branding.primaryColor ?? `${DEFAULT_ACCENT} (podrazumevana)`}
@@ -516,7 +516,7 @@ function DeliveryPlatformForm({
     >
       <div className="mb-3 flex items-center justify-between">
         <h3 className="font-medium text-gray-900 dark:text-white">{platformName}</h3>
-        <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
           <input
             type="checkbox"
             checked={enabled}
@@ -539,7 +539,7 @@ function DeliveryPlatformForm({
             id={`${platform}-venue`}
             name="externalVenueId"
             defaultValue={existing?.externalVenueId ?? ''}
-            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
         </div>
         <div className="flex flex-col">
@@ -559,7 +559,7 @@ function DeliveryPlatformForm({
                 ? '•••••••• (već podešeno, ostavi prazno da zadržiš)'
                 : 'Unesite API ključ'
             }
-            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
           <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             {existing?.hasApiKey ? 'Podešeno ✓' : 'Nije podešeno'}
@@ -582,7 +582,7 @@ function DeliveryPlatformForm({
                 ? '•••••••• (već podešeno, ostavi prazno da zadržiš)'
                 : 'Unesite webhook secret'
             }
-            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
           <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             {existing?.hasWebhookSecret ? 'Podešeno ✓' : 'Nije podešeno'}
@@ -701,7 +701,7 @@ function WebhookEndpointsSection() {
           <button
             type="button"
             onClick={() => setRevealedSecret(null)}
-            className="mt-2 inline-flex min-h-10 items-center text-xs text-amber-700 underline dark:text-amber-300"
+            className="mt-2 inline-flex min-h-11 items-center text-xs text-amber-700 underline dark:text-amber-300"
           >
             Sakrij
           </button>
@@ -744,7 +744,7 @@ function WebhookEndpointsSection() {
                       onClick={() => onToggleEnabled(endpoint)}
                       aria-label={`Endpoint ${endpoint.url}: ${endpoint.enabled ? 'uključen' : 'isključen'}`}
                       disabled={updateEndpoint.isPending}
-                      className={`min-h-10 rounded px-3 py-1 text-xs font-medium ${
+                      className={`min-h-11 rounded px-3 py-1 text-xs font-medium ${
                         endpoint.enabled
                           ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-200'
                           : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
@@ -759,7 +759,7 @@ function WebhookEndpointsSection() {
                       onClick={() => onRegenerateSecret(endpoint)}
                       aria-label={`Regeneriši secret za ${endpoint.url}`}
                       disabled={updateEndpoint.isPending}
-                      className="inline-flex min-h-10 items-center text-xs text-primary-600 hover:underline dark:text-primary-400"
+                      className="inline-flex min-h-11 items-center text-xs text-primary-600 hover:underline dark:text-primary-400"
                     >
                       Regeneriši secret
                     </button>
@@ -768,7 +768,7 @@ function WebhookEndpointsSection() {
                       onClick={() => onDelete(endpoint)}
                       aria-label={`Ukloni endpoint ${endpoint.url}`}
                       disabled={deleteEndpoint.isPending}
-                      className="inline-flex min-h-10 items-center text-xs text-red-600 hover:underline dark:text-red-400"
+                      className="inline-flex min-h-11 items-center text-xs text-red-600 hover:underline dark:text-red-400"
                     >
                       Ukloni
                     </button>
@@ -791,7 +791,7 @@ function WebhookEndpointsSection() {
             type="url"
             required
             placeholder="https://vas-server.rs/hooks/pos"
-            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
         </div>
         <div className="flex flex-1 min-w-[180px] flex-col">
@@ -807,7 +807,7 @@ function WebhookEndpointsSection() {
             type="text"
             maxLength={255}
             placeholder="npr. ERP integracija"
-            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           />
         </div>
         <button type="submit" disabled={createEndpoint.isPending} className="btn-primary press">

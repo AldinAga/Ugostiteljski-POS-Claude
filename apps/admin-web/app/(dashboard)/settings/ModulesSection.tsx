@@ -24,7 +24,7 @@ export const MODULES: ModuleInfo[] = [
     name: 'Identitet i pristup',
     dependencies: ['tenancy'],
     toggleAllowed: true,
-    warning: 'Gašenjem ovog modula onemogućava se prijava zaposlenika (uključujući vašu).',
+    warning: 'Gašenjem ovog modula onemogućava se prijava radnika (uključujući vašu).',
   },
   { key: 'tenancy', name: 'Organizacija', dependencies: [], toggleAllowed: false },
   { key: 'devices', name: 'Uređaji', dependencies: ['identity', 'tenancy'], toggleAllowed: true },
@@ -139,7 +139,7 @@ function ModuleHistory({ moduleKey }: { moduleKey: string }) {
             type="button"
             disabled={offset === 0}
             onClick={() => setOffset(Math.max(0, offset - PAGE))}
-            className="min-h-10 rounded border border-gray-300 px-3 py-1 disabled:opacity-50 dark:border-gray-600"
+            className="min-h-11 rounded border border-gray-300 px-3 py-1 disabled:opacity-50 dark:border-gray-600"
           >
             Prethodna
           </button>
@@ -150,7 +150,7 @@ function ModuleHistory({ moduleKey }: { moduleKey: string }) {
             type="button"
             disabled={offset + PAGE >= total}
             onClick={() => setOffset(offset + PAGE)}
-            className="min-h-10 rounded border border-gray-300 px-3 py-1 disabled:opacity-50 dark:border-gray-600"
+            className="min-h-11 rounded border border-gray-300 px-3 py-1 disabled:opacity-50 dark:border-gray-600"
           >
             Sledeća
           </button>

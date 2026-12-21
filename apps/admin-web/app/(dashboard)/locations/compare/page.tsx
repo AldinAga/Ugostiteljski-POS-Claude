@@ -85,7 +85,7 @@ export default function LocationsComparePage() {
         actions={
           <Link
             href="/locations"
-            className="inline-flex min-h-[40px] items-center rounded text-sm text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
+            className="inline-flex min-h-11 items-center rounded text-sm text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
           >
             Nazad na lokacije
           </Link>
@@ -139,7 +139,7 @@ export default function LocationsComparePage() {
                       <button
                         type="button"
                         onClick={() => onSort(col.key)}
-                        className={`flex min-h-[40px] items-center gap-1 rounded font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
+                        className={`flex min-h-11 items-center gap-1 rounded font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                           active
                             ? 'text-primary-700 dark:text-primary-400'
                             : 'text-gray-600 dark:text-gray-400'
