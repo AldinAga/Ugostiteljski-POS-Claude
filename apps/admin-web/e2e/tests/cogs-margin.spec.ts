@@ -7,7 +7,7 @@ import { expect, test, useTheme, type Theme } from '../fixtures/backend';
 
 const row = (over: Record<string, unknown>) => ({
   groupKey: 'k',
-  groupLabel: 'Artikl',
+  groupLabel: 'Artikal',
   revenueMinor: '100000',
   revenueWithCostMinor: '100000',
   cogsNetMinor: '40000',

@@ -21,6 +21,37 @@ describe('message tables', () => {
   });
 });
 
+describe('allergen keys', () => {
+  const codes = [
+    'gluten',
+    'crustaceans',
+    'eggs',
+    'fish',
+    'peanuts',
+    'soy',
+    'milk',
+    'tree_nuts',
+    'celery',
+    'mustard',
+    'sesame',
+    'sulphites',
+    'lupin',
+    'molluscs',
+  ];
+  const extra = ['contains', 'traces', 'unknown', 'noneDeclared', 'disclaimer', 'filter'];
+
+  it.each(LANGS)('%s has every allergen.* key with text', (lang) => {
+    const table = MESSAGES[lang] as Record<string, string>;
+    for (const k of [...codes, ...extra]) {
+      expect((table[`allergen.${k}`] ?? '').trim(), `${lang}:allergen.${k}`).not.toBe('');
+    }
+    // No stray allergen.* key beyond the 14 codes plus the known extras.
+    expect(Object.keys(table).filter((k) => k.startsWith('allergen.')).length).toBe(
+      codes.length + extra.length
+    );
+  });
+});
+
 describe('translate', () => {
   it('fills parameters', () => {
     expect(translate('en', 'menu.add', { name: 'Pizza' })).toBe('Add Pizza');

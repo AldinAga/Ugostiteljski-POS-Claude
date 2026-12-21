@@ -42,9 +42,9 @@ function setup(canCreate = true) {
 }
 
 describe('ReorderSuggestions', () => {
-  it('kolona cene je označena sa din., ne sa RSD', () => {
+  it('kolona cene nema izmišljenu valutu', () => {
     setup();
-    expect(screen.getByRole('columnheader', { name: 'Cena (din.)' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Cena' })).toBeTruthy();
     expect(screen.queryByText(/RSD/)).toBeNull();
     expect(screen.getByRole('columnheader', { name: 'Artikal' })).toBeTruthy();
   });

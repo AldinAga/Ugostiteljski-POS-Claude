@@ -7,7 +7,7 @@ import type { CogsReport, CogsReportRow } from '@/types/cogs';
 const row = (over: Partial<CogsReportRow>): CogsReportRow => {
   const r: CogsReportRow = {
     groupKey: 'k',
-    groupLabel: 'Artikl',
+    groupLabel: 'Artikal',
     revenueMinor: 10000,
     revenueWithCostMinor: 0,
     cogsNetMinor: 4000,
