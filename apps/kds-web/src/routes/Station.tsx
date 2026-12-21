@@ -84,6 +84,11 @@ export function Station() {
       {/* Always mounted so the text is announced when it appears. */}
       <div role="alert" className={connectionLost ? styles.errorText : undefined}>
         {connectionLost ? 'Veza sa serverom je prekinuta. Provjerite mrežu.' : ''}
+        {connectionLost && (
+          <button type="button" onClick={() => window.location.reload()}>
+            Pokušaj ponovo
+          </button>
+        )}
       </div>
       <LicenceBanner now={now} />
       <header className={styles.topBar}>
