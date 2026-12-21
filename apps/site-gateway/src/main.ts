@@ -45,7 +45,7 @@ import {
 } from './components/terminal-report.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
-import { HardLockManager, hardLockAllowlist } from './components/hard-lock.js';
+import { HardLockManager, hardLockAllowlist, installHardLock } from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
 import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
@@ -76,7 +76,7 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { HttpStornoThresholdClient } from './components/fiscal/storno-threshold-client.js';
 import { StornoThresholdPuller } from './components/fiscal/storno-threshold-puller.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
-import { fiscalLockState, registerHardLockHook } from './components/fiscal/fiscal-lock-wiring.js';
+import { fiscalLockState } from './components/fiscal/fiscal-lock-wiring.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
 import { PairingRequestStore } from './components/pairing-requests.js';
@@ -190,7 +190,23 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       }
     },
   });
-  const hardLockManager = new HardLockManager(config, { licence, clock: trustedClock }, logger);
+  const hardLockManager = new HardLockManager(
+    config,
+    {
+      licence,
+      clock: trustedClock,
+      // A receipt may be printed while locked only for a bill of this location that is paid.
+      isPaidOrder: (scope, orderId) =>
+        db
+          .prepare(
+            `SELECT 1 FROM local_orders
+              WHERE id = ? AND tenant_id = ? AND (? = '' OR location_id = ?)
+                AND closed_at IS NOT NULL`
+          )
+          .get(orderId, scope.tenantId, scope.locationId, scope.locationId) !== undefined,
+    },
+    logger
+  );
   // Pairing requests and their decisions travel on this gateway's own cloud identity (the relay
   // below). Unlinked: no client, so nothing is relayed and nobody can approve in the cloud.
   const cloudTerminalClient =
@@ -265,8 +281,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
   });
 
-  // Hard-lock middleware (before business routes; health/pairing exempt inside)
-  registerHardLockHook(gateway, hardLockManager);
+  // Hard lock (before business routes; health/pairing exempt inside): route table on onRequest,
+  // the print body on preHandler. One function, shared with the tests.
+  installHardLock(gateway, hardLockManager);
 
   // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
   registerWsTicketRoute(gateway, wsTickets);

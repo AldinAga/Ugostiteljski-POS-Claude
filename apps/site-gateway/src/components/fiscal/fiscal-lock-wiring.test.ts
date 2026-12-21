@@ -7,7 +7,8 @@ import { registerHealthRoutes } from '../../api/health.js';
 import { runMigrations } from '../../database/migrate.js';
 import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import { makeKeyPair } from '../../test-support/employee-assertion.js';
-import { fiscalLockState, registerHardLockHook } from './fiscal-lock-wiring.js';
+import { installHardLock } from '../hard-lock.js';
+import { fiscalLockState } from './fiscal-lock-wiring.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
 import { FiscalizationService } from './fiscalization.service.js';
 import { FiscalProviderError, type FiscalizationProvider } from './types.js';
@@ -69,6 +70,7 @@ function lockedManager(
       if (request.url.startsWith('/health')) return;
       reply.code(423).send({ error: 'Locked', reasonCode: 'INSTALLATION_REVOKED' });
     },
+    hardLockPreHandler: async () => {},
     getHardLockState: () => state,
     getStatus: async () => ({
       isLocked: true,
@@ -120,7 +122,7 @@ describe('the hard lock wired to fiscalization', () => {
       fiscal_compliance_mode: 'optional',
     });
     const app = Fastify();
-    registerHardLockHook(app, manager);
+    installHardLock(app, manager as any);
     registerFiscalRoutes(
       app,
       service,
@@ -239,7 +241,7 @@ describe('main.ts wires the lock the way these tests assume', () => {
   const main = readFileSync(fileURLToPath(new URL('../../main.ts', import.meta.url)), 'utf8');
 
   it('main.ts registers the hard-lock hook before any fiscal or order route', () => {
-    const hook = main.indexOf('registerHardLockHook(gateway, hardLockManager)');
+    const hook = main.indexOf('installHardLock(gateway, hardLockManager)');
     const fiscalRoutes = main.indexOf('registerFiscalRoutes(');
     expect(hook).toBeGreaterThan(-1);
     expect(fiscalRoutes).toBeGreaterThan(-1);

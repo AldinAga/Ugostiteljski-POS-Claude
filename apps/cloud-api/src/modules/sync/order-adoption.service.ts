@@ -26,6 +26,8 @@ export interface OrderSnapshot {
   areaId: string | null;
   currency: string;
   businessDate: string | null;
+  /** ISO time the order was opened in the cloud; a gateway keeps it so an adopted bill is dated when it was opened, not when it was adopted. */
+  createdAt: string;
   totalMinor: number;
   paidMinor: number;
   adoptedByDeviceId: string | null;
@@ -226,6 +228,7 @@ export class OrderAdoptionService {
       areaId: order.areaId ?? null,
       currency: order.currency,
       businessDate: order.businessDate ?? null,
+      createdAt: new Date(order.createdAt).toISOString(),
       totalMinor: order.totalMinor,
       paidMinor: order.paidMinor,
       adoptedByDeviceId: order.adoptedByDeviceId ?? null,

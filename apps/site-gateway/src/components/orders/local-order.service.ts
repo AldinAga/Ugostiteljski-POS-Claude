@@ -561,12 +561,20 @@ export class LocalOrderService {
         );
       }
 
+      // created_at is when the CLOUD opened the bill, so a QR bill opened before a licence lock
+      // can still be fiscalized after it (FiscalizationService compares created_at with lockedAt).
+      // Without a valid cloud time the row keeps the adoption time: later than lockedAt, so the
+      // fiscal gate refuses it rather than trusting a date nobody vouched for.
+      const openedAt = new Date(snapshot.createdAt ?? '');
+      const createdAt = Number.isNaN(openedAt.getTime())
+        ? null
+        : openedAt.toISOString().slice(0, 19).replace('T', ' ');
       this.db
         .prepare(
           `INSERT INTO local_orders (
              id, tenant_id, location_id, table_id, area_id, type, currency, business_date,
-             local_sequence, adopted_at
-           ) VALUES (?, ?, ?, ?, ?, 'dine_in', ?, ?, ?, datetime('now'))`
+             local_sequence, adopted_at, created_at
+           ) VALUES (?, ?, ?, ?, ?, 'dine_in', ?, ?, ?, datetime('now'), COALESCE(?, datetime('now')))`
         )
         .run(
           snapshot.id,
@@ -576,7 +584,8 @@ export class LocalOrderService {
           snapshot.areaId,
           snapshot.currency,
           businessDate,
-          this.nextLocalSequence(scope.locationId, businessDate)
+          this.nextLocalSequence(scope.locationId, businessDate),
+          createdAt
         );
 
       // Payments the guest already made in the cloud are mirrored as real rows (adopted = 1), so
