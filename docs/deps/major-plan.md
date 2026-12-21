@@ -4,15 +4,33 @@ These four are open Dependabot pull requests that are too big to merge without a
 is a security fix: the audit gates pass without them. Written 2026-12-20 from the package files on
 master and the Dependabot pull request text; nothing here was installed or run.
 
-## bullmq 5 to 6 (cloud-api, Dependabot #17)
+## bullmq 5 to 6 (cloud-api, Dependabot #17 and #258)
 
-- Needs: a read of the 6.0 changelog for removed options, then the real-Redis tests
+- Needs: the 6.0.0 breaking changes below, then the real-Redis tests
   (`notification-worker.redis.test.ts` in cloud-worker and the queue tests in cloud-api) against the
   `redis:7-alpine` container, because mocked tests cannot show a changed job lifecycle.
 - Order: after production, in its own pull request; cloud-api and cloud-worker move together because
-  both import the library.
-- Risk: medium. A changed retry, backoff or `UnrecoverableError` rule would stall notifications
-  silently, not fail a build.
+  both import the library and share one Redis (Dependabot #258 only bumps cloud-api and must not
+  be merged alone: a v6 producer next to a v5 worker is a mixed pair on one queue).
+- Risk: medium to high. A changed retry, backoff or schedule rule would stall notifications and
+  fiscal-adjacent daily jobs silently, not fail a build.
+
+What breaks here, from the 6.0.0 release notes against the code (read 2026-12-21, nothing run):
+
+| 6.0.0 change                                                                                    | Where it hits us                                                                                                                                                           | Action                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Legacy repeatable jobs removed (`repeat` option on `Queue#add`)                                 | `cloud-worker/src/workers/index.ts` lines 158, 176 and 194: crash-report prune (`0 3 * * *`), owner daily summary (`*/15 * * * *`) and the parent-link feeds               | Move to `upsertJobScheduler(id, { pattern }, { name, data, opts })`. The scheduler id replaces the fixed `jobId`; calling it on every start stays idempotent                                    |
+| Existing repeat keys in Redis                                                                   | Production Redis will already hold v5 repeatable entries                                                                                                                   | Remove them with `removeRepeatableByKey` in a v5 release before the upgrade, or the old keys linger next to the new schedulers and fire twice                                                   |
+| `Queue#client`, `Worker#blockingClient`, constructor `connection` replaced by a backend factory | `cloud-worker/src/queue/index.ts` (lines 16 and 139) and `cloud-api/src/modules/notifications/providers/bullmq-queue.provider.ts` pass an ioredis instance as `connection` | Read the v6 constructor docs first: whether an ioredis instance is still accepted, and how the shared connection and the `prefix` option (`ugpos:jobs:`, see `redis-config.test.ts`) are passed |
+| ioredis is no longer installed with bullmq                                                      | Both apps already list `ioredis ^5.4.1` directly                                                                                                                           | None, but keep the version inside bullmq's peer range                                                                                                                                           |
+| `Worker#resume()` is async                                                                      | No call found in cloud-worker                                                                                                                                              | Check again at upgrade time                                                                                                                                                                     |
+| `Job#discard()` removed, `debounce` removed                                                     | No use found; `UnrecoverableError` is already what the workers throw                                                                                                       | None                                                                                                                                                                                            |
+| `paused` state removed from `getJobCounts()`                                                    | `cloud-worker/src/health/index.ts` reads queue state                                                                                                                       | Check that the health endpoint does not read a `paused` count                                                                                                                                   |
+
+Steps for the single pull request: (1) in a v5 release, remove the three legacy repeatables;
+(2) bump bullmq in cloud-api and cloud-worker together; (3) replace the three `add({ repeat })`
+calls with `upsertJobScheduler`; (4) adjust the connection construction; (5) run both real-Redis
+tests and add one that proves the schedulers exist after a restart and do not double-register.
 
 ## react and react-dom 18 to 19 (pos-web, Dependabot #7)
 
