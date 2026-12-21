@@ -132,6 +132,8 @@ export interface FiscalizationServiceOptions {
   production?: boolean;
   /** The hard-lock state, read on each worker tick only to log and report the draining. */
   lockState?: () => Promise<{ isLocked: boolean; reasonCode?: string }>;
+  /** How long the background lock read may take before /health says the state is unknown. */
+  lockNoteTimeoutMs?: number;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -217,7 +219,8 @@ export class FiscalizationService {
   private readonly copyDedupeWindowSeconds: number;
   private readonly production: boolean;
   private readonly lockState?: () => Promise<{ isLocked: boolean; reasonCode?: string }>;
-  private drain: { locked: boolean; reasonCode?: string } = { locked: false };
+  private readonly lockNoteTimeoutMs: number;
+  private drain: { locked: boolean; reasonCode?: string; unknown?: boolean } = { locked: false };
   private lockNote: Promise<void> | null = null;
   private drainWarned: string | null = null;
   private readonly providerCache = new Map<
@@ -246,6 +249,7 @@ export class FiscalizationService {
     this.copyDedupeWindowSeconds = options.copyDedupeWindowSeconds ?? DEFAULT_COPY_DEDUPE_SECONDS;
     this.production = options.production ?? false;
     this.lockState = options.lockState;
+    this.lockNoteTimeoutMs = options.lockNoteTimeoutMs ?? 15_000;
   }
 
   start(): void {
@@ -941,9 +945,23 @@ export class FiscalizationService {
    */
   private noteLockStateInBackground(): void {
     if (!this.lockState || this.lockNote) return;
-    this.lockNote = this.noteLockState(this.countWaiting())
-      .catch((error) => this.logger.warn({ err: error }, 'Reading the hard-lock state failed'))
+    // A read that never answers must not pin the note forever: after the timeout it is given up,
+    // /health says the state is unknown (not "unlocked"), and the next tick tries again.
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('lock state read timed out')),
+        this.lockNoteTimeoutMs
+      );
+      timer.unref?.();
+    });
+    this.lockNote = Promise.race([this.noteLockState(this.countWaiting()), timeout])
+      .catch((error) => {
+        this.drain = { ...this.drain, unknown: true };
+        this.logger.warn({ err: error }, 'Reading the hard-lock state failed');
+      })
       .finally(() => {
+        clearTimeout(timer);
         this.lockNote = null;
       });
   }
@@ -984,9 +1002,10 @@ export class FiscalizationService {
 
   /**
    * What /health shows. `waiting` is counted when asked, so it falls as documents go out; it is 0
-   * unless the gateway is locked.
+   * unless the gateway is locked. `unknown` means the last lock read failed or timed out, so
+   * `locked` is the last value that was actually read, not a statement about now.
    */
-  drainStatus(): { locked: boolean; reasonCode?: string; waiting: number } {
+  drainStatus(): { locked: boolean; reasonCode?: string; unknown?: boolean; waiting: number } {
     return { ...this.drain, waiting: this.drain.locked ? this.countWaiting() : 0 };
   }
   private async attemptById(id: string): Promise<void> {

@@ -161,11 +161,12 @@ describe('the hard lock wired to fiscalization', () => {
     const db = new Database(':memory:');
     runMigrations(db);
     // A cloud that never answers: reading the lock state hangs for good.
-    const hung = new Promise<{ isLocked: boolean }>(() => {});
+    let state: Promise<{ isLocked: boolean; reasonCode?: string }> = new Promise(() => {});
     let failFirst = true;
     const service = new FiscalizationService(db, makeLogger(), {
       baseBackoffMs: 0,
-      lockState: fiscalLockState(lockedManager(hung as any)),
+      lockNoteTimeoutMs: 20,
+      lockState: () => state,
       provider: {
         issueInvoice: async (profile, request) => {
           if (failFirst) {
@@ -195,15 +196,38 @@ describe('the hard lock wired to fiscalization', () => {
     // Would never return if the worker waited for the lock state before sending.
     await service.tick();
     expect(service.getById(doc.id)!.invoice_number).toBe('REAL-1');
+
+    // The hung read is given up, not kept for ever: /health says "unknown", never a quiet
+    // "unlocked", and the next tick reads again and reports what it really is.
+    await service.lockNoteSettled();
+    expect(service.drainStatus()).toMatchObject({ locked: false, unknown: true });
+    state = Promise.resolve({ isLocked: true, reasonCode: 'INSTALLATION_REVOKED' });
+    await service.tick();
+    await service.lockNoteSettled();
+    expect(service.drainStatus()).toEqual({
+      locked: true,
+      reasonCode: 'INSTALLATION_REVOKED',
+      waiting: 0,
+    });
     db.close();
   });
 });
 
-describe('main.ts uses the wiring', () => {
+describe('main.ts wires the lock the way these tests assume', () => {
   const main = readFileSync(fileURLToPath(new URL('../../main.ts', import.meta.url)), 'utf8');
 
+  it('main.ts registers the hard-lock hook before any fiscal or order route', () => {
+    const hook = main.indexOf('registerHardLockHook(gateway, hardLockManager)');
+    const fiscalRoutes = main.indexOf('registerFiscalRoutes(');
+    expect(hook).toBeGreaterThan(-1);
+    expect(fiscalRoutes).toBeGreaterThan(-1);
+    expect(hook).toBeLessThan(fiscalRoutes);
+    // Every route registration in main.ts comes after the hook.
+    const firstRoute = main.search(/register[A-Za-z]*Routes\(/);
+    expect(firstRoute).toBeGreaterThan(hook);
+  });
+
   it.each([
-    'registerHardLockHook(gateway, hardLockManager)',
     'lockState: fiscalLockState(hardLockManager)',
     'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService)',
   ])('contains %s', (line) => {
