@@ -695,7 +695,7 @@ describe('a bare { issued_at, keys } pin after a key change', () => {
 
   it('keeps a retired key retired: the pin is returned as given, nothing is reopened', () => {
     double.rotateKey();
-    const pin = bare(double.latestKeySetEnvelope());
+    const pin = bare(double.latestKeySetEnvelope()) as { issued_at: string; keys: any[] };
     expect(pin.keys.some((k: any) => k.active_until !== null)).toBe(true);
     expect(parseRootKeySet(JSON.stringify(pin))).toEqual(pin);
   });
