@@ -4,6 +4,7 @@ import { Type } from '@sinclair/typebox';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
+import * as util from 'util';
 
 const ConfigSchema = Type.Object({
   NODE_ENV: Type.Optional(
@@ -214,8 +215,34 @@ export function parseFiscalProduction(raw: string | undefined): boolean {
   );
 }
 
+// Node's own parser (env-schema 7+ uses the same one); typed loosely because older @types/node lack it.
+const parseDotenv = (util as unknown as { parseEnv(text: string): Record<string, string> })
+  .parseEnv;
+
+/**
+ * The working directory's `.env`, read here (not by env-schema) so a Notepad BOM cannot swallow its
+ * first line: parseEnv keeps the BOM in the first key name. A missing file is not an error.
+ */
+function readDotenv(): Record<string, string> {
+  try {
+    const text = fs.readFileSync(path.resolve('.env'), 'utf8');
+    // Compared by code point: a literal BOM in the source trips no-irregular-whitespace.
+    return parseDotenv(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
 export function loadConfig(): Config {
-  const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
+  // Same as dotenv.config() did under env-schema 6: the .env values go INTO process.env (never over
+  // a variable already there, even an empty one). Code outside this file reads process.env directly
+  // -- FISCAL_PROFILE_*_API_KEY (http-provider), GATEWAY_PUBLIC_URL (lan-urls), and applyCloudLink's
+  // "is CLOUD_API_URL already set" check -- and must keep seeing what the owner wrote in .env.
+  for (const [key, value] of Object.entries(readDotenv())) {
+    if (!Object.prototype.hasOwnProperty.call(process.env, key)) process.env[key] = value;
+  }
+  const env = envSchema({ schema: ConfigSchema }) as EnvConfig;
   assertInsecureParentAllowed(env);
   parseFiscalProduction(env.FISCAL_PRODUCTION);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
