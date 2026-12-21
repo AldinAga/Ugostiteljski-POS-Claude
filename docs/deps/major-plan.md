@@ -103,11 +103,19 @@ Plan for the one PR (written 2026-12-22; facts from `npm view` and the repo, not
    It depends on `parse5` ^8.0.1, which resolves to 8.1.1, the fixed version. 29.x asks for Node
    `^20.19.0 || ^22.13.0 || >=24`; vitest 4.1.12 accepts any jsdom (`peerDependencies.jsdom` is `*`).
    Do not take jsdom 30 or 31: 30 and later need Node 22.22 or 24.15.
-2. Node pin: CI sets `NODE_VERSION: 20` in `.github/workflows/ci.yml` and `release.yml`, so setup-node takes the
-   newest 20.x, which is 20.19 or newer only if the runner image has it (not checked). Set it to `20.19` (or
-   `22`) explicitly, and put `"node": ">=20.19.0"` in the `engines` of the four apps and the root
-   `package.json`. admin-web has `>=18.0.0` today. Check the NAS and the Dockerfiles for a lower Node; I found
-   no `FROM node` line in a root Dockerfile, the deploy images were not searched.
+2. Node pin: prefer Node 22 (jsdom 29 accepts `^22.13`). Node 20 left support in April 2026, so pinning
+   20.19 would fix the test tooling and keep an unsupported runtime. CI sets `NODE_VERSION: 20` in
+   `.github/workflows/ci.yml` and `release.yml`; the `ubuntu-latest` image (ubuntu-26.04, image 20261214.36)
+   has no Node 20 in its toolcache (22.24.0, 24.24.0, 26.15.0 only), so setup-node downloads the newest 20.x,
+   which is 20.19 or newer, but the CI log does not print the resolved version (read 2026-12-22). Set
+   `NODE_VERSION: 22` and put `"node": ">=22.13.0"` in the `engines` of the four apps and the root
+   `package.json` (admin-web has `>=18.0.0` today). Moving CI to 22 also moves what the services are tested on:
+   check the NAS and the Dockerfiles for the Node the server runs on first; I found no `FROM node` line in a
+   root Dockerfile, the deploy images were not searched.
+   This step edits `.github/workflows/*.yml`. The orchestrator's token has no `workflow` scope, so it cannot
+   merge that part: the owner has to merge it, or push the workflow change with a token that has the scope.
+   The rest of the PR (jsdom, lockfile, engines, audit row) does not touch workflow files and can be merged by
+   the orchestrator, but then CI would still run Node 20 until the workflow change lands.
 3. Lockfile: `pnpm install --lockfile-only`, then confirm `parse5` 7.x is gone from `pnpm-lock.yaml`
    (`pnpm why parse5`). Only the jsdom subtree and parse5 may change.
 4. Check: each app's `npx vitest run` before and after, same failure set; Playwright tiers unaffected (they do not use
