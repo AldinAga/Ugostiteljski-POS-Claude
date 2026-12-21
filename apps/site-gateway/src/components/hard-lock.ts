@@ -1,3 +1,4 @@
+import type { FastifyInstance } from 'fastify';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
@@ -30,6 +31,12 @@ export interface TrustedClockLike {
 export interface HardLockDeps {
   licence: LicenceSource;
   clock: TrustedClockLike;
+  /**
+   * True when `orderId` is a bill of this tenant and location that has been paid in full (closed).
+   * While locked, POST /print/jobs prints only such a bill's receipt; without this dependency
+   * every print is refused (fail closed).
+   */
+  isPaidOrder?: (scope: { tenantId: string; locationId: string }, orderId: string) => boolean;
 }
 
 const DEFAULT_ALLOWLIST = [
@@ -74,6 +81,14 @@ const EXEMPT_ROUTES: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: 'POST', path: /^\/api\/pairing\/adopt$/ },
   { method: 'POST', path: /^\/api\/pairing\/requests$/ },
   { method: 'POST', path: /^\/api\/pairing\/requests\/[^/]+\/approve-local$/ },
+  // approve-local needs a manager's employee assertion, which the till gets from cloud-api here.
+  // The route grants nothing by itself: cloud-api signs it only for an employee who has just
+  // logged in, and the voids that also read it stay locked at the gateway.
+  { method: 'POST', path: /^\/api\/backend\/auth\/gateway-assertion$/ },
+  // A QR bill that already exists in the cloud (opened before the licence ran out; the cloud
+  // refuses new ones afterwards) must still be taken over so it can be paid. Creating a new
+  // order (POST /orders) and adding items stay locked.
+  { method: 'POST', path: /^\/orders\/[^/]+\/adopt$/ },
 ];
 
 function isExemptRoute(method: string, path: string | null): boolean {
@@ -86,18 +101,17 @@ function isExemptRoute(method: string, path: string | null): boolean {
  * Matched on method + clean pathname only. Creating an order, adding or voiding items,
  * voiding a payment and every other write are deliberately absent.
  *  - POST /orders/:id/payments           payment capture on the till (closes the bill when paid)
- *  - POST /api/backend/orders/:id/close  cloud-api POST /orders/:id/close via the proxy
- *  - POST /print/jobs                    receipt printing; only documentType 'receipt' passes, see
- *                                        hardLockPreHandler (the body is not parsed in onRequest)
+ *  - POST /print/jobs                    receipt printing; only the receipt of a paid bill of this
+ *                                        till's location passes, see hardLockPreHandler (the body
+ *                                        is not parsed in onRequest)
  *  - POST /api/backend/employees/verify-pin, /auth/login, /auth/logout   the cashier's PIN login
  *    and logout, without which a locked till cannot finish a bill after a restart
  * Reprints (/print/jobs/:id/reprint, /print/reprint) are NOT listed: what is reprinted is a stored
- * job whose type is unknown here, so they stay locked. /auth/gateway-assertion is not listed
- * either; it only feeds the void routes, which stay locked.
+ * job whose type is unknown here, so they stay locked. The till never calls cloud-api's
+ * POST /orders/:id/close (it pays through the gateway), so that route is not listed either.
  */
 const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
   { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
-  { method: 'POST', path: /^\/api\/backend\/orders\/[^/]+\/close$/, action: 'close_order' },
   { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
   { method: 'POST', path: /^\/api\/backend\/employees\/verify-pin$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/login$/, action: 'login' },
@@ -119,6 +133,21 @@ export function cleanPathname(url: string): string | null {
   const path = url.split('?', 1)[0] ?? '';
   if (!path.startsWith('/') || /[\\%;#]|\/\/|\/\.{1,2}(?:\/|$)/.test(path)) return null;
   return path;
+}
+
+/**
+ * Installs the hard lock on a gateway: the onRequest stage (route table) and the preHandler stage
+ * (print body). main.ts and the tests call this one function, so a test that exercises it
+ * exercises the wiring production uses.
+ */
+export function installHardLock(gateway: FastifyInstance, lock: HardLockManager): void {
+  gateway.addHook('onRequest', async (request, reply) => {
+    await lock.hardLockMiddleware(request as any, reply as any);
+  });
+  // The body is parsed only after onRequest, so what a locked gateway may print is decided here.
+  gateway.addHook('preHandler', async (request, reply) => {
+    await lock.hardLockPreHandler(request as any, reply as any);
+  });
 }
 
 function formatDate(iso: string | null): string {
@@ -393,7 +422,13 @@ export class HardLockManager {
    * a kitchen ticket or any other document type is refused with 423.
    */
   async hardLockPreHandler(
-    request: { method?: string; url?: string; body?: unknown },
+    request: {
+      method?: string;
+      url?: string;
+      body?: unknown;
+      tenantId?: string;
+      locationId?: string;
+    },
     reply: { code: (n: number) => { send: (body: unknown) => void } }
   ): Promise<void> {
     if (request.method?.toUpperCase() !== 'POST') return;
@@ -402,8 +437,22 @@ export class HardLockManager {
     const state = await this.getHardLockState();
     if (!state.isLocked) return;
 
-    const documentType = (request.body as { documentType?: unknown } | undefined)?.documentType;
-    if (documentType === 'receipt') return;
+    // documentType is a client label, so on its own it proves nothing: the document must be a bill
+    // of this device's tenant and location that was paid in full. The scope comes from the
+    // authenticated device, never from the body.
+    const body = request.body as { documentType?: unknown; documentId?: unknown } | undefined;
+    if (
+      body?.documentType === 'receipt' &&
+      typeof body.documentId === 'string' &&
+      body.documentId.length > 0 &&
+      request.tenantId &&
+      this.deps.isPaidOrder?.(
+        { tenantId: request.tenantId, locationId: request.locationId ?? '' },
+        body.documentId
+      ) === true
+    ) {
+      return;
+    }
 
     reply.code(423).send({
       error: 'Locked',

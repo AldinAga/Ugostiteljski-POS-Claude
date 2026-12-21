@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../config/index.js';
 import { createGateway } from '../core/gateway.js';
-import { cleanPathname, HardLockManager } from './hard-lock.js';
+import { cleanPathname, HardLockManager, installHardLock } from './hard-lock.js';
 
 /**
  * The hard lock must decide from the method and the path, never from anything the client claims.
@@ -12,26 +13,21 @@ import { cleanPathname, HardLockManager } from './hard-lock.js';
 const silent = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
 
 /** A locked gateway with the lock hook and a recording handler on every route the tests use. */
-async function lockedGateway(config: Partial<Config>, reached: string[]): Promise<FastifyInstance> {
-  const lock = new HardLockManager(config as Config, {} as any, silent);
-  vi.spyOn(lock, 'getHardLockState').mockResolvedValue({
-    isLocked: true,
-    reason: 'zaključano',
-    reasonCode: 'ENTITLEMENT_EXPIRED',
-    allowlistedActions: [],
-  });
-  const app = createGateway(config as Config, silent);
-  app.addHook('onRequest', async (request, reply) => {
-    await lock.hardLockMiddleware(request as any, reply as any);
-  });
-  // Same wiring as main.ts: onRequest for the route table, preHandler for what needs the body.
-  app.addHook('preHandler', async (request, reply) => {
-    await lock.hardLockPreHandler(request as any, reply as any);
-  });
+/** Paid bills by id -> "tenant/location" they belong to (what main.ts reads from local_orders). */
+const PAID_ORDERS: Record<string, string> = {
+  'o-paid': 't1/l1',
+  'o-paid-elsewhere': 't1/l2',
+  'o-paid-other-tenant': 't2/l1',
+};
+const isPaidOrder = (scope: { tenantId: string; locationId: string }, id: string) =>
+  PAID_ORDERS[id] === `${scope.tenantId}/${scope.locationId}`;
+
+function routesFor(app: FastifyInstance, reached: string[]): void {
   const record = (name: string) => async () => {
     reached.push(name);
     return { ok: true };
   };
+  app.post('/orders/:id/adopt', record('adopt-order'));
   app.post('/fiscal/invoices', record('issue'));
   app.post('/fiscal/invoices/:id/refund', record('refund'));
   app.post('/fiscal/invoices/:id/copy', record('copy'));
@@ -61,6 +57,29 @@ async function lockedGateway(config: Partial<Config>, reached: string[]): Promis
   app.post('/print/reprint', record('reprint-alias'));
   // The cloud proxy is one wildcard route, so routeOptions.url says nothing about the call.
   app.route({ method: ['POST', 'PATCH'], url: '/api/backend/*', handler: record('backend') });
+}
+
+/** The device-auth stand-in: sets the scope the real onRequest device hook sets before the lock. */
+function authenticateAs(app: FastifyInstance, tenantId: string, locationId: string): void {
+  app.addHook('onRequest', async (request) => {
+    (request as any).tenantId = tenantId;
+    (request as any).locationId = locationId;
+  });
+}
+
+async function lockedGateway(config: Partial<Config>, reached: string[]): Promise<FastifyInstance> {
+  const lock = new HardLockManager(config as Config, { isPaidOrder } as any, silent);
+  vi.spyOn(lock, 'getHardLockState').mockResolvedValue({
+    isLocked: true,
+    reason: 'zaključano',
+    reasonCode: 'ENTITLEMENT_EXPIRED',
+    allowlistedActions: [],
+  });
+  const app = createGateway(config as Config, silent);
+  authenticateAs(app, 't1', 'l1');
+  // The very function main.ts calls, so the hooks under test are the production ones.
+  installHardLock(app, lock);
+  routesFor(app, reached);
   await app.ready();
   return app;
 }
@@ -96,15 +115,27 @@ describe('hard lock: bypass attempts', () => {
   it.each([
     { documentType: 'kitchen_ticket', payload: 'AA==' },
     { documentType: 'kitchen_ticket', action: 'print_receipt' },
-    { documentType: ['receipt'] },
-    { documentType: 'Receipt' },
+    // A client-supplied type proves nothing: the paid bill's id with another type is refused,
+    { documentType: 'kitchen_ticket', documentId: 'o-paid', printerId: 'kitchen' },
+    { documentType: ['receipt'], documentId: 'o-paid' },
+    { documentType: 'Receipt', documentId: 'o-paid' },
+    // and a receipt for a document that is no paid bill of this till's location is refused.
+    { documentType: 'receipt', documentId: 'made-up', printerId: 'kitchen', payload: 'AA==' },
+    { documentType: 'receipt', documentId: 'o-paid-elsewhere' },
+    { documentType: 'receipt', documentId: 'o-paid-other-tenant' },
+    { documentType: 'receipt', documentId: ['o-paid'] },
+    { documentType: 'receipt', documentId: '' },
+    { documentType: 'receipt' },
     {},
-  ])('POST /print/jobs prints receipts only while locked: body %j', async (body) => {
-    const res = await app.inject({ method: 'POST', url: '/print/jobs', payload: body });
-    expect(res.statusCode).toBe(423);
-    expect(res.json().message).toMatch(/samo račun/);
-    expect(reached).toEqual([]);
-  });
+  ])(
+    'POST /print/jobs prints the receipt of a paid bill only while locked: body %j',
+    async (body) => {
+      const res = await app.inject({ method: 'POST', url: '/print/jobs', payload: body });
+      expect(res.statusCode).toBe(423);
+      expect(res.json().message).toMatch(/samo račun/);
+      expect(reached).toEqual([]);
+    }
+  );
 
   it('POST /print/jobs without a body is refused too', async () => {
     const res = await app.inject({ method: 'POST', url: '/print/jobs' });
@@ -112,14 +143,29 @@ describe('hard lock: bypass attempts', () => {
     expect(reached).toEqual([]);
   });
 
-  it('a receipt print passes while locked', async () => {
+  it('the receipt of a paid bill of this location passes while locked', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/print/jobs',
-      payload: { documentType: 'receipt', documentId: 'o-1' },
+      payload: { documentType: 'receipt', documentId: 'o-paid' },
     });
     expect(res.statusCode).toBe(200);
     expect(reached).toEqual(['print']);
+  });
+
+  it('a tenant or location in the body does not widen the device scope', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/print/jobs',
+      payload: {
+        documentType: 'receipt',
+        documentId: 'o-paid-other-tenant',
+        tenantId: 't2',
+        locationId: 'l1',
+      },
+    });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
   });
 
   it.each([
@@ -145,8 +191,35 @@ describe('hard lock: bypass attempts', () => {
     expect(reached).toEqual([name]);
   });
 
+  it('the manager assertion approve-local needs can be fetched while locked', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/backend/auth/gateway-assertion' });
+    expect(res.statusCode).toBe(200);
+    expect(reached).toEqual(['backend']);
+  });
+
+  it('an open QR bill can be adopted while locked, a new order cannot', async () => {
+    const adopt = await app.inject({ method: 'POST', url: '/orders/o-qr/adopt' });
+    expect(adopt.statusCode).toBe(200);
+    expect(reached).toEqual(['adopt-order']);
+    const create = await app.inject({ method: 'POST', url: '/orders' });
+    expect(create.statusCode).toBe(423);
+    expect(reached).toEqual(['adopt-order']);
+  });
+
   it.each([
-    '/api/backend/auth/gateway-assertion',
+    '/orders/o-qr/adopt/extra',
+    '/orders/adopt',
+    '/api/orders/o-qr/adopt',
+    '/api/backend/orders/o-qr/adopt',
+    '/api/backend/auth/gateway-assertion/extra',
+    '/api/backend/auth/gateway-assertions',
+  ])('only the exact adopt and assertion paths are exempt: POST %s', async (url) => {
+    const res = await app.inject({ method: 'POST', url });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+  });
+
+  it.each([
     '/api/backend/auth/approval-assertion',
     '/api/backend/employees',
     '/api/backend/auth/login/discover',
@@ -156,15 +229,22 @@ describe('hard lock: bypass attempts', () => {
     expect(reached).toEqual([]);
   });
 
-  // The path-ending [^/]+ of an allow-listed route would accept '..', so it is the dot-segment
-  // rule in cleanPathname that must refuse these. light-my-request resolves dot segments before
-  // the server sees them, but a raw socket does not: feed the raw URL to the middleware.
+  // The [^/]+ of an allow-listed or exempt route accepts '..', '.', '%2e%2e', 'a;b' and 'a\\b',
+  // so each URL below MATCHES a rule's regex on its own; only the cleanPathname check in the
+  // lock refuses it. Delete that check and every case here is let through. light-my-request
+  // resolves dot segments before the server sees them, a raw socket does not: feed the raw URL
+  // to the middleware.
   it.each([
     '/orders/../payments',
     '/orders/./payments',
-    '/api/backend/orders/../close',
-    '/api/backend/orders/./close',
-  ])('a raw dot-segment path never reaches an allow-listed route: POST %s', async (url) => {
+    '/orders/../adopt',
+    '/orders/%2e%2e/payments',
+    '/orders/a;b/payments',
+    '/orders/a\\b/adopt',
+    '/api/pairing/requests/../approve-local',
+    '/api/pairing/requests/%2e%2e/approve-local',
+    '/api/pairing/requests/a;b/approve-local',
+  ])('a raw ambiguous path never reaches an allow-listed route: POST %s', async (url) => {
     const lock = new HardLockManager({} as Config, {} as any, silent);
     vi.spyOn(lock, 'getHardLockState').mockResolvedValue({ isLocked: true } as any);
     const reply = { code: vi.fn(() => ({ send: vi.fn() })) };
@@ -255,13 +335,10 @@ describe('hard lock: bypass attempts', () => {
     expect(reached).toEqual(['get-pairing-x']);
   });
 
-  it.each([
-    ['POST', '/orders/o-1/payments'],
-    ['POST', '/api/backend/orders/o-1/close'],
-  ])('finishing an open bill passes while locked: %s %s', async (method, url) => {
-    const res = await app.inject({ method: method as 'POST', url });
+  it('paying an open bill passes while locked', async () => {
+    const res = await app.inject({ method: 'POST', url: '/orders/o-1/payments' });
     expect(res.statusCode).toBe(200);
-    expect(reached).toHaveLength(1);
+    expect(reached).toEqual(['pay']);
   });
 
   it.each([
@@ -276,6 +353,8 @@ describe('hard lock: bypass attempts', () => {
     ['POST', '/api/backend/orders/o-1/close/extra'],
     ['POST', '/api/backend/payments/p-1/void'],
     ['PATCH', '/api/backend/orders/o-1/close'],
+    // The till never calls cloud-api's close (it pays through the gateway), so it is not exempt.
+    ['POST', '/api/backend/orders/o-1/close'],
   ])('new orders, item changes and other writes stay locked: %s %s', async (method, url) => {
     const res = await app.inject({ method: method as 'POST', url });
     expect(res.statusCode).toBe(423);
@@ -339,7 +418,7 @@ describe('hard lock: allow-list by route', () => {
     const print = await app.inject({
       method: 'POST',
       url: '/print/jobs',
-      payload: { documentType: 'receipt' },
+      payload: { documentType: 'receipt', documentId: 'o-paid' },
     });
     expect(print.statusCode).toBe(200);
     await app.close();
@@ -350,6 +429,91 @@ describe('hard lock: allow-list by route', () => {
     expect(lock.isActionAllowed('close_order')).toBe(true);
     expect(lock.isActionAllowed('print-receipt')).toBe(true);
     expect(lock.isActionAllowed('create_fiscal')).toBe(false);
+  });
+});
+
+describe('hard lock: fail closed and wiring', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const clock = { isRollbackSuspected: () => false, getLastTrustedTime: () => null };
+
+  async function gatewayWith(licence: { evaluate: () => never }, reached: string[]) {
+    const lock = new HardLockManager({} as Config, { licence, clock, isPaidOrder }, silent);
+    const app = createGateway({} as Config, silent);
+    authenticateAs(app, 't1', 'l1');
+    installHardLock(app, lock);
+    routesFor(app, reached);
+    await app.ready();
+    return app;
+  }
+
+  const boom = {
+    evaluate: (): never => {
+      throw new Error('licence store unreadable');
+    },
+  };
+
+  it.each([
+    ['POST', '/orders'],
+    ['POST', '/orders/o-1/payments'],
+    ['POST', '/print/jobs'],
+    ['POST', '/api/backend/auth/login'],
+  ])(
+    'a licence evaluation that throws refuses the request, never lets it through: %s %s',
+    async (method, url) => {
+      const reached: string[] = [];
+      const app = await gatewayWith(boom, reached);
+      const res = await app.inject({
+        method: method as 'POST',
+        url,
+        payload: { documentType: 'receipt', documentId: 'o-paid' },
+      });
+      expect(res.statusCode).toBeGreaterThanOrEqual(400);
+      expect(reached).toEqual([]);
+      await app.close();
+    }
+  );
+
+  it('negative control: the same gateway with a valid licence lets a new order through', async () => {
+    const reached: string[] = [];
+    const valid = {
+      evaluate: () => ({ activated: true, state: 'VALID' }) as never,
+    };
+    const app = await gatewayWith(valid, reached);
+    const res = await app.inject({ method: 'POST', url: '/orders' });
+    expect(res.statusCode).toBe(200);
+    expect(reached).toEqual(['create-order']);
+    await app.close();
+  });
+
+  it('a locked gateway with no paid-bill lookup prints nothing (fail closed)', async () => {
+    const reached: string[] = [];
+    const lock = new HardLockManager({} as Config, {} as any, silent);
+    vi.spyOn(lock, 'getHardLockState').mockResolvedValue({ isLocked: true } as any);
+    const app = createGateway({} as Config, silent);
+    authenticateAs(app, 't1', 'l1');
+    installHardLock(app, lock);
+    routesFor(app, reached);
+    await app.ready();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/print/jobs',
+      payload: { documentType: 'receipt', documentId: 'o-paid' },
+    });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+    await app.close();
+  });
+
+  // main.ts is not importable without starting the whole gateway, so the wiring is pinned in its
+  // source: the one function that installs both hook stages is called, after device auth has set
+  // the tenant the print check reads, and the hooks are not registered by hand any more.
+  it('main.ts installs the hard lock through installHardLock, after device auth', () => {
+    const main = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
+    const install = main.search(/installHardLock\(\s*gateway\s*,\s*hardLockManager\s*\)/);
+    expect(install).toBeGreaterThan(-1);
+    expect(install).toBeGreaterThan(main.indexOf('registerDeviceAuth('));
+    expect(main).not.toMatch(/hardLockMiddleware|hardLockPreHandler/);
   });
 });
 
