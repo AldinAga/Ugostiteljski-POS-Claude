@@ -4,7 +4,7 @@ import { useSecureStorage } from '../hooks/useSecureStorage';
 import { STORAGE_KEYS } from '../constants';
 import { authApi, type DiscoveredTenant } from '../api/authApi';
 import { apiClient } from '../api/client';
-import { clearSessionData } from '../utils/sessionReset';
+import { clearSessionData, endSession } from '../utils/sessionReset';
 import { registerPush, unregisterPush } from '../push/pushRegistration';
 import { expoPushDeps } from '../push/expoPushDeps';
 import { usePushStatus } from './PushStatusContext';
@@ -102,14 +102,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     async (opts?: { expired?: boolean }) => {
       tokensRef.current = null;
       demoProbeRef.current.reset();
-      try {
-        await removeItem(STORAGE_KEYS.AUTH_TOKENS);
-        await removeItem(STORAGE_KEYS.USER_DATA);
-      } catch (error) {
-        console.error('Error clearing storage:', error);
-      }
-      // Separate from the block above so a keychain error cannot skip it.
-      await clearSessionData();
+      await endSession(removeItem, [STORAGE_KEYS.AUTH_TOKENS, STORAGE_KEYS.USER_DATA]);
       setState({
         user: null,
         tokens: null,

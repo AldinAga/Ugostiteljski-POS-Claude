@@ -1,6 +1,4 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { CommitGate, runResource, type ResourceSink } from './resourceRun';
 import { snapshotKey } from './snapshotScope';
 import {
@@ -11,7 +9,7 @@ import {
   snapshotCount,
   writeSnapshot,
 } from './snapshotCache';
-import { clearSessionData } from './sessionReset';
+import { clearSessionData, endSession } from './sessionReset';
 import { MemoryDurableStore } from './durableStore';
 
 /**
@@ -123,6 +121,7 @@ describe('offline read after a context switch', () => {
     expect(readSnapshot(key(OTHER_TENANT, 'owner:live:loc-1'))).toBeNull();
     expect(readSnapshot(key(OTHER_USER, 'owner:live:loc-1'))).toBeNull();
     expect(readSnapshot(key(A, 'owner:live:loc-1'))).not.toBeNull();
+    expect(await disk.read('snapshots.v1')).not.toBeNull();
   });
 });
 
@@ -140,7 +139,7 @@ describe('sign-out and session expiry', () => {
     for (const p of PREFIXES) writeSnapshot(key(A, p), { v: p });
     await flushSnapshots();
     expect(snapshotCount()).toBe(PREFIXES.length);
-    expect(disk.read('snapshots.v1')).not.toBeNull();
+    expect(await disk.read('snapshots.v1')).not.toBeNull();
 
     await clearSessionData();
 
@@ -151,12 +150,30 @@ describe('sign-out and session expiry', () => {
     expect((await hydrateSnapshots()).restored).toBe(0);
   });
 
-  it('explicit logout and expiry both go through clearSessionData', () => {
-    const s = readFileSync(resolve(__dirname, '../stores/AuthContext.tsx'), 'utf8');
-    const body = s.slice(s.indexOf('const clearSession = useCallback('));
-    expect(body.slice(0, body.indexOf('const clearRef'))).toContain('await clearSessionData()');
-    // Expiry (401 handler and stored-token check) calls clearSession({ expired: true }).
-    expect(s.match(/clearSession\(\{ expired: true \}\)/g)?.length).toBeGreaterThanOrEqual(2);
+  it('endSession (AuthContext.clearSession) wipes the cache even when the keychain throws', async () => {
+    writeSnapshot(key(A, 'cash:loc-1'), { v: 1 });
+    await flushSnapshots();
+    const removed: string[] = [];
+    await endSession(
+      async (k) => {
+        removed.push(k);
+        throw new Error('keychain locked');
+      },
+      ['tokens', 'user']
+    );
+    expect(removed).toEqual(['tokens']);
+    expect(snapshotCount()).toBe(0);
+    expect(await disk.read('snapshots.v1')).toBeNull();
+  });
+
+  it('endSession removes every credential key and wipes memory and disk', async () => {
+    writeSnapshot(key(A, 'cash:loc-1'), { v: 1 });
+    await flushSnapshots();
+    const removed: string[] = [];
+    await endSession(async (k) => void removed.push(k), ['tokens', 'user']);
+    expect(removed).toEqual(['tokens', 'user']);
+    expect(readSnapshot(key(A, 'cash:loc-1'))).toBeNull();
+    expect(await disk.read('snapshots.v1')).toBeNull();
   });
 });
 

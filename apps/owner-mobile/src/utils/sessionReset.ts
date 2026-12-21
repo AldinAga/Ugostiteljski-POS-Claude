@@ -39,3 +39,20 @@ export async function clearSessionData(): Promise<void> {
   clearSessionScopedPreferences();
   await Promise.all([flushSnapshots(), flushPreferences()]);
 }
+
+/**
+ * Sign-out / expiry teardown shared by AuthContext.clearSession: forget the
+ * stored credentials, then wipe the cache. The wipe is outside the try so a
+ * keychain error cannot skip it.
+ */
+export async function endSession(
+  removeItem: (key: string) => Promise<void>,
+  keys: string[]
+): Promise<void> {
+  try {
+    for (const k of keys) await removeItem(k);
+  } catch (error) {
+    console.error('Error clearing storage:', error);
+  }
+  await clearSessionData();
+}
