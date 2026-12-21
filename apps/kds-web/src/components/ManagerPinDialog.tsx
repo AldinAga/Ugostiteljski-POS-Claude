@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { managerPinApi } from '@/api/endpoints';
 import { cloudFailureMessage, PIN_CLOUD_UNREACHABLE_MESSAGE } from '@/utils/deviceRejected';
+import { licenceLockOf, LICENCE_LOCK_MESSAGES } from '@/utils/licenceLock';
+import { useKDSStore } from '@/stores/kdsStore';
 import styles from './ManagerPinDialog.module.css';
 
 export const PIN_REFUSED_MESSAGE = 'Ovaj PIN nema dozvolu za ovu radnju.';
@@ -14,6 +16,24 @@ interface Props {
   /** Called once the cloud says this PIN belongs to a manager. */
   onAllowed: () => void;
   onCancel: () => void;
+}
+
+/** Keeps Tab inside the dialog: from the last control it goes to the first, and back. */
+function trapTab(event: React.KeyboardEvent<HTMLFormElement>) {
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')
+  );
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (!first || !last) return;
+  const active = document.activeElement;
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 /**
@@ -60,10 +80,14 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
         | undefined;
       const locked = response?.status === 429;
       const message = data?.message ?? data?.error?.message;
+      const licenceLock = licenceLockOf(err);
+      if (licenceLock) useKDSStore.getState().setLicenceLocked(licenceLock);
       setError(
-        locked && message
-          ? message
-          : (cloudFailureMessage(err, PIN_CLOUD_UNREACHABLE_MESSAGE) ?? PIN_CHECK_FAILED_MESSAGE)
+        licenceLock
+          ? LICENCE_LOCK_MESSAGES[licenceLock]
+          : locked && message
+            ? message
+            : (cloudFailureMessage(err, PIN_CLOUD_UNREACHABLE_MESSAGE) ?? PIN_CHECK_FAILED_MESSAGE)
       );
       setPin('');
     } finally {
@@ -80,6 +104,7 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
         aria-labelledby={titleId}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && !checking) onCancel();
+          if (event.key === 'Tab') trapTab(event);
         }}
         onSubmit={(event) => {
           event.preventDefault();

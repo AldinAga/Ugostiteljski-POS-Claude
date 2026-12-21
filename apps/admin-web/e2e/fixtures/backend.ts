@@ -88,6 +88,19 @@ export class Backend {
     body: { message: 'no balances scenario set' },
   });
 
+  /** GET /modules and GET /licence/status answers, chosen per test (hooks/useModules.ts, useLicenceStatus.ts). */
+  modulesAnswer: () => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no modules scenario set' },
+  });
+  licenceAnswer: () => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no licence scenario set' },
+  });
+
+  /** Non-null: GET /auth/me answers this status (e.g. 403 when the entitlement withholds a module). */
+  authMeFailure: number | null = null;
+
   /** The till pulled the requested value (gateway sync): appliedVersion catches up. */
   tillApplies() {
     if (this.threshold) {
@@ -114,6 +127,7 @@ export class Backend {
     const now = new Date().toISOString();
 
     if (path === '/auth/me') {
+      if (this.authMeFailure !== null) return fail(this.authMeFailure, 'Forbidden');
       return json(200, {
         id: 'emp-e2e',
         firstName: 'Test',
@@ -126,6 +140,7 @@ export class Backend {
           'analytics.reports.view',
           'orders.read',
           'catalog.manage',
+          'tenancy.modules.manage',
         ],
         csrfToken: 'csrf-e2e',
         tenant: { isDemo: true },
@@ -140,6 +155,16 @@ export class Backend {
       return json(200, [
         { id: LOCATION_ID, tenantId: TENANT_ID, name: 'Centar', code: 'CEN', isActive: true },
       ]);
+    }
+
+    // ---- licence screens ----
+    if (path === '/modules' && method === 'GET') {
+      const a = this.modulesAnswer();
+      return json(a.status, a.body);
+    }
+    if (path === '/licence/status' && method === 'GET') {
+      const a = this.licenceAnswer();
+      return json(a.status, a.body);
     }
 
     // ---- orders (receipt detail) ----

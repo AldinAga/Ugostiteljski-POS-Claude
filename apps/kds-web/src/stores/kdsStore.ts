@@ -1,7 +1,9 @@
 import { create } from 'zustand';
-import { BoardOrder, BoardResponse, BumpTarget } from '@/types/kds';
+import { BoardOrder, BoardResponse, BumpTarget, ItemStatus } from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
+import { licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
+import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
 
 interface KDSState {
   /** ID trenutne kuhinjske stanice. */
@@ -25,8 +27,17 @@ interface KDSState {
   lastUpdatedAt: number | null;
   /** ID-jevi stavki koje su trenutno u bump-u (onemogući dvostruki tap). */
   bumpingIds: string[];
+  /** Bump u letu: ciljni status + zadnji status koji je server javio (za rollback). */
+  pendingBumps: Record<string, { to: BumpTarget; from: ItemStatus }>;
   /** Prekid komunikacije → prikaži u UI. */
   error: string | null;
+  /**
+   * Licenca istekla/nije aktivirana: iz 402 (LicenceGuard) ili iz /licence/status. Skida se samo
+   * kad status kaže VALID/GRACE ili kad jedan upis (bump/recall) uspe, ne uspešnim čitanjem.
+   */
+  licenceLocked: LicenceLock | null;
+  /** Board na ekranu je sačuvani snimak (vreme snimka), ne živo stanje. */
+  cachedAt: number | null;
 
   setStation: (station: {
     id: string;
@@ -38,6 +49,9 @@ interface KDSState {
   setConnected: (connected: boolean) => void;
   setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
+  setLicenceLocked: (lock: LicenceLock | null) => void;
+  /** Prazan board, živo čitanje odbijeno: prikaži poslednji sačuvani snimak ako ga ima. */
+  restoreCachedBoard: () => void;
   /** Zamijeni cijeli board (poll / ws board:sync). */
   setBoard: (board: BoardResponse) => void;
   /** Optimistički bump stavke; pri grešci vraća prethodni status. */
@@ -52,6 +66,22 @@ interface KDSState {
   recallItem: (orderId: string, itemId: string, reason?: string) => Promise<void>;
 }
 
+/** Sortiraj narudžbe: starije prvo (najduže čekanje), urgent prvi. */
+function sortOrders(orders: BoardOrder[]): BoardOrder[] {
+  return [...orders].sort((a, b) => {
+    const aUrgent = a.type === 'urgent' ? 0 : 1;
+    const bUrgent = b.type === 'urgent' ? 0 : 1;
+    if (aUrgent !== bUrgent) return aUrgent - bUrgent;
+    return (a.elapsedSeconds ?? 0) - (b.elapsedSeconds ?? 0);
+  });
+}
+
+function finishBump(s: KDSState, itemId: string) {
+  const pendingBumps = { ...s.pendingBumps };
+  delete pendingBumps[itemId];
+  return { bumpingIds: s.bumpingIds.filter((id) => id !== itemId), pendingBumps };
+}
+
 export const useKDSStore = create<KDSState>()((set, get) => ({
   stationId: null,
   stationName: null,
@@ -62,7 +92,10 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   wsConnected: false,
   lastUpdatedAt: null,
   bumpingIds: [],
+  pendingBumps: {},
   error: null,
+  licenceLocked: null,
+  cachedAt: null,
 
   setStation: (station) =>
     set({
@@ -84,6 +117,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       wsConnected: false,
       lastUpdatedAt: null,
       bumpingIds: [],
+      pendingBumps: {},
+      cachedAt: null,
     }),
 
   setConnected: (connected) => set({ isConnected: connected }),
@@ -92,17 +127,36 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setError: (error) => set({ error }),
 
-  setBoard: (board) => {
-    const { orders } = board;
-    // Sortiraj narudžbe: starije prvo (najduže čekanje), urgent prvi.
-    const sorted = [...orders].sort((a, b) => {
-      const aUrgent = a.type === 'urgent' ? 0 : 1;
-      const bUrgent = b.type === 'urgent' ? 0 : 1;
-      if (aUrgent !== bUrgent) return aUrgent - bUrgent;
-      return (a.elapsedSeconds ?? 0) - (b.elapsedSeconds ?? 0);
-    });
+  setLicenceLocked: (lock) => set({ licenceLocked: lock }),
 
+  restoreCachedBoard: () => {
+    const s = get();
+    const cached = loadBoardCache<BoardResponse>(boardCacheKey(s.locationId, s.stationId));
+    if (!cached || !Array.isArray(cached.data.orders)) return;
+    set({
+      orders: sortOrders(cached.data.orders),
+      cachedAt: cached.savedAt,
+      stationName: cached.data.station?.name ?? s.stationName,
+    });
+  },
+
+  setBoard: (board) => {
     const prev = get();
+    // A snapshot older than an unconfirmed bump must not undo the cook's tap: keep the optimistic
+    // status, but remember what the server said so a failed bump rolls back to that, not to a
+    // status captured before the snapshot.
+    const pendingBumps = { ...prev.pendingBumps };
+    const orders = board.orders.map((o) => ({
+      ...o,
+      items: o.items.map((i) => {
+        const pending = pendingBumps[i.id];
+        if (!pending) return i;
+        pendingBumps[i.id] = { ...pending, from: i.status };
+        return { ...i, status: pending.to };
+      }),
+    }));
+    const sorted = sortOrders(orders);
+
     const prevOrderIds = new Set(prev.orders.map((o) => o.orderId));
     const newOrderIds = new Set(sorted.map((o) => o.orderId));
 
@@ -115,12 +169,15 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
     set({
       orders: sorted,
+      pendingBumps,
       lastUpdatedAt: Date.now(),
       stationName: board.station?.name ?? prev.stationName,
       stationCode: board.station?.code ?? prev.stationCode,
       error: null,
+      cachedAt: null,
       isConnected: true,
     });
+    saveBoardCache(boardCacheKey(prev.locationId, prev.stationId), board);
 
     // Zvuk/alarm samo za stvarne promjene nakon inicijalnog učitavanja.
     if ((incoming.length > 0 || removedCount > 0) && prev.lastUpdatedAt !== null) {
@@ -147,6 +204,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // Optimistička promjena + označi kao u bump-u.
     set((s) => ({
       bumpingIds: [...s.bumpingIds, itemId],
+      pendingBumps: { ...s.pendingBumps, [itemId]: { to: toStatus, from: fromStatus } },
       orders: s.orders.map((o) =>
         o.orderId === orderId
           ? {
@@ -161,22 +219,28 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
-      // Poništi optimističku promjenu.
-      set((s) => ({
-        orders: s.orders.map((o) =>
-          o.orderId === orderId
-            ? {
-                ...o,
-                items: o.items.map((i) => (i.id === itemId ? { ...i, status: fromStatus } : i)),
-              }
-            : o
-        ),
-      }));
-      set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
+      const lock = licenceLockOf(err);
+      if (lock) set({ licenceLocked: lock });
+      // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
+      set((s) => {
+        const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
+        return {
+          orders: s.orders.map((o) =>
+            o.orderId === orderId
+              ? {
+                  ...o,
+                  items: o.items.map((i) => (i.id === itemId ? { ...i, status: rollbackTo } : i)),
+                }
+              : o
+          ),
+        };
+      });
+      set((s) => finishBump(s, itemId));
       return;
     }
 
-    set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
+    // The cloud accepted a write, so whatever locked the screen is over.
+    set((s) => ({ ...finishBump(s, itemId), licenceLocked: null }));
   },
 
   recallItem: async (orderId, itemId, reason) => {
@@ -186,6 +250,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     set((s) => ({ bumpingIds: [...s.bumpingIds, itemId] }));
     try {
       await boardApi.recall(itemId, { orderId, reason });
+      set({ licenceLocked: null });
       // No optimistic local mutation — the item lives in `readyItems`, and
       // the next board:sync/poll (triggered server-side by the recall's own
       // board-changed event) will move it back into `items`. Trying to
@@ -193,6 +258,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       // on the client for a case (recall) that isn't on the hot path.
     } catch (err) {
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });
+      const lock = licenceLockOf(err);
+      if (lock) set({ licenceLocked: lock });
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }

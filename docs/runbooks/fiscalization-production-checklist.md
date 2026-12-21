@@ -14,7 +14,7 @@ proves wiring and rules, not the PFR.
 ## What exists
 
 - A gateway fiscal flow with a mock provider and an HTTP provider that wraps `PfrHttpProvider`
-  from `@platform/fiscal-rs` 0.1.1 (`apps/site-gateway/src/components/fiscal/http-provider.ts`).
+  from `@platform/fiscal-rs` 0.1.2 (`apps/site-gateway/src/components/fiscal/http-provider.ts`).
 - Sale, storno, copy, advance, offline retry queue (5 tries, backoff from 3 s), error mapping and
   cloud mirror for analytics. Storno above a per-location threshold needs supervisor approval; the
   threshold is set in the cloud and pulled by the gateway.

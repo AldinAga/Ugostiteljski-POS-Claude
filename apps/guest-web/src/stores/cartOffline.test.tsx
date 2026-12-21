@@ -1,0 +1,154 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const post = vi.fn();
+vi.mock('@/api/client', () => ({ apiClient: { post: (...a: unknown[]) => post(...a) } }));
+
+const { useCartStore } = await import('./cart');
+const { useSessionStore } = await import('./session');
+const { useNetworkStore } = await import('./network');
+const { OfflineBar } = await import('@/components/OfflineBar');
+const { MESSAGES, LANGS, setLang } = await import('@/i18n');
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const session = (tableId: string) =>
+  ({
+    accessToken: 't' + tableId,
+    tenantId: 'ten',
+    locationId: 'loc',
+    tableId,
+    employeeId: 'emp',
+  }) as never;
+const product = { id: 'p1', name: 'Pivo', basePriceMinor: 300 } as never;
+const keyOf = (c: unknown[]) =>
+  (c[2] as { headers: Record<string, string> }).headers['Idempotency-Key'];
+const timeout = () => Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
+
+beforeEach(() => {
+  post.mockReset();
+  sessionStorage.clear();
+  setLang('sr');
+  useSessionStore.setState({ session: session('A') });
+  useCartStore.setState({ items: [], isSubmitting: false, error: null, lastOrderId: null });
+  useCartStore.getState().addProduct(product);
+});
+
+describe('cart persistence', () => {
+  it('survives a reload for the same table and not for another', async () => {
+    expect(JSON.parse(sessionStorage.getItem('guest-cart')!).items).toHaveLength(1);
+    vi.resetModules();
+    const fresh = await import('./cart');
+    expect(fresh.useCartStore.getState().items).toHaveLength(1);
+    useSessionStore.setState({ session: session('B') });
+    expect(useCartStore.getState().items).toHaveLength(0);
+  });
+});
+
+describe('retry with idempotency keys', () => {
+  it('reuses the same keys on retry, adds each line once, and uses new keys after success', async () => {
+    post
+      .mockResolvedValueOnce({ id: 'o1' }) // create
+      .mockResolvedValueOnce({}) // item
+      .mockRejectedValueOnce(timeout()); // send times out
+    await useCartStore.getState().submitOrder();
+    expect(useCartStore.getState().error).toBe(MESSAGES.sr['order.retry.network']);
+    expect(useCartStore.getState().items).toHaveLength(1);
+
+    post.mockResolvedValue({ id: 'o1' });
+    await useCartStore.getState().submitOrder();
+    const creates = post.mock.calls.filter((c) => c[0] === '/orders');
+    const sends = post.mock.calls.filter((c) => String(c[0]).endsWith('/send-to-kitchen'));
+    expect(post.mock.calls.filter((c) => String(c[0]).endsWith('/items'))).toHaveLength(1);
+    expect(sends).toHaveLength(2);
+    expect(keyOf(sends[0])).toBe(keyOf(sends[1]));
+    expect(creates.map(keyOf)).toHaveLength(1);
+    expect(useCartStore.getState().items).toHaveLength(0);
+
+    post.mockClear();
+    useCartStore.getState().addProduct(product);
+    await useCartStore.getState().submitOrder();
+    expect(keyOf(post.mock.calls.find((c) => c[0] === '/orders')!)).not.toBe(keyOf(creates[0]));
+  });
+
+  it('retries a timed-out create with the same key', async () => {
+    post.mockRejectedValueOnce(timeout());
+    await useCartStore.getState().submitOrder();
+    post.mockResolvedValue({ id: 'o1' });
+    await useCartStore.getState().submitOrder();
+    const creates = post.mock.calls.filter((c) => c[0] === '/orders');
+    expect(creates).toHaveLength(2);
+    expect(keyOf(creates[0])).toBe(keyOf(creates[1]));
+  });
+
+  it('uses a new key when the cart changed between attempts', async () => {
+    post.mockRejectedValueOnce(timeout());
+    await useCartStore.getState().submitOrder();
+    useCartStore.getState().addProduct(product);
+    post.mockResolvedValue({ id: 'o2' });
+    await useCartStore.getState().submitOrder();
+    const creates = post.mock.calls.filter((c) => c[0] === '/orders');
+    expect(keyOf(creates[0])).not.toBe(keyOf(creates[1]));
+  });
+
+  it('against a server that dedupes by Idempotency-Key, a lost create response and a retry make one order', async () => {
+    // Fake server: the create is applied, then the response is lost. A request with no key can
+    // never be recognised as a retry, so it creates a second order -- the header is what matters.
+    const serverOrders = new Map<string, string>();
+    let created = 0;
+    let loseNextCreateResponse = true;
+    post.mockImplementation(
+      async (url: string, _body: unknown, cfg?: { headers?: Record<string, string> }) => {
+        if (url === '/orders') {
+          const key = cfg?.headers?.['Idempotency-Key'];
+          let id = key ? serverOrders.get(key) : undefined;
+          if (!id) {
+            id = `o${++created}`;
+            if (key) serverOrders.set(key, id);
+          }
+          if (loseNextCreateResponse) {
+            loseNextCreateResponse = false;
+            throw timeout();
+          }
+          return { id };
+        }
+        return {};
+      }
+    );
+    await useCartStore.getState().submitOrder();
+    await useCartStore.getState().submitOrder();
+    expect(created).toBe(1);
+  });
+
+  it('a double tap sends one request chain', async () => {
+    post.mockResolvedValue({ id: 'o1' });
+    const first = useCartStore.getState().submitOrder();
+    const second = useCartStore.getState().submitOrder();
+    await Promise.all([first, second]);
+    expect(post.mock.calls.filter((c) => c[0] === '/orders')).toHaveLength(1);
+  });
+});
+
+describe('offline bar and messages', () => {
+  it('is role=status, not alert, and only shown offline', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    useNetworkStore.setState({ online: true });
+    await act(async () => root.render(<OfflineBar />));
+    expect(host.querySelector('[role]')).toBeNull();
+    await act(async () => useNetworkStore.setState({ online: false }));
+    const bar = host.querySelector('.banner--offline')!;
+    expect(bar.getAttribute('role')).toBe('status');
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(bar.textContent).toBe(MESSAGES.sr['offline.banner']);
+    act(() => root.unmount());
+  });
+
+  it.each(['offline.banner', 'order.retry.network'] as const)('%s exists in sr/en/de', (key) => {
+    const texts = LANGS.map((l) => MESSAGES[l][key]);
+    texts.forEach((x) => expect(x.trim()).not.toBe(''));
+    expect(new Set(texts).size).toBe(3);
+  });
+});

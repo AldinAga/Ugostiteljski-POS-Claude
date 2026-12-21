@@ -64,7 +64,7 @@ export default function StockCountsTab({
             <select
               value={warehouseId}
               onChange={(e) => setWarehouseId(e.target.value)}
-              className="min-h-10 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-11 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
             >
               <option value="">Izaberite skladište</option>
               {warehouses.map((w) => (
@@ -76,7 +76,7 @@ export default function StockCountsTab({
           </label>
           <button
             type="submit"
-            className="btn-primary min-h-10"
+            className="btn-primary min-h-11"
             disabled={!warehouseId || create.isPending}
           >
             Pokreni popis
@@ -111,7 +111,7 @@ export default function StockCountsTab({
               <button
                 type="button"
                 aria-label={`Otvori popis: ${nameOf(c.warehouseId)}`}
-                className="rounded border px-3 py-1 min-h-10 dark:border-gray-600"
+                className="rounded border px-3 py-1 min-h-11 dark:border-gray-600"
                 onClick={() => setOpen(c)}
               >
                 Otvori

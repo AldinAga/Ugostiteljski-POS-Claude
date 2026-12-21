@@ -2,6 +2,9 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expoApi } from '@/api/endpoints';
 import { EXPO_POLL_INTERVAL_MS, useExpoSync } from './useExpoSync';
+import { useKDSStore } from '@/stores/kdsStore';
+import { useAuthStore } from '@/stores/authStore';
+import { LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 
 vi.mock('@/api/endpoints', () => ({ expoApi: { get: vi.fn() } }));
 
@@ -64,5 +67,64 @@ describe('useExpoSync', () => {
     await tick();
     expect(get).toHaveBeenCalledTimes(1);
     expect(result.current.orders).toEqual([]);
+  });
+});
+
+describe('useExpoSync under the licence lock (402)', () => {
+  const refused = (code = 'subscription_expired') => ({
+    response: { status: 402, data: { statusCode: 402, message: 'x', code } },
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    useKDSStore.setState({ licenceLocked: null });
+    useAuthStore.setState({ user: null });
+  });
+
+  it('keeps the orders, raises the licence banner instead of "Nema veze", and slows to 60 s', async () => {
+    get.mockResolvedValueOnce(feed('A'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+
+    get.mockRejectedValue(refused('no_entitlement'));
+    await tick();
+    expect(useKDSStore.getState().licenceLocked).toBe('none');
+    expect(result.current.error).toBeNull();
+    expect(result.current.refused).toBe(true);
+    expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+
+    // No 3 s retry storm against a cloud that answers 402 to everything.
+    const calls = get.mock.calls.length;
+    await tick();
+    await tick();
+    expect(get).toHaveBeenCalledTimes(calls);
+    await act(async () => {
+      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    });
+    expect(get).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it('after a restart shows the last saved snapshot, labelled, when the read is refused', async () => {
+    useAuthStore.setState({ user: { tenantId: 't1' } as never });
+    get.mockResolvedValueOnce(feed('A', 'B'));
+    const first = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    first.unmount();
+
+    get.mockRejectedValue(refused());
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(result.current.orders.map((o) => o.orderId)).toEqual(['A', 'B']);
+    expect(result.current.cachedAt).not.toBeNull();
+    expect(result.current.lastUpdatedAt).toBeNull();
+
+    get.mockResolvedValue(feed('C'));
+    await act(async () => {
+      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    });
+    expect(result.current.orders.map((o) => o.orderId)).toEqual(['C']);
+    expect(result.current.cachedAt).toBeNull();
   });
 });
