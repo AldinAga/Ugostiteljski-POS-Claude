@@ -145,7 +145,7 @@ function StaffView() {
           ? pinErrorMessage(err, '')
           : err instanceof Error
             ? err.message
-            : 'Spremanje zaposlenika nije uspelo.'
+            : 'Čuvanje zaposlenika nije uspelo.'
       );
     }
   }
@@ -375,7 +375,7 @@ function StaffView() {
 
           <div className="md:col-span-2">
             <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Spremanje…' : editing ? 'Spremi izmene' : 'Kreiraj zaposlenika'}
+              {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Kreiraj zaposlenika'}
             </button>
           </div>
         </form>

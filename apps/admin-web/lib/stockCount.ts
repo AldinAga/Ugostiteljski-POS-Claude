@@ -36,7 +36,7 @@ export function stockCountErrorMessage(err: unknown, action: StockCountAction = 
   if (status === 404) {
     if (action === 'line') {
       return /product/i.test(message)
-        ? 'Artikl nije pronađen.'
+        ? 'Artikal nije pronađen.'
         : 'Popis nije pronađen. Osvežite stranicu.';
     }
     return 'Popis nije pronađen ili više nije u stanju za ovu radnju. Osvežite stranicu.';

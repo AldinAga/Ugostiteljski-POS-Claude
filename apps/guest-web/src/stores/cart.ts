@@ -4,6 +4,7 @@ import { useSessionStore } from '@/stores/session';
 import { t, useLangStore } from '@/i18n';
 import { clearLastOrder, loadLastOrder, saveLastOrder } from '@/stores/lastOrder';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { cartSource, loadCart, saveCart } from '@/stores/cartPersist';
 import type { Product } from '@/stores/catalog';
 import { modifierDeltaMinor, type CartModifier } from '@/utils/modifierSelection';
 
@@ -48,8 +49,28 @@ function serverMessage(err: unknown): string | undefined {
   return typeof message === 'string' && message.trim() ? message : undefined;
 }
 
+/**
+ * One order attempt: the keys and progress are reused by every retry of the SAME cart, so a
+ * timeout followed by a retry replays the server's cached create/send instead of opening a
+ * second order. add-item has no server key, so `added` stops a retry from adding lines twice.
+ * Kept in memory only: after a reload the guest starts a fresh attempt (shortcut: a reload
+ * between create and send can leave one orphan order; upgrade by persisting the attempt).
+ */
+interface Attempt {
+  sig: string;
+  createKey: string;
+  sendKey: string;
+  orderId: string | null;
+  added: number;
+}
+let attempt: Attempt | null = null;
+
+// Any change to the cart (lines, quantity, note, modifiers) yields a new signature, hence a new attempt.
+const cartSignature = (items: GuestCartItem[]) =>
+  JSON.stringify(items.map((i) => [i.id, i.productId, i.quantity, i.note, i.modifiers]));
+
 export const useCartStore = create<CartState>((set, get) => ({
-  items: [],
+  items: loadCart(cartSource(useSessionStore.getState().session)),
   isSubmitting: false,
   error: null,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
@@ -131,25 +152,43 @@ export const useCartStore = create<CartState>((set, get) => ({
   // doesn't expect it would be harmless, but matching the server's actual contract exactly
   // (not "every write gets a key, just in case") is the point.
   submitOrder: async () => {
+    // One request chain in flight; a double tap must not start a second one.
+    if (get().isSubmitting) return;
     const { items } = get();
     const session = useSessionStore.getState().session;
     if (!session || items.length === 0) return;
 
+    const sig = cartSignature(items);
+    if (!attempt || attempt.sig !== sig) {
+      attempt = {
+        sig,
+        createKey: newIdempotencyKey(),
+        sendKey: newIdempotencyKey(),
+        orderId: null,
+        added: 0,
+      };
+    }
+    const a = attempt;
+
     set({ isSubmitting: true, error: null });
     try {
-      const order = await apiClient.post<OrderCreateResponse>(
-        '/orders',
-        {
-          locationId: session.locationId,
-          tableId: session.tableId,
-          type: 'dine_in',
-          employeeId: session.employeeId,
-        },
-        { headers: { 'Idempotency-Key': newIdempotencyKey() } }
-      );
+      if (!a.orderId) {
+        const order = await apiClient.post<OrderCreateResponse>(
+          '/orders',
+          {
+            locationId: session.locationId,
+            tableId: session.tableId,
+            type: 'dine_in',
+            employeeId: session.employeeId,
+          },
+          { headers: { 'Idempotency-Key': a.createKey } }
+        );
+        a.orderId = order.id;
+      }
+      const orderId = a.orderId;
 
-      for (const item of items) {
-        await apiClient.post(`/orders/${order.id}/items`, {
+      for (const item of items.slice(a.added)) {
+        await apiClient.post(`/orders/${orderId}/items`, {
           productId: item.productId,
           productName: item.productName,
           quantity: item.quantity,
@@ -158,16 +197,18 @@ export const useCartStore = create<CartState>((set, get) => ({
           ...(item.note.trim() ? { note: item.note.trim() } : {}),
           employeeId: session.employeeId,
         });
+        a.added += 1;
       }
 
       await apiClient.post(
-        `/orders/${order.id}/send-to-kitchen`,
+        `/orders/${orderId}/send-to-kitchen`,
         { employeeId: session.employeeId },
-        { headers: { 'Idempotency-Key': newIdempotencyKey() } }
+        { headers: { 'Idempotency-Key': a.sendKey } }
       );
 
-      saveLastOrder(order.id, session.accessToken);
-      set({ items: [], isSubmitting: false, lastOrderId: order.id });
+      attempt = null;
+      saveLastOrder(orderId, session.accessToken);
+      set({ items: [], isSubmitting: false, lastOrderId: orderId });
     } catch (err) {
       // The server's own (Serbian) sentence when it gave one -- e.g. „Porudžbinu sada vodi
       // konobar — pozovite konobara“ once a till has taken the table over; the "Pozovi
@@ -175,11 +216,18 @@ export const useCartStore = create<CartState>((set, get) => ({
       // The server's sentences are Serbian only and carry no code to map, so other languages get
       // the generic text rather than a Serbian sentence in the middle of an English page.
       const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
-      set({ isSubmitting: false, error: fromServer ?? t('cart.submitFailed') });
+      // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
+      // and say a retry is safe. Same keys go out next time.
+      const noResponse = !(err as { response?: unknown } | null)?.response;
+      set({
+        isSubmitting: false,
+        error: fromServer ?? t(noResponse ? 'order.retry.network' : 'cart.submitFailed'),
+      });
     }
   },
 
   reset: () => {
+    attempt = null;
     clearLastOrder();
     set({ items: [], error: null, lastOrderId: null });
   },
@@ -189,6 +237,16 @@ export const useCartStore = create<CartState>((set, get) => ({
 useSessionStore.subscribe((state) => {
   if (!state.session) {
     clearLastOrder();
-    useCartStore.setState({ lastOrderId: null });
+    useCartStore.setState({ lastOrderId: null, items: [] });
+    attempt = null;
+  } else {
+    // A different table/tenant gets an empty cart; the same one gets its saved lines back.
+    useCartStore.setState({ items: loadCart(cartSource(state.session)) });
   }
+});
+
+// Persist the cart per table/tenant so a reload or a dropped connection never loses it.
+useCartStore.subscribe((state, prev) => {
+  if (state.items !== prev.items)
+    saveCart(cartSource(useSessionStore.getState().session), state.items);
 });

@@ -65,4 +65,25 @@ describe('Station', () => {
     );
     expect(screen.getByRole('link', { name: 'Expo' })).toHaveAttribute('href', '/expo');
   });
+
+  it('renders no <main> of its own (Layout supplies the only one)', () => {
+    useKDSStore.setState({
+      orders: [
+        {
+          orderId: 'o1',
+          orderNumber: '1',
+          status: 'sent',
+          type: 'normal',
+          elapsedSeconds: 5,
+          items: [],
+          readyItems: [],
+        },
+      ],
+      isConnected: true,
+      lastUpdatedAt: Date.now(),
+    } as never);
+    renderStation();
+    expect(screen.getByText('#1')).toBeInTheDocument();
+    expect(screen.queryByRole('main')).toBeNull();
+  });
 });

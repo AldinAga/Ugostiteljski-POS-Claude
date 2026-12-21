@@ -254,7 +254,7 @@ export default function StockCountScreen({
             <thead>
               <tr className="border-b text-gray-600 dark:text-gray-300">
                 <th scope="col" className="min-w-[6.5rem] py-2 pr-3">
-                  Artikl
+                  Artikal
                 </th>
                 <th scope="col" className="pr-3">
                   Sistem

@@ -19,6 +19,8 @@ export interface GuestSession {
   branding?: GuestBranding;
   /** Central-admin demo tenant. Optional: sessions stored before this field lack it. */
   isDemo?: boolean;
+  /** Menu feature flags from GET /guest/session; absent means OFF. */
+  menu?: { showAllergens?: boolean; showDescriptions?: boolean };
 }
 
 interface SessionState {

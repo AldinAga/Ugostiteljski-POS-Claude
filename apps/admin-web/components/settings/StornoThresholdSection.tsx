@@ -176,7 +176,7 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
         </div>
       ) : (
         <p className="text-sm text-gray-600 dark:text-gray-300">
-          Za izmenu je potrebno ovlaštenje <code>settings.manage</code>.
+          Za izmenu je potrebno ovlašćenje <code>settings.manage</code>.
         </p>
       )}
     </form>
