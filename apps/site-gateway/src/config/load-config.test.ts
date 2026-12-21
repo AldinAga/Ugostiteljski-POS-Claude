@@ -18,6 +18,9 @@ describe('loadConfig reads .env', () => {
     'LOG_LEVEL',
     'CENTRAL_ADMIN_URL',
     'NODE_ENV',
+    'FISCAL_PROFILE_7_API_KEY',
+    'GATEWAY_PUBLIC_URL',
+    'CLOUD_API_URL',
   ];
   const savedEnv: Record<string, string | undefined> = {};
   const savedCwd = process.cwd();
@@ -120,6 +123,40 @@ describe('loadConfig reads .env', () => {
     process.env.PORT = '4999';
 
     expect(loadConfig().PORT).toBe(4999);
+    expect(process.env.PORT).toBe('4999');
+  });
+
+  it('does not overwrite an empty variable already in the process (dotenv.config() semantics)', () => {
+    fs.writeFileSync(
+      path.join(dir, '.env'),
+      `DATA_DIR=${path.join(dir, 'd1').replace(/\\/g, '/')}\nGATEWAY_PUBLIC_URL=http://from-env\n`
+    );
+    process.chdir(dir);
+    process.env.GATEWAY_PUBLIC_URL = '';
+
+    loadConfig();
+
+    expect(process.env.GATEWAY_PUBLIC_URL).toBe('');
+  });
+
+  // Code outside loadConfig reads process.env directly: http-provider.ts resolves a fiscal profile's
+  // api_key_ref (FISCAL_PROFILE_<id>_API_KEY, written only to .env), lan-urls.ts reads
+  // GATEWAY_PUBLIC_URL. They only work if loadConfig puts .env values into process.env.
+  it('puts .env values, including keys the schema does not know, into process.env', () => {
+    fs.writeFileSync(
+      path.join(dir, '.env'),
+      [
+        `DATA_DIR=${path.join(dir, 'data').replace(/\\/g, '/')}`,
+        'FISCAL_PROFILE_7_API_KEY=secret-from-env',
+        'GATEWAY_PUBLIC_URL=http://192.168.1.10:3100',
+      ].join('\r\n')
+    );
+    process.chdir(dir);
+
+    loadConfig();
+
+    expect(process.env.FISCAL_PROFILE_7_API_KEY).toBe('secret-from-env');
+    expect(process.env.GATEWAY_PUBLIC_URL).toBe('http://192.168.1.10:3100');
   });
 
   it('falls back to the schema defaults when there is no .env file', () => {

@@ -233,12 +233,14 @@ function readDotenv(): Record<string, string> {
 }
 
 export function loadConfig(): Config {
-  // Later entries win: a variable already in the process beats the .env file.
-  const env = envSchema({
-    schema: ConfigSchema,
-    env: false,
-    data: [readDotenv(), process.env],
-  }) as EnvConfig;
+  // Same as dotenv.config() did under env-schema 6: the .env values go INTO process.env (never over
+  // a variable already there, even an empty one). Code outside this file reads process.env directly
+  // -- FISCAL_PROFILE_*_API_KEY (http-provider), GATEWAY_PUBLIC_URL (lan-urls), and applyCloudLink's
+  // "is CLOUD_API_URL already set" check -- and must keep seeing what the owner wrote in .env.
+  for (const [key, value] of Object.entries(readDotenv())) {
+    if (!Object.prototype.hasOwnProperty.call(process.env, key)) process.env[key] = value;
+  }
+  const env = envSchema({ schema: ConfigSchema }) as EnvConfig;
   assertInsecureParentAllowed(env);
   parseFiscalProduction(env.FISCAL_PRODUCTION);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
