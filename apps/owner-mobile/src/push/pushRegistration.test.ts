@@ -92,6 +92,28 @@ describe('registerPush', () => {
   });
 });
 
+describe('registerPush under a licence lock', () => {
+  it.each([[402], [403]])('shows a Serbian reason for a %i licence refusal', async (status) => {
+    const d = deps({
+      postToken: vi.fn(async () => {
+        throw {
+          isAxiosError: true,
+          response: {
+            status,
+            data: { code: 'subscription_expired', message: 'Licenca je istekla ili suspendovana.' },
+          },
+        };
+      }),
+    });
+    const r = await registerPush(d);
+    expect(r).toEqual({
+      state: 'error',
+      reason: 'licenca je istekla ili nije aktivna, obaveštenja su zaključana',
+    });
+    expect(pushStatusLabel(r)).not.toMatch(/status code/);
+  });
+});
+
 describe('unregisterPush', () => {
   it('deletes the server token and forgets the id', async () => {
     const d = deps();

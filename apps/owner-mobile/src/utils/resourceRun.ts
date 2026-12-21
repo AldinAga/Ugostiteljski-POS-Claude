@@ -17,7 +17,7 @@
 
 import { isOfflineError } from './freshness';
 import { classifyApiError } from '../api/apiErrors';
-import { licenceLockCode, licenceLockMessage } from '../licence/licenceLock';
+import { licenceLockCode } from '../licence/licenceLock';
 import { readSnapshot, writeSnapshot } from './snapshotCache';
 
 /**
@@ -152,7 +152,7 @@ export async function runResource<T>({
     } else {
       sink.setError(
         lock
-          ? `${licenceLockMessage(lock).title}. Nema sačuvanih podataka za ovaj prikaz.`
+          ? 'Nema sačuvanih podataka za ovaj prikaz.'
           : wasOffline
             ? 'Nema internet konekcije i nema sačuvanih podataka.'
             : errorMessage

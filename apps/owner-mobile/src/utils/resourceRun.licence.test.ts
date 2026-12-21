@@ -51,7 +51,9 @@ describe('runResource under a licence lock (402)', () => {
   it('without a cache shows the licence reason, not the generic or empty state', async () => {
     const s = await run(() => Promise.reject(locked));
     expect(s.data).toBeUndefined();
-    expect(s.error).toContain('Licenca je istekla');
+    // The banner rendered beside the error already carries the licence title; repeating it doubled it.
+    expect(s.error).toBe('Nema sačuvanih podataka za ovaj prikaz.');
+    expect(s.error).not.toContain('Licenca');
     expect(s.error).not.toBe('generic');
   });
 });

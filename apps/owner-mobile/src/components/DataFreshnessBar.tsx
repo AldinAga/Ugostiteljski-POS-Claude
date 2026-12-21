@@ -3,6 +3,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { LicenceLockBanner } from './LicenceLockBanner';
+import { useLicenceLock } from '../licence/useLicenceLock';
 import { describeFreshness, freshnessAccessibilityLabel } from '../utils/freshness';
 
 interface DataFreshnessBarProps {
@@ -21,7 +22,9 @@ interface DataFreshnessBarProps {
  */
 export function DataFreshnessBar({ lastUpdatedAt, offline, now }: DataFreshnessBarProps) {
   const { theme } = useTheme();
+  const licenceLocked = useLicenceLock() !== null;
   const freshness = describeFreshness({
+    licenceLocked,
     lastUpdatedAt,
     offline,
     now: now ?? Date.now(),

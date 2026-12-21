@@ -92,6 +92,8 @@ export interface DescribeFreshnessOptions {
   now: number;
   /** True when the most recent attempt failed for transport reasons. */
   offline: boolean;
+  /** A licence lock (not connectivity) is why nothing fresh arrived. */
+  licenceLocked?: boolean;
   staleAfterMs?: number;
 }
 
@@ -104,10 +106,14 @@ export function describeFreshness({
   lastUpdatedAt,
   now,
   offline,
+  licenceLocked = false,
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
 }: DescribeFreshnessOptions): Freshness {
   if (offline) {
     if (lastUpdatedAt === null) {
+      if (licenceLocked) {
+        return { state: 'offline', label: 'LICENCA ZAKLJUČANA', detail: 'Nema keširanih podataka' };
+      }
       return { state: 'offline', label: 'OFFLINE PODACI', detail: 'Nema keširanih podataka' };
     }
     return {

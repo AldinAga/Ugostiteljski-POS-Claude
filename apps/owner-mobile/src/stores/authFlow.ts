@@ -1,4 +1,5 @@
 import type { DiscoveredTenant, LoginResponse } from '../api/authApi';
+import { setLicenceLock } from '../licence/licenceLock';
 
 /**
  * The sign-in / sign-out sequence behind AuthContext, as a pure module so it
@@ -44,6 +45,8 @@ export function createAuthFlow(deps: AuthFlowDeps): AuthFlow {
 
   const finish = async (email: string, password: string, tenantId: string) => {
     const res = await deps.login({ email, password, tenantId });
+    // New tenant or account: the previous one's licence lock says nothing about this one.
+    setLicenceLock(null);
     await deps.persistSession(res);
     deps.startPushRegistration();
   };
