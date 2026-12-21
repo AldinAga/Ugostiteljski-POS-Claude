@@ -47,21 +47,21 @@ describe('Zaposleni: pristupačnost', () => {
     const row = screen.getByRole('row', { name: /Ana/ });
     for (const name of ['Uredi', 'Postavi PIN', 'Uloge', 'Deaktiviraj']) {
       const cls = within(row).getByRole('button', { name }).className;
-      expect(cls).toContain('min-h-10');
+      expect(cls).toContain('min-h-11');
       expect(cls).toContain('focus-visible:ring-2');
     }
     expect(screen.getByLabelText('Prikaži samo aktivne').closest('label')!.className).toContain(
-      'min-h-10'
+      'min-h-11'
     );
     fireEvent.click(within(row).getByRole('button', { name: 'Postavi PIN' }));
-    expect(screen.getByRole('button', { name: 'Otkaži' }).className).toContain('min-h-10');
+    expect(screen.getByRole('button', { name: 'Otkaži' }).className).toContain('min-h-11');
   });
 
   it('role panel close and toggle have 40px targets, system hint is not gray-400', () => {
     render(<StaffPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Uloge' }));
-    expect(screen.getByRole('button', { name: 'Zatvori uloge' }).className).toContain('min-h-10');
-    expect(screen.getByRole('button', { name: 'Dodeli' }).className).toContain('min-h-10');
+    expect(screen.getByRole('button', { name: 'Zatvori uloge' }).className).toContain('min-h-11');
+    expect(screen.getByRole('button', { name: 'Dodeli' }).className).toContain('min-h-11');
     const hint = screen.getByText('(sistemska)');
     expect(hint.classList.contains('text-gray-400')).toBe(false);
   });

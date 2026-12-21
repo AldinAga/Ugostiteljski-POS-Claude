@@ -67,7 +67,7 @@ describe('ItemsPage', () => {
     const form = document.querySelector('form') as HTMLFormElement;
     for (const name of ['Naziv', 'SKU', 'Nabavna cena', 'Podrazumevani trošak']) {
       const el = within(form).getByLabelText(name);
-      expect(el.className).toMatch(/\bmin-h-10\b/);
+      expect(el.className).toMatch(/\bmin-h-11\b/);
     }
     expect((within(form).getByLabelText('Nabavna cena') as HTMLInputElement).value).toBe('1234.50');
   });
