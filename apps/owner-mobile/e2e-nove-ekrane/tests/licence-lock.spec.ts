@@ -29,9 +29,10 @@ for (const scheme of ['light', 'dark'] as const) {
   test(`402 bez kesa: poruka, kontakt, bez odjave, ${scheme} tema`, async ({ page }) => {
     await openApp(page, scheme, () => EXPIRED);
     await page.goto('/');
-    await expect(page.getByText(TITLE).first()).toBeVisible();
+    await expect(page.getByText(TITLE)).toHaveCount(1);
     await expect(page.getByText(/Obratite se podršci/).first()).toBeVisible();
-    const banner = page.getByRole('alert').first();
+    const banner = page.getByRole('alert').filter({ hasText: TITLE });
+    await expect(banner).toHaveCount(1);
     expect((await banner.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await expectTheme(page, scheme);
     expect(await lowContrast(page)).toEqual([]);
@@ -53,7 +54,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByText(/Poslednje ažuriranje/).first()).toBeVisible();
     locked = true;
     await page.reload();
-    await expect(page.getByText(TITLE).first()).toBeVisible();
+    await expect(page.getByText(TITLE)).toHaveCount(1);
     await expect(page.getByText(/Podaci od|Poslednje ažuriranje/).first()).toBeVisible();
     await expectTheme(page, scheme);
     expect(await lowContrast(page)).toEqual([]);

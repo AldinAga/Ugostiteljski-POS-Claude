@@ -225,7 +225,11 @@ export function ReportsScreen() {
       ) : report.notEntitled ? (
         <NotEntitledState feature="Izveštaji" plan="Starter" />
       ) : report.error && !report.data ? (
-        <ErrorState message={report.error} onRetry={() => void report.reload()} />
+        <ErrorState
+          message={report.error}
+          onRetry={() => void report.reload()}
+          licenceBanner={false}
+        />
       ) : (
         <FlatList
           {...scrollProps}

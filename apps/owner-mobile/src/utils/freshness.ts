@@ -109,11 +109,14 @@ export function describeFreshness({
   licenceLocked = false,
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
 }: DescribeFreshnessOptions): Freshness {
+  // A 402 is an answer from the server, so runResource reports offline=false for it; the lock must
+  // not depend on the connectivity flag.
+  if (licenceLocked && lastUpdatedAt === null) {
+    return { state: 'offline', label: 'LICENCA ZAKLJUČANA', detail: 'Nema keširanih podataka' };
+  }
+
   if (offline) {
     if (lastUpdatedAt === null) {
-      if (licenceLocked) {
-        return { state: 'offline', label: 'LICENCA ZAKLJUČANA', detail: 'Nema keširanih podataka' };
-      }
       return { state: 'offline', label: 'OFFLINE PODACI', detail: 'Nema keširanih podataka' };
     }
     return {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommitGate, runResource, type ResourceSink } from './resourceRun';
 import { __setSnapshotStorage, readSnapshot, writeSnapshot } from './snapshotCache';
 import { MemoryDurableStore } from './durableStore';
+import { describeFreshness } from './freshness';
 
 const locked = {
   isAxiosError: true,
@@ -55,5 +56,30 @@ describe('runResource under a licence lock (402)', () => {
     expect(s.error).toBe('Nema sačuvanih podataka za ovaj prikaz.');
     expect(s.error).not.toContain('Licenca');
     expect(s.error).not.toBe('generic');
+  });
+});
+
+describe('what the bar shows after a real 402 (runResource -> state -> describeFreshness)', () => {
+  it('without a cache names the licence lock even though the server answered (offline=false)', async () => {
+    const s = await run(() => Promise.reject(locked));
+    expect(s.offline).toBe(false);
+    const f = describeFreshness({
+      lastUpdatedAt: s.at ?? null,
+      now: 5000,
+      offline: s.offline!,
+      licenceLocked: true,
+    });
+    expect(f.label).toBe('LICENCA ZAKLJUČANA');
+  });
+  it('with a cache shows the cached time (the snapshot makes it offline=true)', async () => {
+    writeSnapshot('k', { total: 1 }, 1000);
+    const s = await run(() => Promise.reject(locked));
+    const f = describeFreshness({
+      lastUpdatedAt: s.at ?? null,
+      now: 5000,
+      offline: s.offline!,
+      licenceLocked: true,
+    });
+    expect(f.label).toMatch(/^Podaci od /);
   });
 });

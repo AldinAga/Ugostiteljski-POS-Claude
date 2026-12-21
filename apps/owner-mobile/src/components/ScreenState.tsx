@@ -37,9 +37,16 @@ interface ErrorStateProps {
   message: string;
   onRetry?: () => void;
   retryLabel?: string;
+  /** Set false when a DataFreshnessBar already rendered above carries the licence banner. */
+  licenceBanner?: boolean;
 }
 
-export function ErrorState({ message, onRetry, retryLabel = 'Pokušaj ponovo' }: ErrorStateProps) {
+export function ErrorState({
+  message,
+  onRetry,
+  retryLabel = 'Pokušaj ponovo',
+  licenceBanner = true,
+}: ErrorStateProps) {
   const { theme } = useTheme();
   return (
     <View
@@ -52,7 +59,7 @@ export function ErrorState({ message, onRetry, retryLabel = 'Pokušaj ponovo' }:
       </Text>
       <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{message}</Text>
       {/* Renders nothing unless a licence lock is active; then it names who to contact. */}
-      <LicenceLockBanner />
+      {licenceBanner ? <LicenceLockBanner /> : null}
       {onRetry ? (
         <TouchableOpacity
           style={[styles.retryButton, { backgroundColor: theme.colors.primary }]}

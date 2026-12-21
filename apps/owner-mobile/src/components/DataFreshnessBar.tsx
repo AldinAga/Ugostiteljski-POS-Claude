@@ -11,6 +11,8 @@ interface DataFreshnessBarProps {
   offline: boolean;
   /** Injectable clock so the label is deterministic in tests. */
   now?: number;
+  /** Only the screen-level bar shows the licence banner; section bars pass false. */
+  licenceBanner?: boolean;
 }
 
 /**
@@ -20,7 +22,12 @@ interface DataFreshnessBarProps {
  * never presented as if it were live. Colour alone does not carry the meaning:
  * the state is spelled out in text and in an accessibilityLabel.
  */
-export function DataFreshnessBar({ lastUpdatedAt, offline, now }: DataFreshnessBarProps) {
+export function DataFreshnessBar({
+  lastUpdatedAt,
+  offline,
+  now,
+  licenceBanner = true,
+}: DataFreshnessBarProps) {
   const { theme } = useTheme();
   const licenceLocked = useLicenceLock() !== null;
   const freshness = describeFreshness({
@@ -46,7 +53,7 @@ export function DataFreshnessBar({ lastUpdatedAt, offline, now }: DataFreshnessB
 
   return (
     <>
-      <LicenceLockBanner />
+      {licenceBanner ? <LicenceLockBanner /> : null}
       <View
         style={[styles.container, { backgroundColor: color + '1A', borderColor: color + '55' }]}
         accessible

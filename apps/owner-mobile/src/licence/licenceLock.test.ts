@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { licenceLockCode, licenceLockMessage, getLicenceLock, setLicenceLock } from './licenceLock';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { classifyApiError } from '../api/apiErrors';
 
 vi.mock('expo-secure-store', () => ({ getItemAsync: vi.fn() }));
@@ -65,5 +67,54 @@ describe('handleResponseError', { timeout: 30000 }, () => {
     const out = vi.fn();
     handleResponseError(httpErr(401, { message: 'Unauthorized' }), out);
     expect(out).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('licence lock is cleared and fenced by the client policy', { timeout: 30000 }, () => {
+  it('a 401 clears an existing lock and signs out', async () => {
+    const { handleResponseError } = await import('../api/client');
+    setLicenceLock('no_entitlement');
+    const out = vi.fn();
+    handleResponseError(httpErr(401, { message: 'Unauthorized' }), out);
+    expect(getLicenceLock()).toBeNull();
+    expect(out).toHaveBeenCalledTimes(1);
+  });
+  it('a successful business response clears the lock, an /auth one does not', async () => {
+    const { handleResponseSuccess } = await import('../api/client');
+    setLicenceLock('subscription_expired');
+    handleResponseSuccess({ config: { url: '/auth/me' } });
+    expect(getLicenceLock()).toBe('subscription_expired');
+    handleResponseSuccess({ config: { url: '/owner/dashboard' } });
+    expect(getLicenceLock()).toBeNull();
+  });
+  it('a late 402 from a request sent before sign-out does not set the banner', async () => {
+    const { handleResponseError, stampSessionEpoch } = await import('../api/client');
+    const { clearSessionData } = await import('../utils/sessionReset');
+    const sent = stampSessionEpoch({ url: '/owner/dashboard' });
+    await clearSessionData();
+    handleResponseError({ ...EXPIRED, config: sent }, null);
+    expect(getLicenceLock()).toBeNull();
+    // A request sent after the sign-out is still honoured.
+    handleResponseError({ ...EXPIRED, config: stampSessionEpoch({ url: '/x' }) }, null);
+    expect(getLicenceLock()).toBe('subscription_expired');
+  });
+});
+
+// No renderer in this harness: pin the source so one lock cannot show two banners (the e2e spec counts exactly 1).
+describe('one licence banner per screen (source guard)', () => {
+  const read = (f: string) => readFileSync(join(__dirname, '..', f), 'utf8');
+  it.each(['screens/ReportsScreen.tsx', 'screens/CogsMarginScreen.tsx'])(
+    '%s: the ErrorState below the freshness bar does not repeat the banner',
+    (f) => {
+      expect(read(f)).toMatch(
+        /<ErrorState\s+message=\{report\.error\}[^]{0,80}licenceBanner=\{false\}/
+      );
+    }
+  );
+  it.each([
+    ['screens/DashboardScreen.tsx', 2],
+    ['screens/CashSessionDetailScreen.tsx', 1],
+  ])('%s: secondary freshness bars (%i) do not repeat the banner', (f, n) => {
+    expect(read(f).match(/licenceBanner=\{false\}/g)).toHaveLength(n);
   });
 });

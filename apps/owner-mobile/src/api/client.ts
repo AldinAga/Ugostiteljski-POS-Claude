@@ -11,6 +11,7 @@ import { AuthTokens } from '../types';
 import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
 import { licenceLockCode, setLicenceLock } from '../licence/licenceLock';
+import { sessionEpoch } from '../utils/sessionReset';
 
 // Web storage polyfill - use a safe approach that works in all environments
 const webStorage = {
@@ -39,13 +40,31 @@ type OnAuthFailure = () => void;
  * touches the snapshot cache, so already-loaded reports stay readable.
  */
 export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure | null): void {
-  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  const err = error as {
+    response?: { status?: number };
+    config?: { sessionEpoch?: number };
+  } | null;
+  const status = err?.response?.status;
   const lock = licenceLockCode(error);
-  if (lock) setLicenceLock(lock);
+  // A refusal to a request sent before the last sign-out belongs to the old session.
+  const sent = err?.config?.sessionEpoch;
+  if (lock && (sent === undefined || sent === sessionEpoch())) setLicenceLock(lock);
   if (status === 401) {
     setLicenceLock(null);
     onAuthFailure?.();
   }
+}
+
+/** Remembers which session a request was sent in, so a late answer can be recognised as stale. */
+export function stampSessionEpoch<T extends object>(
+  requestConfig: T
+): T & { sessionEpoch: number } {
+  return Object.assign(requestConfig, { sessionEpoch: sessionEpoch() });
+}
+
+/** A business route answered, so the licence is not locking this tenant (/auth is exempt from the guard). */
+export function handleResponseSuccess(response: { config?: { url?: string } }): void {
+  if (!String(response.config?.url ?? '').startsWith('/auth')) setLicenceLock(null);
 }
 
 class ApiClient {
@@ -100,6 +119,7 @@ class ApiClient {
   private initializeInterceptors() {
     this.instance.interceptors.request.use(
       async (requestConfig: InternalAxiosRequestConfig) => {
+        stampSessionEpoch(requestConfig);
         try {
           const tokens = await this.readStoredTokens();
           return withAuthHeaders(requestConfig, tokens);
@@ -113,9 +133,7 @@ class ApiClient {
 
     this.instance.interceptors.response.use(
       (response) => {
-        // A business route answered, so the licence is not locking this tenant (auth routes are
-        // exempt from the guard and prove nothing).
-        if (!String(response.config?.url ?? '').startsWith('/auth')) setLicenceLock(null);
+        handleResponseSuccess(response);
         return response;
       },
       async (error: unknown) => {
