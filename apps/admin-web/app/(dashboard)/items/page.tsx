@@ -16,7 +16,7 @@ import type { InventoryProduct } from '@/types';
 
 // Polja su type=number, pa traže tačku kao decimalni znak.
 const fieldClass =
-  'min-h-10 rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+  'min-h-11 rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
 
 function formatMinor(minor: number) {
   return formatMinorInput(minor).replace(',', '.');
@@ -112,7 +112,7 @@ export default function ItemsPage() {
           onChange={(e) => setCategory(e.target.value)}
           placeholder="Filtriraj po kategoriji"
           aria-label="Filtriraj po kategoriji"
-          className="min-h-10 w-full max-w-sm rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+          className="min-h-11 w-full max-w-sm rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
         />
       </div>
 
@@ -195,7 +195,7 @@ export default function ItemsPage() {
             aria-label="Opis"
             className={`${fieldClass} md:col-span-2`}
           />
-          <label className="flex min-h-10 items-center gap-2 text-sm">
+          <label className="flex min-h-11 items-center gap-2 text-sm">
             <input name="isPerishable" type="checkbox" defaultChecked={editing?.isPerishable} />
             Pokvarljivo
           </label>
@@ -262,7 +262,7 @@ export default function ItemsPage() {
                     {canUpdate && (
                       <button
                         type="button"
-                        className="min-h-10 px-2 text-primary-600 hover:underline dark:text-primary-300"
+                        className="min-h-11 px-2 text-primary-600 hover:underline dark:text-primary-300"
                         aria-label={`Uredi ${product.name}`}
                         onClick={() => {
                           setEditing(product);

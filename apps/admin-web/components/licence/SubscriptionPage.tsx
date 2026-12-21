@@ -6,10 +6,12 @@ import { PageHeader } from '@/components/PageHeader';
 import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
+import { getSupportContact } from '@/lib/env';
 import { LICENCE_STATUS_ENABLED } from '@/lib/licenceStatusFlag';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
   bannerFor,
+  TONE_CLASS,
   daysLeft,
   formatDate,
   limitRowLabel,
@@ -18,6 +20,7 @@ import {
   stateLabel,
   usageRatio,
   type LimitRow,
+  supportHref,
 } from '@/lib/licence';
 import type { ModuleEffectiveReason, TenantModuleState } from '@/types/modules';
 import type { LicenceStatus } from '@/types/licence';
@@ -52,8 +55,22 @@ export default function SubscriptionPage() {
       >
         {LICENCE_STATUS_ENABLED ? <LicenceSection /> : <Unavailable />}
         <ModulesList />
+        <SupportLink />
       </PermissionGate>
     </div>
+  );
+}
+
+function SupportLink() {
+  const href = supportHref(getSupportContact());
+  if (!href) return null;
+  return (
+    <a
+      href={href}
+      className="inline-flex min-h-10 items-center rounded-lg border border-gray-300 px-4 text-sm font-medium text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-100"
+    >
+      Kontakt podrška
+    </a>
   );
 }
 
@@ -83,7 +100,7 @@ function LicenceSection() {
     if (status === 404 || status === 403) return <Unavailable />;
     return (
       <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-        Stanje licence nije učitano.{' '}
+        Ne možemo da proverimo licencu. Proverite vezu i pokušajte ponovo.{' '}
         <button
           type="button"
           onClick={() => q.refetch()}
@@ -112,11 +129,7 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       {banner && (
         <p
           role={banner.role}
-          className={`flex items-center gap-2 rounded-md p-3 text-sm font-medium ${
-            banner.tone === 'danger'
-              ? 'bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100'
-              : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100'
-          }`}
+          className={`flex items-center gap-2 rounded-md p-3 text-sm font-medium ${TONE_CLASS[banner.tone]}`}
         >
           <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
           {banner.text}

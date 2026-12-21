@@ -97,31 +97,87 @@ export function stateExplanation(s: LicenceState): string {
   }
 }
 
-export const dayWord = (n: number) => (n === 1 ? 'dan' : 'dana');
+/** Serbian plural: 1, 21, 31 ... dan (but 11 dana); everything else dana. */
+export const dayWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'dan' : 'dana');
 
-export type Banner = { tone: 'warn' | 'danger'; text: string; role: 'status' | 'alert' };
+export type BannerLevel = 'd14' | 'd7' | 'd1' | 'grace' | 'expired';
+export type Banner = {
+  tone: 'info' | 'warn' | 'danger';
+  level: BannerLevel;
+  text: string;
+  role: 'status' | 'alert';
+  /** Only the 14 and 7 day warnings may be closed for the session. */
+  dismissible: boolean;
+};
+
+export const TONE_CLASS: Record<Banner['tone'], string> = {
+  info: 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-100',
+  warn: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100',
+  danger: 'bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100',
+};
 
 /** The single header message for this status, or null (no data = no banner, nothing invented). */
 export function bannerFor(status: LicenceStatus | null | undefined, now: Date): Banner | null {
   if (!status) return null;
   if (status.state === 'EXPIRED') {
-    return { tone: 'danger', role: 'alert', text: 'Licenca je istekla. Rad je ograničen' };
+    return {
+      tone: 'danger',
+      level: 'expired',
+      role: 'alert',
+      dismissible: false,
+      text: 'Licenca je istekla. Rad je ograničen.',
+    };
   }
   if (status.state === 'GRACE') {
     const until = formatDate(status.graceUntil);
     return {
       tone: 'warn',
+      level: 'grace',
       role: 'status',
+      dismissible: false,
       text: until
         ? `Licenca je istekla, radite u prelaznom roku do ${until}`
-        : 'Licenca je istekla, radite u prelaznom roku',
+        : 'Licenca je istekla, radite u prelaznom roku.',
     };
   }
   if (status.state === 'VALID') {
     const days = daysLeft(status.currentPeriodEnd, now);
-    if (days !== null && warningLevel(days) !== 'none' && days > 0) {
-      return { tone: 'warn', role: 'status', text: `Licenca ističe za ${days} ${dayWord(days)}` };
+    const level = warningLevel(days);
+    if (days === null || level === 'none' || level === 'expired') return null;
+    if (level === 'd1') {
+      return {
+        tone: 'danger',
+        level,
+        role: 'status',
+        dismissible: false,
+        text: 'Sutra ističe licenca. Obnovite je danas.',
+      };
     }
+    const until = formatDate(status.currentPeriodEnd);
+    return {
+      tone: level === 'd7' ? 'warn' : 'info',
+      level,
+      role: 'status',
+      dismissible: true,
+      text: `Licenca ističe za ${days} ${dayWord(days)}${until ? `, ${until}` : '.'} Obnovite je na vreme.`,
+    };
   }
   return null;
+}
+
+/** Serbian text for a 402 from the licence guard; undefined for anything else (keep the server text). */
+export function licenceErrorMessage(status: number, code: unknown): string | undefined {
+  if (status !== 402) return undefined;
+  if (code === 'subscription_expired') {
+    return 'Licenca je istekla ili je suspendovana. Izmene nisu moguće dok se licenca ne obnovi. Pogledajte stranicu Pretplata.';
+  }
+  if (code === 'no_entitlement') return 'Nema aktivne licence. Pretplata je obavezna.';
+  return undefined;
+}
+
+/** mailto:/tel:/https: link for the configured support contact; null when unset or not recognisable. */
+export function supportHref(raw: string): string | null {
+  const v = raw.trim();
+  if (/^(https:|mailto:|tel:)/i.test(v)) return v;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? `mailto:${v}` : null;
 }

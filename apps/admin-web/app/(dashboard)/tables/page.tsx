@@ -34,9 +34,9 @@ const CANVAS_W = 1000;
 const CANVAS_H = 620;
 
 const inputClass =
-  'min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
+  'min-h-11 rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 const primaryButtonClass =
-  'min-h-[40px] rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-50';
+  'min-h-11 rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-50';
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -115,7 +115,7 @@ export default function TablesLayoutPage() {
                 type="button"
                 onClick={() => setAreaId(area.id)}
                 aria-pressed={activeAreaId === area.id}
-                className={`min-h-[40px] rounded-lg px-3 py-2 text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
+                className={`min-h-11 rounded-lg px-3 py-2 text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                   activeAreaId === area.id
                     ? 'bg-primary-500 text-on-primary shadow-sm'
                     : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -627,7 +627,7 @@ function TableFormModal({
               type="button"
               onClick={handleDeactivate}
               disabled={saving}
-              className="min-h-[40px] rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
+              className="min-h-11 rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
             >
               Deaktiviraj
             </button>
@@ -639,7 +639,7 @@ function TableFormModal({
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="min-h-[40px] rounded-lg border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
+              className="min-h-11 rounded-lg border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
             >
               Otkaži
             </button>

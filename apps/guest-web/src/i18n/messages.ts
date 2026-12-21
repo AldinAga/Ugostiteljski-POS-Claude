@@ -103,11 +103,19 @@ const sr = {
   'request.cooldown': 'Konobar je već obavešten. Pokušajte ponovo za {seconds} s',
   'request.closed': 'Zahtev je zatvoren',
 
+  'unavailable.title': 'Meni trenutno nije dostupan',
+  'unavailable.body':
+    'Naručivanje preko telefona trenutno nije uključeno u ovom lokalu. Obratite se osoblju, rado će vam pomoći.',
+  'unavailable.order': 'Naručivanje preko telefona trenutno nije dostupno. Obratite se osoblju.',
+  'unavailable.status': 'Status narudžbine trenutno ne možemo da prikažemo. Obratite se osoblju.',
+
   backToTop: 'Nazad na vrh',
-  'footer.developedBy': 'Developed by:',
+  'footer.developedBy': 'Izrada:',
+  'meta.title': 'Meni',
+  'meta.description': 'Meni i samostalno naručivanje',
   'demo.label': 'Demo restoran — podaci nisu stvarni',
   'logo.alt': 'Logo restorana',
-  'logo.altNamed': '{name} logo',
+  'logo.altNamed': 'Logo: {name}',
 } as const;
 
 export type MessageKey = keyof typeof sr;
@@ -210,8 +218,16 @@ const en: Record<MessageKey, string> = {
   'request.cooldown': 'The waiter was already notified. Try again in {seconds} s',
   'request.closed': 'Request closed',
 
+  'unavailable.title': 'The menu is not available right now',
+  'unavailable.body':
+    'Ordering from your phone is not switched on at this venue at the moment. Please ask a member of staff, they will gladly help.',
+  'unavailable.order': 'Ordering from your phone is not available right now. Please ask the staff.',
+  'unavailable.status': 'We cannot show your order status right now. Please ask a member of staff.',
+
   backToTop: 'Back to top',
   'footer.developedBy': 'Developed by:',
+  'meta.title': 'Menu',
+  'meta.description': 'Menu and self-service ordering',
   'demo.label': 'Demo restaurant — data is not real',
   'logo.alt': 'Restaurant logo',
   'logo.altNamed': '{name} logo',
@@ -318,8 +334,18 @@ const de: Record<MessageKey, string> = {
   'request.cooldown': 'Der Kellner wurde bereits benachrichtigt. Erneut versuchen in {seconds} s',
   'request.closed': 'Anfrage abgeschlossen',
 
+  'unavailable.title': 'Die Speisekarte ist derzeit nicht verfügbar',
+  'unavailable.body':
+    'Das Bestellen per Smartphone ist in diesem Lokal im Moment nicht freigeschaltet. Bitte wenden Sie sich an das Personal, es hilft Ihnen gern.',
+  'unavailable.order':
+    'Das Bestellen per Smartphone ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
+  'unavailable.status':
+    'Den Bestellstatus können wir derzeit nicht anzeigen. Bitte wenden Sie sich an das Personal.',
+
   backToTop: 'Nach oben',
-  'footer.developedBy': 'Developed by:',
+  'footer.developedBy': 'Entwickelt von:',
+  'meta.title': 'Speisekarte',
+  'meta.description': 'Speisekarte und Selbstbestellung',
   'demo.label': 'Demo-Restaurant — Daten sind nicht echt',
   'logo.alt': 'Restaurant-Logo',
   'logo.altNamed': '{name} Logo',

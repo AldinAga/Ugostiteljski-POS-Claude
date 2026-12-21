@@ -111,6 +111,12 @@
   font-weight: 600;
 }
 
+/* Information the kitchen must act on (licence lock, saved snapshot), not a failure. */
+.warningText {
+  color: var(--color-pending);
+  font-weight: 600;
+}
+
 .board {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));

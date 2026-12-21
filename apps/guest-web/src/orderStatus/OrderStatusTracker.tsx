@@ -48,6 +48,8 @@ export function OrderStatusView({ step }: { step: OrderProgress | null }) {
 /** Tracks one order for as long as this component is on screen and the order is unfinished. */
 export function OrderStatusTracker({ orderId }: { orderId: string | null }) {
   const step = useOrderStatusStore((s) => s.step);
+  const unavailable = useOrderStatusStore((s) => s.unavailable);
+  const { t } = useT();
 
   useEffect(() => {
     if (!orderId) return;
@@ -59,5 +61,13 @@ export function OrderStatusTracker({ orderId }: { orderId: string | null }) {
     };
   }, [orderId]);
 
+  // A change on a page that is already showing, so role=status (polite), not alert.
+  if (orderId && unavailable && !step) {
+    return (
+      <p className="order-status-announce" role="status">
+        {t('unavailable.status')}
+      </p>
+    );
+  }
   return <OrderStatusView step={orderId ? step : null} />;
 }
