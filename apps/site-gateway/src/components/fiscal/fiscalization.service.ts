@@ -340,6 +340,7 @@ export class FiscalizationService {
       tenantId,
       locationId,
       orderId,
+      totalAmountMinor: input.totalAmountMinor,
       invoiceType,
       transactionType,
     });

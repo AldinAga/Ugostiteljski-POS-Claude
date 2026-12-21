@@ -211,6 +211,16 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
+  it('refuses a Refund for an order that would qualify as a sale', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-1');
+    await expect(
+      service.issue(sale('o-1', { transactionType: 'Refund', referentDocumentNumber: 'X-1' }))
+    ).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
   it('refuses everything when the lock has no start time (fail closed)', async () => {
     const { db, service } = setup({ isLocked: true, reasonCode: 'INSTALLATION_REVOKED' });
     seedOrder(db, 'o-1');
