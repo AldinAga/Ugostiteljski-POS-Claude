@@ -6,11 +6,11 @@ import { useModalFocus } from '@/hooks/useModalFocus';
 import { useReceiptDetail } from '@/hooks/useItemBalances';
 import { ITEM_BALANCES_ENABLED } from '@/lib/itemBalancesFlag';
 import { isOrderId, type ReceiptLine } from '@/lib/itemBalances';
-import { formatMinorMoney, formatQuantity } from '@/lib/money';
+import { formatMoney, formatQuantity } from '@/lib/money';
 import { PERMISSIONS } from '@/lib/permissions';
 
 const btn =
-  'min-h-10 rounded-lg px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500';
+  'min-h-11 rounded-lg px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500';
 
 function Money({ minor, currency }: { minor: number | null; currency: string }) {
   // Unknown is a dash, never 0,00: a line without a balance is not a line that is paid or free.
@@ -20,7 +20,7 @@ function Money({ minor, currency }: { minor: number | null; currency: string }) 
       <span className="sr-only">nepoznato</span>
     </>
   ) : (
-    <>{formatMinorMoney(minor, currency)}</>
+    <>{formatMoney(minor, currency)}</>
   );
 }
 
@@ -188,7 +188,7 @@ export function ReceiptDetailSection({ currency }: { currency: string }) {
               aria-invalid={invalid}
               aria-describedby={invalid ? 'receipt-id-error' : undefined}
               autoComplete="off"
-              className="mt-1 block min-h-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              className="mt-1 block min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
             />
           </label>
           <button type="submit" className={`${btn} bg-primary-500 text-gray-900`}>

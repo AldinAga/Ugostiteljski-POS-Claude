@@ -3,6 +3,9 @@ import { useDialogA11y } from '@/hooks/useDialogA11y';
 import type { Product } from '@/stores/catalog';
 import { formatMinor } from '@/utils/money';
 import { useT } from '@/i18n';
+import { useSessionStore } from '@/stores/session';
+import { pickDescription } from '@/utils/allergens';
+import { AllergenInfo } from './AllergenInfo';
 import {
   defaultSelection,
   modifierDeltaMinor,
@@ -24,7 +27,10 @@ interface Props {
 export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
   const sheetRef = useRef<HTMLDivElement>(null);
   useDialogA11y(sheetRef, onClose);
-  const { t } = useT();
+  const { t, lang } = useT();
+  const menuFlags = useSessionStore((s) => s.session?.menu);
+  const showAllergens = menuFlags?.showAllergens === true;
+  const showDescriptions = menuFlags?.showDescriptions === true;
   const groups = useMemo(() => sortedGroups(product.modifierGroups), [product]);
   const [selection, setSelection] = useState(() => defaultSelection(groups));
   const [note, setNote] = useState('');
@@ -55,6 +61,15 @@ export function ItemOptionsSheet({ product, currency, onAdd, onClose }: Props) {
       >
         <div className="cart-sheet-handle" aria-hidden="true" />
         <h2 className="cart-sheet-title">{product.name}</h2>
+        {showDescriptions && pickDescription(product, lang) && (
+          <p className="option-sheet-desc">{pickDescription(product, lang)}</p>
+        )}
+        {showAllergens && (
+          <>
+            <AllergenInfo product={product} detail />
+            <p className="allergen-disclaimer">{t('allergen.disclaimer')}</p>
+          </>
+        )}
 
         <div className="option-sheet-body">
           {groups.map((group) => {

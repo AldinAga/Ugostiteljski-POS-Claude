@@ -40,29 +40,29 @@ describe('PermissionGate', () => {
     signInWith([PERMISSIONS.TENANCY_USERS_MANAGE]);
     render(
       <PermissionGate permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
-        <button type="button">Novi zaposlenik</button>
+        <button type="button">Novi radnik</button>
       </PermissionGate>
     );
-    expect(screen.getByRole('button', { name: 'Novi zaposlenik' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Novi radnik' })).toBeTruthy();
   });
 
   it('renders nothing when the caller lacks the permission', () => {
     signInWith([PERMISSIONS.ANALYTICS_REPORTS_VIEW]);
     render(
       <PermissionGate permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
-        <button type="button">Novi zaposlenik</button>
+        <button type="button">Novi radnik</button>
       </PermissionGate>
     );
-    expect(screen.queryByRole('button', { name: 'Novi zaposlenik' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Novi radnik' })).toBeNull();
   });
 
   it('renders nothing when no session exists at all', () => {
     render(
       <PermissionGate permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
-        <button type="button">Novi zaposlenik</button>
+        <button type="button">Novi radnik</button>
       </PermissionGate>
     );
-    expect(screen.queryByRole('button', { name: 'Novi zaposlenik' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Novi radnik' })).toBeNull();
   });
 
   it('supports anyOf semantics', () => {
@@ -95,20 +95,20 @@ describe('PermissionRequired', () => {
     signInWith([PERMISSIONS.TENANCY_USERS_MANAGE]);
     render(
       <PermissionRequired permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
-        <p>tablica zaposlenika</p>
+        <p>tablica radnika</p>
       </PermissionRequired>
     );
-    expect(screen.getByText('tablica zaposlenika')).toBeTruthy();
+    expect(screen.getByText('tablica radnika')).toBeTruthy();
   });
 
   it('explains the missing permission instead of rendering the page', () => {
     signInWith([]);
     render(
       <PermissionRequired permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
-        <p>tablica zaposlenika</p>
+        <p>tablica radnika</p>
       </PermissionRequired>
     );
-    expect(screen.queryByText('tablica zaposlenika')).toBeNull();
+    expect(screen.queryByText('tablica radnika')).toBeNull();
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('tenancy.users.manage');
   });
@@ -122,10 +122,10 @@ describe('PermissionRequired', () => {
     });
     render(
       <PermissionRequired permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
-        <p>tablica zaposlenika</p>
+        <p>tablica radnika</p>
       </PermissionRequired>
     );
-    expect(screen.queryByText('tablica zaposlenika')).toBeNull();
+    expect(screen.queryByText('tablica radnika')).toBeNull();
     expect(screen.getByRole('status')).toBeTruthy();
   });
 });

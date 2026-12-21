@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/PageHeader';
 import type { StockLevelItem, InventoryMovement } from '@/types';
 
 const inputClass =
-  'min-h-10 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+  'min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
 
 const stateClass = 'p-6 text-center text-gray-600 dark:text-gray-400';
 
@@ -256,7 +256,7 @@ export default function InventoryDashboardPage() {
                         e.stopPropagation();
                         setDetailItem(item);
                       }}
-                      className="inline-flex min-h-10 items-center rounded text-left hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+                      className="inline-flex min-h-11 items-center rounded text-left hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
                     >
                       {item.name}
                     </button>
@@ -371,7 +371,7 @@ function StockItemDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-10 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
+            className="min-h-11 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
           >
             Zatvori
           </button>

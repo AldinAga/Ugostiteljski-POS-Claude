@@ -79,6 +79,36 @@ describe('app hosting', () => {
     expect(res.body).toContain("'pos'");
   });
 
+  // @fastify/static 11 defaults dotfiles to 'ignore'. The files a Vite build really ships have no
+  // dot in their first character, so none of them may start to 404.
+  it('serves every kind of file a build ships, nested and top-level', async () => {
+    fs.mkdirSync(path.join(dir, 'pos', 'icons'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'pos', 'sw.js'), 'SW-MARKER');
+    fs.writeFileSync(path.join(dir, 'pos', 'manifest.webmanifest'), '{"name":"x"}');
+    fs.writeFileSync(path.join(dir, 'pos', 'icons', 'icon-192.png'), 'PNG-MARKER');
+    for (const url of [
+      '/kasa/index.html',
+      '/kasa/sw.js',
+      '/kasa/manifest.webmanifest',
+      '/kasa/assets/app.js',
+      '/kasa/icons/icon-192.png',
+    ]) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode, url).toBe(200);
+    }
+  });
+
+  it('does not serve a dotfile or a dot-directory left in the dist folder', async () => {
+    fs.writeFileSync(path.join(dir, 'pos', '.env'), 'DOTFILE-SECRET');
+    fs.mkdirSync(path.join(dir, 'pos', '.well-known'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'pos', '.well-known', 'assetlinks.json'), 'DOTFILE-SECRET');
+    for (const url of ['/kasa/.env', '/kasa/.well-known/assetlinks.json']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode, url).toBe(404);
+      expect(res.body, url).not.toContain('DOTFILE-SECRET');
+    }
+  });
+
   it('answers 404, not the index, for a missing asset', async () => {
     const res = await app.inject({ method: 'GET', url: '/kasa/assets/missing.js' });
     expect(res.statusCode).toBe(404);
