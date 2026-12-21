@@ -85,6 +85,18 @@ plist below 5.0.1 is not checked, so run `pnpm audit --prod` with the allowlist 
   owner-mobile chat.
 - Risk: high. Native modules and the Metro patch are the likely failures.
 
+## jsdom 24/25 to 27.4 or newer (admin-web, guest-web, pos-web, kds-web)
+
+This one has a deadline: before production, because it removes the allowlist row CVE-2026-133245
+(parse5 7.3.0, a test-tooling dependency; see `docs/security/audit-exceptions.md`).
+
+- Needs: Node 20.19 or newer in CI and `engines` (jsdom 27.4 and later ask for `^20.19.0 || ^22.12.0 || >=24`),
+  because parse5 8 is ESM-only and jsdom loads it through `require()`. jsdom 31 asks for Node 22.22 or 24.15,
+  which is why Dependabot #249 was closed; 27.4 to 29 stays within Node 20.19.
+- Order: after the vitest 4 move (done). Run each app's `npx vitest run`; unmeasured which tests depend on
+  jsdom behaviour that changed between 24 and 27.
+- Risk: medium. Test-only, but four apps change at once.
+
 ## @expo/vector-icons 14 to 15 (owner-mobile, Dependabot #27)
 
 - Needs: the Expo SDK upgrade first. owner-mobile is on Expo 51 and version 15 targets a newer SDK.

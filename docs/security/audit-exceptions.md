@@ -15,17 +15,27 @@ server does not depend on it: the production server release is not blocked by th
 [`../deps/major-plan.md`](../deps/major-plan.md#expo-sdk-upgrade-owner-mobile).
 
 The same rule covers CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp), added 2026-12-22 after it
-turned the CI gate red on master. The advisory was published 2026-11-06; it reached the gate later. Why it
-is safe to allow: the path is build tooling only (`apps/owner-mobile > expo > @expo/cli > @expo/config-plugins
-
-> xcode > simple-plist > plist`), so it never ships in the app or runs on the server, and it parses only the
-project's own Expo plist files during a build. The bug is uncontrolled recursion in the binary plist parser.
-Why not fix it now: the fix is plist 5, which is ESM-only, while `simple-plist`(latest 1.3.1, and 1.4.0 and
-2.0.0-rc.0 still ask for`^3.0.5`) loads it with `require()`and expects the plist 3 API, so an override would
-break`expo prebuild` (not run; read from the package manifests). Deadline: the same Expo SDK upgrade, before
-the owner app's first store release; that upgrade must drop this row too (see
+turned the CI gate red on master. The advisory was published 2026-11-06; it reached the gate later.
+Why it is safe to allow: the only path is build tooling (owner-mobile, through expo, `@expo/cli`,
+`@expo/config-plugins`, xcode and `simple-plist`), so it never ships in the app or runs on the server, and
+it parses only the project's own Expo plist files during a build. The bug is uncontrolled recursion in the
+binary plist parser. Why not fix it now: the fix is plist 5, which is ESM-only, while `simple-plist` (latest
+1.3.1; 1.4.0 and 2.0.0-rc.0 still ask for `^3.0.5`) loads it with `require()` and expects the plist 3 API,
+so an override would break `expo prebuild` (not run; read from the package manifests). Deadline: the same
+Expo SDK upgrade, before the owner app's first store release; that upgrade must drop this row too (see
 [`../owner-mobile/expo-upgrade-plan.md`](../owner-mobile/expo-upgrade-plan.md)). Relayed by the orchestrator
-> session as the owner's decision; not confirmed by the owner in this session.
+session as the owner's decision; not confirmed by the owner in this session.
+
+CVE-2026-133245 (parse5 7.3.0, GHSA-wp8c-jm64-5g84, high, denial of service in the HTML parser) is added the
+same day for the same reason: the "Audit development dependencies" step (`--audit-level=high`) went red on it.
+It is a development dependency only: `parse5` comes in through `jsdom` 24.1.3 (admin-web, guest-web, pos-web)
+and 25.0.1 (kds-web) and `vitest`, the test environment that parses our own test HTML. It does not run in any
+built app or on the server. Why not fix it now: parse5 8 is ESM-only and `jsdom` before 27.4 loads it with
+`require()`; the first jsdom that depends on parse5 8 is 27.4, which needs Node 20.19 or newer, so the fix is a
+jsdom major move in four apps (not run; read from the package manifests). Deadline: the jsdom upgrade
+together with the Node 20.19 pin, before production; it is tracked in
+[`../deps/major-plan.md`](../deps/major-plan.md) next to the jsdom 31 note. Same source of the decision as above:
+relayed by the orchestrator session, not confirmed by the owner in this session.
 
 - Source: `pnpm audit --json` with `pnpm.auditConfig.ignoreCves` emptied, on the lockfile of branch ci/nas-runner.
 - Allowed by CVE: the `ignoreCves` list in the root `package.json`.
@@ -44,15 +54,17 @@ the owner app's first store release; that upgrade must drop this row too (see
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-22: 2 advisories, both in production dependencies and both only through the Expo build
-toolchain (measured with the allowlist emptied on master `947d935c` for plist; glob counted on 2026-12-20; it
-was 77 on 2026-12-09, 61 of them in production dependencies). Rows are removed as the upgrades in
+Total on 2026-12-22: 3 advisories. Two are in production dependencies and only through the Expo build
+toolchain (glob, plist); one is a development dependency (parse5, test tooling). Measured with the allowlist
+emptied on master `947d935c` for plist and parse5; glob counted on 2026-12-20; it was 77 on 2026-12-09, 61 of
+them in production dependencies. Rows are removed as the upgrades in
 [`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
 
-| Package | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                                                    |
-| ------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ---------------------------------------------------------------------------------------- |
-| glob    | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5 | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces |
-| plist   | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1   | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                      |
+| Package | Severity | CVE             | GHSA                | Affected       | Fixed in | Prod | Title                                                                                    |
+| ------- | -------- | --------------- | ------------------- | -------------- | -------- | ---- | ---------------------------------------------------------------------------------------- |
+| glob    | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5       | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces |
+| plist   | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1         | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                      |
+| parse5  | high     | CVE-2026-133245 | GHSA-wp8c-jm64-5g84 | >=7.0.0 <8.1.1 | >=8.1.1  | no   | parse5: denial of service through incorrect handling of HTML input (test tooling only)   |
 
 ## Plan to zero: what blocks each package and by when
 
