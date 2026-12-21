@@ -19,9 +19,10 @@ export function LandingPage() {
   if (session) return null;
 
   return (
-    <div className="redeem-page">
+    <main className="redeem-page">
+      <h1 className="sr-only">Ugostiteljski POS</h1>
       <Logo wordmark={false} />
       <p>{t('landing.scan')}</p>
-    </div>
+    </main>
   );
 }

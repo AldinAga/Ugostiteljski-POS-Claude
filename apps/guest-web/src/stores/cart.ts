@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
+import { isServiceUnavailable } from '@/api/unavailable';
 import { useSessionStore } from '@/stores/session';
-import { t, useLangStore } from '@/i18n';
+import { t, useLangStore, type MessageKey } from '@/i18n';
 import { clearLastOrder, loadLastOrder, saveLastOrder } from '@/stores/lastOrder';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import { cartSource, loadCart, saveCart } from '@/stores/cartPersist';
@@ -27,6 +28,8 @@ interface CartState {
   items: GuestCartItem[];
   isSubmitting: boolean;
   error: string | null;
+  /** Set when `error` is one of our own sentences, so the view re-translates it on a language switch. */
+  errorKey: MessageKey | null;
   lastOrderId: string | null;
 
   addProduct: (product: Product, options?: { modifiers?: CartModifier[]; note?: string }) => void;
@@ -73,6 +76,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   items: loadCart(cartSource(useSessionStore.getState().session)),
   isSubmitting: false,
   error: null,
+  errorKey: null,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
   lastOrderId: loadLastOrder(useSessionStore.getState().session?.accessToken),
 
@@ -136,7 +140,7 @@ export const useCartStore = create<CartState>((set, get) => ({
     }));
   },
 
-  clearError: () => set({ error: null }),
+  clearError: () => set({ error: null, errorKey: null }),
 
   // Three calls in sequence (create -> add each item -> send to kitchen), same shape as
   // pos-web's own order flow -- the difference is this hits cloud-api directly rather than
@@ -170,7 +174,7 @@ export const useCartStore = create<CartState>((set, get) => ({
     }
     const a = attempt;
 
-    set({ isSubmitting: true, error: null });
+    set({ isSubmitting: true, error: null, errorKey: null });
     try {
       if (!a.orderId) {
         const order = await apiClient.post<OrderCreateResponse>(
@@ -215,13 +219,20 @@ export const useCartStore = create<CartState>((set, get) => ({
       // konobara" button keeps working. Axios's own English text is never shown to a guest.
       // The server's sentences are Serbian only and carry no code to map, so other languages get
       // the generic text rather than a Serbian sentence in the middle of an English page.
+      if (isServiceUnavailable(err)) {
+        // Not retryable and the server text is a technical English sentence: say so plainly.
+        set({ isSubmitting: false, error: t('unavailable.order') });
+        return;
+      }
       const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
       const noResponse = !(err as { response?: unknown } | null)?.response;
+      const errorKey: MessageKey = noResponse ? 'order.retry.network' : 'cart.submitFailed';
       set({
         isSubmitting: false,
-        error: fromServer ?? t(noResponse ? 'order.retry.network' : 'cart.submitFailed'),
+        error: fromServer ?? t(errorKey),
+        errorKey: fromServer ? null : errorKey,
       });
     }
   },
@@ -229,7 +240,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   reset: () => {
     attempt = null;
     clearLastOrder();
-    set({ items: [], error: null, lastOrderId: null });
+    set({ items: [], error: null, errorKey: null, lastOrderId: null });
   },
 }));
 
