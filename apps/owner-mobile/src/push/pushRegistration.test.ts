@@ -93,13 +93,13 @@ describe('registerPush', () => {
 });
 
 describe('registerPush under a licence lock', () => {
-  it.each([[402], [403]])('shows a Serbian reason for a %i licence refusal', async (status) => {
+  it('shows a Serbian reason for a 402 licence refusal', async () => {
     const d = deps({
       postToken: vi.fn(async () => {
         throw {
           isAxiosError: true,
           response: {
-            status,
+            status: 402,
             data: { code: 'subscription_expired', message: 'Licenca je istekla ili suspendovana.' },
           },
         };

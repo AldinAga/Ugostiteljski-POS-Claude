@@ -17,13 +17,16 @@ const locked = {
 };
 
 function run(load: () => Promise<unknown>) {
+  const notEntitled = vi.fn();
   const s = {
     data: undefined as unknown,
     error: undefined as string | null | undefined,
     offline: undefined as boolean | undefined,
     at: undefined as number | null | undefined,
+    notEntitled,
   };
   const sink: ResourceSink<unknown> = {
+    setNotEntitled: notEntitled,
     setData: (v) => (s.data = v),
     setLastUpdatedAt: (v) => (s.at = v),
     setError: (v) => (s.error = v),
@@ -40,7 +43,7 @@ function run(load: () => Promise<unknown>) {
 beforeEach(() => __setSnapshotStorage(new MemoryDurableStore()));
 
 describe('runResource under a licence lock (402)', () => {
-  it('keeps the cached report on screen, labelled as cached, and keeps it in the cache', async () => {
+  it('keeps the cached report on screen, labelled as cached, and does not treat the lock as a plan limit', async () => {
     writeSnapshot('k', { total: 1234 }, 1000);
     const s = await run(() => Promise.reject(locked));
     expect(s.data).toEqual({ total: 1234 });
@@ -48,6 +51,8 @@ describe('runResource under a licence lock (402)', () => {
     expect(s.offline).toBe(true);
     expect(s.error).toBeNull();
     expect(readSnapshot('k')?.data).toEqual({ total: 1234 });
+    // A lock is not a plan limit: that branch drops the data, this one must never be taken.
+    expect(s.notEntitled).not.toHaveBeenCalledWith(true);
   });
   it('without a cache shows the licence reason, not the generic or empty state', async () => {
     const s = await run(() => Promise.reject(locked));

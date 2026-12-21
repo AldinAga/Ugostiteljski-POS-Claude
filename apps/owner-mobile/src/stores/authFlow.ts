@@ -1,5 +1,6 @@
 import type { DiscoveredTenant, LoginResponse } from '../api/authApi';
 import { setLicenceLock } from '../licence/licenceLock';
+import { advanceSessionEpoch } from '../utils/sessionEpoch';
 
 /**
  * The sign-in / sign-out sequence behind AuthContext, as a pure module so it
@@ -45,9 +46,12 @@ export function createAuthFlow(deps: AuthFlowDeps): AuthFlow {
 
   const finish = async (email: string, password: string, tenantId: string) => {
     const res = await deps.login({ email, password, tenantId });
-    // New tenant or account: the previous one's licence lock says nothing about this one.
-    setLicenceLock(null);
     await deps.persistSession(res);
+    // New tenant or account: its predecessor's lock says nothing about it, and answers still in
+    // flight for the predecessor must not set or lift this one's banner. After persist, so a
+    // request sent while the old token is still stored is fenced too.
+    advanceSessionEpoch();
+    setLicenceLock(null);
     deps.startPushRegistration();
   };
 

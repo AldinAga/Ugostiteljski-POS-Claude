@@ -30,9 +30,11 @@ describe('licenceLockCode / classifyApiError', () => {
     expect(licenceLockCode(EXPIRED)).toBe('subscription_expired');
     expect(licenceLockCode(NONE)).toBe('no_entitlement');
     expect(classifyApiError(EXPIRED)).toBe('licence_locked');
-    expect(classifyApiError(httpErr(403, { code: 'no_entitlement' }))).toBe('licence_locked');
   });
   it('does not mistake other refusals for a licence lock', () => {
+    // The guard answers 402 only; a 403 carrying the code is not part of the wire contract.
+    expect(licenceLockCode(httpErr(403, { code: 'no_entitlement' }))).toBeNull();
+    expect(classifyApiError(httpErr(403, { code: 'no_entitlement' }))).not.toBe('licence_locked');
     expect(licenceLockCode(httpErr(402, { message: 'x' }))).toBeNull();
     expect(licenceLockCode(httpErr(403, { message: 'Missing permission: a.b' }))).toBeNull();
     expect(licenceLockCode(httpErr(500, { code: 'subscription_expired' }))).toBeNull();
@@ -54,13 +56,12 @@ describe('handleResponseError', { timeout: 30000 }, () => {
     expect(getLicenceLock()).toBe('subscription_expired');
     expect(out).not.toHaveBeenCalled();
   });
-  it('does not sign out on a 403 either', async () => {
+  it('does not sign out on a 403, and a 403 sets no banner', async () => {
     const { handleResponseError } = await import('../api/client');
     const out = vi.fn();
-    handleResponseError(httpErr(403, { code: 'no_entitlement' }), out);
     handleResponseError(httpErr(403, { message: 'Forbidden' }), out);
     expect(out).not.toHaveBeenCalled();
-    expect(getLicenceLock()).toBe('no_entitlement');
+    expect(getLicenceLock()).toBeNull();
   });
   it('signs out on 401 only', async () => {
     const { handleResponseError } = await import('../api/client');
@@ -79,13 +80,78 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
     expect(getLicenceLock()).toBeNull();
     expect(out).toHaveBeenCalledTimes(1);
   });
-  it('a successful business response clears the lock, an /auth one does not', async () => {
+  it('a GET 2xx never clears the lock (reads can stay 200 while writes are refused)', async () => {
     const { handleResponseSuccess } = await import('../api/client');
     setLicenceLock('subscription_expired');
-    handleResponseSuccess({ config: { url: '/auth/me' } });
+    handleResponseSuccess({ config: { url: '/owner/dashboard', method: 'get' }, data: {} });
     expect(getLicenceLock()).toBe('subscription_expired');
-    handleResponseSuccess({ config: { url: '/owner/dashboard' } });
+  });
+  it('a 2xx on a mutation clears the lock; an /auth one does not', async () => {
+    const { handleResponseSuccess } = await import('../api/client');
+    setLicenceLock('subscription_expired');
+    handleResponseSuccess({ config: { url: '/auth/login', method: 'post' } });
+    expect(getLicenceLock()).toBe('subscription_expired');
+    for (const method of ['post', 'put', 'patch', 'delete']) {
+      setLicenceLock('subscription_expired');
+      handleResponseSuccess({ config: { url: '/owner/x', method } });
+      expect(getLicenceLock()).toBeNull();
+    }
+  });
+  it('GET /licence/status is 200 even when EXPIRED: only VALID or GRACE clears the lock', async () => {
+    const { handleResponseSuccess } = await import('../api/client');
+    const status = (state: string) => ({
+      config: { url: '/licence/status', method: 'get' },
+      data: { state },
+    });
+    for (const state of ['EXPIRED', 'NONE']) {
+      setLicenceLock('subscription_expired');
+      handleResponseSuccess(status(state));
+      expect(getLicenceLock()).toBe('subscription_expired');
+    }
+    for (const state of ['VALID', 'GRACE']) {
+      setLicenceLock('subscription_expired');
+      handleResponseSuccess(status(state));
+      expect(getLicenceLock()).toBeNull();
+    }
+    // A body that is not the contract never clears.
+    setLicenceLock('subscription_expired');
+    handleResponseSuccess({ config: { url: '/licence/status', method: 'get' }, data: null });
+    expect(getLicenceLock()).toBe('subscription_expired');
+  });
+  it('a late success from a request sent before sign-out does not clear the new lock', async () => {
+    const { handleResponseSuccess, stampSessionEpoch } = await import('../api/client');
+    const { clearSessionData } = await import('../utils/sessionReset');
+    const sent = stampSessionEpoch({ url: '/owner/x', method: 'post' });
+    await clearSessionData();
+    setLicenceLock('no_entitlement');
+    handleResponseSuccess({ config: sent });
+    expect(getLicenceLock()).toBe('no_entitlement');
+  });
+  it('switching tenant fences late answers of the previous tenant (error and success)', async () => {
+    const { handleResponseError, handleResponseSuccess, stampSessionEpoch } =
+      await import('../api/client');
+    const { createAuthFlow } = await import('../stores/authFlow');
+    const flow = createAuthFlow({
+      discover: async () => [
+        { tenantId: 'a', tenantName: 'A' },
+        { tenantId: 'b', tenantName: 'B' },
+      ],
+      login: async () => ({}) as never,
+      persistSession: async () => {},
+      startPushRegistration: () => {},
+      unregisterPush: async () => {},
+      clearSession: async () => {},
+    });
+    await flow.login('x@y.rs', 'pw');
+    const slowA = stampSessionEpoch({ url: '/owner/dashboard', method: 'post' });
+    await flow.loginToTenant('b');
+    // Tenant A answers 402 late: tenant B must not get a banner.
+    handleResponseError({ ...EXPIRED, config: slowA }, null);
     expect(getLicenceLock()).toBeNull();
+    // Tenant B is locked; a late 2xx mutation of A must not lift it.
+    setLicenceLock('subscription_expired');
+    handleResponseSuccess({ config: slowA });
+    expect(getLicenceLock()).toBe('subscription_expired');
   });
   it('a late 402 from a request sent before sign-out does not set the banner', async () => {
     const { handleResponseError, stampSessionEpoch } = await import('../api/client');
@@ -108,6 +174,15 @@ describe('one licence banner per screen (source guard)', () => {
     (f) => {
       expect(read(f)).toMatch(
         /<ErrorState\s+message=\{report\.error\}[^]{0,80}licenceBanner=\{false\}/
+      );
+    }
+  );
+  // ErrorState opts out of the banner, so the screen-level bar must sit above it, outside any branch.
+  it.each(['screens/ReportsScreen.tsx', 'screens/CogsMarginScreen.tsx'])(
+    '%s: the screen-level DataFreshnessBar (with the banner) is always rendered above the ErrorState',
+    (f) => {
+      expect(read(f)).toMatch(
+        /\n {6}<DataFreshnessBar lastUpdatedAt=\{report\.lastUpdatedAt\} offline=\{report\.offline\} \/>\n\n {6}\{report\.loading/
       );
     }
   );

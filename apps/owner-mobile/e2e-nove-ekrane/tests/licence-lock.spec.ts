@@ -1,12 +1,15 @@
 /**
  * Licencna blokada (402 sa kodom licence) u owner web bundle-u, 375x812, svetla i tamna tema.
  * cloud-api je mock (page.route). Bundle bez LicenceLockBanner-a (staging pre deploy-a ove izmene)
- * preskace test sa razlogom, nikad ne prolazi lazno.
+ * obara test sa jasnom porukom: nema tihog preskakanja. Ovaj folder se ne pokrece u CI-ju, samo rucno
+ * protiv stagina posle deploy-a.
  */
 import { expect, test } from '@playwright/test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { bundleText, DASHBOARD, expectTheme, lowContrast, openApp } from './helpers';
 
-const LOCK_DIR = process.env.SHOTS_DIR ?? 'D:/ClaudeData/owner-licence-lock';
+const LOCK_DIR = process.env.SHOTS_DIR ?? join(tmpdir(), 'owner-licence-lock');
 const TITLE = 'Licenca je istekla ili je suspendovana';
 const EXPIRED = {
   status: 402,
@@ -19,10 +22,10 @@ const EXPIRED = {
 
 test.beforeEach(async ({ request }) => {
   const js = await bundleText(request);
-  test.skip(
-    !js.includes(TITLE),
-    'bundle na stagingu nema LicenceLockBanner (izmena nije deploy-ovana), nema sta da se proveri'
-  );
+  expect(
+    js.includes(TITLE),
+    'bundle na stagingu nema LicenceLockBanner: deploy-uj izmenu pre pokretanja ovog testa'
+  ).toBe(true);
 });
 
 for (const scheme of ['light', 'dark'] as const) {

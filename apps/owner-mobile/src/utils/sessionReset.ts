@@ -17,15 +17,9 @@
  */
 
 import { setLicenceLock } from '../licence/licenceLock';
+import { advanceSessionEpoch } from './sessionEpoch';
 import { clearSnapshots, flushSnapshots } from './snapshotCache';
 import { clearSessionScopedPreferences, flushPreferences } from './preferences';
-
-let epoch = 0;
-
-/** Counts sign-outs; a request records it when sent so a late answer from an old session can be dropped. */
-export function sessionEpoch(): number {
-  return epoch;
-}
 
 /**
  * Forget the signed-out employee's cached data.
@@ -43,7 +37,7 @@ export function sessionEpoch(): number {
  * date range). See isSessionScopedPreference() for the reasoning.
  */
 export async function clearSessionData(): Promise<void> {
-  epoch += 1;
+  advanceSessionEpoch();
   // The lock belongs to the signed-out tenant; the next account must not inherit its banner.
   setLicenceLock(null);
   clearSnapshots();

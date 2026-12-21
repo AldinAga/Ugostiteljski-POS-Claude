@@ -7,18 +7,18 @@
  *   { statusCode: 402, message: 'Licenca je istekla ili suspendovana.', code: 'subscription_expired' }
  *   { statusCode: 402, message: 'Nema aktivne licence. Pretplata je obavezna.', code: 'no_entitlement' }
  * Reads and writes are locked alike, so what stays readable is the on-device snapshot cache.
- * The code is also accepted on a 403, in case a proxy or a later guard answers that way.
+ * Only 402 counts: a 403 carrying the code is not part of the wire contract and is not guessed at.
  */
 
 export type LicenceLockCode = 'subscription_expired' | 'no_entitlement';
 
 const CODES: readonly string[] = ['subscription_expired', 'no_entitlement'];
 
-/** The licence code of a refusal, or null when the error is anything else (including a plain 403). */
+/** The licence code of a 402 refusal, or null when the error is anything else (including any 403). */
 export function licenceLockCode(err: unknown): LicenceLockCode | null {
   const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
     ?.response;
-  if (!res || (res.status !== 402 && res.status !== 403)) return null;
+  if (!res || res.status !== 402) return null;
   const code = res.data?.code;
   return typeof code === 'string' && CODES.includes(code) ? (code as LicenceLockCode) : null;
 }

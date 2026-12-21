@@ -11,7 +11,7 @@ import { AuthTokens } from '../types';
 import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
 import { licenceLockCode, setLicenceLock } from '../licence/licenceLock';
-import { sessionEpoch } from '../utils/sessionReset';
+import { sessionEpoch } from '../utils/sessionEpoch';
 
 // Web storage polyfill - use a safe approach that works in all environments
 const webStorage = {
@@ -35,7 +35,7 @@ type TokenGetter = () => Promise<AuthTokens | null>;
 type OnAuthFailure = () => void;
 
 /**
- * Response-error policy. Only a 401 ends the session. A licence refusal (402, or 403 with a
+ * Response-error policy. Only a 401 ends the session. A licence refusal (402 with a
  * licence code) is recorded for the banner and rejected like any error: it neither signs out nor
  * touches the snapshot cache, so already-loaded reports stay readable.
  */
@@ -62,9 +62,29 @@ export function stampSessionEpoch<T extends object>(
   return Object.assign(requestConfig, { sessionEpoch: sessionEpoch() });
 }
 
-/** A business route answered, so the licence is not locking this tenant (/auth is exempt from the guard). */
-export function handleResponseSuccess(response: { config?: { url?: string } }): void {
-  if (!String(response.config?.url ?? '').startsWith('/auth')) setLicenceLock(null);
+const MUTATIONS = new Set(['post', 'put', 'patch', 'delete']);
+
+/**
+ * Lifts the banner only on proof that the licence works, never on a mere 2xx: after expiry reads
+ * stay 200 while writes get 402, and GET /licence/status answers 200 with state EXPIRED.
+ * Proof is a 2xx mutation (the guard refuses writes first) or a licence state of VALID or GRACE.
+ * /auth is exempt from the guard, so it proves nothing. An answer to a request from an earlier
+ * session (sign-out, other tenant) proves nothing about this one.
+ */
+export function handleResponseSuccess(response: {
+  config?: { url?: string; method?: string; sessionEpoch?: number };
+  data?: unknown;
+}): void {
+  const cfg = response.config;
+  if (cfg?.sessionEpoch !== undefined && cfg.sessionEpoch !== sessionEpoch()) return;
+  const url = String(cfg?.url ?? '');
+  if (url.startsWith('/licence/status')) {
+    const state = (response.data as { state?: unknown } | null | undefined)?.state;
+    if (state === 'VALID' || state === 'GRACE') setLicenceLock(null);
+    return;
+  }
+  if (url.startsWith('/auth')) return;
+  if (MUTATIONS.has(String(cfg?.method ?? '').toLowerCase())) setLicenceLock(null);
 }
 
 class ApiClient {
