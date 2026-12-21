@@ -37,6 +37,15 @@ describe('hard lock: bypass attempts', () => {
     app.post('/api/hard-lock/refresh', record('hard-lock'));
     app.post('/api/entitlement/refresh', record('entitlement'));
     app.post('/api/cloud-link', record('cloud-link'));
+    app.post('/orders', record('create-order'));
+    app.post('/orders/:id/items', record('add-item'));
+    app.post('/orders/:id/items/:itemId/void', record('void-item'));
+    app.post('/orders/:id/payments', record('pay'));
+    app.post('/orders/:id/payments/:pid/void', record('void-payment'));
+    app.post('/print/jobs', record('print'));
+    app.post('/print/jobs/:id/reprint', record('reprint'));
+    // The cloud proxy is one wildcard route, so routeOptions.url says nothing about the call.
+    app.route({ method: ['POST', 'PATCH'], url: '/api/backend/*', handler: record('backend') });
     await app.ready();
   });
 
@@ -123,6 +132,48 @@ describe('hard lock: bypass attempts', () => {
     const res = await app.inject({ method: 'POST', url });
     expect(res.statusCode).toBe(200);
     expect(reached).toEqual([name]);
+  });
+
+  it.each([
+    ['POST', '/orders/o-1/payments'],
+    ['POST', '/print/jobs'],
+    ['POST', '/print/jobs/j-1/reprint'],
+    ['POST', '/api/backend/orders/o-1/close'],
+  ])('finishing or printing an open bill passes while locked: %s %s', async (method, url) => {
+    const res = await app.inject({ method: method as 'POST', url });
+    expect(res.statusCode).toBe(200);
+    expect(reached).toHaveLength(1);
+  });
+
+  it.each([
+    ['POST', '/orders'],
+    ['POST', '/orders/o-1/items'],
+    ['POST', '/orders/o-1/items/i-1/void'],
+    ['POST', '/orders/o-1/payments/p-1/void'],
+    ['POST', '/api/backend/orders'],
+    ['POST', '/api/backend/orders/o-1/items'],
+    ['PATCH', '/api/backend/orders/o-1/status'],
+    ['POST', '/api/backend/orders/o-1/force-close'],
+    ['POST', '/api/backend/orders/o-1/close/extra'],
+    ['POST', '/api/backend/payments/p-1/void'],
+    ['PATCH', '/api/backend/orders/o-1/close'],
+  ])('new orders, item changes and other writes stay locked: %s %s', async (method, url) => {
+    const res = await app.inject({ method: method as 'POST', url });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+  });
+
+  it.each([
+    ['POST', '/orders', { 'x-action': 'close_order' }],
+    ['POST', '/orders/o-1/items', { 'x-action': 'print_receipt' }],
+    ['POST', '/api/backend/orders', { 'x-action': 'close_order' }],
+    ['POST', '/api/backend/orders?next=/api/backend/orders/o-1/close', {}],
+    ['POST', '/orders?x=/orders/o-1/payments', {}],
+    ['POST', '/api/backend/orders/o-1/items?close', {}],
+  ])('header or query tricks open nothing: %s %s', async (method, url, headers) => {
+    const res = await app.inject({ method: method as 'POST', url, headers });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
   });
 
   it('reads stay allowed while locked', async () => {

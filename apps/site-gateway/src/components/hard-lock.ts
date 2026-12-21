@@ -63,6 +63,26 @@ const EXEMPT_PATH =
   /^(?:\/(?:live|ready|health|build-info|metrics)(?:\/.*)?|\/(?:api\/)?(?:hard-lock|pairing)(?:\/.*)?|\/(?:api\/)?entitlement\/refresh|\/api\/cloud-link)$/;
 
 /**
+ * Routes that finish or print an ALREADY OPEN bill, which must keep working while locked.
+ * Matched on method + clean pathname only. Creating an order, adding or voiding items,
+ * voiding a payment and every other write are deliberately absent.
+ *  - POST /orders/:id/payments           payment capture on the till (closes the bill when paid)
+ *  - POST /api/backend/orders/:id/close  cloud-api POST /orders/:id/close via the proxy
+ *  - POST /print/jobs, /print/jobs/:id/reprint   receipt printing
+ */
+const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
+  { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
+  { method: 'POST', path: /^\/api\/backend\/orders\/[^/]+\/close$/, action: 'close_order' },
+  { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
+  { method: 'POST', path: /^\/print\/jobs\/[^/]+\/reprint$/, action: 'print_receipt' },
+];
+
+function allowlistedRouteAction(method: string, path: string | null): string | undefined {
+  if (path === null) return undefined;
+  return ALLOWLISTED_ROUTES.find((r) => r.method === method && r.path.test(path))?.action;
+}
+
+/**
  * The pathname of a request URL, or null when it is ambiguous. Fastify and an attacker can
  * read '/a/../pairing', '//pairing' or '/%70airing' differently, so anything with dot segments,
  * empty segments, backslashes or percent-escapes is treated as "not a known path" (stays locked).
@@ -321,7 +341,9 @@ export class HardLockManager {
     // The action comes from the method and the matched route, never from the request: an
     // X-Action header or a body field is client-controlled and would let any caller name an
     // allow-listed action (e.g. close_order) on any business route.
-    const action = this.deriveActionFromRoute(request.routeOptions?.url ?? url, method);
+    const action =
+      allowlistedRouteAction(method, path) ??
+      this.deriveActionFromRoute(request.routeOptions?.url ?? url, method);
 
     if (this.isActionAllowed(action)) {
       return;
