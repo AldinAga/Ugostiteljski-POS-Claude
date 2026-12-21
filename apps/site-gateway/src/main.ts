@@ -204,6 +204,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger, {
     production: config.FISCAL_PRODUCTION === '1',
+    lockState: () => hardLockManager.getHardLockState(),
   });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
@@ -278,7 +279,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // wired up with devicePairing here.
   await registerLocalWebSocket(gateway, logger);
 
-  registerHealthRoutes(gateway, config, hardLockManager, devicePairing);
+  registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService);
   // One instance: the approved credential it holds lives in its memory, so the routes and the
   // relay that fills it must share it.
   const pairingRequests = new PairingRequestStore(db);

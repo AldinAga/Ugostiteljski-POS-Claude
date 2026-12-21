@@ -130,6 +130,8 @@ export interface FiscalizationServiceOptions {
    * for a location the cloud confirmed live. Off by default, so staging keeps using mock.
    */
   production?: boolean;
+  /** The hard-lock state, read on each worker tick only to log and report the draining. */
+  lockState?: () => Promise<{ isLocked: boolean; reasonCode?: string }>;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -214,6 +216,12 @@ export class FiscalizationService {
   private readonly explicitProvider: FiscalizationProvider | undefined;
   private readonly copyDedupeWindowSeconds: number;
   private readonly production: boolean;
+  private readonly lockState?: () => Promise<{ isLocked: boolean; reasonCode?: string }>;
+  private drain: { locked: boolean; reasonCode?: string; documents: number } = {
+    locked: false,
+    documents: 0,
+  };
+  private drainWarned: string | null = null;
   private readonly providerCache = new Map<
     string,
     { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
@@ -239,6 +247,7 @@ export class FiscalizationService {
     this.explicitProvider = options.provider;
     this.copyDedupeWindowSeconds = options.copyDedupeWindowSeconds ?? DEFAULT_COPY_DEDUPE_SECONDS;
     this.production = options.production ?? false;
+    this.lockState = options.lockState;
   }
 
   start(): void {
@@ -913,6 +922,7 @@ export class FiscalizationService {
         )
         .all(nowIso, this.batchSize) as FiscalDocumentRow[];
 
+      await this.noteLockState(due.length);
       for (const doc of due) {
         await this.attemptById(doc.id);
       }
@@ -921,6 +931,44 @@ export class FiscalizationService {
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * A hard lock stops NEW work, not the sending of what was already accepted: the guest holds the
+   * receipt, so the fiscal obligation stays. This worker never creates a document and never touches
+   * a profile; documents only come from the HTTP issue routes, and those answer 423 while locked,
+   * so everything it drains was accepted before the lock. It only makes the draining visible.
+   */
+  private async noteLockState(dueCount: number): Promise<void> {
+    if (!this.lockState) return;
+    let state: { isLocked: boolean; reasonCode?: string };
+    try {
+      state = await this.lockState();
+    } catch (error) {
+      this.logger.warn(
+        { err: error },
+        'Could not read the hard-lock state; treating it as unlocked'
+      );
+      return;
+    }
+    if (!state.isLocked) {
+      this.drain = { locked: false, reasonCode: undefined, documents: 0 };
+      this.drainWarned = null;
+      return;
+    }
+    this.drain = { locked: true, reasonCode: state.reasonCode, documents: dueCount };
+    if (dueCount > 0 && this.drainWarned !== (state.reasonCode ?? 'locked')) {
+      this.drainWarned = state.reasonCode ?? 'locked';
+      this.logger.warn(
+        { reasonCode: state.reasonCode, documents: dueCount },
+        `Gateway je zaključan, ispražnjavam ${dueCount} već prihvaćenih fiskalnih dokumenata; novi se ne izdaju`
+      );
+    }
+  }
+
+  /** What /health shows: whether accepted documents are being sent while the gateway is locked. */
+  drainStatus(): { locked: boolean; reasonCode?: string; documents: number } {
+    return { ...this.drain };
   }
 
   private async attemptById(id: string): Promise<void> {
