@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import { afterEach, describe, expect, it } from 'vitest';
-import { gatewayCorsOptions } from './cors-options';
+import { gatewayCorsOptions } from './cors-options.js';
 
 const ALLOWED = 'http://localhost:3000';
 
