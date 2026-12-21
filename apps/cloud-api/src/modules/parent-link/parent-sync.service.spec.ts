@@ -279,6 +279,18 @@ describe('ParentSyncService: the parent answers "I cannot tell" ({status:"error"
     }
   );
 
+  it('a sweep where every restaurant is refused (403) is an outage, not "200, N failed"', async () => {
+    const { service, sweepRows, parent } = buildUnknown();
+    (parent.checkLicence as jest.Mock).mockRejectedValue(new ParentRequestError('no', 403));
+    sweepRows.push(
+      { tenantId: 'c-1', subscriptionId: 's-1' },
+      { tenantId: 'c-2', subscriptionId: 's-2' }
+    );
+    await expect(service.refreshAllLicences()).rejects.toBeInstanceOf(ParentUnavailableError);
+    // Every restaurant was still asked: one refusal does not end the sweep, only the result does.
+    expect(parent.checkLicence).toHaveBeenCalledTimes(2);
+  });
+
   it('a 404 about one restaurant is per-restaurant: counted, sweep goes on', async () => {
     const { service, sweepRows, parent } = buildUnknown();
     (parent.checkLicence as jest.Mock).mockRejectedValueOnce(new ParentRequestError('nf', 404));

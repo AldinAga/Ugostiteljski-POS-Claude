@@ -66,6 +66,12 @@ export abstract class ParentLinkClient {
   ): Promise<void>;
 }
 
+// Strict ISO 8601 (Date.parse accepts '1' or '0' as years).
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+function isIsoDate(v: unknown): v is string {
+  return typeof v === 'string' && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v));
+}
+
 const LICENCE_STATUSES = new Set(['active', 'expired', 'suspended', 'none']);
 
 /**
@@ -111,13 +117,20 @@ export class HttpParentLinkClient extends ParentLinkClient {
     // An 'active' verdict is stored and later read as VALID/GRACE from graceUntil; an unparseable
     // date would become an Invalid Date (NaN compares false against "now", i.e. never expires).
     if (body.status === 'active') {
-      for (const f of ['currentPeriodEnd', 'graceUntil'] as const) {
-        const v = body[f];
-        if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) {
-          // One restaurant's broken answer is "cannot tell", not an outage: an outage error
-          // would end the whole sweep and lapse every restaurant queued behind this one.
-          throw new ParentLicenceUnknownError('Centralni admin je vratio neispravan rok licence');
-        }
+      // graceUntil decides VALID/GRACE; currentPeriodEnd is optional (null = VALID in
+      // licence-state.service) but must be well formed when present.
+      const grace = body.graceUntil;
+      const period = body.currentPeriodEnd;
+      const bad =
+        !isIsoDate(grace) ||
+        (period !== undefined && period !== null && !isIsoDate(period)) ||
+        (typeof period === 'string' &&
+          isIsoDate(period) &&
+          Date.parse(grace as string) < Date.parse(period));
+      if (bad) {
+        // One restaurant's broken answer is "cannot tell", not an outage: an outage error
+        // would end the whole sweep and lapse every restaurant queued behind this one.
+        throw new ParentLicenceUnknownError('Centralni admin je vratio neispravan rok licence');
       }
     }
     return {

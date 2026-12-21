@@ -47,6 +47,28 @@ describe('ParentLinkJobsController', () => {
     expect(e.message).not.toContain('tajna');
   });
 
+  it('logs the outage at error level, so it is visible outside the HTTP status', async () => {
+    const c = new ParentLinkJobsController(
+      sync(async () => {
+        throw new ParentUnavailableError('pao');
+      }),
+      't'
+    );
+    const spy = jest.spyOn((c as any).logger, 'error').mockImplementation(() => undefined);
+    await c.parentFeed('t').catch(() => undefined);
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining('pao'));
+    spy.mockClear();
+    const c2 = new ParentLinkJobsController(
+      sync(async () => {
+        throw new ParentRequestError('unauthorized', 401);
+      }),
+      't'
+    );
+    const spy2 = jest.spyOn((c2 as any).logger, 'error').mockImplementation(() => undefined);
+    await c2.parentFeed('t').catch(() => undefined);
+    expect(spy2).toHaveBeenCalledWith(expect.stringContaining('401'));
+  });
+
   it('returns the sync body (including stuck/skipped counts) on success', async () => {
     const body = {
       configured: true,

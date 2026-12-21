@@ -16,7 +16,12 @@ describe('HttpParentLinkClient: trust boundary', () => {
   it.each([
     ['unparseable graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z', graceUntil: 'y' }],
     ['missing graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z' }],
-    ['missing currentPeriodEnd', { graceUntil: '2026-12-08T00:00:00Z' }],
+    ['year-only graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z', graceUntil: '1' }],
+    ['numeric currentPeriodEnd', { currentPeriodEnd: '0', graceUntil: '2026-12-08T00:00:00Z' }],
+    [
+      'graceUntil before currentPeriodEnd',
+      { currentPeriodEnd: '2026-12-08T00:00:00Z', graceUntil: '2026-12-01T00:00:00Z' },
+    ],
   ])('an active verdict with %s is not stored as a verdict', async (_n, dates) => {
     const f = jest.fn(async () =>
       json(200, { status: 'active', modules: [], limits: {}, ...dates })
@@ -27,6 +32,16 @@ describe('HttpParentLinkClient: trust boundary', () => {
       .catch((x) => x);
     expect(rejected).toBeInstanceOf(ParentLicenceUnknownError);
     expect(rejected).not.toBeInstanceOf(ParentUnavailableError);
+  });
+
+  it('an active verdict without currentPeriodEnd is accepted (null = VALID downstream)', async () => {
+    const f = jest.fn(async () =>
+      json(200, { status: 'active', modules: [], limits: {}, graceUntil: '2026-12-08T00:00:00Z' })
+    );
+    expect(await clientWith(f).checkLicence('c1')).toMatchObject({
+      status: 'active',
+      currentPeriodEnd: null,
+    });
   });
 
   it('never repeats the service token from the parent error code either', async () => {

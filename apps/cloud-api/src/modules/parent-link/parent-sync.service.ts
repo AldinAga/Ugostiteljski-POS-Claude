@@ -219,6 +219,16 @@ export class ParentSyncService {
         this.logger.warn(`Provera licence za restoran ${row.tenantId} nije uspela: ${code}`);
       }
     }
+    // A revoked token can show up as a 403 on every restaurant (see above: 403 is per-restaurant
+    // on purpose). If nothing at all succeeded, that is an outage of the link, not N bad
+    // restaurants: answering 200 would let the worker record a finished sweep. One 403 among
+    // successes stays a normal result with failed=1. The feed (changes()) reads 403 the other way
+    // round -- it has no restaurant to blame, so there it is ParentUnavailableError.
+    if (refreshed === 0 && failed > 0) {
+      throw new ParentUnavailableError(
+        `Nijedna provera licence nije uspela (${failed} neuspelih); proveriti vezu i servisni token`
+      );
+    }
     return { configured: true, refreshed, failed };
   }
 
