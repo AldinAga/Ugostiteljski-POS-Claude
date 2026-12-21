@@ -14,13 +14,17 @@ const json = (status: number, body: unknown) => ({
   contentType: 'application/json',
   body: JSON.stringify(body),
 });
+const LOCK_TEXT = 'Licenca je istekla. Nove narudžbe i izmene su zaključane. Obratite se podršci.';
 const EXPIRED_402 = {
   statusCode: 402,
   message: 'Subscription expired',
   code: 'subscription_expired',
 };
 
-async function mockExpiredKitchen(page: Page, opts: { statusExpired: boolean }) {
+async function mockExpiredKitchen(
+  page: Page,
+  opts: { statusExpired: boolean; boardRefused?: { on: boolean } }
+) {
   await page.addInitScript(() => {
     localStorage.setItem('kds_gateway_device_id', 'mock-device');
     localStorage.setItem('kds_gateway_device_credential', 'mock-credential-not-real');
@@ -52,9 +56,10 @@ async function mockExpiredKitchen(page: Page, opts: { statusExpired: boolean }) 
     }
     if (url.includes('/bump')) return route.fulfill(json(402, EXPIRED_402));
     if (url.includes('/licence/status')) {
-      return route.fulfill(json(200, { state: opts.statusExpired ? 'EXPIRED' : 'ACTIVE' }));
+      return route.fulfill(json(200, { state: opts.statusExpired ? 'EXPIRED' : 'VALID' }));
     }
     if (url.includes('/kds/board')) {
+      if (opts.boardRefused?.on) return route.fulfill(json(402, EXPIRED_402));
       const item = {
         id: 'it-1',
         productName: 'Gulaš',
@@ -99,7 +104,7 @@ async function mockExpiredKitchen(page: Page, opts: { statusExpired: boolean }) 
   });
 }
 
-test('istekla licenca (status EXPIRED): narudžba ostaje, baner je role=status', async ({
+test('istekla licenca (status EXPIRED): narudžba ostaje, baner je role=alert', async ({
   page,
 }, info) => {
   await mockExpiredKitchen(page, { statusExpired: true });
@@ -107,9 +112,7 @@ test('istekla licenca (status EXPIRED): narudžba ostaje, baner je role=status',
   await page.getByRole('link', { name: /Kuhinja/ }).click();
 
   await expect(page.getByRole('button', { name: 'Start stavku Gulaš' })).toBeVisible();
-  const notice = page.getByRole('status').filter({ hasText: 'Licenca je istekla' });
-  await expect(notice).toBeVisible();
-  await expect(page.getByRole('alert').filter({ hasText: 'Licenca je istekla' })).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ hasText: LOCK_TEXT })).toBeVisible();
   if (info.project.name === '1920x1080') {
     await page.screenshot({ path: join(SHOTS, 'licenca-istekla-status.png') });
   }
@@ -123,12 +126,30 @@ test('istekla licenca (402): akcija odbijena, jasna poruka, narudžba ostaje', a
   await page.getByRole('link', { name: /Kuhinja/ }).click();
 
   await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'Licenca je istekla' })).toBeVisible();
-  await expect(page.getByText('Već primljene narudžbe ostaju na ekranu.')).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: LOCK_TEXT })).toBeVisible();
   // Rollback: the item is back to "sent" and still on the board.
   await expect(page.getByRole('button', { name: 'Start stavku Gulaš' })).toBeVisible();
   await expect(page.getByText('Sto 4')).toBeVisible();
   if (info.project.name === '1920x1080') {
     await page.screenshot({ path: join(SHOTS, 'licenca-istekla-402.png') });
+  }
+});
+
+test('istekla licenca: 402 na čitanju boarda posle reload-a prikazuje sačuvano stanje', async ({
+  page,
+}, info) => {
+  const boardRefused = { on: false };
+  await mockExpiredKitchen(page, { statusExpired: false, boardRefused });
+  await page.goto('/kuhinja/');
+  await page.getByRole('link', { name: /Kuhinja/ }).click();
+  await expect(page.getByText('Sto 4')).toBeVisible(); // live load saves the snapshot
+
+  boardRefused.on = true;
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: LOCK_TEXT })).toBeVisible();
+  await expect(page.getByText('Sto 4')).toBeVisible();
+  await expect(page.getByText(/Poslednje stanje \d{2}:\d{2}.*Nije uživo/)).toBeVisible();
+  if (info.project.name === '1920x1080') {
+    await page.screenshot({ path: join(SHOTS, 'licenca-istekla-kes.png') });
   }
 });
