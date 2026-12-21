@@ -787,8 +787,8 @@ importers:
         specifier: 11.6.5
         version: 11.6.5
       '@fastify/static':
-        specifier: 10.1.7
-        version: 10.1.7
+        specifier: 11.0.0
+        version: 11.0.0
       '@fastify/websocket':
         specifier: ^11.0.1
         version: 11.3.0
@@ -3100,6 +3100,9 @@ packages:
 
   '@fastify/static@10.1.7':
     resolution: {integrity: sha512-7+lUiPRraENCiULgjhcqZyWSW6qnwIT87Is0u3c2Z3iGEEEGB45wJhYxzrSdzu12gHM4qcviEYcPEiCe4J6MCQ==}
+
+  '@fastify/static@11.0.0':
+    resolution: {integrity: sha512-QCa8K1wesN35bBXnI0zmXJWjUoisrTtiaXJpbGBUjWH6vATzQ9B0Z4GVjmoF08N7CtLHAOvUWzpUqxrFIJBuMQ==}
 
   '@fastify/websocket@11.3.0':
     resolution: {integrity: sha512-g89ag4BCcD9YP5wBZXixzoLnuf5j89p/sXFcfpCiv2pdEkYYukBEoK3heVzqsp0EAtszVDc2BBZG0KZqeAShIA==}
@@ -14169,6 +14172,17 @@ snapshots:
       mime: 3.0.0
 
   '@fastify/static@10.1.7':
+    dependencies:
+      '@fastify/accept-negotiator': 2.1.2
+      '@fastify/error': 4.2.0
+      '@fastify/send': 4.2.0
+      content-disposition: 3.0.0
+      fastify-plugin: 6.0.0
+      fastq: 1.20.1
+      glob: 14.0.9
+    optional: true
+
+  '@fastify/static@11.0.0':
     dependencies:
       '@fastify/accept-negotiator': 2.1.2
       '@fastify/error': 4.2.0
