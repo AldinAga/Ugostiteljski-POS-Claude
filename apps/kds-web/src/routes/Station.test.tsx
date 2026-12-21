@@ -47,6 +47,38 @@ describe('Station offline', () => {
     expect(screen.getByText('#1')).toBeInTheDocument();
   });
 
+  it('labels a saved snapshot with its time and ages its tickets from the snapshot', () => {
+    const savedAt = new Date('2026-12-13T09:41:00').getTime();
+    vi.spyOn(Date, 'now').mockReturnValue(savedAt + 60_000);
+    useKDSStore.setState({
+      orders: [
+        {
+          orderId: 'o1',
+          orderNumber: '1',
+          status: 'sent',
+          type: 'normal',
+          elapsedSeconds: 5,
+          items: [],
+          readyItems: [],
+        },
+      ],
+      cachedAt: savedAt,
+    } as never);
+    renderStation();
+    vi.mocked(Date.now).mockRestore();
+    expect(screen.getByText(/Poslednje stanje 09:41/)).toHaveTextContent('Nije uživo.');
+    expect(screen.getByText('#1')).toBeInTheDocument();
+    // 5 s at the snapshot + 60 s since: the ticket must not look younger than it is.
+    expect(screen.getByText('01:05')).toBeInTheDocument();
+  });
+
+  it('does not claim "no orders" when nothing could be loaded', () => {
+    useKDSStore.setState({ licenceLocked: 'expired', cachedAt: null } as never);
+    renderStation();
+    expect(screen.getByText('Narudžbe trenutno nisu dostupne')).toBeInTheDocument();
+    expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
+  });
+
   it('shows no stale notice while connected', () => {
     useKDSStore.setState({ isConnected: true, lastUpdatedAt: Date.now() } as never);
     renderStation();

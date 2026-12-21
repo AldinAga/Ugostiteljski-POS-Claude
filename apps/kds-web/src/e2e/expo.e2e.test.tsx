@@ -219,12 +219,13 @@ describe('Expo screen (e2e over a faked network)', () => {
     expect(screen.getByText('Povezano')).toBeInTheDocument();
 
     await tick(3000);
-    expect(screen.getByRole('alert')).toHaveTextContent('Nema veze sa serverom.');
+    // The licence banner is a second, always-mounted (empty) alert region.
+    expect(screen.getByText('Nema veze sa serverom.')).toHaveAttribute('role', 'alert');
     expect(screen.getByText('Sto 1')).toBeInTheDocument();
     expect(screen.getByText('Bez veze')).toBeInTheDocument();
 
     await tick(3000);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nema veze sa serverom.')).not.toBeInTheDocument();
     expect(screen.queryByText('Sto 1')).not.toBeInTheDocument();
     expect(screen.getByText('Sto 2')).toBeInTheDocument();
     expect(screen.getByText('Povezano')).toBeInTheDocument();

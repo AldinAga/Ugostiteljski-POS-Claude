@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import { BoardOrder, BoardResponse, BumpTarget, ItemStatus } from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
-import { isLicenceLockedError } from '@/utils/licenceLock';
+import { licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
+import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
 
 interface KDSState {
   /** ID trenutne kuhinjske stanice. */
@@ -30,10 +31,13 @@ interface KDSState {
   pendingBumps: Record<string, { to: BumpTarget; from: ItemStatus }>;
   /** Prekid komunikacije → prikaži u UI. */
   error: string | null;
-  /** Cloud je odgovorio 402 (licenca istekla): primljene narudžbe ostaju, nove akcije stoje. */
-  licenceLocked: boolean;
-  /** /licence/status kaže expired/none: samo obavijest, čitanje i bump rade dok server ne odbije. */
-  licenceExpired: boolean;
+  /**
+   * Licenca istekla/nije aktivirana: iz 402 (LicenceGuard) ili iz /licence/status. Skida se samo
+   * kad status kaže VALID/GRACE ili kad jedan upis (bump/recall) uspe, ne uspešnim čitanjem.
+   */
+  licenceLocked: LicenceLock | null;
+  /** Board na ekranu je sačuvani snimak (vreme snimka), ne živo stanje. */
+  cachedAt: number | null;
 
   setStation: (station: {
     id: string;
@@ -45,8 +49,9 @@ interface KDSState {
   setConnected: (connected: boolean) => void;
   setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
-  setLicenceLocked: (locked: boolean) => void;
-  setLicenceExpired: (expired: boolean) => void;
+  setLicenceLocked: (lock: LicenceLock | null) => void;
+  /** Prazan board, živo čitanje odbijeno: prikaži poslednji sačuvani snimak ako ga ima. */
+  restoreCachedBoard: () => void;
   /** Zamijeni cijeli board (poll / ws board:sync). */
   setBoard: (board: BoardResponse) => void;
   /** Optimistički bump stavke; pri grešci vraća prethodni status. */
@@ -59,6 +64,16 @@ interface KDSState {
    * getBoard-ovu items/readyItems podelu na klijentu.
    */
   recallItem: (orderId: string, itemId: string, reason?: string) => Promise<void>;
+}
+
+/** Sortiraj narudžbe: starije prvo (najduže čekanje), urgent prvi. */
+function sortOrders(orders: BoardOrder[]): BoardOrder[] {
+  return [...orders].sort((a, b) => {
+    const aUrgent = a.type === 'urgent' ? 0 : 1;
+    const bUrgent = b.type === 'urgent' ? 0 : 1;
+    if (aUrgent !== bUrgent) return aUrgent - bUrgent;
+    return (a.elapsedSeconds ?? 0) - (b.elapsedSeconds ?? 0);
+  });
 }
 
 function finishBump(s: KDSState, itemId: string) {
@@ -79,8 +94,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   bumpingIds: [],
   pendingBumps: {},
   error: null,
-  licenceLocked: false,
-  licenceExpired: false,
+  licenceLocked: null,
+  cachedAt: null,
 
   setStation: (station) =>
     set({
@@ -103,6 +118,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       lastUpdatedAt: null,
       bumpingIds: [],
       pendingBumps: {},
+      cachedAt: null,
     }),
 
   setConnected: (connected) => set({ isConnected: connected }),
@@ -111,9 +127,14 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setError: (error) => set({ error }),
 
-  setLicenceLocked: (locked) => set({ licenceLocked: locked }),
+  setLicenceLocked: (lock) => set({ licenceLocked: lock }),
 
-  setLicenceExpired: (expired) => set({ licenceExpired: expired }),
+  restoreCachedBoard: () => {
+    const s = get();
+    const cached = loadBoardCache<BoardResponse>(boardCacheKey(s.locationId, s.stationId));
+    if (!cached || !Array.isArray(cached.data.orders)) return;
+    set({ orders: sortOrders(cached.data.orders), cachedAt: cached.savedAt });
+  },
 
   setBoard: (board) => {
     const prev = get();
@@ -130,13 +151,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
         return { ...i, status: pending.to };
       }),
     }));
-    // Sortiraj narudžbe: starije prvo (najduže čekanje), urgent prvi.
-    const sorted = [...orders].sort((a, b) => {
-      const aUrgent = a.type === 'urgent' ? 0 : 1;
-      const bUrgent = b.type === 'urgent' ? 0 : 1;
-      if (aUrgent !== bUrgent) return aUrgent - bUrgent;
-      return (a.elapsedSeconds ?? 0) - (b.elapsedSeconds ?? 0);
-    });
+    const sorted = sortOrders(orders);
 
     const prevOrderIds = new Set(prev.orders.map((o) => o.orderId));
     const newOrderIds = new Set(sorted.map((o) => o.orderId));
@@ -155,9 +170,10 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       stationName: board.station?.name ?? prev.stationName,
       stationCode: board.station?.code ?? prev.stationCode,
       error: null,
-      licenceLocked: false,
+      cachedAt: null,
       isConnected: true,
     });
+    saveBoardCache(boardCacheKey(prev.locationId, prev.stationId), board);
 
     // Zvuk/alarm samo za stvarne promjene nakon inicijalnog učitavanja.
     if ((incoming.length > 0 || removedCount > 0) && prev.lastUpdatedAt !== null) {
@@ -199,7 +215,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
-      if (isLicenceLockedError(err)) set({ licenceLocked: true });
+      const lock = licenceLockOf(err);
+      if (lock) set({ licenceLocked: lock });
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
       set((s) => {
         const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
@@ -218,7 +235,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       return;
     }
 
-    set((s) => finishBump(s, itemId));
+    // The cloud accepted a write, so whatever locked the screen is over.
+    set((s) => ({ ...finishBump(s, itemId), licenceLocked: null }));
   },
 
   recallItem: async (orderId, itemId, reason) => {
@@ -228,6 +246,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     set((s) => ({ bumpingIds: [...s.bumpingIds, itemId] }));
     try {
       await boardApi.recall(itemId, { orderId, reason });
+      set({ licenceLocked: null });
       // No optimistic local mutation — the item lives in `readyItems`, and
       // the next board:sync/poll (triggered server-side by the recall's own
       // board-changed event) will move it back into `items`. Trying to
@@ -235,6 +254,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       // on the client for a case (recall) that isn't on the hot path.
     } catch (err) {
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });
+      const lock = licenceLockOf(err);
+      if (lock) set({ licenceLocked: lock });
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }

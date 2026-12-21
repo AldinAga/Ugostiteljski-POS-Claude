@@ -1,32 +1,60 @@
 /**
  * The cloud's hard licence lock (apps/cloud-api/src/modules/licence/licence.guard.ts): every
- * route that is not @SkipAuth answers HTTP 402 with `{ statusCode: 402, message, code }` once the
- * restaurant's licence is expired or missing. Matched on status AND code, never on message text.
+ * route except GET /licence/status answers HTTP 402 with `{ statusCode: 402, message, code }` once
+ * the restaurant's licence is expired or missing. Matched on status AND code, never on message text.
  */
 export const LICENCE_LOCK_STATUS = 402;
-export const LICENCE_LOCK_CODES: readonly string[] = ['subscription_expired', 'no_entitlement'];
 
-export const LICENCE_LOCK_MESSAGE =
-  'Licenca je istekla, kontaktirajte vlasnika. Već primljene narudžbe ostaju na ekranu.';
+/** Why the cloud refuses work: the licence ran out, or there never was one. */
+export type LicenceLock = 'expired' | 'none';
 
-/** While locked the board is re-checked this slowly, so a renewed licence is picked up without a retry storm. */
+const LOCK_BY_CODE = new Map<string, LicenceLock>([
+  ['subscription_expired', 'expired'],
+  ['no_entitlement', 'none'],
+]);
+
+/**
+ * What the screen says while locked. It only states the lock: whether received orders stay is
+ * shown by the board itself (it keeps what it last loaded), never promised here.
+ */
+export const LICENCE_LOCK_MESSAGES: Record<LicenceLock, string> = {
+  expired: 'Licenca je istekla. Nove narudžbe i izmene su zaključane. Obratite se podršci.',
+  none: 'Licenca nije aktivirana. Nove narudžbe i izmene su zaključane. Obratite se podršci.',
+};
+
+/** While a board read is refused it is re-tried this slowly, so a renewal is picked up without a retry storm. */
 export const LICENCE_LOCK_POLL_INTERVAL_MS = 60_000;
 
-export function isLicenceLockedError(err: unknown): boolean {
+/** The lock a 402 from LicenceGuard names, or null for any other failure. */
+export function licenceLockOf(err: unknown): LicenceLock | null {
   const response = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
     ?.response;
-  return (
-    response?.status === LICENCE_LOCK_STATUS &&
-    typeof response.data?.code === 'string' &&
-    LICENCE_LOCK_CODES.includes(response.data.code)
-  );
+  const code = response?.data?.code;
+  if (response?.status !== LICENCE_LOCK_STATUS || typeof code !== 'string') return null;
+  return LOCK_BY_CODE.get(code) ?? null;
 }
 
-export const LICENCE_EXPIRED_NOTICE =
-  'Licenca je istekla, kontaktirajte vlasnika. Postojeće narudžbe možete i dalje završavati; nove su zaključane.';
+export function isLicenceLockedError(err: unknown): boolean {
+  return licenceLockOf(err) !== null;
+}
 
-/** States of GET /licence/status under which the cloud refuses new work (LicenceGuard: EXPIRED, NONE). */
-export const LICENCE_EXPIRED_STATES: readonly string[] = ['EXPIRED', 'NONE'];
+/**
+ * GET /licence/status `state` as a lock: null for VALID/GRACE, undefined for anything else (a
+ * missing field, an unknown name, the gateway's HTML fallback), which must change nothing.
+ */
+export function licenceLockFromStatus(state: unknown): LicenceLock | null | undefined {
+  switch (state) {
+    case 'VALID':
+    case 'GRACE':
+      return null;
+    case 'EXPIRED':
+      return 'expired';
+    case 'NONE':
+      return 'none';
+    default:
+      return undefined;
+  }
+}
 
 /** How often an open screen re-reads the licence state. */
 export const LICENCE_STATUS_POLL_INTERVAL_MS = 5 * 60_000;
