@@ -1,5 +1,5 @@
 import { createGateway } from './core/gateway.js';
-import { loadConfig, parseFiscalProduction } from './config/index.js';
+import { loadConfig, parseFiscalProduction, parseSplitByItem } from './config/index.js';
 import { resolveGatewaySecrets } from './bootstrap/resolve-secrets.js';
 import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
@@ -21,6 +21,7 @@ import {
 } from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { gatewayHelmetOptions, registerAppHosting } from './api/app-hosting.js';
+import { gatewayCorsOptions } from './api/cors-options.js';
 import { registerCloudProxy } from './api/cloud-proxy.js';
 import { registerLocalWebSocket } from './api/websocket.js';
 import { MetricsService } from './components/metrics.service.js';
@@ -271,10 +272,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   registerDeviceSelfRoute(gateway);
 
   await gateway.register(helmet, gatewayHelmetOptions());
-  await gateway.register(cors, {
-    origin: config.corsOrigins,
-    credentials: true,
-  });
+  await gateway.register(cors, gatewayCorsOptions(config.corsOrigins));
   // @fastify/websocket lives in its own scope with the gateway's `/ws` route: at the root its
   // onRoute hook rewrapped the proxy's /ws/kds route and closed every kitchen socket (see
   // registerLocalWebSocket).
@@ -325,7 +323,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   });
 
   registerPrintRoutes(gateway, printQueue, logger);
-  registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier);
+  registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier, {
+    splitByItem: parseSplitByItem(config.FISCAL_SPLIT_BY_ITEM),
+  });
   registerOrderRoutes(gateway, localOrderService, logger, employeeVerifier, cloudOrders);
   registerMetricsRoutes(gateway, metricsService);
 

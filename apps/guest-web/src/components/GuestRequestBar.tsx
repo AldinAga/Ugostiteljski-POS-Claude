@@ -121,7 +121,13 @@ export function GuestRequestBar() {
       {TYPES.map((type) => {
         const phase = phaseOf(state, type);
         const wait = Math.ceil(((state.cooldownUntil[type] ?? 0) - now) / 1000);
-        const error = wait > 0 ? t('request.cooldown', { seconds: wait }) : state.errors[type];
+        const errorKey = state.errorKeys[type];
+        const error =
+          wait > 0
+            ? t('request.cooldown', { seconds: wait })
+            : errorKey
+              ? t(errorKey)
+              : state.errors[type];
         return (
           <div key={type} className="guest-request-slot">
             <button
