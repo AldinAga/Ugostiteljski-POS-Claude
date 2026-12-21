@@ -225,7 +225,9 @@ const parseDotenv = (util as unknown as { parseEnv(text: string): Record<string,
  */
 function readDotenv(): Record<string, string> {
   try {
-    return parseDotenv(fs.readFileSync(path.resolve('.env'), 'utf8').replace(/^﻿/, ''));
+    const text = fs.readFileSync(path.resolve('.env'), 'utf8');
+    // Compared by code point: a literal BOM in the source trips no-irregular-whitespace.
+    return parseDotenv(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
     throw err;
