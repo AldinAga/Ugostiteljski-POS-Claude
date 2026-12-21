@@ -275,6 +275,10 @@ CREATE TABLE IF NOT EXISTS fiscal_documents (
   -- a copy inherit the original's). NULL = unknown (rows older than v25 are NOT backfilled from
   -- request_payload: the till treats NULL as "do not assume cash").
   payments TEXT,
+  -- v28 (B3 skeleton): which per-guest receipt of a split bill this is, 1-based; 0 = the ordinary
+  -- single receipt of the order, which is every row that exists today. Nothing writes a non-zero
+  -- value yet: issuing split receipts waits for the accountant (draft B3, question 6).
+  split_index INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT
 );
@@ -290,7 +294,7 @@ CREATE INDEX IF NOT EXISTS idx_fiscal_documents_next_attempt ON fiscal_documents
 -- Copy is an explicit, separately-audited re-issue (mirrors print_jobs.is_reprint) and is
 -- exempt from this constraint.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_fiscal_documents_original_unique
-  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type)
+  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type, split_index)
   WHERE invoice_type != 'Copy'
     AND NOT (transaction_type = 'Refund' AND status = 'failed_terminal');
 

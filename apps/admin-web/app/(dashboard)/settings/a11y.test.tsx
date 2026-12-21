@@ -86,14 +86,14 @@ describe('Podešavanja: pristupačnost', () => {
     );
     expect(container.querySelector('[class*="opacity-70"]')).toBeNull();
     fireEvent.click(screen.getByLabelText('Istorija promena modula Zalihe'));
-    expect(screen.getByRole('button', { name: 'Sledeća' }).className).toContain('min-h-10');
-    expect(screen.getByRole('button', { name: 'Prethodna' }).className).toContain('min-h-10');
+    expect(screen.getByRole('button', { name: 'Sledeća' }).className).toContain('min-h-11');
+    expect(screen.getByRole('button', { name: 'Prethodna' }).className).toContain('min-h-11');
   });
 
   it('webhook actions have 40px touch targets', () => {
     render(<SettingsPage />);
     for (const name of [/^Regeneriši secret/, /^Ukloni/, /uključen$/]) {
-      expect(screen.getByRole('button', { name }).className).toContain('min-h-10');
+      expect(screen.getByRole('button', { name }).className).toContain('min-h-11');
     }
   });
 
@@ -144,7 +144,7 @@ describe('Podešavanja: pristupačnost', () => {
   it('an empty organization name is announced and tied to the field', async () => {
     render(<SettingsPage />);
     const name = screen.getByLabelText('Naziv');
-    expect(name.className).toContain('min-h-10');
+    expect(name.className).toContain('min-h-11');
     fireEvent.change(name, { target: { value: '   ' } });
     fireEvent.submit(name.closest('form')!);
     const alert = await waitFor(() => screen.getByText('Naziv je obavezan.'));

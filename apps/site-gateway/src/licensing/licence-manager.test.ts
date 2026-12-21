@@ -875,6 +875,85 @@ describe('a bare { issued_at, keys } pin after a key change', () => {
   });
 });
 
+describe('a bare { issued_at, keys } set is a pin shape, never an incoming set', () => {
+  // Rewrites one JSON response of the parent; everything else passes through untouched.
+  const tampering = (rewrite: (path: string, body: any) => unknown | undefined): typeof fetch =>
+    (async (input: any, init?: any) => {
+      const res = await double.fetch(input, init);
+      const out = rewrite(new URL(String(input)).pathname, await res.clone().json());
+      if (out === undefined) return res;
+      return new Response(JSON.stringify(out), {
+        status: res.status,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+  const bare = (set: { payload: { issued_at: string; keys: unknown } }) => ({
+    issued_at: set.payload.issued_at,
+    keys: set.payload.keys,
+  });
+  // Everything the gateway persists about trust: raw row plus the two store views.
+  const trustState = (g: ReturnType<typeof gateway>) => ({
+    row: db.prepare('SELECT * FROM installation_licence').all(),
+    keySet: g.store.getKeySet(),
+    chain: g.store.getKeyChain(),
+  });
+  const rotated = async () => {
+    const g = await activated();
+    nowMs += HOUR;
+    double.rotateKey();
+    return g;
+  };
+
+  it('syncKeys: a signed envelope from /v1/keys is accepted (control)', async () => {
+    const g = await rotated();
+    await g.licence.syncKeys();
+    expect(g.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
+    expect(g.store.getKeyChain()).toHaveLength(1);
+  });
+
+  it('syncKeys: the same set stripped to a bare { issued_at, keys } is refused and the store is untouched', async () => {
+    const g = await rotated();
+    const before = trustState(g);
+    const fetched = double.latestKeySetEnvelope();
+    const tampered = gateway({
+      fetchImpl: tampering((path) =>
+        path === '/v1/keys' ? { keySets: [bare(fetched)] } : undefined
+      ),
+    });
+
+    await tampered.licence.syncKeys();
+
+    expect(double.calls.filter((c) => c.path === '/v1/keys').length).toBeGreaterThan(0);
+    expect(trustState(tampered)).toEqual(before);
+    expect(tampered.store.getKeySet()?.keys.map((k) => k.key_id)).not.toContain('key-2');
+  });
+
+  it('activation: a bare set in response.keySet does not make a forged licence VALID, and nothing of it is stored', async () => {
+    double.forgeNextActivation();
+    const g = gateway({
+      fetchImpl: tampering((path, body) =>
+        path === '/v1/installations/activate' ? { ...body, keySet: bare(body.keySet) } : undefined
+      ),
+    });
+
+    const outcome = await g.licence.activate(double.issueActivationCode());
+
+    expect(outcome).toMatchObject({ ok: false });
+    expect(g.store.getKeySet()).toEqual(double.rootKeySet());
+    expect(g.store.getKeyChain()).toEqual([]);
+    expect(g.licence.evaluate().state).toBe('INVALID');
+  });
+
+  it('opposite direction: the signed envelope is accepted incoming, and as a pin it still goes through parseRootKeySet', async () => {
+    const g = await rotated();
+    await g.licence.syncKeys();
+    const envelope = JSON.parse(JSON.stringify(double.latestKeySetEnvelope()));
+    expect(g.store.getKeyChain().at(-1)).toEqual(envelope);
+
+    expect(parseRootKeySet(JSON.stringify(envelope))).toEqual(bare(envelope));
+  });
+});
+
 describe('loadRootKeySet (what main.ts hands the LicenceManager)', () => {
   it('turns a broken pin into root_keyset_invalid with a message naming the setting', async () => {
     await activated();
