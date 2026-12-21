@@ -213,10 +213,24 @@ export function parseSplitByItem(raw: string | undefined): boolean {
   );
 }
 
+/**
+ * FISCAL_PRODUCTION is fail-open by nature (absent = guard off), so a typo must not pass for "off":
+ * only '1' (on) and an absent or empty value (off) are accepted. 'true' or 'yes' on a production
+ * server would otherwise silently leave mock profiles unguarded.
+ */
+export function parseFiscalProduction(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '') return false;
+  if (raw === '1') return true;
+  throw new Error(
+    `FISCAL_PRODUCTION=${JSON.stringify(raw)} is not valid. Use 1 on a production gateway, or leave it unset elsewhere.`
+  );
+}
+
 export function loadConfig(): Config {
   const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
   assertInsecureParentAllowed(env);
   parseSplitByItem(env.FISCAL_SPLIT_BY_ITEM);
+  parseFiscalProduction(env.FISCAL_PRODUCTION);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 
   const dataDir = env.DATA_DIR ?? getDefaultDataDir();

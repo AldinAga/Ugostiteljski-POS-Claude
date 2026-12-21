@@ -1,5 +1,5 @@
 import { createGateway } from './core/gateway.js';
-import { loadConfig, parseSplitByItem } from './config/index.js';
+import { loadConfig, parseFiscalProduction, parseSplitByItem } from './config/index.js';
 import { resolveGatewaySecrets } from './bootstrap/resolve-secrets.js';
 import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
@@ -21,6 +21,7 @@ import {
 } from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { gatewayHelmetOptions, registerAppHosting } from './api/app-hosting.js';
+import { gatewayCorsOptions } from './api/cors-options.js';
 import { registerCloudProxy } from './api/cloud-proxy.js';
 import { registerLocalWebSocket } from './api/websocket.js';
 import { MetricsService } from './components/metrics.service.js';
@@ -202,9 +203,14 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const devicePairing = new DevicePairingService(config, db, logger);
   const moduleAccess = new ModuleAccessResolver(config, licence);
   const printQueue = new PrintQueueService(db, logger);
-  const fiscalService = new FiscalizationService(db, logger, {
-    production: config.FISCAL_PRODUCTION === '1',
-  });
+  const fiscalProduction = parseFiscalProduction(config.FISCAL_PRODUCTION);
+  // Fail-open flag: say so at every start, so a production server that forgot it is visible.
+  if (!fiscalProduction) {
+    logger.warn(
+      'Zaštita od mock profila ISKLJUČENA (FISCAL_PRODUCTION nije 1): mock fiskalni profil može da izdaje MOCK- račune. Na produkcionom serveru ovo mora biti uključeno.'
+    );
+  }
+  const fiscalService = new FiscalizationService(db, logger, { production: fiscalProduction });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
   });
@@ -266,10 +272,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   registerDeviceSelfRoute(gateway);
 
   await gateway.register(helmet, gatewayHelmetOptions());
-  await gateway.register(cors, {
-    origin: config.corsOrigins,
-    credentials: true,
-  });
+  await gateway.register(cors, gatewayCorsOptions(config.corsOrigins));
   // @fastify/websocket lives in its own scope with the gateway's `/ws` route: at the root its
   // onRoute hook rewrapped the proxy's /ws/kds route and closed every kitchen socket (see
   // registerLocalWebSocket).
