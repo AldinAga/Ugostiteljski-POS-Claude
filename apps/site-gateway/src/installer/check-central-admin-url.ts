@@ -42,7 +42,7 @@ function run(argv: string[]): number {
     // checkLine reports an unreadable defaults file as an error line.
   }
   // A BOM, so Inno Setup's LoadStringsFromFile reads the Serbian letters as UTF-8, not ANSI.
-  writeFileSync(values.out, `﻿${checkLine(defaultsText, values.url)}\n`, 'utf8');
+  writeFileSync(values.out, `\uFEFF${checkLine(defaultsText, values.url)}\n`, 'utf8');
   return 0;
 }
 
