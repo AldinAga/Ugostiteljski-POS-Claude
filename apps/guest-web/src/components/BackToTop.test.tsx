@@ -54,6 +54,16 @@ describe('BackToTop', () => {
     expect(button()).not.toBeNull();
   });
 
+  it.each([
+    ['sr', 'Nazad na vrh'],
+    ['en', 'Back to top'],
+    ['de', 'Nach oben'],
+  ] as const)('labels the button in %s', (lang, label) => {
+    act(() => setLang(lang));
+    scrollYTo(1500);
+    expect(host.querySelector(`button[aria-label="${label}"]`)).not.toBeNull();
+  });
+
   it('scrolls smoothly to the top on click', () => {
     scrollYTo(1500);
     act(() => button()!.click());

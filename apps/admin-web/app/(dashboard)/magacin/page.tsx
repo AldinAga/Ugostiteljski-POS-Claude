@@ -36,11 +36,11 @@ const WAREHOUSE_TYPES: Record<string, string> = {
 };
 
 const inputClass =
-  'min-h-10 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
-const primaryButtonClass = 'btn-primary min-h-10';
+  'min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+const primaryButtonClass = 'btn-primary min-h-11';
 const stateClass = 'text-center text-gray-600 dark:text-gray-400';
 const actionClass =
-  'inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600';
+  'inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600';
 
 // aria-invalid + a link to the shared error message for a field that failed validation.
 function fieldProps(invalid: string[], key: string) {
@@ -92,7 +92,7 @@ export default function MagacinPage() {
             type="button"
             onClick={() => setTab(key)}
             aria-pressed={tab === key}
-            className={`min-h-10 rounded-lg px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 ${tab === key ? 'bg-primary-500 text-on-primary' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
+            className={`min-h-11 rounded-lg px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 ${tab === key ? 'bg-primary-500 text-on-primary' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
           >
             {label}
           </button>
@@ -533,7 +533,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
             placeholder="Rok isporuke (dani)"
             className={inputClass}
           />
-          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
             <input
               type="checkbox"
               name="isPreferred"
@@ -888,7 +888,7 @@ function ProductsTab({
             className={inputClass}
           />
           <div className="flex items-center gap-4 text-sm text-gray-700 dark:text-gray-200">
-            <label className="flex items-center gap-2">
+            <label className="flex min-h-11 items-center gap-2">
               <input
                 type="checkbox"
                 name="isPerishable"
@@ -896,7 +896,7 @@ function ProductsTab({
               />
               Kvarljivo
             </label>
-            <label className="flex items-center gap-2">
+            <label className="flex min-h-11 items-center gap-2">
               <input type="checkbox" name="isTracked" defaultChecked={editing?.isTracked ?? true} />
               Prati se na stanju
             </label>
@@ -1057,7 +1057,7 @@ function ProductsTab({
               <button
                 type="button"
                 onClick={() => setBalanceFor(null)}
-                className="min-h-10 rounded border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
+                className="min-h-11 rounded border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
               >
                 Otkaži
               </button>

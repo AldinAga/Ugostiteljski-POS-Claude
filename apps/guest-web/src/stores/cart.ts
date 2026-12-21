@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
+import { isServiceUnavailable } from '@/api/unavailable';
 import { useSessionStore } from '@/stores/session';
 import { t, useLangStore, type MessageKey } from '@/i18n';
 import { clearLastOrder, loadLastOrder, saveLastOrder } from '@/stores/lastOrder';
@@ -218,6 +219,11 @@ export const useCartStore = create<CartState>((set, get) => ({
       // konobara" button keeps working. Axios's own English text is never shown to a guest.
       // The server's sentences are Serbian only and carry no code to map, so other languages get
       // the generic text rather than a Serbian sentence in the middle of an English page.
+      if (isServiceUnavailable(err)) {
+        // Not retryable and the server text is a technical English sentence: say so plainly.
+        set({ isSubmitting: false, error: t('unavailable.order') });
+        return;
+      }
       const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.

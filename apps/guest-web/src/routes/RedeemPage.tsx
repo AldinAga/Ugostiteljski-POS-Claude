@@ -44,7 +44,8 @@ export function RedeemPage() {
   }, [token, setSession, navigate]);
 
   return (
-    <div className="redeem-page">
+    <main className="redeem-page">
+      <h1 className="sr-only">Ugostiteljski POS</h1>
       <Logo wordmark={false} />
       {error ? (
         <p className="redeem-error" role="alert">
@@ -53,6 +54,6 @@ export function RedeemPage() {
       ) : (
         <p>{t('redeem.connecting')}</p>
       )}
-    </div>
+    </main>
   );
 }

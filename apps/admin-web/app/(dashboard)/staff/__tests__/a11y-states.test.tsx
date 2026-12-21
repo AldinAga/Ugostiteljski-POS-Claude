@@ -39,7 +39,7 @@ describe('Zaposleni: stanja', () => {
   it('empty list is announced as status and readable on dark', () => {
     state.employees = { isLoading: false, isError: false, error: new Error(), data: [] };
     render(<StaffPage />);
-    const empty = screen.getByText(/Nema zaposlenika/);
+    const empty = screen.getByText(/Nema radnika/);
     expect(empty.getAttribute('role')).toBe('status');
     expect(empty.className).toContain('dark:text-gray-400');
   });

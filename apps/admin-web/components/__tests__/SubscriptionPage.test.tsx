@@ -69,7 +69,9 @@ describe('SubscriptionPage', () => {
   it('shows expiry date and warning banner within 7 days', () => {
     licenceQuery.mockReturnValue(ok(licence({ currentPeriodEnd: inDays(3) })));
     render(<SubscriptionPage />);
-    expect(screen.getByText('Licenca ističe za 3 dana')).toBeTruthy();
+    expect(
+      screen.getByText(/Licenca ističe za 3 dana, \d\d\.\d\d\.\d{4}\. Obnovite je na vreme\./)
+    ).toBeTruthy();
     expect(screen.getByText(/Licenca važi do:/)).toBeTruthy();
   });
 
@@ -105,6 +107,8 @@ describe('SubscriptionPage', () => {
       refetch,
     });
     render(<SubscriptionPage />);
+    expect(screen.getByRole('alert').textContent).toContain('Ne možemo da proverimo licencu');
+    expect(screen.getByRole('alert').textContent).not.toContain('istekla');
     fireEvent.click(
       within(screen.getByRole('alert')).getByRole('button', { name: 'Pokušaj ponovo' })
     );

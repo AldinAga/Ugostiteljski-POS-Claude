@@ -60,8 +60,8 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     const dialog = page.getByRole('dialog', { name: 'Detalj računa' });
     await expect(dialog.getByText('Pivo (0,5 l)')).toBeVisible();
     const lines = dialog.getByRole('listitem');
-    await expect(lines.nth(0)).toContainText('200,00 RSD');
-    await expect(lines.nth(0)).toContainText('400,00 RSD');
+    await expect(lines.nth(0)).toContainText('200,00 din.');
+    await expect(lines.nth(0)).toContainText('400,00 din.');
     await expect(lines.nth(0)).toContainText('Delimično');
     await expect(lines.nth(1)).toContainText('Plaćeno');
     await expect(lines.nth(2)).toContainText('—');
