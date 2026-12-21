@@ -607,6 +607,8 @@ describe('paidOrderLookup (what a locked gateway may print a receipt for)', () =
     add.run('o-paid-t2', 't2', 'l1', 4, '2026-12-01T10:00:00Z');
     // A bill stored with no location (a gateway configured without LOCATION_ID).
     add.run('o-paid-noloc', 't1', '', 5, '2026-12-01T10:00:00Z');
+    // ...and one with no tenant: an empty tenant id on the device must not reach it.
+    add.run('o-paid-notenant', '', 'l1', 6, '2026-12-01T10:00:00Z');
   });
   afterEach(() => db.close());
 
@@ -621,6 +623,7 @@ describe('paidOrderLookup (what a locked gateway may print a receipt for)', () =
     ['t1', '', 'o-paid-l2', false],
     ['t1', '', 'o-paid-noloc', false],
     ['', 'l1', 'o-paid', false],
+    ['', 'l1', 'o-paid-notenant', false],
   ])('tenant %j location %j order %j -> %s', (tenantId, locationId, orderId, expected) => {
     expect(paidOrderLookup(db)({ tenantId, locationId }, orderId)).toBe(expected);
   });

@@ -148,6 +148,27 @@ verifiable licence), `ENTITLEMENT_EXPIRED`, `ENTITLEMENT_SUSPENDED`,
 for this installation, the gateway must be paired again as a new one). In every
 locked state the allow-list (`ENTITLEMENT_HARD_LOCK_ACTIONS`) keeps working.
 
+**`lockedAt`** (in the hard-lock state, stored in `local_config` as `hard_lock_locked_at`,
+which `PUT /api/config/:key` refuses to write) is the earliest moment the gateway can
+prove the lock began, as an ISO time with `T` and `Z`. It is an upper bound, not the exact
+instant. It comes from two places only: a lock this process saw begin (the evaluation
+before was unlocked), and the licence's `grace_until` when a plain expiry caused the lock
+(never for suspended or cancelled subscriptions, whose lock time the licence does not
+state). With both, the earlier wins. A gateway that starts already locked, with no stored
+row and no expiry to date it, reports no `lockedAt`: a consumer must read a missing
+`lockedAt` while locked as "unknown" and refuse. The time is written once, as a claim, from
+the time worked out when the lock was first seen, so a database outage between 10:00 and
+12:00 still stores 10:00. A stored value that is not a strict ISO time, is before 2020 or
+lies more than a minute ahead of the trusted clock is ignored (logged once). Compare it as
+a parsed date: `local_orders.created_at` is SQLite `YYYY-MM-DD HH:MM:SS` without a `Z`, and a
+string comparison puts the space before `T`.
+
+While locked, `POST /print/jobs` accepts only `documentType: "receipt"` for a bill of this
+device's tenant and location that is paid. The ESC/POS payload and `printerId` in that
+request still come from the client (the gateway has no receipt renderer), so the paid-bill
+check limits which document may be printed, not what the bytes say; a repeat request for
+the same document returns the first job and ignores the new payload.
+
 ## Health Endpoints
 
 - `GET /live` — liveness probe (process is running)
