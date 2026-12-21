@@ -103,28 +103,35 @@ export function LicenseScreen() {
               </View>
             </View>
 
-            <Text style={[styles.heading, { color: theme.colors.text }]} accessibilityRole="header">
-              Aktivni moduli
-            </Text>
-            {view.modules.length === 0 ? (
-              <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
-                Nema aktivnih modula.
-              </Text>
-            ) : (
-              view.modules.map((m) => (
-                <View
-                  key={m}
-                  style={[
-                    styles.row,
-                    { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
-                  ]}
-                  accessible
-                  accessibilityLabel={`Modul ${m}, aktivan`}
+            {view.known ? (
+              <>
+                <Text
+                  style={[styles.heading, { color: theme.colors.text }]}
+                  accessibilityRole="header"
                 >
-                  <Text style={[styles.body, { color: theme.colors.text }]}>{m}</Text>
-                </View>
-              ))
-            )}
+                  Aktivni moduli
+                </Text>
+                {view.modules.length === 0 ? (
+                  <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
+                    Nema aktivnih modula.
+                  </Text>
+                ) : (
+                  view.modules.map((m) => (
+                    <View
+                      key={m}
+                      style={[
+                        styles.row,
+                        { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+                      ]}
+                      accessible
+                      accessibilityLabel={`Modul ${m}, aktivan`}
+                    >
+                      <Text style={[styles.body, { color: theme.colors.text }]}>{m}</Text>
+                    </View>
+                  ))
+                )}
+              </>
+            ) : null}
 
             <Text style={[styles.heading, { color: theme.colors.text }]} accessibilityRole="header">
               Ograničenja

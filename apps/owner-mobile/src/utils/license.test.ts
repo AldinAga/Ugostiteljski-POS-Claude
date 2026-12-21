@@ -63,12 +63,12 @@ describe('banner per threshold', () => {
 });
 
 describe('expired licence', () => {
-  it('a passed date is never active and lists no modules', () => {
+  it('VALID with a past date stays what the server said (the phone clock is not the source of truth)', () => {
     const v = view({ currentPeriodEnd: endIn(-1) });
-    expect(v.active).toBe(false);
-    expect(v.statusLabel).toBe('Licenca je istekla');
-    expect(v.banner?.tone).toBe('expired');
-    expect(v.modules).toEqual([]);
+    expect(v.active).toBe(true);
+    expect(v.statusLabel).toBe('Licenca je aktivna');
+    expect(v.banner).toBeNull();
+    expect(v.modules).toEqual(['orders']);
   });
 
   it('server EXPIRED wins over a future date', () => {
@@ -89,6 +89,27 @@ describe('expired licence', () => {
     const v = view({ state: 'NONE', currentPeriodEnd: null, modules: [], limits: {} });
     expect(v.statusLabel).toBe('Nema licence');
     expect(v.active).toBe(false);
+  });
+});
+
+describe('unknown or malformed server state', () => {
+  const unknown = (over: object) => buildLicenseView(over as LicenseStatus, NOW);
+  it.each([{ state: 'SUSPENDED' }, {}, { state: '' }, { state: 'valid' }, { state: null }])(
+    'never reads as active: %j',
+    (body) => {
+      const v = unknown({ ...body, currentPeriodEnd: endIn(30), modules: ['orders'] });
+      expect(v.known).toBe(false);
+      expect(v.active).toBe(false);
+      expect(v.statusLabel).toBe('Stanje licence trenutno nije poznato');
+      expect(v.banner).toBeNull();
+      expect(v.modules).toEqual([]);
+    }
+  );
+  it('a body without modules or limits does not throw', () => {
+    const v = unknown({ state: 'VALID' });
+    expect(v.modules).toEqual([]);
+    expect(v.limits).toEqual([]);
+    expect(v.active).toBe(true);
   });
 });
 

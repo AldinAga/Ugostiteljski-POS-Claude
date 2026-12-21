@@ -19,14 +19,17 @@ function reply(status: number, data: unknown) {
   };
 }
 
-describe('hard lock', () => {
-  it.each([402, 403])('a %i from another route does not sign the owner out', async (status) => {
-    const onAuthFailure = vi.fn();
-    apiClient.configureAuth({ getTokens: async () => null, onAuthFailure });
-    reply(status, { message: 'locked' });
-    await expect(apiClient.get('/analytics/summary')).rejects.toBeTruthy();
-    expect(onAuthFailure).not.toHaveBeenCalled();
-  });
+describe('licence client contract (client side only; the backend route is not tested here)', () => {
+  it.each([402, 403])(
+    'the client does not sign the owner out on a %i from another route',
+    async (status) => {
+      const onAuthFailure = vi.fn();
+      apiClient.configureAuth({ getTokens: async () => null, onAuthFailure });
+      reply(status, { message: 'locked' });
+      await expect(apiClient.get('/analytics/summary')).rejects.toBeTruthy();
+      expect(onAuthFailure).not.toHaveBeenCalled();
+    }
+  );
 
   it('a 401 still signs out', async () => {
     const onAuthFailure = vi.fn();
@@ -36,7 +39,7 @@ describe('hard lock', () => {
     expect(onAuthFailure).toHaveBeenCalledTimes(1);
   });
 
-  it('the licence status itself loads under a hard lock (EXPIRED body)', async () => {
+  it('the client returns an EXPIRED body as data, not as an error', async () => {
     reply(200, {
       state: 'EXPIRED',
       currentPeriodEnd: '2026-12-01T00:00:00Z',

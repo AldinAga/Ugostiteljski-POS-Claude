@@ -7,6 +7,7 @@
 export type LicenseState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
 export interface LicenseStatus {
+  /** Typed as the contract, but the wire is not trusted: see isKnownState. */
   state: LicenseState;
   /** ISO-8601 UTC end of the paid period. */
   currentPeriodEnd: string | null;
@@ -17,6 +18,12 @@ export interface LicenseStatus {
   limits: Record<string, number | null>;
   usage?: Partial<Record<string, number>>;
 }
+
+const KNOWN_STATES: readonly string[] = ['VALID', 'GRACE', 'EXPIRED', 'NONE'];
+
+/** Only the four contract states are understood; anything else must not read as "active". */
+export const isKnownState = (state: unknown): state is LicenseState =>
+  typeof state === 'string' && KNOWN_STATES.includes(state);
 
 export type WarningLevel = 'none' | 'd14' | 'd7' | 'd1' | 'expired';
 
@@ -67,6 +74,7 @@ export interface LicenseBanner {
 const dayWord = (n: number) => (n === 1 ? 'dan' : 'dana');
 
 function bannerFor(s: LicenseStatus, days: number | null): LicenseBanner | null {
+  if (!isKnownState(s.state)) return null;
   const expired: LicenseBanner = {
     tone: 'expired',
     title: 'Licenca je istekla',
@@ -86,8 +94,9 @@ function bannerFor(s: LicenseStatus, days: number | null): LicenseBanner | null 
     };
   }
   const level = warningLevel(days);
-  if (level === 'expired') return expired; // paid period passed but the server has not flipped yet
-  if (level === 'none' || days === null) return null;
+  // The server is the source of truth: a VALID state with a past date (phone clock, lag) is not
+  // turned into "expired" here. The date only drives the "expires in N days" warning.
+  if (level === 'expired' || level === 'none' || days === null) return null;
   if (level === 'd1') {
     return {
       tone: 'critical',
@@ -104,6 +113,8 @@ function bannerFor(s: LicenseStatus, days: number | null): LicenseBanner | null 
 
 export interface LicenseView {
   statusLabel: string;
+  /** False for a state we do not understand: the screen then shows no modules. */
+  known: boolean;
   active: boolean;
   expiryText: string;
   banner: LicenseBanner | null;
@@ -115,13 +126,16 @@ export interface LicenseView {
 export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
   const days = daysLeft(s.currentPeriodEnd, now);
   const banner = bannerFor(s, days);
+  const known = isKnownState(s.state);
   const lapsed = banner?.tone === 'expired';
-  const active = !lapsed && s.state !== 'GRACE';
+  const active = known && !lapsed && s.state !== 'GRACE' && s.state !== 'NONE';
   const end = formatDay(s.currentPeriodEnd);
   const usage = s.usage ?? {};
   return {
-    statusLabel:
-      s.state === 'NONE'
+    known,
+    statusLabel: !known
+      ? 'Stanje licence trenutno nije poznato'
+      : s.state === 'NONE'
         ? 'Nema licence'
         : lapsed
           ? 'Licenca je istekla'
@@ -131,7 +145,7 @@ export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
     active,
     expiryText: end ? `Važi do ${end}` : 'Datum isteka nije poznat',
     banner,
-    modules: lapsed ? [] : s.modules,
+    modules: lapsed || !known ? [] : (s.modules ?? []),
     limits: Object.entries(s.limits ?? {}).map(([key, limit]) => {
       const used = usage[key];
       const text =
