@@ -328,11 +328,14 @@ describe('fiscalization under a hard lock', () => {
     }
   );
 
-  it('closing the bill and printing the non-fiscal receipt stay allowed', async () => {
-    for (const action of ['close_order', 'print_receipt']) {
-      const { status } = await lockedAnswer('POST', '/api/orders/o-1/close', { action });
-      expect(status).toBe(0);
-    }
+  // The owner's decision: a bill already open can still be paid and closed under a lock. These are
+  // the real routes, sent the way the till sends them, with no X-Action header to lean on.
+  it.each([
+    ['taking a payment', '/orders/o-1/payments', '/orders/:id/payments'],
+    ['closing the bill', '/api/backend/orders/o-1/close', '/api/backend/orders/:id/close'],
+  ])('%s on an open bill stays allowed', async (_name, url, pattern) => {
+    const { status } = await lockedAnswer('POST', url, { routePattern: pattern });
+    expect(status).toBe(0);
   });
 
   it('a locked gateway keeps sending an accepted document, says so, and refuses a new one with 423', async () => {
