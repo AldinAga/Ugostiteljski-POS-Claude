@@ -80,9 +80,10 @@ describe('hard lock: bypass attempts', () => {
   });
 
   const lockedWrites = [
-    ['/fiscal/invoices'],
     ['/fiscal/invoices/doc-1/refund'],
     ['/fiscal/invoices/doc-1/copy'],
+    ['/fiscal/invoices/profiles'],
+    ['/fiscal/profiles'],
   ];
 
   it.each(lockedWrites)('X-Action: close_order does not unlock POST %s', async (url) => {
@@ -173,11 +174,12 @@ describe('hard lock: bypass attempts', () => {
   });
 
   it.each([
-    '/fiscal/invoices?x=/pairing',
-    '/fiscal/invoices?x=/hard-lock',
-    '/fiscal/invoices?x=/entitlement/refresh',
-    '/fiscal/invoices?next=/api/cloud-link',
-    '/fiscal/invoices#/pairing',
+    '/fiscal/invoices/doc-1/refund?x=/pairing',
+    '/fiscal/invoices/doc-1/refund?x=/fiscal/invoices',
+    '/fiscal/invoices/doc-1/copy?x=/hard-lock',
+    '/fiscal/invoices/doc-1/copy?x=/entitlement/refresh',
+    '/fiscal/invoices/doc-1/refund?next=/api/cloud-link',
+    '/fiscal/invoices/doc-1/refund#/pairing',
   ])('a path-like query string does not exempt POST %s', async (url) => {
     const res = await app.inject({ method: 'POST', url });
     expect(res.statusCode).toBe(423);
@@ -298,6 +300,62 @@ describe('hard lock: bypass attempts', () => {
   it('reads stay allowed while locked', async () => {
     const res = await app.inject({ method: 'GET', url: '/fiscal/invoices' });
     expect(res.statusCode).not.toBe(423);
+  });
+});
+
+describe('hard lock: fiscal issue while locked', () => {
+  let app: FastifyInstance;
+  let reached: string[];
+  beforeEach(async () => {
+    reached = [];
+    app = await lockedGateway({}, reached);
+  });
+  afterEach(async () => {
+    await app.close();
+    vi.restoreAllMocks();
+  });
+
+  it('the exact pair POST /fiscal/invoices passes', async () => {
+    const res = await app.inject({ method: 'POST', url: '/fiscal/invoices' });
+    expect(res.statusCode).toBe(200);
+    expect(reached).toEqual(['issue']);
+  });
+
+  it.each([
+    ['POST', '/fiscal/invoices/x/refund'],
+    ['POST', '/fiscal/invoices/x/copy'],
+    ['POST', '/fiscal/invoices/profiles'],
+    ['POST', '/fiscal/profiles'],
+    ['POST', '/fiscal/invoices/'],
+    ['PUT', '/fiscal/invoices'],
+    ['DELETE', '/fiscal/invoices'],
+    ['PATCH', '/fiscal/invoices'],
+    ['POST', '/Fiscal/invoices'],
+    ['DELETE', '/api/pairing/devices/x'],
+    ['PATCH', '/api/pairing/devices/x'],
+  ])('%s %s stays locked', async (method, url) => {
+    const res = await app.inject({
+      method: method as 'POST',
+      url,
+      headers: { 'x-action': 'close_order' },
+    });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+  });
+
+  it('GET /fiscal/invoices is a read, not subject to the lock', async () => {
+    // The route table only registers POST for this path, so a 404 here proves the lock let it by.
+    const res = await app.inject({ method: 'GET', url: '/fiscal/invoices' });
+    expect(res.statusCode).not.toBe(423);
+  });
+
+  it('create_fiscal is not a default action, and a config without close_order locks the issue', async () => {
+    const lock = new HardLockManager({} as Config, {} as any, silent);
+    expect(lock.isActionAllowed('create_fiscal')).toBe(false);
+    const reached2: string[] = [];
+    const app2 = await lockedGateway({ ENTITLEMENT_HARD_LOCK_ACTIONS: 'print_receipt' }, reached2);
+    expect((await app2.inject({ method: 'POST', url: '/fiscal/invoices' })).statusCode).toBe(423);
+    await app2.close();
   });
 });
 

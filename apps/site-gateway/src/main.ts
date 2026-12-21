@@ -189,7 +189,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       }
     },
   });
-  const hardLockManager = new HardLockManager(config, { licence, clock: trustedClock }, logger);
+  const hardLockManager = new HardLockManager(config, { licence, clock: trustedClock, db }, logger);
   // Pairing requests and their decisions travel on this gateway's own cloud identity (the relay
   // below). Unlinked: no client, so nothing is relayed and nobody can approve in the cloud.
   const cloudTerminalClient =

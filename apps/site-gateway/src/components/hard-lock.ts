@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
@@ -11,6 +12,8 @@ export interface HardLockState {
   /** Serbian, shown on the till as is. */
   reason: string;
   reasonCode?: string;
+  /** ISO time of the unlocked -> locked transition; persisted, absent while unlocked. */
+  lockedAt?: string;
   allowlistedActions: string[];
   licence?: LicenceSnapshot;
   clockTamperSuspected?: boolean;
@@ -30,7 +33,11 @@ export interface TrustedClockLike {
 export interface HardLockDeps {
   licence: LicenceSource;
   clock: TrustedClockLike;
+  /** Where lockedAt survives a restart (local_config). Without it lockedAt is not tracked. */
+  db?: Database.Database;
 }
+
+const LOCKED_AT_KEY = 'hard_lock_locked_at';
 
 const DEFAULT_ALLOWLIST = [
   'close_order',
@@ -89,6 +96,9 @@ function isExemptRoute(method: string, path: string | null): boolean {
  *  - POST /api/backend/orders/:id/close  cloud-api POST /orders/:id/close via the proxy
  *  - POST /print/jobs                    receipt printing; only documentType 'receipt' passes, see
  *                                        hardLockPreHandler (the body is not parsed in onRequest)
+ *  - POST /fiscal/invoices               fiscalising the bill being closed (the action is close_order,
+ *                                        so create_fiscal is not a default action). Only this exact
+ *                                        pair: /refund, /copy, /profiles and reads stay as they are.
  *  - POST /api/backend/employees/verify-pin, /auth/login, /auth/logout   the cashier's PIN login
  *    and logout, without which a locked till cannot finish a bill after a restart
  * Reprints (/print/jobs/:id/reprint, /print/reprint) are NOT listed: what is reprinted is a stored
@@ -98,6 +108,7 @@ function isExemptRoute(method: string, path: string | null): boolean {
 const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
   { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
   { method: 'POST', path: /^\/api\/backend\/orders\/[^/]+\/close$/, action: 'close_order' },
+  { method: 'POST', path: /^\/fiscal\/invoices$/, action: 'close_order' },
   { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
   { method: 'POST', path: /^\/api\/backend\/employees\/verify-pin$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/login$/, action: 'login' },
@@ -155,6 +166,7 @@ export class HardLockManager {
   private cloudCheckInterval = 60_000;
   private stateCacheTtl = 5_000;
   private cachedHardLockState: HardLockState | null = null;
+  private lockedAt: string | undefined;
 
   constructor(config: Config, deps: HardLockDeps, logger: Logger) {
     this.config = config;
@@ -278,6 +290,38 @@ export class HardLockManager {
     };
   }
 
+  /**
+   * lockedAt moves only on an unlocked -> locked transition: a row already in local_config means
+   * "still the same lock" (also after a restart), and unlocking deletes it. A failing database
+   * must not change the lock decision, so errors are logged and the in-memory value is used.
+   */
+  private trackLockedAt(isLocked: boolean): string | undefined {
+    const db = this.deps.db;
+    try {
+      if (db) {
+        const row = db
+          .prepare(`SELECT value FROM local_config WHERE key = ?`)
+          .get(LOCKED_AT_KEY) as { value: string } | undefined;
+        this.lockedAt = row?.value;
+      }
+      if (!isLocked) {
+        if (this.lockedAt !== undefined) {
+          db?.prepare(`DELETE FROM local_config WHERE key = ?`).run(LOCKED_AT_KEY);
+        }
+        this.lockedAt = undefined;
+      } else if (this.lockedAt === undefined) {
+        this.lockedAt = new Date().toISOString();
+        db?.prepare(
+          `INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+        ).run(LOCKED_AT_KEY, this.lockedAt);
+      }
+    } catch (err) {
+      this.logger.warn({ err }, 'Could not persist hard lock lockedAt');
+    }
+    return isLocked ? this.lockedAt : undefined;
+  }
+
   async getHardLockState(): Promise<HardLockState> {
     const now = Date.now();
 
@@ -311,11 +355,13 @@ export class HardLockManager {
       (licence.state === 'INVALID' && licence.reason === 'clock_rollback') ||
       this.deps.clock.isRollbackSuspected();
     const { isLocked, reason, reasonCode } = this.classify(licence, clockTamper);
+    const lockedAt = this.trackLockedAt(isLocked);
 
     this.cachedHardLockState = {
       isLocked,
       reason,
       reasonCode,
+      ...(lockedAt ? { lockedAt } : {}),
       allowlistedActions: this.hardLockConfig.allowlistedActions,
       licence,
       clockTamperSuspected: clockTamper,
