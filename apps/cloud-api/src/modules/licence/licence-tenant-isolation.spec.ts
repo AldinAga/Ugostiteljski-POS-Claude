@@ -164,8 +164,14 @@ describe('licence reads are tenant-scoped', () => {
           },
         }),
       };
-      await new TenantModuleService(db).setLocalDisable(A, 'tenancy', { enabled: false, setBy: 'e1' });
-      expect(values.mock.calls[0][0]).toMatchObject({ tenantId: A, setByActorType: 'tenant_admin' });
+      await new TenantModuleService(db).setLocalDisable(A, 'tenancy', {
+        enabled: false,
+        setBy: 'e1',
+      });
+      expect(values.mock.calls[0][0]).toMatchObject({
+        tenantId: A,
+        setByActorType: 'tenant_admin',
+      });
     });
   });
 
