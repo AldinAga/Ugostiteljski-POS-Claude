@@ -9,6 +9,7 @@ const settingsCss = read('./routes/Settings.module.css');
 const loginCss = read('./routes/Login.module.css');
 const footerCss = read('./components/Footer.module.css');
 const stationCss = read('./routes/Station.module.css');
+const dashboardCss = read('./routes/Dashboard.module.css');
 const pinCss = read('./components/ManagerPinDialog.module.css');
 
 type Rgba = [number, number, number, number];
@@ -140,6 +141,10 @@ describe('reduced motion and focus visibility', () => {
   it('gives the station back link a touch-sized target (the bare arrow glyph is not)', () => {
     expect(block(stationCss, '.backLink')).toMatch(/min-height:\s*var\(--touch-target-min\)/);
     expect(block(stationCss, '.backLink')).toMatch(/min-width:\s*var\(--touch-target-min\)/);
+  });
+
+  it('keeps the Dashboard Expo link off the first row of station cards', () => {
+    expect(block(dashboardCss, '.expoLink')).toMatch(/margin-bottom:\s*var\(--spacing-lg\)/);
   });
 
   it('gives the footer credit link a 44px touch target without growing the pill', () => {
