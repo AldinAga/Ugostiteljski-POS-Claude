@@ -21,3 +21,12 @@ export function isLicenceLockedError(err: unknown): boolean {
     LICENCE_LOCK_CODES.includes(response.data.code)
   );
 }
+
+export const LICENCE_EXPIRED_NOTICE =
+  'Licenca je istekla, kontaktirajte vlasnika. Postojeće narudžbe možete i dalje završavati; nove su zaključane.';
+
+/** States of GET /licence/status under which the cloud refuses new work (LicenceGuard: EXPIRED, NONE). */
+export const LICENCE_EXPIRED_STATES: readonly string[] = ['EXPIRED', 'NONE'];
+
+/** How often an open screen re-reads the licence state. */
+export const LICENCE_STATUS_POLL_INTERVAL_MS = 5 * 60_000;

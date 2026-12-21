@@ -32,6 +32,8 @@ interface KDSState {
   error: string | null;
   /** Cloud je odgovorio 402 (licenca istekla): primljene narudžbe ostaju, nove akcije stoje. */
   licenceLocked: boolean;
+  /** /licence/status kaže expired/none: samo obavijest, čitanje i bump rade dok server ne odbije. */
+  licenceExpired: boolean;
 
   setStation: (station: {
     id: string;
@@ -44,6 +46,7 @@ interface KDSState {
   setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
   setLicenceLocked: (locked: boolean) => void;
+  setLicenceExpired: (expired: boolean) => void;
   /** Zamijeni cijeli board (poll / ws board:sync). */
   setBoard: (board: BoardResponse) => void;
   /** Optimistički bump stavke; pri grešci vraća prethodni status. */
@@ -77,6 +80,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   pendingBumps: {},
   error: null,
   licenceLocked: false,
+  licenceExpired: false,
 
   setStation: (station) =>
     set({
@@ -108,6 +112,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   setError: (error) => set({ error }),
 
   setLicenceLocked: (locked) => set({ licenceLocked: locked }),
+
+  setLicenceExpired: (expired) => set({ licenceExpired: expired }),
 
   setBoard: (board) => {
     const prev = get();

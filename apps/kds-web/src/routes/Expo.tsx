@@ -8,6 +8,7 @@ import type { ExpoOrder } from '@/types/kds';
 import { ExpoCard } from '@/components/ExpoCard';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { staleLabel } from '@/utils/staleLabel';
+import { LicenceBanner } from '@/components/LicenceBanner';
 // The top bar is deliberately the same markup and look as the station board's.
 import station from './Station.module.css';
 import styles from './Expo.module.css';
@@ -47,6 +48,7 @@ export function Expo() {
 
   return (
     <div className={station.page}>
+      <LicenceBanner />
       <header className={station.topBar}>
         <div className={station.topLeft}>
           {/* Always shown: a gateway wall screen has no browser back button. */}
