@@ -50,6 +50,7 @@ import {
   hardLockAllowlist,
   installHardLock,
   locationPrinterLookup,
+  startLockTimer,
   paidOrderLookup,
 } from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
@@ -209,9 +210,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   );
   // The lock is evaluated only on demand, so without this a quiet till would never record when
   // it was last unlocked (lockedAt is built from that). Once at start, then every 30 s.
-  const lockTick = () => void hardLockManager.getHardLockState().catch(() => undefined);
-  lockTick();
-  setInterval(lockTick, 30_000).unref();
+  const stopLockTimer = startLockTimer(hardLockManager);
   // Pairing requests and their decisions travel on this gateway's own cloud identity (the relay
   // below). Unlinked: no client, so nothing is relayed and nobody can approve in the cloud.
   const cloudTerminalClient =
@@ -595,6 +594,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     gateway,
     connections,
     stops: [
+      { name: 'hard-lock-timer', run: () => stopLockTimer() },
       { name: 'licence', run: () => licence.stop() },
       { name: 'outbox-worker', run: () => outboxWorker.stop() },
       { name: 'inbox-processor', run: () => inboxProcessor.stop() },

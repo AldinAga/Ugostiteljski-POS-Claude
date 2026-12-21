@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../config/index.js';
 import { createGateway } from '../core/gateway.js';
 import { runMigrations } from '../database/migrate.js';
-import { HardLockManager } from './hard-lock.js';
+import { HardLockManager, startLockTimer } from './hard-lock.js';
 
 const LOCKED = 'hard_lock_locked_at';
 const UNLOCKED = 'hard_lock_last_unlocked_at';
@@ -144,6 +144,57 @@ describe('hard lock: lockedAt is the last moment the till was known to be unlock
       expect(stored).toBeLessThanOrEqual(Date.parse('2026-12-01T10:00:00.000Z') + 30_000 + 60_000);
     });
 
+    it('stays one minute ahead of the real elapsed time however many ticks a forward clock gets', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh(); // 10:00:00 real
+      setClock('2026-12-04T10:00:00.000Z'); // wall clock jumps three days
+      for (let tick = 1; tick <= 240; tick++) {
+        mono += 30_000; // thirty real seconds each; two hours in all
+        vi.setSystemTime(new Date(Date.parse('2026-12-04T10:00:00.000Z') + tick * 30_000));
+        await lock.forceRefresh();
+      }
+      const real = Date.parse('2026-12-01T10:00:00.000Z') + 240 * 30_000;
+      const stored = Date.parse(row(db, UNLOCKED)!);
+      expect(stored).toBeLessThanOrEqual(real + 60_000);
+      expect(stored).toBeGreaterThan(real); // it did follow the elapsed time
+    });
+
+    it('a clock that lags behind real time keeps it older, never newer', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh(); // 10:00:00
+      // The machine slept eight hours: the wall clock followed, the monotonic clock did not.
+      setClock('2026-12-01T18:00:00.000Z');
+      mono += 30_000;
+      await lock.forceRefresh();
+      expect(Date.parse(row(db, UNLOCKED)!)).toBeLessThanOrEqual(
+        Date.parse('2026-12-01T10:00:00.000Z') + 30_000 + 60_000
+      );
+    });
+
+    it('follows a clock stepped forward within a minute each time (a correction, not a jump)', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh(); // 10:00:00
+      // Each round: thirty real seconds, and the clock also stepped fifty seconds forward.
+      for (const expected of ['2026-12-01T10:01:20.000Z', '2026-12-01T10:02:40.000Z']) {
+        mono += 30_000;
+        vi.setSystemTime(new Date(Date.now() + 80_000));
+        await lock.forceRefresh();
+        expect(row(db, UNLOCKED)).toBe(expected);
+      }
+    });
+
+    it('follows an honest clock exactly', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh();
+      advance(45_000);
+      await lock.forceRefresh();
+      expect(row(db, UNLOCKED)).toBe('2026-12-01T10:00:45.000Z');
+    });
+
     it('is dated by the trusted clock, not the local one', async () => {
       const db = open();
       const { lock } = manager(db, {
@@ -236,19 +287,32 @@ describe('hard lock: lockedAt is the last moment the till was known to be unlock
     it('a plain licence expiry earlier than that is used instead', async () => {
       const { lock } = manager(open());
       await lock.forceRefresh(); // 10:00 unlocked (the gateway believed so)
-      licence = { ...EXPIRED, graceUntil: '2026-12-01T09:00:00.000Z' };
+      licence = {
+        ...EXPIRED,
+        subscriptionStatus: 'active',
+        graceUntil: '2026-12-01T09:00:00.000Z',
+      };
       advance(60_000);
       expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:00:00.000Z');
     });
 
-    it('a plain licence expiry alone dates a lock when nothing else can', async () => {
-      licence = { ...EXPIRED, graceUntil: '2026-12-01T09:00:00.000Z' };
-      const db = open();
-      expect((await manager(db).lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:00:00.000Z');
-      expect(row(db, LOCKED)).toBe('2026-12-01T09:00:00.000Z');
-    });
+    it.each(['active', 'trial', 'past_due'])(
+      'a plain licence expiry under a %s subscription alone dates a lock when nothing else can',
+      async (status) => {
+        licence = {
+          ...EXPIRED,
+          subscriptionStatus: status,
+          graceUntil: '2026-12-01T09:00:00.000Z',
+        };
+        const db = open();
+        expect((await manager(db).lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:00:00.000Z');
+        expect(row(db, LOCKED)).toBe('2026-12-01T09:00:00.000Z');
+      }
+    );
 
     it.each([
+      ['an absent subscription status', { subscriptionStatus: null }],
+      ['a status this code does not know', { subscriptionStatus: 'paused' }],
       ['suspended', { subscriptionStatus: 'suspended' }],
       ['cancelled', { subscriptionStatus: 'cancelled' }],
       ['an invalid licence', { state: 'INVALID' as const }],
@@ -257,7 +321,12 @@ describe('hard lock: lockedAt is the last moment the till was known to be unlock
       ['an expiry inside the clock slack', { graceUntil: '2026-12-01T10:00:30.000Z' }],
       ['a graceUntil that is not a strict ISO time', { graceUntil: '2026-12-01 09:00:00' }],
     ])('%s does not use graceUntil', async (_name, change) => {
-      licence = { ...EXPIRED, graceUntil: '2026-12-01T09:00:00.000Z', ...change };
+      licence = {
+        ...EXPIRED,
+        subscriptionStatus: 'active',
+        graceUntil: '2026-12-01T09:00:00.000Z',
+        ...change,
+      };
       const state = await manager(open()).lock.forceRefresh();
       expect(state.isLocked).toBe(true);
       expect(state.lockedAt).toBeUndefined();
@@ -448,5 +517,112 @@ describe('hard lock: lockedAt is the last moment the till was known to be unlock
       await lock.forceRefresh();
       expect(warnings.filter((w) => w.includes(UNLOCKED))).toHaveLength(2);
     });
+  });
+
+  describe('the "Hard lock active" log line', () => {
+    const active = () => warnings.filter((w) => w === 'Hard lock active');
+
+    it('is written when the lock appears, not on every 30 s evaluation', async () => {
+      licence = { ...EXPIRED };
+      const { lock } = manager(open());
+      for (let i = 0; i < 20; i++) {
+        advance(30_000);
+        await lock.forceRefresh();
+      }
+      expect(active()).toHaveLength(1); // ten minutes in, still the one line
+      advance(30_000);
+      await lock.forceRefresh();
+      expect(active()).toHaveLength(2); // the ten minute reminder
+    });
+
+    it('is written again when the reason changes and when a new lock follows an unlock', async () => {
+      licence = { ...EXPIRED };
+      const { lock } = manager(open());
+      await lock.forceRefresh();
+      licence = { ...EXPIRED, subscriptionStatus: 'suspended' };
+      advance(1_000);
+      await lock.forceRefresh();
+      expect(active()).toHaveLength(2);
+
+      licence = { ...VALID };
+      advance(1_000);
+      await lock.forceRefresh();
+      licence = { ...EXPIRED, subscriptionStatus: 'suspended' };
+      advance(1_000);
+      await lock.forceRefresh();
+      expect(active()).toHaveLength(3);
+    });
+  });
+});
+
+describe('startLockTimer', () => {
+  let db: Database.Database;
+  let dir: string;
+  let mono: number;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'hard-lock-timer-'));
+    db = new Database(join(dir, 'gateway.db'));
+    runMigrations(db);
+    mono = 0;
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-01T10:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const lastUnlocked = () =>
+    (
+      db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(UNLOCKED) as
+        { value: string } | undefined
+    )?.value;
+
+  it('evaluates at once, then every 30 s, until stopped, with nobody asking for the state', () => {
+    const lock = new HardLockManager(
+      {} as Config,
+      {
+        licence: { evaluate: () => ({ activated: true, ...VALID }) as any },
+        clock: { isRollbackSuspected: () => false, getLastTrustedTime: () => null },
+        monotonicMs: () => mono,
+        db,
+      },
+      { info() {}, error() {}, debug() {}, warn() {} } as any
+    );
+    const spy = vi.spyOn(globalThis, 'setInterval');
+    const stop = startLockTimer(lock);
+    // A ref'd timer would keep the process alive after everything else has been shut down.
+    expect((spy.mock.results[0]!.value as { hasRef(): boolean }).hasRef()).toBe(false);
+    spy.mockRestore();
+    expect(lastUnlocked()).toBe('2026-12-01T10:00:00.000Z');
+
+    for (let i = 0; i < 3; i++) {
+      mono += 30_000;
+      vi.advanceTimersByTime(30_000);
+    }
+    expect(lastUnlocked()).toBe('2026-12-01T10:01:30.000Z');
+
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+    mono += 120_000;
+    vi.advanceTimersByTime(120_000);
+    expect(lastUnlocked()).toBe('2026-12-01T10:01:30.000Z');
+  });
+
+  it('a failing evaluation does not stop the timer or surface as an unhandled rejection', async () => {
+    let calls = 0;
+    const stop = startLockTimer({
+      getHardLockState: async () => {
+        calls++;
+        throw new Error('boom');
+      },
+    });
+    vi.advanceTimersByTime(60_000);
+    await Promise.resolve();
+    expect(calls).toBe(3);
+    stop();
   });
 });

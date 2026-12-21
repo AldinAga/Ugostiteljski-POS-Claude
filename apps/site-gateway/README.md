@@ -156,11 +156,27 @@ to the second, written at most every 30 s) in `hard_lock_last_unlocked_at`. When
 seen, `lockedAt` is that value, claimed once and deleted on unlock. The real lock began at or
 after it, by at most 30 s plus any time the gateway was down; a bill created inside that
 window is refused while locked, which is the safe side. For a plain licence expiry, whichever
-is earlier of that value and `grace_until` is used (never for suspended or cancelled
-subscriptions, and `grace_until` alone dates a lock when no last-unlocked time exists). A
-database with no stored last-unlocked time (a fresh install) gives no `lockedAt`: a consumer
-must read a missing `lockedAt` while locked as "unknown" and refuse. A wall clock set forward
-cannot push the stored moment ahead of the gateway's own monotonic time by more than a minute.
+is earlier of that value and `grace_until` is used, only under an `active`, `trial` or
+`past_due` subscription (a suspended, cancelled, absent or unknown status locks at a time the
+licence does not state), and `grace_until` alone dates such a lock when no last-unlocked time
+exists. A database with no stored last-unlocked time (a fresh install) gives no `lockedAt`:
+a consumer must read a missing `lockedAt` while locked as "unknown" and refuse.
+
+The stored last-unlocked time cannot run ahead of the real elapsed time by more than a minute,
+however far the wall clock is set forward: the gateway keeps one anchor (wall time and its own
+monotonic time) and moves it only while the wall clock is within a minute of anchor plus
+elapsed monotonic time. A larger jump leaves the anchor where it was, so every later tick
+stays one minute ahead of the real elapsed time, not one more minute per tick. The anchor is
+per process: a clock set forward while the gateway is down is not caught on the next start.
+A monotonic clock that lags the wall clock (a machine that slept) keeps the value older, which
+is the safe side, until the process restarts.
+
+Known limit: a wall clock set backwards. `lockedAt` is dated by the trusted clock, while
+`local_orders.created_at` is the SQLite local clock, so after a rollback a bill can carry a
+`created_at` earlier than its real time. The gateway locks on a suspected rollback
+(`CLOCK_TAMPER_SUSPECTED`) but the two clocks are not reconciled; nothing consumes `lockedAt`
+yet, so the consumer that adopts it must decide how much to trust `created_at`.
+
 Both rows are refused by `PUT /api/config/:key`. A stored value that is not a strict ISO time,
 is before 2020 or lies more than a minute ahead of the trusted clock is ignored (logged once);
 a `hard_lock_locked_at` older than the last unlocked time belongs to an earlier lock and is
@@ -172,9 +188,11 @@ comparison puts the space before `T`.
 While locked, `POST /print/jobs` accepts only `documentType: "receipt"` for a paid bill of
 this device's tenant and location, a base64 payload of at most 64 KB, and an active printer
 of the device's location. The ESC/POS bytes still come from the client (the gateway has no
-receipt renderer), so these checks limit which document may be printed, how much, and where,
-not what the bytes say; a repeat request for the same document returns the first job and
-ignores the new payload.
+receipt renderer) and are not validated beyond their size, nor is the base64 itself. These
+checks therefore do not stop a client from printing other content under the id of a paid
+bill: they only bound the size and keep the job on a known, active printer of the location.
+The first request for a document wins; a repeat returns the first job and ignores the new
+payload.
 
 ## Health Endpoints
 

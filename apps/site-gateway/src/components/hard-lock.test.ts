@@ -640,8 +640,10 @@ describe('hard lock: fail closed and wiring', () => {
     // Without the paid-bill lookup a locked gateway prints nothing at all.
     expect(main).toMatch(/isPaidOrder:\s*paidOrderLookup\(db\)/);
     expect(main).toMatch(/isLocationPrinter:\s*locationPrinterLookup\(db\)/);
-    // The lock is evaluated on a timer, or a quiet till never records when it was last unlocked.
-    expect(main).toMatch(/setInterval\(\s*lockTick\s*,\s*30_000\s*\)/);
+    // The timer itself is tested by running it (hard-lock-locked-at.test.ts); this only pins that
+    // main.ts starts it and stops it at shutdown.
+    expect(main).toMatch(/const stopLockTimer = startLockTimer\(hardLockManager\)/);
+    expect(main).toMatch(/run:\s*\(\)\s*=>\s*stopLockTimer\(\)/);
   });
 });
 

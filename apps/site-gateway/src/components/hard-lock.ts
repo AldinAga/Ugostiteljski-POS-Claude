@@ -28,6 +28,9 @@ export interface HardLockState {
    *    the lock pass as "opened before it".
    *  - Compare PARSED dates (Date.parse), never strings: local_orders.created_at is SQLite
    *    "YYYY-MM-DD HH:MM:SS" without a Z, and ' ' sorts before 'T'.
+   *  - Known limit: lockedAt is dated by the trusted clock and created_at by the local SQLite
+   *    clock, so after a wall-clock rollback created_at can lie earlier than the real time. The
+   *    two are not reconciled here; the consumer decides how far to trust created_at.
    */
   lockedAt?: string;
   allowlistedActions: string[];
@@ -126,9 +129,16 @@ function earliest(a: string | undefined, b: string | undefined): string | undefi
 }
 
 /**
+ * Subscription statuses under which an EXPIRED licence can only mean the term ran out. A list
+ * of what qualifies, not of what is excluded: a status added later (or an absent one) locks at
+ * a time the licence does not state, so it must not date the lock by graceUntil.
+ */
+const PLAIN_EXPIRY_STATUSES: readonly string[] = ['active', 'trial', 'past_due'];
+
+/**
  * The instant a plain licence expiry locked the till (graceUntil), or undefined when the lock
- * has another cause. A suspended or cancelled subscription locks at a time the licence does not
- * state, and an expiry still in the future cannot be the cause, so neither dates the lock.
+ * has another cause (suspended, cancelled, anything not on the list above), or when the expiry
+ * is still in the future and so cannot be the cause.
  */
 function lockExpiryInstant(
   licence: LicenceSnapshot,
@@ -136,9 +146,7 @@ function lockExpiryInstant(
   now: Date
 ): string | undefined {
   if (reasonCode !== 'ENTITLEMENT_EXPIRED') return undefined;
-  if (licence.subscriptionStatus === 'suspended' || licence.subscriptionStatus === 'cancelled') {
-    return undefined;
-  }
+  if (!PLAIN_EXPIRY_STATUSES.includes(licence.subscriptionStatus ?? '')) return undefined;
   const at = licence.graceUntil;
   if (typeof at !== 'string' || !LOCK_TIME_FORMAT.test(at)) return undefined;
   const ms = Date.parse(at);
@@ -154,6 +162,20 @@ const LOCKED_AT_KEY = HARD_LOCK_LOCKED_AT_KEY;
 const LAST_UNLOCKED_KEY = HARD_LOCK_LAST_UNLOCKED_KEY;
 const UNLOCKED_WRITE_INTERVAL_MS = 30_000;
 const CLOCK_JUMP_SLACK_MS = 60_000;
+const LOCK_WARN_REPEAT_MS = 10 * 60_000;
+export const LOCK_TICK_INTERVAL_MS = 30_000;
+
+/**
+ * Evaluates the lock now and then every LOCK_TICK_INTERVAL_MS, so a quiet till keeps
+ * hard_lock_last_unlocked_at fresh. Returns the function that stops it (called at shutdown).
+ */
+export function startLockTimer(manager: Pick<HardLockManager, 'getHardLockState'>): () => void {
+  const tick = () => void manager.getHardLockState().catch(() => undefined);
+  tick();
+  const timer = setInterval(tick, LOCK_TICK_INTERVAL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
 
 export function isHardLockOwnedKey(key: string): boolean {
   return key === LOCKED_AT_KEY || key === LAST_UNLOCKED_KEY;
@@ -311,6 +333,8 @@ export class HardLockManager {
   /** The previous evaluation was locked, so the next unlocked one writes at once. */
   private wasLocked = false;
   private warnedBadRow = false;
+  private lastWarnedReason: string | undefined;
+  private lastWarnedMono: number | undefined;
 
   constructor(config: Config, deps: HardLockDeps, logger: Logger) {
     this.config = config;
@@ -527,17 +551,23 @@ export class HardLockManager {
    * Records that the till was unlocked at this moment (floored to the second, so it is never
    * later than the real moment). The value cannot run ahead of this process's own monotonic
    * time by more than a minute, so a clock set forward does not push it into the future.
-   * Written at most every 30 s, and at once after a lock or at start.
+   *
+   * The (wall, monotonic) anchor moves only while the wall clock is within that bound. A clock
+   * set days ahead therefore leaves the anchor where it was and the value stays one minute
+   * ahead of it however many ticks pass: re-anchoring on the capped value would hand out
+   * another minute on every tick. A monotonic clock that lags the wall clock (sleep) keeps the
+   * value older, which is the safe side. Written at most every 30 s, and at once after a lock
+   * or at start.
    */
   private markUnlocked(db: Database.Database, now: Date, mono: number): void {
     let ms = now.getTime();
     if (this.unlockedMark) {
-      ms = Math.min(
-        ms,
-        this.unlockedMark.ms + (mono - this.unlockedMark.mono) + CLOCK_JUMP_SLACK_MS
-      );
+      const bound = this.unlockedMark.ms + (mono - this.unlockedMark.mono) + CLOCK_JUMP_SLACK_MS;
+      if (ms <= bound) this.unlockedMark = { ms, mono };
+      else ms = bound;
+    } else {
+      this.unlockedMark = { ms, mono };
     }
-    this.unlockedMark = { ms, mono };
     const due =
       this.lastUnlockedWriteMono === undefined ||
       this.wasLocked ||
@@ -596,8 +626,21 @@ export class HardLockManager {
       clockTamperSuspected: clockTamper,
     };
 
-    if (isLocked) {
-      this.logger.warn({ reasonCode, licenceReason: licence.reason }, 'Hard lock active');
+    // The 30 s timer evaluates continuously, so log a lock when it appears, when its reason
+    // changes, and as a reminder every 10 minutes, not on every evaluation.
+    if (!isLocked) {
+      this.lastWarnedReason = undefined;
+    } else {
+      const mono = (this.deps.monotonicMs ?? (() => performance.now()))();
+      if (
+        this.lastWarnedReason !== reasonCode ||
+        this.lastWarnedMono === undefined ||
+        mono - this.lastWarnedMono >= LOCK_WARN_REPEAT_MS
+      ) {
+        this.lastWarnedReason = reasonCode;
+        this.lastWarnedMono = mono;
+        this.logger.warn({ reasonCode, licenceReason: licence.reason }, 'Hard lock active');
+      }
     }
 
     return this.cachedHardLockState;
