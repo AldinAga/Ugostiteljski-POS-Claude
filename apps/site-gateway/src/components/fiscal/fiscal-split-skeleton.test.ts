@@ -156,20 +156,23 @@ describe('fiscal_documents.split_index', () => {
   });
 
   it('a v27 database gains the column at 0 and the widened index, with its rows unchanged', () => {
-    const db = new Database(':memory:');
-    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
-             INSERT INTO schema_version (version) VALUES (27);
-             CREATE TABLE fiscal_documents (
-               id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL DEFAULT '', location_id TEXT NOT NULL DEFAULT '',
-               order_id TEXT NOT NULL, invoice_type TEXT NOT NULL, transaction_type TEXT NOT NULL,
-               total_amount_minor INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
-               created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    // Build the real current schema, then take it back to v27: old index, no split_index column.
+    const db = makeDb();
+    db.exec(`DROP INDEX idx_fiscal_documents_original_unique;
+             ALTER TABLE fiscal_documents DROP COLUMN split_index;
              CREATE UNIQUE INDEX idx_fiscal_documents_original_unique
                ON fiscal_documents(tenant_id, location_id, order_id, transaction_type)
-               WHERE invoice_type != 'Copy';
+               WHERE invoice_type != 'Copy'
+                 AND NOT (transaction_type = 'Refund' AND status = 'failed_terminal');
+             DELETE FROM schema_version;
+             INSERT INTO schema_version (version) VALUES (27);
              INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type, total_amount_minor)
              VALUES ('old', 't', 'l', 'o-1', 'Normal', 'Sale', 100);`);
-
+    expect(
+      (db.prepare(`PRAGMA table_info(fiscal_documents)`).all() as { name: string }[]).map(
+        (c) => c.name
+      )
+    ).not.toContain('split_index');
     runMigrations(db);
 
     expect((db.prepare('SELECT split_index AS s FROM fiscal_documents').get() as any).s).toBe(0);
