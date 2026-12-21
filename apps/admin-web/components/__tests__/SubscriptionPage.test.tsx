@@ -18,6 +18,8 @@ vi.mock('next/link', () => ({
     </a>
   ),
 }));
+const support = { v: '' };
+vi.mock('@/lib/env', () => ({ getSupportContact: () => support.v }));
 let perms: string[] = ['tenancy.modules.manage'];
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (sel: (s: unknown) => unknown) => sel({ user: { permissions: perms } }),
@@ -160,5 +162,24 @@ describe('SubscriptionPage', () => {
     render(<SubscriptionPage />);
     expect(screen.getByText(/samo vlasnik lokala/)).toBeTruthy();
     expect(screen.queryByText('Zalihe')).toBeNull();
+  });
+
+  describe('Kontakt podrška', () => {
+    beforeEach(() => {
+      modulesQuery.mockReturnValue({ isLoading: false, isError: false, data: { data: [] } });
+      licenceQuery.mockReturnValue({ isLoading: false, isError: false, data: licence() });
+    });
+    it('is hidden when no contact is configured', () => {
+      support.v = '';
+      render(<SubscriptionPage />);
+      expect(screen.queryByText('Kontakt podrška')).toBeNull();
+    });
+    it('links to the configured contact', () => {
+      support.v = 'pomoc@primer.rs';
+      render(<SubscriptionPage />);
+      expect(screen.getByText('Kontakt podrška').getAttribute('href')).toBe(
+        'mailto:pomoc@primer.rs'
+      );
+    });
   });
 });

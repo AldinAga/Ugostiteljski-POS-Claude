@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/PageHeader';
 import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
+import { getSupportContact } from '@/lib/env';
 import { LICENCE_STATUS_ENABLED } from '@/lib/licenceStatusFlag';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
@@ -19,6 +20,7 @@ import {
   stateLabel,
   usageRatio,
   type LimitRow,
+  supportHref,
 } from '@/lib/licence';
 import type { ModuleEffectiveReason, TenantModuleState } from '@/types/modules';
 import type { LicenceStatus } from '@/types/licence';
@@ -53,8 +55,22 @@ export default function SubscriptionPage() {
       >
         {LICENCE_STATUS_ENABLED ? <LicenceSection /> : <Unavailable />}
         <ModulesList />
+        <SupportLink />
       </PermissionGate>
     </div>
+  );
+}
+
+function SupportLink() {
+  const href = supportHref(getSupportContact());
+  if (!href) return null;
+  return (
+    <a
+      href={href}
+      className="inline-flex min-h-10 items-center rounded-lg border border-gray-300 px-4 text-sm font-medium text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-100"
+    >
+      Kontakt podrška
+    </a>
   );
 }
 

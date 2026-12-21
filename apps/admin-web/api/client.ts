@@ -1,3 +1,4 @@
+import { licenceErrorMessage } from '@/lib/licence';
 import {
   bootstrapSession,
   COOKIE_CAPABLE_HEADER,
@@ -40,12 +41,19 @@ class ApiClient {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
       // The machine-readable `code` (when the server sends one) rides along so a screen can show
       // its own wording instead of the raw message.
-      throw Object.assign(new Error(error.message || `HTTP ${response.status}`), {
-        code: typeof error.code === 'string' ? error.code : undefined,
-        status: response.status,
-        // 409 tenant_choice_required lists the restaurants a login can continue in.
-        tenants: Array.isArray(error.tenants) ? error.tenants : undefined,
-      });
+      throw Object.assign(
+        new Error(
+          licenceErrorMessage(response.status, error.code) ||
+            error.message ||
+            `HTTP ${response.status}`
+        ),
+        {
+          code: typeof error.code === 'string' ? error.code : undefined,
+          status: response.status,
+          // 409 tenant_choice_required lists the restaurants a login can continue in.
+          tenants: Array.isArray(error.tenants) ? error.tenants : undefined,
+        }
+      );
     }
 
     if (response.status === 204) {
@@ -98,7 +106,11 @@ class ApiClient {
     if (response.status === 401) notifyUnauthorized();
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
-      throw new Error(error.message || `HTTP ${response.status}`);
+      throw new Error(
+        licenceErrorMessage(response.status, error.code) ||
+          error.message ||
+          `HTTP ${response.status}`
+      );
     }
     return response.json();
   }
