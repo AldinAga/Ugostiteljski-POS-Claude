@@ -94,7 +94,10 @@ describe('GET /licence/status (guard chain)', () => {
       providers: [
         { provide: SessionCookieService, useValue: new SessionCookieService(new ConfigService()) },
         Reflector,
-        { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
+        {
+          provide: JwtService,
+          useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }),
+        },
         AuthTokenService,
         MetricsService,
         { provide: 'DRIZZLE_DB', useValue: fakeDb },
