@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
-import { t } from '@/i18n';
+import { isServiceUnavailable } from '@/api/unavailable';
+import { t, type MessageKey } from '@/i18n';
 
 export interface Category {
   id: string;
@@ -38,6 +39,14 @@ export interface Product {
   isActive: boolean;
   displayOrder: number;
   imageUrl?: string | null;
+  /** Legacy single-language description; fallback when no per-language text exists. */
+  description?: string | null;
+  descriptions?: { sr?: string; en?: string; de?: string };
+  /** Codes the dish contains / may contain traces of. Only meaningful when allergensDeclared. */
+  allergens?: string[];
+  allergenTraces?: string[];
+  /** false or absent = the owner never declared: UI shows "unknown", never "contains none". */
+  allergensDeclared?: boolean;
   modifierGroups?: ProductModifierGroup[];
 }
 
@@ -51,7 +60,11 @@ interface CatalogState {
   products: Product[];
   isLoading: boolean;
   error: string | null;
+  /** Lets the view re-translate the error after a language switch. */
+  errorKey: MessageKey | null;
   loaded: boolean;
+  /** Module off or licence lapsed (see isServiceUnavailable): show the notice, do not retry. */
+  unavailable: boolean;
   fetchCatalog: () => Promise<void>;
 }
 
@@ -60,11 +73,13 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   products: [],
   isLoading: false,
   error: null,
+  errorKey: null,
   loaded: false,
+  unavailable: false,
 
   fetchCatalog: async () => {
     if (get().isLoading) return;
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null, errorKey: null, unavailable: false });
     try {
       const [categories, productsPage] = await Promise.all([
         apiClient.get<Category[]>('/catalog/categories', { params: { activeOnly: 'true' } }),
@@ -73,9 +88,14 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
         }),
       ]);
       set({ categories, products: productsPage.data, isLoading: false, loaded: true });
-    } catch {
+    } catch (err) {
+      // Module off / licence lapsed: a full-page notice, not a retryable error banner.
+      if (isServiceUnavailable(err)) {
+        set({ isLoading: false, unavailable: true });
+        return;
+      }
       // Axios's own message is English and not for guests; show the translated generic one.
-      set({ isLoading: false, error: t('menu.loadFailed') });
+      set({ isLoading: false, error: t('menu.loadFailed'), errorKey: 'menu.loadFailed' });
     }
   },
 }));

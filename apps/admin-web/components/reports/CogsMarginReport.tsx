@@ -13,7 +13,7 @@ import type {
 } from '@/types/cogs';
 
 const GROUP_OPTIONS: { value: CogsGroupBy; label: string; column: string }[] = [
-  { value: 'product', label: 'Po artiklu', column: 'Artikl' },
+  { value: 'product', label: 'Po artiklu', column: 'Artikal' },
   { value: 'cash-session', label: 'Po smeni kase', column: 'Smena kase' },
   { value: 'location', label: 'Po lokaciji', column: 'Lokacija' },
   { value: 'period', label: 'Po periodu', column: 'Dan' },
@@ -320,7 +320,7 @@ export function CogsMarginReport({
   state: CogsReportState;
   groupBy?: CogsGroupBy;
 }) {
-  const groupColumn = GROUP_OPTIONS.find((o) => o.value === groupBy)?.column ?? 'Artikl';
+  const groupColumn = GROUP_OPTIONS.find((o) => o.value === groupBy)?.column ?? 'Artikal';
   switch (state.status) {
     case 'unavailable':
       return (
@@ -374,7 +374,7 @@ export function CogsMarginPanel({
             id="cogs-group-by"
             value={groupBy}
             onChange={(e) => setGroupBy(e.target.value as CogsGroupBy)}
-            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
+            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
           >
             {GROUP_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>

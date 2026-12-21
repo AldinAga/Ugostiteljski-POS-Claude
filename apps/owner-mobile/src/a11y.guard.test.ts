@@ -32,14 +32,14 @@ describe('live region and freshness guard', () => {
     const src = read('screens/CashSessionDetailScreen.tsx');
     expect(src).not.toMatch(/>Učitavanje\.\.\.<\/Text>/);
     expect(src.match(/accessibilityLiveRegion="polite"/g)?.length).toBeGreaterThanOrEqual(4);
-    expect(src).toMatch(/<DataFreshnessBar lastUpdatedAt=\{summary\.lastUpdatedAt\}/);
-    expect(src).toMatch(/<DataFreshnessBar lastUpdatedAt=\{movements\.lastUpdatedAt\}/);
+    expect(src).toMatch(/<DataFreshnessBar\s+lastUpdatedAt=\{summary\.lastUpdatedAt\}/);
+    expect(src).toMatch(/<DataFreshnessBar\s+lastUpdatedAt=\{movements\.lastUpdatedAt\}/);
   });
 
   it('Dashboard live and top-items sections show their own freshness bar', () => {
     const src = read('screens/DashboardScreen.tsx');
-    expect(src).toMatch(/<DataFreshnessBar lastUpdatedAt=\{live\.lastUpdatedAt\}/);
-    expect(src).toMatch(/<DataFreshnessBar lastUpdatedAt=\{top\.lastUpdatedAt\}/);
+    expect(src).toMatch(/<DataFreshnessBar\s+lastUpdatedAt=\{live\.lastUpdatedAt\}/);
+    expect(src).toMatch(/<DataFreshnessBar\s+lastUpdatedAt=\{top\.lastUpdatedAt\}/);
   });
 
   it('Restaurants first load uses the announced LoadingState, not a bare spinner', () => {

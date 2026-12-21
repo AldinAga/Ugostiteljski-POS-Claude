@@ -194,7 +194,7 @@ export default function StockCountScreen({
         </div>
         <button
           type="button"
-          className="rounded border px-4 py-2 min-h-10 dark:border-gray-600"
+          className="rounded border px-4 py-2 min-h-11 dark:border-gray-600"
           onClick={onBack}
         >
           Nazad na listu
@@ -233,7 +233,7 @@ export default function StockCountScreen({
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="min-h-10 w-full max-w-sm rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          className="min-h-11 w-full max-w-sm rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
         />
       </label>
 
@@ -254,7 +254,7 @@ export default function StockCountScreen({
             <thead>
               <tr className="border-b text-gray-600 dark:text-gray-300">
                 <th scope="col" className="min-w-[6.5rem] py-2 pr-3">
-                  Artikl
+                  Artikal
                 </th>
                 <th scope="col" className="pr-3">
                   Sistem
@@ -280,7 +280,7 @@ export default function StockCountScreen({
                         value={entries[id] ?? ''}
                         onChange={(e) => setEntries((s) => ({ ...s, [id]: e.target.value }))}
                         onBlur={() => void saveLine(id)}
-                        className="min-h-10 w-20 rounded sm:w-28 border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                        className="min-h-11 w-20 rounded sm:w-28 border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                       />
                     </td>
                     <td
@@ -311,7 +311,7 @@ export default function StockCountScreen({
           {editable && (
             <button
               type="button"
-              className="btn-primary min-h-10"
+              className="btn-primary min-h-11"
               disabled={savedCount === 0 || complete.isPending}
               onClick={() => void onComplete()}
             >
@@ -321,7 +321,7 @@ export default function StockCountScreen({
           {status === 'completed' && (
             <button
               type="button"
-              className="btn-primary min-h-10"
+              className="btn-primary min-h-11"
               disabled={mismatched.length > 0 || post.isPending}
               onClick={() => void onPost()}
             >

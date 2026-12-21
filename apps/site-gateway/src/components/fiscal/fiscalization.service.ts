@@ -125,6 +125,11 @@ export interface FiscalizationServiceOptions {
   provider?: FiscalizationProvider;
   /** An identical Copy inside this window is reused instead of issued again. Default 30 s. */
   copyDedupeWindowSeconds?: number;
+  /**
+   * True on a real restaurant's gateway. A 'mock' profile there must not issue MOCK- documents
+   * for a location the cloud confirmed live. Off by default, so staging keeps using mock.
+   */
+  production?: boolean;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -208,6 +213,7 @@ export class FiscalizationService {
   private readonly batchSize: number;
   private readonly explicitProvider: FiscalizationProvider | undefined;
   private readonly copyDedupeWindowSeconds: number;
+  private readonly production: boolean;
   private readonly providerCache = new Map<
     string,
     { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
@@ -232,6 +238,7 @@ export class FiscalizationService {
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.explicitProvider = options.provider;
     this.copyDedupeWindowSeconds = options.copyDedupeWindowSeconds ?? DEFAULT_COPY_DEDUPE_SECONDS;
+    this.production = options.production ?? false;
   }
 
   start(): void {
@@ -847,6 +854,22 @@ export class FiscalizationService {
         throw new FiscalModeUnconfirmedError(verdict.reason);
       }
       this.forcedWarned.delete(profile.id);
+    }
+    // Production only: a 'mock' profile on a live location would hand the guest a MOCK- receipt
+    // that looks fiscal. Staging deliberately runs mock on a live location, so this stays off there.
+    if (profile.provider === 'mock' && this.production) {
+      const verdict = this.locationState.verdict();
+      if (verdict.real) {
+        // Terminal on purpose: retrying cannot fix a profile that needs to be changed by a person.
+        throw new FiscalProviderError(
+          'Fiskalni profil je podešen na probni režim (mock), a lokacija je stvarna; račun nije izdat. Promenite profil na stvarnog provajdera.',
+          false
+        );
+      }
+      if (verdict.reason !== 'demo') {
+        this.warnForcedOnce(profile, verdict.reason);
+        throw new FiscalModeUnconfirmedError(verdict.reason);
+      }
     }
     if (this.explicitProvider) return this.explicitProvider;
     const cached = this.providerCache.get(profile.id);

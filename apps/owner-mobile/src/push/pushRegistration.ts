@@ -39,13 +39,32 @@ export async function registerPush(d: PushDeps): Promise<PushStatus> {
 
   try {
     const token = await d.getExpoToken(d.projectId);
+    const oldId = await d.readTokenId();
     const { id } = await d.postToken({ token, platform: d.platform });
     await d.saveTokenId(id);
+    // A previous account (expired session, no logout) may have left its row. Drop it
+    // only AFTER a successful POST, so a failed POST never leaves the device with no
+    // registration, and never when the server returned the same row (same account).
+    // shortcut: the server rejects a cross-account DELETE (404), so that case stays
+    // open until the backend revokes the same Expo token elsewhere
+    // (docs/owner-mobile-push-backend-needs.md, section 4).
+    if (oldId && oldId !== id) {
+      try {
+        await d.deleteToken(oldId);
+      } catch {
+        // best effort, see above
+      }
+    }
     return { state: 'registered' };
   } catch (err) {
     switch (classifyApiError(err)) {
       case 'not_entitled':
         return { state: 'not_entitled' };
+      case 'licence_locked':
+        return {
+          state: 'error',
+          reason: 'licenca je istekla ili nije aktivna, obaveštenja su zaključana',
+        };
       case 'forbidden':
         return { state: 'error', reason: 'nalog nema dozvolu za obaveštenja' };
       case 'offline':

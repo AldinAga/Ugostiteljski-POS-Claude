@@ -79,6 +79,8 @@ export function registerHealthRoutes(
         reasonCode: hardLock.reasonCode,
       },
       cloudReachable: hardLock.cloudReachable,
+      // Monitoring reads this: on a production gateway it must be 'on'.
+      mockProfileGuard: config.FISCAL_PRODUCTION === '1' ? 'on' : 'off',
       timestamp: new Date().toISOString(),
     });
   });

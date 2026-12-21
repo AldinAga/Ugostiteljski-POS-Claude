@@ -99,12 +99,12 @@ describe('CatalogPage pristupačnost', () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it('dugme Zatvori u modalu ima cilj dodira od najmanje 40px', () => {
+  it('dugme Zatvori u modalu ima cilj dodira od najmanje 44px', () => {
     render(<CatalogPage />);
     fireEvent.click(screen.getByRole('button', { name: /Novi proizvod/ }));
     const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Zatvori' });
-    expect(close.className).toMatch(/\bh-10\b/);
-    expect(close.className).toMatch(/\bw-10\b/);
+    expect(close.className).toMatch(/\bh-11\b/);
+    expect(close.className).toMatch(/\bw-11\b/);
   });
 
   it('greška učitavanja ima role=alert', () => {
@@ -129,18 +129,26 @@ describe('CatalogPage pristupačnost', () => {
     expect(price.value).toBe('1234.50');
   });
 
+  it('forma BAM proizvoda ne piše „din.“ nego BAM, a izmena puni tačnu vrednost', () => {
+    render(<CatalogPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Uredi Kafa' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.queryByLabelText('Cena (din.)')).toBeNull();
+    expect((dialog.getByLabelText('Cena (BAM)') as HTMLInputElement).value).toBe('2.50');
+  });
+
   it('novi proizvod nema BAM kao podrazumevanu valutu', () => {
     render(<CatalogPage />);
     fireEvent.click(screen.getByRole('button', { name: /Novi proizvod/ }));
     expect(within(screen.getByRole('dialog')).getByLabelText('Cena (din.)')).toBeTruthy();
   });
 
-  it('ikonska dugmad na kartici imaju cilj dodira od najmanje 40px', () => {
+  it('ikonska dugmad na kartici imaju cilj dodira od najmanje 44px', () => {
     render(<CatalogPage />);
     const edit = screen.getByRole('button', { name: 'Uredi Kafa' });
-    expect(edit.className).toMatch(/\bh-10\b/);
-    expect(edit.className).toMatch(/\bw-10\b/);
+    expect(edit.className).toMatch(/\bh-11\b/);
+    expect(edit.className).toMatch(/\bw-11\b/);
     const del = screen.getByRole('button', { name: 'Trajno obriši Kafa' });
-    expect(del.className).toMatch(/\bh-10\b/);
+    expect(del.className).toMatch(/\bh-11\b/);
   });
 });

@@ -21,6 +21,7 @@ import { StatCard } from '../components/StatCard';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { LoadingState, ErrorState, NotEntitledState } from '../components/ScreenState';
 import { useResource } from '../hooks/useResource';
+import { liveKey, topItemsKey } from '../utils/resourceKeys';
 import {
   dashboardApi,
   ActivityItem,
@@ -92,7 +93,7 @@ export function DashboardScreen() {
     [scope]
   );
   const live = useResource<OwnerLiveResponse>({
-    key: `owner:live:${scope}`,
+    key: liveKey(scope),
     load: loadLive,
     errorMessage: 'Uživo podaci nisu učitani.',
     refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS,
@@ -114,7 +115,7 @@ export function DashboardScreen() {
     // topLocationIds is derived from topKey
   }, [topKey]);
   const top = useResource<TopItem[]>({
-    key: `owner:top-items:${topKey}`,
+    key: topItemsKey(topKey),
     load: loadTop,
     errorMessage: 'Top artikli nisu učitani.',
     enabled: topLocationIds.length > 0,
@@ -311,7 +312,11 @@ export function DashboardScreen() {
             </Text>
           ) : (
             <>
-              <DataFreshnessBar lastUpdatedAt={live.lastUpdatedAt} offline={live.offline} />
+              <DataFreshnessBar
+                lastUpdatedAt={live.lastUpdatedAt}
+                offline={live.offline}
+                licenceBanner={false}
+              />
               <View style={styles.kpiRow}>
                 {tables ? null : (
                   <StatCard
@@ -389,7 +394,11 @@ export function DashboardScreen() {
             </Text>
           ) : (
             <>
-              <DataFreshnessBar lastUpdatedAt={top.lastUpdatedAt} offline={top.offline} />
+              <DataFreshnessBar
+                lastUpdatedAt={top.lastUpdatedAt}
+                offline={top.offline}
+                licenceBanner={false}
+              />
               <Card>
                 {top.data.map((item, i) => (
                   <View key={item.key} style={styles.rankRow}>

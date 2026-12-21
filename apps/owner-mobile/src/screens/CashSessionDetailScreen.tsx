@@ -162,7 +162,11 @@ export function CashSessionDetailScreen({ route }: Props) {
         </Text>
       ) : null}
       {movements.data ? (
-        <DataFreshnessBar lastUpdatedAt={movements.lastUpdatedAt} offline={movements.offline} />
+        <DataFreshnessBar
+          lastUpdatedAt={movements.lastUpdatedAt}
+          offline={movements.offline}
+          licenceBanner={false}
+        />
       ) : null}
       {movements.error ? (
         <Text

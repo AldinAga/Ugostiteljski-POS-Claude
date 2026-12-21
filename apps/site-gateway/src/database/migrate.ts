@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 27;
+const SCHEMA_VERSION = 28;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -266,6 +266,19 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
       );
       addColumnIfMissing(db, 'fiscal_documents', 'approval_assertion', 'approval_assertion TEXT');
     }
+  }
+
+  // v27 -> v28: B3 skeleton. split_index defaults to 0 on every existing row, so the widened
+  // once-per-order index (recreated by schema.sql right after, hence the DROP) keeps rejecting
+  // exactly the duplicates it rejects today.
+  if (fromVersion > 0 && fromVersion < 28 && tableExistsSync(db, 'fiscal_documents')) {
+    addColumnIfMissing(
+      db,
+      'fiscal_documents',
+      'split_index',
+      'split_index INTEGER NOT NULL DEFAULT 0'
+    );
+    db.exec('DROP INDEX IF EXISTS idx_fiscal_documents_original_unique');
   }
 }
 

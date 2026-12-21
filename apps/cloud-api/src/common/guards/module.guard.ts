@@ -146,6 +146,9 @@ export class ModuleGuard implements CanActivate {
         .from(schema.locationModuleSettings)
         .where(
           and(
+            eq(schema.locationModuleSettings.tenantId, tenantId),
+            // x-location-id comes from the client: without the tenant predicate another
+            // tenant's location-disable row could block this tenant's module.
             eq(schema.locationModuleSettings.locationId, locationId),
             inArray(schema.locationModuleSettings.moduleKey, chain)
           )

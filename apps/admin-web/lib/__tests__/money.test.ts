@@ -108,6 +108,13 @@ describe('formatDin / formatMoney / formatMinorInput', () => {
     expect(formatMoney(1050, 'EUR')).toBe('10,50 EUR');
   });
 
+  it('formatMinorInput of unknown is an empty field, never 0,00', () => {
+    expect(formatMinorInput(null)).toBe('');
+    expect(formatMinorInput(undefined)).toBe('');
+    expect(formatMinorInput(Number.NaN)).toBe('');
+    expect(formatMinorInput(0)).toBe('0,00');
+  });
+
   it('formatMinorInput gives an editable decimal-comma value without thousands dots', () => {
     expect(formatMinorInput(123450)).toBe('1234,50');
     expect(formatMinorInput(5)).toBe('0,05');

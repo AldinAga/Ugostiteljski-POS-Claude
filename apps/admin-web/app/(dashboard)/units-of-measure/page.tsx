@@ -21,9 +21,9 @@ function trimTrailingZeros(value: string): string {
 }
 
 const inputClass =
-  'min-h-10 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+  'min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
 const actionClass =
-  'inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600';
+  'inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600';
 
 export default function UnitsOfMeasurePage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
@@ -110,7 +110,7 @@ export default function UnitsOfMeasurePage() {
                 setEditing(null);
                 setShowForm((open) => !open);
               }}
-              className="btn-primary min-h-10"
+              className="btn-primary min-h-11"
             >
               {showForm ? 'Zatvori' : 'Nova jedinica mere'}
             </button>
@@ -194,8 +194,8 @@ export default function UnitsOfMeasurePage() {
             className={inputClass}
           />
           <div className="md:col-span-2">
-            <button type="submit" className="btn-primary min-h-10">
-              {editing ? 'Spremi izmene' : 'Kreiraj jedinicu mere'}
+            <button type="submit" className="btn-primary min-h-11">
+              {editing ? 'Sačuvaj izmene' : 'Kreiraj jedinicu mere'}
             </button>
           </div>
         </form>

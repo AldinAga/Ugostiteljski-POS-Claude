@@ -55,7 +55,7 @@ export function ConfirmDialog({
             ref={cancelRef}
             type="button"
             onClick={onCancel}
-            className="min-h-[40px] rounded-lg border border-gray-300 px-4 text-sm dark:border-gray-600"
+            className="min-h-11 rounded-lg border border-gray-300 px-4 text-sm dark:border-gray-600"
           >
             Odustani
           </button>
@@ -64,8 +64,8 @@ export function ConfirmDialog({
             onClick={onConfirm}
             className={
               danger
-                ? 'min-h-[40px] rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700'
-                : 'btn-primary min-h-[40px] px-4 text-sm'
+                ? 'min-h-11 rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700'
+                : 'btn-primary min-h-11 px-4 text-sm'
             }
           >
             {confirmLabel}

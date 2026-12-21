@@ -15,6 +15,8 @@ import { appVersionLabel } from '../utils/version';
 import { THEME_PREFERENCES, ThemePreference } from '../utils/theme';
 import { MainStackParamList } from '../types';
 import { PushStatusRow } from '../components/PushStatusRow';
+import { PushPrefsSection } from '../notifications/PushPrefsSection';
+import { config } from '../utils/config';
 
 export function SettingsScreen() {
   const { theme, preference, setPreference } = useTheme();
@@ -93,6 +95,7 @@ export function SettingsScreen() {
             ]}
           >
             <PushStatusRow />
+            {config.features.push ? <PushPrefsSection /> : null}
           </View>
         </View>
 

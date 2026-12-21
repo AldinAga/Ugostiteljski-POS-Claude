@@ -120,7 +120,7 @@ export default function LocationsPage() {
       setShowForm(false);
       setEditing(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje lokacije nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje lokacije nije uspelo.');
     }
   }
 
@@ -165,7 +165,7 @@ export default function LocationsPage() {
       />
 
       <div className="mb-4">
-        <label className="flex min-h-[40px] items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
           <input
             type="checkbox"
             className="h-4 w-4 focus-visible:ring-2 focus-visible:ring-primary-600"
@@ -197,7 +197,7 @@ export default function LocationsPage() {
               name="name"
               defaultValue={editing?.name ?? ''}
               required
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
@@ -209,7 +209,7 @@ export default function LocationsPage() {
               name="code"
               defaultValue={editing?.code ?? ''}
               required
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
@@ -220,7 +220,7 @@ export default function LocationsPage() {
               id="type"
               name="type"
               defaultValue={editing?.type ?? 'restaurant'}
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             >
               {LOCATION_TYPES.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -243,7 +243,7 @@ export default function LocationsPage() {
                 name="legalEntityId"
                 required
                 defaultValue={legalEntities.find((entity) => entity.isDefault)?.id ?? ''}
-                className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
               >
                 <option value="">Odaberite pravni subjekt</option>
                 {legalEntities.map((entity) => (
@@ -276,7 +276,7 @@ export default function LocationsPage() {
               id="street"
               name="street"
               defaultValue={(editing?.address?.street as string) ?? ''}
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
@@ -287,7 +287,7 @@ export default function LocationsPage() {
               id="city"
               name="city"
               defaultValue={(editing?.address?.city as string) ?? ''}
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
@@ -298,7 +298,7 @@ export default function LocationsPage() {
               id="postalCode"
               name="postalCode"
               defaultValue={(editing?.address?.postalCode as string) ?? ''}
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
@@ -309,7 +309,7 @@ export default function LocationsPage() {
               id="country"
               name="country"
               defaultValue={(editing?.address?.country as string) ?? ''}
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
@@ -320,7 +320,7 @@ export default function LocationsPage() {
               id="timezone"
               name="timezone"
               defaultValue={editing?.timezone ?? 'Europe/Belgrade'}
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
           <div className="flex flex-col">
@@ -332,13 +332,13 @@ export default function LocationsPage() {
               name="currency"
               maxLength={3}
               defaultValue={editing?.currency ?? 'RSD'}
-              className="min-h-[40px] rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
             />
           </div>
 
           <div className="md:col-span-2">
             <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Spremanje…' : editing ? 'Spremi izmene' : 'Kreiraj lokaciju'}
+              {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Kreiraj lokaciju'}
             </button>
           </div>
         </form>
@@ -408,7 +408,7 @@ export default function LocationsPage() {
                         <button
                           type="button"
                           aria-label={`Uredi lokaciju ${location.name}`}
-                          className="min-h-[40px] rounded px-1 text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
+                          className="min-h-11 rounded px-1 text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
                           onClick={() => {
                             setEditing(location);
                             setError(null);
@@ -420,7 +420,7 @@ export default function LocationsPage() {
                         <button
                           type="button"
                           aria-label={`${location.isActive ? 'Deaktiviraj' : 'Aktiviraj'} lokaciju ${location.name}`}
-                          className="min-h-[40px] rounded px-1 text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-red-400"
+                          className="min-h-11 rounded px-1 text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-red-400"
                           onClick={() => onToggleActive(location)}
                         >
                           {location.isActive ? 'Deaktiviraj' : 'Aktiviraj'}

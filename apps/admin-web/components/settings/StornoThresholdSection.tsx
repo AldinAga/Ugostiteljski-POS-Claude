@@ -53,7 +53,7 @@ export function StornoThresholdSection() {
             id="storno-location"
             value={locationId}
             onChange={(e) => setPicked(e.target.value)}
-            className="min-h-10 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-11 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           >
             {locations.map((loc) => (
               <option key={loc.id} value={loc.id}>
@@ -155,7 +155,7 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
           readOnly={!canEdit}
           aria-describedby="storno-threshold-hint"
           aria-invalid={error ? true : undefined}
-          className="min-h-10 max-w-xs rounded border px-3 py-2 text-sm read-only:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:read-only:bg-gray-800"
+          className="min-h-11 max-w-xs rounded border px-3 py-2 text-sm read-only:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:read-only:bg-gray-800"
         />
         <span id="storno-threshold-hint" className="mt-1 text-xs text-gray-600 dark:text-gray-300">
           Primer: 1.500,00. Prag 0 znači da svaki storno traži šefa.
@@ -170,13 +170,13 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
 
       {canEdit ? (
         <div>
-          <button type="submit" disabled={save.isPending} className="btn-primary min-h-10">
+          <button type="submit" disabled={save.isPending} className="btn-primary min-h-11">
             {save.isPending ? 'Slanje…' : 'Sačuvaj prag'}
           </button>
         </div>
       ) : (
         <p className="text-sm text-gray-600 dark:text-gray-300">
-          Za izmenu je potrebno ovlaštenje <code>settings.manage</code>.
+          Za izmenu je potrebno ovlašćenje <code>settings.manage</code>.
         </p>
       )}
     </form>

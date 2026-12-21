@@ -15,6 +15,7 @@ import { EmptyState, ErrorState, LoadingState, NotEntitledState } from '../compo
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { StatCard } from '../components/StatCard';
 import { useResource } from '../hooks/useResource';
+import { reportAllKey, reportKey } from '../utils/resourceKeys';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { resolveReportLocation } from '../utils/locationScope';
 import { LocationSwitcher } from '../components/LocationSwitcher';
@@ -133,14 +134,14 @@ export function ReportsScreen() {
   }, [locationIdsKey, params]);
 
   const single = useResource<AnyRow[]>({
-    key: `analytics:${tab}:${effectiveLocationId}:${range.from}:${range.to}`,
+    key: reportKey(tab, effectiveLocationId, range.from, range.to),
     load,
     enabled: hasLocation && !multi,
     errorMessage: 'Nije moguće učitati izveštaj.',
   });
 
   const all = useResource<AllLocationsReport>({
-    key: `analytics:all:${locationIdsKey}:${range.from}:${range.to}`,
+    key: reportAllKey(locationIdsKey, range.from, range.to),
     load: loadAll,
     enabled: multi,
     errorMessage: 'Nije moguće učitati izveštaj za sve lokacije.',
@@ -225,7 +226,11 @@ export function ReportsScreen() {
       ) : report.notEntitled ? (
         <NotEntitledState feature="Izveštaji" plan="Starter" />
       ) : report.error && !report.data ? (
-        <ErrorState message={report.error} onRetry={() => void report.reload()} />
+        <ErrorState
+          message={report.error}
+          onRetry={() => void report.reload()}
+          licenceBanner={false}
+        />
       ) : (
         <FlatList
           {...scrollProps}
@@ -254,7 +259,10 @@ export function ReportsScreen() {
                 />
                 {comparison.length > 0 && (
                   <View style={styles.comparison} accessibilityLabel="Poređenje lokacija">
-                    <Text style={[styles.comparisonTitle, { color: theme.colors.text }]}>
+                    <Text
+                      accessibilityRole="header"
+                      style={[styles.comparisonTitle, { color: theme.colors.text }]}
+                    >
                       Poređenje lokacija
                     </Text>
                     <TextInput
@@ -291,7 +299,7 @@ export function ReportsScreen() {
                         styles.dirButton,
                         {
                           backgroundColor: theme.colors.surface,
-                          borderColor: theme.colors.border,
+                          borderColor: theme.colors.inputBorder,
                         },
                       ]}
                       onPress={() =>
@@ -311,19 +319,20 @@ export function ReportsScreen() {
                         {view.direction === 'asc' ? '↑ Rastuće' : '↓ Opadajuće'}
                       </Text>
                     </TouchableOpacity>
-                    {viewActive && (
-                      <View accessible accessibilityLiveRegion="polite">
+                    {/* Always mounted: Android only announces changes to a region that already exists. */}
+                    <View accessible accessibilityLiveRegion="polite">
+                      {viewActive ? (
                         <Text style={[styles.rowSub, { color: theme.colors.textSecondary }]}>
                           Filtrirano: prikazano {visibleComparison.length} od {comparison.length}{' '}
                           lokacija · zbir prikazanih {formatMinor(visibleSum.grossRevenueMinor)},{' '}
                           {visibleSum.orderCount} {accountWord(visibleSum.orderCount)}. Ukupan
                           promet iznad obuhvata sve lokacije.
                         </Text>
-                      </View>
-                    )}
+                      ) : null}
+                    </View>
                     {viewActive && visibleComparison.length === 0 && (
                       <TouchableOpacity
-                        style={[styles.dirButton, { borderColor: theme.colors.border }]}
+                        style={[styles.dirButton, { borderColor: theme.colors.inputBorder }]}
                         onPress={() => setView(DEFAULT_COMPARISON_VIEW)}
                         accessibilityRole="button"
                         accessibilityLabel="Nijedna lokacija ne odgovara filteru. Dodirnite da obrišete filter"
@@ -361,7 +370,10 @@ export function ReportsScreen() {
                         </Text>
                       </View>
                     ))}
-                    <Text style={[styles.comparisonTitle, { color: theme.colors.text }]}>
+                    <Text
+                      accessibilityRole="header"
+                      style={[styles.comparisonTitle, { color: theme.colors.text }]}
+                    >
                       Po danima
                     </Text>
                   </View>

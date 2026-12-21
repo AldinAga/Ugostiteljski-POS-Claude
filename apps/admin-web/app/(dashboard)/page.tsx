@@ -11,7 +11,7 @@ import { Sparkline } from '@/components/charts/Sparkline';
 import { BarChart } from '@/components/charts/BarChart';
 import FirstRunCard from '@/components/FirstRunCard';
 import { PageHeader } from '@/components/PageHeader';
-import { formatIsoDate, formatMinorMoney } from '@/lib/money';
+import { formatIsoDate, formatMoney } from '@/lib/money';
 
 function toIsoDate(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -22,10 +22,6 @@ function last7Days() {
   const from = new Date();
   from.setDate(from.getDate() - 6);
   return { from: toIsoDate(from), to: toIsoDate(to) };
-}
-
-function formatMoney(minor: number, currency: string) {
-  return formatMinorMoney(minor, currency);
 }
 
 export default function DashboardPage() {
@@ -83,7 +79,7 @@ export default function DashboardPage() {
   const hasSales = rows.some((row) => row.grossRevenueMinor > 0);
 
   const salesUnavailable = !canViewReports
-    ? 'Nemate ovlaštenje analytics.reports.view'
+    ? 'Nemate ovlašćenje analytics.reports.view'
     : !effectiveLocationId
       ? 'Nema lokacije'
       : salesQuery.isError
@@ -101,7 +97,7 @@ export default function DashboardPage() {
           role="alert"
           className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
         >
-          Ovlaštenja nije bilo moguće učitati ({permissionsError}). Deo sučelja je sakriven dok se
+          Ovlašćenja nije bilo moguće učitati ({permissionsError}). Deo sučelja je sakriven dok se
           ne osveže.
         </p>
       )}
@@ -118,7 +114,7 @@ export default function DashboardPage() {
             id="dashboard-location"
             value={effectiveLocationId}
             onChange={(event) => setLocationId(event.target.value)}
-            className="min-h-10 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+            className="min-h-11 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
           >
             {locations.map((location) => (
               <option key={location.id} value={location.id}>
@@ -156,7 +152,7 @@ export default function DashboardPage() {
           loading={employeesQuery.isLoading}
           unavailable={
             !canManageUsers
-              ? 'Nemate ovlaštenje tenancy.users.manage'
+              ? 'Nemate ovlašćenje tenancy.users.manage'
               : employeesQuery.isError
                 ? 'Greška pri učitavanju'
                 : null
@@ -223,7 +219,7 @@ export default function DashboardPage() {
 
         {!canViewReports ? (
           <p className="py-8 text-center text-gray-500 dark:text-gray-400">
-            Za prikaz prodaje potrebno je ovlaštenje <code>analytics.reports.view</code>.
+            Za prikaz prodaje potrebno je ovlašćenje <code>analytics.reports.view</code>.
           </p>
         ) : !effectiveLocationId ? (
           <p className="py-8 text-center text-gray-500 dark:text-gray-400">
