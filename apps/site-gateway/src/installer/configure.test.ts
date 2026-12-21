@@ -618,6 +618,56 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     await fs.rm(env.dir, { recursive: true, force: true });
   });
 
+  it('central admin address: the wizard value replaces the baked default on a fresh install', async () => {
+    const env = await setup();
+    const code = await main(
+      [
+        ...['--app', env.app, '--root', env.root, '--version', VERSION],
+        ...['--central-admin-url', 'https://admin.example.rs/', '--production'],
+      ],
+      { exec: scripted(env, []), waitForLive: async () => true }
+    );
+    expect(code).toBe(0);
+    const envText = await fs.readFile(env.envPath, 'utf8');
+    expect(envValue(envText, 'CENTRAL_ADMIN_URL')).toBe('https://admin.example.rs');
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('central admin address: an upgrade keeps the value already in .env', async () => {
+    const env = await setup();
+    await fs.writeFile(env.envPath, 'CENTRAL_ADMIN_URL=https://owner.example.rs\n');
+    const code = await main(
+      [
+        ...['--app', env.app, '--root', env.root, '--version', VERSION, '--upgrade'],
+        ...['--central-admin-url', 'https://admin.example.rs', '--production'],
+      ],
+      { exec: scripted(env, []), waitForLive: async () => true, sleep: async () => {} }
+    );
+    expect(code).toBe(0);
+    const envText = await fs.readFile(env.envPath, 'utf8');
+    expect(envValue(envText, 'CENTRAL_ADMIN_URL')).toBe('https://owner.example.rs');
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('central admin address: a staging address in a production Setup stops before the machine changes', async () => {
+    const env = await setup();
+    const calls: Call[] = [];
+    const code = await main(
+      [
+        ...['--app', env.app, '--root', env.root, '--version', VERSION],
+        ...['--central-admin-url', 'https://admin.stg.example.rs', '--production'],
+      ],
+      { exec: scripted(env, calls), waitForLive: async () => true }
+    );
+    expect(code).toBe(1);
+    expect(calls).toEqual([]);
+    expect(existsSync(env.envPath)).toBe(false);
+    expect(
+      await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8')
+    ).toMatch(/Centralnog Admina.*staging/);
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
   it('a localized open group (three entries, names no list knows) is refused by the SID check', async () => {
     const env = await setup();
     const calls: Call[] = [];

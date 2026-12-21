@@ -3,6 +3,7 @@
  * firewall, ACL, `.env`). Inno Setup only copies files and runs this with the bundled node.exe:
  *
  *   node configure.js --app <app> --root <root> --version <v> [--upgrade]
+ *                     [--central-admin-url <url> [--production]]
  *   node configure.js --uninstall --app <app> --root <root>
  *
  * Every command, exit code and stderr goes to `{root}\logs\install.log`. On any failure one
@@ -66,6 +67,50 @@ function envLiteral(key: string, value: string): string {
   if (/^[^\s'"`#](?:[^#]*\S)?$/.test(value)) return value;
   if (!value.includes("'")) return `'${value}'`;
   throw new Error(`${key}: a value with both # or spaces and a ' cannot be written safely`);
+}
+
+/**
+ * Why the address typed in the wizard is not acceptable, or null. The same rules as
+ * centralAdminUrlProblem in installer/build.mjs (shared case table in
+ * installer/central-admin-url.test.mjs) and CentralAdminUrlProblem in gateway.iss; the text is
+ * shown to the owner, so it is Serbian.
+ */
+export function centralAdminUrlProblem(
+  value: string,
+  opts: { production: boolean }
+): string | null {
+  const { production } = opts;
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return 'nije ispravna adresa';
+  }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && !production))
+    return production ? 'mora počinjati sa https://' : 'mora počinjati sa http:// ili https://';
+  if (url.username || url.password) return 'ne sme sadržati korisničko ime ni lozinku';
+  if (url.pathname !== '/' || url.search || url.hash) return 'mora biti adresa bez putanje';
+  if (!production) return null;
+  const host = url.hostname.toLowerCase();
+  if (host.startsWith('[')) return 'mora biti ime domena, ne IPv6 adresa';
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const [a, b] = host.split('.').map(Number) as [number, number];
+    const privateRange =
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168);
+    return privateRange ? 'ne sme biti adresa iz lokalne mreže' : null;
+  }
+  const labels = host.split('.');
+  if (labels.length < 2) return 'mora biti pun naziv domena';
+  if (labels.some((label) => label === 'stg' || label === 'staging'))
+    return 'je adresa probnog (staging) okruženja';
+  if (['local', 'lan', 'internal', 'localhost'].includes(labels[labels.length - 1]!))
+    return 'ne sme biti ime iz lokalne mreže';
+  return null;
 }
 
 /** The root keyset may arrive as JSON (the output of /v1/keys); the gateway accepts base64 of it. */
@@ -757,6 +802,8 @@ export async function main(
         version: { type: 'string' },
         upgrade: { type: 'boolean' },
         uninstall: { type: 'boolean' },
+        'central-admin-url': { type: 'string' },
+        production: { type: 'boolean' },
       },
       strict: true,
     });
@@ -784,6 +831,14 @@ export async function main(
     const defaults = JSON.parse(
       readFileSync(path.join(installDir, 'installer-defaults.json'), 'utf8')
     ) as EnvDefaults;
+    // The address typed in the wizard replaces the baked default; an existing .env value still
+    // wins in mergeEnv (set-if-absent), which is what keeps it across an upgrade.
+    const typedUrl = values['central-admin-url']?.trim();
+    if (typedUrl) {
+      const problem = centralAdminUrlProblem(typedUrl, { production: values.production === true });
+      if (problem) return fail(`Adresa Centralnog Admina ${problem}: „${typedUrl}”.`);
+      defaults.CENTRAL_ADMIN_URL = typedUrl.replace(/\/+$/, '');
+    }
     const envPath = path.join(root, '.env');
     const existing = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
     const envText = mergeEnv(existing, defaults, { root, version });

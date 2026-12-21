@@ -11,6 +11,11 @@
   #error StageDir is required
 #endif
 
+; Prefill of the "Centralni Admin" wizard step (build.mjs passes the build's UGPOS_CENTRAL_ADMIN_URL).
+#ifndef CentralAdminUrl
+  #define CentralAdminUrl "https://admin.ald1n.com"
+#endif
+
 #define GatewayRoot "UgostiteljskiPOS\Gateway"
 #define ServiceId "UgostiteljskiPOS-Gateway"
 #define GatewayPort "13100"
@@ -80,6 +85,8 @@ var
   PreflightFilesReady: Boolean;
   UpgradeDetected: Boolean;
 
+  CentralAdminPage: TInputQueryWizardPage;
+
   AddressPage: TWizardPage;
   AddressLabel: TNewStaticText;
   AddressHelpButton: TNewButton;
@@ -129,6 +136,135 @@ begin
     Result := PreflightAddresses[0]
   else
     Result := GatewayUrl;
+end;
+
+function IsProductionBuild: Boolean;
+begin
+#ifdef ProductionBuild
+  Result := True;
+#else
+  Result := False;
+#endif
+end;
+
+function EndsWithText(const Value, Suffix: String): Boolean;
+begin
+  Result := (Length(Value) >= Length(Suffix)) and
+    (Copy(Value, Length(Value) - Length(Suffix) + 1, Length(Suffix)) = Suffix);
+end;
+
+// Same rules as centralAdminUrlProblem in installer/build.mjs and src/installer/configure.ts
+// (configure.js re-checks the value, which also covers /VERYSILENT runs). '' means acceptable.
+function CentralAdminUrlProblem(const Value: String): String;
+var
+  Url, Rest, Host, Numeric, Octet1, Octet2: String;
+  P, A, B: Integer;
+  AllDigits: Boolean;
+begin
+  Result := '';
+  Url := Trim(Value);
+  while EndsWithText(Url, '/') do
+    Url := Copy(Url, 1, Length(Url) - 1);
+
+  if Lowercase(Copy(Url, 1, 8)) = 'https://' then
+    Rest := Copy(Url, 9, Length(Url))
+  else if (not IsProductionBuild) and (Lowercase(Copy(Url, 1, 7)) = 'http://') then
+    Rest := Copy(Url, 8, Length(Url))
+  else
+  begin
+    if IsProductionBuild then
+      Result := 'Adresa mora počinjati sa https://'
+    else
+      Result := 'Adresa mora počinjati sa http:// ili https://';
+    exit;
+  end;
+
+  if (Rest = '') or (Pos(' ', Rest) > 0) then
+  begin
+    Result := 'Upišite ispravnu adresu.';
+    exit;
+  end;
+  if Pos('@', Rest) > 0 then
+  begin
+    Result := 'Adresa ne sme sadržati korisničko ime ni lozinku.';
+    exit;
+  end;
+  if (Pos('/', Rest) > 0) or (Pos('?', Rest) > 0) or (Pos('#', Rest) > 0) then
+  begin
+    Result := 'Upišite samo adresu, bez putanje (na primer https://admin.ald1n.com).';
+    exit;
+  end;
+  if not IsProductionBuild then
+    exit;
+
+  Host := Lowercase(Rest);
+  if Pos('[', Host) > 0 then
+  begin
+    Result := 'Upišite ime domena, ne IPv6 adresu.';
+    exit;
+  end;
+  P := Pos(':', Host);
+  if P > 0 then
+    Host := Copy(Host, 1, P - 1);
+
+  Numeric := Host;
+  AllDigits := Numeric <> '';
+  for P := 1 to Length(Numeric) do
+    if not (((Numeric[P] >= '0') and (Numeric[P] <= '9')) or (Numeric[P] = '.')) then
+      AllDigits := False;
+  P := Pos('.', Numeric);
+  if AllDigits and (P > 0) then
+  begin
+    // A dotted number: refuse private, loopback and link-local ranges.
+    Octet1 := Copy(Numeric, 1, P - 1);
+    Numeric := Copy(Numeric, P + 1, Length(Numeric));
+    P := Pos('.', Numeric);
+    if P > 0 then
+      Octet2 := Copy(Numeric, 1, P - 1)
+    else
+      Octet2 := Numeric;
+    A := StrToIntDef(Octet1, -1);
+    B := StrToIntDef(Octet2, -1);
+    if (A = 0) or (A = 10) or (A = 127) or ((A = 169) and (B = 254)) or
+       ((A = 172) and (B >= 16) and (B <= 31)) or ((A = 192) and (B = 168)) then
+      Result := 'Adresa ne sme biti iz lokalne mreže.';
+    exit;
+  end;
+
+  if Pos('.', Host) = 0 then
+    Result := 'Upišite pun naziv domena (na primer admin.ald1n.com).'
+  else if (Pos('.stg.', '.' + Host + '.') > 0) or (Pos('.staging.', '.' + Host + '.') > 0) then
+    Result := 'To je adresa probnog (staging) okruženja. Setup za produkciju je ne prihvata.'
+  else if EndsWithText(Host, '.local') or EndsWithText(Host, '.lan') or
+          EndsWithText(Host, '.internal') or EndsWithText(Host, '.localhost') then
+    Result := 'Adresa ne sme biti ime iz lokalne mreže.';
+end;
+
+// CENTRAL_ADMIN_URL of an installed gateway ('' when there is no .env or no such line).
+function ExistingCentralAdminUrl: String;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+  Line: String;
+begin
+  Result := '';
+  if not LoadStringsFromFile(GatewayRootDir + '\.env', Lines) then
+    exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Trim(Lines[I]);
+    if (I = 0) and (Copy(Line, 1, 3) = #$EF#$BB#$BF) then
+      Line := Copy(Line, 4, Length(Line));
+    if Copy(Line, 1, 7) = 'export ' then
+      Line := Trim(Copy(Line, 8, Length(Line)));
+    if Copy(Line, 1, 18) = 'CENTRAL_ADMIN_URL=' then
+    begin
+      Result := Trim(Copy(Line, 19, Length(Line)));
+      if (Length(Result) >= 2) and (Result[1] = '''') and (Result[Length(Result)] = '''') then
+        Result := Copy(Result, 2, Length(Result) - 2);
+      exit;
+    end;
+  end;
 end;
 
 function ServiceExists: Boolean;
@@ -598,6 +734,13 @@ begin
     ' --version ' + QuoteArg('{#AppVersion}');
   if UpgradeDetected then
     Params := Params + ' --upgrade';
+  // An address already in .env is kept; configure.js applies the typed one only when there is none.
+  if ExistingCentralAdminUrl = '' then
+  begin
+    Params := Params + ' --central-admin-url ' + QuoteArg(Trim(CentralAdminPage.Values[0]));
+    if IsProductionBuild then
+      Params := Params + ' --production';
+  end;
 
   Log('Running gateway configure step. Details: ' + InstallLogPath);
   ClearInstallerError;
@@ -674,8 +817,19 @@ begin
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  UrlProblem: String;
 begin
   Result := True;
+  if CurPageID = CentralAdminPage.ID then
+  begin
+    UrlProblem := CentralAdminUrlProblem(CentralAdminPage.Values[0]);
+    if UrlProblem <> '' then
+    begin
+      MsgBox(UrlProblem, mbError, MB_OK);
+      Result := False;
+    end;
+  end;
   if CurPageID = PreflightPage.ID then
   begin
     if not PreflightHasRun then
@@ -695,7 +849,8 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ConfigureFailed and (PageID = LinkPage.ID);
+  Result := (ConfigureFailed and (PageID = LinkPage.ID)) or
+    ((PageID = CentralAdminPage.ID) and (ExistingCentralAdminUrl <> ''));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -743,6 +898,18 @@ begin
     ScaleY(26)
   );
   PreflightRetryButton.OnClick := @PreflightRetryButtonClick;
+
+  // One field. /CentralAdminUrl=<url> on the command line overrides the prefill (silent installs).
+  CentralAdminPage := CreateInputQueryPage(
+    PreflightPage.ID,
+    'Centralni Admin',
+    'Adresa Centralnog Admina',
+    'Gateway od njega dobija licencu. Ako niste dobili drugu adresu, ostavite podrazumevanu.'
+  );
+  CentralAdminPage.Add('Adresa:', False);
+  CentralAdminPage.Values[0] := ExpandConstant('{param:CentralAdminUrl|}');
+  if CentralAdminPage.Values[0] = '' then
+    CentralAdminPage.Values[0] := '{#CentralAdminUrl}';
 
   AddressPage := CreateCustomPage(
     wpInfoAfter,

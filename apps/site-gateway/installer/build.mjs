@@ -59,6 +59,46 @@ function httpUrl(env, name) {
   return value.replace(/\/+$/, '');
 }
 
+/**
+ * Why a Centralni Admin address is not acceptable, or null. Always: http(s) origin only (no path,
+ * query or credentials). `production`: https only, and no staging, LAN or loopback host, because a
+ * till that trusts such a parent would never get a real licence.
+ * Kept in step with centralAdminUrlProblem in src/installer/configure.ts (shared case table in
+ * installer/central-admin-url.test.mjs) and with CentralAdminUrlProblem in gateway.iss.
+ */
+export function centralAdminUrlProblem(value, { production }) {
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return 'is not a URL';
+  }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && !production))
+    return production ? 'must be https' : 'must be http(s)';
+  if (url.username || url.password) return 'must not carry credentials';
+  if (url.pathname !== '/' || url.search || url.hash) return 'must be an address without a path';
+  if (!production) return null;
+  const host = url.hostname.toLowerCase();
+  if (host.startsWith('[')) return 'must be a DNS name, not an IPv6 literal';
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const [a, b] = host.split('.').map(Number);
+    const privateRange =
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168);
+    return privateRange ? 'must not be a private or loopback address' : null;
+  }
+  const labels = host.split('.');
+  if (labels.length < 2) return 'must be a fully qualified name';
+  if (labels.some((label) => label === 'stg' || label === 'staging')) return 'is a staging host';
+  if (['local', 'lan', 'internal', 'localhost'].includes(labels[labels.length - 1]))
+    return 'is a local-network host';
+  return null;
+}
+
 // The gateway reads CENTRAL_ADMIN_ROOT_KEYSET as JSON or base64 of it (config/index.ts); the .env
 // line must be one line, so JSON is base64-encoded and anything that is neither is refused here.
 function rootKeyset(raw) {
@@ -88,8 +128,20 @@ export function readInputs(env) {
   const defaults = { CLOUD_API_URL: cloudApiUrl };
   const missing = [];
 
-  if (env.UGPOS_CENTRAL_ADMIN_URL?.trim())
+  // A mistyped UGPOS_BUILD_ENV must not silently switch the production gate off.
+  const buildEnv = env.UGPOS_BUILD_ENV?.trim() || 'staging';
+  if (buildEnv !== 'production' && buildEnv !== 'staging')
+    throw new Error(`UGPOS_BUILD_ENV must be "production" or "staging": ${buildEnv}`);
+  const production = buildEnv === 'production';
+
+  if (env.UGPOS_CENTRAL_ADMIN_URL?.trim()) {
     defaults.CENTRAL_ADMIN_URL = httpUrl(env, 'UGPOS_CENTRAL_ADMIN_URL');
+    const problem = centralAdminUrlProblem(defaults.CENTRAL_ADMIN_URL, { production });
+    if (problem)
+      throw new Error(`UGPOS_CENTRAL_ADMIN_URL ${problem}: ${defaults.CENTRAL_ADMIN_URL}`);
+  } else if (production) {
+    throw new Error('UGPOS_CENTRAL_ADMIN_URL is required in a production build');
+  }
   if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim())
     defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET);
   if (!defaults.CENTRAL_ADMIN_URL) {
@@ -110,7 +162,7 @@ export function readInputs(env) {
   const signCommand = env.UGPOS_SIGN_COMMAND?.trim() || undefined;
   if (!signCommand) missing.push('UGPOS_SIGN_COMMAND: Setup.exe neće biti potpisan');
 
-  return { cloudApiUrl, adminWebUrl, signCommand, defaults, missing };
+  return { cloudApiUrl, adminWebUrl, signCommand, defaults, missing, production };
 }
 
 // Type declarations and source maps are never loaded at runtime. Dropping them halves the file count and
@@ -390,7 +442,15 @@ export function versionAtLeast(actual, minimum) {
 
 /** ISCC flags (the .iss path is appended by the caller). Signing only when a command is given. */
 // stageDir is a Windows path (Inno Setup runs only there); win32 keeps the unit test valid on a Linux runner.
-export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signCommand }) {
+export function isccArgs({
+  version,
+  cloudApiUrl,
+  adminWebUrl,
+  stageDir,
+  signCommand,
+  defaults,
+  production,
+}) {
   const args = [
     `/DAppVersion=${version}`,
     `/DCloudApiUrl=${cloudApiUrl}`,
@@ -398,6 +458,10 @@ export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signComm
     `/DStageDir=${stageDir}`,
     `/O${win32.dirname(stageDir)}`,
   ];
+  // Prefill of the wizard's Centralni Admin step; gateway.iss falls back to https://admin.ald1n.com.
+  if (defaults?.CENTRAL_ADMIN_URL) args.push(`/DCentralAdminUrl=${defaults.CENTRAL_ADMIN_URL}`);
+  // The wizard applies the same production rules as readInputs only in a production Setup.exe.
+  if (production) args.push('/DProductionBuild=1');
   if (signCommand) args.push(`/Sugpos=${signCommand}`, '/DSignToolName=ugpos');
   return args;
 }

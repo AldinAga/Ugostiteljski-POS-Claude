@@ -1,0 +1,213 @@
+// CA go-live item 9: what a PRODUCTION gateway build points at.
+//   1. the build bakes in the production Centralni Admin URL and the pinned root key set,
+//   2. the gateway walks the key chain through GET /v1/keys?since=,
+//   3. a staging parent cannot be reached from a production install.
+// The parent is ParentDouble: key sets are signed with the real SDK, so a chain that is walked here
+// was verified with real Ed25519 signatures. Key material is generated at run time, never written
+// into this file.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runMigrations } from '../src/database/migrate.ts';
+import { assertInsecureParentAllowed } from '../src/config/index.ts';
+import { mergeEnv } from '../src/installer/configure.ts';
+import { LicenceClient } from '../src/licensing/licence-client.ts';
+import { LicenceManager, parseRootKeySet } from '../src/licensing/licence-manager.ts';
+import { LicenceStore } from '../src/licensing/licence-store.ts';
+import { ParentDouble } from '../src/test-support/parent-double.ts';
+import { readInputs } from './build.mjs';
+
+// docs/deploy/produkcija-ald1n.md: Centralni Admin is admin.<domain>; staging is *.stg.<domain>
+// or the NAS on the LAN (plain http, only with the staging-only insecure flag).
+const PROD_URL = 'https://admin.ald1n.com';
+const STAGING_HTTPS_URL = 'https://admin.stg.ald1n.com';
+const STAGING_LAN_URL = 'http://192.168.1.199:3100';
+const HOUR = 60 * 60 * 1000;
+const logger = { info() {}, warn() {}, error() {}, debug() {} };
+
+// UGPOS_ADMIN_WEB_URL is admin-web (Upravljanje lokalom), a different product from Centralni Admin;
+// its production host is not decided yet, so the fixture uses a placeholder.
+const base = {
+  UGPOS_CLOUD_API_URL: 'https://pos.ald1n.com',
+  UGPOS_ADMIN_WEB_URL: 'https://upravljanje.example.rs',
+  UGPOS_BUILD_ENV: 'production',
+};
+
+let nowMs;
+const now = () => new Date(nowMs);
+let double;
+let dataDir;
+let db;
+
+beforeEach(() => {
+  nowMs = Date.parse('2026-12-20T10:00:00.000Z');
+  double = new ParentDouble(now());
+  double.now = now;
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-prod-urls-'));
+  db = new Database(path.join(dataDir, 'site-gateway.db'));
+  runMigrations(db);
+});
+afterEach(() => {
+  db.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+/** The .env lines the installed service reads, as a map (quotes stripped). */
+function parseEnv(text) {
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^([\w.-]+)=(.*)$/.exec(line);
+    if (m) out[m[1]] = m[2].replace(/^'(.*)'$/, '$1');
+  }
+  return out;
+}
+
+/** A production build's inputs, rendered into the .env the installer writes on the till. */
+function productionEnvFile(url = PROD_URL) {
+  const inputs = readInputs({
+    ...base,
+    UGPOS_CENTRAL_ADMIN_URL: url,
+    UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: JSON.stringify(double.rootKeySetEnvelope()),
+  });
+  const text = mergeEnv('', inputs.defaults, {
+    root: 'C:\\ProgramData\\UgostiteljskiPOS\\Gateway',
+    version: '1.4.0',
+  });
+  return { inputs, text, env: parseEnv(text) };
+}
+
+describe('a production build points at production Centralni Admin', () => {
+  it('writes the production URL and the pinned root key set into the service .env', () => {
+    const { inputs, env } = productionEnvFile();
+
+    expect(inputs.defaults.CENTRAL_ADMIN_URL).toBe(PROD_URL);
+    expect(env.CENTRAL_ADMIN_URL).toBe(PROD_URL);
+    expect(env.NODE_ENV).toBe('production');
+    expect(env.CENTRAL_ADMIN_ALLOW_INSECURE).toBeUndefined();
+
+    // The pin round-trips into the key set the gateway trusts: exactly the production root.
+    expect(parseRootKeySet(env.CENTRAL_ADMIN_ROOT_KEYSET, now())).toEqual(double.rootKeySet());
+    const staging = new ParentDouble(now());
+    expect(parseRootKeySet(env.CENTRAL_ADMIN_ROOT_KEYSET, now())).not.toEqual(staging.rootKeySet());
+  });
+});
+
+describe('the gateway walks the key chain through GET /v1/keys?since=', () => {
+  it('asks since the issued_at it already trusts, one accepted set at a time', async () => {
+    const queries = [];
+    const recording = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v1/keys') queries.push(url.search);
+      return double.fetch(input, init);
+    };
+    const store = new LicenceStore(db, dataDir);
+    const licence = new LicenceManager({
+      store,
+      client: new LicenceClient({ baseUrl: double.baseUrl, fetchImpl: recording, now }),
+      rootKeySet: double.rootKeySet(),
+      logger,
+      version: '1.4.0',
+      now,
+    });
+    expect(await licence.activate(double.issueActivationCode())).toMatchObject({ ok: true });
+    queries.length = 0; // activation itself may have synced keys; only the sync below counts
+
+    const rootIssuedAt = double.rootKeySet().issued_at;
+    nowMs += HOUR;
+    double.rotateKey();
+    nowMs += HOUR;
+    double.rotateKey();
+    const latest = double.latestKeySetEnvelope();
+    await licence.syncKeys();
+
+    // First page from the pinned root, second from the newest accepted set (which returns nothing).
+    expect(queries).toEqual([
+      `?since=${encodeURIComponent(rootIssuedAt)}`,
+      `?since=${encodeURIComponent(latest.payload.issued_at)}`,
+    ]);
+    // The walk really chained: both rotations were accepted and stored.
+    expect(store.getKeySet()).toEqual({
+      issued_at: latest.payload.issued_at,
+      keys: latest.payload.keys,
+    });
+    expect(store.getKeyChain()).toHaveLength(2);
+  });
+});
+
+describe('a staging parent cannot be reached from a production install', () => {
+  it('refuses a plain-http LAN parent without the insecure flag, before any request', () => {
+    let fetched = 0;
+    const spy = async () => {
+      fetched++;
+      return new Response('{}');
+    };
+    expect(
+      () => new LicenceClient({ baseUrl: STAGING_LAN_URL, fetchImpl: spy, allowInsecure: false })
+    ).toThrow(/https/);
+    expect(fetched).toBe(0);
+  });
+
+  it('refuses to start when the insecure flag is added to the production .env', () => {
+    const { env } = productionEnvFile();
+    const tampered = { ...env, CENTRAL_ADMIN_ALLOW_INSECURE: '1' };
+    expect(() => assertInsecureParentAllowed(tampered)).toThrow(/staging only/);
+    // Control: the same env without the flag starts.
+    expect(() => assertInsecureParentAllowed(env)).not.toThrow();
+  });
+
+  it('never lets the insecure flag into a shipped installer', () => {
+    const inputs = readInputs({
+      ...base,
+      UGPOS_CENTRAL_ADMIN_URL: PROD_URL,
+      CENTRAL_ADMIN_ALLOW_INSECURE: '1',
+      UGPOS_CENTRAL_ADMIN_ALLOW_INSECURE: '1',
+    });
+    expect(inputs.defaults.CENTRAL_ADMIN_ALLOW_INSECURE).toBeUndefined();
+    expect(() =>
+      mergeEnv(
+        '',
+        { ...inputs.defaults, CENTRAL_ADMIN_ALLOW_INSECURE: '1' },
+        { root: 'C:\\x', version: '1.4.0' }
+      )
+    ).toThrow(/staging-only/);
+  });
+
+  // build.mjs knows a production build (UGPOS_BUILD_ENV=production): there the Centralni Admin
+  // address must be https and must not be a staging or LAN host.
+  it('a production build refuses the staging https host', () => {
+    expect(() =>
+      readInputs({
+        ...base,
+        UGPOS_BUILD_ENV: 'production',
+        UGPOS_CENTRAL_ADMIN_URL: STAGING_HTTPS_URL,
+      })
+    ).toThrow();
+  });
+
+  it('a production build refuses a plain-http LAN parent', () => {
+    expect(() =>
+      readInputs({
+        ...base,
+        UGPOS_BUILD_ENV: 'production',
+        UGPOS_CENTRAL_ADMIN_URL: STAGING_LAN_URL,
+      })
+    ).toThrow();
+  });
+
+  it('a production build needs an address, and a mistyped UGPOS_BUILD_ENV is refused', () => {
+    expect(() => readInputs(base)).toThrow(/UGPOS_CENTRAL_ADMIN_URL is required/);
+    expect(() =>
+      readInputs({ ...base, UGPOS_BUILD_ENV: 'prod', UGPOS_CENTRAL_ADMIN_URL: PROD_URL })
+    ).toThrow(/UGPOS_BUILD_ENV/);
+  });
+
+  it('a staging build (no UGPOS_BUILD_ENV) still accepts the staging hosts', () => {
+    const { UGPOS_BUILD_ENV: _drop, ...stagingBase } = base;
+    expect(
+      readInputs({ ...stagingBase, UGPOS_CENTRAL_ADMIN_URL: STAGING_LAN_URL }).defaults
+        .CENTRAL_ADMIN_URL
+    ).toBe(STAGING_LAN_URL);
+  });
+});

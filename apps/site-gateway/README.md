@@ -297,6 +297,13 @@ also picks up the parent's `node_modules/@types`. The first build takes about
 | `UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` | no       | `EMPLOYEE_ASSERTION_PUBLIC_KEY`         |
 | `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | no       | `UPDATE_TRUSTED_PUBLIC_KEY`             |
 | `UGPOS_SIGN_COMMAND`                  | no       | Authenticode signing (see below)        |
+| `UGPOS_BUILD_ENV`                     | no       | `production` or `staging` (default)     |
+
+`UGPOS_BUILD_ENV=production` makes `UGPOS_CENTRAL_ADMIN_URL` mandatory and accepts only an https
+address without path or credentials that is not a staging (`*.stg.*`), LAN or loopback host. Setup.exe
+asks for the Centralni Admin address in one wizard step (default `https://admin.ald1n.com`, or
+`/CentralAdminUrl=<url>` on the command line) and applies the same rules; an address already in the
+installed `.env` is kept on upgrade and the step is skipped.
 
 Without one of the two required values the build refuses to start. Missing
 optional values are listed in the first build step ("inputs and toolchain
