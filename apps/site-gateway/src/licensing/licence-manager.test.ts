@@ -395,6 +395,8 @@ describe('fiscalization under a hard lock', () => {
 
     double.revoke(g.store.getInstallationId()!);
     await g.licence.refreshLicence();
+    // The state was read once already (while unlocked), so drop the cached answer.
+    await g.hardLock.forceRefresh();
     fdb.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(waiting.id);
     await service.tick();
     await service.lockNoteSettled();
