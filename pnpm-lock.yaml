@@ -23,7 +23,7 @@ overrides:
   babel-plugin-react-compiler>zod: ^4.6.7
   '@react-native-community/cli-platform-android>fast-xml-parser': ^5.12.1
   '@react-native-community/cli-platform-apple>fast-xml-parser': ^5.12.1
-  '@platform/fiscal-rs': file:vendor/platform/platform-fiscal-rs-0.1.1.tgz
+  '@platform/fiscal-rs': file:vendor/platform/platform-fiscal-rs-0.1.2.tgz
   '@platform/licensing': file:vendor/platform/platform-licensing-0.4.0.tgz
   '@platform/onboarding': file:vendor/platform/platform-onboarding-0.1.0.tgz
   '@platform/money': file:vendor/platform/platform-money-0.2.1.tgz
@@ -687,8 +687,8 @@ importers:
   apps/pos-web:
     dependencies:
       '@platform/fiscal-rs':
-        specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.1.tgz
-        version: file:vendor/platform/platform-fiscal-rs-0.1.1.tgz
+        specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.2.tgz
+        version: file:vendor/platform/platform-fiscal-rs-0.1.2.tgz
       '@platform/money':
         specifier: file:../../vendor/platform/platform-money-0.2.1.tgz
         version: file:vendor/platform/platform-money-0.2.1.tgz
@@ -793,8 +793,8 @@ importers:
         specifier: ^11.0.1
         version: 11.3.0
       '@platform/fiscal-rs':
-        specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.1.tgz
-        version: file:vendor/platform/platform-fiscal-rs-0.1.1.tgz
+        specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.2.tgz
+        version: file:vendor/platform/platform-fiscal-rs-0.1.2.tgz
       '@platform/licensing':
         specifier: file:../../vendor/platform/platform-licensing-0.4.0.tgz
         version: file:vendor/platform/platform-licensing-0.4.0.tgz
@@ -4370,9 +4370,9 @@ packages:
     resolution: {integrity: sha512-SEeaJLb3qBNF/OaXnaR1NmmBbFYk1zC0ZH/52fATcRPLFg/p791YrcyFFy44Bo9sLaGuSuLp5Q6axbb/O+v/RA==}
     engines: {node: ^14.18.0 || >=16.0.0}
 
-  '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.1.tgz':
-    resolution: {integrity: sha512-ecesBGXUQZCqpljGGqa6un4MTCk3IqpeYRyuAszGuwIdNwXSBfv8cKVhec3pCEMh3E9wtdpvBw67BDeQyyI9cg==, tarball: file:vendor/platform/platform-fiscal-rs-0.1.1.tgz}
-    version: 0.1.1
+  '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.2.tgz':
+    resolution: {integrity: sha512-5xZtcWJ4StZsGpEQVzuz6Yda5FqCeActEU/pakQLW5YoxEFOf8yjoX4f2LIaajJn9R+zxYkgvpYbWe090HmaYg==, tarball: file:vendor/platform/platform-fiscal-rs-0.1.2.tgz}
+    version: 0.1.2
     engines: {node: '>=20'}
 
   '@platform/licensing@file:vendor/platform/platform-licensing-0.4.0.tgz':
@@ -15716,7 +15716,7 @@ snapshots:
 
   '@pkgr/core@0.3.6': {}
 
-  '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.1.tgz': {}
+  '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.2.tgz': {}
 
   '@platform/licensing@file:vendor/platform/platform-licensing-0.4.0.tgz': {}
 
