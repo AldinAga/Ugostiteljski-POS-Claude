@@ -16,24 +16,29 @@ imena nemaju javni sertifikat: HTTP-01 ne može da izda džoker-sertifikat (to t
 nema poznat API), a za pojedinačno ime bi staging morao da bude dostupan sa interneta. Staging ostaje na
 http-u u LAN-u. Produkcijska imena dobijaju po jedan sertifikat preko HTTP-01.
 
-| Poddomen            | Usluga                                              | Javno?                        | Upstream (NAS)         |
-| ------------------- | --------------------------------------------------- | ----------------------------- | ---------------------- |
-| `pos.ald1n.com`     | cloud-api: `/api/v1`, `/updates`, `/ws`, `/uploads` | da, jedino ovo je obavezno    | 127.0.0.1:23000 (prod) |
-| (host nije određen) | admin-web (Upravljanje lokalom), vidi napomenu niže | opciono, tek posle odeljka 6  | 127.0.0.1:23001        |
-| `kasa.ald1n.com`    | pos-web (samo demo i probe, vidi ispod)             | ne u produkciji               | 127.0.0.1:28081        |
-| `kuhinja.ald1n.com` | kds-web (samo demo i probe, vidi ispod)             | ne u produkciji               | 127.0.0.1:28082        |
-| `meni.ald1n.com`    | guest-web (QR meni)                                 | da, kad se QR kodovi štampaju | 127.0.0.1:23005        |
-| `vlasnik.ald1n.com` | owner-mobile web                                    | opciono                       | 127.0.0.1:23006        |
-| `admin.ald1n.com`   | Centralni Admin (web + API)                         | API da (https), web ne        | 3100 / 4100            |
-| `hotel.ald1n.com`   | Hotelski sistem                                     | odluka vlasnika               | 4200 / 4201            |
+| Poddomen            | Usluga                                               | Javno?                        | Upstream (NAS)         |
+| ------------------- | ---------------------------------------------------- | ----------------------------- | ---------------------- |
+| `pos.ald1n.com`     | cloud-api: `/api/v1`, `/updates`, `/ws`, `/uploads`  | da, jedino ovo je obavezno    | 127.0.0.1:23000 (prod) |
+| `pos.ald1n.com`     | admin-web (Upravljanje lokalom): sve van API putanja | opciono, tek posle odeljka 6  | 127.0.0.1:23001        |
+| `kasa.ald1n.com`    | pos-web (samo demo i probe, vidi ispod)              | ne u produkciji               | 127.0.0.1:28081        |
+| `kuhinja.ald1n.com` | kds-web (samo demo i probe, vidi ispod)              | ne u produkciji               | 127.0.0.1:28082        |
+| `meni.ald1n.com`    | guest-web (QR meni)                                  | da, kad se QR kodovi štampaju | 127.0.0.1:23005        |
+| `vlasnik.ald1n.com` | owner-mobile web                                     | opciono                       | 127.0.0.1:23006        |
+| `admin.ald1n.com`   | Centralni Admin (web + API)                          | API da (https), web ne        | 3100 / 4100            |
+| `hotel.ald1n.com`   | Hotelski sistem                                      | odluka vlasnika               | 4200 / 4201            |
 
 Gateway u restoranu ne dobija javni poddomen: on zove `pos.ald1n.com` prema napolje.
 
-Odluka vlasnika (2026-12-21): Centralni Admin je `https://admin.ald1n.com`. Do tada je ovaj dokument
-vodio `admin.ald1n.com` kao adresu admin-web-a (Upravljanje lokalom). Ime „admin“ pripada samo
-Centralnom Adminu, pa admin-web treba novi poddomen; vlasnik ga još nije odredio, zato red u tabeli ostaje
-bez imena. Setup.exe gatewaya u koraku „Centralni Admin“ nudi `https://admin.ald1n.com` kao
-podrazumevanu vrednost, a build ga prima kroz `UGPOS_CENTRAL_ADMIN_URL`.
+Odluka vlasnika (2026-12-21): Centralni Admin je `https://admin.ald1n.com`, a admin-web (Upravljanje
+lokalom) je na `https://pos.ald1n.com`. Do tada je ovaj dokument vodio `admin.ald1n.com` kao adresu
+admin-web-a. Ime „admin“ pripada samo Centralnom Adminu.
+
+Na `pos.ald1n.com` Caddy šalje `/api/v1`, `/updates`, `/ws` i `/uploads` cloud-api-ju (23000), a sve ostalo
+admin-web-u (23001). To je predlog: `infrastructure/https/Caddyfile` još ima samo cloud-api putanje i
+ne menja se dok se ne reši odeljak 6. Za produkcijski build gatewaya to znači
+`UGPOS_ADMIN_WEB_URL=https://pos.ald1n.com` (dugme „Otvori Upravljanje lokalom“) i
+`UGPOS_CENTRAL_ADMIN_URL=https://admin.ald1n.com`; Setup.exe u koraku „Centralni Admin“ nudi drugu kao
+podrazumevanu vrednost.
 
 Kasa i kuhinja u restoranu ne dolaze sa NAS-a. Gateway ih služi na `/kasa/` i `/kuhinja/`
 (`infrastructure/nas/build.sh:84-97`, build sa `VITE_SERVED_BY_GATEWAY=1`), a uređaji u lokalu mu
@@ -252,8 +257,7 @@ kuće nije produkcija. Prvi plaćeni klijent treba da sačeka UPS, backup van ku
 
 1. Statična ili dinamička javna IP? Ako dinamička, statična od ISP-a ili DDNS?
 2. Koji poddomeni idu u prvu fazu: samo `pos` ili i `meni`?
-3. Koji poddomen dobija admin-web (Upravljanje lokalom; `admin.ald1n.com` je sada Centralni Admin) i
-   otvara li se javno, ili ostaje LAN/VPN?
+3. Admin-web (Upravljanje lokalom) je na `pos.ald1n.com`; otvara li se javno, ili ostaje LAN/VPN?
 4. Gde idu backup-i van kuće (B2, Hetzner, drugo) i ko drži ključ za šifrovanje?
 5. Ima li NAS UPS? Ima li DS920+ dva diska u RAID-u?
 6. Hotelski sistem: javno ili samo LAN/VPN? (Centralni admin API mora biti javan preko https-a za

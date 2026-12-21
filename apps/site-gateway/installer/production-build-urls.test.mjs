@@ -28,10 +28,10 @@ const HOUR = 60 * 60 * 1000;
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
 
 // UGPOS_ADMIN_WEB_URL is admin-web (Upravljanje lokalom), a different product from Centralni Admin;
-// its production host is not decided yet, so the fixture uses a placeholder.
+// it lives on pos.ald1n.com next to cloud-api.
 const base = {
   UGPOS_CLOUD_API_URL: 'https://pos.ald1n.com',
-  UGPOS_ADMIN_WEB_URL: 'https://upravljanje.example.rs',
+  UGPOS_ADMIN_WEB_URL: 'https://pos.ald1n.com',
   UGPOS_BUILD_ENV: 'production',
 };
 
