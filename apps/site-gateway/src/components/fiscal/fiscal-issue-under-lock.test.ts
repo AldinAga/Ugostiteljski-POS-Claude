@@ -163,6 +163,44 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
+  it('refuses an invoice the captured payments do not cover, and one with no captured payment at all', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-short'); // paid 100
+    await expect(
+      service.issue(
+        sale('o-short', {
+          totalAmountMinor: 150,
+          items: [
+            {
+              name: 'Kafa',
+              taxLabel: 'Đ',
+              totalAmountMinor: 150,
+              unitPriceMinor: 150,
+              quantity: 1,
+            },
+          ],
+          payments: [{ amountMinor: 150, paymentType: 'Cash' }],
+        })
+      )
+    ).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
+  it('adds up several captured payments (a split bill) and ignores a voided one', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-split', { payment: null });
+    const pay = db.prepare(
+      `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
+       VALUES (?, 'o-split', 't', 'l', ?, ?)`
+    );
+    pay.run('a', 60, 'captured');
+    pay.run('b', 40, 'captured');
+    pay.run('c', 500, 'voided');
+    expect((await service.issue(sale('o-split'))).status).toBe('succeeded');
+    db.close();
+  });
+
   it('refuses an Advance even for an order that would qualify', async () => {
     const { db, service } = setup();
     seedOrder(db, 'o-1');

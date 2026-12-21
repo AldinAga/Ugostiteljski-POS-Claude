@@ -386,7 +386,7 @@ export class FiscalizationService {
   /**
    * Under a hard lock a NEW fiscal document is refused, with one exception: the receipt for a
    * sale the till already accepted. That is a Normal sale for an order that exists here for this
-   * tenant and location, was opened before the lock began, and has a captured payment. Everything
+   * tenant and location, was opened before the lock began, and its captured payments cover the invoice total. Everything
    * the client sends (order id, type) is only the key to look the order up; the decision comes from
    * the gateway's own rows. Fail-closed: a lock with no start time allows nothing. An existing
    * document is returned before this runs, so a retry never needs the exception twice.
@@ -395,6 +395,7 @@ export class FiscalizationService {
     tenantId: string;
     locationId: string;
     orderId: string;
+    totalAmountMinor: number;
     invoiceType: InvoiceType;
     transactionType: TransactionType;
   }): Promise<void> {
@@ -411,14 +412,19 @@ export class FiscalizationService {
     if (Number.isNaN(lockedAtMs)) refuse('the lock has no start time');
     const order = this.db
       .prepare(
-        `SELECT o.created_at AS createdAt
+        `SELECT o.created_at AS createdAt,
+                COALESCE((SELECT SUM(p.amount_minor) FROM local_payments p
+                           WHERE p.local_order_id = o.id AND p.status = 'captured'), 0) AS paidMinor
            FROM local_orders o
-          WHERE o.id = ? AND o.tenant_id = ? AND o.location_id = ?
-            AND EXISTS (SELECT 1 FROM local_payments p
-                         WHERE p.local_order_id = o.id AND p.status = 'captured')`
+          WHERE o.id = ? AND o.tenant_id = ? AND o.location_id = ?`
       )
-      .get(input.orderId, input.tenantId, input.locationId) as { createdAt: string } | undefined;
-    if (!order) refuse('no accepted order with a captured payment');
+      .get(input.orderId, input.tenantId, input.locationId) as
+      { createdAt: string; paidMinor: number } | undefined;
+    if (!order) refuse('no accepted order');
+    // A receipt is for money that was taken: captured payments must cover the whole invoice.
+    if (order!.paidMinor <= 0 || order!.paidMinor < input.totalAmountMinor) {
+      refuse('captured payments do not cover the invoice total');
+    }
     const createdMs = toEpochMs(order!.createdAt);
     if (Number.isNaN(createdMs) || createdMs >= lockedAtMs) {
       refuse('the order was opened after the lock began');
