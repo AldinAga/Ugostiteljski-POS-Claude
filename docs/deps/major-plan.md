@@ -25,11 +25,31 @@ master and the Dependabot pull request text; nothing here was installed or run.
 
 ## eslint 9 to 10 and @eslint/js 10 (site-gateway, cloud-api, pos-web, Dependabot #13, #9, #20)
 
-- Needs: every ESLint plugin in use must declare ESLint 10 support (`typescript-eslint` 8 does; the
-  rest is not checked), then `pnpm lint` over the whole workspace.
-- Order: after production, all packages in one pull request, because a mixed 9 and 10 workspace
-  makes the shared config fail. pos-web is still on ESLint 8.57 and moves to 9 first.
+- Needs: every ESLint plugin in use must declare ESLint 10 support, then `pnpm lint` over the whole
+  workspace.
+- Order: after production, one pull request per app (pos-web, then site-gateway, then cloud-api,
+  which goes last and through the orchestrator because another chat edits it).
 - Risk: low for runtime, medium for CI: the failures are rules and config, not behaviour.
+- Node: ESLint 10 needs Node `^20.19`, `^22.13` or `>=24`. CI runs Node 20 (latest 20.x, so it
+  passes), but the root `engines` of `>=20.12` must go to `>=20.19` in the same change.
+
+Measured on 2026-12-21 for pos-web, in an isolated install (ESLint 10.17.0, `typescript-eslint`
+8.70.0, 180 files). Nothing was changed in the repository.
+
+- ESLint 8 goes straight to 10; there is no need to stop at 9.
+- `eslint-plugin-react-hooks` 4.6.2 does not load on ESLint 10 (`context.getSourceCode is not a
+function`). It must move to 7.1.1, and `eslint-plugin-react-refresh` to 0.5.8 (its peer is
+  `^9 || ^10`).
+- With those plugins and the same two rules as today (`rules-of-hooks` as error, `exhaustive-deps`
+  as warning) the result is 0 findings. A probe file with a conditional hook, a missing dependency
+  and an unused variable is caught by all of them, so the 0 is not an empty run.
+- `eslint.config.js` spreads `reactHooks.configs.recommended.rules`. In version 7 that set adds the
+  React Compiler rules and gives 10 new errors in pos-web (`set-state-in-effect` 9, `globals` 1,
+  for example `AddDeviceDialog.tsx`, `TablesPage.tsx`, `useApprovalRequest.test.tsx`). Keep the
+  behaviour by naming the two rules explicitly in `eslint.config.js`; adopting the compiler rules is
+  a separate decision. That edit needs the owner, because the config-protection hook blocks changes
+  to `eslint.config.js`.
+- site-gateway and cloud-api were not measured.
 
 ## Expo SDK upgrade (owner-mobile)
 
