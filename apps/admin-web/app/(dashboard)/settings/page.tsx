@@ -37,7 +37,7 @@ export default function SettingsPage() {
   if (!permissionsLoaded && !canManageSettings && !canManageModules) {
     return (
       <p role="status" className="py-8 text-center text-gray-500 dark:text-gray-400">
-        Provera ovlaštenja…
+        Provera ovlašćenja…
       </p>
     );
   }
@@ -53,7 +53,7 @@ export default function SettingsPage() {
         <section className="mt-6 admin-card p-6">
           <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Moduli</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Za upravljanje modulima potrebno je ovlaštenje <code>tenancy.modules.manage</code>.
+            Za upravljanje modulima potrebno je ovlašćenje <code>tenancy.modules.manage</code>.
           </p>
         </section>
       )}
@@ -92,7 +92,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
       await updateTenant.mutateAsync({ id: tenantId, data: { name } });
       setSaved(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     }
   }
 
@@ -163,12 +163,12 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
           {canEdit ? (
             <div className="md:col-span-2">
               <button type="submit" disabled={updateTenant.isPending} className="btn-primary">
-                {updateTenant.isPending ? 'Spremanje…' : 'Spremi'}
+                {updateTenant.isPending ? 'Čuvanje…' : 'Spremi'}
               </button>
             </div>
           ) : (
             <p className="text-sm text-gray-500 dark:text-gray-400 md:col-span-2">
-              Za izmenu je potrebno ovlaštenje <code>settings.manage</code>.
+              Za izmenu je potrebno ovlašćenje <code>settings.manage</code>.
             </p>
           )}
         </form>
@@ -242,7 +242,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
       });
       setSaved(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje boje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje boje nije uspelo.');
     }
   }
 
@@ -351,7 +351,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
       )}
       {!canEdit && (
         <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
-          Za izmenu brendiranja potrebno je ovlaštenje <code>settings.manage</code>.
+          Za izmenu brendiranja potrebno je ovlašćenje <code>settings.manage</code>.
         </p>
       )}
     </section>
@@ -504,7 +504,7 @@ function DeliveryPlatformForm({
       if (apiKeyInput) apiKeyInput.value = '';
       if (webhookInput) webhookInput.value = '';
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     }
   }
 

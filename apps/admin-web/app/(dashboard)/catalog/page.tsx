@@ -684,7 +684,7 @@ function CategoryFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     } finally {
       setSaving(false);
     }
@@ -958,7 +958,7 @@ function ProductFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     } finally {
       setSaving(false);
     }

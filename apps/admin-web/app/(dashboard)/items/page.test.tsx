@@ -48,9 +48,9 @@ afterEach(() => {
 });
 
 describe('ItemsPage', () => {
-  it('nabavna cena je u obliku „1.234,50 din.“', () => {
+  it('nabavna cena nema oznaku valute, jer artikal nema valutu', () => {
     render(<ItemsPage />);
-    expect(screen.getByText('1.234,50 din.')).toBeTruthy();
+    expect(screen.getByText('1.234,50')).toBeTruthy();
   });
 
   it('koristi srpski „artikal“ i „Sačuvaj izmene“', () => {
@@ -65,13 +65,11 @@ describe('ItemsPage', () => {
     render(<ItemsPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Uredi Brašno' }));
     const form = document.querySelector('form') as HTMLFormElement;
-    for (const name of ['Naziv', 'SKU', 'Nabavna cena (din.)', 'Podrazumevani trošak (din.)']) {
+    for (const name of ['Naziv', 'SKU', 'Nabavna cena', 'Podrazumevani trošak']) {
       const el = within(form).getByLabelText(name);
       expect(el.className).toMatch(/\bmin-h-10\b/);
     }
-    expect((within(form).getByLabelText('Nabavna cena (din.)') as HTMLInputElement).value).toBe(
-      '1234.50'
-    );
+    expect((within(form).getByLabelText('Nabavna cena') as HTMLInputElement).value).toBe('1234.50');
   });
 
   it('greška učitavanja je role=alert, ne „nema artikala“', () => {

@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import DashboardSidebar from './DashboardSidebar';
 import DashboardHeader from './DashboardHeader';
 import BackToTop from './BackToTop';
+import LicenceBanner from './licence/LicenceBanner';
 
 /**
  * Owns the two sidebar states the header, the sidebar and the main padding must
@@ -40,6 +41,7 @@ export default function DashboardShell({ children }: { children: React.ReactNode
           tabIndex={-1}
           className={`relative z-10 ${collapsed ? 'lg:pl-16' : 'lg:pl-64'} pt-16 min-h-[calc(100vh-4rem)]`}
         >
+          <LicenceBanner />
           <div className="p-6 lg:p-8 page-enter">{children}</div>
         </main>
         <BackToTop />
