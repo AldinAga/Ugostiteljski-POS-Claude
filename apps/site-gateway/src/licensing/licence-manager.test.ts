@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_MEMORY,
   acceptKeySet,
@@ -15,7 +15,12 @@ import { ParentDouble } from '../test-support/parent-double.js';
 import { HardLockManager } from '../components/hard-lock.js';
 import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
-import { LicenceStore, INSTALLATION_KEY_FILENAME } from './licence-store.js';
+import {
+  LicenceStore,
+  INSTALLATION_KEY_FILENAME,
+  PROTECTED_CONFIG_KEYS,
+  REVOCATION_VERDICTS_KEY,
+} from './licence-store.js';
 import { LicenceClient } from './licence-client.js';
 import {
   LicenceManager,
@@ -281,6 +286,133 @@ describe('revoked installation (Review Focus 5)', () => {
     nowMs += 31 * 60 * 1000;
     await g.licence.heartbeat();
     expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  const MIN = 60 * 1000;
+
+  it('exactly two verdicts never lock, however far apart they are', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 90 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  it('the third verdict locks once the first is more than an hour old, even if the second came right after it', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 1 * MIN;
+    await g.licence.heartbeat();
+    nowMs += 60 * MIN; // 61 minutes after the first
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a verdict exactly one hour after the first is not yet "more than an hour"', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 30 * MIN;
+    await g.licence.heartbeat();
+    nowMs += 30 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  it('a restart does not reset the count: the verdicts are kept in the database', async () => {
+    const first = await activated();
+    double.revoke(first.store.getInstallationId()!);
+    await first.licence.heartbeat();
+    nowMs += 31 * MIN;
+    await first.licence.heartbeat();
+    expect(first.store.getRevocationVerdicts()).toMatchObject({ count: 2 });
+
+    // The service restarts: new store and manager on the same database.
+    const restarted = gateway();
+    nowMs += 31 * MIN;
+    await restarted.licence.heartbeat();
+    expect(restarted.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a successful heartbeat clears the stored count', async () => {
+    const g = await activated();
+    const id = g.store.getInstallationId()!;
+    double.revoke(id);
+    await g.licence.heartbeat();
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 1 });
+    double.reinstate(id);
+    await g.licence.heartbeat();
+    expect(g.store.getRevocationVerdicts()).toBeNull();
+  });
+
+  it('a successful licence fetch clears the count', async () => {
+    const g = await activated();
+    const id = g.store.getInstallationId()!;
+    double.revoke(id);
+    await g.licence.refreshLicence();
+    nowMs += 31 * MIN;
+    await g.licence.refreshLicence();
+    double.reinstate(id);
+    await g.licence.refreshLicence();
+    expect(g.store.getRevocationVerdicts()).toBeNull();
+    double.revoke(id);
+    await g.licence.refreshLicence();
+    nowMs += 90 * MIN;
+    await g.licence.refreshLicence();
+    expect(g.store.getRecord().revokedAt).toBeNull(); // 2 verdicts since the reset, not 4
+  });
+
+  it('a different refusal from the parent clears the count', async () => {
+    let refuse = false;
+    const g = gateway({
+      fetchImpl: (async (input: any, init: any) =>
+        refuse
+          ? new Response(JSON.stringify({ code: 'request_unauthenticated', message: 'x' }), {
+              status: 401,
+              headers: { 'content-type': 'application/json' },
+            })
+          : double.fetch(input, init)) as typeof fetch,
+    });
+    expect(await g.licence.activate(double.issueActivationCode())).toMatchObject({ ok: true });
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    refuse = true;
+    await g.licence.heartbeat();
+    expect(g.store.getRevocationVerdicts()).toBeNull();
+    refuse = false;
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    nowMs += 90 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  it('a database error on the counter neither crashes nor unlocks early; the count goes on in memory', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    const broken = () => {
+      throw new Error('database is locked');
+    };
+    vi.spyOn(g.store, 'getRevocationVerdicts').mockImplementation(broken);
+    vi.spyOn(g.store, 'saveRevocationVerdicts').mockImplementation(broken);
+    vi.spyOn(g.store, 'clearRevocationVerdicts').mockImplementation(broken);
+
+    await expect(g.licence.heartbeat()).resolves.toBeUndefined();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('PUT /api/config refuses the counter key', () => {
+    expect(PROTECTED_CONFIG_KEYS).toContain(REVOCATION_VERDICTS_KEY);
   });
 
   it('a 403 installation_revoked on the next refresh hard-locks with a Serbian reason', async () => {

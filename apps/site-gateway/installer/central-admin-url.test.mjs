@@ -1,15 +1,17 @@
-// The Centralni Admin address rules exist ONCE (src/installer/central-admin-url.ts). build.mjs,
+// The Centralni Admin address rules exist ONCE (src/installer/central-admin-url.js). build.mjs,
 // configure.js and Setup's check (check-central-admin-url.js) all call it; gateway.iss has no rules
 // of its own. Everything here is pure and runs on every OS, so the Ubuntu CI covers it. The CLI
 // tests of configure.js (configure.test.ts) are Windows-only; see "Manual check of the wizard"
 // in the gateway README for what a Windows run adds.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { checkLine } from '../src/installer/check-central-admin-url.ts';
+import { afterAll, describe, expect, it } from 'vitest';
+import { checkLine, run } from '../src/installer/check-central-admin-url.ts';
 import {
   checkCentralAdminUrl,
+  existingCentralAdminUrl,
   parseBuildEnv,
   parseInstallerDefaults,
 } from '../src/installer/central-admin-url.js';
@@ -65,6 +67,17 @@ const CASES = [
   ['https://admin.internal', null, 'https://admin.internal', false],
   // Never acceptable.
   ['https://a..ald1n.com', null, null, false],
+  // WHATWG would let these through as host characters; one would end up in .env and in argv.
+  ['https://a%22b.ald1n.com', null, null, false],
+  ['https://a%27b.ald1n.com', null, null, false],
+  ['https://a%24b.ald1n.com', null, null, false],
+  ['https://a%22b.example.rs', null, null, false],
+  ['https://a%60b.ald1n.com', null, null, false],
+  ['https://a%5Cb.ald1n.com', null, null, false],
+  ['https://a%00b.ald1n.com', null, null, false],
+  ['https://a$b.ald1n.com', null, null, false],
+  ["https://a'b.ald1n.com", null, null, false],
+  ['https://a_b.ald1n.com', null, null, false],
   ['https://user:pw@admin.ald1n.com', null, null, false],
   ['https://admin.ald1n.com/api', null, null, false],
   ['https://admin.ald1n.com//', null, null, false],
@@ -247,6 +260,149 @@ describe('check-central-admin-url (the line gateway.iss reads)', () => {
     expect(checkLine(production, '  ')).toMatch(/^error\t/);
     expect(checkLine('', 'https://admin.ald1n.com')).toMatch(/^error\t.*BUILD_ENV|^error\t.*JSON/);
     expect(checkLine('{}', 'https://admin.ald1n.com')).toMatch(/^error\t.*BUILD_ENV/);
+  });
+});
+
+describe('host characters and homographs', () => {
+  // U+0430 CYRILLIC SMALL LETTER A looks like the Latin "a".
+  const HOMOGRAPH = 'https://\u0430ld1n.com';
+
+  it('a Cyrillic look-alike of ald1n.com is foreign, and is stored (and shown) as punycode', () => {
+    for (const env of ['production', 'staging']) {
+      const checked = checkCentralAdminUrl(HOMOGRAPH, env);
+      expect(checked.ok).toBe(true);
+      expect(checked.url).toMatch(/^https:\/\/xn--[a-z0-9-]+\.com$/);
+      expect(checked.url).not.toContain('ald1n');
+    }
+    expect(checkCentralAdminUrl(HOMOGRAPH, 'production').foreign).toBe(true);
+    // What the wizard warns about is the normalized (punycode) address.
+    expect(checkLine(JSON.stringify({ BUILD_ENV: 'production' }), HOMOGRAPH)).toMatch(
+      /^ok\thttps:\/\/xn--[a-z0-9-]+\.com\t1$/
+    );
+    // A look-alike label in FRONT of the real domain is still the real owner's domain.
+    expect(checkCentralAdminUrl('https://\u0430dmin.ald1n.com', 'production')).toMatchObject({
+      ok: true,
+      foreign: false,
+    });
+  });
+
+  it('refuses a host with a quote, backtick, backslash, NUL, $ or % in any form', () => {
+    for (const host of [
+      'a%22b',
+      'a%27b',
+      'a%24b',
+      'a%25b',
+      'a%60b',
+      'a%5Cb',
+      'a%00b',
+      "a'b",
+      'a$b',
+    ]) {
+      for (const env of ['production', 'staging']) {
+        expect(checkCentralAdminUrl(`https://${host}.ald1n.com`, env).ok).toBe(false);
+      }
+    }
+  });
+});
+
+describe('the address already in .env', () => {
+  const paths = { root: 'C:\\Gateway', version: '1.4.0' };
+
+  it.each([
+    ['CENTRAL_ADMIN_URL=https://x.example.rs', 'https://x.example.rs'],
+    ['CENTRAL_ADMIN_URL = https://x.example.rs', 'https://x.example.rs'],
+    ['  CENTRAL_ADMIN_URL\t=\thttps://x.example.rs  ', 'https://x.example.rs'],
+    ['export CENTRAL_ADMIN_URL=https://x.example.rs', 'https://x.example.rs'],
+    ['export   CENTRAL_ADMIN_URL = "https://x.example.rs"', 'https://x.example.rs'],
+    ["CENTRAL_ADMIN_URL='https://x.example.rs'", 'https://x.example.rs'],
+    ['CENTRAL_ADMIN_URL="https://x.example.rs" # note', 'https://x.example.rs'],
+    ['CENTRAL_ADMIN_URL=https://x.example.rs # note', 'https://x.example.rs'],
+    ['\uFEFFCENTRAL_ADMIN_URL=https://x.example.rs', 'https://x.example.rs'],
+    ['OTHER=1\r\nCENTRAL_ADMIN_URL=https://x.example.rs\r\n', 'https://x.example.rs'],
+    ['CENTRAL_ADMIN_URL=', ''],
+    ["CENTRAL_ADMIN_URL=''", ''],
+    ['# CENTRAL_ADMIN_URL=https://commented.example.rs', ''],
+    ['XCENTRAL_ADMIN_URL=https://other.example.rs', ''],
+    ['', ''],
+  ])('reads %j as %j', (text, expected) => {
+    expect(existingCentralAdminUrl(text)).toBe(expected);
+  });
+
+  it('the first occurrence counts, as in mergeEnv', () => {
+    expect(
+      existingCentralAdminUrl(
+        'CENTRAL_ADMIN_URL=https://a.example.rs\nCENTRAL_ADMIN_URL=https://b.example.rs'
+      )
+    ).toBe('https://a.example.rs');
+  });
+
+  it('mergeEnv keeps "CENTRAL_ADMIN_URL = https://x" when the wizard passes nothing', () => {
+    const existing = 'CENTRAL_ADMIN_URL = https://x.example.rs\nOWNER=1\n';
+    const out = mergeEnv(existing, { CENTRAL_ADMIN_URL: 'https://baked.ald1n.com' }, paths);
+    expect(out).toContain('CENTRAL_ADMIN_URL = https://x.example.rs');
+    expect(out).not.toContain('baked.ald1n.com');
+    // The address Setup proposes is the one mergeEnv keeps.
+    expect(existingCentralAdminUrl(existing)).toBe('https://x.example.rs');
+  });
+
+  it('an empty value counts as absent for every installer-defaulted key, and only those', () => {
+    const out = mergeEnv(
+      'LOG_LEVEL=\nCLOUD_API_URL=\nOWNER_NOTE=\n',
+      { CLOUD_API_URL: 'https://api.example.rs' },
+      paths
+    );
+    expect(out).toContain('LOG_LEVEL=info');
+    expect(out).toContain('CLOUD_API_URL=https://api.example.rs');
+    expect(out).toContain('OWNER_NOTE=\n');
+  });
+});
+
+describe('check-central-admin-url run()', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-check-'));
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const defaults = path.join(dir, 'installer-defaults.json');
+  fs.writeFileSync(defaults, JSON.stringify({ BUILD_ENV: 'production' }));
+
+  it('writes the result line behind a UTF-8 BOM (Inno Setup reads the Serbian letters from it)', () => {
+    const out = path.join(dir, 'a.txt');
+    expect(run(['--defaults', defaults, '--url', 'https://admin.example.rs', '--out', out])).toBe(
+      0
+    );
+    const text = fs.readFileSync(out, 'utf8');
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    expect(text.slice(1)).toBe('ok\thttps://admin.example.rs\t1\n');
+    expect([...fs.readFileSync(out).subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+
+    const bad = path.join(dir, 'b.txt');
+    run(['--defaults', defaults, '--url', 'http://admin.ald1n.com', '--out', bad]);
+    expect(fs.readFileSync(bad, 'utf8')).toMatch(
+      /^\uFEFFerror\tAdresa Centralnog Admina mora počinjati sa https/
+    );
+  });
+
+  it('a missing or unreadable defaults file is an error line, not a crash', () => {
+    const out = path.join(dir, 'c.txt');
+    expect(
+      run(['--defaults', path.join(dir, 'nope.json'), '--url', 'https://a.ald1n.com', '--out', out])
+    ).toBe(0);
+    expect(fs.readFileSync(out, 'utf8')).toMatch(/^\uFEFFerror\t/);
+  });
+
+  it('reads the existing address from a .env with the shared parser', () => {
+    const env = path.join(dir, '.env');
+    fs.writeFileSync(env, 'CENTRAL_ADMIN_URL = "https://x.example.rs"\n');
+    const out = path.join(dir, 'd.txt');
+    expect(run(['--existing-env', env, '--out', out])).toBe(0);
+    expect(fs.readFileSync(out, 'utf8')).toBe('\uFEFFexisting\thttps://x.example.rs\n');
+    // No .env at all: an empty address.
+    run(['--existing-env', path.join(dir, 'none.env'), '--out', out]);
+    expect(fs.readFileSync(out, 'utf8')).toBe('\uFEFFexisting\t\n');
+  });
+
+  it('refuses missing arguments (exit 2) and unknown options (parseArgs is strict)', () => {
+    expect(run(['--defaults', defaults, '--url', 'https://a.ald1n.com'])).toBe(2);
+    expect(run(['--out', path.join(dir, 'e.txt')])).toBe(2);
+    expect(() => run(['--out', path.join(dir, 'e.txt'), '--bogus'])).toThrow();
   });
 });
 

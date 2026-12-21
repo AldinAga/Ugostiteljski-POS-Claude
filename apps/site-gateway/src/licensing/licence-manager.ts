@@ -250,7 +250,8 @@ export class LicenceManager {
   private lastLicenceFetchAt = 0;
   private lastKeySyncAt = 0;
   private heartbeatTimer: NodeJS.Timeout | null = null;
-  // shortcut: in memory, so a restart restarts the count; persist it (a column) if restarts turn out to be frequent.
+  // In-memory mirror of the persisted revocation-verdict counter; the database is the truth when it
+  // can be read, the mirror keeps counting when it cannot.
   private revocationVerdicts: { firstAt: number; count: number } | null = null;
 
   constructor(options: LicenceManagerOptions) {
@@ -523,6 +524,7 @@ export class LicenceManager {
         memory: evaluation.memory,
         at,
       });
+      this.clearVerdicts(); // a new installation starts without the old one's verdicts
       this.lastLicenceFetchAt = this.now().getTime();
       this.logger.info(
         { installationId: response.installationId, revision: response.license.payload.revision },
@@ -642,6 +644,36 @@ export class LicenceManager {
     if (walked.accepted.length > 0) this.store.saveKeySet(walked.keySet, walked.accepted);
   }
 
+  // The three helpers never throw: a database error must neither crash the refresh cycle nor
+  // unlock anything. When the counter cannot be read or written the in-memory mirror carries on,
+  // so the count still advances toward the lock.
+  private readVerdicts(): { firstAt: number; count: number } | null {
+    try {
+      this.revocationVerdicts = this.store.getRevocationVerdicts();
+    } catch (err) {
+      this.logger.error({ err }, 'Could not read the revocation verdict counter; using memory');
+    }
+    return this.revocationVerdicts;
+  }
+
+  private writeVerdicts(verdicts: { firstAt: number; count: number }): void {
+    this.revocationVerdicts = verdicts;
+    try {
+      this.store.saveRevocationVerdicts(verdicts);
+    } catch (err) {
+      this.logger.error({ err }, 'Could not store the revocation verdict counter');
+    }
+  }
+
+  private clearVerdicts(): void {
+    this.revocationVerdicts = null;
+    try {
+      this.store.clearRevocationVerdicts();
+    } catch (err) {
+      this.logger.error({ err }, 'Could not clear the revocation verdict counter');
+    }
+  }
+
   private handleCallError(err: unknown, at: string): void {
     if (err instanceof ParentRefusal) {
       this.reachable = true;
@@ -651,9 +683,9 @@ export class LicenceManager {
         // The lock needs REVOCATION_CONFIRM_COUNT consecutive verdicts spread over more than
         // REVOCATION_CONFIRM_SPAN_MS; any other answer from the parent starts the count again.
         const nowMs = this.now().getTime();
-        const seen = this.revocationVerdicts ?? { firstAt: nowMs, count: 0 };
-        seen.count += 1;
-        this.revocationVerdicts = seen;
+        const before = this.readVerdicts();
+        const seen = { firstAt: before?.firstAt ?? nowMs, count: (before?.count ?? 0) + 1 };
+        this.writeVerdicts(seen);
         if (
           seen.count >= REVOCATION_CONFIRM_COUNT &&
           nowMs - seen.firstAt > REVOCATION_CONFIRM_SPAN_MS
@@ -670,7 +702,7 @@ export class LicenceManager {
         );
         return;
       }
-      this.revocationVerdicts = null;
+      this.clearVerdicts();
       const message =
         err.code === 'request_unauthenticated'
           ? MSG_UNAUTHENTICATED
@@ -723,7 +755,7 @@ export class LicenceManager {
     try {
       const answer = await this.client.heartbeat(auth, this.version);
       this.reachable = true;
-      this.revocationVerdicts = null;
+      this.clearVerdicts();
       const serverTime = normalizeServerTime(answer.serverTime);
       if (serverTime) this.recordServerTime(serverTime);
       this.store.recordRefresh(at, null, true);
@@ -752,7 +784,7 @@ export class LicenceManager {
       const held = this.store.getEnvelope()?.payload?.revision ?? null;
       const answer = await this.client.getLicence(auth, held);
       this.reachable = true;
-      this.revocationVerdicts = null;
+      this.clearVerdicts();
       this.lastLicenceFetchAt = this.now().getTime();
       if (answer.status === 'not_modified') {
         this.store.recordRefresh(at, null, true);

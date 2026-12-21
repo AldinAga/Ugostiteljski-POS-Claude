@@ -153,7 +153,9 @@ mis-set `CENTRAL_ADMIN_URL` (a parent that does not know this installation) woul
 the till for good. The gateway locks only after **3 such answers in a row spread over
 more than 1 hour** (heartbeats run every 5 minutes, so a really revoked installation
 locks about an hour after the first answer). Any other answer from the parent resets the
-count; it is kept in memory, so a restart starts it again. Until then the till works and
+count. The count (first answer and number) is stored in the database (`local_config`, key
+`licence_revocation_verdicts`, which `PUT /api/config/:key` refuses), so restarts do not reset it; a
+database error never unlocks or crashes, the count then goes on in memory. Until then the till works and
 the last refresh error says the installation is reported as revoked and to check the
 address. The protocol has no signed revocation yet; if Centralni admin gets one, the
 gateway could lock at once on a verified one.
@@ -338,6 +340,18 @@ For a host outside `ald1n.com` the wizard shows "Adresa nije admin.ald1n.com. Na
 namerno." and goes on only after a Yes. In a `/SILENT` or `/VERYSILENT` run the address is checked in
 `InitializeSetup`, before the service is stopped or a file is copied; a refused address ends Setup
 with exit code 1, and a host outside `ald1n.com` is accepted only with `/AllowOtherCentralAdmin=1`.
+This also holds for an upgrade: a silent upgrade of a gateway whose `.env` already holds a host
+outside `ald1n.com` fails until `/AllowOtherCentralAdmin=1` is added (the wizard asks instead). The
+address already in `.env` is read by the same parser `configure.js` uses (spaces around `=`,
+`export`, either quote style, inline comments); if `.env` exists but cannot be read, a silent run
+fails and asks for `/CentralAdminUrl=` rather than fall back to the built-in address.
+
+In `mergeEnv`, an empty value (`KEY=`) counts as absent for every key the build has a default for
+(`CLOUD_API_URL`, `CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_ROOT_KEYSET`, the two public keys, `LOG_LEVEL`),
+so a blank `LOG_LEVEL=` becomes `info`; keys without a default are left alone.
+
+A host is accepted only if it is made of letters, digits, dots and hyphens (an IDN is stored as
+punycode, `xn--...`, and shown that way in the warning); `%22`, `%27`, `%24` and the like are refused.
 
 #### What the tests cover, and the manual Windows check
 
@@ -361,6 +375,10 @@ installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
    "Central admin address refused".
 3. Same command with `/AllowOtherCentralAdmin=1` added: exit code 0, and `.env` has
    `CENTRAL_ADMIN_URL=https://admin.example.rs`.
+   3a. Silent upgrade with a foreign host already in `.env`: with `CENTRAL_ADMIN_URL = https://admin.example.rs`
+   (spaces around `=` on purpose) in `.env`, run `& $S /VERYSILENT; $LASTEXITCODE`. Expect exit code 1
+   (the foreign host needs `/AllowOtherCentralAdmin=1`) and `.env` unchanged; with the switch added it
+   exits 0 and `.env` still has that address, not the built-in one.
 4. Silent, refused address (`/CentralAdminUrl=https://nas.local.` and `http://admin.ald1n.com`): exit
    code 1 and the service untouched.
 5. Wizard: run `& $S /CentralAdminUrl=https://admin.other.example`. On the "Centralni Admin" step press

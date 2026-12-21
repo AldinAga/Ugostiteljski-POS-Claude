@@ -27,7 +27,11 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pointCurrentAt } from '../update/update-installer.js';
-import { checkCentralAdminUrl, parseInstallerDefaults } from './central-admin-url.js';
+import {
+  checkCentralAdminUrl,
+  ENV_ASSIGNMENT,
+  parseInstallerDefaults,
+} from './central-admin-url.js';
 import { FIREWALL_RULE_NAME, GATEWAY_PORT, LOCAL_SERVICE_SID, SERVICE_NAME } from './constants.js';
 
 // The pure builders below produce Windows paths whatever OS the tests run on.
@@ -60,7 +64,7 @@ export interface EnvPaths {
 // value with `=`, quotes or `#` is never re-serialized. (`\s` also swallows a Notepad BOM.)
 // shortcut: a continuation line of a multi-line quoted value that itself starts with `KEY=` would
 // be read as an assignment; upgrade to a real dotenv tokenizer if multi-line values appear.
-const ASSIGNMENT = /^\s*(?:export\s+)?([\w.-]+)\s*=/;
+const ASSIGNMENT = ENV_ASSIGNMENT;
 
 /** Serializes a value so dotenv reads it back unchanged (it cuts unquoted values at `#`). */
 function envLiteral(key: string, value: string): string {
@@ -74,7 +78,7 @@ function envLiteral(key: string, value: string): string {
  * Everything configure.js can decide before it touches the machine, from the text of
  * installer-defaults.json and the address from the wizard (`--central-admin-url`, undefined when
  * none was typed). The build environment comes only from the defaults file, never from a flag.
- * Pure, so it is tested on every OS; the rules themselves live in central-admin-url.ts.
+ * Pure, so it is tested on every OS; the rules themselves live in central-admin-url.js.
  */
 export function prepareInstallEnv(
   defaultsText: string,
@@ -168,7 +172,10 @@ export function mergeEnv(
       key in ifAbsent &&
       /^\s*(?:''|"")?\s*(?:#.*)?$/.test(line.slice(assignment![0].length))
     ) {
-      // `KEY=` with nothing after it is "absent": a blank value must not keep the gateway locked.
+      // `KEY=` with nothing after it is "absent" for EVERY installer-defaulted key (a blank
+      // CENTRAL_ADMIN_URL or CENTRAL_ADMIN_ROOT_KEYSET would keep the gateway locked; a blank
+      // LOG_LEVEL becomes "info", which is what an empty one means anyway). Keys the build has no
+      // default for are left alone.
       if (!seen.has(key)) out.push(`${key}=${envLiteral(key, ifAbsent[key]!)}`);
       seen.add(key);
       continue;

@@ -85,7 +85,20 @@ export function checkCentralAdminUrl(value, buildEnv) {
   if (url.username || url.password) return refuse('ne sme sadržati korisničko ime ni lozinku');
   if (url.pathname !== '/') return refuse('mora biti adresa bez putanje');
 
+  // WHATWG lets %22, %27, %24 and the like through as host characters (new URL('https://a%22b.x')
+  // has the host a"b.x), and a quote or $ in a host would then reach .env and the check's argv.
+  // So the host is checked twice: as typed (letters and digits of any script, dots, hyphens; an IDN
+  // is fine) and after normalization (punycode: ASCII letters, digits, dots, hyphens only).
+  const typedAuthority = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0];
+  if (!typedAuthority.startsWith('[')) {
+    const typedHost = typedAuthority.replace(/:\d*$/, '');
+    if (!/^[\p{L}\p{N}.-]+$/u.test(typedHost)) return refuse('nije ispravno ime domena');
+  }
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  const hostIsClean = host.startsWith('[')
+    ? /^\[[0-9a-f:.]+\]$/.test(host)
+    : /^[a-z0-9.-]+$/.test(host);
+  if (!hostIsClean) return refuse('nije ispravno ime domena');
   let foreign = false;
   if (production) {
     const labels = host.split('.');
@@ -108,6 +121,28 @@ export function checkCentralAdminUrl(value, buildEnv) {
     url: `${url.protocol}//${host}${url.port ? `:${url.port}` : ''}`,
     foreign,
   };
+}
+
+// The key of a dotenv assignment (spaces around "=" and a leading "export" are allowed). Shared by
+// configure.ts (mergeEnv) and existingCentralAdminUrl, so Setup and configure read .env alike.
+export const ENV_ASSIGNMENT = /^\s*(?:export\s+)?([\w.-]+)\s*=/;
+
+/**
+ * CENTRAL_ADMIN_URL of an installed gateway's .env text ('' when there is none or it is empty).
+ * The first occurrence counts, as in mergeEnv. A value may be single- or double-quoted; an unquoted
+ * one ends at " #".
+ * @param {string} envText
+ * @returns {string}
+ */
+export function existingCentralAdminUrl(envText) {
+  for (const line of envText.replace(/^﻿/, '').split(/\r?\n/)) {
+    const assignment = ENV_ASSIGNMENT.exec(line);
+    if (assignment?.[1] !== 'CENTRAL_ADMIN_URL') continue;
+    const rest = line.slice(assignment[0].length).trim();
+    const quoted = /^(['"])(.*?)\1/.exec(rest);
+    return quoted ? quoted[2].trim() : rest.replace(/\s+#.*$/, '').trim();
+  }
+  return '';
 }
 
 /** @param {string} problem @returns {CentralAdminCheck} */

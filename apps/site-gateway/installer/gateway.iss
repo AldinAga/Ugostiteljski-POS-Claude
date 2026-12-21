@@ -107,6 +107,7 @@ var
   StickerButton: TNewButton;
   AdminButton: TNewButton;
 
+  ExistingReadFailed: Boolean;
   ConfigureFailed: Boolean;
   ConfigureFailureText: String;
   InstallCompleted: Boolean;
@@ -155,38 +156,6 @@ begin
     Result := Copy(Result, 4, Length(Result));
 end;
 
-// CENTRAL_ADMIN_URL of an installed gateway ('' when there is no .env or no such line). The
-// address is only prefilled here; the rules (and the normalization) are applied by
-// check-central-admin-url.js, the same code the build and configure.js use.
-function ExistingCentralAdminUrl: String;
-var
-  Lines: TArrayOfString;
-  I: Integer;
-  Line: String;
-begin
-  Result := '';
-  if not LoadStringsFromFile(GatewayRootDir + '\.env', Lines) then
-    exit;
-  for I := 0 to GetArrayLength(Lines) - 1 do
-  begin
-    Line := Lines[I];
-    if I = 0 then
-      Line := StripBom(Line);
-    Line := Trim(Line);
-    if Copy(Line, 1, 7) = 'export ' then
-      Line := Trim(Copy(Line, 8, Length(Line)));
-    if Copy(Line, 1, 18) = 'CENTRAL_ADMIN_URL=' then
-    begin
-      Result := Trim(Copy(Line, 19, Length(Line)));
-      // dotenv accepts both quote styles around a value.
-      if (Length(Result) >= 2) and
-        (((Result[1] = '''') and (Result[Length(Result)] = '''')) or
-         ((Result[1] = '"') and (Result[Length(Result)] = '"'))) then
-        Result := Copy(Result, 2, Length(Result) - 2);
-      exit;
-    end;
-  end;
-end;
 
 function ServiceExists: Boolean;
 var
@@ -312,6 +281,45 @@ begin
       Result := '';
     end;
   end;
+end;
+
+// CENTRAL_ADMIN_URL of an installed gateway ('' when there is no .env, no such line or it is empty).
+// Read by check-central-admin-url.js with the parser configure.js uses (spaces around "=", export,
+// both quote styles, inline comments), never by Pascal: a line Pascal missed would make Setup
+// propose the built-in address and overwrite the owner's.
+function ExistingCentralAdminUrl: String;
+var
+  BaseDir, OutputPath, Params, Line: String;
+  Lines: TArrayOfString;
+  ResultCode: Integer;
+begin
+  Result := '';
+  ResultCode := -1;
+  ExistingReadFailed := False;
+  if not FileExists(GatewayRootDir + '\.env') then
+    exit;
+  // From here a failure must not end in the built-in address replacing the owner's.
+  ExistingReadFailed := True;
+  if not PreparePreflightFiles then
+    exit;
+  BaseDir := ExpandConstant('{tmp}\gateway-preflight');
+  OutputPath := ExpandConstant('{tmp}\central-admin-existing.txt');
+  DeleteFile(OutputPath);
+  Params := QuoteArg(BaseDir + '\installer\check-central-admin-url.js') +
+    ' --existing-env ' + QuoteArg(GatewayRootDir + '\.env') +
+    ' --out ' + QuoteArg(OutputPath);
+  if Exec(ExpandConstant('{tmp}\preflight-node.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+    (ResultCode = 0) and LoadStringsFromFile(OutputPath, Lines) and (GetArrayLength(Lines) > 0) then
+  begin
+    Line := StripBom(Lines[0]);
+    if Copy(Line, 1, 9) = 'existing' + #9 then
+    begin
+      Result := Trim(Copy(Line, 10, Length(Line)));
+      ExistingReadFailed := False;
+    end;
+  end
+  else
+    Log('Could not read the existing Central admin address (code ' + IntToStr(ResultCode) + ').');
 end;
 
 function ForeignCentralAdminMessage(const Address: String): String;
@@ -851,7 +859,8 @@ begin
   Result := Trim(ExpandConstant('{param:CentralAdminUrl|}'));
   if Result = '' then
     Result := ExistingCentralAdminUrl;
-  if Result = '' then
+  // An .env that could not be read is no reason to fall back to the built-in address.
+  if (Result = '') and not ExistingReadFailed then
     Result := '{#CentralAdminUrl}';
 end;
 
@@ -867,6 +876,16 @@ begin
   if not WizardSilent then
     exit;
   Address := EffectiveCentralAdminUrl;
+  if (Address = '') and ExistingReadFailed then
+  begin
+    Log('The existing .env could not be read for the Central admin address.');
+    SuppressibleMsgBox(
+      'Adresa Centralnog Admina iz postojećeg .env nije mogla da se pročita. ' +
+      'Dodajte /CentralAdminUrl=<adresa>.',
+      mbError, MB_OK, IDOK);
+    Result := False;
+    exit;
+  end;
   if Address = '' then
     exit;
 

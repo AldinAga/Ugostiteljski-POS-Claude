@@ -26,6 +26,13 @@ import {
 
 export const INSTALLATION_KEY_FILENAME = 'installation-key.json';
 
+/**
+ * local_config key of the revocation-verdict counter. PUT /api/config/:key refuses it (see
+ * PROTECTED_CONFIG_KEYS): a till must not be able to reset the count a revocation depends on.
+ */
+export const REVOCATION_VERDICTS_KEY = 'licence_revocation_verdicts';
+export const PROTECTED_CONFIG_KEYS: readonly string[] = [REVOCATION_VERDICTS_KEY];
+
 export interface InstallationSecret {
   /** base64url raw 32-byte Ed25519 public key, as registered at activation. */
   publicKey: string;
@@ -247,6 +254,46 @@ export class LicenceStore {
   /** Startup re-validation result: the key set and chain that actually chain from the root. */
   replaceKeySet(keySet: KeySet, chain: SignedKeySet[]): void {
     this.update({ key_set: JSON.stringify(keySet), key_chain: JSON.stringify(chain) });
+  }
+
+  /**
+   * Unsigned `installation_revoked` answers seen so far (when the first came, how many), kept in
+   * local_config so a restart does not restart the count. Throws on a database error; the caller
+   * decides what that means. An unreadable value counts as none.
+   */
+  getRevocationVerdicts(): { firstAt: number; count: number } | null {
+    const row = this.db
+      .prepare('SELECT value FROM local_config WHERE key = ?')
+      .get(REVOCATION_VERDICTS_KEY) as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as { firstAt?: unknown; count?: unknown };
+      if (
+        typeof parsed.firstAt === 'number' &&
+        Number.isFinite(parsed.firstAt) &&
+        typeof parsed.count === 'number' &&
+        Number.isInteger(parsed.count) &&
+        parsed.count > 0
+      ) {
+        return { firstAt: parsed.firstAt, count: parsed.count };
+      }
+    } catch {
+      // fall through: a value nobody can read is no evidence
+    }
+    return null;
+  }
+
+  saveRevocationVerdicts(verdicts: { firstAt: number; count: number }): void {
+    this.db
+      .prepare(
+        `INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+      )
+      .run(REVOCATION_VERDICTS_KEY, JSON.stringify(verdicts));
+  }
+
+  clearRevocationVerdicts(): void {
+    this.db.prepare('DELETE FROM local_config WHERE key = ?').run(REVOCATION_VERDICTS_KEY);
   }
 
   markRevoked(at: string): void {
