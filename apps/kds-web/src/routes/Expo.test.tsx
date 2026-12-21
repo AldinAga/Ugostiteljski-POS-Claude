@@ -74,6 +74,32 @@ describe('Expo', () => {
     expect(titles).toEqual(['Sto R', 'Sto X', 'Sto B', 'Sto A']);
   });
 
+  it('a refused read (licence lock) is not "Povezano"', () => {
+    setSync({ orders: [order('A')], refused: true });
+    renderExpo();
+    expect(screen.getByText('Bez veze')).toBeInTheDocument();
+    expect(screen.getByText('Sto A')).toBeInTheDocument();
+  });
+
+  it('labels a saved snapshot with its time and never as live', () => {
+    setSync({
+      orders: [order('A')],
+      refused: true,
+      lastUpdatedAt: null,
+      cachedAt: new Date('2026-12-13T09:41:00').getTime(),
+    });
+    renderExpo();
+    expect(screen.getByText(/Poslednje stanje 09:41/)).toHaveTextContent('Nije uživo.');
+    expect(screen.getByText('Sto A')).toBeInTheDocument();
+  });
+
+  it('does not claim "no orders" when nothing could be loaded', () => {
+    setSync({ refused: true, lastUpdatedAt: null });
+    renderExpo();
+    expect(screen.getByText('Narudžbe trenutno nisu dostupne')).toBeInTheDocument();
+    expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+  });
+
   it('shows the empty state', () => {
     renderExpo();
     expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();
@@ -89,7 +115,7 @@ describe('Expo', () => {
   it('keeps orders and shows the error banner when a poll fails', () => {
     setSync({ orders: [order('A')], error: 'Nema veze sa serverom.' });
     renderExpo();
-    expect(screen.getByRole('alert')).toHaveTextContent('Nema veze sa serverom.');
+    expect(screen.getByText('Nema veze sa serverom.')).toHaveAttribute('role', 'alert');
     expect(screen.getByText('Sto A')).toBeInTheDocument();
     expect(screen.getByText('Bez veze')).toBeInTheDocument();
   });

@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { managerPinApi } from '@/api/endpoints';
 import { cloudFailureMessage, PIN_CLOUD_UNREACHABLE_MESSAGE } from '@/utils/deviceRejected';
+import { licenceLockOf, LICENCE_LOCK_MESSAGES } from '@/utils/licenceLock';
+import { useKDSStore } from '@/stores/kdsStore';
 import styles from './ManagerPinDialog.module.css';
 
 export const PIN_REFUSED_MESSAGE = 'Ovaj PIN nema dozvolu za ovu radnju.';
@@ -78,10 +80,14 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
         | undefined;
       const locked = response?.status === 429;
       const message = data?.message ?? data?.error?.message;
+      const licenceLock = licenceLockOf(err);
+      if (licenceLock) useKDSStore.getState().setLicenceLocked(licenceLock);
       setError(
-        locked && message
-          ? message
-          : (cloudFailureMessage(err, PIN_CLOUD_UNREACHABLE_MESSAGE) ?? PIN_CHECK_FAILED_MESSAGE)
+        licenceLock
+          ? LICENCE_LOCK_MESSAGES[licenceLock]
+          : locked && message
+            ? message
+            : (cloudFailureMessage(err, PIN_CLOUD_UNREACHABLE_MESSAGE) ?? PIN_CHECK_FAILED_MESSAGE)
       );
       setPin('');
     } finally {

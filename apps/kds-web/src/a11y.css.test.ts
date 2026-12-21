@@ -109,6 +109,25 @@ describe('WCAG AA contrast of ticket text in every SLA colour', () => {
   }
 });
 
+describe('licence / snapshot warning text (Station.module.css .warningText)', () => {
+  // Read the token from the rule itself, so a colour change there is measured, not assumed.
+  const token = block(stationCss, '.warningText').match(/color:\s*var\((--color-[\w-]+)\)/)?.[1];
+
+  it('uses a colour token, and not the error colour', () => {
+    expect(token).toBeDefined();
+    expect(token).not.toBe('--color-urgent');
+  });
+
+  // The banner sits on the page itself (Layout paints --color-bg-primary under a 5 % glow).
+  for (const [theme, t] of Object.entries(themes)) {
+    it(`${theme}: .warningText on --color-bg-primary >= 4.5:1`, () => {
+      expect(contrast(parse(t[token!]!), parse(t['--color-bg-primary']!))).toBeGreaterThanOrEqual(
+        4.5
+      );
+    });
+  }
+});
+
 describe('reduced motion and focus visibility', () => {
   it('drops the new-ticket entrance animation under prefers-reduced-motion', () => {
     const start = orderCardCss.indexOf('@media (prefers-reduced-motion: reduce)');

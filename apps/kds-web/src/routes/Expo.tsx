@@ -8,6 +8,8 @@ import type { ExpoOrder } from '@/types/kds';
 import { ExpoCard } from '@/components/ExpoCard';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { staleLabel } from '@/utils/staleLabel';
+import { cacheTimeLabel } from '@/utils/boardCache';
+import { LicenceBanner } from '@/components/LicenceBanner';
 // The top bar is deliberately the same markup and look as the station board's.
 import station from './Station.module.css';
 import styles from './Expo.module.css';
@@ -21,7 +23,9 @@ export function Expo() {
   const gateway = servedByGateway();
   const locationId = useSettingsStore((s) => s.locationId);
   const fullscreenOnStart = useSettingsStore((s) => s.fullscreen);
-  const { orders, error, loading, lastUpdatedAt } = useExpoSync(locationId || null);
+  const { orders, error, loading, lastUpdatedAt, refused, cachedAt } = useExpoSync(
+    locationId || null
+  );
   const { isFullscreen, toggleFullscreen } = useFullscreen();
 
   const [now, setNow] = useState(() => Date.now());
@@ -43,10 +47,11 @@ export function Expo() {
   );
 
   // A failed poll keeps the last orders on screen, so "connected" means the last poll worked.
-  const connected = !error && lastUpdatedAt !== null;
+  const connected = !error && !refused && lastUpdatedAt !== null;
 
   return (
     <div className={station.page}>
+      <LicenceBanner now={now} />
       <header className={station.topBar}>
         <div className={station.topLeft}>
           {/* Always shown: a gateway wall screen has no browser back button. */}
@@ -89,6 +94,12 @@ export function Expo() {
         </div>
       )}
 
+      {cachedAt != null && (
+        <div className={station.warningText} role="status">
+          {cacheTimeLabel(cachedAt)}
+        </div>
+      )}
+
       {!locationId ? (
         <div className={station.empty}>
           <h2>Nije podešena lokacija</h2>
@@ -109,6 +120,14 @@ export function Expo() {
       ) : loading && lastUpdatedAt === null ? (
         <div className={station.empty} role="status">
           Učitavanje…
+        </div>
+      ) : sorted.length === 0 &&
+        lastUpdatedAt === null &&
+        cachedAt == null &&
+        (error || refused) ? (
+        // Nothing was ever loaded and the read fails: "no orders" would be a claim we cannot make.
+        <div className={station.empty}>
+          <h2>Narudžbe trenutno nisu dostupne</h2>
         </div>
       ) : sorted.length === 0 ? (
         <div className={station.empty}>
