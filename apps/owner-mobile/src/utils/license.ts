@@ -139,7 +139,7 @@ export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
           ? 'bez ograničenja'
           : typeof used === 'number'
             ? `${used} od ${limit}`
-            : `Limit: ${limit}`;
+            : `najviše ${limit}`;
       return { key, label: LIMIT_LABELS[key] ?? key, text };
     }),
   };

@@ -105,7 +105,7 @@ describe('modules and limits', () => {
     expect(v.limits).toEqual([
       { key: 'locations', label: 'Lokacije', text: '2 od 3' },
       { key: 'devices', label: 'Uređaji', text: 'bez ograničenja' },
-      { key: 'seats_x', label: 'seats_x', text: 'Limit: 9' },
+      { key: 'seats_x', label: 'seats_x', text: 'najviše 9' },
     ]);
   });
 
