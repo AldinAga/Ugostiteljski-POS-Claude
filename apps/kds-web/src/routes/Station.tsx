@@ -11,6 +11,7 @@ import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { LicenceBanner } from '@/components/LicenceBanner';
 import { staleLabel } from '@/utils/staleLabel';
+import { cacheTimeLabel } from '@/utils/boardCache';
 import styles from './Station.module.css';
 
 export function Station() {
@@ -25,6 +26,10 @@ export function Station() {
   const isConnected = useKDSStore((s) => s.isConnected);
   const error = useKDSStore((s) => s.error);
   const lastUpdatedAt = useKDSStore((s) => s.lastUpdatedAt);
+  const cachedAt = useKDSStore((s) => s.cachedAt);
+  const licenceLocked = useKDSStore((s) => s.licenceLocked);
+  // When the server's elapsed times were taken: the live sync, or the saved snapshot after a restart.
+  const elapsedBase = lastUpdatedAt ?? cachedAt;
 
   const { isFullscreen, toggleFullscreen } = useFullscreen();
   const fullscreenOnStart = useSettingsStore((s) => s.fullscreen);
@@ -53,11 +58,13 @@ export function Station() {
   const effectiveStationId = stationId;
   const ready = !!effectiveStationId && !!locationId;
 
-  const connectionLost = useConnectionLossAlert(ready);
+  // Under the licence lock the cloud is reachable and refusing (the WS ticket too): "check the
+  // network" and its beep would send the kitchen after the wrong problem.
+  const connectionLost = useConnectionLossAlert(ready && !licenceLocked);
 
   const liveOrders = ready
     ? orders.map((o) => {
-        const offset = lastUpdatedAt ? (now - lastUpdatedAt) / 1000 : 0;
+        const offset = elapsedBase ? (now - elapsedBase) / 1000 : 0;
         return {
           ...o,
           elapsedSeconds: Math.max(0, o.elapsedSeconds + Math.floor(offset)),
@@ -78,7 +85,7 @@ export function Station() {
       <div role="alert" className={connectionLost ? styles.errorText : undefined}>
         {connectionLost ? 'Veza sa serverom je prekinuta. Provjerite mrežu.' : ''}
       </div>
-      <LicenceBanner />
+      <LicenceBanner now={now} />
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
           {!gateway && (
@@ -131,6 +138,11 @@ export function Station() {
             {staleLabel(lastUpdatedAt)}
           </span>
         )}
+        {cachedAt !== null && (
+          <span className={styles.warningText} role="status">
+            {cacheTimeLabel(cachedAt)}
+          </span>
+        )}
       </div>
 
       {!ready ? (
@@ -149,6 +161,11 @@ export function Station() {
               </Link>
             </>
           )}
+        </div>
+      ) : liveOrders.length === 0 && elapsedBase === null && (error || licenceLocked) ? (
+        // Nothing was ever loaded and the read fails: "no orders" would be a claim we cannot make.
+        <div className={styles.empty}>
+          <h2>Narudžbe trenutno nisu dostupne</h2>
         </div>
       ) : liveOrders.length === 0 ? (
         <div className={styles.empty}>
