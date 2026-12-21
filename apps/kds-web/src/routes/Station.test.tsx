@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { CONNECTION_LOSS_THRESHOLD_MS } from '@/hooks/useConnectionLossAlert';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn() }));
+// The banner's status read stays pending: these tests set the lock themselves.
+vi.mock('@/api/endpoints', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/endpoints')>()),
+  licenceApi: { status: () => new Promise(() => {}) },
+}));
 
 import { Station } from './Station';
 
@@ -20,7 +26,13 @@ function renderStation() {
 
 describe('Station offline', () => {
   beforeEach(() => {
-    useKDSStore.setState({ orders: [], isConnected: false, lastUpdatedAt: null } as never);
+    useKDSStore.setState({
+      orders: [],
+      isConnected: false,
+      lastUpdatedAt: null,
+      licenceLocked: null,
+      cachedAt: null,
+    } as never);
     useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
   });
 
@@ -45,6 +57,59 @@ describe('Station offline', () => {
     // Station also renders the sr-only new-order announcer (role=status), so target the stale notice by text.
     expect(screen.getByText(/zastarjeli/)).toHaveTextContent(/zastarjeli.*10:15:30/);
     expect(screen.getByText('#1')).toBeInTheDocument();
+  });
+
+  it('labels a saved snapshot with its time and ages its tickets from the snapshot', () => {
+    const savedAt = new Date('2026-12-13T09:41:00').getTime();
+    vi.spyOn(Date, 'now').mockReturnValue(savedAt + 60_000);
+    useKDSStore.setState({
+      orders: [
+        {
+          orderId: 'o1',
+          orderNumber: '1',
+          status: 'sent',
+          type: 'normal',
+          elapsedSeconds: 5,
+          items: [],
+          readyItems: [],
+        },
+      ],
+      cachedAt: savedAt,
+    } as never);
+    renderStation();
+    vi.mocked(Date.now).mockRestore();
+    expect(screen.getByText(/Poslednje stanje 09:41/)).toHaveTextContent('Nije uživo.');
+    expect(screen.getByText('#1')).toBeInTheDocument();
+    // 5 s at the snapshot + 60 s since: the ticket must not look younger than it is.
+    expect(screen.getByText('01:05')).toBeInTheDocument();
+  });
+
+  it('does not claim "no orders" when nothing could be loaded', () => {
+    useKDSStore.setState({ licenceLocked: 'expired', cachedAt: null } as never);
+    renderStation();
+    expect(screen.getByText('Narudžbe trenutno nisu dostupne')).toBeInTheDocument();
+    expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
+  });
+
+  it('under the licence lock a dead WS does not tell the kitchen to check the network', async () => {
+    vi.useFakeTimers();
+    try {
+      useKDSStore.setState({ wsConnected: false, licenceLocked: 'expired' } as never);
+      renderStation();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CONNECTION_LOSS_THRESHOLD_MS + 1000);
+      });
+      expect(screen.queryByText(/Provjerite mrežu/)).toBeNull();
+
+      // Control: the same dead link without the lock does raise it.
+      act(() => useKDSStore.setState({ licenceLocked: null }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CONNECTION_LOSS_THRESHOLD_MS + 1000);
+      });
+      expect(screen.getByText(/Provjerite mrežu/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows no stale notice while connected', () => {
