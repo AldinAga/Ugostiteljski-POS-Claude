@@ -4,6 +4,7 @@ import { Type } from '@sinclair/typebox';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
+import * as util from 'util';
 
 const ConfigSchema = Type.Object({
   NODE_ENV: Type.Optional(
@@ -214,8 +215,30 @@ export function parseFiscalProduction(raw: string | undefined): boolean {
   );
 }
 
+// Node's own parser (env-schema 7+ uses the same one); typed loosely because older @types/node lack it.
+const parseDotenv = (util as unknown as { parseEnv(text: string): Record<string, string> })
+  .parseEnv;
+
+/**
+ * The working directory's `.env`, read here (not by env-schema) so a Notepad BOM cannot swallow its
+ * first line: parseEnv keeps the BOM in the first key name. A missing file is not an error.
+ */
+function readDotenv(): Record<string, string> {
+  try {
+    return parseDotenv(fs.readFileSync(path.resolve('.env'), 'utf8').replace(/^﻿/, ''));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
 export function loadConfig(): Config {
-  const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
+  // Later entries win: a variable already in the process beats the .env file.
+  const env = envSchema({
+    schema: ConfigSchema,
+    env: false,
+    data: [readDotenv(), process.env],
+  }) as EnvConfig;
   assertInsecureParentAllowed(env);
   parseFiscalProduction(env.FISCAL_PRODUCTION);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');

@@ -67,6 +67,53 @@ describe('loadConfig reads .env', () => {
     expect(config.dataDir).toBe(dataDir.replace(/\\/g, '/'));
   });
 
+  it('keeps Windows paths with backslashes, bare or in single quotes', () => {
+    const lines = [
+      `DATA_DIR=${path.join(dir, 'data').replace(/\\/g, '/')}`,
+      String.raw`UPDATE_INSTALLS_ROOT=C:\ProgramData\Gate`,
+      String.raw`SNAPSHOT_DIR='C:\Program Files\Gate\snapshots'`,
+    ];
+    fs.writeFileSync(path.join(dir, '.env'), lines.join('\r\n'));
+    process.chdir(dir);
+
+    const config = loadConfig();
+
+    expect(config.UPDATE_INSTALLS_ROOT).toBe(String.raw`C:\ProgramData\Gate`);
+    expect(config.SNAPSHOT_DIR).toBe(String.raw`C:\Program Files\Gate\snapshots`);
+  });
+
+  it('keeps the base64 root keyset with its == padding', () => {
+    // base64 of {"a":1}; the installer writes this key from installer-defaults.json
+    const keyset = 'eyJhIjoxfQ==';
+    fs.writeFileSync(
+      path.join(dir, '.env'),
+      `DATA_DIR=${path.join(dir, 'data').replace(/\\/g, '/')}\r\nCENTRAL_ADMIN_ROOT_KEYSET=${keyset}\r\n`
+    );
+    process.chdir(dir);
+
+    expect(loadConfig().CENTRAL_ADMIN_ROOT_KEYSET).toBe(keyset);
+  });
+
+  it('reads the first line of a .env that starts with a Notepad BOM', () => {
+    fs.writeFileSync(
+      path.join(dir, '.env'),
+      `\uFEFFPORT=4010\r\nDATA_DIR=${path.join(dir, 'data').replace(/\\/g, '/')}\r\n`
+    );
+    process.chdir(dir);
+
+    expect(loadConfig().PORT).toBe(4010);
+  });
+
+  it('does not expand ${VAR} inside values', () => {
+    fs.writeFileSync(
+      path.join(dir, '.env'),
+      `DATA_DIR=${path.join(dir, 'data').replace(/\\/g, '/')}\nCLOUD_API_URL=http://x.example\nDEVICE_ID=\${CLOUD_API_URL}\n`
+    );
+    process.chdir(dir);
+
+    expect(loadConfig().DEVICE_ID).toBe('${CLOUD_API_URL}');
+  });
+
   it('lets a variable already in the process win over the .env file', () => {
     fs.writeFileSync(path.join(dir, '.env'), `PORT=4010\nDATA_DIR=${path.join(dir, 'd1')}\n`);
     process.chdir(dir);
