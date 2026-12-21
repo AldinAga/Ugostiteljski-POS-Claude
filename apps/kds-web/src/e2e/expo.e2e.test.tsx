@@ -16,6 +16,10 @@ const requests: InternalAxiosRequestConfig[] = [];
 const originalAdapter = client.defaults.adapter;
 
 const adapter: AxiosAdapter = async (config) => {
+  // The licence banner reads this on mount; it is not a poll, so it must not skew the request counts.
+  if (config.url === '/licence/status') {
+    return { data: { state: 'VALID' }, status: 200, statusText: 'OK', headers: {}, config };
+  }
   requests.push(config);
   const reply = replies.length > 0 ? replies.shift()! : last;
   last = reply;
@@ -203,7 +207,7 @@ describe('Expo screen (e2e over a faked network)', () => {
     const original = adapter;
     client.defaults.adapter = async (config) => {
       const next = replies[0];
-      if (next instanceof Error) {
+      if (config.url !== '/licence/status' && next instanceof Error) {
         replies.shift();
         requests.push(config);
         throw next;

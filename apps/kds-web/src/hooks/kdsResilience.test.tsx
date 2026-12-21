@@ -217,8 +217,9 @@ describe('KDS resilience', () => {
     const calls = openSocket.mock.calls.length;
     expect(calls).toBeLessThanOrEqual(1 + 4 + Math.ceil((600_000 - 45_000) / 30_000));
     expect(calls).toBeGreaterThanOrEqual(15);
-    // Pending retry timers: exactly one reconnect timer (plus the stations' own 1 s/3 s intervals).
-    expect(vi.getTimerCount()).toBeLessThanOrEqual(3);
+    // Pending retry timers: exactly one reconnect timer (plus the stations' own 1 s/3 s intervals
+    // and the licence banner's 5 min status re-read).
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(4);
   });
 
   it('(d2) jitter moves the first retry by at most 15 % (Math.random extremes)', async () => {
