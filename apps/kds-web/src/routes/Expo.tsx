@@ -63,13 +63,16 @@ export function Expo() {
             {gateway ? '← Nazad' : '←'}
           </Link>
           <h1 className={station.stationTitle}>Expo</h1>
-          <span
-            className={`${station.status} ${
-              connected ? station.statusOnline : station.statusOffline
-            }`}
-          >
-            {connected ? 'Povezano' : 'Bez veze'}
-          </span>
+          {/* Refused read: the server answers, the banner explains; "Bez veze" would be false. */}
+          {!refused && (
+            <span
+              className={`${station.status} ${
+                connected ? station.statusOnline : station.statusOffline
+              }`}
+            >
+              {connected ? 'Povezano' : 'Bez veze'}
+            </span>
+          )}
         </div>
         <div className={station.topRight}>
           <button

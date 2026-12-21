@@ -22,6 +22,17 @@ export function boardCacheKey(locationId: string | null, screen: string | null):
   return owner ? `kds_board_cache:${owner}:${locationId}:${screen}` : null;
 }
 
+/** Sign-out: drop every saved board (only our prefix; the till shares this origin). */
+export function clearBoardCaches(): void {
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith('kds_board_cache:')) localStorage.removeItem(k);
+    }
+  } catch {
+    // No storage: nothing was saved.
+  }
+}
+
 export function saveBoardCache(key: string | null, data: unknown): void {
   if (!key) return;
   try {

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { authApi, type LoginRequest } from '@/api/endpoints';
+import { clearBoardCaches } from '@/utils/boardCache';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { hasUsablePairing } from '@/stores/pairingStore';
 import {
@@ -161,6 +162,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       error ??= 'Lokalni API cache nije mogao biti očišćen.';
     }
     clearSessionMemory();
+    clearBoardCaches();
     set({ user: null, isAuthenticated: false, isLoading: false, error });
   },
 
@@ -168,6 +170,7 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   clearSession: () => {
     clearSessionMemory();
+    clearBoardCaches();
     set({ user: null, isAuthenticated: false, isLoading: false });
   },
 }));
