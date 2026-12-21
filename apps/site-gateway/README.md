@@ -148,26 +148,33 @@ verifiable licence), `ENTITLEMENT_EXPIRED`, `ENTITLEMENT_SUSPENDED`,
 for this installation, the gateway must be paired again as a new one). In every
 locked state the allow-list (`ENTITLEMENT_HARD_LOCK_ACTIONS`) keeps working.
 
-**`lockedAt`** (in the hard-lock state, stored in `local_config` as `hard_lock_locked_at`,
-which `PUT /api/config/:key` refuses to write) is the earliest moment the gateway can
-prove the lock began, as an ISO time with `T` and `Z`. It is an upper bound, not the exact
-instant. It comes from two places only: a lock this process saw begin (the evaluation
-before was unlocked), and the licence's `grace_until` when a plain expiry caused the lock
-(never for suspended or cancelled subscriptions, whose lock time the licence does not
-state). With both, the earlier wins. A gateway that starts already locked, with no stored
-row and no expiry to date it, reports no `lockedAt`: a consumer must read a missing
-`lockedAt` while locked as "unknown" and refuse. The time is written once, as a claim, from
-the time worked out when the lock was first seen, so a database outage between 10:00 and
-12:00 still stores 10:00. A stored value that is not a strict ISO time, is before 2020 or
-lies more than a minute ahead of the trusted clock is ignored (logged once). Compare it as
-a parsed date: `local_orders.created_at` is SQLite `YYYY-MM-DD HH:MM:SS` without a `Z`, and a
-string comparison puts the space before `T`.
+**`lockedAt`** (in the hard-lock state, stored in `local_config` as `hard_lock_locked_at`)
+is a lower bound that errs towards refusing: the last moment the till was known to be
+unlocked, as an ISO time with `T` and `Z`. The lock is evaluated only when something asks,
+so a timer in `main.ts` evaluates it every 30 s and, while unlocked, stores the moment (floored
+to the second, written at most every 30 s) in `hard_lock_last_unlocked_at`. When a lock is
+seen, `lockedAt` is that value, claimed once and deleted on unlock. The real lock began at or
+after it, by at most 30 s plus any time the gateway was down; a bill created inside that
+window is refused while locked, which is the safe side. For a plain licence expiry, whichever
+is earlier of that value and `grace_until` is used (never for suspended or cancelled
+subscriptions, and `grace_until` alone dates a lock when no last-unlocked time exists). A
+database with no stored last-unlocked time (a fresh install) gives no `lockedAt`: a consumer
+must read a missing `lockedAt` while locked as "unknown" and refuse. A wall clock set forward
+cannot push the stored moment ahead of the gateway's own monotonic time by more than a minute.
+Both rows are refused by `PUT /api/config/:key`. A stored value that is not a strict ISO time,
+is before 2020 or lies more than a minute ahead of the trusted clock is ignored (logged once);
+a `hard_lock_locked_at` older than the last unlocked time belongs to an earlier lock and is
+removed. A consumer treats a bill as opened before the lock only when its `created_at`, as the
+end of its second (+1 s), is before `lockedAt`, comparing parsed dates:
+`local_orders.created_at` is SQLite `YYYY-MM-DD HH:MM:SS` without a `Z`, and a string
+comparison puts the space before `T`.
 
-While locked, `POST /print/jobs` accepts only `documentType: "receipt"` for a bill of this
-device's tenant and location that is paid. The ESC/POS payload and `printerId` in that
-request still come from the client (the gateway has no receipt renderer), so the paid-bill
-check limits which document may be printed, not what the bytes say; a repeat request for
-the same document returns the first job and ignores the new payload.
+While locked, `POST /print/jobs` accepts only `documentType: "receipt"` for a paid bill of
+this device's tenant and location, a base64 payload of at most 64 KB, and an active printer
+of the device's location. The ESC/POS bytes still come from the client (the gateway has no
+receipt renderer), so these checks limit which document may be printed, how much, and where,
+not what the bytes say; a repeat request for the same document returns the first job and
+ignores the new payload.
 
 ## Health Endpoints
 

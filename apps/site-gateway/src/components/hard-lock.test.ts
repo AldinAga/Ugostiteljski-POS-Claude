@@ -5,7 +5,13 @@ import type { Config } from '../config/index.js';
 import { createGateway } from '../core/gateway.js';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../database/migrate.js';
-import { cleanPathname, HardLockManager, installHardLock, paidOrderLookup } from './hard-lock.js';
+import {
+  cleanPathname,
+  HardLockManager,
+  installHardLock,
+  locationPrinterLookup,
+  paidOrderLookup,
+} from './hard-lock.js';
 
 /**
  * The hard lock must decide from the method and the path, never from anything the client claims.
@@ -23,6 +29,19 @@ const PAID_ORDERS: Record<string, string> = {
 };
 const isPaidOrder = (scope: { tenantId: string; locationId: string }, id: string) =>
   PAID_ORDERS[id] === `${scope.tenantId}/${scope.locationId}`;
+
+/** Active printers by id -> the location they belong to. */
+const PRINTERS: Record<string, string> = { 'p-ok': 'l1', 'p-other-location': 'l2' };
+const isLocationPrinter = (scope: { locationId: string }, id: string) =>
+  PRINTERS[id] === scope.locationId;
+
+/** A receipt request that is allowed while locked. */
+const RECEIPT = {
+  documentType: 'receipt',
+  documentId: 'o-paid',
+  printerId: 'p-ok',
+  payload: 'AA==',
+};
 
 function routesFor(app: FastifyInstance, reached: string[]): void {
   const record = (name: string) => async () => {
@@ -70,7 +89,11 @@ function authenticateAs(app: FastifyInstance, tenantId: string, locationId: stri
 }
 
 async function lockedGateway(config: Partial<Config>, reached: string[]): Promise<FastifyInstance> {
-  const lock = new HardLockManager(config as Config, { isPaidOrder } as any, silent);
+  const lock = new HardLockManager(
+    config as Config,
+    { isPaidOrder, isLocationPrinter } as any,
+    silent
+  );
   vi.spyOn(lock, 'getHardLockState').mockResolvedValue({
     isLocked: true,
     reason: 'zaključano',
@@ -120,16 +143,24 @@ describe('hard lock: bypass attempts', () => {
     { documentType: 'kitchen_ticket', action: 'print_receipt' },
     // A client-supplied type proves nothing: the paid bill's id with another type is refused,
     { documentType: 'kitchen_ticket', documentId: 'o-paid', printerId: 'kitchen' },
-    { documentType: ['receipt'], documentId: 'o-paid' },
-    { documentType: 'Receipt', documentId: 'o-paid' },
+    { ...RECEIPT, documentType: ['receipt'] },
+    { ...RECEIPT, documentType: 'Receipt' },
     // and a receipt for a document that is no paid bill of this till's location is refused.
     { documentType: 'receipt', documentId: 'made-up', printerId: 'kitchen', payload: 'AA==' },
-    { documentType: 'receipt', documentId: 'o-paid-elsewhere' },
-    { documentType: 'receipt', documentId: 'o-paid-other-tenant' },
-    { documentType: 'receipt', documentId: ['o-paid'] },
-    { documentType: 'receipt', documentId: '' },
+    { ...RECEIPT, documentId: 'o-paid-elsewhere' },
+    { ...RECEIPT, documentId: 'o-paid-other-tenant' },
+    { ...RECEIPT, documentId: ['o-paid'] },
+    { ...RECEIPT, documentId: '' },
     { documentType: 'receipt' },
     {},
+    // the receipt of a paid bill, but the request is not receipt-shaped or goes somewhere odd:
+    { ...RECEIPT, printerId: 'p-other-location' },
+    { ...RECEIPT, printerId: 'unknown-printer' },
+    { ...RECEIPT, printerId: ['p-ok'] },
+    { ...RECEIPT, printerId: undefined },
+    { ...RECEIPT, payload: undefined },
+    { ...RECEIPT, payload: ['AA=='] },
+    { ...RECEIPT, payload: 'A'.repeat(64 * 1024 + 1) },
   ])(
     'POST /print/jobs prints the receipt of a paid bill only while locked: body %j',
     async (body) => {
@@ -150,7 +181,7 @@ describe('hard lock: bypass attempts', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/print/jobs',
-      payload: { documentType: 'receipt', documentId: 'o-paid' },
+      payload: RECEIPT,
     });
     expect(res.statusCode).toBe(200);
     expect(reached).toEqual(['print']);
@@ -161,7 +192,7 @@ describe('hard lock: bypass attempts', () => {
       method: 'POST',
       url: '/print/jobs',
       payload: {
-        documentType: 'receipt',
+        ...RECEIPT,
         documentId: 'o-paid-other-tenant',
         tenantId: 't2',
         locationId: 'l1',
@@ -491,7 +522,7 @@ describe('hard lock: allow-list by route', () => {
     const print = await app.inject({
       method: 'POST',
       url: '/print/jobs',
-      payload: { documentType: 'receipt', documentId: 'o-paid' },
+      payload: RECEIPT,
     });
     expect(print.statusCode).toBe(200);
     await app.close();
@@ -511,7 +542,11 @@ describe('hard lock: fail closed and wiring', () => {
   const clock = { isRollbackSuspected: () => false, getLastTrustedTime: () => null };
 
   async function gatewayWith(licence: { evaluate: () => never }, reached: string[]) {
-    const lock = new HardLockManager({} as Config, { licence, clock, isPaidOrder }, silent);
+    const lock = new HardLockManager(
+      {} as Config,
+      { licence, clock, isPaidOrder, isLocationPrinter },
+      silent
+    );
     const app = createGateway({} as Config, silent);
     authenticateAs(app, 't1', 'l1');
     installHardLock(app, lock);
@@ -539,7 +574,7 @@ describe('hard lock: fail closed and wiring', () => {
       const res = await app.inject({
         method: method as 'POST',
         url,
-        payload: { documentType: 'receipt', documentId: 'o-paid' },
+        payload: RECEIPT,
       });
       expect(res.statusCode).toBeGreaterThanOrEqual(400);
       expect(reached).toEqual([]);
@@ -571,8 +606,23 @@ describe('hard lock: fail closed and wiring', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/print/jobs',
-      payload: { documentType: 'receipt', documentId: 'o-paid' },
+      payload: RECEIPT,
     });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+    await app.close();
+  });
+
+  it('a locked gateway with no printer lookup prints nothing either (fail closed)', async () => {
+    const reached: string[] = [];
+    const lock = new HardLockManager({} as Config, { isPaidOrder } as any, silent);
+    vi.spyOn(lock, 'getHardLockState').mockResolvedValue({ isLocked: true } as any);
+    const app = createGateway({} as Config, silent);
+    authenticateAs(app, 't1', 'l1');
+    installHardLock(app, lock);
+    routesFor(app, reached);
+    await app.ready();
+    const res = await app.inject({ method: 'POST', url: '/print/jobs', payload: RECEIPT });
     expect(res.statusCode).toBe(423);
     expect(reached).toEqual([]);
     await app.close();
@@ -589,6 +639,9 @@ describe('hard lock: fail closed and wiring', () => {
     expect(main).not.toMatch(/hardLockMiddleware|hardLockPreHandler/);
     // Without the paid-bill lookup a locked gateway prints nothing at all.
     expect(main).toMatch(/isPaidOrder:\s*paidOrderLookup\(db\)/);
+    expect(main).toMatch(/isLocationPrinter:\s*locationPrinterLookup\(db\)/);
+    // The lock is evaluated on a timer, or a quiet till never records when it was last unlocked.
+    expect(main).toMatch(/setInterval\(\s*lockTick\s*,\s*30_000\s*\)/);
   });
 });
 
@@ -642,5 +695,33 @@ describe('cleanPathname', () => {
     expect(cleanPathname('/a?x=1;2#3')).toBe('/a');
     expect(cleanPathname('pairing')).toBeNull();
     expect(cleanPathname('/a/.hidden')).toBe('/a/.hidden');
+  });
+});
+
+describe('locationPrinterLookup (which printer a locked gateway may send a receipt to)', () => {
+  let db: Database.Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    const add = db.prepare(
+      `INSERT INTO printers (id, name, location_id, connection_type, connection_target, paper_width, is_default, active)
+       VALUES (?, 'p', ?, 'tcp', '10.0.0.5:9100', 80, 0, ?)`
+    );
+    add.run('p-ok', 'l1', 1);
+    add.run('p-off', 'l1', 0);
+    add.run('p-l2', 'l2', 1);
+    add.run('p-noloc', '', 1);
+  });
+  afterEach(() => db.close());
+
+  it.each([
+    ['l1', 'p-ok', true],
+    ['l1', 'p-off', false], // inactive
+    ['l1', 'p-l2', false], // another location
+    ['l1', 'made-up', false],
+    ['', 'p-noloc', false], // a device with no location reaches no printer
+    ['', 'p-ok', false],
+  ])('location %j printer %j -> %s', (locationId, printerId, expected) => {
+    expect(locationPrinterLookup(db)({ locationId }, printerId)).toBe(expected);
   });
 });

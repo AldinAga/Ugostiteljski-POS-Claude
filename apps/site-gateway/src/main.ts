@@ -49,6 +49,7 @@ import {
   HardLockManager,
   hardLockAllowlist,
   installHardLock,
+  locationPrinterLookup,
   paidOrderLookup,
 } from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
@@ -202,9 +203,15 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       db,
       // A receipt may be printed while locked only for a bill of this location that is paid.
       isPaidOrder: paidOrderLookup(db),
+      isLocationPrinter: locationPrinterLookup(db),
     },
     logger
   );
+  // The lock is evaluated only on demand, so without this a quiet till would never record when
+  // it was last unlocked (lockedAt is built from that). Once at start, then every 30 s.
+  const lockTick = () => void hardLockManager.getHardLockState().catch(() => undefined);
+  lockTick();
+  setInterval(lockTick, 30_000).unref();
   // Pairing requests and their decisions travel on this gateway's own cloud identity (the relay
   // below). Unlinked: no client, so nothing is relayed and nobody can approve in the cloud.
   const cloudTerminalClient =

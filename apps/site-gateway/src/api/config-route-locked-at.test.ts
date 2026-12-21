@@ -44,6 +44,21 @@ describe('PUT /api/config/:key and the hard lock time', () => {
   const lockedAtRow = () =>
     db.prepare(`SELECT value FROM local_config WHERE key = 'hard_lock_locked_at'`).get();
 
+  it.each(['hard_lock_last_unlocked_at', 'hard%5Flock%5Flast%5Funlocked%5Fat'])(
+    'refuses to write %s too: it is the other half of the lock time',
+    async (key) => {
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/config/${key}`,
+        payload: { value: '2099-01-01T00:00:00.000Z' },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(
+        db.prepare(`SELECT value FROM local_config WHERE key = 'hard_lock_last_unlocked_at'`).get()
+      ).toBeUndefined();
+    }
+  );
+
   it('refuses to write hard_lock_locked_at and stores nothing', async () => {
     const res = await app.inject({
       method: 'PUT',

@@ -9,17 +9,23 @@ import { createGateway } from '../core/gateway.js';
 import { runMigrations } from '../database/migrate.js';
 import { HardLockManager } from './hard-lock.js';
 
-const KEY = 'hard_lock_locked_at';
+const LOCKED = 'hard_lock_locked_at';
+const UNLOCKED = 'hard_lock_last_unlocked_at';
 
-describe('hard lock: lockedAt', () => {
+type Licence = {
+  state: 'VALID' | 'EXPIRED' | 'INVALID';
+  revoked?: boolean;
+  graceUntil: string | null;
+  subscriptionStatus: string | null;
+};
+const VALID: Licence = { state: 'VALID', graceUntil: null, subscriptionStatus: null };
+const EXPIRED: Licence = { state: 'EXPIRED', graceUntil: null, subscriptionStatus: null };
+
+describe('hard lock: lockedAt is the last moment the till was known to be unlocked', () => {
   let dir: string;
   let file: string;
-  let licence: {
-    state: 'VALID' | 'EXPIRED' | 'INVALID';
-    revoked?: boolean;
-    graceUntil: string | null;
-    subscriptionStatus: string | null;
-  };
+  let licence: Licence;
+  let mono: number;
   let warnings: string[];
   let opened: Database.Database[];
   let apps: FastifyInstance[];
@@ -29,8 +35,8 @@ describe('hard lock: lockedAt', () => {
       info: () => {},
       error: () => {},
       debug: () => {},
-      warn: (_ctx: unknown, msg?: string) => {
-        warnings.push(String(msg ?? _ctx));
+      warn: (ctx: unknown, msg?: string) => {
+        warnings.push(String(msg ?? ctx));
       },
     }) as any;
 
@@ -41,19 +47,30 @@ describe('hard lock: lockedAt', () => {
     return db;
   };
 
-  const row = (db: Database.Database) =>
-    db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(KEY) as
-      { value: string } | undefined;
+  const row = (db: Database.Database, key: string) =>
+    (
+      db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(key) as
+        { value: string } | undefined
+    )?.value;
 
-  const at = (iso: string) => vi.setSystemTime(new Date(iso));
+  /** Wall clock and monotonic time move together, as they do when nobody touches the clock. */
+  const advance = (ms: number) => {
+    vi.setSystemTime(new Date(Date.now() + ms));
+    mono += ms;
+  };
+  /** Somebody sets the wall clock; the monotonic time does not follow. */
+  const setClock = (iso: string) => vi.setSystemTime(new Date(iso));
 
-  /** A manager over the on-disk database, plus a real gateway that serves its state. */
-  const manager = (db: Database.Database | undefined) => {
+  const manager = (
+    db: Database.Database | undefined,
+    clock: Record<string, unknown> = {}
+  ): { lock: HardLockManager; app: FastifyInstance } => {
     const lock = new HardLockManager(
       {} as Config,
       {
         licence: { evaluate: () => ({ activated: true, ...licence }) as any },
-        clock: { isRollbackSuspected: () => false, getLastTrustedTime: () => null },
+        clock: { isRollbackSuspected: () => false, getLastTrustedTime: () => null, ...clock },
+        monotonicMs: () => mono,
         ...(db ? { db } : {}),
       },
       logger()
@@ -64,30 +81,21 @@ describe('hard lock: lockedAt', () => {
     return { lock, app };
   };
 
-  /** Every write of the lockedAt row fails, as a full disk or a busy database would. */
-  const breakWrites = (db: Database.Database) =>
-    db.exec(`CREATE TRIGGER refuse_lock_time BEFORE INSERT ON local_config
-             WHEN NEW.key = '${KEY}'
+  const breakInserts = (db: Database.Database, key: string) =>
+    db.exec(`CREATE TRIGGER refuse_${key} BEFORE INSERT ON local_config
+             WHEN NEW.key = '${key}'
              BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
-  const repairWrites = (db: Database.Database) => db.exec('DROP TRIGGER refuse_lock_time');
-
-  /** Starts unlocked, then the licence expires: this process sees the transition itself. */
-  const observeTransition = async (lock: HardLockManager, when: string) => {
-    licence = { state: 'VALID', graceUntil: null, subscriptionStatus: null };
-    expect((await lock.forceRefresh()).isLocked).toBe(false);
-    licence = { state: 'EXPIRED', graceUntil: null, subscriptionStatus: null };
-    at(when);
-  };
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'hard-lock-'));
     file = join(dir, 'gateway.db');
-    licence = { state: 'EXPIRED', graceUntil: null, subscriptionStatus: null };
+    licence = { ...VALID };
+    mono = 0;
     warnings = [];
     opened = [];
     apps = [];
     vi.useFakeTimers({ toFake: ['Date'] });
-    at('2026-12-01T10:00:00.000Z');
+    setClock('2026-12-01T10:00:00.000Z');
   });
 
   afterEach(async () => {
@@ -97,204 +105,179 @@ describe('hard lock: lockedAt', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  describe('where the time comes from', () => {
-    it('a transition this process saw is dated when it saw it, and served by the gateway', async () => {
-      const { lock, app } = manager(open());
-      await observeTransition(lock, '2026-12-02T08:30:00.000Z');
-      await lock.forceRefresh();
-      const res = await app.inject({ method: 'GET', url: '/state' });
-      expect(res.json().lockedAt).toBe('2026-12-02T08:30:00.000Z');
+  describe('while unlocked', () => {
+    it('stores the moment, floored to the second so it is never later than the real one', async () => {
+      const db = open();
+      setClock('2026-12-01T10:00:00.700Z');
+      await manager(db).lock.forceRefresh();
+      expect(row(db, UNLOCKED)).toBe('2026-12-01T10:00:00.000Z');
     });
 
-    it('a process that starts already locked, with nothing to date the lock, reports it as unknown', async () => {
+    it('writes at most every 30 s, and at once after a lock', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh();
+      advance(10_000);
+      await lock.forceRefresh();
+      expect(row(db, UNLOCKED)).toBe('2026-12-01T10:00:00.000Z'); // throttled
+      advance(20_000);
+      await lock.forceRefresh();
+      expect(row(db, UNLOCKED)).toBe('2026-12-01T10:00:30.000Z');
+
+      licence = { ...EXPIRED };
+      advance(1_000);
+      await lock.forceRefresh();
+      licence = { ...VALID };
+      advance(1_000);
+      await lock.forceRefresh(); // 2 s after the last write, but the lock ended: written now
+      expect(row(db, UNLOCKED)).toBe('2026-12-01T10:00:32.000Z');
+    });
+
+    it('a clock set three days forward moves it by the elapsed time, not by three days', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh();
+      setClock('2026-12-04T10:00:00.000Z');
+      mono += 30_000; // thirty real seconds went by
+      await lock.forceRefresh();
+      const stored = Date.parse(row(db, UNLOCKED)!);
+      expect(stored).toBeLessThanOrEqual(Date.parse('2026-12-01T10:00:00.000Z') + 30_000 + 60_000);
+    });
+
+    it('is dated by the trusted clock, not the local one', async () => {
+      const db = open();
+      const { lock } = manager(db, {
+        getTrustedNow: () => new Date('2026-12-01T12:00:00.000Z'),
+      });
+      await lock.forceRefresh();
+      expect(row(db, UNLOCKED)).toBe('2026-12-01T12:00:00.000Z');
+    });
+
+    it('a database that cannot be written does not break the evaluation', async () => {
+      const db = open();
+      breakInserts(db, UNLOCKED);
+      const state = await manager(db).lock.forceRefresh();
+      expect(state.isLocked).toBe(false);
+      expect(row(db, UNLOCKED)).toBeUndefined();
+    });
+  });
+
+  describe('dating a lock', () => {
+    it('is the last unlocked moment, however long nobody asked in between, and is served', async () => {
+      const db = open();
+      const { lock, app } = manager(db);
+      await lock.forceRefresh(); // 10:00:00 unlocked
+      licence = { ...EXPIRED };
+      advance(15 * 60_000);
+      const state = await lock.forceRefresh(); // first look at 10:15
+      expect(state.isLocked).toBe(true);
+      expect(state.lockedAt).toBe('2026-12-01T10:00:00.000Z');
+      expect((await app.inject({ method: 'GET', url: '/state' })).json().lockedAt).toBe(
+        '2026-12-01T10:00:00.000Z'
+      );
+    });
+
+    it('survives a restart: unlocked at 10:00, nobody asks, the process starts again at 12:00 locked', async () => {
+      const first = manager(open());
+      await first.lock.forceRefresh();
+      opened[0]!.close();
+
+      licence = { ...EXPIRED };
+      setClock('2026-12-01T12:00:00.000Z');
+      mono = 0;
+      const state = await manager(open()).lock.forceRefresh();
+      expect(state.lockedAt).toBe('2026-12-01T10:00:00.000Z');
+
+      // A bill adopted at 10:30 is NOT "opened before the lock". Compared as parsed dates, with
+      // created_at taken as the end of its second.
+      const createdAtEnd = Date.parse('2026-12-01T10:30:00Z') + 1000;
+      expect(createdAtEnd < Date.parse(state.lockedAt!)).toBe(false);
+      // A bill from 09:30 is.
+      expect(Date.parse('2026-12-01T09:30:00Z') + 1000 < Date.parse(state.lockedAt!)).toBe(true);
+    });
+
+    it('a fresh database that starts locked has nothing to date the lock: absent, nothing invented', async () => {
+      licence = { ...EXPIRED };
       const db = open();
       const state = await manager(db).lock.forceRefresh();
       expect(state.isLocked).toBe(true);
       expect(state.lockedAt).toBeUndefined();
-      expect(row(db)).toBeUndefined(); // nothing invented, nothing stored
+      expect(row(db, LOCKED)).toBeUndefined();
+      expect(row(db, UNLOCKED)).toBeUndefined();
     });
 
-    it('a plain expiry dates a lock the process did not see begin: the licence says when', async () => {
-      licence.graceUntil = '2026-12-01T09:00:00.000Z';
-      at('2026-12-01T12:00:00.000Z'); // first looked at three hours after the licence ended
+    it('is not moved while locked: the last-unlocked time stops updating', async () => {
       const db = open();
-      const state = await manager(db).lock.forceRefresh();
-      expect(state.lockedAt).toBe('2026-12-01T09:00:00.000Z');
-      expect(row(db)).toEqual({ value: '2026-12-01T09:00:00.000Z' });
-    });
-
-    it('the earlier of what was seen and what the licence says wins', async () => {
-      const { lock } = manager(open());
-      await observeTransition(lock, '2026-12-01T10:00:00.000Z');
-      licence.graceUntil = '2026-12-01T08:00:00.000Z';
-      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T08:00:00.000Z');
-    });
-
-    it.each(['suspended', 'cancelled'])(
-      'a %s subscription locks at a time the licence does not state, so its graceUntil never dates it',
-      async (status) => {
-        licence.graceUntil = '2026-12-01T09:00:00.000Z';
-        licence.subscriptionStatus = status;
-        const state = await manager(open()).lock.forceRefresh();
-        expect(state.isLocked).toBe(true);
-        expect(state.lockedAt).toBeUndefined();
+      const { lock } = manager(db);
+      await lock.forceRefresh();
+      licence = { ...EXPIRED };
+      for (let i = 0; i < 4; i++) {
+        advance(60_000);
+        expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
       }
-    );
+      expect(row(db, UNLOCKED)).toBe('2026-12-01T10:00:00.000Z');
+    });
 
-    it('a cancelled subscription seen locking is dated by the sighting, not by an older graceUntil', async () => {
-      const { lock } = manager(open());
-      await observeTransition(lock, '2026-12-01T10:00:00.000Z');
-      licence.graceUntil = '2026-12-01T07:00:00.000Z';
-      licence.subscriptionStatus = 'cancelled';
+    it('a database that fails from 10:15 to 12:00 still dates it from the stored 10:00', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh();
+      licence = { ...EXPIRED };
+      breakInserts(db, LOCKED);
+      advance(15 * 60_000);
+      expect((await lock.forceRefresh()).lockedAt).toBeUndefined(); // cannot be stored yet
+
+      advance(105 * 60_000); // 12:00
+      db.exec(`DROP TRIGGER refuse_${LOCKED}`);
       expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
+      expect(row(db, LOCKED)).toBe('2026-12-01T10:00:00.000Z');
     });
 
-    it.each(['2026-12-01T18:00:00.000Z', '2026-12-01T10:00:30.000Z'])(
-      'an expiry that has not happened yet (%s) cannot be the cause and dates nothing',
-      async (graceUntil) => {
-        licence.graceUntil = graceUntil; // the second is inside the one-minute slack of a stored row
-        expect((await manager(open()).lock.forceRefresh()).lockedAt).toBeUndefined();
-      }
-    );
+    it('a plain licence expiry earlier than that is used instead', async () => {
+      const { lock } = manager(open());
+      await lock.forceRefresh(); // 10:00 unlocked (the gateway believed so)
+      licence = { ...EXPIRED, graceUntil: '2026-12-01T09:00:00.000Z' };
+      advance(60_000);
+      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:00:00.000Z');
+    });
+
+    it('a plain licence expiry alone dates a lock when nothing else can', async () => {
+      licence = { ...EXPIRED, graceUntil: '2026-12-01T09:00:00.000Z' };
+      const db = open();
+      expect((await manager(db).lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:00:00.000Z');
+      expect(row(db, LOCKED)).toBe('2026-12-01T09:00:00.000Z');
+    });
 
     it.each([
+      ['suspended', { subscriptionStatus: 'suspended' }],
+      ['cancelled', { subscriptionStatus: 'cancelled' }],
       ['an invalid licence', { state: 'INVALID' as const }],
-      ['a revoked installation', { state: 'EXPIRED' as const, revoked: true }],
-    ])('%s is not an expiry: graceUntil in the past dates nothing', async (_name, change) => {
-      licence = { ...licence, ...change, graceUntil: '2026-12-01T09:00:00.000Z' };
+      ['a revoked installation', { revoked: true }],
+      ['an expiry still to come', { graceUntil: '2026-12-01T18:00:00.000Z' }],
+      ['an expiry inside the clock slack', { graceUntil: '2026-12-01T10:00:30.000Z' }],
+      ['a graceUntil that is not a strict ISO time', { graceUntil: '2026-12-01 09:00:00' }],
+    ])('%s does not use graceUntil', async (_name, change) => {
+      licence = { ...EXPIRED, graceUntil: '2026-12-01T09:00:00.000Z', ...change };
       const state = await manager(open()).lock.forceRefresh();
       expect(state.isLocked).toBe(true);
       expect(state.lockedAt).toBeUndefined();
     });
 
-    it('a bill adopted between the expiry and the first look is not "open before the lock"', async () => {
-      licence.graceUntil = '2026-12-01T09:00:00.000Z';
-      at('2026-12-01T12:00:00.000Z');
-      const { lockedAt } = await manager(open()).lock.forceRefresh();
-      // local_orders.created_at is SQLite "YYYY-MM-DD HH:MM:SS" (UTC, no Z): compare parsed dates.
-      const createdAt = Date.parse('2026-12-01 10:30:00'.replace(' ', 'T') + 'Z');
-      expect(createdAt < Date.parse(lockedAt!)).toBe(false);
-      expect('2026-12-01 10:30:00' < lockedAt!).toBe(true); // the string comparison gets it wrong
-    });
-
-    it('is dated by the trusted clock, not the local one', async () => {
-      const lock = new HardLockManager(
-        {} as Config,
-        {
-          licence: { evaluate: () => ({ activated: true, ...licence }) as any },
-          clock: {
-            isRollbackSuspected: () => false,
-            getLastTrustedTime: () => null,
-            // The local clock was set back to 10:00; the trusted floor says it is later.
-            getTrustedNow: () => new Date('2026-12-01T12:00:00.000Z'),
-          },
-          db: open(),
-        },
-        logger()
-      );
-      licence = { state: 'VALID', graceUntil: null, subscriptionStatus: null };
-      await lock.forceRefresh();
-      licence = { state: 'EXPIRED', graceUntil: null, subscriptionStatus: null };
-      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T12:00:00.000Z');
-    });
-
-    it('without a database there is no lockedAt (it could not survive a restart)', async () => {
-      const { lock } = manager(undefined);
-      await observeTransition(lock, '2026-12-01T11:00:00.000Z');
-      const state = await lock.forceRefresh();
-      expect(state.isLocked).toBe(true);
-      expect(state.lockedAt).toBeUndefined();
-    });
-  });
-
-  describe('restart and an unavailable database', () => {
-    it('survives a restart: a new manager over the reopened database keeps the time the first saw', async () => {
-      const first = manager(open());
-      await observeTransition(first.lock, '2026-12-01T10:00:00.000Z');
-      expect((await first.lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
-      opened[0]!.close();
-
-      at('2026-12-05T12:00:00.000Z');
-      const state = await manager(open()).lock.forceRefresh(); // starts locked, saw nothing itself
-      expect(state.isLocked).toBe(true);
-      expect(state.lockedAt).toBe('2026-12-01T10:00:00.000Z');
-    });
-
-    it('a restart that finds no row does not start a new time', async () => {
-      const first = manager(open());
-      await observeTransition(first.lock, '2026-12-01T10:00:00.000Z');
-      await first.lock.forceRefresh();
-      opened[0]!.exec(`DELETE FROM local_config WHERE key = '${KEY}'`); // a fresh database
-      opened[0]!.close();
-
-      at('2026-12-05T12:00:00.000Z');
-      expect((await manager(open()).lock.forceRefresh()).lockedAt).toBeUndefined();
-    });
-
-    it('locking again while already locked does not move it', async () => {
-      const { lock } = manager(open());
-      await observeTransition(lock, '2026-12-01T10:00:00.000Z');
-      const first = await lock.forceRefresh();
-      at('2026-12-03T00:00:00.000Z');
-      expect((await lock.forceRefresh()).lockedAt).toBe(first.lockedAt);
-    });
-
-    it('observed: a database that fails from 10:00 to 12:00 still stores 10:00', async () => {
-      const db = open();
-      breakWrites(db);
-      const { lock } = manager(db);
-      await observeTransition(lock, '2026-12-01T10:00:00.000Z');
-
-      const failed = await lock.forceRefresh();
-      expect(failed.isLocked).toBe(true);
-      expect(failed.lockedAt).toBeUndefined();
-
-      at('2026-12-01T12:00:00.000Z');
-      repairWrites(db);
-      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
-      expect(row(db)).toEqual({ value: '2026-12-01T10:00:00.000Z' });
-    });
-
-    it('expiry: after a restart and a database outage the licence still dates it 09:00', async () => {
-      licence.graceUntil = '2026-12-01T09:00:00.000Z';
-      const db = open();
-      breakWrites(db);
-      const { lock } = manager(db);
-      expect((await lock.forceRefresh()).lockedAt).toBeUndefined();
-
-      at('2026-12-01T12:00:00.000Z');
-      repairWrites(db);
-      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:00:00.000Z');
-      expect(row(db)).toEqual({ value: '2026-12-01T09:00:00.000Z' });
-    });
-
-    it('unknown: a restart, an outage and a later write still leave the time unknown', async () => {
-      const db = open();
-      breakWrites(db);
-      const { lock } = manager(db);
-      expect((await lock.forceRefresh()).lockedAt).toBeUndefined();
-
-      at('2026-12-01T12:00:00.000Z');
-      repairWrites(db);
-      const state = await lock.forceRefresh();
-      expect(state.isLocked).toBe(true);
-      expect(state.lockedAt).toBeUndefined(); // 12:00 would be an invention
-      expect(row(db)).toBeUndefined();
-    });
-
-    it('a row written by another process in between is kept (claim, not overwrite)', async () => {
+    it('a row stored by another process in between is kept (claim, not overwrite)', async () => {
       const real = open();
-      let raced = false;
-      // The first read says "no row" although another process has just stored 09:00.
+      await manager(real).lock.forceRefresh(); // last unlocked 10:00
+      licence = { ...EXPIRED };
+      let selects = 0;
+      // The lockedAt read (the second SELECT of the evaluation) says "no row" although another
+      // process has just stored 09:55.
       const racing = new Proxy(real, {
         get(target, prop) {
           if (prop === 'prepare') {
             return (sql: string) => {
-              if (!raced && sql.startsWith('SELECT value')) {
-                raced = true;
+              if (sql.startsWith('SELECT value') && ++selects === 2) {
                 target
                   .prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`)
-                  .run(KEY, '2026-12-01T09:00:00.000Z');
+                  .run(LOCKED, '2026-12-01T09:55:00.000Z');
                 return { get: () => undefined };
               }
               return target.prepare(sql);
@@ -304,24 +287,23 @@ describe('hard lock: lockedAt', () => {
           return typeof v === 'function' ? v.bind(target) : v;
         },
       }) as Database.Database;
-      licence.graceUntil = '2026-12-01T09:30:00.000Z';
-      expect((await manager(racing).lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:00:00.000Z');
+      advance(60_000);
+      expect((await manager(racing).lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:55:00.000Z');
     });
 
-    it('a stored time later than what the gateway knows is capped by it', async () => {
-      const db = open();
-      db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(
-        KEY,
-        '2026-12-01T09:50:00.000Z'
-      );
-      licence.graceUntil = '2026-12-01T09:00:00.000Z';
-      expect((await manager(db).lock.forceRefresh()).lockedAt).toBe('2026-12-01T09:00:00.000Z');
+    it('without a database there is no lockedAt (it could not survive a restart)', async () => {
+      const { lock } = manager(undefined);
+      licence = { ...EXPIRED };
+      const state = await lock.forceRefresh();
+      expect(state.isLocked).toBe(true);
+      expect(state.lockedAt).toBeUndefined();
     });
 
     it('a database that stops answering later does not keep serving the cached time', async () => {
       const db = open();
       const { lock } = manager(db);
-      await observeTransition(lock, '2026-12-01T10:00:00.000Z');
+      await lock.forceRefresh();
+      licence = { ...EXPIRED };
       expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
 
       db.exec('ALTER TABLE local_config RENAME TO local_config_gone');
@@ -332,47 +314,88 @@ describe('hard lock: lockedAt', () => {
   });
 
   describe('unlocking', () => {
-    it('deletes the row and forgets the sighting, so the next lock gets a new time', async () => {
+    it('deletes lockedAt, keeps the last-unlocked time running, and the next lock starts from it', async () => {
       const db = open();
       const { lock } = manager(db);
-      await observeTransition(lock, '2026-12-01T10:00:00.000Z');
       await lock.forceRefresh();
+      licence = { ...EXPIRED };
+      advance(60_000);
+      await lock.forceRefresh();
+      expect(row(db, LOCKED)).toBe('2026-12-01T10:00:00.000Z');
 
-      licence = { state: 'VALID', graceUntil: null, subscriptionStatus: null };
+      licence = { ...VALID };
+      advance(60_000); // 10:02
       const unlocked = await lock.forceRefresh();
       expect(unlocked.lockedAt).toBeUndefined();
-      expect(row(db)).toBeUndefined();
+      expect(row(db, LOCKED)).toBeUndefined();
+      expect(row(db, UNLOCKED)).toBe('2026-12-01T10:02:00.000Z');
 
-      licence = { state: 'EXPIRED', graceUntil: null, subscriptionStatus: null };
-      at('2026-12-09T09:00:00.000Z');
-      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-09T09:00:00.000Z');
+      licence = { ...EXPIRED };
+      advance(8 * 60 * 60_000);
+      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:02:00.000Z');
     });
 
-    it('a delete that fails does not break the unlock, and the stale row is never used for the next lock', async () => {
+    it('the last-unlocked time never survives as the lockedAt of a till that is unlocked', async () => {
+      const { lock } = manager(open());
+      const state = await lock.forceRefresh();
+      expect(state.isLocked).toBe(false);
+      expect(state.lockedAt).toBeUndefined();
+    });
+
+    it('a delete that fails does not break the unlock, and the stale row never dates the next lock', async () => {
       const db = open();
       const { lock } = manager(db);
-      await observeTransition(lock, '2026-12-01T10:00:00.000Z');
       await lock.forceRefresh();
-      expect(row(db)).toEqual({ value: '2026-12-01T10:00:00.000Z' });
+      licence = { ...EXPIRED };
+      advance(60_000);
+      await lock.forceRefresh();
+      expect(row(db, LOCKED)).toBe('2026-12-01T10:00:00.000Z');
 
       db.exec(`CREATE TRIGGER refuse_delete BEFORE DELETE ON local_config
-               WHEN OLD.key = '${KEY}'
+               WHEN OLD.key = '${LOCKED}'
                BEGIN SELECT RAISE(ABORT, 'database is locked'); END`);
-      licence = { state: 'VALID', graceUntil: null, subscriptionStatus: null };
+      licence = { ...VALID };
+      advance(60_000); // 10:02
       const unlocked = await lock.forceRefresh();
       expect(unlocked.isLocked).toBe(false);
       expect(unlocked.lockedAt).toBeUndefined();
+      expect(row(db, LOCKED)).toBe('2026-12-01T10:00:00.000Z'); // still there
 
-      // Locked again while the old row is still there and still cannot be deleted: unknown.
-      licence = { state: 'EXPIRED', graceUntil: null, subscriptionStatus: null };
-      at('2026-12-03T09:00:00.000Z');
+      licence = { ...EXPIRED };
+      advance(60_000);
       const stillBroken = await lock.forceRefresh();
       expect(stillBroken.isLocked).toBe(true);
-      expect(stillBroken.lockedAt).toBeUndefined();
+      expect(stillBroken.lockedAt).toBeUndefined(); // the stale row is not used
 
-      // Once the delete works, the new lock is dated by its own sighting.
       db.exec('DROP TRIGGER refuse_delete');
-      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-03T09:00:00.000Z');
+      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:02:00.000Z');
+    });
+
+    it('a row later than the last unlocked time is capped by it', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh(); // last unlocked 10:00:00
+      db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(
+        LOCKED,
+        '2026-12-01T10:00:30.000Z'
+      );
+      licence = { ...EXPIRED };
+      advance(60_000);
+      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
+    });
+
+    it('a row older than the last unlocked time is stale and removed', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh(); // last unlocked 10:00
+      db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(
+        LOCKED,
+        '2026-11-01T08:00:00.000Z'
+      );
+      licence = { ...EXPIRED };
+      advance(60_000);
+      expect((await lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:00.000Z');
+      expect(row(db, LOCKED)).toBe('2026-12-01T10:00:00.000Z');
     });
   });
 
@@ -387,37 +410,43 @@ describe('hard lock: lockedAt', () => {
       ['2026-12-01T09:00:00'],
       ['2019-12-31T23:59:59.000Z'], // before 2020
       ['2026-12-01T10:02:00.000Z'], // in the future
-    ])('%j is never handed out', async (garbage) => {
-      const db = open();
-      db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(KEY, garbage);
-      const state = await manager(db).lock.forceRefresh();
-      expect(state.isLocked).toBe(true);
-      expect(state.lockedAt).toBeUndefined();
+    ])('%j is never handed out, as lockedAt or as the last unlocked time', async (garbage) => {
+      for (const key of [LOCKED, UNLOCKED]) {
+        const db = open();
+        db.prepare(`DELETE FROM local_config WHERE key IN (?, ?)`).run(LOCKED, UNLOCKED);
+        db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(key, garbage);
+        licence = { ...EXPIRED };
+        const state = await manager(db).lock.forceRefresh();
+        expect(state.isLocked).toBe(true);
+        expect(state.lockedAt).toBeUndefined();
+      }
     });
 
     it('half a minute ahead of the trusted clock is within the slack', async () => {
       const db = open();
       db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(
-        KEY,
+        UNLOCKED,
         '2026-12-01T10:00:30.000Z'
       );
+      licence = { ...EXPIRED };
       expect((await manager(db).lock.forceRefresh()).lockedAt).toBe('2026-12-01T10:00:30.000Z');
     });
 
     it('is reported once per appearance, not on every evaluation', async () => {
       const db = open();
-      db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(KEY, 'garbage');
+      db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(UNLOCKED, 'garbage');
+      licence = { ...EXPIRED };
       const { lock } = manager(db);
       for (let i = 0; i < 4; i++) await lock.forceRefresh();
-      expect(warnings.filter((w) => w.includes(KEY))).toHaveLength(1);
+      expect(warnings.filter((w) => w.includes(UNLOCKED))).toHaveLength(1);
 
-      // Unlocked and locked again with another bad row: a new appearance, reported again.
-      licence = { state: 'VALID', graceUntil: null, subscriptionStatus: null };
+      // Unlocked (which rewrites the row) and then a new bad row: a new appearance.
+      licence = { ...VALID };
       await lock.forceRefresh();
-      db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(KEY, 'garbage 2');
-      licence = { state: 'EXPIRED', graceUntil: null, subscriptionStatus: null };
+      db.prepare(`UPDATE local_config SET value = ? WHERE key = ?`).run('garbage 2', UNLOCKED);
+      licence = { ...EXPIRED };
       await lock.forceRefresh();
-      expect(warnings.filter((w) => w.includes(KEY))).toHaveLength(2);
+      expect(warnings.filter((w) => w.includes(UNLOCKED))).toHaveLength(2);
     });
   });
 });
