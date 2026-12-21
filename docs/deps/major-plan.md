@@ -97,6 +97,27 @@ This one has a deadline: before production, because it removes the allowlist row
   jsdom behaviour that changed between 24 and 27.
 - Risk: medium. Test-only, but four apps change at once.
 
+Plan for the one PR (written 2026-12-22; facts from `npm view` and the repo, nothing installed or run):
+
+1. Target `jsdom` ^29.1.0 in the four apps (`apps/admin-web`, `apps/guest-web`, `apps/pos-web` on ^24, `apps/kds-web` on ^25).
+   It depends on `parse5` ^8.0.1, which resolves to 8.1.1, the fixed version. 29.x asks for Node
+   `^20.19.0 || ^22.13.0 || >=24`; vitest 4.1.12 accepts any jsdom (`peerDependencies.jsdom` is `*`).
+   Do not take jsdom 30 or 31: 30 and later need Node 22.22 or 24.15.
+2. Node pin: CI sets `NODE_VERSION: 20` in `.github/workflows/ci.yml` and `release.yml`, so setup-node takes the
+   newest 20.x, which is 20.19 or newer only if the runner image has it (not checked). Set it to `20.19` (or
+   `22`) explicitly, and put `"node": ">=20.19.0"` in the `engines` of the four apps and the root
+   `package.json`. admin-web has `>=18.0.0` today. Check the NAS and the Dockerfiles for a lower Node; I found
+   no `FROM node` line in a root Dockerfile, the deploy images were not searched.
+3. Lockfile: `pnpm install --lockfile-only`, then confirm `parse5` 7.x is gone from `pnpm-lock.yaml`
+   (`pnpm why parse5`). Only the jsdom subtree and parse5 may change.
+4. Check: each app's `npx vitest run` before and after, same failure set; Playwright tiers unaffected (they do not use
+   jsdom). Then remove CVE-2026-133245 from `pnpm.auditConfig.ignoreCves` and its row in
+   `docs/security/audit-exceptions.md` in the same PR, and confirm `pnpm audit --audit-level=high` exits 0.
+5. Rollback: revert the PR; jsdom 24/25 and the allowlist row come back together.
+
+Not done: the PR is not opened, and no test was run on jsdom 27.4 or newer. The local machine is on Node 24, so a
+Node 20.19 run has to come from CI.
+
 ## @expo/vector-icons 14 to 15 (owner-mobile, Dependabot #27)
 
 - Needs: the Expo SDK upgrade first. owner-mobile is on Expo 51 and version 15 targets a newer SDK.
