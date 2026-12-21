@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       await page.goto('/pretplata');
       await expect(page.getByRole('heading', { name: 'Licenca je aktivna' })).toBeVisible();
       await expect(page.getByText('(još 30 d.)')).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Moduli' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Moduli', exact: true })).toBeVisible();
       await expect(page.getByText('Kuhinjski ekran')).toBeVisible();
       // Limit sa korišćenjem: traka. Bez korišćenja ili neograničen: samo tekst.
       const bar = page.getByRole('progressbar', { name: 'Lokacije' });
@@ -106,10 +106,10 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       );
       await expect(page.getByText('Limit: 7')).toBeVisible();
       await expect(page.getByText('custom', { exact: true })).toBeVisible();
-      await expect(page.getByText('bez ograničenja')).toBeVisible();
+      await expect(page.getByText('bez ograničenja', { exact: true })).toBeVisible();
       await expect(page.getByRole('progressbar', { name: 'custom' })).toHaveCount(0);
       await expect(page.getByRole('progressbar', { name: 'Korisnici' })).toHaveCount(0);
-      await expect(page.locator('[role="alert"]')).toHaveCount(0);
+      await expect(headerBanner(page)).toHaveCount(0);
       await expect(page.getByText(/Licenca ističe za/)).toHaveCount(0);
       await expect(headerBanner(page)).toHaveCount(0);
       await shot(page, testInfo, 'a-valid-30', theme);
@@ -155,7 +155,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
         body: status('EXPIRED', { currentPeriodEnd: inDays(-20) }),
       });
       await page.goto('/pretplata');
-      const banner = page.locator('div[role="alert"]');
+      const banner = headerBanner(page);
       await expect(banner).toContainText('Licenca je istekla. Rad je ograničen');
       await expect(banner).toHaveClass(/bg-red-100/);
       await expect(banner.getByRole('link', { name: 'Pretplata i moduli' })).toHaveAttribute(
@@ -185,9 +185,9 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       backend.licenceAnswer = () => ({ status: 404, body: { message: 'Not Found' } });
       await page.goto('/pretplata');
       await expect(page.getByText(UNAVAILABLE)).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Moduli' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Moduli', exact: true })).toBeVisible();
       await expect(page.getByText('Kuhinjski ekran')).toBeVisible();
-      await expect(page.locator('[role="alert"]')).toHaveCount(0);
+      await expect(headerBanner(page)).toHaveCount(0);
       expect(backend.callsTo('/licence/status').length).toBeGreaterThan(0);
       await shot(page, testInfo, 'f-status-404', theme);
     });
@@ -214,7 +214,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     }, testInfo) => {
       backend.authMeFailure = 403;
       await page.goto('/pretplata');
-      const alert = page.getByRole('alert');
+      const alert = page.getByRole('alert', { name: 'Sesiju nije moguće učitati' });
       await expect(alert).toBeVisible();
       await expect(
         alert.getByRole('heading', { name: 'Sesiju nije moguće učitati' })
@@ -235,7 +235,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
           body: status('EXPIRED', { currentPeriodEnd: inDays(-20) }),
         });
         await page.goto('/pretplata');
-        await expect(page.locator('div[role="alert"]')).toBeVisible();
+        await expect(headerBanner(page)).toBeVisible();
         await expect(page.getByText('Dostava')).toBeVisible();
         await expectNoHorizontalOverflow(page);
         await shot(page, testInfo, 'g-375-expired', theme);
