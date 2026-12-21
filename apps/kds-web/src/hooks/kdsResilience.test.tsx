@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { boardApi } from '@/api/endpoints';
+import { boardApi, licenceApi } from '@/api/endpoints';
 import { Station } from '@/routes/Station';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -14,7 +14,10 @@ vi.mock('@/utils/wsAuth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/wsAuth')>()),
   openAuthenticatedWebSocket: vi.fn(),
 }));
-vi.mock('@/api/endpoints', () => ({ boardApi: { get: vi.fn(), bump: vi.fn() } }));
+vi.mock('@/api/endpoints', () => ({
+  boardApi: { get: vi.fn(), bump: vi.fn() },
+  licenceApi: { status: vi.fn() },
+}));
 vi.mock('@/utils/sound', () => ({
   playNewOrderSound: vi.fn(),
   playAlertSound: vi.fn(),
@@ -217,8 +220,21 @@ describe('KDS resilience', () => {
     const calls = openSocket.mock.calls.length;
     expect(calls).toBeLessThanOrEqual(1 + 4 + Math.ceil((600_000 - 45_000) / 30_000));
     expect(calls).toBeGreaterThanOrEqual(15);
-    // Pending retry timers: exactly one reconnect timer (plus the stations' own 1 s/3 s intervals).
+    // Pending retry timers: exactly one reconnect timer (plus the stations' own 1 s/3 s intervals;
+    // the licence status re-read rides the 1 s clock and adds none).
     expect(vi.getTimerCount()).toBeLessThanOrEqual(3);
+  });
+
+  it('(d3) re-reads the licence status every 5 minutes on the station clock, without a timer of its own', async () => {
+    const status = vi.mocked(licenceApi.status);
+    status.mockResolvedValue({ state: 'VALID' });
+    renderStation();
+    await flush(0);
+    expect(status).toHaveBeenCalledTimes(1);
+    await flush(5 * 60_000 - 1000);
+    expect(status).toHaveBeenCalledTimes(1);
+    await flush(1000);
+    expect(status).toHaveBeenCalledTimes(2);
   });
 
   it('(d2) jitter moves the first retry by at most 15 % (Math.random extremes)', async () => {
