@@ -92,6 +92,28 @@ describe('registerPush', () => {
   });
 });
 
+describe('registerPush under a licence lock', () => {
+  it('shows a Serbian reason for a 402 licence refusal', async () => {
+    const d = deps({
+      postToken: vi.fn(async () => {
+        throw {
+          isAxiosError: true,
+          response: {
+            status: 402,
+            data: { code: 'subscription_expired', message: 'Licenca je istekla ili suspendovana.' },
+          },
+        };
+      }),
+    });
+    const r = await registerPush(d);
+    expect(r).toEqual({
+      state: 'error',
+      reason: 'licenca je istekla ili nije aktivna, obaveštenja su zaključana',
+    });
+    expect(pushStatusLabel(r)).not.toMatch(/status code/);
+  });
+});
+
 describe('registerPush with a leftover row from a previous account', () => {
   it('POST fails: the old row is NOT deleted and the stored id survives', async () => {
     const d = deps({
