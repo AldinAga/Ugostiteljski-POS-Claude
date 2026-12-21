@@ -215,7 +215,11 @@ describe('what does lock: only an authoritative answer', () => {
   it('a 403 installation_revoked from the parent locks, and stays locked after a restart', async () => {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
-    await g.licence.heartbeat();
+    // Unsigned verdict: three of them, more than an hour apart in total, are needed.
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) nowMs += 31 * 60 * 1000;
+      await g.licence.heartbeat();
+    }
     expect(await g.hardLock.forceRefresh()).toMatchObject({
       isLocked: true,
       reasonCode: 'INSTALLATION_REVOKED',

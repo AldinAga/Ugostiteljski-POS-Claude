@@ -1,4 +1,4 @@
-#ifndef AppVersion
+﻿#ifndef AppVersion
   #error AppVersion is required
 #endif
 #ifndef CloudApiUrl
@@ -60,6 +60,10 @@ Source: "{#StageDir}\preflight\package.json"; DestName: "preflight-package.json"
 Source: "{#StageDir}\preflight\installer\preflight.js"; DestName: "preflight.js"; Flags: dontcopy noencryption
 Source: "{#StageDir}\preflight\installer\constants.js"; DestName: "preflight-constants.js"; Flags: dontcopy noencryption
 Source: "{#StageDir}\preflight\components\lan-urls.js"; DestName: "preflight-lan-urls.js"; Flags: dontcopy noencryption
+; The Centralni Admin address check (same code as build.mjs and configure.js) and the build's own defaults.
+Source: "{#StageDir}\preflight\installer\central-admin-url.js"; DestName: "preflight-central-admin-url.js"; Flags: dontcopy noencryption
+Source: "{#StageDir}\preflight\installer\check-central-admin-url.js"; DestName: "preflight-check-central-admin-url.js"; Flags: dontcopy noencryption
+Source: "{#StageDir}\preflight\installer-defaults.json"; DestName: "preflight-defaults.json"; Flags: dontcopy noencryption
 Source: "{#StageDir}\node\*"; DestDir: "{app}\node"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\service\*"; DestDir: "{app}\service"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "stalna-adresa.html"; DestDir: "{app}\uputstvo"; Flags: ignoreversion
@@ -140,81 +144,20 @@ begin
     Result := GatewayUrl;
 end;
 
-function IsProductionBuild: Boolean;
+// LoadStringsFromFile may leave a UTF-8 BOM in the first line, as a single character ($FEFF) or as
+// its three bytes. One helper, used for every file read here.
+function StripBom(const Line: String): String;
 begin
-#ifdef ProductionBuild
-  Result := True;
-#else
-  Result := False;
-#endif
+  Result := Line;
+  if (Length(Result) > 0) and (Ord(Result[1]) = $FEFF) then
+    Result := Copy(Result, 2, Length(Result))
+  else if Copy(Result, 1, 3) = #$EF#$BB#$BF then
+    Result := Copy(Result, 4, Length(Result));
 end;
 
-function EndsWithText(const Value, Suffix: String): Boolean;
-begin
-  Result := (Length(Value) >= Length(Suffix)) and
-    (Copy(Value, Length(Value) - Length(Suffix) + 1, Length(Suffix)) = Suffix);
-end;
-
-// Same rules as centralAdminUrlProblem in installer/build.mjs and src/installer/configure.ts
-// (configure.js re-checks the value, which also covers /VERYSILENT runs). '' means acceptable.
-function CentralAdminUrlProblem(const Value: String): String;
-var
-  Url, Rest, Host: String;
-  P: Integer;
-begin
-  Result := '';
-  Url := Trim(Value);
-  while EndsWithText(Url, '/') do
-    Url := Copy(Url, 1, Length(Url) - 1);
-
-  if Lowercase(Copy(Url, 1, 8)) = 'https://' then
-    Rest := Copy(Url, 9, Length(Url))
-  else if (not IsProductionBuild) and (Lowercase(Copy(Url, 1, 7)) = 'http://') then
-    Rest := Copy(Url, 8, Length(Url))
-  else
-  begin
-    if IsProductionBuild then
-      Result := 'Adresa mora počinjati sa https://'
-    else
-      Result := 'Adresa mora počinjati sa http:// ili https://';
-    exit;
-  end;
-
-  if (Rest = '') or (Pos(' ', Rest) > 0) then
-  begin
-    Result := 'Upišite ispravnu adresu.';
-    exit;
-  end;
-  if Pos('@', Rest) > 0 then
-  begin
-    Result := 'Adresa ne sme sadržati korisničko ime ni lozinku.';
-    exit;
-  end;
-  if (Pos('/', Rest) > 0) or (Pos('?', Rest) > 0) or (Pos('#', Rest) > 0) then
-  begin
-    Result := 'Upišite samo adresu, bez putanje (na primer https://admin.ald1n.com).';
-    exit;
-  end;
-  if not IsProductionBuild then
-    exit;
-
-  // Positive list (same as build.mjs): a forbidden-suffix list is bypassed by "nas.local." and the like.
-  Host := Lowercase(Rest);
-  P := Pos(':', Host);
-  if P > 0 then
-    Host := Copy(Host, 1, P - 1);
-  if EndsWithText(Host, '.') then
-    Host := Copy(Host, 1, Length(Host) - 1);
-
-  if (Host = '') or (Copy(Host, 1, 1) = '.') or (Pos('..', Host) > 0) then
-    Result := 'Upišite ispravno ime domena (na primer admin.ald1n.com).'
-  else if (Pos('.stg.', '.' + Host + '.') > 0) or (Pos('.staging.', '.' + Host + '.') > 0) then
-    Result := 'To je adresa probnog (staging) okruženja. Setup za produkciju je ne prihvata.'
-  else if (Host <> 'admin.ald1n.com') and not EndsWithText(Host, '.ald1n.com') then
-    Result := 'Setup za produkciju prihvata samo adrese sa domena ald1n.com (admin.ald1n.com).';
-end;
-
-// CENTRAL_ADMIN_URL of an installed gateway ('' when there is no .env or no such line).
+// CENTRAL_ADMIN_URL of an installed gateway ('' when there is no .env or no such line). The
+// address is only prefilled here; the rules (and the normalization) are applied by
+// check-central-admin-url.js, the same code the build and configure.js use.
 function ExistingCentralAdminUrl: String;
 var
   Lines: TArrayOfString;
@@ -226,15 +169,19 @@ begin
     exit;
   for I := 0 to GetArrayLength(Lines) - 1 do
   begin
-    Line := Trim(Lines[I]);
-    if (I = 0) and (Copy(Line, 1, 3) = #$EF#$BB#$BF) then
-      Line := Copy(Line, 4, Length(Line));
+    Line := Lines[I];
+    if I = 0 then
+      Line := StripBom(Line);
+    Line := Trim(Line);
     if Copy(Line, 1, 7) = 'export ' then
       Line := Trim(Copy(Line, 8, Length(Line)));
     if Copy(Line, 1, 18) = 'CENTRAL_ADMIN_URL=' then
     begin
       Result := Trim(Copy(Line, 19, Length(Line)));
-      if (Length(Result) >= 2) and (Result[1] = '''') and (Result[Length(Result)] = '''') then
+      // dotenv accepts both quote styles around a value.
+      if (Length(Result) >= 2) and
+        (((Result[1] = '''') and (Result[Length(Result)] = '''')) or
+         ((Result[1] = '"') and (Result[Length(Result)] = '"'))) then
         Result := Copy(Result, 2, Length(Result) - 2);
       exit;
     end;
@@ -300,12 +247,76 @@ begin
       exit;
     if not CopyPreflightFile('preflight-lan-urls.js', BaseDir + '\components\lan-urls.js') then
       exit;
+    if not CopyPreflightFile('preflight-central-admin-url.js', BaseDir + '\installer\central-admin-url.js') then
+      exit;
+    if not CopyPreflightFile('preflight-check-central-admin-url.js', BaseDir + '\installer\check-central-admin-url.js') then
+      exit;
+    if not CopyPreflightFile('preflight-defaults.json', BaseDir + '\installer-defaults.json') then
+      exit;
 
     PreflightFilesReady := True;
     Result := True;
   except
     Log('Pre-flight extraction failed: ' + GetExceptionMessage);
   end;
+end;
+
+// The only validation of the Centralni Admin address: the bundled node.exe runs
+// check-central-admin-url.js, the same code the build and configure.js use. Setup keeps no rules
+// of its own. Returns '' when the address is acceptable (Normalized is the form that will be
+// stored; Foreign is True when the host is not on ald1n.com), otherwise the Serbian reason.
+function CheckCentralAdmin(const Value: String; var Normalized: String; var Foreign: Boolean): String;
+var
+  BaseDir, OutputPath, Params, Line, Rest: String;
+  Lines: TArrayOfString;
+  ResultCode, TabAt: Integer;
+begin
+  Normalized := '';
+  Foreign := False;
+  ResultCode := -1;
+  Result := 'Provera adrese nije mogla da se pokrene.';
+  // A quote or backslash would end the quoted argument below; no address contains either.
+  if (Pos('"', Value) > 0) or (Pos('\', Value) > 0) then
+  begin
+    Result := 'Adresa Centralnog Admina nije ispravna adresa.';
+    exit;
+  end;
+  if not PreparePreflightFiles then
+    exit;
+
+  BaseDir := ExpandConstant('{tmp}\gateway-preflight');
+  OutputPath := ExpandConstant('{tmp}\central-admin-check.txt');
+  DeleteFile(OutputPath);
+  Params := QuoteArg(BaseDir + '\installer\check-central-admin-url.js') +
+    ' --defaults ' + QuoteArg(BaseDir + '\installer-defaults.json') +
+    ' --url ' + QuoteArg(Trim(Value)) +
+    ' --out ' + QuoteArg(OutputPath);
+  if not Exec(ExpandConstant('{tmp}\preflight-node.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
+    (ResultCode <> 0) or not LoadStringsFromFile(OutputPath, Lines) or (GetArrayLength(Lines) = 0) then
+  begin
+    Log('Central admin address check did not run (code ' + IntToStr(ResultCode) + ').');
+    exit;
+  end;
+
+  Line := StripBom(Lines[0]);
+  if Copy(Line, 1, 6) = 'error' + #9 then
+    Result := Copy(Line, 7, Length(Line))
+  else if Copy(Line, 1, 3) = 'ok' + #9 then
+  begin
+    Rest := Copy(Line, 4, Length(Line));
+    TabAt := Pos(#9, Rest);
+    if TabAt > 1 then
+    begin
+      Normalized := Copy(Rest, 1, TabAt - 1);
+      Foreign := Copy(Rest, TabAt + 1, 1) = '1';
+      Result := '';
+    end;
+  end;
+end;
+
+function ForeignCentralAdminMessage(const Address: String): String;
+begin
+  Result := 'Adresa nije admin.ald1n.com. Nastavi samo ako je to namerno.' + #13#10#13#10 + Address;
 end;
 
 function ParseCheckLine(
@@ -356,13 +367,7 @@ begin
   begin
     Line := Lines[I];
     if I = 0 then
-    begin
-      // LoadStringsFromFile may leave a UTF-8 BOM in the first line.
-      if (Length(Line) > 0) and (Ord(Line[1]) = $FEFF) then
-        Line := Copy(Line, 2, Length(Line))
-      else if Copy(Line, 1, 3) = #$EF#$BB#$BF then
-        Line := Copy(Line, 4, Length(Line));
-    end;
+      Line := StripBom(Line);
     if Line = '' then
       Continue;
 
@@ -709,13 +714,10 @@ begin
   if UpgradeDetected then
     Params := Params + ' --upgrade';
   // The page was prefilled from .env on an upgrade, so what it holds is what the owner confirmed
-  // (or passed as /CentralAdminUrl=); configure.js validates it again and writes it to .env.
+  // (or passed as /CentralAdminUrl=). configure.js validates it again against the BUILD_ENV in
+  // installer-defaults.json (no flag says whether this is a production Setup) and writes it to .env.
   if Trim(CentralAdminPage.Values[0]) <> '' then
-  begin
     Params := Params + ' --central-admin-url ' + QuoteArg(Trim(CentralAdminPage.Values[0]));
-    if IsProductionBuild then
-      Params := Params + ' --production';
-  end;
 
   Log('Running gateway configure step. Details: ' + InstallLogPath);
   ClearInstallerError;
@@ -793,16 +795,25 @@ end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  UrlProblem: String;
+  UrlProblem, Normalized: String;
+  Foreign: Boolean;
 begin
   Result := True;
   if CurPageID = CentralAdminPage.ID then
   begin
-    UrlProblem := CentralAdminUrlProblem(CentralAdminPage.Values[0]);
+    UrlProblem := CheckCentralAdmin(CentralAdminPage.Values[0], Normalized, Foreign);
     if UrlProblem <> '' then
     begin
       MsgBox(UrlProblem, mbError, MB_OK);
       Result := False;
+    end
+    else
+    begin
+      // What is stored is the normalized form, so what the owner sees is what configure.js gets.
+      CentralAdminPage.Values[0] := Normalized;
+      if Foreign and
+        (MsgBox(ForeignCentralAdminMessage(Normalized), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES) then
+        Result := False;
     end;
   end;
   if CurPageID = PreflightPage.ID then
@@ -831,6 +842,44 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
     RunConfigure;
+end;
+
+// The address this run would use: /CentralAdminUrl=<url>, else the one already in .env (so an
+// upgrade keeps it), else the build's own.
+function EffectiveCentralAdminUrl: String;
+begin
+  Result := Trim(ExpandConstant('{param:CentralAdminUrl|}'));
+  if Result = '' then
+    Result := ExistingCentralAdminUrl;
+  if Result = '' then
+    Result := '{#CentralAdminUrl}';
+end;
+
+// A silent run has no wizard page to refuse or confirm the address, so it is decided here, before
+// the service is stopped or a file is copied (PrepareToInstall and the copy come later). A host
+// outside ald1n.com is accepted only with /AllowOtherCentralAdmin=1.
+function InitializeSetup: Boolean;
+var
+  Address, Normalized, Problem: String;
+  Foreign: Boolean;
+begin
+  Result := True;
+  if not WizardSilent then
+    exit;
+  Address := EffectiveCentralAdminUrl;
+  if Address = '' then
+    exit;
+
+  Problem := CheckCentralAdmin(Address, Normalized, Foreign);
+  if (Problem = '') and Foreign and (ExpandConstant('{param:AllowOtherCentralAdmin|}') <> '1') then
+    Problem := ForeignCentralAdminMessage(Normalized) +
+      #13#10 + 'Za tiho pokretanje dodajte /AllowOtherCentralAdmin=1.';
+  if Problem <> '' then
+  begin
+    Log('Central admin address refused: ' + Problem);
+    SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
+    Result := False;
+  end;
 end;
 
 procedure InitializeWizard;
@@ -883,11 +932,7 @@ begin
     'Gateway od njega dobija licencu. Ako niste dobili drugu adresu, ostavite podrazumevanu.'
   );
   CentralAdminPage.Add('Adresa:', False);
-  CentralAdminPage.Values[0] := ExpandConstant('{param:CentralAdminUrl|}');
-  if CentralAdminPage.Values[0] = '' then
-    CentralAdminPage.Values[0] := ExistingCentralAdminUrl;
-  if CentralAdminPage.Values[0] = '' then
-    CentralAdminPage.Values[0] := '{#CentralAdminUrl}';
+  CentralAdminPage.Values[0] := EffectiveCentralAdminUrl;
 
   AddressPage := CreateCustomPage(
     wpInfoAfter,

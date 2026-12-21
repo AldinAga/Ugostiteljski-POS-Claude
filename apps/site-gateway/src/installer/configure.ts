@@ -3,7 +3,7 @@
  * firewall, ACL, `.env`). Inno Setup only copies files and runs this with the bundled node.exe:
  *
  *   node configure.js --app <app> --root <root> --version <v> [--upgrade]
- *                     [--central-admin-url <url> [--production]]
+ *                     [--central-admin-url <url>]
  *   node configure.js --uninstall --app <app> --root <root>
  *
  * Every command, exit code and stderr goes to `{root}\logs\install.log`. On any failure one
@@ -27,6 +27,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pointCurrentAt } from '../update/update-installer.js';
+import { checkCentralAdminUrl, parseInstallerDefaults } from './central-admin-url.js';
 import { FIREWALL_RULE_NAME, GATEWAY_PORT, LOCAL_SERVICE_SID, SERVICE_NAME } from './constants.js';
 
 // The pure builders below produce Windows paths whatever OS the tests run on.
@@ -70,51 +71,28 @@ function envLiteral(key: string, value: string): string {
 }
 
 /**
- * Why the address typed in the wizard is not acceptable, or null. The same rules as
- * centralAdminUrlProblem in installer/build.mjs (shared case table in
- * installer/central-admin-url.test.mjs) and CentralAdminUrlProblem in gateway.iss; the text is
- * shown to the owner, so it is Serbian.
+ * Everything configure.js can decide before it touches the machine, from the text of
+ * installer-defaults.json and the address from the wizard (`--central-admin-url`, undefined when
+ * none was typed). The build environment comes only from the defaults file, never from a flag.
+ * Pure, so it is tested on every OS; the rules themselves live in central-admin-url.ts.
  */
-export function centralAdminUrlProblem(
-  value: string,
-  opts: { production: boolean }
-): string | null {
-  const { production } = opts;
-  let url: URL;
-  try {
-    url = new URL(value.trim());
-  } catch {
-    return 'nije ispravna adresa';
+export function prepareInstallEnv(
+  defaultsText: string,
+  typedUrl: string | undefined,
+  existingEnv: string,
+  paths: EnvPaths
+): { ok: true; envText: string } | { ok: false; problem: string } {
+  const { buildEnv, env } = parseInstallerDefaults(defaultsText);
+  const typed = typedUrl?.trim();
+  let centralAdminUrl: string | undefined;
+  if (typed) {
+    const checked = checkCentralAdminUrl(typed, buildEnv);
+    if (!checked.ok) {
+      return { ok: false, problem: `Adresa Centralnog Admina ${checked.problem}: „${typed}”.` };
+    }
+    centralAdminUrl = checked.url;
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && !production))
-    return production ? 'mora počinjati sa https://' : 'mora počinjati sa http:// ili https://';
-  if (url.username || url.password) return 'ne sme sadržati korisničko ime ni lozinku';
-  if (url.pathname !== '/' || url.search || url.hash) return 'mora biti adresa bez putanje';
-  if (!production) return null;
-  // Positive list: a forbidden-suffix list is bypassed by "nas.local." (trailing dot) and the like.
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  const labels = host.split('.');
-  if (labels.includes('')) return 'nije ispravno ime domena';
-  if (labels.some((label) => label === 'stg' || label === 'staging'))
-    return 'je adresa probnog (staging) okruženja';
-  if (host !== 'admin.ald1n.com' && !host.endsWith('.ald1n.com'))
-    return 'nije adresa sa domena ald1n.com';
-  return null;
-}
-
-/**
- * The wizard's address as configure.js uses it: undefined when none was typed, otherwise the
- * normalized value or the Serbian reason it was refused. Pure, so it is tested on every OS.
- */
-export function centralAdminChoice(
-  typed: string | undefined,
-  production: boolean
-): { url?: string; problem?: string } {
-  const value = typed?.trim();
-  if (!value) return {};
-  const reason = centralAdminUrlProblem(value, { production });
-  if (reason) return { problem: `Adresa Centralnog Admina ${reason}: „${value}”.` };
-  return { url: value.replace(/\/+$/, '') };
+  return { ok: true, envText: mergeEnv(existingEnv, env, paths, { centralAdminUrl }) };
 }
 
 /** The root keyset may arrive as JSON (the output of /v1/keys); the gateway accepts base64 of it. */
@@ -829,7 +807,6 @@ export async function main(
         upgrade: { type: 'boolean' },
         uninstall: { type: 'boolean' },
         'central-admin-url': { type: 'string' },
-        production: { type: 'boolean' },
       },
       strict: true,
     });
@@ -854,21 +831,19 @@ export async function main(
     if (!existsSync(installDir)) return fail(`Nedostaje folder verzije: ${installDir}.`);
 
     // Everything that can be checked without changing the machine is checked first.
-    const defaults = JSON.parse(
-      readFileSync(path.join(installDir, 'installer-defaults.json'), 'utf8')
-    ) as EnvDefaults;
     // The wizard always passes the address the owner confirmed (prefilled from .env on an upgrade),
     // so it replaces the .env value; a refused address stops here, before the machine changes.
-    const choice = centralAdminChoice(values['central-admin-url'], values.production === true);
-    if (choice.problem) return fail(choice.problem);
+    // Whether this is a production Setup is read from the defaults file the build wrote.
     const envPath = path.join(root, '.env');
     const existing = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
-    const envText = mergeEnv(
+    const prepared = prepareInstallEnv(
+      readFileSync(path.join(installDir, 'installer-defaults.json'), 'utf8'),
+      values['central-admin-url'],
       existing,
-      defaults,
-      { root, version },
-      { centralAdminUrl: choice.url }
+      { root, version }
     );
+    if (!prepared.ok) return fail(prepared.problem);
+    const envText = prepared.envText;
     const upgrade = values.upgrade === true;
 
     // The ACL goes first so the secrets written below are never world-readable.

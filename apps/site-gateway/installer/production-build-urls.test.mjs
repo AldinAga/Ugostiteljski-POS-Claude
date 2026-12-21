@@ -17,7 +17,7 @@ import { LicenceClient } from '../src/licensing/licence-client.ts';
 import { LicenceManager, parseRootKeySet } from '../src/licensing/licence-manager.ts';
 import { LicenceStore } from '../src/licensing/licence-store.ts';
 import { ParentDouble } from '../src/test-support/parent-double.ts';
-import { isccArgs, readInputs } from './build.mjs';
+import { installerDefaultsJson, isccArgs, readInputs } from './build.mjs';
 
 // docs/deploy/produkcija-ald1n.md: Centralni Admin is admin.<domain>; staging is *.stg.<domain>
 // or the NAS on the LAN (plain http, only with the staging-only insecure flag).
@@ -175,46 +175,56 @@ describe('a staging parent cannot be reached from a production install', () => {
   });
 
   // build.mjs knows a production build (UGPOS_BUILD_ENV=production): there the Centralni Admin
-  // address must be https and must not be a staging or LAN host.
+  // address must be a public https host, never a staging or LAN one. The rules themselves are
+  // tested in central-admin-url.test.mjs; here only that the build applies them.
   it('a production build refuses the staging https host', () => {
-    expect(() =>
-      readInputs({
-        ...base,
-        UGPOS_BUILD_ENV: 'production',
-        UGPOS_CENTRAL_ADMIN_URL: STAGING_HTTPS_URL,
-      })
-    ).toThrow(/UGPOS_CENTRAL_ADMIN_URL is a staging host/);
+    expect(() => readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: STAGING_HTTPS_URL })).toThrow(
+      /UGPOS_CENTRAL_ADMIN_URL je adresa probnog \(staging\)/
+    );
   });
 
   it.each(['https://nas.local.', 'https://localhost.', 'https://192.168.1.199'])(
-    'a production build refuses %s (not an ald1n.com address)',
+    'a production build refuses %s (not a public host)',
     (url) => {
       expect(() => readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: url })).toThrow(
-        /UGPOS_CENTRAL_ADMIN_URL is not an ald1n\.com address/
+        /UGPOS_CENTRAL_ADMIN_URL/
       );
     }
   );
 
   it('a production build refuses a plain-http LAN parent', () => {
-    expect(() =>
-      readInputs({
-        ...base,
-        UGPOS_BUILD_ENV: 'production',
-        UGPOS_CENTRAL_ADMIN_URL: STAGING_LAN_URL,
-      })
-    ).toThrow(/UGPOS_CENTRAL_ADMIN_URL must be https/);
+    expect(() => readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: STAGING_LAN_URL })).toThrow(
+      /UGPOS_CENTRAL_ADMIN_URL mora počinjati sa https/
+    );
   });
 
-  it('a production build needs an address, and a mistyped UGPOS_BUILD_ENV is refused', () => {
-    expect(() => readInputs(base)).toThrow(/UGPOS_CENTRAL_ADMIN_URL is required/);
+  it('a production build accepts only https', () => {
+    expect(() =>
+      readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: 'http://admin.ald1n.com' })
+    ).toThrow(/https/);
+    expect(
+      readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: 'https://admin.ald1n.com/' }).defaults
+        .CENTRAL_ADMIN_URL
+    ).toBe(PROD_URL);
+  });
+
+  it('UGPOS_BUILD_ENV is required: unset or mistyped fails the build, it never means staging', () => {
+    const { UGPOS_BUILD_ENV: _drop, ...unset } = base;
+    expect(() => readInputs({ ...unset, UGPOS_CENTRAL_ADMIN_URL: PROD_URL })).toThrow(
+      /UGPOS_BUILD_ENV is required/
+    );
     expect(() =>
       readInputs({ ...base, UGPOS_BUILD_ENV: 'prod', UGPOS_CENTRAL_ADMIN_URL: PROD_URL })
-    ).toThrow(/UGPOS_BUILD_ENV/);
+    ).toThrow(/UGPOS_BUILD_ENV must be/);
+    expect(() => readInputs({ ...base, UGPOS_BUILD_ENV: '  ' })).toThrow(/UGPOS_BUILD_ENV/);
+  });
+
+  it('a production build needs an address', () => {
+    expect(() => readInputs(base)).toThrow(/UGPOS_CENTRAL_ADMIN_URL is required/);
   });
 
   it('a staging build without an address never gets a production one from the installer', () => {
-    const { UGPOS_BUILD_ENV: _drop, ...stagingBase } = base;
-    const inputs = readInputs(stagingBase);
+    const inputs = readInputs({ ...base, UGPOS_BUILD_ENV: 'staging' });
     expect(inputs.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_URL/);
     const args = isccArgs({ ...inputs, version: '1.4.0', stageDir: 'C:\\o\\stage' });
     expect(args.join(' ')).not.toMatch(/CentralAdminUrl|ProductionBuild/);
@@ -224,18 +234,21 @@ describe('a staging parent cannot be reached from a production install', () => {
     expect(iss).not.toMatch(/#define CentralAdminUrl "[^"]/);
   });
 
-  it('a production build tells the installer its address and that it is a production Setup', () => {
+  it('a production build tells the installer its address; the environment travels in the defaults file', () => {
     const inputs = readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: PROD_URL });
     const args = isccArgs({ ...inputs, version: '1.4.0', stageDir: 'C:\\o\\stage' });
     expect(args).toContain(`/DCentralAdminUrl=${PROD_URL}`);
-    expect(args).toContain('/DProductionBuild=1');
+    expect(args.join(' ')).not.toMatch(/ProductionBuild/);
+    expect(JSON.parse(installerDefaultsJson(inputs)).BUILD_ENV).toBe('production');
   });
 
-  it('a staging build (no UGPOS_BUILD_ENV) still accepts the staging hosts', () => {
-    const { UGPOS_BUILD_ENV: _drop, ...stagingBase } = base;
-    expect(
-      readInputs({ ...stagingBase, UGPOS_CENTRAL_ADMIN_URL: STAGING_LAN_URL }).defaults
-        .CENTRAL_ADMIN_URL
-    ).toBe(STAGING_LAN_URL);
+  it('a staging build still accepts the staging hosts', () => {
+    const inputs = readInputs({
+      ...base,
+      UGPOS_BUILD_ENV: 'staging',
+      UGPOS_CENTRAL_ADMIN_URL: STAGING_LAN_URL,
+    });
+    expect(inputs.defaults.CENTRAL_ADMIN_URL).toBe(STAGING_LAN_URL);
+    expect(JSON.parse(installerDefaultsJson(inputs)).BUILD_ENV).toBe('staging');
   });
 });

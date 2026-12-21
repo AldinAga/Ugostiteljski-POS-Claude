@@ -148,6 +148,16 @@ verifiable licence), `ENTITLEMENT_EXPIRED`, `ENTITLEMENT_SUSPENDED`,
 for this installation, the gateway must be paired again as a new one). In every
 locked state the allow-list (`ENTITLEMENT_HARD_LOCK_ACTIONS`) keeps working.
 
+The `403 installation_revoked` answer is not signed, so one of them is not trusted: a
+mis-set `CENTRAL_ADMIN_URL` (a parent that does not know this installation) would lock
+the till for good. The gateway locks only after **3 such answers in a row spread over
+more than 1 hour** (heartbeats run every 5 minutes, so a really revoked installation
+locks about an hour after the first answer). Any other answer from the parent resets the
+count; it is kept in memory, so a restart starts it again. Until then the till works and
+the last refresh error says the installation is reported as revoked and to check the
+address. The protocol has no signed revocation yet; if Centralni admin gets one, the
+gateway could lock at once on a verified one.
+
 ## Health Endpoints
 
 - `GET /live` — liveness probe (process is running)
@@ -297,29 +307,54 @@ also picks up the parent's `node_modules/@types`. The first build takes about
 | `UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` | no       | `EMPLOYEE_ASSERTION_PUBLIC_KEY`         |
 | `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | no       | `UPDATE_TRUSTED_PUBLIC_KEY`             |
 | `UGPOS_SIGN_COMMAND`                  | no       | Authenticode signing (see below)        |
-| `UGPOS_BUILD_ENV`                     | no       | `production` or `staging` (default)     |
+| `UGPOS_BUILD_ENV`                     | yes      | `production` or `staging`, no default   |
 
-`UGPOS_BUILD_ENV=production` makes `UGPOS_CENTRAL_ADMIN_URL` mandatory and accepts only an https
-address without path or credentials on `admin.ald1n.com` or another `*.ald1n.com` name without a
-`stg`/`staging` label (a trailing dot is ignored). A staging build without an address leaves the
-wizard field empty.
+`UGPOS_BUILD_ENV` must be set to exactly `production` or `staging`; the build fails otherwise (an
+unset or mistyped value never means staging). It is written to `installer-defaults.json` as
+`BUILD_ENV`, and `configure.js` and Setup's address check read it from there. No flag says "production".
+
+`production` makes `UGPOS_CENTRAL_ADMIN_URL` mandatory and accepts only an https address of a
+**public** host: no IP address, `localhost`, `.local`/`.lan`/`.internal` or single-label name, no
+credentials, path, query or fragment, and no `stg`/`staging` label. The trust lies in the pinned root
+key set, not in the domain, so a host outside `ald1n.com` is allowed but needs confirmation (below).
+`staging` keeps its looser rules (http, LAN hosts). The address is stored normalized: host in lower
+case, no trailing dot (Node's TLS does not match a host with one), no default port, no trailing
+slash. A staging build without an address leaves the wizard field empty.
+
+The rules exist once, in `src/installer/central-admin-url.ts`. `build.mjs` imports it as source (Node 22.18
+or newer strips the types), `configure.js` uses it, and Setup runs the compiled
+`check-central-admin-url.js` with its bundled `node.exe`; `gateway.iss` has no rules of its own.
 
 Setup.exe asks for the Centralni Admin address in one wizard step that is always shown. Prefill, in
 order: `/CentralAdminUrl=<url>` on the command line, the address already in the installed `.env`
-(an empty `CENTRAL_ADMIN_URL=` counts as none), the build's address. What the step holds is written
-to `.env`, so this is also how the address is changed later (run Setup again, or
-`/CentralAdminUrl=` in a silent run). A production Setup applies the production rules to it, so a
-staging address left in `.env` blocks the upgrade until it is changed.
+(an empty `CENTRAL_ADMIN_URL=` counts as none; single or double quotes around it are removed), the
+build's address. What the step holds is written to `.env`, so this is also how the address is changed
+later (run Setup again, or `/CentralAdminUrl=` in a silent run). A production Setup applies the
+production rules to it, so a staging address left in `.env` blocks the upgrade until it is changed.
 
-#### Manual check of the wizard (Windows Sandbox, production Setup.exe)
+For a host outside `ald1n.com` the wizard shows "Adresa nije admin.ald1n.com. Nastavi samo ako je to
+namerno." and goes on only after a Yes. In a `/SILENT` or `/VERYSILENT` run the address is checked in
+`InitializeSetup`, before the service is stopped or a file is copied; a refused address ends Setup
+with exit code 1, and a host outside `ald1n.com` is accepted only with `/AllowOtherCentralAdmin=1`.
 
-The Pascal copy of the rules in `installer/gateway.iss` is not run by any test. Try, on a clean
-Sandbox: the step shows `https://admin.ald1n.com`; `http://admin.ald1n.com`,
-`https://admin.stg.ald1n.com`, `https://nas.local.`, `https://192.168.1.199`, an address with a path
-and one with `user@` are refused with a message; after install `.env` has the typed value; running
-Setup again shows the `.env` value, and changing it changes `.env`; with `CENTRAL_ADMIN_URL=https://x.stg.ald1n.com`
-in `.env` the upgrade stops at the step; `/VERYSILENT /CentralAdminUrl=https://nas.local.` exits 4
-with a Serbian line in `logs\install-last-error.txt`.
+#### What the tests cover, and the manual Windows check
+
+CI runs on Ubuntu only. The address rules, the normalization, the `installer-defaults.json` parsing and
+`prepareInstallEnv` (what `configure.js` decides before it touches the machine) are pure and tested on
+every OS (`installer/central-admin-url.test.mjs`, `installer/production-build-urls.test.mjs`). The CLI
+tests of `configure.js` (`src/installer/configure.test.ts`, "CLI") run only on Windows, and the Pascal
+in `installer/gateway.iss` is not run by any test. A Windows run (the CLI tests, plus the sandbox
+check below) covers them before a release.
+
+Manual check on a clean Windows Sandbox with a production Setup.exe: the step shows
+`https://admin.ald1n.com`; `http://admin.ald1n.com`, `https://admin.stg.ald1n.com`,
+`https://nas.local.`, `https://192.168.1.199`, an address with a path and one with `user@` are refused
+with a message; `https://admin.example.rs` asks for confirmation; after install `.env` has the typed
+value; running Setup again shows the `.env` value (also when it is in double quotes), and changing it
+changes `.env`; with `CENTRAL_ADMIN_URL=https://x.stg.ald1n.com` in `.env` the upgrade stops at the
+step; `/VERYSILENT /CentralAdminUrl=https://nas.local.` exits 1 before the service is touched;
+`/VERYSILENT /CentralAdminUrl=https://admin.example.rs` exits 1 and the same with
+`/AllowOtherCentralAdmin=1` installs.
 
 Without one of the two required values the build refuses to start. Missing
 optional values are listed in the first build step ("inputs and toolchain

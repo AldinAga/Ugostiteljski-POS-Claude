@@ -109,6 +109,12 @@ const MSG_UNAUTHENTICATED =
   'Centralni admin nije prihvatio potpis gateway-a. Proverite da li sat gateway-a tačno ' +
   'pokazuje vreme (dozvoljeno odstupanje je 5 minuta).';
 const MSG_REVOKED = 'Instalacija je opozvana u Centralnom adminu.';
+const MSG_REVOKED_UNCONFIRMED =
+  'Centralni admin javlja da je instalacija opozvana. Gateway se zaključava tek ako se to ' +
+  'ponovi u narednom satu; proverite da je CENTRAL_ADMIN_URL ispravan.';
+/** Unsigned "installation_revoked" answers needed in a row, and the time they must span. */
+export const REVOCATION_CONFIRM_COUNT = 3;
+export const REVOCATION_CONFIRM_SPAN_MS = 60 * 60 * 1000;
 
 /**
  * CENTRAL_ADMIN_ROOT_KEYSET: the key set an operator pins at install time. Accepts what
@@ -244,6 +250,8 @@ export class LicenceManager {
   private lastLicenceFetchAt = 0;
   private lastKeySyncAt = 0;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  // shortcut: in memory, so a restart restarts the count; persist it (a column) if restarts turn out to be frequent.
+  private revocationVerdicts: { firstAt: number; count: number } | null = null;
 
   constructor(options: LicenceManagerOptions) {
     this.store = options.store;
@@ -638,11 +646,31 @@ export class LicenceManager {
     if (err instanceof ParentRefusal) {
       this.reachable = true;
       if (err.code === 'installation_revoked') {
-        this.store.markRevoked(at);
-        this.store.recordRefresh(at, MSG_REVOKED, true);
-        this.logger.error('Centralni admin reports this installation as revoked; hard lock');
+        // The refusal body is not signed: a mis-set CENTRAL_ADMIN_URL (another parent that does
+        // not know this installation) would otherwise lock the till for good on one answer.
+        // The lock needs REVOCATION_CONFIRM_COUNT consecutive verdicts spread over more than
+        // REVOCATION_CONFIRM_SPAN_MS; any other answer from the parent starts the count again.
+        const nowMs = this.now().getTime();
+        const seen = this.revocationVerdicts ?? { firstAt: nowMs, count: 0 };
+        seen.count += 1;
+        this.revocationVerdicts = seen;
+        if (
+          seen.count >= REVOCATION_CONFIRM_COUNT &&
+          nowMs - seen.firstAt > REVOCATION_CONFIRM_SPAN_MS
+        ) {
+          this.store.markRevoked(at);
+          this.store.recordRefresh(at, MSG_REVOKED, true);
+          this.logger.error('Centralni admin reports this installation as revoked; hard lock');
+          return;
+        }
+        this.store.recordRefresh(at, MSG_REVOKED_UNCONFIRMED, true);
+        this.logger.warn(
+          { verdicts: seen.count },
+          'Centralni admin reported this installation as revoked; waiting for confirmation before locking'
+        );
         return;
       }
+      this.revocationVerdicts = null;
       const message =
         err.code === 'request_unauthenticated'
           ? MSG_UNAUTHENTICATED
@@ -695,6 +723,7 @@ export class LicenceManager {
     try {
       const answer = await this.client.heartbeat(auth, this.version);
       this.reachable = true;
+      this.revocationVerdicts = null;
       const serverTime = normalizeServerTime(answer.serverTime);
       if (serverTime) this.recordServerTime(serverTime);
       this.store.recordRefresh(at, null, true);
@@ -723,6 +752,7 @@ export class LicenceManager {
       const held = this.store.getEnvelope()?.payload?.revision ?? null;
       const answer = await this.client.getLicence(auth, held);
       this.reachable = true;
+      this.revocationVerdicts = null;
       this.lastLicenceFetchAt = this.now().getTime();
       if (answer.status === 'not_modified') {
         this.store.recordRefresh(at, null, true);

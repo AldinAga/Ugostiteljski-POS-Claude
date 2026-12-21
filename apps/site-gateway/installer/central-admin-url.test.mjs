@@ -1,76 +1,195 @@
-// The Centralni Admin address rules exist twice in JavaScript (build.mjs for the build, configure.ts
-// for the wizard value) and once in Pascal (gateway.iss). This table keeps the two JavaScript copies
-// identical, and runs on every OS (the CLI tests in configure.test.ts are Windows-only); the Pascal
-// copy is checked by hand, see "Manual check of the wizard" in the gateway README.
+// The Centralni Admin address rules exist ONCE (src/installer/central-admin-url.ts). build.mjs,
+// configure.js and Setup's check (check-central-admin-url.js) all call it; gateway.iss has no rules
+// of its own. Everything here is pure and runs on every OS, so the Ubuntu CI covers it. The CLI
+// tests of configure.js (configure.test.ts) are Windows-only; see "Manual check of the wizard"
+// in the gateway README for what a Windows run adds.
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { checkLine } from '../src/installer/check-central-admin-url.ts';
 import {
-  centralAdminChoice,
-  centralAdminUrlProblem as forConfigure,
-  mergeEnv,
-} from '../src/installer/configure.ts';
-import { centralAdminUrlProblem as forBuild } from './build.mjs';
+  checkCentralAdminUrl,
+  parseBuildEnv,
+  parseInstallerDefaults,
+} from '../src/installer/central-admin-url.ts';
+import { mergeEnv, prepareInstallEnv } from '../src/installer/configure.ts';
+import { installerDefaultsJson, readInputs } from './build.mjs';
 
-// [address, acceptable in production, acceptable outside production]
+// [address, production: normalized address or null, staging: normalized address or null, foreign in production]
 const CASES = [
-  ['https://admin.ald1n.com', true, true],
-  ['https://admin.ald1n.com/', true, true],
-  ['https://admin.ald1n.com:8443', true, true],
-  ['https://admin.ald1n.com.', true, true],
-  ['https://ADMIN.ald1n.com', true, true],
-  ['https://pos.ald1n.com', true, true],
-  ['http://admin.ald1n.com', false, true],
-  ['http://192.168.1.199:3100', false, true],
-  ['https://admin.stg.ald1n.com', false, true],
-  ['https://admin.stg.ald1n.com.', false, true],
-  ['https://staging.ald1n.com', false, true],
-  ['https://ald1n.com', false, true],
-  ['https://evil-ald1n.com', false, true],
-  ['https://admin.ald1n.com.evil.com', false, true],
-  ['https://a..ald1n.com', false, true],
-  ['https://nas.local', false, true],
-  ['https://nas.local.', false, true],
-  ['https://nas.lan.', false, true],
-  ['https://localhost', false, true],
-  ['https://localhost.', false, true],
-  ['https://admin', false, true],
-  ['https://203.0.113.7', false, true],
-  ['https://10.0.0.5', false, true],
-  ['https://192.168.1.199', false, true],
-  ['https://127.0.0.1', false, true],
-  ['https://[::1]', false, true],
-  ['https://user:pw@admin.ald1n.com', false, false],
-  ['https://admin.ald1n.com/api', false, false],
-  ['https://admin.ald1n.com/?x=1', false, false],
-  ['https://admin.ald1n.com/#x', false, false],
-  ['ftp://admin.ald1n.com', false, false],
-  ['admin.ald1n.com', false, false],
-  ['', false, false],
+  // Accepted, and what is stored.
+  ['https://admin.ald1n.com', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
+  ['https://admin.ald1n.com/', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
+  ['https://ADMIN.Ald1n.com', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
+  ['https://admin.ald1n.com.', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
+  ['https://admin.ald1n.com:443', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
+  [
+    'https://admin.ald1n.com:8443',
+    'https://admin.ald1n.com:8443',
+    'https://admin.ald1n.com:8443',
+    false,
+  ],
+  ['  https://admin.ald1n.com  ', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
+  ['https://ald1n.com', 'https://ald1n.com', 'https://ald1n.com', false],
+  // Trust lies in the pinned key, not the domain: any public https host is allowed, with a warning.
+  ['https://admin.example.rs', 'https://admin.example.rs', 'https://admin.example.rs', true],
+  ['https://evil-ald1n.com', 'https://evil-ald1n.com', 'https://evil-ald1n.com', true],
+  [
+    'https://admin.ald1n.com.evil.com',
+    'https://admin.ald1n.com.evil.com',
+    'https://admin.ald1n.com.evil.com',
+    true,
+  ],
+  // Staging rules: http and LAN hosts, the trailing dot is still dropped.
+  ['http://admin.ald1n.com', null, 'http://admin.ald1n.com', false],
+  ['http://admin.ald1n.com:80', null, 'http://admin.ald1n.com', false],
+  ['http://192.168.1.199:3100', null, 'http://192.168.1.199:3100', false],
+  ['https://admin.stg.ald1n.com', null, 'https://admin.stg.ald1n.com', false],
+  ['https://admin.stg.ald1n.com.', null, 'https://admin.stg.ald1n.com', false],
+  ['https://staging.ald1n.com', null, 'https://staging.ald1n.com', false],
+  ['https://nas.local', null, 'https://nas.local', false],
+  ['https://nas.local.', null, 'https://nas.local', false],
+  ['https://nas.lan.', null, 'https://nas.lan', false],
+  ['https://localhost', null, 'https://localhost', false],
+  ['https://localhost.', null, 'https://localhost', false],
+  ['https://admin', null, 'https://admin', false],
+  ['https://203.0.113.7', null, 'https://203.0.113.7', false],
+  ['https://10.0.0.5', null, 'https://10.0.0.5', false],
+  ['https://192.168.1.199', null, 'https://192.168.1.199', false],
+  ['https://127.0.0.1', null, 'https://127.0.0.1', false],
+  ['https://127.1', null, 'https://127.0.0.1', false],
+  ['https://[::1]', null, 'https://[::1]', false],
+  ['https://sub.localhost', null, 'https://sub.localhost', false],
+  ['https://printer.home.arpa', null, 'https://printer.home.arpa', false],
+  ['https://admin.internal', null, 'https://admin.internal', false],
+  // Never acceptable.
+  ['https://a..ald1n.com', null, null, false],
+  ['https://user:pw@admin.ald1n.com', null, null, false],
+  ['https://admin.ald1n.com/api', null, null, false],
+  ['https://admin.ald1n.com//', null, null, false],
+  ['https://admin.ald1n.com/?x=1', null, null, false],
+  ['https://admin.ald1n.com?', null, null, false],
+  ['https://admin.ald1n.com/#x', null, null, false],
+  ['https://admin.ald1n.com#', null, null, false],
+  ['ftp://admin.ald1n.com', null, null, false],
+  ['admin.ald1n.com', null, null, false],
+  ['', null, null, false],
 ];
 
-describe('centralAdminUrlProblem', () => {
-  for (const [address, production, other] of CASES) {
-    it(`${JSON.stringify(address)}: production ${production}, otherwise ${other}`, () => {
-      for (const problem of [forBuild, forConfigure]) {
-        expect(problem(address, { production: true }) === null).toBe(production);
-        expect(problem(address, { production: false }) === null).toBe(other);
-      }
+describe('checkCentralAdminUrl', () => {
+  for (const [address, production, staging, foreign] of CASES) {
+    it(`${JSON.stringify(address)}: production ${production}, staging ${staging}`, () => {
+      const prod = checkCentralAdminUrl(address, 'production');
+      expect(prod.ok ? prod.url : null).toBe(production);
+      if (prod.ok) expect(prod.foreign).toBe(foreign);
+      else expect(prod.problem).toEqual(expect.any(String));
+      const stg = checkCentralAdminUrl(address, 'staging');
+      expect(stg.ok ? stg.url : null).toBe(staging);
+      // The foreign warning belongs to production; a staging build never asks.
+      if (stg.ok) expect(stg.foreign).toBe(false);
     });
   }
-});
 
-describe('centralAdminChoice', () => {
-  it('passes nothing through when nothing was typed', () => {
-    expect(centralAdminChoice(undefined, true)).toEqual({});
-    expect(centralAdminChoice('  ', true)).toEqual({});
+  it('a production build accepts only https; the same address over http is a staging-only thing', () => {
+    expect(checkCentralAdminUrl('http://admin.ald1n.com', 'production')).toMatchObject({
+      ok: false,
+      problem: expect.stringMatching(/https/),
+    });
+    expect(checkCentralAdminUrl('http://admin.ald1n.com', 'staging').ok).toBe(true);
   });
 
-  it('normalizes an accepted address and names the reason for a refused one', () => {
-    expect(centralAdminChoice(' https://admin.ald1n.com/ ', true)).toEqual({
+  it('a trailing-dot host is stored without the dot (Node TLS does not match one)', () => {
+    expect(checkCentralAdminUrl('https://admin.ald1n.com.', 'production')).toMatchObject({
       url: 'https://admin.ald1n.com',
     });
-    expect(centralAdminChoice('https://admin.stg.ald1n.com', true).problem).toMatch(/staging/);
-    expect(centralAdminChoice('https://nas.local.', true).problem).toMatch(/ald1n\.com/);
-    expect(centralAdminChoice('https://nas.local.', false).url).toBe('https://nas.local.');
+  });
+});
+
+describe('the build environment is never a default', () => {
+  it('parseBuildEnv takes exactly production or staging', () => {
+    expect(parseBuildEnv('production')).toBe('production');
+    expect(parseBuildEnv('staging')).toBe('staging');
+    for (const bad of [undefined, '', 'prod', 'Production', 'dev']) {
+      expect(() => parseBuildEnv(bad)).toThrow(/BUILD_ENV/);
+    }
+  });
+
+  it('installer-defaults.json carries BUILD_ENV, and a file without it is refused', () => {
+    const inputs = readInputs({
+      UGPOS_CLOUD_API_URL: 'https://pos.ald1n.com',
+      UGPOS_ADMIN_WEB_URL: 'https://pos.ald1n.com',
+      UGPOS_BUILD_ENV: 'production',
+      UGPOS_CENTRAL_ADMIN_URL: 'https://admin.ald1n.com',
+    });
+    const text = installerDefaultsJson(inputs);
+    expect(JSON.parse(text)).toMatchObject({
+      BUILD_ENV: 'production',
+      CENTRAL_ADMIN_URL: 'https://admin.ald1n.com',
+    });
+    const parsed = parseInstallerDefaults(text);
+    expect(parsed.buildEnv).toBe('production');
+    // BUILD_ENV is not an .env key: it must not reach mergeEnv.
+    expect(parsed.env).not.toHaveProperty('BUILD_ENV');
+    expect(() => parseInstallerDefaults('{"CLOUD_API_URL":"https://x.example.rs"}')).toThrow(
+      /BUILD_ENV/
+    );
+    expect(() => parseInstallerDefaults('{"BUILD_ENV":"prod"}')).toThrow(/BUILD_ENV/);
+    expect(() => parseInstallerDefaults('[]')).toThrow();
+  });
+});
+
+describe('prepareInstallEnv (what configure.js decides before it touches the machine)', () => {
+  const paths = { root: 'C:\\Gateway', version: '1.4.0' };
+  const defaults = (buildEnv, extra = {}) =>
+    JSON.stringify({ BUILD_ENV: buildEnv, CLOUD_API_URL: 'https://pos.ald1n.com', ...extra });
+  const valueOf = (text, key) =>
+    text
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith(`${key}=`))
+      .map((line) => line.slice(key.length + 1));
+
+  it('a production Setup (from installer-defaults.json alone) accepts only https', () => {
+    const prod = prepareInstallEnv(defaults('production'), 'http://admin.ald1n.com', '', paths);
+    expect(prod).toMatchObject({ ok: false, problem: expect.stringMatching(/https/) });
+    const staging = prepareInstallEnv(defaults('staging'), 'http://admin.ald1n.com', '', paths);
+    expect(staging.ok).toBe(true);
+  });
+
+  it('a production Setup refuses an IP, localhost and a path, and names the typed address', () => {
+    for (const bad of ['https://10.0.0.5', 'https://localhost', 'https://admin.ald1n.com/x']) {
+      const result = prepareInstallEnv(defaults('production'), bad, '', paths);
+      expect(result.ok).toBe(false);
+      expect(result.problem).toContain(bad);
+      expect(result.problem).toMatch(/^Adresa Centralnog Admina /);
+    }
+  });
+
+  it('writes the normalized address over the one in .env and the build default, once', () => {
+    const result = prepareInstallEnv(
+      defaults('production', { CENTRAL_ADMIN_URL: 'https://baked.ald1n.com' }),
+      ' https://Admin.ald1n.com./ ',
+      'CENTRAL_ADMIN_URL=https://old.ald1n.com\nOWNER=1\n',
+      paths
+    );
+    expect(result.ok).toBe(true);
+    expect(valueOf(result.envText, 'CENTRAL_ADMIN_URL')).toEqual(['https://admin.ald1n.com']);
+    expect(result.envText).toContain('OWNER=1');
+    expect(result.envText).not.toContain('BUILD_ENV');
+  });
+
+  it('without an address from the wizard the .env value stays', () => {
+    const result = prepareInstallEnv(
+      defaults('production', { CENTRAL_ADMIN_URL: 'https://baked.ald1n.com' }),
+      undefined,
+      'CENTRAL_ADMIN_URL=https://old.ald1n.com\n',
+      paths
+    );
+    expect(valueOf(result.envText, 'CENTRAL_ADMIN_URL')).toEqual(['https://old.ald1n.com']);
+  });
+
+  it('a defaults file without BUILD_ENV is an error, not a staging Setup', () => {
+    expect(() =>
+      prepareInstallEnv('{"CLOUD_API_URL":"https://x.example.rs"}', undefined, '', paths)
+    ).toThrow(/BUILD_ENV/);
   });
 });
 
@@ -93,15 +212,6 @@ describe('mergeEnv and the Centralni Admin address', () => {
     expect(out).toContain('OWNER=1');
   });
 
-  it('without a wizard address the value in .env stays', () => {
-    const out = mergeEnv(
-      'CENTRAL_ADMIN_URL=https://old.ald1n.com\n',
-      { CENTRAL_ADMIN_URL: 'https://baked.ald1n.com' },
-      paths
-    );
-    expect(valueOf(out, 'CENTRAL_ADMIN_URL')).toEqual(['https://old.ald1n.com']);
-  });
-
   it('an empty CENTRAL_ADMIN_URL= counts as absent', () => {
     for (const blank of ['CENTRAL_ADMIN_URL=', "CENTRAL_ADMIN_URL=''", 'CENTRAL_ADMIN_URL=   ']) {
       const out = mergeEnv(
@@ -111,5 +221,53 @@ describe('mergeEnv and the Centralni Admin address', () => {
       );
       expect(valueOf(out, 'CENTRAL_ADMIN_URL')).toEqual(['https://baked.ald1n.com']);
     }
+  });
+});
+
+describe('check-central-admin-url (the line gateway.iss reads)', () => {
+  const production = JSON.stringify({ BUILD_ENV: 'production' });
+  const staging = JSON.stringify({ BUILD_ENV: 'staging' });
+
+  it('says ok with the normalized address and whether the host is foreign', () => {
+    expect(checkLine(production, 'https://Admin.ald1n.com./')).toBe(
+      'ok\thttps://admin.ald1n.com\t0'
+    );
+    expect(checkLine(production, 'https://admin.example.rs')).toBe(
+      'ok\thttps://admin.example.rs\t1'
+    );
+    expect(checkLine(staging, 'http://192.168.1.199:3100')).toBe(
+      'ok\thttp://192.168.1.199:3100\t0'
+    );
+  });
+
+  it('says error with a Serbian reason for a refused address, an empty one and a broken file', () => {
+    expect(checkLine(production, 'http://admin.ald1n.com')).toMatch(/^error\tAdresa .*https/);
+    expect(checkLine(production, '  ')).toMatch(/^error\t/);
+    expect(checkLine('', 'https://admin.ald1n.com')).toMatch(/^error\t.*BUILD_ENV|^error\t.*JSON/);
+    expect(checkLine('{}', 'https://admin.ald1n.com')).toMatch(/^error\t.*BUILD_ENV/);
+  });
+});
+
+describe('gateway.iss', () => {
+  const bytes = fs.readFileSync(new URL('./gateway.iss', import.meta.url));
+
+  // Without a BOM Inno Setup reads the script as ANSI and the Serbian letters break.
+  it('starts with a UTF-8 BOM (EF BB BF)', () => {
+    expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  });
+
+  it('keeps no address rules of its own and passes no production flag', () => {
+    const text = bytes.toString('utf8');
+    expect(text).not.toMatch(/ProductionBuild|IsProductionBuild|--production/);
+    expect(text).not.toMatch(/ald1n\.com'\)|EndsWithText/);
+    expect(text).toMatch(/check-central-admin-url/);
+    expect(text).toMatch(/AllowOtherCentralAdmin/);
+    expect(text).toContain('Adresa nije admin.ald1n.com. Nastavi samo ako je to namerno.');
+  });
+
+  it('reads a BOM and a quoted .env value in one way', () => {
+    const text = bytes.toString('utf8');
+    expect(text).toMatch(/function StripBom/);
+    expect(text).not.toMatch(/#\$EF#\$BB#\$BF\) then\s+Line := Copy/);
   });
 });

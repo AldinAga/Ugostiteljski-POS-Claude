@@ -499,7 +499,7 @@ describe('rootProblem', () => {
 });
 
 // main() drives real Windows-style paths; the installer itself only ever runs on Windows. The
-// platform-independent address logic (centralAdminChoice, mergeEnv overrides) is covered on every OS
+// platform-independent address logic (checkCentralAdminUrl, prepareInstallEnv, mergeEnv overrides) is covered on every OS
 // in installer/central-admin-url.test.mjs; only the end-to-end CLI wiring is Windows-only here.
 describe.skipIf(process.platform !== 'win32')('CLI', () => {
   interface Env {
@@ -511,7 +511,7 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
   type Call = { file: string; args: string[] };
   const VERSION = '1.4.0';
 
-  async function setup(): Promise<Env> {
+  async function setup(buildEnv: 'production' | 'staging' = 'staging'): Promise<Env> {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-cli-'));
     const root = path.join(dir, 'Gateway');
     const app = path.join(dir, 'app');
@@ -520,7 +520,7 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     await fs.writeFile(path.join(app, 'service', `${SERVICE_NAME}.exe`), '');
     await fs.writeFile(
       path.join(root, 'installs', VERSION, 'installer-defaults.json'),
-      JSON.stringify({ CLOUD_API_URL: 'https://api.example.rs' })
+      JSON.stringify({ BUILD_ENV: buildEnv, CLOUD_API_URL: 'https://api.example.rs' })
     );
     return { dir, root, app, envPath: path.join(root, '.env') };
   }
@@ -621,11 +621,11 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
   });
 
   it('central admin address: the wizard value replaces the baked default on a fresh install', async () => {
-    const env = await setup();
+    const env = await setup('production');
     const code = await main(
       [
         ...['--app', env.app, '--root', env.root, '--version', VERSION],
-        ...['--central-admin-url', 'https://admin.ald1n.com/', '--production'],
+        ...['--central-admin-url', 'https://Admin.ald1n.com./'],
       ],
       { exec: scripted(env, []), waitForLive: async () => true }
     );
@@ -636,12 +636,12 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
   });
 
   it('central admin address: an upgrade replaces the value in .env with the confirmed one', async () => {
-    const env = await setup();
+    const env = await setup('production');
     await fs.writeFile(env.envPath, 'CENTRAL_ADMIN_URL=https://owner.example.rs\n');
     const code = await main(
       [
         ...['--app', env.app, '--root', env.root, '--version', VERSION, '--upgrade'],
-        ...['--central-admin-url', 'https://admin.ald1n.com', '--production'],
+        ...['--central-admin-url', 'https://admin.ald1n.com'],
       ],
       { exec: scripted(env, []), waitForLive: async () => true, sleep: async () => {} }
     );
@@ -652,12 +652,12 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
   });
 
   it('central admin address: a staging address in a production Setup stops before the machine changes', async () => {
-    const env = await setup();
+    const env = await setup('production');
     const calls: Call[] = [];
     const code = await main(
       [
         ...['--app', env.app, '--root', env.root, '--version', VERSION],
-        ...['--central-admin-url', 'https://admin.stg.ald1n.com', '--production'],
+        ...['--central-admin-url', 'https://admin.stg.ald1n.com'],
       ],
       { exec: scripted(env, calls), waitForLive: async () => true }
     );
@@ -667,6 +667,48 @@ describe.skipIf(process.platform !== 'win32')('CLI', () => {
     expect(
       await fs.readFile(path.join(env.root, 'logs', 'install-last-error.txt'), 'utf8')
     ).toMatch(/Centralnog Admina.*staging/);
+    await fs.rm(env.dir, { recursive: true, force: true });
+  });
+
+  it('central admin address: http is refused by a production Setup (the mode comes from installer-defaults.json), accepted by a staging one', async () => {
+    const production = await setup('production');
+    const refusedCalls: Call[] = [];
+    const refused = await main(
+      [
+        ...['--app', production.app, '--root', production.root, '--version', VERSION],
+        ...['--central-admin-url', 'http://admin.ald1n.com'],
+      ],
+      { exec: scripted(production, refusedCalls), waitForLive: async () => true }
+    );
+    expect(refused).toBe(1);
+    expect(refusedCalls).toEqual([]);
+    await fs.rm(production.dir, { recursive: true, force: true });
+
+    const staging = await setup('staging');
+    const accepted = await main(
+      [
+        ...['--app', staging.app, '--root', staging.root, '--version', VERSION],
+        ...['--central-admin-url', 'http://admin.ald1n.com'],
+      ],
+      { exec: scripted(staging, []), waitForLive: async () => true }
+    );
+    expect(accepted).toBe(0);
+    await fs.rm(staging.dir, { recursive: true, force: true });
+  });
+
+  it('a defaults file without BUILD_ENV stops the install before the machine changes', async () => {
+    const env = await setup();
+    await fs.writeFile(
+      path.join(env.root, 'installs', VERSION, 'installer-defaults.json'),
+      JSON.stringify({ CLOUD_API_URL: 'https://api.example.rs' })
+    );
+    const calls: Call[] = [];
+    const code = await main(['--app', env.app, '--root', env.root, '--version', VERSION], {
+      exec: scripted(env, calls),
+      waitForLive: async () => true,
+    });
+    expect(code).toBe(1);
+    expect(calls).toEqual([]);
     await fs.rm(env.dir, { recursive: true, force: true });
   });
 

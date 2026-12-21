@@ -17,7 +17,12 @@ import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore, INSTALLATION_KEY_FILENAME } from './licence-store.js';
 import { LicenceClient } from './licence-client.js';
-import { LicenceManager, loadRootKeySet, parseRootKeySet } from './licence-manager.js';
+import {
+  LicenceManager,
+  REVOCATION_CONFIRM_COUNT,
+  loadRootKeySet,
+  parseRootKeySet,
+} from './licence-manager.js';
 import { TrustedClock } from './trusted-clock.js';
 
 /**
@@ -227,12 +232,62 @@ describe('clock rollback', () => {
   });
 });
 
+/** Three revoked verdicts 31 minutes apart: the confirmation a mis-set address can not fake in one go. */
+async function confirmRevocation(g: Awaited<ReturnType<typeof activated>>) {
+  for (let i = 0; i < REVOCATION_CONFIRM_COUNT; i++) {
+    if (i > 0) nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+  }
+}
+
 describe('revoked installation (Review Focus 5)', () => {
-  it('a 403 installation_revoked on the next refresh hard-locks with a Serbian reason', async () => {
+  // The 403 body is not signed, so one answer from a mis-set CENTRAL_ADMIN_URL must not lock for good.
+  it('one or two unsigned 403 installation_revoked do not lock; the till keeps working', async () => {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
 
     await g.licence.heartbeat();
+    nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    expect(await g.hardLock.forceRefresh()).toMatchObject({ isLocked: false });
+    expect(g.licence.evaluate().lastRefreshError).toMatch(/opozvana/);
+  });
+
+  it('three 403s inside one hour do not lock either (they must span more than an hour)', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    for (let i = 0; i < 5; i++) {
+      await g.licence.heartbeat();
+      nowMs += 5 * 60 * 1000;
+    }
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  it('an answer that is not a revocation starts the count again', async () => {
+    const g = await activated();
+    const id = g.store.getInstallationId()!;
+    double.revoke(id);
+    await g.licence.heartbeat();
+    nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+    // The parent now knows the installation again (the address was fixed): a normal answer.
+    double.reinstate(id);
+    await g.licence.heartbeat();
+    double.revoke(id);
+    nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+    nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  it('a 403 installation_revoked on the next refresh hard-locks with a Serbian reason', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+
+    await confirmRevocation(g);
 
     const state = await g.hardLock.forceRefresh();
     expect(state).toMatchObject({ isLocked: true, reasonCode: 'INSTALLATION_REVOKED' });
@@ -250,7 +305,10 @@ describe('revoked installation (Review Focus 5)', () => {
   it('the till sees the revocation reason on a refused business write', async () => {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
-    await g.licence.refreshLicence();
+    for (let i = 0; i < REVOCATION_CONFIRM_COUNT; i++) {
+      if (i > 0) nowMs += 31 * 60 * 1000;
+      await g.licence.refreshLicence();
+    }
 
     let status = 0;
     let body: any;

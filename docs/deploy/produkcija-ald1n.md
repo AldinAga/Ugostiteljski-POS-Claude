@@ -34,8 +34,9 @@ lokalom) je na `https://pos.ald1n.com`. Do tada je ovaj dokument vodio `admin.al
 admin-web-a. Ime „admin“ pripada samo Centralnom Adminu.
 
 Na `pos.ald1n.com` Caddy šalje `/api/v1`, `/updates`, `/ws` i `/uploads` cloud-api-ju (23000), a sve ostalo
-admin-web-u (23001). To je predlog: `infrastructure/https/Caddyfile` još ima samo cloud-api putanje i
-ne menja se dok se ne reši odeljak 6. Za produkcijski build gatewaya to znači
+admin-web-u (23001). To je predlog. `infrastructure/https/Caddyfile` NIJE menjan ovom izmenom: ima samo
+cloud-api putanje, pa rutiranje za `pos.ald1n.com` (admin-web) i `admin.ald1n.com` (Centralni Admin)
+sledi, tek kad se reši odeljak 6. Za produkcijski build gatewaya to znači
 `UGPOS_ADMIN_WEB_URL=https://pos.ald1n.com` (dugme „Otvori Upravljanje lokalom“) i
 `UGPOS_CENTRAL_ADMIN_URL=https://admin.ald1n.com`; Setup.exe u koraku „Centralni Admin“ nudi drugu kao
 podrazumevanu vrednost.
