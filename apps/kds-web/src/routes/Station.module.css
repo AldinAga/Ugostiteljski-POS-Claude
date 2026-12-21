@@ -27,6 +27,11 @@
 }
 
 .backLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min);
+  min-width: var(--touch-target-min);
   font-size: var(--font-size-2xl);
   color: var(--color-text-secondary);
   text-decoration: none;

@@ -107,7 +107,9 @@ export function Expo() {
           )}
         </div>
       ) : loading && lastUpdatedAt === null ? (
-        <div className={station.empty}>Učitavanje…</div>
+        <div className={station.empty} role="status">
+          Učitavanje…
+        </div>
       ) : sorted.length === 0 ? (
         <div className={station.empty}>
           <h2>Nema narudžbi u pripremi</h2>

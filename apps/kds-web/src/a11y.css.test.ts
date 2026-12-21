@@ -8,6 +8,7 @@ const orderCardCss = read('./components/OrderCard.module.css');
 const settingsCss = read('./routes/Settings.module.css');
 const loginCss = read('./routes/Login.module.css');
 const footerCss = read('./components/Footer.module.css');
+const stationCss = read('./routes/Station.module.css');
 const pinCss = read('./components/ManagerPinDialog.module.css');
 
 type Rgba = [number, number, number, number];
@@ -84,6 +85,7 @@ const PAIRS: Array<[string, string, string?]> = [
   ['--color-info', '--color-bg-secondary', '--color-info-soft'],
   ['--color-pending', '--color-bg-secondary', '--color-pending-soft'],
   ['--color-urgent', '--color-bg-secondary', '--color-urgent-soft'],
+  ['--color-ready', '--color-bg-secondary', '--color-ready-soft'], // station status pill
   ['--color-urgent', '--color-bg-card', '--color-urgent-soft'], // .lateBadge
   ['--color-accent', '--color-bg-secondary', '--color-info-soft'], // table name
   // Dark text on filled status badges and the primary button.
@@ -133,6 +135,11 @@ describe('reduced motion and focus visibility', () => {
     const start = indexCss.indexOf('@media (prefers-reduced-motion: reduce)');
     expect(start).toBeGreaterThan(-1);
     expect(indexCss.slice(start)).toMatch(/transition-duration:\s*0\.01ms\s*!important/);
+  });
+
+  it('gives the station back link a touch-sized target (the bare arrow glyph is not)', () => {
+    expect(block(stationCss, '.backLink')).toMatch(/min-height:\s*var\(--touch-target-min\)/);
+    expect(block(stationCss, '.backLink')).toMatch(/min-width:\s*var\(--touch-target-min\)/);
   });
 
   it('gives the footer credit link a 44px touch target without growing the pill', () => {
