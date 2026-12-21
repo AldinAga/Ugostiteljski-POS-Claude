@@ -51,7 +51,9 @@ function saleInput(orderId: string) {
 /** A lock manager that is locked, with the same two methods main.ts hands the helpers. */
 function lockedManager(state: Promise<{ isLocked: boolean; reasonCode?: string }>) {
   return {
-    hardLockMiddleware: async (_request: any, reply: any) => {
+    hardLockMiddleware: async (request: any, reply: any) => {
+      // The real allow-list lets /health through; without it monitoring could not see a locked gateway.
+      if (request.url.startsWith('/health')) return;
       reply.code(423).send({ error: 'Locked', reasonCode: 'INSTALLATION_REVOKED' });
     },
     getHardLockState: () => state,
