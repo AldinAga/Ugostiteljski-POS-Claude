@@ -157,6 +157,40 @@ describe('useWebSocket', () => {
     vi.mocked(Math.random).mockRestore();
   });
 
+  it('resets the backoff to the base interval after the cloud answers', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 }));
+    await act(async () => Promise.resolve());
+    // Three dead-on-arrival sockets: waits of 1 s, 2 s, 4 s.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const socket = FakeWebSocket.instances[attempt]!;
+      act(() => socket.open());
+      act(() => socket.close());
+      await act(async () => {
+        vi.advanceTimersByTime(1000 * 2 ** attempt);
+        await Promise.resolve();
+      });
+    }
+    expect(FakeWebSocket.instances).toHaveLength(4);
+    const live = FakeWebSocket.instances[3]!;
+    act(() => live.open());
+    act(() => live.onmessage?.({ data: '{"type":"board:sync","payload":{}}' } as MessageEvent));
+    expect(useKDSStore.getState().wsConnected).toBe(true);
+    act(() => live.close());
+    await act(async () => {
+      vi.advanceTimersByTime(999);
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(4);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(5); // 1 s again, not 8 s
+    vi.mocked(Math.random).mockRestore();
+  });
+
   it('does not reset the backoff when a socket opens and closes before the cloud answers', async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);

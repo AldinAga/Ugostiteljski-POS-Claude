@@ -1,0 +1,266 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+import { useBoardSync } from './useBoardSync';
+import { useKDSStore } from '@/stores/kdsStore';
+import { useAuthStore } from '@/stores/authStore';
+import { boardApi } from '@/api/endpoints';
+import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import { BOARD_CACHE_MAX_AGE_MS, boardCacheKey } from '@/utils/boardCache';
+import type { BoardOrder } from '@/types/kds';
+
+vi.mock('@/api/endpoints', () => ({
+  boardApi: { get: vi.fn(), bump: vi.fn(), recall: vi.fn() },
+}));
+vi.mock('@/hooks/useWebSocket', () => ({ useWebSocket: () => ({ send: vi.fn() }) }));
+const useIntervalMock = vi.fn();
+vi.mock('@/hooks/useInterval', () => ({
+  useInterval: (cb: () => void, delay: number | null) => useIntervalMock(cb, delay),
+}));
+
+const get = boardApi.get as ReturnType<typeof vi.fn>;
+const bump = boardApi.bump as ReturnType<typeof vi.fn>;
+const recall = boardApi.recall as ReturnType<typeof vi.fn>;
+
+/** Exactly what apps/cloud-api LicenceGuard throws (licence.guard.ts). */
+const expired = (code = 'subscription_expired') => ({
+  response: {
+    status: 402,
+    data: { statusCode: 402, message: 'Licenca je istekla ili suspendovana.', code },
+  },
+});
+
+const received = {
+  orderId: 'o1',
+  type: 'normal',
+  elapsedSeconds: 0,
+  readyItems: [],
+  items: [{ id: 'i1', status: 'preparing', elapsedSeconds: 0 }],
+} as unknown as BoardOrder;
+const board = (orders: BoardOrder[]) => ({ station: { id: 's1', code: 'K', name: 'K' }, orders });
+const lastDelay = () => useIntervalMock.mock.calls.at(-1)?.[1];
+
+describe('licence lock contract (cloud-api LicenceGuard)', () => {
+  it('maps the two guard codes to their reason, and nothing else to a lock', () => {
+    expect(licenceLockOf(expired('subscription_expired'))).toBe('expired');
+    expect(licenceLockOf(expired('no_entitlement'))).toBe('none');
+    expect(licenceLockOf(expired('something_else'))).toBeNull();
+    expect(licenceLockOf(expired('toString'))).toBeNull();
+    expect(
+      licenceLockOf({ response: { status: 403, data: { code: 'no_entitlement' } } })
+    ).toBeNull();
+    expect(licenceLockOf({ response: { status: 402, data: {} } })).toBeNull();
+    expect(licenceLockOf(new Error('402'))).toBeNull();
+  });
+});
+
+describe('KDS under an expired licence', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.setState({ user: null });
+    useKDSStore.setState({
+      stationId: 's1',
+      locationId: 'l1',
+      orders: [received],
+      lastUpdatedAt: 1,
+      isConnected: true,
+      licenceLocked: null,
+      cachedAt: null,
+      bumpingIds: [],
+      pendingBumps: {},
+      error: null,
+    });
+  });
+
+  it('a refused read keeps received orders, shows no retry error and slows polling', async () => {
+    get.mockRejectedValue(expired());
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
+    expect(useKDSStore.getState().orders).toEqual([received]);
+    expect(useKDSStore.getState().error).toBeNull();
+    await waitFor(() => expect(lastDelay()).toBe(LICENCE_LOCK_POLL_INTERVAL_MS));
+  });
+
+  it('no_entitlement locks as "not activated"', async () => {
+    get.mockRejectedValue(expired('no_entitlement'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('none'));
+  });
+
+  it('a plain outage is not mistaken for a licence lock', async () => {
+    get.mockRejectedValue(new Error('Network Error'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().error).not.toBeNull());
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
+    expect(lastDelay()).not.toBe(LICENCE_LOCK_POLL_INTERVAL_MS);
+  });
+
+  it('a refused bump does not throttle a board that still loads', async () => {
+    get.mockResolvedValue(board([received]));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    bump.mockRejectedValue(expired());
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
+    expect(lastDelay()).not.toBe(LICENCE_LOCK_POLL_INTERVAL_MS);
+  });
+
+  it('a refused bump marks the lock and rolls the item back', async () => {
+    bump.mockRejectedValue(expired());
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    expect(useKDSStore.getState().orders[0]!.items[0]!.status).toBe('preparing');
+  });
+
+  it('a successful read (REST or WS snapshot) does NOT lift the lock: writes may still be refused', () => {
+    useKDSStore.setState({ licenceLocked: 'expired' });
+    useKDSStore.getState().setBoard(board([]) as never);
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+  });
+
+  it('a successful bump lifts the lock (the cloud accepted a write)', async () => {
+    useKDSStore.setState({ licenceLocked: 'expired' });
+    bump.mockResolvedValue({});
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
+  });
+
+  it('a refused recall shows the lock instead of failing silently', async () => {
+    recall.mockRejectedValue(expired('no_entitlement'));
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().licenceLocked).toBe('none');
+  });
+
+  it('a recall that fails for another reason is not a lock', async () => {
+    recall.mockRejectedValue(new Error('Network Error'));
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
+  });
+
+  it('a successful recall lifts the lock', async () => {
+    useKDSStore.setState({ licenceLocked: 'expired' });
+    recall.mockResolvedValue({});
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
+  });
+});
+
+describe('saved board snapshot (restart while reads are refused)', () => {
+  const restart = () =>
+    useKDSStore.setState({
+      orders: [],
+      lastUpdatedAt: null,
+      cachedAt: null,
+      isConnected: false,
+      licenceLocked: null,
+      error: null,
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.setState({ user: { tenantId: 't1' } as never });
+    useKDSStore.setState({ stationId: 's1', locationId: 'l1', pendingBumps: {}, bumpingIds: [] });
+    restart();
+  });
+
+  it('a live board is saved and comes back, labelled, after a restart when the read is refused', async () => {
+    useKDSStore.getState().setBoard(board([received]) as never);
+    const savedAt = JSON.parse(localStorage.getItem(boardCacheKey('l1', 's1')!)!).savedAt;
+    restart();
+
+    get.mockRejectedValue(expired());
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().cachedAt).toBe(savedAt));
+    expect(useKDSStore.getState().orders.map((o) => o.orderId)).toEqual(['o1']);
+    // A snapshot is not a live connection.
+    expect(useKDSStore.getState().isConnected).toBe(false);
+    expect(useKDSStore.getState().lastUpdatedAt).toBeNull();
+  });
+
+  it('brings the station name back with the snapshot', () => {
+    useKDSStore.getState().setBoard({
+      ...board([received]),
+      station: { id: 's1', code: 'R', name: 'Roštilj' },
+    } as never);
+    restart();
+    useKDSStore.setState({ stationName: null });
+    useKDSStore.getState().restoreCachedBoard();
+    expect(useKDSStore.getState().stationName).toBe('Roštilj');
+  });
+
+  it('also comes back when the cloud is unreachable', async () => {
+    useKDSStore.getState().setBoard(board([received]) as never);
+    restart();
+    get.mockRejectedValue(new Error('Network Error'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().cachedAt).not.toBeNull());
+  });
+
+  it('is not shown when the live read works', async () => {
+    useKDSStore.getState().setBoard(board([received]) as never);
+    restart();
+    get.mockResolvedValue(board([]));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().lastUpdatedAt).not.toBeNull());
+    expect(useKDSStore.getState().orders).toEqual([]);
+    expect(useKDSStore.getState().cachedAt).toBeNull();
+  });
+
+  it('does not replace orders the screen already has', async () => {
+    useKDSStore.getState().setBoard(board([received]) as never);
+    const live = { ...received, orderId: 'live' };
+    useKDSStore.setState({ orders: [live], lastUpdatedAt: 5 });
+    get.mockRejectedValue(expired());
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
+    expect(useKDSStore.getState().orders).toEqual([live]);
+    expect(useKDSStore.getState().cachedAt).toBeNull();
+  });
+
+  it('is ignored once older than 12 hours', async () => {
+    localStorage.setItem(
+      boardCacheKey('l1', 's1')!,
+      JSON.stringify({
+        savedAt: Date.now() - BOARD_CACHE_MAX_AGE_MS - 1000,
+        data: board([received]),
+      })
+    );
+    get.mockRejectedValue(expired());
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
+    expect(useKDSStore.getState().orders).toEqual([]);
+    expect(useKDSStore.getState().cachedAt).toBeNull();
+  });
+
+  it('is never another station’s or another restaurant’s board', async () => {
+    useKDSStore.getState().setBoard(board([received]) as never);
+    restart();
+    get.mockRejectedValue(expired());
+
+    useKDSStore.setState({ stationId: 's2' });
+    useKDSStore.getState().restoreCachedBoard();
+    expect(useKDSStore.getState().orders).toEqual([]);
+
+    useKDSStore.setState({ stationId: 's1' });
+    useAuthStore.setState({ user: { tenantId: 't2' } as never });
+    useKDSStore.getState().restoreCachedBoard();
+    expect(useKDSStore.getState().orders).toEqual([]);
+  });
+
+  it('the next live board replaces the snapshot and its label', () => {
+    useKDSStore.getState().setBoard(board([received]) as never);
+    restart();
+    useKDSStore.getState().restoreCachedBoard();
+    expect(useKDSStore.getState().cachedAt).not.toBeNull();
+    useKDSStore.getState().setBoard(board([]) as never);
+    expect(useKDSStore.getState().cachedAt).toBeNull();
+    expect(useKDSStore.getState().orders).toEqual([]);
+  });
+
+  it('saves nothing when the screen has no restaurant identity', () => {
+    useAuthStore.setState({ user: null });
+    useKDSStore.getState().setBoard(board([received]) as never);
+    expect(localStorage.length).toBe(0);
+  });
+});
