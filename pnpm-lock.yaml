@@ -24,7 +24,7 @@ overrides:
   '@react-native-community/cli-platform-android>fast-xml-parser': ^5.12.1
   '@react-native-community/cli-platform-apple>fast-xml-parser': ^5.12.1
   '@platform/fiscal-rs': file:vendor/platform/platform-fiscal-rs-0.1.2.tgz
-  '@platform/licensing': file:vendor/platform/platform-licensing-0.7.1.tgz
+  '@platform/licensing': file:vendor/platform/platform-licensing-0.6.1.tgz
   '@platform/onboarding': file:vendor/platform/platform-onboarding-0.1.0.tgz
   '@platform/money': file:vendor/platform/platform-money-0.2.1.tgz
   send@>=0.0.0 <0.19.0: '>=0.19.0 <1.0.0'
@@ -796,8 +796,8 @@ importers:
         specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.2.tgz
         version: file:vendor/platform/platform-fiscal-rs-0.1.2.tgz
       '@platform/licensing':
-        specifier: file:../../vendor/platform/platform-licensing-0.7.1.tgz
-        version: file:vendor/platform/platform-licensing-0.7.1.tgz
+        specifier: file:../../vendor/platform/platform-licensing-0.6.1.tgz
+        version: file:vendor/platform/platform-licensing-0.6.1.tgz
       '@platform/onboarding':
         specifier: file:../../vendor/platform/platform-onboarding-0.1.0.tgz
         version: file:vendor/platform/platform-onboarding-0.1.0.tgz
@@ -4240,9 +4240,9 @@ packages:
     version: 0.1.2
     engines: {node: '>=20'}
 
-  '@platform/licensing@file:vendor/platform/platform-licensing-0.7.1.tgz':
-    resolution: {integrity: sha512-mjYUE56RsZeO4OkFYY0YhluQ0p5pgE3RRHXiF6lZ3cw6JJEyyFgCHITyYHhGaTWb4BAR/+bw76krk899dYZLeA==, tarball: file:vendor/platform/platform-licensing-0.7.1.tgz}
-    version: 0.7.1
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.6.1.tgz':
+    resolution: {integrity: sha512-nw/whWzc4w4DGF+wYWJCT0/YV0eNSTdcDn5WFDWx/2YDrN12hsJl+WKHshkU6PwFWOezaWKS3ACyOPklafQYlw==, tarball: file:vendor/platform/platform-licensing-0.6.1.tgz}
+    version: 0.6.1
     engines: {node: '>=20'}
 
   '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz':
@@ -15525,7 +15525,7 @@ snapshots:
 
   '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.2.tgz': {}
 
-  '@platform/licensing@file:vendor/platform/platform-licensing-0.7.1.tgz': {}
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.6.1.tgz': {}
 
   '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz': {}
 
