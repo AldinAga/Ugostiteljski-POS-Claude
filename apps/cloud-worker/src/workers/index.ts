@@ -230,9 +230,18 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
  * Gracefully close all workers and queues.
  */
 export async function closeWorkerRegistry(registry: WorkerRegistry): Promise<void> {
-  await Promise.all(registry.workers.map((w) => w.close()));
-  await Promise.all(registry.queues.map((q) => q.close()));
-  await registry.deadLetterQueue.close();
+  // Every stage runs even when an earlier close fails, so one stuck worker cannot leave the queues,
+  // the dead-letter queue or the database connection open. The first failure is rethrown at the end.
+  const failures: unknown[] = [];
+  const settle = async (closers: Array<Promise<unknown>>): Promise<void> => {
+    for (const result of await Promise.allSettled(closers)) {
+      if (result.status === 'rejected') failures.push(result.reason);
+    }
+  };
+  await settle(registry.workers.map((w) => w.close()));
+  await settle([...registry.queues.map((q) => q.close()), registry.deadLetterQueue.close()]);
   // Opened lazily by NotificationWorker when DATABASE_URL is set; no-op otherwise.
-  await closeDb();
+  await settle([Promise.resolve().then(() => closeDb())]);
+  for (const extra of failures.slice(1)) logger.error({ error: extra }, 'Another close failed');
+  if (failures.length > 0) throw failures[0];
 }
