@@ -79,7 +79,6 @@ function gateway(
     rootKeySetError?: string | null;
     clock?: () => Date;
     database?: Database.Database;
-    onServerTime?: (serverTime: Date) => void;
   } = {}
 ) {
   const clockFn = opts.clock ?? now;
@@ -98,7 +97,6 @@ function gateway(
     logger,
     version: '1.4.0',
     now: clockFn,
-    onServerTime: opts.onServerTime,
   });
   const clock = new TrustedClock(database, { memory: () => store.getMemory(), now: clockFn });
   const hardLock = new HardLockManager(config, { licence, clock }, logger);
@@ -1101,39 +1099,6 @@ describe('transport hardening (review M2)', () => {
     double.serverTimeOverride = ahead;
     await g.licence.heartbeat();
     expect(g.store.getMemory().lastServerTime).toBe(ahead);
-  });
-
-  describe('onServerTime (the clock anchor feed)', () => {
-    it('is called with the accepted heartbeat serverTime', async () => {
-      const seen: Date[] = [];
-      const g = gateway({ onServerTime: (t) => seen.push(t) });
-      await g.licence.activate(double.issueActivationCode());
-      seen.length = 0;
-      double.serverTimeOverride = new Date(nowMs + 2 * HOUR).toISOString();
-      await g.licence.heartbeat();
-      expect(seen.map((d) => d.toISOString())).toEqual([double.serverTimeOverride]);
-    });
-
-    it('is NOT called for a serverTime more than 24 h ahead (it is ignored)', async () => {
-      const seen: Date[] = [];
-      const g = gateway({ onServerTime: (t) => seen.push(t) });
-      await g.licence.activate(double.issueActivationCode());
-      seen.length = 0;
-      double.serverTimeOverride = new Date(nowMs + 3 * DAY).toISOString();
-      await g.licence.heartbeat();
-      expect(seen).toEqual([]);
-    });
-
-    it('a handler that throws does not fail the heartbeat', async () => {
-      const g = gateway({
-        onServerTime: () => {
-          throw new Error('boom');
-        },
-      });
-      await g.licence.activate(double.issueActivationCode());
-      await expect(g.licence.heartbeat()).resolves.toBeUndefined();
-      expect(g.licence.evaluate().state).toBe('VALID');
-    });
   });
 });
 
