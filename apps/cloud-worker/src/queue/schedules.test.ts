@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vitest';
 import {
-  dropIfLegacyRepeat,
+  dropIfStaleRepeat,
   registerSchedule,
   removeLegacyRepeatables,
   type ScheduleQueue,
@@ -89,49 +89,53 @@ describe('removeLegacyRepeatables', () => {
   });
 });
 
-describe('dropIfLegacyRepeat', () => {
-  function guardQueue(scheduler: { iterationCount?: number } | undefined) {
+describe('dropIfStaleRepeat', () => {
+  const known = new Set(['crash-report-prune-daily']);
+
+  function guardQueue() {
     return {
-      getJobScheduler: vi.fn(async () => scheduler),
+      removeJobScheduler: vi.fn(async () => true),
       removeRepeatableByKey: vi.fn(async () => true),
-    } as unknown as Parameters<typeof dropIfLegacyRepeat>[0] & {
-      getJobScheduler: ReturnType<typeof vi.fn>;
+    } as unknown as Parameters<typeof dropIfStaleRepeat>[0] & {
+      removeJobScheduler: ReturnType<typeof vi.fn>;
       removeRepeatableByKey: ReturnType<typeof vi.fn>;
     };
   }
 
   it('lets a job with no repeat key through without touching Redis', async () => {
-    const queue = guardQueue(undefined);
+    const queue = guardQueue();
 
-    expect(await dropIfLegacyRepeat(queue, {})).toBe(false);
-    expect(queue.getJobScheduler).not.toHaveBeenCalled();
+    expect(await dropIfStaleRepeat(queue, {}, known)).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
     expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
   });
 
-  it('lets a scheduler job through, including one whose iteration count is 0', async () => {
-    for (const iterationCount of [0, 7]) {
-      const queue = guardQueue({ iterationCount });
+  it('lets a job from a registered id through, even when another entry shares its job name', async () => {
+    const queue = guardQueue();
 
-      expect(await dropIfLegacyRepeat(queue, { repeatJobKey: 'owner-daily-summary' })).toBe(false);
-      expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
-    }
+    expect(
+      await dropIfStaleRepeat(queue, { repeatJobKey: 'crash-report-prune-daily' }, known)
+    ).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['a legacy entry with a metadata hash but no iteration count', {}],
-    ['a legacy entry whose hash is already gone', undefined],
-  ])('removes the chain and refuses to run %s', async (_label, scheduler) => {
-    const queue = guardQueue(scheduler);
+    ['an md5 legacy key, which BullMQ turns into a scheduler on pick-up', hashKey],
+    ['a concatenated legacy key', concatKey],
+  ])('removes the chain both ways and refuses to run %s', async (_label, key) => {
+    const queue = guardQueue();
 
-    expect(await dropIfLegacyRepeat(queue, { repeatJobKey: hashKey })).toBe(true);
-    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(hashKey);
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: key }, known)).toBe(true);
+    expect(queue.removeJobScheduler).toHaveBeenCalledWith(key);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(key);
   });
 
-  it('lets a failed removal propagate, so the job fails and is retried instead of running twice', async () => {
-    const queue = guardQueue({});
-    queue.removeRepeatableByKey.mockRejectedValueOnce(new Error('redis down'));
+  it('lets a failed removal propagate, so the caller can fail closed', async () => {
+    const queue = guardQueue();
+    queue.removeJobScheduler.mockRejectedValueOnce(new Error('redis down'));
 
-    await expect(dropIfLegacyRepeat(queue, { repeatJobKey: hashKey })).rejects.toThrow(
+    await expect(dropIfStaleRepeat(queue, { repeatJobKey: hashKey }, known)).rejects.toThrow(
       'redis down'
     );
   });
