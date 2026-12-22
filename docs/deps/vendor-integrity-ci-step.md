@@ -13,6 +13,9 @@ Node 20 ili noviji.
 
 ## YAML
 
+Blok je bez uvlačenja, jer ga Prettier tako formatira u markdown-u. Pri lepljenju uvuci svaki red za
+6 razmaka, kao ostali koraci pod `steps:` (na primer `- name: Setup Node.js` u redu 74).
+
 ```yaml
 - name: Vendor integrity (vendored platform-* tarballs match the kit release)
   env:
