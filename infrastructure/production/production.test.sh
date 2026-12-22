@@ -1,54 +1,40 @@
 #!/usr/bin/env bash
 # Test produkcionog stacka, bez dockera i bez NAS-a:
-#   bash infrastructure/production/production.test.sh
-# Dokazuje: (a) compose nema objavljenih portova, (b) compose ne sadrzi zabranjene promenljive,
-# (c) check-env.sh odbija svaku zabranjenu kombinaciju i prihvata ispravnu, bez ispisa vrednosti.
-# COMPOSE_FILE i CHECK_ENV se mogu zameniti kopijom sa unesenim kvarom (mutacioni test, vidi README).
-# Ogranicenje: (b) vidi samo ovaj fajl; promenljiva koja bi stigla preko env_file vidi se tek u check-env.sh.
+#   bash infrastructure/production/production.test.sh             osnovne provere + mutacije
+#   SKIP_MUTANTS=1 bash infrastructure/production/production.test.sh   samo osnovne provere
+# Delovi:
+#   1. compose-check.js: struktura docker-compose.yml, nginx-api-gw.conf i lanac X-Forwarded-For;
+#   2. check-env.sh: svaka zabranjena kombinacija se odbija, ispravna prolazi, vrednost nikad ne procuri;
+#   3. MUTACIJE: svaki red tabele dole kvari KOPIJU jednog fajla i test MORA da padne. Ako mutant prodje
+#      (provera i dalje zelena) ili mutacija nije promenila fajl, test pada. Zato zelen test znaci da provere
+#      stvarno hvataju ono sto tvrde, a ne samo da fajl trenutno izgleda dobro.
+# Backup skripta ima svoj test: backup-prod.test.sh.
+# Ogranicenje: (1) vidi samo ove fajlove; promenljiva koja bi stigla preko env_file hvata se zabranom env_file
+# u compose-check.js i, u kontejneru, check-env.sh. Nista od ovoga ne dokazuje da docker compose prihvata fajl.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-COMPOSE_FILE="${COMPOSE_FILE:-$HERE/docker-compose.yml}"
 CHECK_ENV="${CHECK_ENV:-$HERE/check-env.sh}"
 FAIL=0
 ok() { echo "ok   $1"; }
-bad() { echo "FAIL $1"; FAIL=1; }
+bad() { echo "FAIL $1"; FAIL=1; if [ -n "${FAILFAST:-}" ]; then exit 1; fi; }
 
-# (a) strukturalne provere nad kopijom bez komentara (celih i završnih); u fajlu nema '#' u vrednostima
-STRIPPED="$(mktemp)"; trap 'rm -f "$STRIPPED"' EXIT
-sed -E 's/(^|[[:space:]])#.*$//' "$COMPOSE_FILE" > "$STRIPPED"
-# zabranjeni kljucevi, i u flow obliku ({ ports: [..] }) i uvuceni
-for k in 'ports' 'expose' 'network_mode' ; do
-  if grep -nE "(^|[{,[:space:]])$k[[:space:]]*:" "$STRIPPED" > /dev/null; then bad "(a) compose ima $k:"; else ok "(a) compose nema $k:"; fi
-done
-if grep -nE 'privileged[[:space:]]*:[[:space:]]*["'"'"']?(true|yes|1)' "$STRIPPED" > /dev/null; then bad "(a) compose ima privileged: true"; else ok "(a) compose nema privileged: true"; fi
-if grep -nE 'network_mode[[:space:]]*:[[:space:]]*["'"'"']?host' "$STRIPPED" > /dev/null; then bad "(a) compose ima network_mode: host"; else ok "(a) nema network_mode: host"; fi
-# mreza data mora biti internal: true (blok data: pod top-level networks:)
-if awk '/^networks:/{n=1;next} n&&/^[^ ]/{n=0} n' "$STRIPPED" | awk '/^  data:/{d=1;next} /^  [A-Za-z]/{d=0} d' | grep -qE 'internal:[[:space:]]*true'; then ok "(a) mreza data je internal: true"; else bad "(a) mreza data nije internal: true"; fi
-# nema servisa pos-web (kasa je lokalna; servis na edge bi bio dostizan iz tunela)
-if grep -nE '^  pos-web:' "$STRIPPED" > /dev/null; then bad "(a) compose ima servis pos-web"; else ok "(a) compose nema servis pos-web"; fi
-if grep -qE 'TRUST_PROXY_HOPS:[[:space:]]*\$\{TRUST_PROXY_HOPS:\?' "$STRIPPED"; then ok "(a) TRUST_PROXY_HOPS je obavezan"; else bad "(a) TRUST_PROXY_HOPS nije obavezan (:?)"; fi
-if grep -qE 'PROXY_IDENTITY_POS_WEB[A-Z_]*:\?' "$STRIPPED"; then bad "(a) PROXY_IDENTITY_POS_WEB* je obavezan"; else ok "(a) PROXY_IDENTITY_POS_WEB* nije obavezan"; fi
-if grep -q -- '--maxmemory [0-9]' "$STRIPPED" && grep -q -- '--maxmemory-policy noeviction' "$STRIPPED"; then ok "(a) redis: maxmemory uz noeviction"; else bad "(a) redis nema maxmemory uz noeviction"; fi
-# koji servisi su na mrezi edge: samo cloudflared i web aplikacije; postgres, redis i cloud-worker nikad
-EDGE_SVCS="$(awk '/^services:/{s=1;next} /^[^ ]/{s=0} s&&/^  [a-z][a-z0-9-]*:/{name=$1;sub(":","",name)} s&&/^      edge:/{print name}' "$STRIPPED" | sort -u | tr '\n' ' ')"
-EXPECT_EDGE="admin-web cloud-api cloudflared guest-web kds-web owner-mobile-web "
-if [ "$EDGE_SVCS" = "$EXPECT_EDGE" ]; then ok "(a) na edge su samo: $EDGE_SVCS"; else bad "(a) na edge su: '$EDGE_SVCS', ocekivano: '$EXPECT_EDGE'"; fi
-# fiksne edge adrese: jedinstvene, u 172.30.100.0/24, .10 samo cloudflared, .11 rezervisana (nikome)
-ADDRS="$(awk '/^services:/{s=1;next} /^[^ ]/{s=0} s&&/^  [a-z][a-z0-9-]*:/{name=$1;sub(":","",name)} s&&/ipv4_address:/{match($0,/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/); print substr($0,RSTART,RLENGTH), name}' "$STRIPPED")"
-if [ -n "$ADDRS" ] && [ "$(echo "$ADDRS" | awk '{print $1}' | sort | uniq -d | wc -l)" -eq 0 ]; then ok "(a) edge adrese su jedinstvene"; else bad "(a) edge adrese nisu jedinstvene ili ih nema"; fi
-if echo "$ADDRS" | awk '{print $1}' | grep -vqE '^172\.30\.100\.([1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$'; then bad "(a) adresa van 172.30.100.0/24"; else ok "(a) sve adrese su u 172.30.100.0/24"; fi
-if echo "$ADDRS" | grep -q '^172\.30\.100\.11 '; then bad "(a) .11 je dodeljena (rezervisana)"; else ok "(a) .11 je rezervisana"; fi
-if [ "$(echo "$ADDRS" | grep '^172\.30\.100\.10 ' | awk '{print $2}')" = cloudflared ]; then ok "(a) .10 je cloudflared"; else bad "(a) .10 nije cloudflared"; fi
+# ---------- 1. compose ----------
+if node "$HERE/compose-check.js" > "${TMPDIR:-/tmp}/cc.$$" 2>&1; then
+  ok "compose-check.js: $(grep -c '^ok' "${TMPDIR:-/tmp}/cc.$$") provera prolazi"
+else
+  bad "compose-check.js"; grep -E '^(FAIL|YAML|Error)' "${TMPDIR:-/tmp}/cc.$$" | sed 's/^/     /'
+fi
+rm -f "${TMPDIR:-/tmp}/cc.$$"
 
-# (b) zabranjene promenljive ne smeju biti ni u komentaru (pretraga je namerno gruba)
-for n in LEGACY_PIN_LOGIN_ENABLED DEMO_ADMIN_TOKEN DEMO_MAIL_ALLOWLIST CENTRAL_ADMIN_ALLOW_INSECURE; do
-  if grep -n "$n" "$COMPOSE_FILE" > /dev/null; then bad "(b) compose sadrzi $n"; else ok "(b) compose ne sadrzi $n"; fi
-done
-if grep -nE '^[[:space:]]*FISCAL_PRODUCTION' "$COMPOSE_FILE" > /dev/null; then bad "(b) compose postavlja FISCAL_PRODUCTION"; else ok "(b) compose ne postavlja FISCAL_PRODUCTION"; fi
-
-# (c) check-env.sh u cistom okruzenju; SENT je sentinel koji nikad ne sme da procuri u izlaz
-SENT="sentinel-9f3a7c-vrednost"
-GOOD=(REDIS_URL="redis://x:$SENT@redis:6379/0" PIN_LOOKUP_KEY="$SENT" JWT_SECRET="$SENT")
+# ---------- 2. check-env.sh ----------
+# SENT je sentinel koji nikad ne sme da procuri u izlaz; dug je i raznovrstan da prodje politiku duzine i entropije.
+SENT="sentinel-9f3a7c-vrednost-0123456789abcdef"
+GOOD_API=(NODE_ENV=production APP_ENV=production "DATABASE_URL=postgresql://pos_app:$SENT@postgres:5432/db"
+  "REDIS_URL=redis://:$SENT@redis:6379/0" "JWT_SECRET=$SENT" "CSRF_SECRET=$SENT" "GUEST_QR_SECRET=$SENT"
+  "PIN_LOOKUP_KEY=$SENT" "INTERNAL_JOB_TOKEN=$SENT" "EMPLOYEE_ASSERTION_PRIVATE_KEY=$SENT" TRUST_PROXY_HOPS=1)
+GOOD_WORKER=(NODE_ENV=production APP_ENV=production "DATABASE_URL=postgresql://pos_app:$SENT@postgres:5432/db"
+  "REDIS_URL=redis://:$SENT@redis:6379/0" "INTERNAL_JOB_TOKEN=$SENT")
+OUT=""; OUTARR=()
 run() { # ime ocekivani_rc uloga [VAR=vrednost ...]; izlaz u $OUT
   local name="$1" want="$2" role="$3"; shift 3
   OUT="$(env -i PATH="$PATH" "$@" sh "$CHECK_ENV" "$role" 2>&1)"; local rc=$?
@@ -57,27 +43,117 @@ run() { # ime ocekivani_rc uloga [VAR=vrednost ...]; izlaz u $OUT
   case "$OUT" in *"$SENT"*) good=0; echo "     vrednost je procurila u izlaz" ;; esac
   if [ "$good" = 1 ]; then ok "(c) $name (rc=$rc)"; else bad "(c) $name (rc=$rc, ocekivano $want)"; echo "$OUT" | sed 's/^/     /'; fi
 }
-named() { # ime promenljiva: izlaz mora imenovati promenljivu
-  case "$OUT" in *"$1"*) ;; *) bad "(c) poruka ne imenuje $1"; echo "$OUT" | sed 's/^/     /' ;; esac
-}
+named() { case "$OUT" in *"$1"*) ;; *) bad "(c) poruka ne imenuje $1"; echo "$OUT" | sed 's/^/     /' ;; esac; }
+omit() { local skip=$1 kv; shift; OUTARR=(); for kv in "$@"; do [ "${kv%%=*}" = "$skip" ] || OUTARR+=("$kv"); done; }
 
-run "api: ispravno okruzenje prolazi" 0 api "${GOOD[@]}"
-run "worker: samo REDIS_URL prolazi" 0 worker REDIS_URL="redis://x:$SENT@redis:6379/0"
-run "api: LEGACY_PIN_LOGIN_ENABLED=true odbijen" 1 api "${GOOD[@]}" LEGACY_PIN_LOGIN_ENABLED=true; named LEGACY_PIN_LOGIN_ENABLED
-run "api: LEGACY_PIN_LOGIN_ENABLED=false prolazi" 0 api "${GOOD[@]}" LEGACY_PIN_LOGIN_ENABLED=false
-run "api: DEMO_ADMIN_TOKEN odbijen" 1 api "${GOOD[@]}" DEMO_ADMIN_TOKEN="$SENT"; named DEMO_ADMIN_TOKEN
-run "api: DEMO_MAIL_ALLOWLIST odbijen" 1 api "${GOOD[@]}" DEMO_MAIL_ALLOWLIST="$SENT@x.rs"; named DEMO_MAIL_ALLOWLIST
-run "api: CENTRAL_ADMIN_ALLOW_INSECURE odbijen" 1 api "${GOOD[@]}" CENTRAL_ADMIN_ALLOW_INSECURE=1; named CENTRAL_ADMIN_ALLOW_INSECURE
-run "api: fali REDIS_URL" 1 api PIN_LOOKUP_KEY="$SENT" JWT_SECRET="$SENT"; named REDIS_URL
-run "api: prazan REDIS_URL" 1 api REDIS_URL= PIN_LOOKUP_KEY="$SENT" JWT_SECRET="$SENT"; named REDIS_URL
-run "api: fali PIN_LOOKUP_KEY" 1 api REDIS_URL="redis://x:$SENT@r" JWT_SECRET="$SENT"; named PIN_LOOKUP_KEY
-run "api: fali JWT_SECRET" 1 api REDIS_URL="redis://x:$SENT@r" PIN_LOOKUP_KEY="$SENT"; named JWT_SECRET
-run "worker: fali REDIS_URL" 1 worker; named REDIS_URL
-run "worker: DEMO_MAIL_ALLOWLIST odbijen" 1 worker REDIS_URL="redis://x:$SENT@r" DEMO_MAIL_ALLOWLIST="$SENT@x.rs"; named DEMO_MAIL_ALLOWLIST
-run "worker: LEGACY_PIN_LOGIN_ENABLED=true odbijen" 1 worker REDIS_URL="redis://x:$SENT@r" LEGACY_PIN_LOGIN_ENABLED=true; named LEGACY_PIN_LOGIN_ENABLED
-run "api: prazan DEMO_ADMIN_TOKEN prolazi" 0 api "${GOOD[@]}" DEMO_ADMIN_TOKEN=
-run "api: prazan CENTRAL_ADMIN_ALLOW_INSECURE prolazi" 0 api "${GOOD[@]}" CENTRAL_ADMIN_ALLOW_INSECURE=
-run "api: CENTRAL_ADMIN_ALLOW_INSECURE=0 odbijen (odluka)" 1 api "${GOOD[@]}" CENTRAL_ADMIN_ALLOW_INSECURE=0; named CENTRAL_ADMIN_ALLOW_INSECURE
-run "nepoznata uloga odbijena" 2 nepoznata "${GOOD[@]}"
+env_cases() {
+  run "api: ispravno okruzenje prolazi" 0 api "${GOOD_API[@]}"
+  run "worker: ispravno okruzenje prolazi" 0 worker "${GOOD_WORKER[@]}"
+  run "api: LEGACY_PIN_LOGIN_ENABLED=true odbijen" 1 api "${GOOD_API[@]}" LEGACY_PIN_LOGIN_ENABLED=true; named LEGACY_PIN_LOGIN_ENABLED
+  run "worker: LEGACY_PIN_LOGIN_ENABLED=true odbijen" 1 worker "${GOOD_WORKER[@]}" LEGACY_PIN_LOGIN_ENABLED=true; named LEGACY_PIN_LOGIN_ENABLED
+  run "api: LEGACY_PIN_LOGIN_ENABLED=false prolazi" 0 api "${GOOD_API[@]}" LEGACY_PIN_LOGIN_ENABLED=false
+  run "api: DEMO_ADMIN_TOKEN odbijen" 1 api "${GOOD_API[@]}" "DEMO_ADMIN_TOKEN=$SENT"; named DEMO_ADMIN_TOKEN
+  run "api: DEMO_MAIL_ALLOWLIST odbijen" 1 api "${GOOD_API[@]}" "DEMO_MAIL_ALLOWLIST=$SENT@x.rs"; named DEMO_MAIL_ALLOWLIST
+  run "worker: DEMO_MAIL_ALLOWLIST odbijen" 1 worker "${GOOD_WORKER[@]}" "DEMO_MAIL_ALLOWLIST=$SENT@x.rs"; named DEMO_MAIL_ALLOWLIST
+  run "api: CENTRAL_ADMIN_ALLOW_INSECURE=1 odbijen" 1 api "${GOOD_API[@]}" CENTRAL_ADMIN_ALLOW_INSECURE=1; named CENTRAL_ADMIN_ALLOW_INSECURE
+  run "api: CENTRAL_ADMIN_ALLOW_INSECURE=0 odbijen (odluka)" 1 api "${GOOD_API[@]}" CENTRAL_ADMIN_ALLOW_INSECURE=0; named CENTRAL_ADMIN_ALLOW_INSECURE
+  run "api: prazne zabranjene promenljive prolaze" 0 api "${GOOD_API[@]}" DEMO_ADMIN_TOKEN= DEMO_MAIL_ALLOWLIST= CENTRAL_ADMIN_ALLOW_INSECURE=
+  omit REDIS_URL "${GOOD_API[@]}"; run "api: fali REDIS_URL" 1 api "${OUTARR[@]}"; named REDIS_URL
+  run "api: REDIS_URL bez lozinke odbijen" 1 api "${GOOD_API[@]}" REDIS_URL=redis://redis:6379/0; named REDIS_URL
+  omit PIN_LOOKUP_KEY "${GOOD_API[@]}"; run "api: fali PIN_LOOKUP_KEY" 1 api "${OUTARR[@]}"; named PIN_LOOKUP_KEY
+  omit JWT_SECRET "${GOOD_API[@]}"; run "api: fali JWT_SECRET" 1 api "${OUTARR[@]}"; named JWT_SECRET
+  run "api: JWT_SECRET=x odbijen (kratak)" 1 api "${GOOD_API[@]}" JWT_SECRET=x; named JWT_SECRET
+  run "api: JWT_SECRET od 20 razlicitih znakova odbijen (samo duzina)" 1 api "${GOOD_API[@]}" "JWT_SECRET=$(printf '%s%s' abcdefghij 0123456789)"; named JWT_SECRET
+  run "api: CSRF_SECRET od 40 istih znakova odbijen (entropija)" 1 api "${GOOD_API[@]}" CSRF_SECRET=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; named CSRF_SECRET
+  run "api: PIN_LOOKUP_KEY changeme... odbijen (slaba vrednost)" 1 api "${GOOD_API[@]}" PIN_LOOKUP_KEY=changeme-0123456789-abcdefghij-klmnopqr; named PIN_LOOKUP_KEY
+  run "api: INTERNAL_JOB_TOKEN sa password odbijen" 1 api "${GOOD_API[@]}" INTERNAL_JOB_TOKEN=my-password-0123456789-abcdefghij-klmnop; named INTERNAL_JOB_TOKEN
+  run "api: NODE_ENV=development odbijen" 1 api "${GOOD_API[@]}" NODE_ENV=development; named NODE_ENV
+  omit APP_ENV "${GOOD_API[@]}"; run "api: fali APP_ENV" 1 api "${OUTARR[@]}"; named APP_ENV
+  run "api: DATABASE_URL kao superkorisnik postgres odbijen" 1 api "${GOOD_API[@]}" "DATABASE_URL=postgresql://postgres:$SENT@postgres:5432/db"; named DATABASE_URL
+  omit DATABASE_URL "${GOOD_API[@]}"; run "api: fali DATABASE_URL" 1 api "${OUTARR[@]}"; named DATABASE_URL
+  run "api: TRUST_PROXY_HOPS=0 odbijen" 1 api "${GOOD_API[@]}" TRUST_PROXY_HOPS=0; named TRUST_PROXY_HOPS
+  omit TRUST_PROXY_HOPS "${GOOD_API[@]}"; run "api: fali TRUST_PROXY_HOPS" 1 api "${OUTARR[@]}"; named TRUST_PROXY_HOPS
+  omit REDIS_URL "${GOOD_WORKER[@]}"; run "worker: fali REDIS_URL" 1 worker "${OUTARR[@]}"; named REDIS_URL
+  run "worker: INTERNAL_JOB_TOKEN kratak odbijen" 1 worker "${GOOD_WORKER[@]}" INTERNAL_JOB_TOKEN=short; named INTERNAL_JOB_TOKEN
+  run "nepoznata uloga odbijena" 2 nepoznata "${GOOD_API[@]}"
+}
+if [ -z "${ONLY:-}" ] || [ -n "${FAILFAST:-}" ]; then env_cases; fi
+
+# ---------- 3. mutacije ----------
+# Red: ime | cilj (compose, gw, spa, env) | sed izraz (GNU sed). Kopija se kvari, provera se pusta, MORA da padne.
+MUTANTS=(
+  'ukloni check-env iz cloud-api entrypoint-a|compose|s#sh /check-env.sh api && ##'
+  'ukloni check-env iz cloud-worker entrypoint-a|compose|s#sh /check-env.sh worker && ##'
+  'POSTGRES_PASSWORD sa podrazumevanom changeme|compose|s#\${POSTGRES_PASSWORD:?postavi u prod.env}#${POSTGRES_PASSWORD:-changeme}#g'
+  'redis:latest|compose|s#image: redis:7-alpine#image: redis:latest#'
+  'postgres bez taga|compose|s#image: postgres:16-alpine#image: postgres#'
+  'ports pod navodnicima (flow) na redis|compose|s#^  redis:$#  redis:\n    "ports": ["6379:6379"]#'
+  'expose na cloud-api|compose|s#^  cloud-api:$#  cloud-api:\n    expose: ["3000"]#'
+  'network_mode host na postgres|compose|s#^  postgres:$#  postgres:\n    network_mode: host#'
+  'privileged na postgres|compose|s#^  postgres:$#  postgres:\n    privileged: true#'
+  'restart always u x-node|compose|0,/restart: unless-stopped/s//restart: always/'
+  'healthcheck nginx servisa pretvoren u NONE|compose|s#test: \[.CMD., .wget., .-qO-., .http://127.0.0.1:80/healthz.\]#test: [NONE]#'
+  'no-new-privileges uklonjen|compose|s#security_opt: \[.no-new-privileges:true.\]#security_opt: []#'
+  'cap_drop uklonjen|compose|s#cap_drop: \[ALL\]#cap_drop: []#'
+  'env_file na cloud-api|compose|s#^    working_dir: /app$#    working_dir: /app\n    env_file: x.env#'
+  'depends_on service_healthy -> service_started|compose|s#condition: service_healthy#condition: service_started#g'
+  'TRUST_PROXY_HOPS tiha nula|compose|s#\${TRUST_PROXY_HOPS:?[^}]*}#${TRUST_PROXY_HOPS:-0}#'
+  'requirepass u argv|compose|s#--appendonly yes#--appendonly yes --requirepass x#'
+  'redis bez maxmemory|compose|s# --maxmemory 512mb##'
+  'mem_limit uklonjen sa nginx servisa|compose|s#mem_limit: 128m#mem_x: 128m#'
+  'pids_limit uklonjen|compose|s#pids_limit: 100#pids_x: 100#'
+  'mreza data nije internal|compose|s#^    internal: true#    internal: false#'
+  'worker na mrezi edge|compose|s#^    networks: \[data\]$#    networks: [data, edge]#'
+  'dupla edge adresa|compose|s#172.30.100.15#172.30.100.12#'
+  'adresa .11 zauzeta|compose|s#172.30.100.16#172.30.100.11#'
+  'vracen pos-web|compose|s#^  owner-mobile-web:#  pos-web:\n    image: x:1\n  owner-mobile-web:#'
+  'LEGACY_PIN_LOGIN_ENABLED u compose|compose|s#^      LOG_LEVEL: info#      LOG_LEVEL: info\n      LEGACY_PIN_LOGIN_ENABLED: "true"#'
+  'APP_ENV development na cloud-api|compose|0,/APP_ENV: production/s//APP_ENV: development/'
+  'admin-web zaobilazi api-gw|compose|s#CLOUD_API_INTERNAL_URL: http://api-gw:8080#CLOUD_API_INTERNAL_URL: http://cloud-api:3000#'
+  'DATABASE_URL kao postgres superkorisnik|compose|s#postgresql://pos_app:#postgresql://postgres:#'
+  'POS identitet postaje obavezan|compose|s#POS_WEB: \${PROXY_IDENTITY_POS_WEB:-}#POS_WEB: ${PROXY_IDENTITY_POS_WEB:?x}#'
+  'read_only uklonjen sa nginx servisa|compose|s#^  read_only: true$#  read_only: false#'
+  'cap_add prosiren (SYS_ADMIN)|compose|s#cap_add: \[CHOWN#cap_add: [SYS_ADMIN, CHOWN#'
+  'tag :latest na cloudflared|compose|s#cloudflare/cloudflared:2026.12.2@sha256:[0-9a-f]*#cloudflare/cloudflared:latest#'
+  'api-gw: X-Forwarded-For se prosledjuje|gw|s#proxy_set_header X-Forwarded-For \$remote_addr;#proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;#'
+  'api-gw: internal ruta otvorena|gw|s#return 404;#return 200;#'
+  'api-gw: realip veruje svima|gw|s#set_real_ip_from 172.30.100.0/24;#set_real_ip_from 0.0.0.0/0;#'
+  'api-gw: real_ip_recursive iskljucen|gw|s#real_ip_recursive on;#real_ip_recursive off;#'
+  'nginx-spa dopisuje X-Forwarded-For|spa|s#proxy_set_header Host \$host;#proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;#'
+  'check-env: bez provere legacy PIN|env|s# || fail "LEGACY_PIN_LOGIN_ENABLED must not be true in production"# || true#'
+  'check-env: bez provere DEMO/INSECURE|env|s#\[ -z "\$(val "\$n")" \] || fail "\$n must not be set in production"#true#'
+  'check-env: bez provere duzine|env|s#\[ "\${\#v}" -ge 32 \] || fail#true || fail#'
+  'check-env: bez provere entropije|env|s#\[ "\$distinct" -ge 10 \] || fail#true || fail#'
+  'check-env: bez provere slabih vrednosti|env|s#if weak "\$n"; then#if false; then#'
+  'check-env: NODE_ENV/APP_ENV se ne proveravaju|env|s#\[ "\$(val "\$n")" = production \] ||#true ||#'
+  'check-env: REDIS_URL bez lozinke prolazi|env|s#redis://\*:?\*@\* | rediss://\*:?\*@\*) ;;#*) ;;#'
+  'check-env: superkorisnik u DATABASE_URL prolazi|env|s#fail "DATABASE_URL must not use the postgres superuser"#true#'
+  'check-env: TRUST_PROXY_HOPS=0 prolazi|env|s#\[1-9\] | \[1-9\]\[0-9\]) ;;#*) ;;#'
+  'check-env: REDIS_URL nije obavezan|env|s#\[ -n "\$(val REDIS_URL)" \] || fail "REDIS_URL is required and is empty or unset"#true#'
+  'check-env: fail() ne postavlja izlazni kod|env|s#bad=1; }#true; }#'
+)
+if [ -z "${SKIP_MUTANTS:-}" ] && [ -z "${FAILFAST:-}" ]; then
+  T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+  caught=0
+  for m in "${MUTANTS[@]}"; do
+    name="${m%%|*}"; rest="${m#*|}"; target="${rest%%|*}"; expr="${rest#*|}"
+    # ONLY=<deo imena> pokrece samo odgovarajuce mutante (brza ponovna provera)
+    if [ -n "${ONLY:-}" ]; then case "$name" in *"$ONLY"*) ;; *) continue ;; esac; fi
+    case "$target" in
+      compose) src="$HERE/docker-compose.yml" ;; gw) src="$HERE/nginx-api-gw.conf" ;;
+      spa) src="$HERE/../docker/nginx-spa.conf" ;; env) src="$HERE/check-env.sh" ;;
+    esac
+    sed "$expr" "$src" > "$T/mutant"
+    if cmp -s "$src" "$T/mutant"; then bad "mutacija '$name' nije promenila fajl (izraz ne pogadja)"; continue; fi
+    case "$target" in
+      compose) COMPOSE_FILE="$T/mutant" FAILFAST=1 node "$HERE/compose-check.js" > /dev/null 2>&1; rc=$? ;;
+      gw) API_GW_CONF="$T/mutant" FAILFAST=1 node "$HERE/compose-check.js" > /dev/null 2>&1; rc=$? ;;
+      spa) SPA_CONF="$T/mutant" FAILFAST=1 node "$HERE/compose-check.js" > /dev/null 2>&1; rc=$? ;;
+      env) CHECK_ENV="$T/mutant" FAILFAST=1 bash "$HERE/production.test.sh" > /dev/null 2>&1; rc=$? ;;
+    esac
+    if [ "$rc" -ne 0 ]; then caught=$((caught + 1)); ok "mutant pao: $name"; else bad "MUTANT PROSAO (provera ga ne hvata): $name"; fi
+  done
+  echo "mutanti: $caught/${#MUTANTS[@]} uhvaceno"
+fi
 
 exit "$FAIL"

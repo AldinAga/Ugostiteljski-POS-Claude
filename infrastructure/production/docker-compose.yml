@@ -25,16 +25,29 @@
 #   kuhinja.ald1n.com  -> http://172.30.100.14:80     kds-web
 #   meni.ald1n.com     -> http://172.30.100.15:80     guest-web
 #   vlasnik.ald1n.com  -> http://172.30.100.16:80     owner-mobile-web
-#   api-pos.ald1n.com  -> http://172.30.100.12:3000   cloud-api (PUBLIC_BASE_URL)
+#   api-pos.ald1n.com  -> http://172.30.100.17:8080   api-gw (nginx ispred cloud-api, NE cloud-api direktno)
 #   .11 je rezervisana za drugi cloudflared i ne dodeljuje se nicemu drugom.
+#
+# Lanac za IP klijenta (TRUST_PROXY_HOPS, tabela u README.md): svi putevi do cloud-api imaju tacno jedan
+# proxy koji cloud-api sme da veruje (nginx kontejner), a Cloudflare dopisuje stvarnu adresu zdesna.
+# admin-web ide kroz api-gw, jer Next rewrite dopisuje sopstveni skok; api-gw ga svodi na jednu adresu.
 #
 # U ovom fajlu nema ni site-gateway-a ni pos-web-a: kasa je lokalna i ide preko gatewaya u restoranu.
 # Servis na mrezi edge bi bio dostizan iz tunela, pa pos-web ovde namerno ne postoji.
+#
+# Ogranicenja resursa (mem_limit, cpus, pids_limit) su PROCENA za manji NAS, nisu merena; podesi posle prve nedelje rada.
+# TODO(digest): postgres, redis i nginx slike nisu zakucane digest-om jer docker nije bio dostupan pri pisanju.
+#   Na NAS-u: docker pull <slika>, pa docker image inspect --format '{{index .RepoDigests 0}}' <slika>, i dopisi @sha256:...
+#   compose-check.js to prijavljuje kao TODO(digest); STRICT_DIGESTS=1 to pretvara u gresku.
 ##############################################################################
 name: pos-prod
 
-x-hardening: &hardening
+x-secopt: &secopt
   security_opt: ['no-new-privileges:true']
+
+x-hardening: &hardening
+  <<: *secopt
+  cap_drop: [ALL]
 
 x-logging: &logging
   logging:
@@ -46,14 +59,19 @@ x-node: &node
   pull_policy: never
   restart: unless-stopped
   init: true
-  # Node procesi rade kao ugpos i slusaju port 3000/8081; ne trebaju nijednu capability (kao u Admin Panelu).
-  # Nije probano. Za nginx (spa) i postgres se ne primenjuje: entrypoint im menja vlasnika i veze port 80.
-  cap_drop: [ALL]
 
-x-spa: &spa
+# nginx slike: master mora da veze port i menja korisnika radnika, pa se vracaju samo te capability-je.
+# Nepotvrdjeno (nije pokrenuto): ako nginx trazi jos nesto, start pada glasno, ne tiho.
+x-nginx: &nginx
   <<: [*hardening, *logging]
+  cap_add: [CHOWN, SETGID, SETUID, NET_BIND_SERVICE]
   pull_policy: never
   restart: unless-stopped
+  read_only: true
+  tmpfs: [/var/cache/nginx, /run, /tmp]
+  mem_limit: 128m
+  cpus: 0.5
+  pids_limit: 100
   healthcheck: &spa-health
     test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:80/healthz']
     interval: 30s
@@ -61,22 +79,29 @@ x-spa: &spa
     retries: 3
     start_period: 5s
 
-# POSTGRES_PASSWORD i REDIS_PASSWORD generisi kao hex: znakovi @ / : kvare URL.
-x-db-url: &db-url postgresql://postgres:${POSTGRES_PASSWORD:?postavi u prod.env}@postgres:5432/ugostiteljski_pos
+# POSTGRES_PASSWORD (superkorisnik postgres, samo za odrzavanje) i POS_APP_PASSWORD (aplikacija) generisi
+# kao hex: znakovi @ / : kvare URL. Aplikacija se NE spaja kao superkorisnik (postgres-init/10-app-role.sh).
+x-db-url: &db-url postgresql://pos_app:${POS_APP_PASSWORD:?postavi u prod.env}@postgres:5432/ugostiteljski_pos
 x-redis-url: &redis-url redis://:${REDIS_PASSWORD:?postavi u prod.env}@redis:6379/0
 
 services:
   postgres:
-    <<: [*hardening, *logging]
+    <<: [*secopt, *logging]
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 200
     environment:
       POSTGRES_DB: ugostiteljski_pos
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?postavi u prod.env}
+      POS_APP_PASSWORD: ${POS_APP_PASSWORD:?postavi u prod.env}
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Radi se samo pri prvom pokretanju prazne baze (volumen pgdata); vidi README za postojecu bazu.
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres -d ugostiteljski_pos']
       interval: 10s
@@ -85,10 +110,18 @@ services:
       start_period: 10s
     networks: [data]
 
+  # Lozinka ide u konfiguraciju na tmpfs (/run), ne u argv: `docker top` pokazuje argumente procesa.
+  # printf je ugradjen u sh, pa lozinka nije ni u argv pomocnog procesa. Redis ne cita lozinku iz okruzenja sam.
+  # Redis radi kao root (kao na stagingu) pa nema cap_drop: bez DAC_OVERRIDE ne bi mogao da pise u /data.
   redis:
-    <<: [*hardening, *logging]
+    <<: [*secopt, *logging]
     image: redis:7-alpine
     restart: unless-stopped
+    read_only: true
+    tmpfs: [/run]
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 100
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?postavi u prod.env}
       # redis-cli cita ovu promenljivu, pa healthcheck ne nosi lozinku u argv.
@@ -100,7 +133,7 @@ services:
     command:
       - sh
       - -c
-      - exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+      - 'umask 077; printf "requirepass %s\n" "$$REDIS_PASSWORD" > /run/redis.conf; exec redis-server /run/redis.conf --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction'
     volumes:
       - redis_data:/data
     healthcheck:
@@ -114,6 +147,8 @@ services:
   # Entrypoint je zamenjen jer ENTRYPOINT slike vec pokrece migrate.js, a provera mora da prethodi migraciji.
   # Migracije se vrte ovde, pre nego sto server slusa (migrate.js drzi advisory lock i preskace primenjene
   # zapise, pa ponovni start nije opasan). Neuspela migracija drzi healthcheck crvenim.
+  # Migracije ne traze superkorisnika (nema CREATE EXTENSION ni uloga); trebaju samo vlasnistvo nad bazom,
+  # pa aplikacija i migracije dele ulogu pos_app (kompromis: aplikacija moze i DDL; vidi README).
   cloud-api:
     <<: *node
     image: pos-api-prod:${IMAGE_TAG:?postavi u prod.env}
@@ -123,6 +158,11 @@ services:
       - -c
       - sh /check-env.sh api && node /app/migrate.js && exec node dist/main.js
     command: []
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 300
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -136,8 +176,8 @@ services:
       PORT: '3000'
       PUBLIC_BASE_URL: https://api-pos.ald1n.com
       DATABASE_URL: *db-url
-      # Redis je obavezan. Aplikacija nema REQUIRE_REDIS; Redis je "ukljucen" kad je REDIS_URL postavljen,
-      # a odsustvo URL-a hvata check-env.sh (bez njega bi red obavestenja tiho presao na noop).
+      # Redis je obavezan. Aplikacija nema promenljivu koja to namece (REQUIRE_REDIS postoji samo u testovima radnika);
+      # Redis je "ukljucen" kad je REDIS_URL postavljen, a odsustvo URL-a i URL bez lozinke hvata check-env.sh.
       REDIS_URL: *redis-url
       UPLOADS_DIR: /app/uploads
       # U produkciji su obavezni i neprazni: JWT_SECRET, CSRF_SECRET, GUEST_QR_SECRET, EMPLOYEE_ASSERTION_PRIVATE_KEY
@@ -149,9 +189,8 @@ services:
       PIN_LOOKUP_KEY: ${PIN_LOOKUP_KEY:?postavi u prod.env}
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
       # Broj proxy skokova ciji se X-Forwarded-For veruje (cita se samo TRUST_PROXY_HOPS; TRUST_PROXY ne postoji u kodu).
-      # OBAVEZNO u prod.env, bez tihe nule i bez pogadjanja: vrednost se mora izmeriti na stagingu iza tunela
-      # (prod.env.example objasnjava opcije). 0 znaci da svi klijenti dele jedan IP u throttle-u, a previsok broj
-      # dozvoljava klijentu da sam odredi request.ip.
+      # OBAVEZNO u prod.env, bez tihe nule i bez pogadjanja. Ocekivana vrednost je 1 za SVE hostove (tabela u README),
+      # ali je mora potvrditi merenje na stagingu iza tunela. check-env.sh odbija 0 (svi klijenti dele jedan IP u throttle-u).
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:?izmeri broj skokova iza tunela i postavi u prod.env (vidi prod.env.example)}
       CORS_ORIGINS: https://pos.ald1n.com,https://kuhinja.ald1n.com,https://meni.ald1n.com,https://vlasnik.ald1n.com
       PROXY_IDENTITY_ENFORCEMENT_ENABLED: 'true'
@@ -202,6 +241,11 @@ services:
       - -c
       - sh /check-env.sh worker && exec node dist/bootstrap.js
     command: []
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 200
     depends_on:
       cloud-api: { condition: service_healthy }
     volumes:
@@ -232,17 +276,43 @@ services:
       start_period: 30s
     networks: [data]
 
-  # Restoran admin, javno https://pos.ald1n.com. NEXT_PUBLIC_API_URL je upisan u bundle pri gradnji (README).
+  # nginx ispred cloud-api za api-pos.ald1n.com (gateway-i u restoranima) i za admin-web. Radi tri stvari:
+  # (1) svodi X-Forwarded-For na jednu stvarnu adresu (realip), pa je lanac isti za sve puteve;
+  # (2) blokira /api/v1/internal/* spolja (server-server rute stite samo tokeni);
+  # (3) jedini je ulaz za api-pos, pa cloud-api nije u tunelu direktno.
+  api-gw:
+    <<: *nginx
+    image: nginx:1.27-alpine
+    depends_on:
+      cloud-api: { condition: service_healthy }
+    volumes:
+      - ./nginx-api-gw.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8080/healthz']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      edge: { ipv4_address: 172.30.100.17 }
+
+  # Restoran admin, javno https://pos.ald1n.com. Browser zove /api/backend (isti izvor); Next rewrite ga prosledjuje
+  # na CLOUD_API_INTERNAL_URL, koji je upisan u routes-manifest pri gradnji (build-arg, README) i mora biti api-gw.
   admin-web:
     <<: *node
     image: pos-admin-prod:${IMAGE_TAG:?postavi u prod.env}
+    # read_only nije primenjen: Next moze da pise kes pod /app; nije proveravano, pa ostaje otvoreno.
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 200
+    tmpfs: [/tmp]
     depends_on:
-      cloud-api: { condition: service_healthy }
+      api-gw: { condition: service_healthy }
     environment:
       NODE_ENV: production
       PORT: '3000'
       HOSTNAME: 0.0.0.0
-      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      CLOUD_API_INTERNAL_URL: http://api-gw:8080
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?postavi u prod.env}
     healthcheck:
       test:
@@ -258,9 +328,13 @@ services:
       edge: { ipv4_address: 172.30.100.13 }
 
   # Kuhinja, javno https://kuhinja.ald1n.com. nginx-spa prosledjuje /api/backend/ i /ws/kds ka cloud-api:3000.
+  # Ova konfiguracija ne postavlja X-Forwarded-For: nginx prosledjuje primljeni zaglavlje (zdesna je adresa koju je dopisao Cloudflare).
+  # Ta pretpostavka stoji iza TRUST_PROXY_HOPS=1 i test je cuva (production.test.sh).
   kds-web:
-    <<: *spa
+    <<: *nginx
     image: pos-kds-prod:${IMAGE_TAG:?postavi u prod.env}
+    # Sablon se renderuje u /etc/nginx/conf.d pri startu, pa tu mora biti tmpfs (guest i owner imaju gotov default.conf u slici).
+    tmpfs: [/var/cache/nginx, /run, /tmp, /etc/nginx/conf.d]
     depends_on:
       cloud-api: { condition: service_healthy }
     environment:
@@ -268,9 +342,9 @@ services:
     networks:
       edge: { ipv4_address: 172.30.100.14 }
 
-  # Meni za goste, javno https://meni.ald1n.com. Anoniman po dizajnu, bez identiteta.
+  # Meni za goste, javno https://meni.ald1n.com. Anoniman po dizajnu, bez identiteta. Isti izvor: /api/backend.
   guest-web:
-    <<: *spa
+    <<: *nginx
     image: pos-guest-prod:${IMAGE_TAG:?postavi u prod.env}
     depends_on:
       cloud-api: { condition: service_healthy }
@@ -279,7 +353,7 @@ services:
 
   # Vlasnik (Expo web izvoz), javno https://vlasnik.ald1n.com. Bearer prijava, bez identiteta.
   owner-mobile-web:
-    <<: *spa
+    <<: *nginx
     image: pos-owner-prod:${IMAGE_TAG:?postavi u prod.env}
     depends_on:
       cloud-api: { condition: service_healthy }
@@ -293,6 +367,10 @@ services:
     image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
     pull_policy: if_not_present
     restart: unless-stopped
+    read_only: true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 100
     command: ['tunnel', '--no-autoupdate', '--metrics', '127.0.0.1:2000', 'run']
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?postavi u prod.env na serveru, nikad u repo}
@@ -301,7 +379,12 @@ services:
       interval: 15s
       timeout: 5s
       retries: 4
-    depends_on: [cloud-api, admin-web, kds-web, guest-web, owner-mobile-web]
+    depends_on:
+      api-gw: { condition: service_healthy }
+      admin-web: { condition: service_healthy }
+      kds-web: { condition: service_healthy }
+      guest-web: { condition: service_healthy }
+      owner-mobile-web: { condition: service_healthy }
     networks:
       edge: { ipv4_address: 172.30.100.10 }
 

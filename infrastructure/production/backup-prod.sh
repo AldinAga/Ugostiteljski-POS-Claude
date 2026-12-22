@@ -1,6 +1,7 @@
 #!/bin/sh
 # Nocni backup produkcije POS-a: tri age-sifrovane kopije za javni kljuc, upload na Google Drive (rclone).
-#   1. baza:    jedan pg_dump -Fc u fajl, pg_restore -l nad TIM fajlom, pa sifrovanje TOG fajla;
+#   1. baza:    jedan pg_dump -Fc kroz cev; tee ga istovremeno daje age-u (sifrovani fajl) i pg_restore -l (provera TOC-a
+#               na toku, nad ISTIM bajtovima koji se sifruju). Plaintext dump ne dodiruje disk nigde;
 #   2. tajne:   prod.env (i app.env ako je zadat), tar kroz cev u age;
 #   3. uploads: tar volumena uploads (docker cp) kroz cev u age.
 # Po uzoru na Admin Panel PR #84 (infra/production/backup/backup.sh), bez dela za potpisne kljuceve i sa mesecnim nivoom.
@@ -8,12 +9,15 @@
 #   BACKUP_ENV=/volume1/docker/pos-prod/backup.env sh infrastructure/production/backup-prod.sh
 # Pravila:
 #  - NAS drzi samo JAVNI kljuc (AGE_RECIPIENTS_FILE). Privatni kljuc ova skripta nikad ne cita ni trazi.
-#  - Dump stoji kao plaintext u radnom folderu (mod 600, umask 077) od pg_dump-a do kraja sifrovanja i brise se u trap-u
-#    (i posle KILL-a pri sledecem pokretanju, sweep). To je svesna cena provere TOC-a nad istim fajlom koji se sifruje;
-#    shred nije garancija na btrfs/snimcima. Tajne i uploads idu iskljucivo kroz cevi, bez plaintext-a na disku.
+#  - Plaintext (dump, tajne, uploads) NIKAD ne dodiruje disk: sve ide kroz cevi i jedan mkfifo (imenovana cev, bez
+#    podataka na disku). Na disku su samo age fajlovi i prazni markeri, pa kill -9, nestanak struje i Synology
+#    snimci nemaju sta da sacuvaju. Dokaz da se sifrovani fajl otvara je restore-check.sh, koji pokrece VLASNIK
+#    sa privatnim kljucem (ova skripta ga nikad ne cita), a TOC provera na toku dokazuje da su sifrovani bajtovi
+#    zaista citljiv dump.
 #  - Tajne (rclone config, kljucevi, sadrzaj prod.env) nisu u argv ni u logu; rclone cita RCLONE_CONFIG iz okruzenja.
-#  - BACKUP_ENV, prod.env i app.env moraju imati mod 600, inace se odbija rad.
+#  - BACKUP_ENV, prod.env i app.env moraju imati mod 600 i pripadati korisniku koji pokrece skriptu, inace se odbija rad.
 #  - Zakljucavanje flock-om: dva istovremena pokretanja ne rade.
+#  - NEPOTVRDJENO na DSM-u: flock, mkfifo, stat -c %a/%u i df -P (GNU/busybox varijante); prvi pravi pokret to pokazuje.
 #  - Odbija rad ako je na /volume1 (DF_PATH) ILI na volumenu BACKUP_DIR slobodno manje od MIN_FREE_PERCENT (podrazumevano 10).
 #  - Cuvanje: 14 dnevnih, 8 nedeljnih (nedelja), 12 mesecnih (1. u mesecu), lokalno i na Drive-u.
 #  - Izlazni kod 0 samo kad je sve uspelo, a neuspeh se nikad ne belezi kao uspeh.
@@ -23,7 +27,11 @@ umask 077
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 fail() { log "ERROR: $*" >&2; exit 1; }
 # Mod fajla mora biti tacno 600 (GNU i busybox stat znaju -c %a).
-need_600() { [ -f "$1" ] || fail "$1 is missing"; [ "$(stat -c %a "$1")" = 600 ] || fail "$1 must have mode 600"; }
+need_600() {
+  [ -f "$1" ] || fail "$1 is missing"
+  [ "$(stat -c %a "$1")" = 600 ] || fail "$1 must have mode 600"
+  [ "$(stat -c %u "$1")" = "$(id -u)" ] || fail "$1 must be owned by the user running the backup"
+}
 
 BACKUP_ENV=${BACKUP_ENV:-/volume1/docker/pos-prod/backup.env}
 [ -r "$BACKUP_ENV" ] || fail "config $BACKUP_ENV is not readable"
@@ -65,7 +73,8 @@ flock -n 9 || fail "another backup is running (lock $BACKUP_DIR/.lock)"
 # Radni folderi prekinutih pokretanja (lock je nas, pa nijedan nije u upotrebi).
 for d in "$BACKUP_DIR"/.work.*; do [ -d "$d" ] && rm -rf "$d"; done
 TMP=$(mktemp -d "$BACKUP_DIR/.work.XXXXXX")
-trap 'rc=$?; rm -rf "$TMP"; if [ "$rc" -ne 0 ]; then log "BACKUP FAILED (exit $rc)" >&2; fi; exit "$rc"' EXIT
+toc_pid=
+trap 'rc=$?; if [ -n "$toc_pid" ]; then kill "$toc_pid" 2>/dev/null || true; fi; rm -rf "$TMP"; if [ "$rc" -ne 0 ]; then log "BACKUP FAILED (exit $rc)" >&2; fi; exit "$rc"' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT HUP
 
@@ -80,15 +89,21 @@ DB_NAME="pos-prod-db-$TS.dump.age"
 SEC_NAME="pos-prod-secrets-$TS.tar.age"
 UP_NAME="pos-prod-uploads-$TS.tar.age"
 
-# 1. Baza: JEDAN dump u fajl, TOC se cita iz TOG fajla, pa se isti fajl sifruje.
+# 1. Baza: jedan pg_dump, tee ga istovremeno salje u age (sifrovani fajl) i u pg_restore -l kroz imenovanu cev (mkfifo,
+# bez podataka na disku). "&& cat" cita ostatak dumpa posle TOC-a, da pisac ne dobije SIGPIPE. Ako pg_restore ne moze
+# da procita tok, tee pada, pa je sifrovani fajl okrnjen i skripta staje.
 log "dump $PG_DB from $PG_CONTAINER"
-"$DOCKER" exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -Fc "$PG_DB" > "$TMP/db.dump" || fail "pg_dump failed"
-"$DOCKER" exec -i "$PG_CONTAINER" pg_restore -l < "$TMP/db.dump" > "$TMP/toc.txt" || fail "pg_restore cannot read the dump"
+mkfifo "$TMP/toc.fifo"
+( "$DOCKER" exec -i "$PG_CONTAINER" sh -c 'pg_restore -l && cat > /dev/null' < "$TMP/toc.fifo" > "$TMP/toc.txt" ) &
+toc_pid=$!
+( "$DOCKER" exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -Fc "$PG_DB" || : > "$TMP/dump_failed" ) | tee "$TMP/toc.fifo" | "$AGE" -R "$TMP/rcpt" -o "$TMP/$DB_NAME" || fail "age or tee failed on the dump"
+toc_rc=0; wait "$toc_pid" || toc_rc=$?
+toc_pid=
+[ ! -e "$TMP/dump_failed" ] || fail "pg_dump failed"
+[ "$toc_rc" -eq 0 ] || fail "pg_restore cannot read the dump stream"
 for t in tenants employees orders; do
   grep "TABLE DATA public $t " "$TMP/toc.txt" > /dev/null || fail "dump has no TABLE DATA entry for $t"
 done
-"$AGE" -R "$TMP/rcpt" -o "$TMP/$DB_NAME" "$TMP/db.dump" || fail "age failed on the dump"
-rm -f "$TMP/db.dump"
 
 # 2. Tajne: tar kroz cev, bez plaintext-a na disku. Putanje u arhivi su samo imena fajlova.
 log "archive secrets"

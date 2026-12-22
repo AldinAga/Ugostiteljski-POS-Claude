@@ -6,19 +6,40 @@ Produkcioni stack Ugostiteljskog POS-a iza Cloudflare Tunnel-a. Uzor: staging (`
 
 | Fajl | Namena |
 | --- | --- |
-| `docker-compose.yml` | postgres, redis, cloud-api, cloud-worker, admin-web, kds-web, guest-web, owner-mobile-web, cloudflared |
+| `docker-compose.yml` | postgres, redis, cloud-api, cloud-worker, api-gw, admin-web, kds-web, guest-web, owner-mobile-web, cloudflared |
+| `nginx-api-gw.conf` | nginx ispred cloud-api: svodi X-Forwarded-For na jednu adresu i blokira `/api/v1/internal/*` spolja |
+| `postgres-init/10-app-role.sh` | pravi aplikacionu ulogu `pos_app` (bez superkorisnika) pri prvom pokretanju baze |
 | `check-env.sh` | provera pri startu cloud-api (`api`) i cloud-worker (`worker`), pre `migrate.js` |
 | `prod.env.example` | imena promenljivih za `/volume1/docker/pos-prod/prod.env` |
-| `app.env.example` | imena za `backup.env` (konfiguracija backup skripte, ne aplikacije; ime fajla je po uzoru na Admin Panel) |
+| `backup.env.example` | imena za `backup.env` (konfiguracija backup skripte, ne aplikacije) |
 | `backup-prod.sh` | pg_dump, tajne i uploads, age, Google Drive, retencija 14 dnevnih, 8 nedeljnih, 12 mesecnih |
-| `production.test.sh` | test bez dockera: struktura compose fajla, zabranjene promenljive, `check-env.sh` |
+| `restore-check.sh` | dokaz da se kopija otvara; pokrece ga SAMO vlasnik |
+| `compose-check.js` | staticka provera compose fajla i nginx konfiguracije (bez npm paketa) |
+| `production.test.sh`, `backup-prod.test.sh` | testovi sa mutacijama (vidi "Test") |
 
 Site-gateway i pos-web nisu u ovom stacku: kasa je lokalna i ide preko gatewaya u restoranu. Servis na mrezi `edge` bi bio dostizan iz tunela, pa pos-web ovde ne postoji. Aplikacija dozvoljava prazne `PROXY_IDENTITY_POS_WEB` i `PROXY_IDENTITY_POS_WEB_ORIGIN`: `config.schema.ts` trazi izvor samo kad je identitet postavljen, a `proxy-identity.service.ts` bez identiteta ne prepoznaje tu aplikaciju, dok se terminal preko gatewaya prepoznaje po sopstvenom tipu.
 
-## Mreza
+## Mreza i tunel
 
-`edge` (172.30.100.0/24): cloudflared na .10 (.11 rezervisana), cloud-api .12, admin-web .13, kds-web .14, guest-web .15, owner-mobile-web .16. Dinamicke adrese idu iz 172.30.100.128/25. `data` (internal): postgres, redis, cloud-api, cloud-worker. Nijedan servis nema `ports:`. Cloudflare pravila (public hostname) se podesavaju u nalogu; adrese su navedene u zaglavlju compose fajla.
-Radnik je samo na `data`, pa nema izlaza napolje. Dok su push, e-mail i webhook `noop`, to nije problem. Pravi provajder trazi mrezu `edge` za radnika.
+`edge` (172.30.100.0/24): cloudflared .10 (.11 rezervisana), cloud-api .12, admin-web .13, kds-web .14, guest-web .15, owner-mobile-web .16, api-gw .17. Dinamicke adrese idu iz 172.30.100.128/25. `data` (internal): postgres, redis, cloud-api, cloud-worker. Nijedan servis nema `ports:`.
+
+Pravila u Cloudflare nalogu (public hostname): `pos.ald1n.com` -> admin-web `:3000`, `kuhinja.ald1n.com` -> kds-web `:80`, `meni.ald1n.com` -> guest-web `:80`, `vlasnik.ald1n.com` -> owner-mobile-web `:80`, `api-pos.ald1n.com` -> **api-gw `:8080`** (ne cloud-api direktno). Radnik je samo na `data`, pa nema izlaza napolje; dok su push, e-mail i webhook `noop` to nije problem, pravi provajder trazi mrezu `edge` za radnika.
+
+## TRUST_PROXY_HOPS: host, skokovi, zasto
+
+cloud-api ima **jednu globalnu** vrednost (`config.schema.ts` `trustProxyHops`, `main.ts` `applyTrustProxy`): ne moze da razlikuje hostove. Zato je lanac napravljen tako da svaki put do cloud-api ima isti oblik: tacno jedan nginx kontejner kome se veruje, a zdesna u X-Forwarded-For je stvarna adresa klijenta (koju dopisuje Cloudflare).
+
+| Host | Put do cloud-api | Skokovi | Zasto |
+| --- | --- | --- | --- |
+| kuhinja, meni, vlasnik | Cloudflare, cloudflared, nginx SPA, cloud-api | 1 | `nginx-spa.conf` ne postavlja X-Forwarded-For, pa prosledjuje primljeno; zdesna je adresa koju je dopisao Cloudflare. Klijentov lazni red je levo i ignorise se. Test cuva da konfiguracija to ne menja. |
+| pos (admin) | Cloudflare, cloudflared, admin-web (Next rewrite), **api-gw**, cloud-api | 1 | Next rewrite dopisuje sopstveni skok (adresu cloudflared-a), pa bi cloud-api sa vrednoscu 1 video adresu cloudflared-a (jedan zajednicki throttle bucket i pogresan audit IP). Zato admin-web zove api-gw, koji preko `realip` (verovanje samo podmrezi 172.30.100.0/24, rekurzivno) uzima stvarnu adresu i postavlja X-Forwarded-For na tu jednu adresu. |
+| api-pos (gateway-i) | Cloudflare, cloudflared, **api-gw**, cloud-api | 1 | Isti api-gw, isti obrazac. Bez njega bi ovaj host imao jedan skok manje od admin puta. |
+
+Ocekivana vrednost je dakle **1 za sve**, ali `TRUST_PROXY_HOPS` je i dalje obavezan u `prod.env` i `check-env.sh` odbija 0: vrednost mora potvrditi merenje na stagingu iza tunela, ne ovaj dokument. Merenje: sa poznate adrese posalji zahtev kroz svaki od tri oblika hosta (sa i bez zaglavlja `X-Forwarded-For: 203.0.113.7`) i uporedi `request.ip` u audit zapisu prijave ili u logu. Nema posebnog endpointa koji vraca `request.ip`.
+
+Nepotvrdjene pretpostavke ovog lanca: (1) Cloudflare dopisuje adresu posetioca zdesna u postojeci X-Forwarded-For; (2) cloudflared ne dopisuje jos jednu adresu (ako dopisuje, kuhinja, meni i vlasnik traze 2 dok ostala dva ostaju 1 i vise nema jedne vrednosti, pa je potrebna promena ispod); (3) Next rewrite prosledjuje i dopisuje X-Forwarded-For (api-gw radi ispravno i ako ne dopisuje, jer prvo preskace poverene adrese).
+
+Najmanja promena koda ako se pretpostavka (2) pokaze pogresnom: `applyTrustProxy` treba da prima listu podmreza umesto broja (Express `trust proxy` prihvata listu, npr. `172.30.100.0/24`). Tada se veruje svakoj adresi iz podmreze edge i `request.ip` je prva nepoverena adresa zdesna, za sve puteve, bez obzira na broj skokova. To je promena aplikacionog koda i nije u ovom PR-u; predlog je odvojen zadatak.
 
 ## Gradnja slika (bez buildx)
 
@@ -31,17 +52,19 @@ git archive "$SHA" | tar -x -C /tmp/pos-src
 cd /tmp/pos-src
 docker build -f infrastructure/docker/Dockerfile.cloud-api    -t pos-api-prod:$SHA .
 docker build -f infrastructure/docker/Dockerfile.cloud-worker -t pos-worker-prod:$SHA .
-docker build -f infrastructure/docker/Dockerfile.admin-web    --build-arg NEXT_PUBLIC_API_URL=https://api-pos.ald1n.com/api/v1 -t pos-admin-prod:$SHA .
+docker build -f infrastructure/docker/Dockerfile.admin-web    --build-arg CLOUD_API_INTERNAL_URL=http://api-gw:8080 -t pos-admin-prod:$SHA .
 docker build -f infrastructure/docker/Dockerfile.kds-web      --build-arg VITE_API_BASE_URL=/api/backend --build-arg VITE_WS_URL=wss://kuhinja.ald1n.com/ws/kds -t pos-kds-prod:$SHA .
 docker build -f infrastructure/docker/Dockerfile.guest-web    -t pos-guest-prod:$SHA .
 docker build -f infrastructure/docker/Dockerfile.owner-mobile-web -t pos-owner-prod:$SHA .
 ```
 
+admin-web ne cita `NEXT_PUBLIC_API_URL`: browser zove isti izvor `/api/backend`, a Next rewrite ga salje na `CLOUD_API_INTERNAL_URL`, koji se upisuje u `routes-manifest.json` pri gradnji (staging `build.sh` to isto kaze). Zato `CLOUD_API_INTERNAL_URL=http://api-gw:8080` mora biti build-arg; vrednost u compose-u (`environment`) je samo dopuna.
+
 Guest-web ne trazi adresu API-ja pri gradnji: `apps/guest-web/src/api/client.ts` koristi `baseURL: '/api/backend'` (isti izvor), a `nginx-spa.conf` (blok `location /api/backend/`) prosledjuje to ka `cloud-api:3000` uz zamenu prefiksa u `/api/v1`. `Dockerfile.guest-web` prima samo `VITE_API_TIMEOUT` i `sed`-om brise `${PROXY_IDENTITY}`, pa nginx salje prazno `x-proxy-identity` (anonimno). Zato CORS za `meni.ald1n.com` nije potreban, ali ne smeta.
 
-Staging slike (`pos-*-claude`) se NE koriste: u njih su upisani LAN URL-ovi. Izabrane su slike iz `infrastructure/docker/Dockerfile.*` jer `Dockerfile.node` i `Dockerfile.spa` u `infrastructure/nas` pakuju artefakte iz `pos-builder-claude` (samo COPY), a ovde se gradi iz `git archive` obicnim `docker build`. Dva ugovora se razlikuju: imena promenljivih identiteta (`PROXY_IDENTITY_KDS_WEB` i `PROXY_IDENTITY_POS_WEB` ovde, `PROXY_IDENTITY` na stagingu) i radni folder (`/app` ovde). Compose prati `infrastructure/docker`.
+Staging slike (`pos-*-claude`) se NE koriste: u njih su upisani LAN URL-ovi. Izabrane su slike iz `infrastructure/docker/Dockerfile.*` jer `Dockerfile.node` i `Dockerfile.spa` u `infrastructure/nas` pakuju artefakte iz `pos-builder-claude` (samo COPY), a ovde se gradi iz `git archive` obicnim `docker build`. Dva ugovora se razlikuju: imena promenljivih identiteta (`PROXY_IDENTITY_KDS_WEB` ovde, `PROXY_IDENTITY` na stagingu) i radni folder (`/app` ovde).
 
-Vrednosti `--build-arg` su uzete iz imena u Dockerfile-ovima i iz `build.sh`; **nisu probane**. kds-web i admin-web putanje (`/api/backend`, `NEXT_PUBLIC_API_URL`) nisu probane ni u jednom okruzenju sa ovim domenima.
+Vrednosti `--build-arg` su uzete iz imena u Dockerfile-ovima i iz `build.sh`; **nisu probane**.
 
 ## Pokretanje
 
@@ -52,43 +75,96 @@ docker compose --env-file prod.env -f <repo>/infrastructure/production/docker-co
 docker compose --env-file prod.env -f <repo>/infrastructure/production/docker-compose.yml up -d --remove-orphans
 ```
 
-Redosled: postgres i redis, pa cloud-api (provera okruzenja, migracije, server), pa ostalo. cloud-api ima 120 s za prvu migraciju.
+Redosled: postgres i redis, pa cloud-api (provera okruzenja, migracije, server), pa api-gw i ostalo, pa cloudflared (tek kad su izlozeni servisi zdravi). cloud-api ima 120 s za prvu migraciju.
+
+Postgres/Redis slike (i nginx) nisu zakucane digest-om (TODO u compose-u, `compose-check.js` to prijavljuje kao `TODO(digest)`; `STRICT_DIGESTS=1` to pretvara u gresku). Digest se cita na NAS-u: `docker pull postgres:16-alpine`, pa `docker image inspect --format '{{index .RepoDigests 0}}' postgres:16-alpine`.
+
+### Aplikaciona uloga u bazi
+
+Superkorisnik `postgres` (lozinka `POSTGRES_PASSWORD`) postoji samo za odrzavanje. Aplikacija i migracije se spajaju kao `pos_app` (`POS_APP_PASSWORD`), koju pravi `postgres-init/10-app-role.sh` pri prvom pokretanju prazne baze: bez SUPERUSER, CREATEDB i CREATEROLE, vlasnik baze `ugostiteljski_pos`. Migracije (`infrastructure/docker/migrate.js`) trebaju samo `CREATE SCHEMA drizzle` i DDL nad sopstvenim objektima; u migracijama nema `CREATE EXTENSION` ni uloga, pa superkorisnik nije potreban. **Kompromis:** migracije i aplikacija dele ulogu, pa aplikacija moze i DDL. Odvajanje migracione uloge od runtime uloge je izvodljivo (podrazumevane privilegije za svaku novu tabelu i sekvencu), ali nije uradjeno jer bi svaka nova migracija zavisila od njih, a nije se moglo probati bez baze. Skripta nije pokrenuta nigde; za vec postojecu bazu ne vazi (trazi `REASSIGN OWNED`, nije pokriveno).
 
 ## Provera pri startu
 
-`check-env.sh` odbija start (izlaz 1, ime promenljive, nikad vrednost) ako je postavljeno `LEGACY_PIN_LOGIN_ENABLED=true`, `DEMO_ADMIN_TOKEN`, `DEMO_MAIL_ALLOWLIST` ili `CENTRAL_ADMIN_ALLOW_INSECURE`, ili ako fale `REDIS_URL`, `PIN_LOOKUP_KEY`, `JWT_SECRET` (radnik trazi samo `REDIS_URL`: ne dobija ostale dve).
+`check-env.sh` (izlaz 1, ime promenljive, nikad vrednost; ispisuje sve nalaze) odbija start ako:
 
-Aplikacija sama vec odbija start bez `PIN_LOOKUP_KEY` i `JWT_SECRET` i sa `CENTRAL_ADMIN_ALLOW_INSECURE=1` u produkciji; to se ovde ponavlja kao druga linija odbrane. Ne proverava `REDIS_URL`, legacy PIN ni `DEMO_*`, a radnik nema nikakvu proveru, pa je skripta potrebna. Compose ne navodi nijednu zabranjenu promenljivu, pa one ne mogu da stignu u kontejner iz ovog fajla; `check-env.sh` hvata ono sto bi stiglo drugim putem (env_file, `docker compose run -e`).
+- `NODE_ENV` ili `APP_ENV` nisu tacno `production` (tek tada demo seed odbija rad i `CENTRAL_ADMIN_ALLOW_INSECURE` pada u aplikaciji);
+- postavljeno je `LEGACY_PIN_LOGIN_ENABLED=true`, `DEMO_ADMIN_TOKEN`, `DEMO_MAIL_ALLOWLIST` ili `CENTRAL_ADMIN_ALLOW_INSECURE` (i `=0`);
+- fali `DATABASE_URL`, ili koristi superkorisnika `postgres`; fali `REDIS_URL`, ili nema lozinku;
+- tajne (`JWT_SECRET`, `CSRF_SECRET`, `GUEST_QR_SECRET`, `PIN_LOOKUP_KEY`, `INTERNAL_JOB_TOKEN`, `EMPLOYEE_ASSERTION_PRIVATE_KEY`; radnik samo `INTERNAL_JOB_TOKEN`) fale, imaju manje od 32 znaka, manje od 10 razlicitih znakova ili izgledaju kao `changeme`, `password`, `test`, `dev`;
+- `TRUST_PROXY_HOPS` nije ceo broj >= 1.
 
-U produkciji aplikacija trazi i neprazne `CSRF_SECRET`, `GUEST_QR_SECRET` i `EMPLOYEE_ASSERTION_PRIVATE_KEY`; svi su obavezni u `prod.env`.
+Duzina i raznovrsnost su politika ovog stacka (tajne se prave kao hex od 48 znakova), ne zahtev koda. Aplikacija sama vec odbija start bez `PIN_LOOKUP_KEY` (>= 32) i `JWT_SECRET` i sa `CENTRAL_ADMIN_ALLOW_INSECURE=1` u produkciji. Imena su proverena u kodu (`origin/master`): `DEMO_ADMIN_TOKEN`, `DEMO_MAIL_ALLOWLIST`, `LEGACY_PIN_LOGIN_ENABLED`, `CENTRAL_ADMIN_ALLOW_INSECURE` postoje; `REQUIRE_REDIS` postoji samo u testovima radnika, a `BILLING_*` i `SEF_*` ne postoje nigde u `apps/` i `packages/`, pa se ne proveravaju.
+
+### Demo tenant u produkciji
+
+Pravi demo je `apps/cloud-api/src/modules/demo-tenant/`. Cistanjem iz koda: `seed.ts` (poznate lozinke) poziva `assertDemoSeedAllowed('seed')` pre upisa; skripta `scripts/demo-tenant.ts` poziva isto za `create` i `reset`; `DemoTenantController` poziva `refuseInProduction` u `create` i `reset` (odgovor 403). `assertDemoSeedAllowed` odbija kad je `APP_ENV` ili `NODE_ENV` `production` (`database/seed-guard.ts`). Rute `internal/demo-tenants` dodatno traze `DEMO_ADMIN_TOKEN` (bez njega 503), a `check-env.sh` ga u produkciji zabranjuje; api-gw ih blokira spolja. Preostalo (nije promenjeno): `list` i `remove` ne zovu guard, ali su bez tokena nedostupne. Zakljucak: demo se u produkciji ne moze napraviti, pod uslovom da su `APP_ENV` i `NODE_ENV` zaista `production`, sto `check-env.sh` namece. Nije probano pokretanjem.
 
 ## Iskljuceno podrazumevano
 
 - E-mail, push i webhook: `EMAIL_PROVIDER`, `PUSH_PROVIDER`, `WEBHOOK_PROVIDER` su `noop` u radniku, pravi neuspeh se belezi. E-mail ostaje tako dok vlasnik ne odluci.
-- Naplata (billing EUR gotovina), automatsko fakturisanje i SEF: u kodu aplikacije (`apps/*/src`) nema promenljivih za njih (pretraga `billing`, `sef`, `faktur`), pa nema sta da se iskljuci i nijedno ime nije izmisljeno. Ako postoji u drugom repou, ime treba dodati.
+- Naplata (billing EUR gotovina), automatsko fakturisanje i SEF: u kodu nema promenljivih za njih, pa nema sta da se iskljuci i nijedno ime nije izmisljeno.
 - `FISCAL_PRODUCTION` se ne postavlja; cita ga site-gateway u restoranu.
 
-## Backup
+## api-pos i rute koje ne smeju spolja
 
-`backup-prod.sh` (po uzoru na Admin PR #84, bez dela za potpisne kljuceve) pravi tri age-sifrovane kopije: bazu (jedan `pg_dump` u fajl, `pg_restore -l` nad tim istim fajlom, pa sifrovanje tog fajla; u fajlu su `tenants`, `employees`, `orders`), tajne (`prod.env`, opciono `app.env`) i tar volumena uploads. Dump stoji kratko kao plaintext u radnom folderu (mod 600) i brise se pri izlasku; tajne i uploads idu samo kroz cevi. Upload na Drive uz `rclone check`, brisanje starih tek posle potvrdjenog uploada (14 dnevnih, 8 nedeljnih, 12 mesecnih). Odbija rad ako `BACKUP_ENV`, `prod.env` ili `app.env` nemaju mod 600, ako je slobodno manje od 10% na `/volume1` ili na volumenu `BACKUP_DIR`, ili ako vec radi drugo pokretanje (`flock`). Konfiguracija u `backup.env` (vidi `app.env.example`); NAS drzi samo javni kljuc. Pokretanje: `BACKUP_ENV=/volume1/docker/pos-prod/backup.env sh infrastructure/production/backup-prod.sh`, nocu iz DSM Task Scheduler-a. Restore test u ovom PR-u nema; bez njega backup nije dokazan.
+SPA nginx blokira `/api/backend/internal/*` i `/api/backend/central/*`, ali `api-pos.ald1n.com` ranije ne bi bio zasticen nicim osim tokenom. Zato `api-pos` ide kroz `api-gw`, koji vraca 404 za `/api/v1/internal/*` (server-server rute `internal/jobs` i `internal/demo-tenants`) i `/api/v1/central/*` (u ovom kodu ne postoji, rezervisano). Pravilo je provereno u `compose-check.js`. Dodatno, u Cloudflare WAF-u vlasnik moze postaviti pravilo koje blokira putanje koje pocinju sa `/api/v1/internal` na hostu `api-pos.ald1n.com` (podesava se u nalogu; nije proveravano).
 
-**Kljuceve vlasnik mora imati sacuvane VAN NAS-a** (menadzer lozinki ili offline): `PIN_LOOKUP_KEY`, `JWT_SECRET`, `EMPLOYEE_ASSERTION_PRIVATE_KEY`, `DELIVERY_SECRET_ENCRYPTION_KEY`, kao i privatni age kljuc. Sifrovana kopija tajni ostaje samo na NAS-u i na Drive-u, pa ako NAS padne, a kljuc je bio samo u njoj, nije mogla da se otvori. Baza bez `PIN_LOOKUP_KEY` nije upotrebljiva: svi PIN-ovi zaposlenih se moraju ponovo postaviti, jer se ne mogu izvesti iz hash-eva.
+## Backup i restore
+
+`backup-prod.sh` (po uzoru na Admin PR #84, bez dela za potpisne kljuceve) pravi tri age-sifrovane kopije za javni kljuc: bazu, tajne (`prod.env`, opciono drugi fajl) i tar volumena uploads. **Plaintext nikad ne dodiruje disk**: `pg_dump` ide kroz cev; `tee` ga istovremeno daje age-u (sifrovani fajl) i `pg_restore -l` kroz imenovanu cev (`mkfifo`, bez podataka na disku), pa se TOC proverava nad istim bajtovima koji se sifruju (`tenants`, `employees`, `orders`). Kill -9, nestanak struje i Synology snimci nemaju sta da sacuvaju. Tajne i uploads takodje idu samo kroz cevi. Upload na Drive uz `rclone check`, brisanje starih tek posle potvrdjenog uploada. Odbija rad ako `BACKUP_ENV`, `prod.env` ili drugi fajl sa tajnama nemaju mod 600 i vlasnika koji pokrece skriptu, ako je slobodno manje od 10% na `/volume1` ili na volumenu `BACKUP_DIR`, ili ako vec radi drugo pokretanje (`flock`). Nepotvrdjeno na DSM-u: `flock`, `mkfifo`, `stat -c %a/%u`, `df -P`.
+
+### Restore (SAMO vlasnik, na svom racunaru)
+
+Privatni age kljuc ne sme nikad da dodje do NAS-a ni do Claude-a. Sa Drive-a skini `pos-prod-db-....dump.age` na svoj racunar (potrebni age i pg_restore 16), pa:
+
+```sh
+sh restore-check.sh pos-prod-db-YYYYMMDDTHHMMSSZ.dump.age < /putanja/do/pos-prod-backup.key
+```
+
+Kljuc ulazi kroz stdin (`age -d -i -`), dump se nigde ne upisuje (`age -d | pg_restore -l`), a izlaz 0 znaci da se kopija otvara i sadrzi tenants, employees i orders. To je jedini dokaz da je sifrovana kopija upotrebljiva; test u repou koristi lazni age pa to ne dokazuje.
+
+### Korak vlasnika (jednom)
+
+1. Na svom racunaru: `age-keygen -o pos-prod-backup.key`. Javni kljuc (`age1...`) upisi u `/volume1/docker/pos-prod/age-recipients.txt`; privatni cuvaj van NAS-a (menadzer lozinki ili offline).
+2. `rclone config` na NAS-u: napravi remote `gdrive` za Google Drive (prijavu radi vlasnik); konfiguraciju stavi u `rclone.conf` (mod 600) i upisi `RCLONE_CONFIG` u `backup.env`.
+3. `cp backup.env.example /volume1/docker/pos-prod/backup.env && chmod 600 backup.env`, popuni.
+4. DSM Task Scheduler: korisnicki skript, jednom dnevno (npr. 02:30): `BACKUP_ENV=/volume1/docker/pos-prod/backup.env sh <repo>/infrastructure/production/backup-prod.sh`; ukljuci slanje e-mail upozorenja kad skripta zavrsi sa greskom (tacni nazivi opcija nisu proveravani).
+5. Prvi backup pokreni rucno, skini kopiju baze i uradi `restore-check.sh`.
+6. **Sacuvaj van NAS-a** `PIN_LOOKUP_KEY`, `JWT_SECRET`, `EMPLOYEE_ASSERTION_PRIVATE_KEY`, `DELIVERY_SECRET_ENCRYPTION_KEY` (i privatni age kljuc). Sifrovana kopija tajni stoji samo na NAS-u i Drive-u. Baza bez `PIN_LOOKUP_KEY` nije upotrebljiva: svi PIN-ovi zaposlenih se moraju ponovo postaviti, jer se ne mogu izvesti iz hash-eva.
 
 ## Test
 
 ```sh
-bash infrastructure/production/production.test.sh
+bash infrastructure/production/production.test.sh      # compose, nginx, check-env.sh, 49 mutacija
+bash infrastructure/production/backup-prod.test.sh     # backup-prod.sh i restore-check.sh sa laznim alatima, 14 mutacija
 ```
 
-Mutacije: u kopiji compose fajla dodaj `ports:`, `privileged: true`, vrati pos-web ili okreni `internal`, u kopiji `check-env.sh` obrisi jednu proveru; pokreni sa `COMPOSE_FILE=<kopija>` ili `CHECK_ENV=<kopija>`. Test mora da padne. Test sporo radi na Windowsu (oko dve minute) zbog pokretanja procesa. CI ga ne pokrece: u `.github/workflows` nema koraka za infrastrukturne shell testove (ni `deploy.test.sh` iz `infrastructure/nas`), pa ga nisam dodavao u `ci.yml` koji drzi drugi radnik.
+Svaki red tabele `MUTANTS` u oba testa kvari KOPIJU jednog fajla i test mora da padne; mutant koji prodje ili izraz koji ne menja fajl obara test. Na Windowsu su testovi spori (oko pola sata za sve zbog pokretanja procesa; na Linuxu mnogo brze). `SKIP_MUTANTS=1` preskace mutacije, `ONLY=<deo imena mutanta>` pokrece samo njih, a `STRICT_DIGESTS=1 node compose-check.js` zahteva zakucane digest-e.
+
+### CI korak (workflow je vlasnikov, ne menja se ovde)
+
+Ni `deploy.test.sh` iz `infrastructure/nas` ni ovi testovi nisu u `.github/workflows`. Gotov korak za dodavanje:
+
+```yaml
+  infra-production:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: bash infrastructure/production/production.test.sh
+      - run: bash infrastructure/production/backup-prod.test.sh
+```
 
 ## Nije potvrdjeno i otvorena pitanja
 
-1. **Trust proxy.** Aplikacija cita samo `TRUST_PROXY_HOPS` (broj skokova; `TRUST_PROXY` ne postoji). Vrednost je OBAVEZNA u `prod.env` i nije pogodjena: mora se izmeriti na stagingu iza tunela. 0 znaci da svi dele jedan IP u throttle-u; previsok broj dozvoljava falsifikovanje IP-a; admin-web (Next rewrite) verovatno dodaje svoj skok, a jedna vrednost vazi za ceo cloud-api. Opcije su u `prod.env.example`.
-2. **Pravila tunela** i hostnames (`api-pos.ald1n.com` za cloud-api) su iz zadatka, ne iz proverenog naloga.
+1. **TRUST_PROXY_HOPS**: vrednost 1 za sve hostove je ocekivanje iz koda, ne merenje; vidi tabelu i pretpostavke gore.
+2. **Pravila tunela** i hostnames (`api-pos.ald1n.com`) su iz zadatka, ne iz proverenog naloga.
 3. **cloudflared**: digest je isti kao u Admin Panelu (njihov komentar kaze procitan 2026-12-20), proveri pri deployu; healthcheck (`tunnel ready`) nije proban; adresa .11 je rezervisana.
-4. **Redis**: `noeviction` uz `--maxmemory 512mb`. BullMQ sam upozorava na drugu politiku (`bullmq@5.81.3`, `dist/cjs/classes/redis-connection.js:501-502`: "It should be noeviction"). Granica 512mb je moja procena, nije merena; kad se napuni, upisi se odbijaju.
-5. **`cap_drop: [ALL]`** na node servisima (cloud-api, cloud-worker, admin-web) kao u Admin Panelu; nije probano. Za nginx i postgres nije primenjeno.
-6. **Nije izvrseno**: `docker compose config -q` (docker nije bio dostupan), gradnja slika, pokretanje kontejnera, statican IP-ovi, `sh` provera na alpine (testirano samo Git Bash/POSIX sh), `backup-prod.sh` (samo `sh -n`), `shellcheck`.
-7. **guest-web i owner-mobile-web** koriste `nginx-spa.conf` direktno kao `default.conf` posle `sed` ukljanjanja `${PROXY_IDENTITY}`; pravilnost renderovanja nije proveravana.
+4. **Redis**: `noeviction` uz `--maxmemory 512mb`. BullMQ sam upozorava na drugu politiku (`bullmq@5.81.3`, `dist/cjs/classes/redis-connection.js:501-502`: "It should be noeviction"). Granica 512mb je procena. Lozinka ide u konfiguraciju na tmpfs, ne u argv.
+5. **Hardening**: `cap_drop: [ALL]`, `read_only` i tmpfs na servisima (nginx: samo `CHOWN, SETGID, SETUID, NET_BIND_SERVICE`) nisu probani; ako nginx ili Next traze jos nesto, start pada glasno. admin-web i postgres nisu `read_only`. Resursni limiti su procena.
+6. **Nije izvrseno**: `docker compose config -q` (docker nije bio dostupan), gradnja slika, pokretanje kontejnera, fiksne IP adrese, `postgres-init`, `sh` provera na alpine (testirano u Git Bash), `backup-prod.sh` sa pravim age, rclone, DSM i Postgres-om, `shellcheck`.
+7. **guest-web i owner-mobile-web** koriste `nginx-spa.conf` direktno kao `default.conf` posle `sed` uklanjanja `${PROXY_IDENTITY}`; pravilnost renderovanja nije proveravana.
 8. `DELIVERY_SECRET_ENCRYPTION_KEY`: nije potvrdjeno da li je u produkciji obavezan.
+9. `docker-compose.yml` nije validiran pravim parserom; `compose-check.js` ima sopstveni mini parser koji zna samo ovaj fajl.
