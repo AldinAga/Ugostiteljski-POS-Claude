@@ -170,7 +170,11 @@ export class KdsController {
     });
   }
 
+  // Allowed after a genuine licence expiry: it only moves a ticket item that is already in the
+  // kitchen forward (queued -> preparing -> ready, never on a closed order), adds no content.
+  // recall (undoing a finish) stays locked.
   @Patch('items/:itemId/bump')
+  @AllowLapsedLicence()
   @RequirePermission('kds.bump_ticket')
   @ApiOperation({ summary: 'Bump stavke (sent → preparing → ready)' })
   @ApiResponse({ status: 200, description: 'Stavka je bump-ovana' })

@@ -9,6 +9,8 @@ export interface RequestLicence {
   state: LicenceStateName;
   modules: ReadonlySet<string>;
   limits: Record<string, number | null>;
+  /** true only for a genuine expiry; see resolveLicence. Never true for NONE/VALID/GRACE. */
+  lapsedReadable?: boolean;
 }
 
 const EMPTY: RequestLicence = { state: 'NONE', modules: new Set(), limits: {} };
@@ -33,13 +35,24 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
   if (!row || !row.status || row.status === 'none') return EMPTY;
 
   // The lapsed states keep their name but carry no modules, so nothing can be entitled by accident.
-  const expired: RequestLicence = { state: 'EXPIRED', modules: new Set(), limits: {} };
-  if (row.status !== 'active') return expired;
+  // lapsedReadable is true ONLY for a genuine expiry (the owner's rule: after expiry the kitchen
+  // and till keep seeing what is open). A suspension, revocation, cancellation, an unknown status
+  // or an active row we cannot bound in time are locked completely: not their expiry to read.
+  const lock: RequestLicence = {
+    state: 'EXPIRED',
+    modules: new Set(),
+    limits: {},
+    lapsedReadable: false,
+  };
+  if (row.status === 'expired') return { ...lock, lapsedReadable: true };
+  if (row.status !== 'active') return lock;
 
   const nowMs = now.getTime();
   // The parent always sends grace_until for an active licence; without it we cannot bound the
-  // licence in time, and an unbounded 'active' would never lock. Fail closed.
-  if (!row.graceUntil || nowMs > row.graceUntil.getTime()) return expired;
+  // licence in time, and an unbounded 'active' would never lock. Fail closed, and not readable
+  // either: we do not know that it expired.
+  if (!row.graceUntil) return lock;
+  if (nowMs > row.graceUntil.getTime()) return { ...lock, lapsedReadable: true };
 
   let state: LicenceStateName = 'VALID';
   if (row.currentPeriodEnd && nowMs > row.currentPeriodEnd.getTime()) {

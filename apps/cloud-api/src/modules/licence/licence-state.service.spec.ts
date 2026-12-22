@@ -71,6 +71,37 @@ describe('resolveLicence', () => {
     }
   );
 
+  describe('lapsedReadable: only a genuine expiry may be read after the licence lapsed', () => {
+    it("status 'expired' and an active row past grace_until are readable", () => {
+      expect(resolveLicence(row({ status: 'expired' }), NOW).lapsedReadable).toBe(true);
+      expect(resolveLicence(row({ graceUntil: iso(-HOUR) }), NOW).lapsedReadable).toBe(true);
+    });
+
+    it.each(['suspended', 'revoked', 'cancelled', 'whatever'])(
+      "status '%s' is locked completely (EXPIRED to the UIs, but not readable)",
+      (s) => {
+        const l = resolveLicence(row({ status: s }), NOW);
+        expect(l.state).toBe('EXPIRED');
+        expect(l.lapsedReadable).toBe(false);
+      }
+    );
+
+    it('an active row without grace_until is not readable: we cannot tell it expired', () => {
+      const l = resolveLicence(row({ graceUntil: null }), NOW);
+      expect(l.state).toBe('EXPIRED');
+      expect(l.lapsedReadable).toBe(false);
+    });
+
+    it('NONE, VALID and GRACE are never marked readable', () => {
+      expect(resolveLicence(row({ status: 'none' }), NOW).lapsedReadable).toBeUndefined();
+      expect(resolveLicence(row(), NOW).lapsedReadable).toBeUndefined();
+      expect(
+        resolveLicence(row({ currentPeriodEnd: iso(-HOUR), graceUntil: iso(HOUR) }), NOW)
+          .lapsedReadable
+      ).toBeUndefined();
+    });
+  });
+
   it('ignores junk in modules/limits instead of throwing', () => {
     const l = resolveLicence(row({ modules: ['orders', 7, null], limits: { a: 'x', b: 2 } }), NOW);
     expect([...l.modules]).toEqual(['orders']);

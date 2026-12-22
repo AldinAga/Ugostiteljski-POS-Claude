@@ -72,7 +72,8 @@ export class LicenceGuard implements CanActivate {
       // restaurant that never had a licence has nothing to finish.
       // Handler only: a marker on a class would open every route of the controller.
       const lapsedOk = this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler());
-      if (lapsedOk) {
+      // A suspended or revoked licence is also "EXPIRED" to the UIs but is not an expiry.
+      if (lapsedOk && licence.lapsedReadable === true) {
         request.licence = licence;
         return true;
       }

@@ -1778,6 +1778,31 @@ describe('OrderService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
+    it.each(['draft', 'open'])(
+      'lapsedFinish: an order that was never sent (%s) cannot be moved (402), nothing is written',
+      async (from) => {
+        const tx = makeTx();
+        tx.orderRow.status = from;
+        db = makeDb(tx);
+        service = new OrderService(db);
+        const err: any = await service
+          .changeStatus('order-1', 'sent', { tenantId: 't1', lapsedFinish: true })
+          .catch((e) => e);
+        expect(err.getStatus()).toBe(402);
+        expect(err.getResponse()).toMatchObject({ code: 'subscription_expired' });
+        expect(tx.update).not.toHaveBeenCalled();
+      }
+    );
+
+    it('lapsedFinish: an order already in the kitchen can still be finished (sent → served)', async () => {
+      const tx = makeTx();
+      tx.orderRow.status = 'sent';
+      db = makeDb(tx);
+      service = new OrderService(db);
+      await service.changeStatus('order-1', 'served', { tenantId: 't1', lapsedFinish: true });
+      expect(tx.update).toHaveBeenCalled();
+    });
+
     it('istovetni status ne radi nista (no-op)', async () => {
       const tx = makeTx();
       tx.orderRow.status = 'open';

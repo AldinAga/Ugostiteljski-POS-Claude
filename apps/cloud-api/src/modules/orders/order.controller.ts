@@ -4,6 +4,8 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  HttpException,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -158,6 +160,7 @@ export class OrderController {
   }
 
   @Patch(':id/status')
+  @AllowLapsedLicence()
   @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Promeni status narudžbe' })
   @ApiResponse({ status: 200, description: 'Status narudžbe je promenjen' })
@@ -174,7 +177,16 @@ export class OrderController {
         'Otkazivanje i storno ne idu preko ove rute — koristite POST /orders/:id/cancel odnosno storno tok'
       );
     }
+    // After a genuine licence expiry this route (the only status route marked
+    // @AllowLapsedLicence) only FINISHES an order that is already in the kitchen: the target must
+    // be a finishing status here, and the service checks the order's current status in the same
+    // transaction. Sending something new to the kitchen stays locked (402).
+    const lapsed = request.licence?.state === 'EXPIRED';
+    if (lapsed && !OrderController.LAPSED_FINISH_TARGETS.has(body.status)) {
+      throw OrderController.lapsedRefusal();
+    }
     return this.orderService.changeStatus(id, body.status, {
+      lapsedFinish: lapsed,
       tenantId: request.tenantId,
       // The authenticated employee, never body.employeeId: that is the caller's claim and an
       // unknown id would fail the history FK as a 500.
@@ -182,6 +194,25 @@ export class OrderController {
       note: body.note,
       expectedRevision: body.expectedRevision,
     });
+  }
+
+  private static readonly LAPSED_FINISH_TARGETS = new Set([
+    'in_progress',
+    'ready',
+    'served',
+    'closed',
+  ]);
+
+  /** Same body LicenceGuard answers with for an expired licence. */
+  static lapsedRefusal() {
+    return new HttpException(
+      {
+        statusCode: HttpStatus.PAYMENT_REQUIRED,
+        message: 'Licenca je istekla ili suspendovana.',
+        code: 'subscription_expired',
+      },
+      HttpStatus.PAYMENT_REQUIRED
+    );
   }
 
   private static principal(request: any): string | undefined {

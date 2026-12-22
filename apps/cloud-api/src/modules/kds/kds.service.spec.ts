@@ -674,6 +674,31 @@ describe('KdsService', () => {
       expect(board.orders[0].items[0].slaState).toBe('critical');
     });
 
+    it('readOnly (expired licence): a critical board does not claim the SLA alert; normally it does', async () => {
+      const station = makeStationRow({ settings: {} });
+      const board = async (readOnly: boolean) => {
+        service = new KdsService(makeSlaBoard(station, 16)); // past the 15 min critical
+        const claim = jest
+          .spyOn(service as any, 'claimAndRaiseCriticalCrossings')
+          .mockResolvedValue(undefined);
+        const out = await service.getBoard({
+          locationId: 'loc-1',
+          stationId: 'station-1',
+          tenantId: 't1',
+          readOnly,
+        });
+        return { claim, out };
+      };
+      const normal = await board(false);
+      expect(normal.out.orders[0].items[0].slaState).toBe('critical');
+      expect(normal.claim).toHaveBeenCalledTimes(1);
+
+      const lapsed = await board(true);
+      // The board still shows the critical state, but nothing is written and nothing is sent.
+      expect(lapsed.out.orders[0].items[0].slaState).toBe('critical');
+      expect(lapsed.claim).not.toHaveBeenCalled();
+    });
+
     it('boundary: elapsed tačno na pragu se već tretira kao dostignut (>=)', async () => {
       const station = makeStationRow({
         settings: { slaWarningSeconds: 100, slaCriticalSeconds: 200 },

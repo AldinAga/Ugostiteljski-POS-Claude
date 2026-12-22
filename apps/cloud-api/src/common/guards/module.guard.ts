@@ -89,7 +89,8 @@ export class ModuleGuard implements CanActivate {
     if (skip) return true;
 
     const request = context.switchToHttp().getRequest();
-    const licence = request.licence as { state?: string; modules: ReadonlySet<string> } | undefined;
+    const licence = request.licence as
+      { state?: string; lapsedReadable?: boolean; modules: ReadonlySet<string> } | undefined;
 
     if (!licence) {
       // Should not happen: LicenceGuard runs first and would already have thrown if the
@@ -106,6 +107,7 @@ export class ModuleGuard implements CanActivate {
     // never helps a VALID licence, and EXPIRED alone never reaches here without the marker.
     const lapsedPass =
       licence.state === 'EXPIRED' &&
+      licence.lapsedReadable === true &&
       this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler()) === true;
     const unlicensed = lapsedPass ? undefined : findLicenceBlock(chain, licence.modules);
     if (unlicensed) {

@@ -81,6 +81,7 @@ describe('@AllowLapsedLicence (guard chain)', () => {
   let app: INestApplication;
   let tokens: AuthTokenService;
   let storedRow: Record<string, unknown> | undefined;
+  let allowRbac = true;
   const HOUR = 3_600_000;
   const TENANT = 'tenant-a';
   const row = (over: Record<string, unknown> = {}) => ({
@@ -115,7 +116,7 @@ describe('@AllowLapsedLicence (guard chain)', () => {
         MetricsService,
         { provide: 'DRIZZLE_DB', useValue: fakeDb },
         LicenceStateService,
-        { provide: RbacService, useValue: { canAccess: async () => true } },
+        { provide: RbacService, useValue: { canAccess: async () => allowRbac } },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: TenancyGuard },
         { provide: APP_GUARD, useClass: PermissionGuard },
@@ -167,6 +168,40 @@ describe('@AllowLapsedLicence (guard chain)', () => {
     storedRow = row();
     expect((await call(app, 'GET', '/t/read', auth())).status).toBe(200);
     expect((await call(app, 'POST', '/t/create', auth())).status).toBe(201);
+  });
+
+  it.each(['suspended', 'revoked', 'cancelled'])(
+    "a '%s' licence is NOT an expiry: the marked read stays 402",
+    async (status) => {
+      storedRow = row({ status });
+      const res = await call(app, 'GET', '/t/read', auth());
+      expect(res.status).toBe(402);
+      expect(res.body).toMatchObject({ code: 'subscription_expired' });
+    }
+  );
+
+  it('an active row without grace_until (cannot tell it expired) stays 402', async () => {
+    storedRow = row({ graceUntil: null });
+    expect((await call(app, 'GET', '/t/read', auth())).status).toBe(402);
+  });
+
+  it('permissions still apply under an expired licence: canAccess=false is 403', async () => {
+    storedRow = row({ status: 'expired' });
+    allowRbac = false;
+    try {
+      expect((await call(app, 'GET', '/t/read', auth())).status).toBe(403);
+    } finally {
+      allowRbac = true;
+    }
+  });
+
+  it("a token of tenant A with tenant B's selector is refused, expired licence or not", async () => {
+    storedRow = row({ status: 'expired' });
+    const res = await call(app, 'GET', '/t/read', {
+      authorization: `Bearer ${tokens.issueAccessToken('emp-1', TENANT).token}`,
+      'x-tenant-id': 'tenant-b',
+    });
+    expect(res.status).toBe(403);
   });
 
   it('is still behind authentication: no token is 401', async () => {
