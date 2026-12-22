@@ -7,7 +7,6 @@ import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
 import { getSupportContact } from '@/lib/env';
-import { LICENCE_STATUS_ENABLED } from '@/lib/licenceStatusFlag';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
   bannerFor,
@@ -53,7 +52,7 @@ export default function SubscriptionPage() {
           </p>
         }
       >
-        {LICENCE_STATUS_ENABLED ? <LicenceSection /> : <Unavailable />}
+        <LicenceSection />
         <ModulesList />
         <SupportLink />
       </PermissionGate>
@@ -137,10 +136,10 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       )}
       <div>
         <h2 id="licence-heading" className="text-lg font-semibold admin-heading">
-          {stateLabel(status.state)}
+          {stateLabel(status.state, status.reason)}
         </h2>
         <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">
-          {stateExplanation(status.state)}
+          {stateExplanation(status.state, status.reason)}
         </p>
         {end && (
           <p className="mt-2 text-sm text-gray-900 dark:text-gray-100">

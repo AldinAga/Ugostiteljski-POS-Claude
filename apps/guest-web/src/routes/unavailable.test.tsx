@@ -99,7 +99,11 @@ describe('isServiceUnavailable', () => {
       isServiceUnavailable(httpError(403, { message: "Module 'orders' is not entitled" }))
     ).toBe(true);
     expect(isServiceUnavailable(httpError(403, { message: 'Forbidden resource' }))).toBe(false);
-    expect(isServiceUnavailable(httpError(402, { code: 'something_else' }))).toBe(false);
+    // Licence contract: a client that does not know a 402 code treats it as a block.
+    expect(isServiceUnavailable(httpError(402, { code: 'something_else' }))).toBe(true);
+    expect(
+      isServiceUnavailable(httpError(402, { code: 'licence_blocked', reason: 'suspended' }))
+    ).toBe(true);
     expect(isServiceUnavailable(httpError(500, { message: "Module 'x'" }))).toBe(false);
     expect(isServiceUnavailable(new Error('boom'))).toBe(false);
   });
@@ -161,7 +165,9 @@ describe('order status while the menu is unavailable', () => {
       const note = host.querySelector('[role="status"]');
       expect(note?.textContent).toBe(translate(lang, 'unavailable.status'));
       expect(host.querySelector('[role="alert"]')).toBeNull();
-      expect(api.get).toHaveBeenCalledTimes(1); // polling stopped
+      // Polling stopped. Only status calls count: the request bar on this page also reads /guest/requests once.
+      const statusCalls = api.get.mock.calls.filter(([url]) => String(url).includes('/status'));
+      expect(statusCalls).toHaveLength(1);
     }
   );
 });

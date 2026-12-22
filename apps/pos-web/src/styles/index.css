@@ -1388,7 +1388,13 @@ body {
 }
 
 /* Pressed: shrink, darken the surface and light the edge saffron, so the tap reads even under a finger. */
-.product-tile:active {
+/* Closed while the licence is locked: dimmed and inert, so it reads as unavailable, not broken. */
+.product-tile:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.product-tile:active:not(:disabled) {
   transform: scale(0.97);
   background-color: var(--color-bg-tertiary);
   border-color: var(--color-accent);

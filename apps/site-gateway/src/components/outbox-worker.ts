@@ -7,6 +7,7 @@ import {
   KDS_SYNC_EVENT_TYPES,
   QUARANTINE_PREFIX,
   earlierBlocksSql,
+  ensureUnknownAnswerColumn,
 } from './outbox-lanes.js';
 
 /**
@@ -87,7 +88,8 @@ export interface OutboxWorkerConfig {
   /**
    * Event types whose 200 answer carries the body contract {status, reason, snapshotRequired}
    * (docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md). Every other event
-   * type keeps "any 2xx is delivered" and its body is never read. Default: the KDS events.
+   * type is delivered only on cloud-api's own ack {status: accepted|duplicate|rejected, eventId}
+   * (isSyncAck); any other 2xx is retried as "not the cloud". Default: the KDS events.
    */
   bodyContractEventTypes?: Iterable<string>;
   /** How long a licence-held event waits before it is sent again (jittered to 50-100%). */
@@ -175,6 +177,31 @@ export function parseSyncAnswer(text: string): SyncAnswer | null {
 }
 
 /**
+ * The success answer of POST /sync/events for every non-KDS event (cloud-api SyncController:
+ * @HttpCode(200), SyncService.ingestEvent -> SyncIngestResult): a JSON object
+ * `{status: 'accepted' | 'duplicate' | 'rejected', eventId}` with the delivered event's id.
+ * `rejected` is the cloud's recorded "can never be applied" acknowledgement, 2xx on purpose so
+ * the gateway stops retrying, so it is a delivery here. Nothing else qualifies: not an empty
+ * body, not HTML, not a JSON object of another shape, not another event's id.
+ */
+const NON_KDS_ACK_STATUSES = new Set(['accepted', 'duplicate', 'rejected']);
+
+function isSyncAck(text: string, eventId: string): boolean {
+  try {
+    const parsed = JSON.parse(text) as { status?: unknown; eventId?: unknown } | null;
+    return (
+      !!parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed.status === 'string' &&
+      NON_KDS_ACK_STATUSES.has(parsed.status) &&
+      parsed.eventId === eventId
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Why the cloud refuses while the licence is not valid. `licence_blocked` is the contract's
  * form (and the new 402 body code, #341); the other two are the LicenceGuard's older 402 codes.
  * Accepted in a 200 body's `reason` and in a 402 body's `code` or `reason`.
@@ -194,7 +221,7 @@ function isLicenceHold(answer: SyncAnswer): boolean {
 }
 
 /**
- * HOLD for an HTTP error answer of a KDS event: LicenceGuard's 402 with a licence code (old
+ * HOLD for an HTTP error answer of any event (KDS or not): LicenceGuard's 402 with a licence code (old
  * body {statusCode, message, code} or new {code:'licence_blocked', reason}), or 423 Locked.
  * Without this the 402 envelope would count as a cloud refusal and dead-letter the event after
  * three tries, which is exactly the loss a hold exists to prevent.
@@ -273,6 +300,8 @@ interface OutboxRow {
   next_attempt_at: string | null;
   last_attempt_at: string | null;
   rejection_count: number;
+  /** Unknown 200 answers (ensureUnknownAnswerColumn), counted apart from the 4xx rejection_count. */
+  unknown_answer_count: number;
   dead_lettered_at: string | null;
 }
 
@@ -364,6 +393,7 @@ interface SnapshotRequestRow {
   status: string;
   reason: string | null;
   outcome: string;
+  requested_at: string;
 }
 
 /** After a pass with a failed hook call, the next pass waits this long (clean passes chain at once). */
@@ -440,6 +470,7 @@ export class OutboxWorker {
         config.snapshotReplayPerPass ?? DEFAULTS.snapshotReplayPerPass
       ),
     };
+    ensureUnknownAnswerColumn(this.db);
     this.snapshotHook = config.onSnapshotRequired;
     this.bodyContractTypes = new Set(config.bodyContractEventTypes ?? KDS_SYNC_EVENT_TYPES);
     // Created here, not in schema.sql: schema.sql only runs on a SCHEMA_VERSION bump, and this
@@ -660,10 +691,11 @@ export class OutboxWorker {
         const text = isBodyContract
           ? await readBoundedText(response)
           : await response.text().catch(() => '');
-        if (isBodyContract) {
-          const hold = licenceHoldFromHttp(response.status, text);
-          if (hold) return await this.holdForLicence(message, payload, hold);
-        }
+        // Every event type, payments and fiscal documents included: a licence 402/423 says
+        // nothing about the event, and dead-lettering a payment on it would drop money from the
+        // send queue. The row waits (Held: ...) until the licence is back.
+        const hold = licenceHoldFromHttp(response.status, text);
+        if (hold) return await this.holdForLicence(message, payload, hold);
         throw new DeliveryError(
           `Cloud sync endpoint returned ${response.status}: ${text}`,
           response.status,
@@ -716,6 +748,21 @@ export class OutboxWorker {
         }
       }
 
+      if (!answer) {
+        // Every other event: delivered only on the answer cloud-api's SyncController really
+        // sends. A captive portal or proxy that answers 200 with a login page must not mark a
+        // payment as sent. Not the cloud's verdict on the event, so it is never counted as a
+        // refusal and never dead-letters: ordinary backoff, retried until the cloud answers.
+        const text = await readBoundedText(response);
+        if (!isSyncAck(text, message.id)) {
+          return this.recordFailure(
+            message,
+            `Unexpected 2xx answer (not the cloud?): ${boundText(text)}`,
+            'retryable'
+          );
+        }
+      }
+
       // 2xx (including a replayed/already-applied 200 "duplicate" ack) => delivered.
       // Conditional on processed_at IS NULL so a row already marked delivered by a
       // previous (e.g. concurrent) attempt is never double-processed. A snapshot request the
@@ -756,6 +803,8 @@ export class OutboxWorker {
    * failed, not dead-lettered: the row stays queued with a visible reason and is sent again
    * after licenceHoldMs, when the licence may have been renewed. Only later rows of the same
    * KDS lane wait (outbox-lanes.ts); payments of the order and other aggregates are unaffected.
+   * A held NON-KDS row (payment, order, fiscal document) keeps its aggregate's FIFO: later
+   * non-KDS rows of the same aggregate wait behind it, other aggregates proceed.
    *
    * A hold is not a failure: retry_count and rejection_count stay untouched, so a long expiry
    * never trips the stuck alarm or inflates the backoff that applies once the licence is back.
@@ -790,7 +839,8 @@ export class OutboxWorker {
   /**
    * An answer the contract does not define. Retried with backoff (a proxy page or a newer cloud
    * may heal). When `fromCloud` (a well-formed JSON object with an unknown status) each one
-   * counts as a refusal; at unknownStatusQuarantineAfter the row is quarantined: dead-lettered
+   * is counted in unknown_answer_count (apart from the 4xx refusals in rejection_count, so the
+   * two budgets never add up); at unknownStatusQuarantineAfter the row is quarantined: dead-lettered
    * with a `Quarantine: ` reason so the admin page shows it, instead of being retried forever.
    * Only this row leaves the queue; its lane followers move on. A body that is not such an
    * object (a captive portal's HTML, an empty or cut body) is a network fault: ordinary backoff,
@@ -808,19 +858,21 @@ export class OutboxWorker {
         'retryable'
       );
     }
-    const nextRejections = message.rejection_count + 1;
-    if (nextRejections >= this.cfg.unknownStatusQuarantineAfter) {
+    // Own counter: the 4xx refusals in rejection_count must not push an event toward quarantine,
+    // nor these answers toward the 4xx dead-lettering.
+    const nextUnknown = message.unknown_answer_count + 1;
+    if (nextUnknown >= this.cfg.unknownStatusQuarantineAfter) {
       this.db
         .prepare(
           `UPDATE outbox
-           SET retry_count = ?, rejection_count = ?, last_error = ?, dead_lettered_at = ?,
+           SET retry_count = ?, unknown_answer_count = ?, last_error = ?, dead_lettered_at = ?,
                ${CLEAR_EMPLOYEE_ASSERTION_SQL}
            WHERE id = ? AND processed_at IS NULL`
         )
         .run(
           message.retry_count + 1,
-          nextRejections,
-          `${QUARANTINE_PREFIX}Unknown status from the cloud after ${nextRejections} answers: ${boundText(text)}`,
+          nextUnknown,
+          `${QUARANTINE_PREFIX}Unknown status from the cloud after ${nextUnknown} answers: ${boundText(text)}`,
           new Date().toISOString(),
           message.id
         );
@@ -990,16 +1042,23 @@ export class OutboxWorker {
         this.db
           .prepare(
             `UPDATE outbox_snapshot_requests SET attempts = attempts + 1, last_error = ?
-             WHERE event_id = ? AND done_at IS NULL`
+             WHERE event_id = ? AND done_at IS NULL AND requested_at = ?`
           )
-          .run(boundText(error instanceof Error ? error.message : 'Unknown error'), eventId);
+          .run(
+            boundText(error instanceof Error ? error.message : 'Unknown error'),
+            eventId,
+            req.requested_at
+          );
         throw error;
       }
+      // requested_at is the guard: a request re-armed (upserted by saveSnapshotRequest) while the
+      // hook ran is a NEW request that this run did not fulfil, so it must stay pending.
       this.db
         .prepare(
-          'UPDATE outbox_snapshot_requests SET done_at = ?, last_error = NULL WHERE event_id = ? AND done_at IS NULL'
+          `UPDATE outbox_snapshot_requests SET done_at = ?, last_error = NULL
+           WHERE event_id = ? AND done_at IS NULL AND requested_at = ?`
         )
-        .run(new Date().toISOString(), eventId);
+        .run(new Date().toISOString(), eventId, req.requested_at);
       return true;
     } catch (error) {
       this.logger.error(
@@ -1056,14 +1115,14 @@ export class OutboxWorker {
     message: OutboxRow,
     errorMessage: string,
     failureClass: DeliveryFailureClass,
-    /** Refusals to count although the class is retryable (unknown 200 answers). */
-    extraRejections = 0,
+    /** Unknown 200 answers to count (their own counter, not a refusal). */
+    extraUnknown = 0,
     /** The cloud's answer, when it asked for a snapshot: stored in the same transaction. */
     snapshotOf?: SyncAnswer
   ): DeliveryOutcome {
     const nextRetryCount = message.retry_count + 1;
-    const nextRejectionCount =
-      message.rejection_count + (failureClass === 'rejected' ? 1 : extraRejections);
+    const nextRejectionCount = message.rejection_count + (failureClass === 'rejected' ? 1 : 0);
+    const nextUnknownCount = message.unknown_answer_count + extraUnknown;
 
     if (failureClass === 'rejected' && nextRejectionCount >= this.cfg.deadLetterAfterRejections) {
       this.db
@@ -1094,10 +1153,18 @@ export class OutboxWorker {
       const r = this.db
         .prepare(
           `UPDATE outbox
-           SET retry_count = ?, rejection_count = ?, last_error = ?, next_attempt_at = ?
+           SET retry_count = ?, rejection_count = ?, unknown_answer_count = ?, last_error = ?,
+               next_attempt_at = ?
            WHERE id = ? AND processed_at IS NULL`
         )
-        .run(nextRetryCount, nextRejectionCount, errorMessage, nextAttemptAt, message.id);
+        .run(
+          nextRetryCount,
+          nextRejectionCount,
+          nextUnknownCount,
+          errorMessage,
+          nextAttemptAt,
+          message.id
+        );
       if (r.changes > 0 && snapshotOf?.snapshotRequired) {
         this.saveSnapshotRequest(message, snapshotOf, 'rejected', new Date().toISOString());
       }

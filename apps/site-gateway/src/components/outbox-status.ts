@@ -1,6 +1,11 @@
 import type Database from 'better-sqlite3';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from './outbox-bearer.js';
-import { HELD_PREFIX, QUARANTINE_PREFIX, earlierBlocksSql } from './outbox-lanes.js';
+import {
+  HELD_PREFIX,
+  QUARANTINE_PREFIX,
+  earlierBlocksSql,
+  ensureUnknownAnswerColumn,
+} from './outbox-lanes.js';
 
 /**
  * Shared outbox-lag query logic.
@@ -90,19 +95,62 @@ export function hasUnsyncedEvents(db: Database.Database): boolean {
   if (db.prepare('SELECT 1 FROM outbox WHERE processed_at IS NULL LIMIT 1').get() !== undefined) {
     return true;
   }
-  // The table is created by the worker's constructor, so a database the worker never opened
-  // (some tests, a gateway that has not started its workers yet) simply has none.
-  const hasTable =
+  return (
+    hasSnapshotTable(db) &&
+    db.prepare('SELECT 1 FROM outbox_snapshot_requests WHERE done_at IS NULL LIMIT 1').get() !==
+      undefined
+  );
+}
+
+/**
+ * The table is created by the worker's constructor, so a database the worker never opened
+ * (some tests, a gateway that has not started its workers yet) simply has none.
+ */
+function hasSnapshotTable(db: Database.Database): boolean {
+  return (
     db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox_snapshot_requests'"
       )
-      .get() !== undefined;
-  return (
-    hasTable &&
-    db.prepare('SELECT 1 FROM outbox_snapshot_requests WHERE done_at IS NULL LIMIT 1').get() !==
-      undefined
+      .get() !== undefined
   );
+}
+
+/** A snapshot request the cloud asked for and nobody has fulfilled yet — ids only, no payload. */
+export interface PendingSnapshotRequest {
+  eventId: string;
+  orderId: string;
+  eventType: string;
+  requestedAt: string;
+  /** Hook calls that failed so far. */
+  attempts: number;
+}
+
+/**
+ * Unfinished snapshot requests (done_at IS NULL): they block re-pairing exactly like an
+ * undelivered outbox row (hasUnsyncedEvents), so the operator must be able to see them.
+ * `count` is the real total, `requests` is capped at `limit`, oldest first. The stored
+ * payload and last_error are not exposed: the order id is all anyone needs to act.
+ */
+export function listPendingSnapshotRequests(
+  db: Database.Database,
+  limit = 100
+): { count: number; requests: PendingSnapshotRequest[] } {
+  if (!hasSnapshotTable(db)) return { count: 0, requests: [] };
+  const { count } = db
+    .prepare('SELECT COUNT(*) AS count FROM outbox_snapshot_requests WHERE done_at IS NULL')
+    .get() as { count: number };
+  const requests = db
+    .prepare(
+      `SELECT event_id AS eventId, order_id AS orderId, event_type AS eventType,
+              requested_at AS requestedAt, attempts
+         FROM outbox_snapshot_requests
+        WHERE done_at IS NULL
+        ORDER BY requested_at ASC, rowid ASC
+        LIMIT ?`
+    )
+    .all(limit) as PendingSnapshotRequest[];
+  return { count, requests };
 }
 
 export function getOutboxStatus(db: Database.Database): OutboxStatus {
@@ -306,8 +354,10 @@ export function listFailedOutbox(db: Database.Database, limit = 100): FailedOutb
  * @returns how many rows were requeued.
  */
 export function requeueFailedOutbox(db: Database.Database, ids?: string[]): number {
+  ensureUnknownAnswerColumn(db);
   const base = `UPDATE outbox
-                   SET dead_lettered_at = NULL, rejection_count = 0, next_attempt_at = NULL
+                   SET dead_lettered_at = NULL, rejection_count = 0, unknown_answer_count = 0,
+                       next_attempt_at = NULL
                  WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL`;
   if (ids === undefined) {
     return db.prepare(base).run().changes;

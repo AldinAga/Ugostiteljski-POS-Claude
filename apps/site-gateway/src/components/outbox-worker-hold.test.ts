@@ -2,7 +2,15 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { OutboxWorker } from './outbox-worker.js';
-import { getOutboxStatus, listFailedOutbox, listStuckOutboxHeads } from './outbox-status.js';
+import { syncAck } from '../test-support/sync-ack.js';
+import {
+  getOutboxStatus,
+  hasUnsyncedEvents,
+  listHeldOutbox,
+  listFailedOutbox,
+  listStuckOutboxHeads,
+  requeueFailedOutbox,
+} from './outbox-status.js';
 
 const BUMP = 'kds.item.bumped.offline';
 const STATUS = 'order.status_changed.offline';
@@ -39,7 +47,7 @@ function row(db: Database.Database, id: string) {
 function cloud(answers: Record<string, () => Response>) {
   return vi.fn(async (_url: string, init: any) => {
     const id = JSON.parse(init.body).eventId as string;
-    return (answers[id] ?? (() => ok200({ status: 'accepted' })))();
+    return (answers[id] ?? (() => syncAck(init)))();
   });
 }
 
@@ -132,23 +140,102 @@ describe('OutboxWorker KDS licence hold, lanes and quarantine', () => {
       }
       expect(row(db, 'a1').dead_lettered_at).not.toBeNull();
     });
+  });
 
-    it("a non-KDS event keeps today's behaviour on a 402 licence envelope", async () => {
-      insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
-      const fetchMock = cloud({
-        p1: () =>
+  describe('payments (non-KDS): a licence 402 / 423 is a HOLD, never a dead letter', () => {
+    const paymentHold: Array<[string, () => Response]> = [
+      [
+        '402 code subscription_expired',
+        () =>
           http(402, {
             statusCode: 402,
             message: 'Licenca je istekla',
             code: 'subscription_expired',
           }),
+      ],
+      [
+        '402 code licence_blocked',
+        () => http(402, { statusCode: 402, message: 'x', code: 'licence_blocked' }),
+      ],
+      [
+        '402 reason licence_blocked (#341 shape)',
+        () => http(402, { code: 'other', reason: 'licence_blocked' }),
+      ],
+      [
+        '402 code no_entitlement',
+        () => http(402, { statusCode: 402, message: 'x', code: 'no_entitlement' }),
+      ],
+      ['423 with an envelope', () => http(423, { statusCode: 423, message: 'Locked' })],
+      ['423 with a plain body', () => http(423, 'Locked')],
+      ['423 with no body', () => http(423, '')],
+    ];
+
+    it.each(paymentHold)(
+      '%s: five rounds keep it queued, then it is delivered',
+      async (_n, make) => {
+        insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
+        let licenceBack = false;
+        const fetchMock = vi.fn(async (_url: string, init: any) =>
+          licenceBack ? syncAck(init) : make()
+        );
+        const w = worker(fetchMock);
+        for (let i = 0; i < 5; i++) {
+          await w.pollOnce();
+          makeDue(db, 'p1');
+        }
+        const r = row(db, 'p1');
+        expect(fetchMock).toHaveBeenCalledTimes(5);
+        expect(r.processed_at).toBeNull();
+        expect(r.dead_lettered_at).toBeNull();
+        expect(r.retry_count).toBe(0);
+        expect(r.rejection_count).toBe(0);
+        expect(r.unknown_answer_count).toBe(0);
+        expect(r.last_error).toMatch(/^Held: /);
+        expect(getOutboxStatus(db).held).toBe(1);
+        expect(hasUnsyncedEvents(db)).toBe(true);
+
+        licenceBack = true;
+        await w.pollOnce();
+        expect(row(db, 'p1').processed_at).not.toBeNull();
+        expect(hasUnsyncedEvents(db)).toBe(false);
+      }
+    );
+
+    it('a 402 with an unknown code still dead-letters a payment after 3 (unchanged)', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
+      const fetchMock = cloud({
+        p1: () => http(402, { statusCode: 402, message: 'x', code: 'something_else' }),
       });
       const w = worker(fetchMock);
       for (let i = 0; i < 3; i++) {
         await w.pollOnce();
         makeDue(db, 'p1');
       }
-      expect(row(db, 'p1').dead_lettered_at).not.toBeNull();
+      const r = row(db, 'p1');
+      expect(r.dead_lettered_at).not.toBeNull();
+      expect(r.rejection_count).toBe(3);
+      expect(r.last_error).not.toMatch(/^Held: /);
+    });
+
+    it('a held payment does not block another order, but blocks later rows of its own order', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
+      insert(db, 'p1b', 'order-1', PAYMENT, { orderId: 'order-1' });
+      insert(db, 'p2', 'order-2', PAYMENT, { orderId: 'order-2' });
+      const fetchMock = cloud({
+        p1: () => http(402, { statusCode: 402, message: 'x', code: 'subscription_expired' }),
+      });
+      await worker(fetchMock).pollOnce();
+
+      expect(sentIds(fetchMock)).toEqual(['p1', 'p2']);
+      expect(row(db, 'p2').processed_at).not.toBeNull();
+      expect(row(db, 'p1b').processed_at).toBeNull();
+      expect(row(db, 'p1b').last_attempt_at).toBeNull();
+    });
+
+    it('lists the held payment for the admin page', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
+      await worker(cloud({ p1: () => http(423, '') })).pollOnce();
+      expect(listHeldOutbox(db).map((h) => h.id)).toEqual(['p1']);
     });
   });
 
@@ -297,7 +384,8 @@ describe('OutboxWorker KDS licence hold, lanes and quarantine', () => {
       makeDue(db, 'a1');
       await w.pollOnce();
       expect(row(db, 'a1').dead_lettered_at).toBeNull();
-      expect(row(db, 'a1').rejection_count).toBe(2);
+      expect(row(db, 'a1').unknown_answer_count).toBe(2);
+      expect(row(db, 'a1').rejection_count).toBe(0); // not a 4xx refusal
       expect(sentIds(fetchMock)).toEqual(['a1', 'a1']);
 
       makeDue(db, 'a1');
@@ -309,6 +397,97 @@ describe('OutboxWorker KDS licence hold, lanes and quarantine', () => {
       expect(row(db, 'a2').processed_at).not.toBeNull(); // follower of the lane was released
       expect(getOutboxStatus(db)).toMatchObject({ quarantined: 1, failed: 1 });
       expect(listFailedOutbox(db)[0]).toMatchObject({ id: 'a1', quarantined: true });
+    });
+  });
+
+  describe('unknown 200 answers and 4xx refusals have separate budgets', () => {
+    const envelope = () => http(400, { statusCode: 400, message: 'bad', error: 'Bad Request' });
+
+    /** Polls `times` times, answering with `make`, the row due again every time. */
+    async function poll(
+      w: OutboxWorker,
+      set: (m: () => Response) => void,
+      make: () => Response,
+      times: number
+    ) {
+      set(make);
+      for (let i = 0; i < times; i++) {
+        await w.pollOnce();
+        if (row(db, 'a1').dead_lettered_at) return;
+        makeDue(db, 'a1');
+      }
+    }
+
+    function setup(extra: Record<string, unknown>) {
+      insert(db, 'a1', 'order-1');
+      let current: () => Response = () => ok200({ status: 'mystery' });
+      const w = worker(
+        vi.fn(async () => current()),
+        extra
+      );
+      return { w, set: (m: () => Response) => (current = m) };
+    }
+
+    it('9 unknown answers, then 5 refusals: not quarantined on the combined count; the 10th unknown answer is', async () => {
+      const { w, set } = setup({
+        unknownStatusQuarantineAfter: 10,
+        deadLetterAfterRejections: 100,
+      });
+      await poll(w, set, () => ok200({ status: 'mystery' }), 9);
+      await poll(w, set, envelope, 5);
+      let r = row(db, 'a1');
+      expect(r.dead_lettered_at).toBeNull();
+      expect(r).toMatchObject({ unknown_answer_count: 9, rejection_count: 5 });
+
+      await poll(w, set, () => ok200({ status: 'mystery' }), 1);
+      r = row(db, 'a1');
+      expect(r.dead_lettered_at).not.toBeNull();
+      expect(r.last_error).toMatch(/^Quarantine: .*after 10 answers/);
+    });
+
+    it('5 refusals, then 9 unknown answers: the refusals do not count toward quarantine', async () => {
+      const { w, set } = setup({
+        unknownStatusQuarantineAfter: 10,
+        deadLetterAfterRejections: 100,
+      });
+      await poll(w, set, envelope, 5);
+      await poll(w, set, () => ok200({ status: 'mystery' }), 9);
+      expect(row(db, 'a1').dead_lettered_at).toBeNull();
+      expect(row(db, 'a1')).toMatchObject({ unknown_answer_count: 9, rejection_count: 5 });
+    });
+
+    it('unknown answers do not use up the 4xx budget: dead-lettering still takes exactly deadLetterAfterRejections refusals', async () => {
+      const { w, set } = setup({ unknownStatusQuarantineAfter: 10, deadLetterAfterRejections: 3 });
+      await poll(w, set, () => ok200({ status: 'mystery' }), 2);
+      await poll(w, set, envelope, 2);
+      expect(row(db, 'a1').dead_lettered_at).toBeNull();
+      expect(row(db, 'a1').rejection_count).toBe(2);
+      await poll(w, set, envelope, 1);
+      const r = row(db, 'a1');
+      expect(r.dead_lettered_at).not.toBeNull();
+      expect(r.last_error).toContain('400');
+      expect(r.last_error).not.toMatch(/^Quarantine/);
+    });
+
+    it('a requeue gives both budgets back', async () => {
+      const { w, set } = setup({ unknownStatusQuarantineAfter: 2, deadLetterAfterRejections: 100 });
+      await poll(w, set, () => ok200({ status: 'mystery' }), 2);
+      expect(row(db, 'a1').dead_lettered_at).not.toBeNull();
+      expect(requeueFailedOutbox(db)).toBe(1);
+      expect(row(db, 'a1')).toMatchObject({
+        dead_lettered_at: null,
+        unknown_answer_count: 0,
+        rejection_count: 0,
+      });
+    });
+
+    it('adds the column to an outbox table that lacks it, once, and keeps old rows', () => {
+      insert(db, 'old', 'order-9');
+      // The migrations do not know the column: only the worker adds it.
+      expect(row(db, 'old')).not.toHaveProperty('unknown_answer_count');
+      worker(vi.fn());
+      worker(vi.fn());
+      expect(row(db, 'old')).toMatchObject({ id: 'old', unknown_answer_count: 0 });
     });
   });
 

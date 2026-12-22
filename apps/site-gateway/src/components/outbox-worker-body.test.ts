@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { OutboxWorker } from './outbox-worker.js';
+import { syncAck } from '../test-support/sync-ack.js';
 
 const KDS = 'kds.item.bumped.offline';
 const URL = 'https://cloud.example/sync/events';
@@ -27,6 +28,27 @@ function answer(body: unknown) {
   return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 });
 }
 
+/**
+ * A 200 whose body delivers `received` and only then breaks, like a connection cut
+ * mid-response. The error comes on the NEXT pull: erroring in start() would discard the
+ * queued chunk and the reader would never see `received` at all.
+ */
+const cutAfter =
+  (received: string, status = 200) =>
+  () => {
+    let sent = false;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent) return controller.error(new Error('terminated'));
+          sent = true;
+          controller.enqueue(new TextEncoder().encode(received));
+        },
+      }),
+      { status }
+    );
+  };
+
 function row(db: Database.Database, id: string) {
   return db.prepare('SELECT * FROM outbox WHERE id = ?').get(id) as any;
 }
@@ -35,7 +57,7 @@ function row(db: Database.Database, id: string) {
 function cloud(answers: Record<string, () => Response>) {
   return vi.fn(async (_url: string, init: any) => {
     const id = JSON.parse(init.body).eventId as string;
-    return (answers[id] ?? (() => answer({ status: 'accepted' })))();
+    return (answers[id] ?? (() => syncAck(init)))();
   });
 }
 
@@ -173,17 +195,7 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
   );
 
   describe('finding 3: a network fault is never counted as the cloud refusing the event', () => {
-    /** A body that breaks after its first chunk, like a connection cut mid-response. */
-    const cutBody = () =>
-      new Response(
-        new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode('{"status":"acc'));
-            controller.error(new Error('terminated'));
-          },
-        }),
-        { status: 200 }
-      );
+    const cutBody = cutAfter('{"status":"acc');
 
     it.each([
       [
@@ -193,6 +205,16 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
       ['an empty body', () => answer('')],
       ['truncated JSON that ends cleanly', () => answer('{"status":"acc')],
       ['a connection cut in the middle of the body', cutBody],
+      // What arrived parses as a complete JSON answer, but the stream still broke: the bytes of
+      // a broken connection are never an answer, not an unknown status and not an acceptance.
+      [
+        'a connection cut right after a complete unknown-status object',
+        cutAfter('{"status":"mystery"}'),
+      ],
+      [
+        'a connection cut right after a complete accepted answer',
+        cutAfter('{"status":"accepted"}'),
+      ],
       ['a JSON object without a status', () => answer({ ok: true })],
     ])('%s: retried 15 times, never dead-lettered, no refusal counted', async (_n, make) => {
       insert(db, 'a1', 'order-1');
@@ -208,6 +230,31 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
       expect(r.processed_at).toBeNull();
       expect(r.rejection_count).toBe(0);
       expect(r.retry_count).toBe(15);
+    });
+
+    it('a body longer than the 16 KB read bound, cut inside a multibyte character, is a fault: not delivered, no refusal, no throw', async () => {
+      insert(db, 'a1', 'order-1');
+      let prefix = '{"status":"accepted","note":"';
+      // An odd number of bytes before the bound puts it inside a two-byte character.
+      if ((16 * 1024 - Buffer.byteLength(prefix)) % 2 === 0) prefix += 'x';
+      const big = prefix + 'š'.repeat(10_000) + '"}';
+      expect(Buffer.byteLength(big)).toBeGreaterThan(16 * 1024 + 2);
+      // As a whole this is a valid accepted answer; only the bound makes it unreadable.
+      expect(JSON.parse(big).status).toBe('accepted');
+
+      const w = worker(cloud({ a1: () => answer(big) }), { unknownStatusQuarantineAfter: 2 });
+      for (let i = 0; i < 4; i++) {
+        await w.pollOnce();
+        db.prepare(
+          "UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z' WHERE id = 'a1'"
+        ).run();
+      }
+      const r = row(db, 'a1');
+      expect(r.processed_at).toBeNull();
+      expect(r.dead_lettered_at).toBeNull();
+      expect(r.rejection_count).toBe(0);
+      expect(r.retry_count).toBe(4);
+      expect(r.last_error).toContain('without a recognised sync status');
     });
 
     it('a well-formed JSON object with an unknown status still quarantines at the threshold', async () => {
@@ -228,16 +275,8 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
 
     it('a cut body in the error path of a KDS event is retried too, not read as an empty envelope', async () => {
       insert(db, 'a1', 'order-1');
-      const cut = () =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new TextEncoder().encode('{"statusCode":4'));
-              controller.error(new Error('terminated'));
-            },
-          }),
-          { status: 400 }
-        );
+      // The whole refusal envelope arrived, then the connection broke: still a fault.
+      const cut = cutAfter('{"statusCode":400,"message":"x","error":"Bad Request"}', 400);
       const w = worker(cloud({ a1: cut }));
       for (let i = 0; i < 5; i++) {
         await w.pollOnce();
@@ -315,18 +354,87 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
     expect(logger.error).toHaveBeenCalled();
   });
 
-  it("keeps today's behaviour for events outside the contract: empty or odd 200 bodies are delivered", async () => {
-    insert(db, 'n1', 'order-1', 'order.created.offline');
-    insert(db, 'n2', 'order-2', 'order.item_added.offline');
-    insert(db, 'n3', 'order-3', 'order.sent_to_kitchen.offline');
-    const fetchMock = cloud({
-      n1: () => answer(''),
-      n2: () => answer('not json'),
-      n3: () => answer({ status: 'rejected', reason: 'whatever' }), // body is not read for them
-    });
-    await worker(fetchMock).pollOnce();
+  describe("events outside the body contract: delivered only on cloud-api's own ack", () => {
+    const PAYMENT = 'order.payment_recorded.offline';
 
-    for (const id of ['n1', 'n2', 'n3']) expect(row(db, id).processed_at).not.toBeNull();
+    it.each(['accepted', 'duplicate', 'rejected'] as const)(
+      'the real success shape {status: %s, eventId} delivers a payment',
+      async (status) => {
+        insert(db, 'p1', 'order-1', PAYMENT);
+        await worker(cloud({ p1: () => answer({ status, eventId: 'p1' }) })).pollOnce();
+        expect(row(db, 'p1').processed_at).not.toBeNull();
+        expect(row(db, 'p1').last_error).toBeNull();
+      }
+    );
+
+    it.each([
+      [
+        'a captive portal 200 with HTML',
+        () => answer('<html><body>Sign in to Wi-Fi</body></html>'),
+      ],
+      ['an empty 200', () => answer('')],
+      ['a 204 without a body', () => new Response(null, { status: 204 })],
+      ['plain text', () => answer('OK')],
+      ['{} without a status', () => answer({})],
+      [
+        'a JSON error-shaped body',
+        () => answer({ statusCode: 500, message: 'Internal server error' }),
+      ],
+      ['a status the cloud never sends', () => answer({ status: 'error', eventId: 'p1' })],
+      ['an ack without the event id', () => answer({ status: 'accepted' })],
+      ['an ack for another event', () => answer({ status: 'accepted', eventId: 'someone-else' })],
+      ['a bare JSON string', () => answer('"accepted"')],
+    ])(
+      '%s: the payment stays undelivered and is retried, never counted as a refusal',
+      async (_n, make) => {
+        insert(db, 'p1', 'order-1', PAYMENT);
+        const fetchMock = cloud({ p1: make });
+        const w = worker(fetchMock, {
+          unknownStatusQuarantineAfter: 3,
+          deadLetterAfterRejections: 1,
+        });
+        for (let i = 0; i < 6; i++) {
+          await w.pollOnce();
+          db.prepare(
+            "UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z' WHERE id = 'p1'"
+          ).run();
+        }
+        const r = row(db, 'p1');
+        expect(sentIds(fetchMock)).toHaveLength(6); // tried again every time
+        expect(r.processed_at).toBeNull();
+        expect(r.dead_lettered_at).toBeNull();
+        expect(r.rejection_count).toBe(0);
+        expect(r.retry_count).toBe(6);
+        expect(r.last_error).toMatch(/^Unexpected 2xx answer \(not the cloud\?\)/);
+      }
+    );
+
+    it('the row is delivered once the real cloud answers, and the excerpt in last_error is bounded', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT);
+      let portal = true;
+      const fetchMock = cloud({
+        p1: () =>
+          portal
+            ? answer('<html>' + 'x'.repeat(5000))
+            : answer({ status: 'accepted', eventId: 'p1' }),
+      });
+      const w = worker(fetchMock);
+      await w.pollOnce();
+      expect(row(db, 'p1').last_error.length).toBeLessThan(300);
+      portal = false;
+      db.prepare("UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z'").run();
+      await w.pollOnce();
+      expect(row(db, 'p1').processed_at).not.toBeNull();
+      expect(row(db, 'p1').last_error).toBeNull();
+    });
+
+    it('a connection cut inside the 200 body of a payment is retried, not delivered', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT);
+      const cut = cutAfter('{"status":"accepted","eventId":"p1"}');
+      await worker(cloud({ p1: cut })).pollOnce();
+      expect(row(db, 'p1').processed_at).toBeNull();
+      expect(row(db, 'p1').retry_count).toBe(1);
+    });
   });
 
   it('applies the body contract to other event types when the caller opts them in', async () => {

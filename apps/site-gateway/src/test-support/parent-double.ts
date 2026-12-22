@@ -145,12 +145,12 @@ export class ParentDouble {
    * Rotates to a new signing key: the new set is signed by the current open-ended key, the old
    * key is retired (given an end date), so only a gateway that walks the chain trusts the new one.
    */
-  rotateKey(): SigningKey {
+  rotateKey(opts: { expiresAt?: Date } = {}): SigningKey {
     const at = this.now();
     const next = this.newKey(`key-${this.keys.length + 1}`, at);
     const signer = this.keys[this.keys.length - 1];
     this.keys.push(next);
-    this.publishKeySet(at, signer, iso(at));
+    this.publishKeySet(at, signer, iso(at), opts.expiresAt);
     return next;
   }
 
@@ -343,7 +343,7 @@ export class ParentDouble {
     };
   }
 
-  private publishKeySet(at: Date, signer?: SigningKey, retireAt?: string): void {
+  private publishKeySet(at: Date, signer?: SigningKey, retireAt?: string, expiresAt?: Date): void {
     const signing = signer ?? this.keys[this.keys.length - 1];
     const entries: PublicKeyEntry[] = this.keys.map((k, i) => ({
       key_id: k.keyId,
@@ -354,7 +354,12 @@ export class ParentDouble {
     }));
     this.keySets.push(
       signKeySet(
-        { type: 'keyset', issued_at: iso(at), keys: entries },
+        {
+          type: 'keyset',
+          issued_at: iso(at),
+          keys: entries,
+          ...(expiresAt ? { expires_at: iso(expiresAt) } : {}),
+        },
         { keyId: signing.keyId, privateKeyPem: signing.privateKeyPem }
       )
     );

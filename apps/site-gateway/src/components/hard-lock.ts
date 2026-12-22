@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
-import type { Config } from '../config/index.js';
+import { DEFAULT_HARD_LOCK_ACTIONS, type Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 
@@ -36,6 +36,13 @@ export interface HardLockState {
   allowlistedActions: string[];
   licence?: LicenceSnapshot;
   clockTamperSuspected?: boolean;
+  /**
+   * True only for a plain term expiry (ENTITLEMENT_EXPIRED under an active, trial or past_due
+   * subscription). A cancelled subscription also carries ENTITLEMENT_EXPIRED as its reasonCode, so
+   * a consumer that keeps something open after a REAL expiry must read this, not the code. Absent
+   * means false: consumers fail closed.
+   */
+  plainExpiry?: boolean;
 }
 
 /** What the hard lock reads: the licence, verified offline on every evaluation. */
@@ -181,19 +188,17 @@ export function isHardLockOwnedKey(key: string): boolean {
   return key === LOCKED_AT_KEY || key === LAST_UNLOCKED_KEY;
 }
 
-export const DEFAULT_ALLOWLIST = [
-  'close_order',
-  'print_receipt',
-  'login',
-  'logout',
-  'refresh_entitlement',
-  'subscription_status',
-  'health',
-];
+export const DEFAULT_ALLOWLIST = DEFAULT_HARD_LOCK_ACTIONS.split(',');
 
 /**
  * The allow-list from ENTITLEMENT_HARD_LOCK_ACTIONS. Also the licence resolver's safe-mode set:
  * what must keep working when locked is a legal/operational list, the same either way.
+ *
+ * `kds_bump` (the kitchen finishing an item that already exists after a real expiry) is a
+ * default like the others. An EXPLICIT list is the operator's decision and is never widened here:
+ * one that leaves out kds_bump gives 423 on the kitchen's bump under a real expiry (the board is
+ * read through its own licence gate and stays readable). That is deliberate and pinned by a test;
+ * the operator who wants the kitchen to keep working lists kds_bump (see .env.example).
  */
 export function hardLockAllowlist(config: Pick<Config, 'ENTITLEMENT_HARD_LOCK_ACTIONS'>): string[] {
   const list = (config.ENTITLEMENT_HARD_LOCK_ACTIONS ?? DEFAULT_ALLOWLIST.join(','))
@@ -263,6 +268,11 @@ export const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; a
   { method: 'POST', path: /^\/api\/backend\/employees\/verify-pin$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/login$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/logout$/, action: 'logout' },
+  // The kitchen must be able to finish an item that already exists after a real expiry. This only
+  // stops the lock from refusing the route: whether the item exists, which way it moves and which
+  // lock reason is in force are decided by the handler (api/kds-local-routes.ts, which answers 402
+  // for an unknown item and 423 for every lock that is not a plain expiry). It is listed nowhere else.
+  { method: 'PATCH', path: /^\/api\/backend\/kds\/items\/[^/]+\/bump$/, action: 'kds_bump' },
 ];
 
 function allowlistedRouteAction(method: string, path: string | null): string | undefined {
@@ -401,8 +411,9 @@ export class HardLockManager {
         isLocked: true,
         reasonCode: 'CLOCK_TAMPER_SUSPECTED',
         reason:
-          'Sat gateway-a je vraćen unazad. Podesite tačno vreme i povežite gateway na internet ' +
-          'radi ponovne provere licence.',
+          'Sat gateway-a pokazuje vreme pre poslednjeg poznatog. Podesite tačno vreme. Ako je sat ' +
+          'ranije bio pomeran unapred, kasa se otključava kad stvarno vreme stigne do tog trenutka ' +
+          'ili kad Centralni admin izda novu licencu; inače se obratite podršci.',
       };
     }
     const offline = licence.centralAdminReachable === false;
@@ -630,6 +641,10 @@ export class HardLockManager {
       allowlistedActions: this.hardLockConfig.allowlistedActions,
       licence,
       clockTamperSuspected: clockTamper,
+      plainExpiry:
+        isLocked &&
+        reasonCode === 'ENTITLEMENT_EXPIRED' &&
+        PLAIN_EXPIRY_STATUSES.includes(licence.subscriptionStatus ?? ''),
     };
 
     // The 30 s timer evaluates continuously, so log a lock when it appears, when its reason

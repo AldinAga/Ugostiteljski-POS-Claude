@@ -4,7 +4,6 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AlertTriangle, Clock, Info, ShieldAlert, X } from 'lucide-react';
-import { LICENCE_STATUS_ENABLED } from '@/lib/licenceStatusFlag';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
 import { bannerFor, TONE_CLASS, type BannerLevel } from '@/lib/licence';
 
@@ -26,15 +25,9 @@ const wasDismissed = (level: BannerLevel) => {
 
 /**
  * Strip in normal flow under the fixed header (never position:fixed, so it cannot cover the till).
- * Flag off or no data: renders nothing (no invented state).
+ * No data: renders nothing (no invented state).
  */
 export default function LicenceBanner() {
-  // The flag is a build-time constant, so the hook call below is never conditional at runtime.
-  if (!LICENCE_STATUS_ENABLED) return null;
-  return <LicenceBannerInner />;
-}
-
-function LicenceBannerInner() {
   const { data, isError, error } = useLicenceStatus();
   const pathname = usePathname();
   const [closed, setClosed] = useState<Set<BannerLevel>>(new Set());
