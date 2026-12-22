@@ -99,13 +99,16 @@ export function Station() {
             </Link>
           )}
           <h1 className={styles.stationTitle}>{stationName ?? 'Kuhinjska stanica'}</h1>
-          <span
-            className={`${styles.status} ${
-              isConnected ? styles.statusOnline : styles.statusOffline
-            }`}
-          >
-            {isConnected ? 'Povezano' : 'Bez veze'}
-          </span>
+          {/* Locked: the cloud answers and the banner explains; "Bez veze" would be false. */}
+          {!licenceLocked && (
+            <span
+              className={`${styles.status} ${
+                isConnected ? styles.statusOnline : styles.statusOffline
+              }`}
+            >
+              {isConnected ? 'Povezano' : 'Bez veze'}
+            </span>
+          )}
         </div>
 
         <div className={styles.topRight}>

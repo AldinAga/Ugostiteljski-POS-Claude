@@ -81,6 +81,20 @@ describe('KDS under an expired licence', () => {
     await waitFor(() => expect(lastDelay()).toBe(LICENCE_LOCK_POLL_INTERVAL_MS));
   });
 
+  it('a refused read drops isConnected when the WS is down, keeps it when the WS delivers', async () => {
+    get.mockRejectedValue(expired());
+    useKDSStore.setState({ wsConnected: true, isConnected: true });
+    const { unmount } = renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
+    expect(useKDSStore.getState().isConnected).toBe(true);
+    unmount();
+
+    useKDSStore.setState({ wsConnected: false, isConnected: true, licenceLocked: null });
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
+    expect(useKDSStore.getState().isConnected).toBe(false);
+  });
+
   it('no_entitlement locks as "not activated"', async () => {
     get.mockRejectedValue(expired('no_entitlement'));
     renderHook(() => useBoardSync());
