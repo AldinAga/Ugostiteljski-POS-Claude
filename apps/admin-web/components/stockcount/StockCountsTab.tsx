@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useCreateStockCount, useStockCounts } from '@/hooks';
 import type { StockCount, Warehouse } from '@/types';
 import StockCountScreen from './StockCountScreen';
@@ -93,9 +94,11 @@ export default function StockCountsTab({
           Učitavanje…
         </p>
       ) : counts.isError ? (
-        <p role="alert" className="text-center text-red-700 dark:text-red-300">
-          Nije moguće učitati popise zaliha.
-        </p>
+        <QueryErrorNotice error={counts.error}>
+          <p role="alert" className="text-center text-red-700 dark:text-red-300">
+            Nije moguće učitati popise zaliha.
+          </p>
+        </QueryErrorNotice>
       ) : (counts.data ?? []).length === 0 ? (
         <p className="text-center text-gray-600 dark:text-gray-300">Nema popisa zaliha.</p>
       ) : (

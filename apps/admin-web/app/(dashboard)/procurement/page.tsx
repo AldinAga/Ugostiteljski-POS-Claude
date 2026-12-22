@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useMemo, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useCancelPurchaseOrder,
@@ -328,9 +329,11 @@ export default function ProcurementPage() {
                 Učitavanje…
               </p>
             ) : ordersQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati narudžbenice.
-              </p>
+              <QueryErrorNotice error={ordersQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati narudžbenice.
+                </p>
+              </QueryErrorNotice>
             ) : orders.length === 0 ? (
               <p role="status" className="py-6 text-center text-gray-500 dark:text-gray-400">
                 Nema narudžbenica.
@@ -423,9 +426,11 @@ export default function ProcurementPage() {
               Učitavanje…
             </p>
           ) : receiptsQuery.isError ? (
-            <p role="alert" className="text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati prijemnice.
-            </p>
+            <QueryErrorNotice error={receiptsQuery.error}>
+              <p role="alert" className="text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati prijemnice.
+              </p>
+            </QueryErrorNotice>
           ) : (receiptsQuery.data ?? []).length === 0 ? (
             <p role="status" className="text-center text-gray-500 dark:text-gray-400">
               Nema prijemnica.
@@ -458,6 +463,14 @@ export default function ProcurementPage() {
             <p role="status" className="text-center text-gray-500 dark:text-gray-400">
               Učitavanje…
             </p>
+          </div>
+        ) : reorderQuery.isError ? (
+          <div className="admin-card p-6">
+            <QueryErrorNotice error={reorderQuery.error}>
+              <p role="alert" className="text-center text-red-700 dark:text-red-400">
+                Nije moguće učitati predloge za naručivanje.
+              </p>
+            </QueryErrorNotice>
           </div>
         ) : (
           <ReorderSuggestions

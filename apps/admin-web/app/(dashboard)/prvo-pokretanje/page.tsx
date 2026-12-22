@@ -1,5 +1,6 @@
 'use client';
 
+import { licenceErrorText } from '@/lib/licenceError';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, CircleCheck, Loader2, SkipForward } from 'lucide-react';
@@ -518,7 +519,7 @@ export default function PrvoPokretanjePage() {
   if (!progress && progressQuery.isError) {
     return (
       <div className="admin-card space-y-3 p-6">
-        <ErrorLine message="Ne mogu da učitam napredak." />
+        <ErrorLine message={licenceErrorText(progressQuery.error, 'Ne mogu da učitam napredak.')} />
         <button type="button" className="btn-primary" onClick={() => void progressQuery.refetch()}>
           Pokušaj ponovo
         </button>
