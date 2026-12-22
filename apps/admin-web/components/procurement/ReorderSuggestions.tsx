@@ -107,16 +107,25 @@ export default function ReorderSuggestions({
       ) : (
         <>
           <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
+            <table
+              className="min-w-full text-left text-sm"
+              aria-label="Artikli ispod minimalne zalihe"
+            >
               <thead>
                 <tr className="border-b text-gray-500">
-                  {canCreate && <th className="w-11 py-2">Izbor</th>}
-                  <th className="py-2">Artikal</th>
-                  <th>Skladište</th>
-                  <th>Na stanju</th>
-                  <th>Min.</th>
-                  <th>Količina</th>
-                  <th>Cena</th>
+                  {canCreate && (
+                    <th scope="col" className="w-11 py-2">
+                      Izbor
+                    </th>
+                  )}
+                  <th scope="col" className="py-2">
+                    Artikal
+                  </th>
+                  <th scope="col">Skladište</th>
+                  <th scope="col">Na stanju</th>
+                  <th scope="col">Min.</th>
+                  <th scope="col">Količina</th>
+                  <th scope="col">Cena</th>
                 </tr>
               </thead>
               <tbody>
