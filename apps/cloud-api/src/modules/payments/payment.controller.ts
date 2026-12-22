@@ -48,6 +48,7 @@ export class PaymentController {
   }
 
   @Get('methods')
+  @AllowLapsedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj načine plaćanja' })
   @ApiResponse({ status: 200, description: 'Lista načina plaćanja' })
@@ -82,6 +83,7 @@ export class PaymentController {
   }
 
   @Get()
+  @AllowLapsedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj plaćanja (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista plaćanja' })
@@ -123,6 +125,7 @@ export class PaymentController {
 
   @RequireModule('cash')
   @Get('cash-sessions')
+  @AllowLapsedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kasa' })
@@ -200,6 +203,7 @@ export class PaymentController {
 
   @RequireModule('cash')
   @Get('cash-sessions/:id/movements')
+  @AllowLapsedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kretanja kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kretanja' })
@@ -227,6 +231,7 @@ export class PaymentController {
   // Statična pod-ruta kase; mora ostati iznad `@Get(':id')` (vidi napomenu tamo).
   @RequireModule('cash')
   @Get('cash-sessions/:id/summary')
+  @AllowLapsedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Presek smene: očekivana gotovina, gotovina i kartica odvojeno' })
   @ApiResponse({ status: 200, description: 'Zbirovi smene u minor jedinicama' })
@@ -277,6 +282,7 @@ export class PaymentController {
   // Parametrizovana ruta MORA biti posle svih statičkih ruta
   // (cash-sessions, discounts), inače bi :id presreo njihove GET pozive.
   @Get(':id')
+  @AllowLapsedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Detalj plaćanja sa alokacijama' })
   @ApiResponse({ status: 200, description: 'Detalj plaćanja' })

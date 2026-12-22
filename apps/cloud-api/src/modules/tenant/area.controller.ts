@@ -16,6 +16,7 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateAreaDto, UpdateAreaDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 
 @ApiTags('areas')
 @Controller('areas')
@@ -34,6 +35,7 @@ export class AreaController {
   }
 
   @Get()
+  @AllowLapsedLicence()
   @RequirePermission('venue.view')
   @ApiOperation({ summary: 'List areas, optionally filtered by locationId' })
   @ApiResponse({ status: 200, description: 'List of areas' })
@@ -45,6 +47,7 @@ export class AreaController {
   }
 
   @Get(':id')
+  @AllowLapsedLicence()
   @RequirePermission('venue.view')
   @ApiOperation({ summary: 'Get area by ID' })
   @ApiResponse({ status: 200, description: 'Area found' })

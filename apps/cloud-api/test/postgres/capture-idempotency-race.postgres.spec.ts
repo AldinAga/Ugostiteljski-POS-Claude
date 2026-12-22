@@ -161,8 +161,19 @@ describe('Payment capture idempotency under concurrency (Postgres)', () => {
       lapsedFinish: true,
     });
 
-    it('a bill never sent to the kitchen cannot be paid (402), nothing is written', async () => {
+    it('an open bill (items not sent, e.g. drinks only) can still be paid', async () => {
       const s = await seed();
+      await db.update(schema.orders).set({ status: 'open' }).where(eq(schema.orders.id, s.orderId));
+      await new PaymentService(db).capturePayment(body(s));
+      expect(await payments(s)).toBe(1);
+    });
+
+    it('a draft bill (not started) cannot be paid (402), nothing is written', async () => {
+      const s = await seed();
+      await db
+        .update(schema.orders)
+        .set({ status: 'draft' })
+        .where(eq(schema.orders.id, s.orderId));
       await expect(new PaymentService(db).capturePayment(body(s))).rejects.toMatchObject({
         status: 402,
       });

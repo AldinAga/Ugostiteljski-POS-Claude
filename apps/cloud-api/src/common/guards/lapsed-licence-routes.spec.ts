@@ -9,6 +9,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PERMISSION_KEY } from './permissions.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from './lapsed-licence.decorator';
+import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
+import { SKIP_LICENCE_KEY } from '../../modules/licence/skip-licence.decorator';
 
 /** Route id -> why the kitchen / till may still read it after expiry. */
 const READABLE_AFTER_EXPIRY: Record<string, string> = {
@@ -24,9 +26,24 @@ const READABLE_AFTER_EXPIRY: Record<string, string> = {
   'PATCH /kds/items/:itemId/bump':
     'moves an item already on a ticket forward; service refuses closed orders and adds nothing',
   'POST /orders/:id/close':
-    'the till closes an existing bill that was paid in full (the claim refuses an unpaid one; service refuses draft/open and force-close)',
+    'the till closes an existing bill that was paid in full (the claim refuses an unpaid one; service refuses draft and force-close)',
   'POST /payments':
-    'the till takes the money for a bill already sent to the kitchen (service refuses draft/open: a new bill is new work)',
+    'the till takes the money for an existing bill, sent or not (service refuses draft: a new bill is new work)',
+  'GET /areas': 'the till draws the room/zone map to find the open bills',
+  'GET /areas/:id': 'the till opens one area of the map',
+  'GET /locations': 'the till names its location (receipts, shift)',
+  'GET /locations/:id': 'the till opens its location',
+  'GET /catalog/categories': 'the till shows item names and prices of an existing bill',
+  'GET /catalog/modifier-groups': 'the till shows the modifiers on an existing bill',
+  'GET /catalog/products': 'the till shows item names and prices of an existing bill',
+  'GET /catalog/products/:id': 'the till opens one product of an existing bill',
+  'GET /catalog/tax-profiles': 'the till shows the tax lines of an existing bill',
+  'GET /payments': 'the till lists the payments already taken',
+  'GET /payments/:id': 'the till opens one payment already taken',
+  'GET /payments/methods': 'the till offers the payment methods to settle an existing bill',
+  'GET /payments/cash-sessions': 'the till finds its open cash session to take cash',
+  'GET /payments/cash-sessions/:id/movements': 'the till reads its cash session movements',
+  'GET /payments/cash-sessions/:id/summary': 'the till reads its cash session summary',
   'GET /tables': 'the till draws the table map to find the open bills',
   'GET /tables/:id': 'the till opens one table of the map',
   'GET /auth/me': 'the signed-in screen loads its profile and permissions (needed before any read)',
@@ -61,11 +78,19 @@ interface Marked {
   classMarked: boolean;
 }
 
-function markedRoutes(): { marked: Marked[]; all: string[]; scanned: number } {
+function markedRoutes(): {
+  marked: Marked[];
+  all: string[];
+  bypass: string[];
+  scanned: number;
+} {
   const dir = path.resolve(__dirname, '../../modules');
   const files = controllerFiles(dir);
   const marked: Marked[] = [];
   const all: string[] = [];
+  // Routes LicenceGuard never evaluates (@SkipAuth or @SkipLicence on the handler or the class):
+  // they answer in every licence state, so "locked" would be a false description of them.
+  const bypass: string[] = [];
   for (const file of files) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const exported = require(file) as Record<string, unknown>;
@@ -92,6 +117,11 @@ function markedRoutes(): { marked: Marked[]; all: string[]; scanned: number } {
             .filter(Boolean);
           const id = `${verb} /${join.join('/')}`;
           all.push(id);
+          const skips = [SKIP_AUTH_KEY, SKIP_LICENCE_KEY].some(
+            (key) =>
+              Reflect.getMetadata(key, fn) === true || Reflect.getMetadata(key, ctrl) === true
+          );
+          if (skips) bypass.push(id);
           if (!isMarked) continue;
           marked.push({
             id,
@@ -104,7 +134,7 @@ function markedRoutes(): { marked: Marked[]; all: string[]; scanned: number } {
       }
     }
   }
-  return { marked, all, scanned: files.length };
+  return { marked, all, bypass, scanned: files.length };
 }
 
 // Every route that is NOT readable after expiry, recorded once so that a new route cannot appear
@@ -113,19 +143,34 @@ function markedRoutes(): { marked: Marked[]; all: string[]; scanned: number } {
 const DECISIONS_FILE = path.resolve(__dirname, 'lapsed-licence-locked-routes.json');
 
 describe('@AllowLapsedLicence: the routes that stay readable after the licence expires', () => {
-  const { marked, all, scanned } = markedRoutes();
+  const { marked, all, bypass, scanned } = markedRoutes();
 
-  it('every route has an explicit decision: readable (listed above) or recorded as locked', () => {
+  it('every route has an explicit decision: readable (listed above), bypassing the licence, or locked', () => {
     const readable = new Set(Object.keys(READABLE_AFTER_EXPIRY));
-    const locked = [...new Set(all.filter((id) => !readable.has(id)))].sort();
+    const bypassing = new Set(bypass);
+    const locked = [...new Set(all.filter((id) => !readable.has(id) && !bypassing.has(id)))].sort();
+    const decisions = { locked, bypassLicence: [...bypassing].sort() };
     if (process.env.UPDATE_LAPSED_DECISIONS === '1') {
-      fs.writeFileSync(DECISIONS_FILE, JSON.stringify(locked, null, 2) + '\n');
+      fs.writeFileSync(DECISIONS_FILE, JSON.stringify(decisions, null, 2) + '\n');
     }
-    const recorded = JSON.parse(fs.readFileSync(DECISIONS_FILE, 'utf8')) as string[];
+    const recorded = JSON.parse(fs.readFileSync(DECISIONS_FILE, 'utf8')) as typeof decisions;
     // A new route fails here until its decision is recorded; a removed one fails until it is dropped.
-    expect(locked).toEqual(recorded);
-    // The snapshot above is the guard; a near-empty scan is caught by the controller count test.
+    expect(decisions).toEqual(recorded);
     expect(locked.length).toBeGreaterThan(0);
+    expect(decisions.bypassLicence.length).toBeGreaterThan(0);
+  });
+
+  it('a route that bypasses the licence is never recorded as locked, and is not also marked readable', () => {
+    const recorded = JSON.parse(fs.readFileSync(DECISIONS_FILE, 'utf8')) as {
+      locked: string[];
+      bypassLicence: string[];
+    };
+    expect(recorded.locked.filter((id) => bypass.includes(id))).toEqual([]);
+    expect(Object.keys(READABLE_AFTER_EXPIRY).filter((id) => bypass.includes(id))).toEqual([]);
+    // The routes the product relies on to answer in every state.
+    for (const id of ['GET /licence/status', 'POST /sync/events']) {
+      expect(recorded.bypassLicence).toContain(id);
+    }
   });
 
   it('scanned the controllers (guards against an empty scan)', () => {

@@ -806,7 +806,13 @@ export class OrderService {
   };
 
   /** Statuses from which an order may still be finished after the licence expired. */
-  private static readonly LAPSED_FINISHABLE = new Set(['sent', 'in_progress', 'ready', 'served']);
+  private static readonly LAPSED_FINISHABLE = new Set([
+    'open',
+    'sent',
+    'in_progress',
+    'ready',
+    'served',
+  ]);
 
   private static readonly VALID_ORDER_STATUSES = new Set([
     'draft',
@@ -861,10 +867,16 @@ export class OrderService {
       const fromStatus = order.status as string;
       if (fromStatus === toStatus) return this.getOrderDetail(orderId, tx, tenantId);
 
-      if (lapsedFinish && (forceClose || !OrderService.LAPSED_FINISHABLE.has(fromStatus))) {
+      if (
+        lapsedFinish &&
+        (forceClose ||
+          !OrderService.LAPSED_FINISHABLE.has(fromStatus) ||
+          // An open bill (items never sent) may be paid and closed, never sent to the kitchen.
+          (fromStatus === 'open' && toStatus !== 'closed'))
+      ) {
         // forceClose would close an unpaid bill without any money: after an expiry a bill is closed
         // only by being paid in full (the claim in closeOrderIfFullyPaid).
-        // draft/open were never sent to the kitchen: finishing them would start new work.
+        // draft was never started: finishing it would start new work.
         throw licenceRefusal({ state: 'EXPIRED', reason: 'expired' });
       }
       const allowed = OrderService.ALLOWED_TRANSITIONS[fromStatus];

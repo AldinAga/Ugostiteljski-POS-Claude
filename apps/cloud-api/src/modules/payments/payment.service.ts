@@ -269,7 +269,12 @@ export class PaymentService {
     // plaćanja za lokaciju drugog tenanta).
     await this.assertLocationBelongsToTenant(this.db, data.locationId, data.tenantId);
     const order = await this.ensureOrder(data.orderId, data.tenantId);
-    if (data.lapsedFinish && !['sent', 'in_progress', 'ready', 'served'].includes(order.status)) {
+    // 'open' is an existing bill whose items were not sent (e.g. drinks only): it may be paid and
+    // closed, but not sent to the kitchen. 'draft' is a bill not yet started and stays locked.
+    if (
+      data.lapsedFinish &&
+      !['open', 'sent', 'in_progress', 'ready', 'served'].includes(order.status)
+    ) {
       throw licenceRefusal({ state: 'EXPIRED', reason: 'expired' });
     }
     if (data.paymentMethodId) {

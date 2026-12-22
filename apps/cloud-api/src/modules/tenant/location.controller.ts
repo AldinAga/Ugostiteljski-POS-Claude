@@ -18,6 +18,7 @@ import { CreateLocationDto, UpdateLocationDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { tenantOf } from '../../common/tenant/tenant-of';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 
 @ApiTags('locations')
 @Controller('locations')
@@ -34,6 +35,7 @@ export class LocationController {
   }
 
   @Get()
+  @AllowLapsedLicence()
   @RequirePermission('venue.view')
   @ApiOperation({
     summary: 'List locations for the authenticated tenant, optionally filtered by activeOnly',
@@ -45,6 +47,7 @@ export class LocationController {
   }
 
   @Get(':id')
+  @AllowLapsedLicence()
   @RequirePermission('venue.view')
   @ApiOperation({ summary: 'Get location by ID' })
   @ApiResponse({ status: 200, description: 'Location found' })

@@ -1778,8 +1778,20 @@ describe('OrderService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it.each(['draft', 'open'])(
-      'lapsedFinish: an order that was never sent (%s) cannot be moved (402), nothing is written',
+    it('lapsedFinish: an open bill can be closed but never sent to the kitchen', async () => {
+      const tx = makeTx();
+      tx.orderRow.status = 'open';
+      db = makeDb(tx);
+      service = new OrderService(db);
+      const err: any = await service
+        .changeStatus('order-1', 'sent', { tenantId: 't1', lapsedFinish: true })
+        .catch((e) => e);
+      expect(err.getStatus()).toBe(402);
+      expect(tx.update).not.toHaveBeenCalled();
+    });
+
+    it.each(['draft'])(
+      'lapsedFinish: an order that was never started (%s) cannot be moved (402), nothing is written',
       async (from) => {
         const tx = makeTx();
         tx.orderRow.status = from;
