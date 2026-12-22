@@ -65,7 +65,7 @@ describe('LicenceGuard 402 body', () => {
   it('an EXPIRED licence with no reason fails closed as a block', async () => {
     expect((await refusal(locked(undefined))).body).toMatchObject({
       code: 'licence_blocked',
-      reason: 'suspended',
+      reason: 'unknown',
     });
   });
 

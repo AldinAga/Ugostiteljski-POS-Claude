@@ -157,8 +157,9 @@ puts `POST /v1/heartbeat` and `GET /v1/license` behind one guard, `InstallationA
 (`installation-api.controller.ts`), so a revoked installation gets the same `403 installation_revoked`
 on both, and the two calls add to one count, in whatever order they run. The other `/v1` routes the
 gateway uses are not behind it: `POST /v1/installations/activate` (single-use code, throttled per IP)
-and `GET /v1/keys` (public, throttled) carry no installation signature, and a failed key fetch never
-touches the count. Any other answer from the parent that carries a refusal code (a 401, a 429 whose
+and `GET /v1/keys` (only a per-address throttle, 60 requests a minute by default, then
+`429 rate_limited`) carry no installation signature. A failed key fetch (a 429 included) is caught where the keys are walked, logged as a warning
+and retried with the next hourly sync, so it never touches the count, and a successful one does not reset it. Any other answer from the parent that carries a refusal code (a 401, a 429 whose
 JSON body has a string `code`), a 304 or a normal 200 resets the count. A 429 or any other 4xx without a
 string `code`, and every 5xx or network error, is "parent unavailable": it neither adds to nor resets
 the count. A pause of more than 45 minutes (`REVOCATION_MAX_GAP_MS`, nine
@@ -255,7 +256,7 @@ payload.
 - `POST /api/device` — register/update device `{ id, siteId, name }`
 - `GET /api/config/:key` — read a local config value
 - `PUT /api/config/:key` — write a local config value
-- `GET /api/outbox/status` — pending + failed outbox message counts
+- `GET /api/outbox/status` — pending, failed, retrying, stuck, held (waiting for the licence) and quarantined outbox counts, plus the age of the oldest pending row
 - `GET /api/inbox/status` — unprocessed inbox message count
 
 ## WebSocket (`/ws`)
@@ -278,7 +279,12 @@ Tables: `outbox`, `inbox`, `device`, `local_config`, `schema_version`.
 
 ## Background Workers (skeletons)
 
-- **OutboxWorker** — polls the `outbox` table, marks messages processed, increments `retry_count` on failure (max 5). Delivery logic to be implemented in later phases.
+- **OutboxWorker** — polls the `outbox` table and delivers rows to the cloud (`src/components/outbox-worker.ts` documents the rules: retry with backoff, dead letter, per-order ordering).
+  - KDS events (`kds.item.bumped.offline`, `order.status_changed.offline`) are answered in the response body. A licence refusal (HTTP 402 `subscription_expired` / `licence_blocked` / `no_entitlement`, HTTP 423, or a 200 with such a reason) HOLDS the event: it stays queued with `last_error` starting `Held: `, is sent again after `licenceHoldMs`, and counts as neither a failure nor a refusal. Held rows are listed under "Čeka licencu" on the admin page and as `held` in `GET /api/outbox/failed` (rows) and `GET /api/outbox/status` (`held`, count), not as stuck. A held bump sorts behind every other due row, so hundreds of them cannot keep a payment from being sent. Payments and an item void are not held back by a held bump; a bump that is finally sent for an item voided in the meantime is expected to be refused by the cloud with the contract's permanent reason `item_cancelled` (the cloud side is not part of this branch) and then dead-letters with that reason.
+  - Only a well-formed JSON object with an unknown `status` counts as the cloud's answer: it is retried and, after `unknownStatusQuarantineAfter` (10) of them, quarantined (dead-lettered with a `Quarantine: ` reason, `status.quarantined`, marked "KARANTIN" on the admin page). An empty, cut or non-JSON 200 (captive portal, broken connection) is retried with ordinary backoff and never counted. `rejected` without a reason is quarantined at once.
+  - `snapshotRequired` answers are stored in `outbox_snapshot_requests` (without any employee assertion or token, with the tenant id) and handed to the snapshot hook in a separate pass that never delays delivery: at most `snapshotReplayPerPass` (10) per pass, each call cut off after `snapshotHookTimeoutMs` (5 s). A failed or timed-out call leaves the request pending with `attempts` and `last_error`. No hook is wired in this PR, so those requests wait in the table; `hasUnsyncedEvents` counts a pending request as unsynced work.
+  - `occurredAtFor` (`outbox-occurred-at.ts`) has no caller here; the KDS board branch uses it.
+  - **Re-pairing with a held row.** `hasUnsyncedEvents` refuses to link the gateway to a different restaurant while any outbox row is not delivered, held rows included (a cancelled subscription keeps its kitchen events queued). The way out is to renew the licence of the old restaurant: the held rows, and the rows queued behind them, then go out on their own and the guard lifts. There is no honest discard: `processed_at` means "the cloud accepted this", and writing it by hand would report a kitchen event as delivered that the cloud never saw (and the follower rows behind it stay queued anyway). The operator page "skip" (and `POST /api/outbox/skip`) only dead-letters a row, and a dead-lettered row is still undelivered, so it keeps blocking re-pairing as well. Until the licence returns, re-pairing to a different restaurant stays blocked. If the old subscription is gone for good, that is a product decision (an explicit, audited "abandon these events" action), not a SQL one-liner; contact the maintainers rather than editing the database.
 - **InboxProcessor** — polls the `inbox` table with in-memory deduplication, marks messages processed. Apply logic to be implemented in later phases.
 - **DeviceManager** — creates/reads the local device identity row.
 
@@ -462,6 +468,17 @@ tests of `configure.js` (`src/installer/configure.test.ts`, "CLI") run only on W
 in `installer/gateway.iss` is not run by any test. A Windows run (the CLI tests, plus the sandbox
 check below) covers them before a release.
 
+##### What the static silent check does not prove
+
+`installer/gateway-silent.test.mjs` reads `gateway.iss` as text (CI has no Windows job) and fails when a
+dialog call leaves the shape the silent path relies on: a plain `MsgBox` outside `not WizardSilent` /
+`not UninstallSilent`, a refused address that no longer ends in `SuppressibleMsgBox` and `Result := False`,
+a configure failure without `ExitProcess(4)`. It does not prove that Inno Setup skips the wizard pages in
+a `/VERYSILENT` run (`CurPageChanged` still calls `OpenBrowserApp` for the link page), that
+`InitializeSetup` returning `False` gives exit code 1, that `/SUPPRESSMSGBOXES` silences every box, or
+that the service stays untouched. Only the Windows Sandbox run (checklist below, steps 2 to 4) shows
+that; the test never replaces it.
+
 Windows Sandbox checklist for the Pascal parts (production Setup.exe, built with
 `UGPOS_BUILD_ENV=production`; run the commands in an elevated PowerShell in the folder with the
 installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
@@ -550,7 +567,8 @@ Open the details link in the SmartScreen window and click "Ipak pokreni". To sig
 example `signtool sign /fd sha256 /a $f`). The build then passes it to ISCC as
 the `ugpos` sign tool, and both Setup.exe and `unins000.exe` are signed.
 Authenticode needs an X.509 code-signing certificate; the Ed25519 key that signs
-updates (ADR-0021) cannot be used for it.
+updates (ADR-0021) cannot be used for it. Options, the exact command and the checks after signing:
+`docs/deploy/podpisivanje-setup-exe.md`.
 
 ### Update bundle
 

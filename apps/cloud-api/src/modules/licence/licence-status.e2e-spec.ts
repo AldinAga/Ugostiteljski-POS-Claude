@@ -207,6 +207,29 @@ describe('GET /licence/status (guard chain)', () => {
     }
   );
 
+  it('a parent verdict of expired + cancelled/revoked subscription_status (defensive: Central Admin sends cancelled as none)', async () => {
+    for (const [sub, reason] of [
+      ['cancelled', 'cancelled'],
+      ['canceled', 'cancelled'],
+      ['revoked', 'revoked'],
+    ]) {
+      storedRow = row({ status: 'expired', subscriptionStatus: sub });
+      const res = await httpCall(app, '/licence/status', auth());
+      expect(res.body).toMatchObject({
+        state: 'EXPIRED',
+        reason,
+        currentPeriodEnd: null,
+        graceUntil: null,
+      });
+    }
+  });
+
+  it('a tenant inside its grace window is GRACE with no reason', async () => {
+    storedRow = row({ currentPeriodEnd: new Date(Date.now() - HOUR) });
+    const res = await httpCall(app, '/licence/status', auth());
+    expect(res.body).toMatchObject({ state: 'GRACE', reason: null });
+  });
+
   it('a genuine expiry reports reason "expired" and keeps its dates; a valid tenant has no reason', async () => {
     storedRow = row({ status: 'expired' });
     const expired = await httpCall(app, '/licence/status', auth());

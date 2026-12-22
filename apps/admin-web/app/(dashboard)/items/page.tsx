@@ -230,14 +230,28 @@ export default function ItemsPage() {
             <caption className="sr-only">Popis artikala</caption>
             <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
               <tr>
-                <th className="px-4 py-3">Naziv</th>
-                <th className="px-4 py-3">SKU</th>
-                <th className="px-4 py-3">Kategorija</th>
-                <th className="px-4 py-3">JM</th>
-                <th className="px-4 py-3">Nabavna</th>
-                <th className="px-4 py-3">Min. zaliha</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">
+                <th scope="col" className="px-4 py-3">
+                  Naziv
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  SKU
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Kategorija
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  JM
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Nabavna
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Min. zaliha
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Status
+                </th>
+                <th scope="col" className="px-4 py-3">
                   <span className="sr-only">Radnje</span>
                 </th>
               </tr>

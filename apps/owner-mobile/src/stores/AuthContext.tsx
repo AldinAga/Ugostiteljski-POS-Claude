@@ -5,7 +5,8 @@ import { STORAGE_KEYS } from '../constants';
 import { authApi, type DiscoveredTenant } from '../api/authApi';
 import { apiClient } from '../api/client';
 import { clearSessionData } from '../utils/sessionReset';
-import { registerPush, unregisterPush } from '../push/pushRegistration';
+import { config } from '../utils/config';
+import { registerPushIfEnabled, unregisterPush } from '../push/pushRegistration';
 import { expoPushDeps } from '../push/expoPushDeps';
 import { usePushStatus } from './PushStatusContext';
 import { createDemoProbe } from '../utils/demoTenant';
@@ -59,8 +60,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // Fire-and-forget: a push problem must never block or fail sign-in. The
   // outcome (including "not in your plan") is shown in Settings instead.
   const startPushRegistration = useCallback(() => {
-    registerPush(expoPushDeps())
-      .then(setPushStatus)
+    // Flag OFF: no permission prompt, no request. Flag ON: silent, never asks for permission.
+    registerPushIfEnabled(config.features.push, expoPushDeps)
+      .then((s) => s && setPushStatus(s))
       .catch((err: unknown) =>
         setPushStatus({
           state: 'error',

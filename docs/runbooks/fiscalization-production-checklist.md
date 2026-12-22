@@ -29,6 +29,20 @@ proves wiring and rules, not the PFR.
   built and waits for the accountant (question 6 in the Admin Panel's accountant list); see
   `docs/superpowers/specs/2026-12-20-b3-split-by-item-fiscal-draft.md`.
 - Devices without a location: none on staging (0 of 37 on 2026-12-20). Production was not checked.
+- Update of 2026-12-22 (licence lock and fiscalization), proven by tests in the repository, never on
+  a device:
+  - A hard-locked gateway still issues the receipt for a sale accepted before the lock began (paid in
+    full, invoice total equal to the order total, order not cancelled), and refuses every new
+    document (PR #278). The decision is in `FiscalizationService`, not in the route table.
+  - When the gateway cannot read its lock state, it answers 503 `LockStateUnknown` (not the final 423) and the till retries up to 3 times, `retryAfter` seconds apart (PRs #329, #340, #332, and the
+    till progress/cancel PR). A network error with no answer is never repeated.
+  - Known limits, written in the code: a licence that expires while the lock read keeps failing can be
+    read as unlocked for up to 10 minutes; the lock deadline uses the trusted clock (PR #347, cloud
+    anchor plus monotonic time), which can run behind a wrong wall clock.
+  - A sale paid but left without a fiscal document has no trace in the till today. A queue
+    ("waits for fiscalization") is designed in `docs/fiscal-pending-queue.md`, not built.
+  - Split by item is designed (`docs/superpowers/specs/2026-12-22-split-by-item-design.md`), not
+    built; both variants wait for the accountant.
 
 ## Owner (decisions and things only the owner can obtain)
 
@@ -67,6 +81,18 @@ proves wiring and rules, not the PFR.
     gateway against an old cloud is untested. Two cloud-worker tests failed in an earlier review
     and were not investigated.
 11. **Z/X reports** only if the owner confirms they are required.
+12. **Paid sale without a fiscal document.** Build the queue in `docs/fiscal-pending-queue.md` only
+    after the accountant answers questions 12 and 13 (is `optional` mode allowed, how late may a
+    receipt be issued). Until then `required` mode blocks the till and `optional` mode shows a warning
+    only.
+13. **Till behaviour on 423 and 503.** 423 is final and the cashier sees the existing blocked or
+    unknown message; 503 is retried. Check both on a real till against the staging gateway, with the
+    cloud unreachable at start (503) and with an expired licence (423).
+14. **Clock source on a real box.** The anchor is dropped after 7 days offline and the monotonic clock
+    may not count sleep on every OS. Check on the target hardware that a suspended box does not drift
+    the lock deadline; the gateway admin page does not show the clock status yet.
+15. **Persisted supervisor nonce, advance permission and snapshot backup** (items 7 to 9 above) stay
+    open and are unchanged by this work.
 
 ## Order of work
 

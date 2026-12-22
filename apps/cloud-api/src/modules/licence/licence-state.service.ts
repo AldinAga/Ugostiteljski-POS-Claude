@@ -4,12 +4,8 @@ import * as schema from '../../database/schema';
 
 export type LicenceStateName = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
-/**
- * Why a licence is EXPIRED. Only 'expired' is a genuine end of the paid period; the other three
- * are the parent's decision to block the restaurant. Clients and later read-after-expiry rules key
- * on this, never on the state name alone (suspended is also "EXPIRED" to the UIs).
- */
-export type LicenceReason = 'expired' | 'suspended' | 'revoked' | 'cancelled';
+export type { LicenceReason } from './licence-reason';
+import type { LicenceReason } from './licence-reason';
 
 /** What guards downstream of LicenceGuard read from `request.licence`. */
 export interface RequestLicence {
@@ -30,6 +26,33 @@ interface LicenceRow {
   limits: unknown;
   currentPeriodEnd: Date | null;
   graceUntil: Date | null;
+  /** The parent's subscription verdict ('cancelled', 'canceled', ...). Only read once the row is expired. */
+  subscriptionStatus?: string | null;
+}
+
+/**
+ * What an expired row is really: the sync stores a cancelled or revoked subscription as
+ * status 'expired' plus subscription_status, so the reason lives in the second column. 'canceled'
+ * (American spelling, the old enum) is a cancellation too.
+ */
+const PAID_PERIOD_SUBSCRIPTION = new Set(['', 'trial', 'trialing', 'active', 'past_due']);
+
+/**
+ * The subscription verdict as a lock reason, or null when it is a normal paid-period value.
+ * Central Admin does NOT currently send cancelled/revoked here (a cancelled subscription arrives
+ * as status 'none'), so those branches are defensive: should the parent ever send them, they lock.
+ */
+function subscriptionLock(row: LicenceRow): LicenceReason | null {
+  const sub = (row.subscriptionStatus ?? '').trim().toLowerCase();
+  if (sub === 'cancelled' || sub === 'canceled') return 'cancelled';
+  if (sub === 'revoked') return 'revoked';
+  if (sub === 'suspended') return 'suspended';
+  return PAID_PERIOD_SUBSCRIPTION.has(sub) ? null : 'unknown';
+}
+
+/** Why an expired row is locked: only a normal paid-period subscription is a genuine expiry. */
+function expiredReason(row: LicenceRow): LicenceReason {
+  return subscriptionLock(row) ?? 'expired';
 }
 
 /**
@@ -52,17 +75,22 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
     // Only a genuine expiry may be read after the fact (the owner's rule); a block is locked completely.
     lapsedReadable: reason === 'expired',
   });
-  if (row.status === 'expired') return lock('expired');
+  if (row.status === 'expired') return lock(expiredReason(row));
   if (row.status === 'revoked') return lock('revoked');
   if (row.status === 'cancelled') return lock('cancelled');
-  // 'suspended' and any status we do not know: a block, never an expiry (fail closed, no read).
-  if (row.status !== 'active') return lock('suspended');
+  if (row.status === 'suspended') return lock('suspended');
+  // Any status we do not recognise: locked like a block (fail closed, no read), but honestly named.
+  if (row.status !== 'active') return lock('unknown');
 
   const nowMs = now.getTime();
   // The parent always sends grace_until for an active licence; without it we cannot bound the
   // licence in time, and an unbounded 'active' would never lock. Fail closed.
-  if (!row.graceUntil) return lock('suspended');
-  if (nowMs > row.graceUntil.getTime()) return lock('expired');
+  if (!row.graceUntil) return lock('unknown');
+  if (nowMs > row.graceUntil.getTime()) return lock(expiredReason(row));
+  // Still inside the window, but the parent says the subscription itself is blocked.
+  // An unrecognised value does not lock a licence that is still in its window.
+  const blocked = subscriptionLock(row);
+  if (blocked && blocked !== 'unknown') return lock(blocked);
 
   let state: LicenceStateName = 'VALID';
   if (row.currentPeriodEnd && nowMs > row.currentPeriodEnd.getTime()) {

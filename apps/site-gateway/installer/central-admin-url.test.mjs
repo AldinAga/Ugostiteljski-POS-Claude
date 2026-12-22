@@ -74,6 +74,13 @@ const CASES = [
   ['https://demo.co.rs', 'https://demo.co.rs', 'https://demo.co.rs', true],
   ['https://admin.test.org.rs', 'https://admin.test.org.rs', 'https://admin.test.org.rs', true],
   ['https://admin.qa.gov.rs', 'https://admin.qa.gov.rs', 'https://admin.qa.gov.rs', true],
+  // The same holds under the common second-level suffixes of other country codes.
+  ['https://admin.demo.co.uk', 'https://admin.demo.co.uk', 'https://admin.demo.co.uk', true],
+  ['https://demo.com.au', 'https://demo.com.au', 'https://demo.com.au', true],
+  ['https://admin.test.co.jp', 'https://admin.test.co.jp', 'https://admin.test.co.jp', true],
+  ['https://test.org.uk', 'https://test.org.uk', 'https://test.org.uk', true],
+  ['https://admin-qa.demo.com.br', null, 'https://admin-qa.demo.com.br', false],
+  ['https://demo.cafe.co.uk', null, 'https://demo.cafe.co.uk', false],
   // A test word below the registered domain is still refused, with or without the second level.
   ['https://demo.cafe.co.rs', null, 'https://demo.cafe.co.rs', false],
   ['https://admin-qa.cafe.org.rs', null, 'https://admin-qa.cafe.org.rs', false],

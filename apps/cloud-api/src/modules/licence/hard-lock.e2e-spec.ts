@@ -15,7 +15,8 @@
  */
 import { Controller, Get, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { APP_GUARD, Reflector } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, Reflector } from '@nestjs/core';
+import { ErrorFilter } from '../../common/filters/error.filter';
 import { JwtService } from '@nestjs/jwt';
 import * as http from 'http';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -106,6 +107,8 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
         LicenceStateService,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: LicenceGuard },
+        // The REAL filter: production bodies pass through it, and it decides what reaches the client.
+        { provide: APP_FILTER, useClass: ErrorFilter },
       ],
     }).compile();
 
@@ -163,10 +166,22 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
     }
   );
 
+  it('an expired row whose subscription_status is cancelled is licence_blocked / cancelled, through the REAL error filter', async () => {
+    storedRow = licenceRow({ status: 'expired', subscriptionStatus: 'cancelled' });
+    const res = await call();
+    expect(res.status).toBe(402);
+    expect(res.body).toMatchObject({ code: 'licence_blocked', reason: 'cancelled' });
+  });
+
+  it('only documented reason values reach the client (the filter forwards nothing else)', async () => {
+    storedRow = licenceRow({ status: 'expired' });
+    expect((await call()).body.reason).toBe('expired');
+  });
+
   it('an unknown parent status is a block (fail closed), not an expiry', async () => {
     storedRow = licenceRow({ status: 'frozen' });
     const res = await call();
-    expect(res.body).toMatchObject({ code: 'licence_blocked', reason: 'suspended' });
+    expect(res.body).toMatchObject({ code: 'licence_blocked', reason: 'unknown' });
   });
 
   it('hard-locks when the stored state is older than grace_until and was never refreshed (Centralni admin unreachable)', async () => {
