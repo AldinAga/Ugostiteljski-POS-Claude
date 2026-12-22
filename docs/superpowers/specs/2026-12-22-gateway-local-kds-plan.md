@@ -26,6 +26,7 @@ modifiers, note, order type, and item status `pending|sent|voided`. `LocalOrderS
 (`components/orders/local-order.service.ts`) flips `pending` to `sent` and writes `order.sent_to_kitchen.offline`.
 
 Missing, and added by this plan:
+
 - Kitchen state: `local_kds_items` (PK `item_id` with `tenant_id`; `location_id`, `local_order_id`, `station_id`, `round_id`, `status` queued|preparing|ready|cancelled, `local_revision`, `cloud_revision`, `pending_sync`, `sent_at`, `started_at`, `ready_at`, `cancelled_at`, `cancelled_by`, `updated_at`). Created in the same transaction as `sendToKitchen`, status `queued`, revision 1. Cloud-origin items get a row at their first bump, with the revision from `BoardItem.revision`.
 - `local_order_items.sent_at` (today only `updated_at`, which later edits change).
 - Stations, tables, areas and product routing: `kds_mirror` filled while online. Items route by `kitchen_station` if set, else by mirrored product routing; an unrouted item is not on the board and is counted on the admin page (#321 choice; no "all items" fallback station).
@@ -86,15 +87,15 @@ items `queued`/`preparing`, or `ready` inside the short ready window, its status
 opposite (`getBoard` takes only `sent|in_progress` orders, `bumpItem` rejects `closed`); that is chat 9's change,
 and `LocalOrderService.markStale` must not dead-letter `kds.*` events of a `closed` order.
 
-| Case | Winner | Board shows |
-| --- | --- | --- |
-| Item status | Furthest forward; cloud `superseded` keeps the cloud state | Cloud value, pending mark clears |
-| Item name, quantity, modifiers, note | Cloud | Cloud value |
-| Order voided/cancelled or item cancelled in cloud | Cloud | Card stays about 10 min marked cancelled (`cancelled_by='cloud'`), then leaves; row in `kds_bump_log` (30 days) |
-| Order paid in cloud | Kitchen continues | Stays on board (rule above) |
-| Item unknown to cloud / other location | Cloud (`not_found`) | Same notice, no detail |
-| Till voided item after kitchen bumped | Void | Struck-through, bump discarded |
-| Two screens bump the same item | First committed UPDATE | Second gets 200 `noop` and current state |
+| Case                                              | Winner                                                     | Board shows                                                                                                     |
+| ------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Item status                                       | Furthest forward; cloud `superseded` keeps the cloud state | Cloud value, pending mark clears                                                                                |
+| Item name, quantity, modifiers, note              | Cloud                                                      | Cloud value                                                                                                     |
+| Order voided/cancelled or item cancelled in cloud | Cloud                                                      | Card stays about 10 min marked cancelled (`cancelled_by='cloud'`), then leaves; row in `kds_bump_log` (30 days) |
+| Order paid in cloud                               | Kitchen continues                                          | Stays on board (rule above)                                                                                     |
+| Item unknown to cloud / other location            | Cloud (`not_found`)                                        | Same notice, no detail                                                                                          |
+| Till voided item after kitchen bumped             | Void                                                       | Struck-through, bump discarded                                                                                  |
+| Two screens bump the same item                    | First committed UPDATE                                     | Second gets 200 `noop` and current state                                                                        |
 
 ## 7. Licence and hard lock
 
@@ -107,21 +108,22 @@ body, no reads, no socket.
 
 Proposal for chat 5 (`hard-lock.ts`, not edited here; its middleware lets GET/HEAD/OPTIONS through and answers
 423 for unmapped non-GET routes before the handler):
+
 - Route: add `{ method: 'PATCH', path: /^\/api\/backend\/kds\/items\/[^/]+\/bump$/, action: 'finish_kitchen_item' }` to `ALLOWLISTED_ROUTES` (entries are already regexes, e.g. line 219-225) for the plain-expiry state only; the "sent before lockedAt" check stays in the local route.
 - Code: under plain expiry answer 402 `subscription_expired` (not 423) on `/api/backend/kds/*`; 423 only for suspended/revoked/tamper, also for GET on KDS routes and `/ws/kds`.
-Q for chat 5: does the root onRequest hook run for routes inside the proxy scope (Fastify says yes; not run)?
+  Q for chat 5: does the root onRequest hook run for routes inside the proxy scope (Fastify says yes; not run)?
 
 ## 8. Differences from the cloud contract (#314) after the owner decisions
 
-| Topic | #314 | Plan | Status |
-| --- | --- | --- | --- |
-| Ordering | `localSeq` | Outbox FIFO, no `localSeq` | Contract to drop it |
-| `baseRevision` | Order revision | Item revision | Contract to change |
-| Response handling | 200 body, `rejected` permanent | Worker parses body; `ignored` as delivered; hold on `licence` | Plan needs worker change |
-| "Deletes from queue" | Deletes | `processed_at` set, never deleted | Wording to change |
-| `occurredAt` | Reject over 5 min ahead | ISO UTC; gateway uses trusted clock if over 5 min ahead | Compatible |
-| Closed (paid) order | `rejected order_closed` | Applied, order stays | Contract to change (V3) |
-| `order.status_changed.offline` | Exists | Not produced (#321) | Q for chat 9 |
+| Topic                          | #314                           | Plan                                                          | Status                   |
+| ------------------------------ | ------------------------------ | ------------------------------------------------------------- | ------------------------ |
+| Ordering                       | `localSeq`                     | Outbox FIFO, no `localSeq`                                    | Contract to drop it      |
+| `baseRevision`                 | Order revision                 | Item revision                                                 | Contract to change       |
+| Response handling              | 200 body, `rejected` permanent | Worker parses body; `ignored` as delivered; hold on `licence` | Plan needs worker change |
+| "Deletes from queue"           | Deletes                        | `processed_at` set, never deleted                             | Wording to change        |
+| `occurredAt`                   | Reject over 5 min ahead        | ISO UTC; gateway uses trusted clock if over 5 min ahead       | Compatible               |
+| Closed (paid) order            | `rejected order_closed`        | Applied, order stays                                          | Contract to change (V3)  |
+| `order.status_changed.offline` | Exists                         | Not produced (#321)                                           | Q for chat 9             |
 
 ## 9. Tests
 
@@ -138,9 +140,9 @@ cloud and a real kitchen screen.
 
 ## 10. Differences from #321 that could not be unified
 
-- WebSocket ticket: #321 has kds-web call `POST /api/backend/auth/ws-ticket` and the gateway answer it locally with a `gwl_` ticket; I only read `POST /api/ws-ticket` in `core/ws-ticket.ts` and did not verify the kds-web call path.
+- WebSocket ticket (checked in kds-web, resolved in #321's favour): in gateway mode `openAuthenticatedWebSocket` (`apps/kds-web/src/utils/wsAuth.ts:30-39`) first calls `fetchWsTicket()`, which POSTs `/api/backend/auth/ws-ticket` through the cloud proxy with the device headers (`sessionAuth.ts:158-171`), and then `fetchGatewayWsTicket()`, which POSTs the gateway's own `/api/ws-ticket` (`sessionAuth.ts:194-204`) and puts that ticket in the address as `?ticket=`. The cloud ticket goes out in the first `auth` message. Offline the first call fails, so kds-web opens no socket at all today. Phase 1 therefore keeps the board on polling (`useBoardSync`) and needs no kds-web change. Phase 2 needs the gateway to answer `POST /api/backend/auth/ws-ticket` itself (a local `gwl_` ticket when the cloud is unreachable) and to accept it in the `auth` message, without changing kds-web.
 - Bump while the cloud works: #321 (and this plan now) queue always; the proxy-when-online variant from my first draft is dropped, not blocked by code.
-- `licence` hold: #321 answers a blocked licence as 200 `ignored licence` plus audit; the owner decision here is a worker hold. Needs one answer.
-- `occurredAt` ahead of the clock: #321 applies "now" in the cloud and audits `clock_skew` over 60 s; here the gateway clamps. Both can coexist.
-- Mirror endpoints `/sync/kds/mirror` and `/sync/kds/boards` are #321's proposals for chat 9; I did not check they exist.
-- Rejected-item retention, route list and error codes were taken from #321 as written; I did not re-derive them from cloud code.
+- `licence` hold (decided by the orchestrator): a 200 answer with `licence` is a HOLD in the worker, the event stays queued and is applied once the licence is renewed; not "ignored" plus audit. Chat 6 aligns #321.
+- `occurredAt` ahead of the clock (decided): both apply. The gateway clamps with the trusted clock; the cloud applies "now" and audits `clock_skew` over 60 s.
+- Mirror endpoints `/sync/kds/mirror` and `/sync/kds/boards` are #321's proposals; a question for chat 9 (it is in the #314 thread). Written as proposals until answered.
+- Rejected-item retention (30 days), route list and error codes were taken from #321 as written; to be confirmed with chat 9 before any code.
