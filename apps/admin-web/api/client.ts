@@ -10,7 +10,10 @@ import {
 } from '@/utils/sessionAuth';
 
 /** Error for a non-ok response. Any 402 from the server means the licence is locked: lock and refetch status. */
-function httpError(status: number, error: { code?: unknown; message?: string; tenants?: unknown }) {
+function httpError(
+  status: number,
+  error: { code?: unknown; reason?: unknown; message?: string; tenants?: unknown }
+) {
   if (status === 402) {
     setLicenceLocked(true);
     notifyLicenceRefused();
@@ -22,6 +25,8 @@ function httpError(status: number, error: { code?: unknown; message?: string; te
     {
       code: typeof error.code === 'string' ? error.code : undefined,
       status,
+      // 402 licence_blocked: why (suspended|revoked|cancelled|unknown).
+      reason: typeof error.reason === 'string' ? error.reason : undefined,
       // 409 tenant_choice_required lists the restaurants a login can continue in.
       tenants: Array.isArray(error.tenants) ? error.tenants : undefined,
     }

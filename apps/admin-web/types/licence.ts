@@ -3,6 +3,9 @@
 
 export type LicenceState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
+/** Why a licence is EXPIRED (cloud-api licence-reason.ts). Only 'expired' is a real end of the period. */
+export type LicenceReason = 'expired' | 'suspended' | 'revoked' | 'cancelled' | 'unknown';
+
 export interface LicenceUsage {
   locations: number;
   devices: number;
@@ -11,6 +14,8 @@ export interface LicenceUsage {
 
 export interface LicenceStatus {
   state: LicenceState;
+  /** Only with state EXPIRED, and only from a server that sends it; any value but 'expired' is a block. */
+  reason?: LicenceReason | string;
   currentPeriodEnd: string | null;
   graceUntil: string | null;
   modules: string[];
