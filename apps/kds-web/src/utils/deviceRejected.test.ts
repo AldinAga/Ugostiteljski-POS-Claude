@@ -55,6 +55,14 @@ describe('device rejection', () => {
     expect(DEVICE_PENDING_MESSAGE).toBe('Uređaj se još povezuje sa oblakom. Sačekajte malo.');
   });
 
+  it('also drops the saved boards, and only those', () => {
+    localStorage.setItem('kds_board_cache:t-1:l1:s1', '{}');
+    localStorage.setItem('till_other', 'keep');
+    handleDeviceRejection({ error: { code: 'DEVICE_UNAUTHORIZED' } });
+    expect(localStorage.getItem('kds_board_cache:t-1:l1:s1')).toBeNull();
+    expect(localStorage.getItem('till_other')).toBe('keep');
+  });
+
   it('drops the credential and leaves a notice for the code screen, once', () => {
     handleDeviceRejection({ error: { code: 'DEVICE_UNAUTHORIZED' } });
     expect(readDeviceCredential()).toBeNull();

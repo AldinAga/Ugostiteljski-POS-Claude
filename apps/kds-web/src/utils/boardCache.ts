@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/stores/authStore';
+import { BOARD_CACHE_PREFIX } from '@/utils/clearBoardCaches';
 import { readDeviceCredential } from '@/utils/deviceCredential';
 
 /**
@@ -19,7 +20,7 @@ export function boardCacheKey(locationId: string | null, screen: string | null):
   if (!locationId || !screen) return null;
   const device = readDeviceCredential();
   const owner = useAuthStore.getState().user?.tenantId ?? device?.tenantId ?? device?.deviceId;
-  return owner ? `kds_board_cache:${owner}:${locationId}:${screen}` : null;
+  return owner ? `${BOARD_CACHE_PREFIX}${owner}:${locationId}:${screen}` : null;
 }
 
 export function saveBoardCache(key: string | null, data: unknown): void {

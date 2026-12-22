@@ -12,7 +12,7 @@ import { licenceLockFromStatus, LICENCE_STATUS_POLL_INTERVAL_MS } from '@/utils/
  */
 export function useLicenceStatus(now: number): void {
   const setLicenceLocked = useKDSStore((s) => s.setLicenceLocked);
-  const lastCheck = useRef<number | null>(null);
+  const lastCheck = useRef<{ wall: number; mono: number } | null>(null);
 
   const check = useCallback(async () => {
     try {
@@ -25,9 +25,17 @@ export function useLicenceStatus(now: number): void {
   }, [setLicenceLocked]);
 
   useEffect(() => {
-    if (lastCheck.current !== null && now - lastCheck.current < LICENCE_STATUS_POLL_INTERVAL_MS)
+    // Due on either clock: `now` is wall-clock, so a clock set back would stall the re-read
+    // forever; the monotonic one still counts. A clock jumped forward costs one extra read.
+    const mono = performance.now();
+    const last = lastCheck.current;
+    if (
+      last !== null &&
+      now - last.wall < LICENCE_STATUS_POLL_INTERVAL_MS &&
+      mono - last.mono < LICENCE_STATUS_POLL_INTERVAL_MS
+    )
       return;
-    lastCheck.current = now;
+    lastCheck.current = { wall: now, mono };
     void check();
   }, [now, check]);
 }
