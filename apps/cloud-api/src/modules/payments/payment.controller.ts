@@ -13,6 +13,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { PaymentService, paymentIdForIdempotencyKey } from './payment.service';
 import {
@@ -49,6 +50,7 @@ export class PaymentController {
 
   @Get('methods')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj načine plaćanja' })
   @ApiResponse({ status: 200, description: 'Lista načina plaćanja' })
@@ -59,6 +61,7 @@ export class PaymentController {
   // Payments
   @Post()
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.create')
   @Idempotent('payment.capture')
   @ApiOperation({ summary: 'Evidentiraj plaćanje (capture)' })
@@ -84,6 +87,7 @@ export class PaymentController {
 
   @Get()
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj plaćanja (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista plaćanja' })
@@ -126,6 +130,7 @@ export class PaymentController {
   @RequireModule('cash')
   @Get('cash-sessions')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kasa' })
@@ -204,6 +209,7 @@ export class PaymentController {
   @RequireModule('cash')
   @Get('cash-sessions/:id/movements')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kretanja kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kretanja' })
@@ -232,6 +238,7 @@ export class PaymentController {
   @RequireModule('cash')
   @Get('cash-sessions/:id/summary')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Presek smene: očekivana gotovina, gotovina i kartica odvojeno' })
   @ApiResponse({ status: 200, description: 'Zbirovi smene u minor jedinicama' })
@@ -283,6 +290,7 @@ export class PaymentController {
   // (cash-sessions, discounts), inače bi :id presreo njihove GET pozive.
   @Get(':id')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Detalj plaćanja sa alokacijama' })
   @ApiResponse({ status: 200, description: 'Detalj plaćanja' })

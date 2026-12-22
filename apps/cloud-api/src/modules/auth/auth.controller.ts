@@ -18,6 +18,7 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { SkipTenancy } from '../../common/guards';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
@@ -140,6 +141,7 @@ export class AuthController {
 
   @Get('me')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @ApiOperation({ summary: 'Current authenticated employee + effective permissions' })
   @Header('Cache-Control', 'no-store')
   async me(@Req() request: any) {

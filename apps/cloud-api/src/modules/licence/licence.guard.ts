@@ -8,6 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
+import { ALLOW_BLOCKED_LICENCE_KEY } from '../../common/guards/blocked-licence.decorator';
 import { LicenceStateService } from './licence-state.service';
 import { licenceRefusal } from './licence-refusal';
 import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
@@ -64,8 +65,14 @@ export class LicenceGuard implements CanActivate {
       // restaurant that never had a licence has nothing to finish.
       // Handler only: a marker on a class would open every route of the controller.
       const lapsedOk = this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler());
-      // Suspended, revoked and cancelled are also "EXPIRED" to the UIs but are blocks, not an expiry.
-      if (lapsedOk && licence.lapsedReadable === true) {
+      // Suspended, revoked and cancelled are also "EXPIRED" to the UIs but are blocks, not an expiry:
+      // only the owner-approved till set (@AllowBlockedLicence: see and pay an open bill) opens
+      // for them.
+      const blockedOk = this.reflector.get<boolean>(
+        ALLOW_BLOCKED_LICENCE_KEY,
+        context.getHandler()
+      );
+      if (blockedOk || (lapsedOk && licence.lapsedReadable === true)) {
         request.licence = licence;
         return true;
       }

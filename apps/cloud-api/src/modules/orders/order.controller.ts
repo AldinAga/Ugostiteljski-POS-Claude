@@ -16,6 +16,7 @@ import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { licenceRefusal } from '../licence/licence-refusal';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { OrderService } from './order.service';
@@ -65,6 +66,7 @@ export class OrderController {
 
   @Get()
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Listaj narudžbe za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista narudžbi' })
@@ -81,6 +83,7 @@ export class OrderController {
   // needs it (guest-allowed-routes.spec.ts will demand the marker).
   @Get(':id')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
   @ApiResponse({ status: 200, description: 'Detalj narudžbe' })
@@ -96,6 +99,7 @@ export class OrderController {
   // permission as reading the bill itself; staff only (a guest token is refused like :id above).
   @Get(':id/item-balances')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Stanje plaćanja po stavkama računa (podela po stavkama)' })
   @ApiResponse({
@@ -288,6 +292,7 @@ export class OrderController {
 
   @Post(':id/close')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Zatvori narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je zatvorena' })

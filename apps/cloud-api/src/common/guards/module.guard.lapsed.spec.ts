@@ -57,6 +57,22 @@ describe('ModuleGuard lapsedPass', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it('a suspended licence still passes the module tier on the till set (open bill), not on the kitchen board', async () => {
+    await expect(
+      guard().canActivate(ctx(OrderController, 'findById', expired(false)))
+    ).resolves.toBe(true);
+    await expect(
+      guard().canActivate(ctx(KdsController, 'getBoard', expired(false)))
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('the till marker never helps a VALID licence that lacks the module', async () => {
+    const valid = { state: 'VALID', modules: NONE_MODULES };
+    await expect(
+      guard().canActivate(ctx(OrderController, 'findById', valid))
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('a write route without the marker is refused even for a genuinely expired licence', async () => {
     await expect(
       guard().canActivate(ctx(OrderController, 'create', expired(true)))

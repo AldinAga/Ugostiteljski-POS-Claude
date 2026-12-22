@@ -12,6 +12,7 @@ import * as schema from '../../database/schema';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { MODULE_KEY } from './module.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from './lapsed-licence.decorator';
+import { ALLOW_BLOCKED_LICENCE_KEY } from './blocked-licence.decorator';
 import { collectDependencyChain, findLicenceBlock, findOverrideBlock } from './module-access';
 
 /**
@@ -107,8 +108,12 @@ export class ModuleGuard implements CanActivate {
     // never helps a VALID licence, and EXPIRED alone never reaches here without the marker.
     const lapsedPass =
       // lapsedReadable is only ever set on an EXPIRED licence (resolveLicence), so it is enough.
-      licence.lapsedReadable === true &&
-      this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler()) === true;
+      (licence.lapsedReadable === true &&
+        this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler()) === true) ||
+      // The till set of a blocked licence (owner decision): LicenceGuard only lets it through when
+      // the state is EXPIRED, and ModuleGuard re-checks that here.
+      (licence.state === 'EXPIRED' &&
+        this.reflector.get<boolean>(ALLOW_BLOCKED_LICENCE_KEY, context.getHandler()) === true);
     const unlicensed = lapsedPass ? undefined : findLicenceBlock(chain, licence.modules);
     if (unlicensed) {
       throw new ForbiddenException(

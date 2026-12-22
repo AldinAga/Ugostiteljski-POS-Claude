@@ -1,6 +1,8 @@
 import { ExecutionContext, HttpException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { LicenceGuard } from './licence.guard';
+import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
+import { ALLOW_BLOCKED_LICENCE_KEY } from '../../common/guards/blocked-licence.decorator';
 
 function ctx(request: any): ExecutionContext {
   return {
@@ -29,6 +31,62 @@ describe('LicenceGuard tenant source', () => {
     await expect(guard.canActivate(ctx(request))).resolves.toBe(true);
     expect(getForTenant).toHaveBeenCalledWith('verified');
     expect(request.licence.state).toBe('VALID');
+  });
+});
+
+describe('LicenceGuard under a blocked licence (owner: the till still sees, pays and closes a bill)', () => {
+  const handlerWith = (...keys: string[]) => {
+    const h: any = {};
+    for (const k of keys) Reflect.defineMetadata(k, true, h);
+    return h;
+  };
+  const run = async (licence: any, handler: any) => {
+    const guard = new LicenceGuard(new Reflector(), {
+      getForTenant: jest.fn().mockResolvedValue(licence),
+    } as any);
+    const context = {
+      getHandler: () => handler,
+      getClass: () => ({}),
+      switchToHttp: () => ({ getRequest: () => ({ tenantId: 't1' }) }),
+    } as unknown as ExecutionContext;
+    return guard.canActivate(context).catch((e) => e);
+  };
+  const blocked = (reason: string) => ({
+    state: 'EXPIRED',
+    reason,
+    lapsedReadable: false,
+    modules: new Set(),
+    limits: {},
+  });
+
+  it.each(['suspended', 'revoked', 'cancelled', 'unknown'])(
+    '%s: a route with @AllowBlockedLicence opens',
+    async (reason) => {
+      expect(await run(blocked(reason), handlerWith(ALLOW_BLOCKED_LICENCE_KEY))).toBe(true);
+    }
+  );
+
+  it.each(['suspended', 'revoked', 'cancelled', 'unknown'])(
+    '%s: a route that is only @AllowLapsedLicence (kitchen, menu, status) stays locked',
+    async (reason) => {
+      const err = await run(blocked(reason), handlerWith(ALLOW_LAPSED_LICENCE_KEY));
+      expect(err).toBeInstanceOf(HttpException);
+      expect(err.getStatus()).toBe(402);
+      expect(err.getResponse()).toMatchObject({ code: 'licence_blocked' });
+    }
+  );
+
+  it('a route with no marker stays locked (new orders, items)', async () => {
+    const err = await run(blocked('suspended'), handlerWith());
+    expect(err.getStatus()).toBe(402);
+  });
+
+  it('never for a restaurant that never had a licence (NONE)', async () => {
+    const err = await run(
+      { state: 'NONE', modules: new Set(), limits: {} },
+      handlerWith(ALLOW_BLOCKED_LICENCE_KEY, ALLOW_LAPSED_LICENCE_KEY)
+    );
+    expect(err.getResponse()).toMatchObject({ code: 'no_entitlement' });
   });
 });
 

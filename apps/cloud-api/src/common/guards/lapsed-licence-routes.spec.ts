@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PERMISSION_KEY } from './permissions.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from './lapsed-licence.decorator';
+import { ALLOW_BLOCKED_LICENCE_KEY } from './blocked-licence.decorator';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { SKIP_LICENCE_KEY } from '../../modules/licence/skip-licence.decorator';
 
@@ -78,10 +79,35 @@ interface Marked {
   classMarked: boolean;
 }
 
+/**
+ * The owner-approved set that still works under a SUSPENDED, REVOKED or CANCELLED licence
+ * ("Da, ostaje", 2026-12-22): see, pay and close a bill that was already open. Nothing else: no new
+ * orders or items, no sending to the kitchen, no menu, no kitchen board or bump.
+ */
+const BLOCKED_STILL_WORKS = [
+  'GET /areas',
+  'GET /areas/:id',
+  'GET /auth/me',
+  'GET /orders',
+  'GET /orders/:id',
+  'GET /orders/:id/item-balances',
+  'GET /payments',
+  'GET /payments/:id',
+  'GET /payments/cash-sessions',
+  'GET /payments/cash-sessions/:id/movements',
+  'GET /payments/cash-sessions/:id/summary',
+  'GET /payments/methods',
+  'GET /tables',
+  'GET /tables/:id',
+  'POST /orders/:id/close',
+  'POST /payments',
+];
+
 function markedRoutes(): {
   marked: Marked[];
   all: string[];
   bypass: string[];
+  blocked: { id: string; classMarked: boolean }[];
   scanned: number;
 } {
   const dir = path.resolve(__dirname, '../../modules');
@@ -91,6 +117,7 @@ function markedRoutes(): {
   // Routes LicenceGuard never evaluates (@SkipAuth or @SkipLicence on the handler or the class):
   // they answer in every licence state, so "locked" would be a false description of them.
   const bypass: string[] = [];
+  const blocked: { id: string; classMarked: boolean }[] = [];
   for (const file of files) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const exported = require(file) as Record<string, unknown>;
@@ -122,6 +149,10 @@ function markedRoutes(): {
               Reflect.getMetadata(key, fn) === true || Reflect.getMetadata(key, ctrl) === true
           );
           if (skips) bypass.push(id);
+          const blockedClass = Reflect.getMetadata(ALLOW_BLOCKED_LICENCE_KEY, ctrl) === true;
+          if (blockedClass || Reflect.getMetadata(ALLOW_BLOCKED_LICENCE_KEY, fn) === true) {
+            blocked.push({ id, classMarked: blockedClass });
+          }
           if (!isMarked) continue;
           marked.push({
             id,
@@ -134,7 +165,7 @@ function markedRoutes(): {
       }
     }
   }
-  return { marked, all, bypass, scanned: files.length };
+  return { marked, all, bypass, blocked, scanned: files.length };
 }
 
 // Every route that is NOT readable after expiry, recorded once so that a new route cannot appear
@@ -143,7 +174,30 @@ function markedRoutes(): {
 const DECISIONS_FILE = path.resolve(__dirname, 'lapsed-licence-locked-routes.json');
 
 describe('@AllowLapsedLicence: the routes that stay readable after the licence expires', () => {
-  const { marked, all, bypass, scanned } = markedRoutes();
+  const { marked, all, bypass, blocked, scanned } = markedRoutes();
+
+  it('under a blocked licence exactly the till set still works, and it is part of the expiry set', () => {
+    expect(blocked.map((b) => b.id).sort()).toEqual([...BLOCKED_STILL_WORKS].sort());
+    expect(blocked.filter((b) => b.classMarked)).toEqual([]);
+    const readable = new Set(Object.keys(READABLE_AFTER_EXPIRY));
+    expect(BLOCKED_STILL_WORKS.filter((id) => !readable.has(id))).toEqual([]);
+  });
+
+  it('nothing that starts new work or touches the kitchen is in the blocked set', () => {
+    const forbidden = BLOCKED_STILL_WORKS.filter(
+      (id) =>
+        id.startsWith('GET /kds') ||
+        id.startsWith('PATCH /kds') ||
+        id.startsWith('GET /catalog') ||
+        id.startsWith('GET /locations') ||
+        id === 'PATCH /orders/:id/status' ||
+        id === 'POST /auth/ws-ticket' ||
+        id === 'POST /orders' ||
+        id.includes('/items') ||
+        id.includes('/send')
+    );
+    expect(forbidden).toEqual([]);
+  });
 
   it('every route has an explicit decision: readable (listed above), bypassing the licence, or locked', () => {
     const readable = new Set(Object.keys(READABLE_AFTER_EXPIRY));

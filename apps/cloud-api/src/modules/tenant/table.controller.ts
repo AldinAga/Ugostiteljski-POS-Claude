@@ -16,6 +16,7 @@ import { TableService } from './table.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTableDto, UpdateTableDto, UpdateTableStatusDto } from './tenant.dto';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { GuestQrTokenService } from '../../common/guest-qr-token.service';
@@ -41,6 +42,7 @@ export class TableController {
 
   @Get()
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('venue.view')
   @ApiOperation({ summary: 'List tables, optionally filtered by areaId and activeOnly' })
   @ApiResponse({ status: 200, description: 'List of tables' })
@@ -56,6 +58,7 @@ export class TableController {
 
   @Get(':id')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('venue.view')
   @ApiOperation({ summary: 'Get table by ID' })
   @ApiResponse({ status: 200, description: 'Table found' })
