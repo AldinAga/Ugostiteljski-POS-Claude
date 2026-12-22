@@ -216,8 +216,21 @@ export function createWorker<TPayload, TResult>(
   if (guardQueue) {
     const closeWorker = worker.close.bind(worker);
     worker.close = async (force?: boolean) => {
-      await closeWorker(force);
-      await guardQueue.close();
+      // Close both even when the first fails (a worker that fails to close must not leak the guard
+      // queue's connection), and keep the first failure; a second one is logged, not lost.
+      let failure: { error: unknown } | undefined;
+      try {
+        await closeWorker(force);
+      } catch (error) {
+        failure = { error };
+      }
+      try {
+        await guardQueue.close();
+      } catch (error) {
+        if (failure) workerLogger.error({ error }, 'Guard queue also failed to close');
+        else failure = { error };
+      }
+      if (failure) throw failure.error;
     };
   }
 

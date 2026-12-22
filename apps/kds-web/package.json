@@ -29,7 +29,7 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.7.0",
     "eslint": "^9.9.1",
-    "jsdom": "^25",
+    "jsdom": "^29.1.1",
     "typescript": "^5.5.4",
     "typescript-eslint": "^8.3.0",
     "vite": "^6.4.6",

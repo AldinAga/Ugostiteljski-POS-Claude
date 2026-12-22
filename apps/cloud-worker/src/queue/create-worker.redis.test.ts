@@ -91,8 +91,10 @@ describe('createWorker with schedulerIds against a real Redis', () => {
     // A SECOND live md5 chain of another name, as parent-feed has two (poll and licence sweep):
     // when the worker picks one, the other sits in the delayed set and is a "scheduler job" to
     // BullMQ, so removing it as a plain job throws.
-    // Long interval so its next job is still DELAYED (not yet promoted) when the other is picked.
-    await q.add('tack', data(5), { repeat: { every: 60_000 } });
+    // A start date well ahead keeps its first job DELAYED for the whole test. A long interval alone
+    // was not enough: `every` aligns to a boundary, so about 2-3 % of runs landed within a second
+    // of one and the job came due before the sweep.
+    await q.add('tack', data(5), { repeat: { every: 60_000, startDate: Date.now() + 600_000 } });
     expect(
       (await q.getRepeatableJobs()).filter((entry) => entry.key !== OURS && entry.key !== FOREIGN)
     ).toHaveLength(2);
@@ -128,11 +130,21 @@ describe('createWorker with schedulerIds against a real Redis', () => {
     expect((await q.getRepeatableJobs()).map((entry) => entry.key).sort()).toEqual(
       [OURS, FOREIGN].sort()
     );
-    const delayed = await q.getDelayed();
-    // One may be in flight at this instant, so at least one is delayed and every one is ours.
-    expect(delayed.length).toBeGreaterThanOrEqual(1);
-    expect(delayed.every((job) => job.repeatJobKey === OURS || job.repeatJobKey === FOREIGN)).toBe(
-      true
-    );
+    // Both of our schedulers tick every 300 ms, so at one instant their jobs can all be active and
+    // nothing is delayed (a single read of 0 failed about 1 run in 10). Sample until a delayed job
+    // shows up, and require every one seen to be ours.
+    let sawDelayed = false;
+    const strangers: string[] = [];
+    await waitFor(async () => {
+      for (const job of await q.getDelayed()) {
+        sawDelayed = true;
+        if (job.repeatJobKey !== OURS && job.repeatJobKey !== FOREIGN) {
+          strangers.push(String(job.repeatJobKey));
+        }
+      }
+      return sawDelayed;
+    }, 4000);
+    expect(sawDelayed).toBe(true);
+    expect(strangers).toEqual([]);
   }, 40_000);
 });

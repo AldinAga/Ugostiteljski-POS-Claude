@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { isLicenceReason } from '../../modules/licence/licence-reason';
 
 declare global {
   namespace Express {
@@ -27,6 +28,8 @@ export interface ErrorEnvelope {
   code?: string;
   /** Restaurant choice list of 409 tenant_choice_required (only tenants the caller proved a password for). */
   tenants?: Array<{ id: string; name: string }>;
+  /** Licence 402 only: expired | suspended | revoked | cancelled | unknown. */
+  reason?: string;
 }
 
 @Catch()
@@ -43,6 +46,7 @@ export class ErrorFilter implements ExceptionFilter {
     let error = 'Internal Server Error';
     let code: string | undefined;
     let tenants: ErrorEnvelope['tenants'];
+    let reason: string | undefined;
 
     if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
@@ -56,8 +60,10 @@ export class ErrorFilter implements ExceptionFilter {
         error = (exceptionResponse as any).error || error;
         // Only these two, only in their documented shapes: bodies are written by hand and may
         // hold more than a client should see, so nothing else is forwarded.
-        const body = exceptionResponse as { code?: unknown; tenants?: unknown };
+        const body = exceptionResponse as { code?: unknown; tenants?: unknown; reason?: unknown };
         if (typeof body.code === 'string') code = body.code;
+        // Licence 402: why the licence is locked, only one of the documented values.
+        if (isLicenceReason(body.reason)) reason = body.reason;
         if (Array.isArray(body.tenants)) {
           tenants = body.tenants.flatMap((t: { id?: unknown; name?: unknown } | null) =>
             typeof t?.id === 'string' && typeof t?.name === 'string'
@@ -104,6 +110,7 @@ export class ErrorFilter implements ExceptionFilter {
       path: request.url,
       ...(code ? { code } : {}),
       ...(tenants ? { tenants } : {}),
+      ...(reason ? { reason } : {}),
     };
 
     response.status(statusCode).json(errorEnvelope);

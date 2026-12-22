@@ -508,7 +508,9 @@ export class FiscalizationService {
    * survive a restart, unlike anything held in memory here:
    *
    *   hard_lock_locked_at   hard_lock_last_unlocked_at   decision
-   *   a time                older than last_unlocked     UNKNOWN: a leftover row, unlocked since (503)
+   *   a plausible time      strictly older than a        UNKNOWN: a leftover row, unlocked since (503);
+   *                         parseable last_unlocked      equal is a real lock (hard-lock.ts writes
+   *                                                      locked_at = earliest(last_unlocked, expiry))
    *   a time                (otherwise)                  locked, dated by the row
    *   not a time            (any)                        locked, no usable start: everything refused
    *   absent                fresh (<= 10 min old)        unlocked: it was evaluated unlocked recently
@@ -557,9 +559,9 @@ export class FiscalizationService {
     // Known limits: (a) a licence that expires while the live read keeps failing is read as unlocked
     // until the next 30 s evaluation writes locked_at, but ONLY if that timer runs: if
     // getHardLockState itself throws or hangs, neither row is refreshed and the window is up to
-    // LAST_UNLOCKED_FRESH_MS (10 min); (b) markUnlocked clamps what it writes while this reader
-    // compares with the raw trusted clock, so a trusted clock jumping forward by more than ~11 min
-    // reads a fresh row as "from the future" (unknown, 503, never wrongly unlocked).
+    // LAST_UNLOCKED_FRESH_MS (10 min); (b) markUnlocked writes min(now, mark + mono + 60 s) while this
+    // reader compares with the raw trusted clock, so a trusted clock jumping forward by more than
+    // ~11 min sees the row as STALE (older than 10 min): unknown, 503, never wrongly unlocked.
     const ageMs = nowMs - unlockedMs;
     if (Number.isNaN(unlockedMs) || ageMs > LAST_UNLOCKED_FRESH_MS || ageMs < -60_000) {
       throw new FiscalLockStateUnknownError(
