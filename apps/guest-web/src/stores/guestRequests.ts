@@ -87,7 +87,9 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
         const key = isOffline(err)
           ? 'request.offline'
           : isServiceUnavailable(err)
-            ? 'unavailable.request'
+            ? type === 'request_bill'
+              ? 'unavailable.requestBill'
+              : 'unavailable.callWaiter'
             : 'request.error';
         set({
           errors: { ...get().errors, [type]: t(key) },
