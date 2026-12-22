@@ -95,9 +95,14 @@ describe('setPref enabling', () => {
     expect(d.updateRule).not.toHaveBeenCalled();
   });
 
+  it('permission_needed is not reported as "still in progress"', () => {
+    expect(pushBlockedReason({ state: 'permission_needed' })).toMatch(/Dozvola/);
+  });
+
   it.each([
     [null],
     [{ state: 'denied' }],
+    [{ state: 'permission_needed' }],
     [{ state: 'not_entitled' }],
     [{ state: 'unavailable', reason: 'samo na telefonu' }],
     [{ state: 'error', reason: 'nema internet konekcije' }],
