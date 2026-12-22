@@ -801,6 +801,62 @@ describe('local KDS routes (through the real cloud proxy)', () => {
     });
   });
 
+  describe('table names on the local board', () => {
+    const BOARD = '/api/backend/kds/board?stationId=grill';
+    const sendTableOrder = () => {
+      const orders = new LocalOrderService(db, logger, {
+        now: () => new Date('2026-12-22T10:00:00.000Z'),
+      });
+      orders.createOrder({
+        id: 'order-t',
+        tenantId: 'tenant-a',
+        locationId: 'loc-a',
+        tableId: 'table-9',
+        businessDate: '2026-12-22',
+      });
+      orders.addItem('order-t', {
+        id: 'item-t',
+        productName: 'Gulas',
+        quantity: 1,
+        unitPriceMinor: 900,
+        kitchenStation: 'grill',
+      });
+      orders.sendToKitchen('order-t');
+    };
+    const cloudOrder = (tableName: string | null) => ({
+      orderId: 'order-t',
+      tableId: 'table-9',
+      tableName,
+      items: [],
+      readyItems: [],
+    });
+    const localBoard = async () => {
+      cloud.mode = 'down';
+      await get(BOARD);
+      const res = await get(BOARD);
+      expect(res.headers['x-kds-source']).toBe('local');
+      return res.json().orders as Array<{ orderId: string; tableName: string | null }>;
+    };
+
+    it('carries the name the cloud board gave that table, instead of null (kds-web would print "Sto <guests>")', async () => {
+      sendTableOrder();
+      cloud.board = { orders: [cloudOrder('Terasa 4')] };
+      await get(BOARD); // the cloud answers once: the table name is learned from it
+      const orders = await localBoard();
+      expect(orders.find((o) => o.orderId === 'order-t')?.tableName).toBe('Terasa 4');
+      // An order without a table has no name to borrow.
+      expect(orders.find((o) => o.orderId === 'order-1')?.tableName).toBeNull();
+    });
+
+    it('stays null for a table the cloud has never named, and never borrows another tenant\'s name', async () => {
+      sendTableOrder();
+      cloud.board = { orders: [cloudOrder('Tudji sto')] };
+      await get(BOARD, otherTenant); // tenant-b's screen: same table id, another business
+      const orders = await localBoard();
+      expect(orders.find((o) => o.orderId === 'order-t')?.tableName).toBeNull();
+    });
+  });
+
   describe('licence', () => {
     it('a real expiry still lets the kitchen read the board and finish an existing item', async () => {
       licence = { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true };

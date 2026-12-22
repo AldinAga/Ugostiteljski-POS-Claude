@@ -188,6 +188,26 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
   };
 
+  // `tenant|table id` -> table name, learned from the cloud's own boards: the gateway holds no
+  // table data (a local order stores only table_id), and kds-web would print "Sto <guests>" for a
+  // null name. shortcut: in memory only, so a table never named since this process started stays
+  // null on the local board; upgrade by having the till send the name with the order.
+  const tableNames = new Map<string, string>();
+  const learnTables = (kds: KdsScope, answer: CloudBoardAnswer) => {
+    if (answer.status !== 200) return;
+    try {
+      const orders = (JSON.parse(answer.body) as { orders?: unknown }).orders;
+      if (!Array.isArray(orders)) return;
+      for (const o of orders as Array<{ tableId?: unknown; tableName?: unknown }>) {
+        if (typeof o?.tableId === 'string' && typeof o.tableName === 'string' && o.tableName) {
+          tableNames.set(`${kds.tenantId}|${o.tableId}`, o.tableName);
+        }
+      }
+    } catch {
+      // Not a board we can read: nothing to learn.
+    }
+  };
+
   const serveLocal = (
     request: FastifyRequest,
     reply: FastifyReply,
@@ -223,7 +243,10 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     const board = deps.service.board(kds, { stationId: keys });
     return reply.header('x-kds-source', 'local').send({
       station: { id: stationId ?? 'local', code: code ?? 'LOCAL', name: 'Lokalna tabla' },
-      orders: board.orders,
+      orders: board.orders.map((o) => ({
+        ...o,
+        tableName: (o.tableId && tableNames.get(`${kds.tenantId}|${o.tableId}`)) || null,
+      })),
       source: 'local',
       lastSyncedAt: null,
       pendingSyncCount: board.pendingSyncCount,
@@ -266,6 +289,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         void deps.fetchCloudBoard(request).then(
           (answer) => {
             learnStation(answer, station);
+            learnTables(kds, answer);
             selector.report(answer.status < 500);
           },
           () => selector.report(false)
@@ -315,6 +339,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       return serveLocal(request, reply, kds, station, 'expired');
     }
     learnStation(answer, station);
+    learnTables(kds, answer);
     if (answer.status === 200) {
       lastGoodBoard.set(cacheKey, { answer, at: now() });
       for (const [key, entry] of lastGoodBoard) {
