@@ -153,12 +153,16 @@ mis-set `CENTRAL_ADMIN_URL` (a parent that does not know this installation) woul
 the till for good. The gateway locks only after **3 such answers in a row spread over
 more than 1 hour** (heartbeats run every 5 minutes, so a really revoked installation
 locks about an hour after the first answer). Centralni admin (Admin Panel, `apps/admin-api`)
-authenticates every `/v1` installation route with one guard, `InstallationAuthGuard`, so a revoked
-installation gets the same `403 installation_revoked` on `POST /v1/heartbeat` and on
-`GET /v1/license`, and the two calls add to one count, in whatever order they run. Any other answer
-from the parent (a 401, a 429, a 304 or a normal 200) resets the
-count, and so does a pause of more than 45 minutes (`REVOCATION_MAX_GAP_MS`, nine
-heartbeats) between two answers, so a false answer, a long outage and two more false
+puts `POST /v1/heartbeat` and `GET /v1/license` behind one guard, `InstallationAuthGuard`
+(`installation-api.controller.ts`), so a revoked installation gets the same `403 installation_revoked`
+on both, and the two calls add to one count, in whatever order they run. The other `/v1` routes the
+gateway uses are not behind it: `POST /v1/installations/activate` (single-use code, throttled per IP)
+and `GET /v1/keys` (public, throttled) carry no installation signature, and a failed key fetch never
+touches the count. Any other answer from the parent that carries a refusal code (a 401, a 429 whose
+JSON body has a string `code`), a 304 or a normal 200 resets the count. A 429 or any other 4xx without a
+string `code`, and every 5xx or network error, is "parent unavailable": it neither adds to nor resets
+the count. A pause of more than 45 minutes (`REVOCATION_MAX_GAP_MS`, nine
+heartbeats) between two revoked answers ends the streak, so a false answer, a long outage and two more false
 answers do not add up. The count (first answer, latest answer and number) is stored in the database (`local_config`, key
 `licence_revocation_verdicts`, which `PUT /api/config/:key` refuses), so restarts do not reset it; a
 database error never unlocks or crashes, the count then goes on in memory. Until then the till works and
@@ -422,7 +426,9 @@ namerno." and goes on only after a Yes. In a `/SILENT` or `/VERYSILENT` run the 
 `InitializeSetup`, before the service is stopped or a file is copied; a refused address ends Setup
 with exit code 1, and any host other than `admin.ald1n.com` is accepted only with `/AllowOtherCentralAdmin=1`.
 This also holds for an upgrade: a silent upgrade of a gateway whose `.env` already holds another
-host fails until `/AllowOtherCentralAdmin=1` is added (the wizard asks instead). The
+host fails until `/AllowOtherCentralAdmin=1` is added (the wizard asks instead). That includes an
+existing `.env` with `developer.ald1n.com` or the bare `ald1n.com`: both now stop a silent upgrade
+with exit code 1 unless the switch is given (intended). The
 address already in `.env` is read by the same parser `configure.js` uses (spaces around `=`,
 `export`, either quote style, inline comments); if `.env` exists but cannot be read, a silent run
 fails and asks for `/CentralAdminUrl=` rather than fall back to the built-in address.
@@ -436,7 +442,10 @@ label (left of the registered domain) that has `stg`, `dev`, `test`, `staging`, 
 `sandbox`, `demo` or `preprod` as a whole hyphen-separated part (`admin-stg.ald1n.com`,
 `stg-admin.ald1n.com`, `test.ald1n.com`, `admin-qa.ald1n.com`, `demo.ald1n.com`); a longer word such
 as `backstage` is not a match, and the registered domain itself (`test-kafe.rs`, `demo-kafe.rs`) stays
-valid. A port other than the https default (`:8443`) is not refused but is treated like any other
+valid. Under the Serbian second-level suffixes `co.rs`, `org.rs`, `in.rs`, `edu.rs`, `ac.rs` and
+`gov.rs` the registered domain has three labels, so `admin.demo.co.rs` is allowed (a confirmed
+foreign host) and `demo.cafe.co.rs` is refused; other multi-label suffixes (`co.uk`) are not
+known and are treated as having a two-label registered domain. A port other than the https default (`:8443`) is not refused but is treated like any other
 host: the wizard asks, a silent run needs `/AllowOtherCentralAdmin=1`.
 When `.env` holds `CENTRAL_ADMIN_URL` more than once, the last non-empty one counts (that is what
 `util.parseEnv`, the gateway's loader, keeps).
