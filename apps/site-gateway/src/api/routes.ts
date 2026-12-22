@@ -10,6 +10,7 @@ import type { ModuleAccessResolver } from '../components/module-access-resolver.
 import {
   getOutboxStatus,
   listFailedOutbox,
+  listHeldOutbox,
   listStuckOutboxHeads,
   requeueFailedOutbox,
   skipOutboxEvent,
@@ -284,6 +285,9 @@ export function registerApiRoutes(
       pending: status.pending,
       failed: status.failed,
       retrying: status.retrying,
+      stuck: status.stuck,
+      held: status.held,
+      quarantined: status.quarantined,
       oldestPendingCreatedAt: status.oldestPendingCreatedAt,
       oldestPendingAgeSeconds: status.oldestPendingAgeSeconds,
     });
@@ -296,6 +300,7 @@ export function registerApiRoutes(
       status: getOutboxStatus(db),
       failed: listFailedOutbox(db),
       stuck: listStuckOutboxHeads(db),
+      held: listHeldOutbox(db),
     });
   });
 
