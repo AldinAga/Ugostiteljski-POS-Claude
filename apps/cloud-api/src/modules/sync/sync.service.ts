@@ -321,6 +321,26 @@ export class SyncService {
       return { status: 'duplicate', eventId: dto.eventId };
     }
 
+    // The state was applied but the gateway's time was not trusted (contract §6): leave a trace.
+    // Only on the first delivery (the inbox row was just inserted), so a replay writes no second one.
+    if (outcome.kds?.reason === 'clock_skew') {
+      await this.db.insert(schema.auditLogs).values({
+        tenantId: effectiveTenantId,
+        actorType: 'device',
+        actorId: authenticatedDeviceId,
+        action: 'kds.offline_event_adjusted',
+        resourceType: 'sync_event',
+        resourceId: dto.eventId,
+        metadata: {
+          eventType: dto.eventType,
+          aggregateId: dto.aggregateId,
+          reason: 'clock_skew',
+          claimedOccurredAt: dto.occurredAt ?? null,
+          claimedGatewayId: dto.gatewayId ?? null,
+        },
+      });
+    }
+
     return {
       status: 'accepted',
       eventId: dto.eventId,

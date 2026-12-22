@@ -16,6 +16,10 @@ import { LicenceStateService } from '../licence/licence-state.service';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const FUTURE_TOLERANCE_MS = 5 * 60_000;
+/** An event older than this at receipt makes no order:ready push or SLA alarm (contract §6). */
+const STALE_EVENT_MS = 120_000;
+/** How long a sent line may wait for its kitchen ticket before the bump is answered for good. */
+const TICKET_WAIT_MS = 10 * 60_000;
 /** Order of an item's internal kitchen states: the state only moves forward. */
 const RANK: Record<string, number> = { queued: 0, preparing: 1, ready: 2, completed: 3 };
 
@@ -84,8 +88,10 @@ export class KdsOfflineSyncService {
     // A held event (blocked licence, no licence) answers HTTP 402 and writes nothing, so the
     // gateway keeps it queued and resends it when the licence is back (contract r3, point 7).
     // A genuine expiry still applies, as PATCH /kds/items/:id/bump does after #302.
+    let expired = false;
     if (this.licence) {
       const licence = await this.licence.getForTenant(tenantId);
+      expired = licence.state === 'EXPIRED';
       if (licence.state === 'NONE') {
         throw new HttpException(
           { statusCode: 402, message: 'Nema aktivne licence.', code: 'no_entitlement' },
@@ -146,12 +152,18 @@ export class KdsOfflineSyncService {
       // event has not been applied (or is still in flight). Answering rejected would lose a real
       // bump for good, so this is a retry (503); a line that is not on that order at all is final.
       const [line] = await this.db
-        .select({ id: schema.orderItems.id })
+        .select({ id: schema.orderItems.id, sentAt: schema.orderItems.sentAt })
         .from(schema.orderItems)
         .where(and(eq(schema.orderItems.id, orderItemId), eq(schema.orderItems.orderId, orderId)))
         .limit(1);
-      if (line) throw new ServiceUnavailableException('kds_ticket_not_ready');
-      return notFound;
+      if (!line) return notFound;
+      // The wait for the ticket is bounded: a line that was never sent, or was sent long ago and
+      // still has no ticket (no station takes it), will never get one, so retrying forever would
+      // wedge the gateway's outbox. The gateway re-reads the snapshot instead.
+      const sentAgeMs = line.sentAt ? now.getTime() - new Date(line.sentAt).getTime() : Infinity;
+      if (sentAgeMs <= TICKET_WAIT_MS)
+        throw new ServiceUnavailableException('kds_ticket_not_ready');
+      return { status: 'rejected', reason: 'no_kitchen_ticket', snapshotRequired: true };
     }
     if (item.ticketOrderId !== orderId) return notFound;
     if (item.status === 'cancelled') {
@@ -162,10 +174,16 @@ export class KdsOfflineSyncService {
     if (verdict) return verdict;
 
     try {
-      await this.kds.bumpItem(orderItemId, { orderId, toStatus }, tenantId, {
-        locationId: deviceLocationId,
-        allowClosedOrder: true,
-      });
+      // An event already old when it arrives was seen by the kitchen locally: no order:ready push
+      // and no SLA alarm for it (contract §6). Under a genuine expiry nobody is notified either.
+      const stale = !skewed && now.getTime() - Date.parse(occurredAt) > STALE_EVENT_MS;
+      await this.kds.bumpItem(
+        orderItemId,
+        { orderId, toStatus },
+        tenantId,
+        { locationId: deviceLocationId, allowClosedOrder: true },
+        { quiet: stale || expired, suppressOrderReady: stale }
+      );
       return skewed ? { status: 'accepted', reason: 'clock_skew' } : { status: 'accepted' };
     } catch (err) {
       if (!(err instanceof BadRequestException)) throw err;
