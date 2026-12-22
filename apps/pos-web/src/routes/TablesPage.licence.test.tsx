@@ -217,6 +217,114 @@ describe('TablesPage under a locked licence', () => {
     expect(useTablesStore.getState().tables.find((t) => t.id === 't-res')?.status).toBe('occupied');
   });
 
+  it('reads the live plan after a fetch that was already in flight when the lock lifted', async () => {
+    await renderPage(); // caches the plan
+    await act(async () => root.unmount());
+    host.remove();
+
+    const refusal = {
+      isAxiosError: true,
+      response: { status: 402, data: { code: 'licence_blocked' } },
+    };
+    let cloudLocked = true;
+    cloud.get.mockImplementation(async (url: string) => {
+      if (url === '/locations') return [{ id: 'loc-1' }];
+      if (cloudLocked && (url === '/areas' || url === '/tables')) throw refusal;
+      if (url === '/areas')
+        return [
+          {
+            id: 'area-1',
+            locationId: 'loc-1',
+            name: 'Sala',
+            code: 'S',
+            displayOrder: 0,
+            isActive: true,
+          },
+        ];
+      if (url === '/tables') return [table('t-free', 1, 'available')];
+      throw new Error(`unexpected GET ${url}`);
+    });
+    useTablesStore.setState({ areas: [], tables: [], loaded: false, fromCache: false });
+    useCartStore.setState({ locationId: null });
+    useLicenceLockStore.getState().report(refusal);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await renderPage();
+    expect(useTablesStore.getState().fromCache).toBe(true);
+
+    // The lock lifts while another read is still running: fetchTables ignores a call made now.
+    cloudLocked = false;
+    const liveReads = () => cloud.get.mock.calls.filter((c) => c[0] === '/tables').length;
+    const before = liveReads();
+    useTablesStore.setState({ isLoading: true });
+    await act(async () => useLicenceLockStore.getState().clear());
+    await flush();
+    expect(liveReads()).toBe(before);
+
+    // That read is over: the plan must still be read live, not left cached for good.
+    await act(async () => useTablesStore.setState({ isLoading: false }));
+    await flush();
+    await flush();
+    expect(useTablesStore.getState().fromCache).toBe(false);
+    expect(liveReads()).toBe(before + 1);
+  });
+
+  it('reads the live plan once per lifted lock: a failing read does not loop, a new lock re-arms it', async () => {
+    await renderPage(); // caches the plan
+    await act(async () => root.unmount());
+    host.remove();
+
+    const refusal = {
+      isAxiosError: true,
+      response: { status: 402, data: { code: 'licence_blocked' } },
+    };
+    let mode: 'locked' | 'down' = 'locked';
+    cloud.get.mockImplementation(async (url: string) => {
+      if (url === '/locations') return [{ id: 'loc-1' }];
+      if (url === '/areas' || url === '/tables') {
+        // Not a licence refusal: the cloud is simply failing, so nothing falls back to the cache.
+        if (mode === 'down') {
+          // A real read takes a while; without it React batches isLoading true->false away and a
+          // loop could not show.
+          await new Promise((r) => setTimeout(r, 5));
+          throw { isAxiosError: true, response: { status: 500, data: {} } };
+        }
+        throw refusal;
+      }
+      throw new Error(`unexpected GET ${url}`);
+    });
+    useTablesStore.setState({ areas: [], tables: [], loaded: false, fromCache: false });
+    useCartStore.setState({ locationId: null });
+    useLicenceLockStore.getState().report(refusal);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await renderPage();
+    expect(useTablesStore.getState().fromCache).toBe(true);
+
+    const liveReads = () => cloud.get.mock.calls.filter((c) => c[0] === '/areas').length;
+    const settle = async () => {
+      for (let i = 0; i < 6; i += 1) await flush();
+    };
+
+    // First lift: the live read fails (500). It is tried once and not again.
+    mode = 'down';
+    let before = liveReads();
+    await act(async () => useLicenceLockStore.getState().clear());
+    await settle();
+    expect(liveReads()).toBe(before + 1);
+    expect(useTablesStore.getState().fromCache).toBe(true);
+
+    // The licence locks again and lifts again: that is a new lift, so it is tried once more.
+    await act(async () => useLicenceLockStore.getState().report(refusal));
+    await settle();
+    before = liveReads();
+    await act(async () => useLicenceLockStore.getState().clear());
+    await settle();
+    expect(liveReads()).toBe(before + 1);
+  });
+
   it('keeps opening any table while only the cached plan is on screen, lock or not', async () => {
     await renderPage(); // caches the plan
     await act(async () => root.unmount());

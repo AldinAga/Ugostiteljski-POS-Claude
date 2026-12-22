@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AddDeviceDialog,
@@ -105,13 +105,21 @@ export function TablesPage() {
 
   // The lock lifted while the cached plan is still on screen: read the live plan so statuses are
   // real again. If the cloud still refuses, the fetch falls back to the cache and the page stays
-  // untrusting.
+  // untrusting. It waits for a fetch already in flight (fetchTables ignores a call made during
+  // one, which would leave the cached plan on screen for good) and runs once per lifted lock, so
+  // a failing read cannot loop; the notice's retry button covers that case.
+  const refetchedSinceLift = useRef(false);
   useEffect(() => {
-    if (lockActive || !fromCache) return;
+    if (lockActive || !fromCache) {
+      if (lockActive) refetchedSinceLift.current = false;
+      return;
+    }
+    if (isLoading || refetchedSinceLift.current) return;
+    refetchedSinceLift.current = true;
     resolveLocationId()
       .then((locationId) => fetchTables(locationId))
       .catch(() => {});
-  }, [lockActive, fromCache, resolveLocationId, fetchTables]);
+  }, [lockActive, fromCache, isLoading, resolveLocationId, fetchTables]);
 
   useEffect(() => {
     if (!selectedAreaId && areas.length > 0) {
