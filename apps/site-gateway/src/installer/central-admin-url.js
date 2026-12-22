@@ -33,8 +33,9 @@ const NON_PUBLIC_SUFFIXES = new Set([
   'arpa',
 ]);
 
-// Public suffixes below .rs: a name under one of them is registered one label deeper.
-const SERBIAN_SECOND_LEVEL = new Set(['co', 'org', 'in', 'edu', 'ac', 'gov']);
+// Second-level public suffixes below a two-letter country code (co.rs, co.uk, com.au, org.uk ...): a
+// name under one of them is registered one label deeper.
+const SECOND_LEVEL_SUFFIX = new Set(['co', 'com', 'org', 'net', 'in', 'edu', 'ac', 'gov', 'ltd']);
 
 // The one host a production Setup accepts without the "foreign" confirmation.
 const DEFAULT_CENTRAL_ADMIN_HOST = 'admin.ald1n.com';
@@ -124,10 +125,13 @@ export function checkCentralAdminUrl(value, buildEnv) {
     }
     // Subdomain labels like admin-stg or stg-admin (everything left of the registered domain)
     // are a test environment too; the registered domain itself (test-kafe.rs) stays valid. Under
-    // co.rs, org.rs and the like the registered domain has three labels (demo.co.rs).
-    // shortcut: only the Serbian second-level suffixes, not the full public suffix list.
+    // co.rs, co.uk, com.au and the like the registered domain has three labels (demo.co.uk).
+    // Taking two labels wrongly refuses demo.co.uk, never wrongly accepts: slice(0, -2) covers
+    // every label slice(0, -3) does.
+    // shortcut: common second-level suffixes under a two-letter code, not the full public suffix
+    // list (jp's "ne.jp", "or.jp" still count two labels and a test word in them is refused).
     const registeredLabels =
-      last === 'rs' && SERBIAN_SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2;
+      last.length === 2 && SECOND_LEVEL_SUFFIX.has(labels[labels.length - 2]) ? 3 : 2;
     if (labels.slice(0, -registeredLabels).some((label) => TEST_ENVIRONMENT_PART.test(label))) {
       return refuse('je adresa probnog (staging) okruženja');
     }
