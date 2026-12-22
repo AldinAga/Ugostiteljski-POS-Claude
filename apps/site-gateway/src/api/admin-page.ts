@@ -238,7 +238,7 @@ ${BACK_TO_TOP_CSS}</style>
     </div>
     <div id="snapshot-wrap" hidden>
       <h3 style="margin:.25rem 0 .5rem;font-size:.95rem">Čeka stanje porudžbine</h3>
-      <p class="hint" style="margin:0 0 .5rem">Oblak je tražio stanje ovih porudžbina, a ono još nije preuzeto. Zahtev se ponavlja sam i ne gubi se. Dok traje, kasa se ne može povezati sa drugim restoranom.</p>
+      <p class="hint" style="margin:0 0 .5rem">Oblak je tražio stanje ovih porudžbina, a ono još nije preuzeto. Zahtev se ne gubi i ostaje na čekanju. Dok traje, ovaj gateway se ne može povezati sa drugim restoranom.</p>
       <ul id="snapshot-list"></ul>
     </div>
     <div id="stuck-wrap" hidden>

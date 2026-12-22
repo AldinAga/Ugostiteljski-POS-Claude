@@ -223,7 +223,7 @@ describe('the served page', () => {
     expect(html).toContain('id="snapshot-wrap"');
     expect(html).toContain('id="snapshot-list"');
     expect(html.indexOf('id="held-wrap"')).toBeLessThan(html.indexOf('id="snapshot-wrap"'));
-    expect(html).toContain('kasa se ne može povezati sa drugim restoranom');
+    expect(html).toContain('ovaj gateway se ne može povezati sa drugim restoranom');
 
     const js = await get('/admin/app.js');
     expect(js).toContain('data.snapshotRequests');
