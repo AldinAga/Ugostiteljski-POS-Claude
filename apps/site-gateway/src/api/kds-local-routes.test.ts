@@ -1,6 +1,9 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
@@ -1086,6 +1089,284 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       await get(BOARD, otherTenant); // tenant-b's screen: same table id, another business
       const orders = await localBoard();
       expect(orders.find((o) => o.orderId === 'order-t')?.tableName).toBeNull();
+    });
+  });
+
+  describe('the cloud board is mirrored while the cloud answers (orders the gateway never sent)', () => {
+    const BOARD = '/api/backend/kds/board?stationId=grill';
+    let nowIso: string;
+    const cloudItem = (id: string, status = 'sent') => ({
+      id,
+      productName: `Jelo ${id}`,
+      variantName: null,
+      quantity: 2,
+      status,
+      kitchenStation: 'grill',
+      note: 'bez luka',
+      seatNumber: null,
+      course: null,
+      displayOrder: 1,
+      sentAt: '2026-12-22T09:55:00.000Z',
+      elapsedSeconds: 300,
+      slaState: 'warning',
+      modifiers: [{ id: 'm1', name: 'Kajmak', quantity: 1, priceDeltaMinor: 100 }],
+    });
+    const cloudOrder = (id: string, number: string, items: unknown[]) => ({
+      orderId: id,
+      orderNumber: number,
+      status: 'in_progress',
+      type: 'dine_in',
+      guestCount: 2,
+      tableId: `table-${number}`,
+      tableName: `Sto ${number}`,
+      areaName: 'Basta',
+      note: null,
+      openedAt: '2026-12-22T09:55:00.000Z',
+      elapsedSeconds: 300,
+      slaState: 'ok',
+      guestName: 'Petar Petrovic',
+      items,
+      readyItems: [],
+    });
+    const qrBoard = () => [
+      cloudOrder('qr-1', '61', [cloudItem('qi-1')]),
+      cloudOrder('qr-2', '62', [cloudItem('qi-2', 'preparing')]),
+    ];
+    /** Two failures in a row: the outage, per the selector's rule. */
+    const cloudGoesDown = async (url = BOARD, who = screen) => {
+      cloud.mode = 'down';
+      await get(url, who);
+      return get(url, who);
+    };
+
+    beforeEach(async () => {
+      nowIso = '2026-12-22T10:00:00.000Z';
+      await app.close();
+      kds = new LocalKdsService(db, logger, { now: () => new Date(nowIso) });
+      await build();
+    });
+
+    it('the cloud goes down after a live board answer: both orders stay on the local board, with the sync time', async () => {
+      cloud.board = { orders: qrBoard() };
+      const live = await get(BOARD);
+      expect(live.headers['x-kds-source']).toBe('cloud');
+
+      const local = await cloudGoesDown();
+      expect(local.headers['x-kds-source']).toBe('local');
+      const body = local.json();
+      expect(body).toMatchObject({
+        source: 'local',
+        lastSyncedAt: '2026-12-22T10:00:00.000Z',
+        mirrorEmpty: false,
+      });
+      const byId = new Map<string, any>(body.orders.map((o: any) => [o.orderId, o]));
+      expect([...byId.keys()].sort()).toEqual(['order-1', 'qr-1', 'qr-2']);
+      expect(byId.get('qr-1')).toMatchObject({
+        orderNumber: '61',
+        tableName: 'Sto 61',
+        mirrored: true,
+        localOnly: false,
+      });
+      expect(byId.get('qr-1').items[0]).toMatchObject({
+        id: 'qi-1',
+        productName: 'Jelo qi-1',
+        status: 'sent',
+        note: 'bez luka',
+        modifiers: [{ name: 'Kajmak' }],
+      });
+      expect(byId.get('qr-2').items[0]).toMatchObject({ id: 'qi-2', status: 'preparing' });
+      expect(JSON.stringify(body)).not.toContain('Petar'); // no guest data from the answer
+    });
+
+    it('the probe in local mode mirrors too, so the copy follows a cloud that is back before the screen switches', async () => {
+      await cloudGoesDown(); // mirrorEmpty so far for the grill board; order-1 is local
+      cloud.board = { orders: qrBoard() };
+      cloud.mode = 'ok';
+      tick += 11_000;
+      await get(BOARD); // local answer + a background probe that carries the cloud's board
+      await settle();
+      cloud.mode = 'down';
+      const local = await get(BOARD);
+      expect(local.headers['x-kds-source']).toBe('local');
+      expect(local.json().orders.map((o: any) => o.orderId)).toContain('qr-1');
+      expect(local.json().lastSyncedAt).toBe('2026-12-22T10:00:00.000Z');
+    });
+
+    it('a restart of the gateway (same SQLite file, new app) keeps the mirrored orders', async () => {
+      cloud.board = { orders: qrBoard() };
+      await get(BOARD);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kds-restart-'));
+      const file = path.join(dir, 'gateway.db');
+      try {
+        await db.backup(file);
+        await app.close();
+        db.close();
+        db = new Database(file); // the process started again over the same file
+        runMigrations(db);
+        kds = new LocalKdsService(db, logger, { now: () => new Date('2026-12-22T10:01:00.000Z') });
+        selector = new KdsSourceSelector({ now: () => tick, probeIntervalMs: 10_000 });
+        await build();
+
+        const local = await cloudGoesDown();
+        expect(local.headers['x-kds-source']).toBe('local');
+        expect(local.json().orders.map((o: any) => o.orderId)).toEqual(
+          expect.arrayContaining(['qr-1', 'qr-2'])
+        );
+        expect(local.json().lastSyncedAt).toBe('2026-12-22T10:00:00.000Z');
+      } finally {
+        await app.close();
+        db.close();
+        db = new Database(':memory:'); // for afterEach
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('mirrorEmpty: a screen the gateway never saw the cloud board of, with nothing local, is not "quiet"', async () => {
+      db.exec('DELETE FROM local_kds_items');
+      const local = await cloudGoesDown();
+      expect(local.json()).toMatchObject({
+        orders: [],
+        lastSyncedAt: null,
+        mirrorEmpty: true,
+        source: 'local',
+      });
+    });
+
+    it('an empty cloud board that WAS mirrored is quiet: mirrorEmpty false, with the time', async () => {
+      db.exec('DELETE FROM local_kds_items');
+      cloud.board = { orders: [] };
+      await get(BOARD);
+      const local = await cloudGoesDown();
+      expect(local.json()).toMatchObject({
+        orders: [],
+        lastSyncedAt: '2026-12-22T10:00:00.000Z',
+        mirrorEmpty: false,
+      });
+    });
+
+    it('lastSyncedAt is the LAST good answer: it moves on a new one and not on a failed one', async () => {
+      cloud.board = { orders: qrBoard() };
+      await get(BOARD);
+      nowIso = '2026-12-22T10:07:00.000Z';
+      cloud.mode = 'unavailable';
+      await get(BOARD);
+      cloud.mode = 'ok';
+      await get(BOARD);
+      expect((await cloudGoesDown()).json().lastSyncedAt).toBe('2026-12-22T10:07:00.000Z');
+      nowIso = '2026-12-22T10:30:00.000Z';
+      expect((await get(BOARD)).json().lastSyncedAt).toBe('2026-12-22T10:07:00.000Z');
+    });
+
+    it('is per screen query: the unfiltered board and a station board are separate copies', async () => {
+      cloud.board = { orders: qrBoard() };
+      await get(BOARD); // only the grill board was ever mirrored
+      const all = await cloudGoesDown('/api/backend/kds/board');
+      expect(all.json().orders.map((o: any) => o.orderId)).not.toContain('qr-1');
+      expect(all.json().lastSyncedAt).toBeNull();
+    });
+
+    it("never leaks across tenants: tenant-b's screen sees none of tenant-a's mirrored orders, and the reverse", async () => {
+      cloud.board = { orders: qrBoard() };
+      await get(BOARD); // tenant-a mirrored
+      cloud.board = { orders: [cloudOrder('b-1', '77', [cloudItem('bi-1')])] };
+      await get(BOARD, otherTenant); // tenant-b mirrored, a different board
+
+      const b = await cloudGoesDown(BOARD, otherTenant);
+      expect(b.json().orders.map((o: any) => o.orderId)).toEqual(['b-1']);
+      const a = await get(BOARD);
+      const aIds = a.json().orders.map((o: any) => o.orderId);
+      expect(aIds).toEqual(expect.arrayContaining(['qr-1', 'qr-2']));
+      expect(aIds).not.toContain('b-1');
+    });
+
+    it('a local row wins: an item bumped here is not overwritten by the cloud copy that still says sent', async () => {
+      const res = await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      expect(res.statusCode).toBe(202);
+      cloud.board = {
+        orders: [cloudOrder('order-1', '50', [cloudItem('item-1', 'sent')]), ...qrBoard()],
+      };
+      await get(BOARD); // the cloud has not heard the bump yet
+      const local = await cloudGoesDown();
+      const order1 = local.json().orders.filter((o: any) => o.orderId === 'order-1');
+      expect(order1).toHaveLength(1); // one order, not the local one plus a mirrored twin
+      const items = [...order1[0].items, ...order1[0].readyItems].filter(
+        (i: any) => i.id === 'item-1'
+      );
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ status: 'preparing', pendingSync: true });
+      expect(items[0].mirrored).toBeUndefined();
+      expect(db.prepare('SELECT status, pending_sync FROM local_kds_items').get()).toEqual({
+        status: 'preparing',
+        pending_sync: 1,
+      });
+    });
+
+    describe('licence applies to mirrored data exactly as to local rows', () => {
+      beforeEach(async () => {
+        cloud.board = { orders: qrBoard() };
+        await get(BOARD);
+      });
+
+      it.each(['ENTITLEMENT_SUSPENDED', 'INSTALLATION_REVOKED', 'CLOCK_TAMPER_SUSPECTED'])(
+        '%s: 423 and no mirrored order in the answer',
+        async (reasonCode) => {
+          // The outage first, so the local board WOULD serve the mirrored orders; then the lock.
+          expect((await cloudGoesDown()).json().orders.map((o: any) => o.orderId)).toContain(
+            'qr-1'
+          );
+          licence = { isLocked: true, reasonCode };
+          const res = await get(BOARD);
+          expect(res.statusCode).toBe(423);
+          expect(JSON.stringify(res.json())).not.toContain('qr-1');
+        }
+      );
+
+      it('a plain expiry keeps the kitchen reading, mirrored orders included', async () => {
+        licence = { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true };
+        const res = await get(BOARD);
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ source: 'local', licenceLock: 'expired' });
+        expect(res.json().orders.map((o: any) => o.orderId)).toEqual(
+          expect.arrayContaining(['qr-1', 'qr-2'])
+        );
+      });
+    });
+
+    describe('a bump on a mirrored item (blocked on chat 9: no event is made for it)', () => {
+      it('without the cloud it is refused honestly: 503, a clear code, no outbox event, nothing sent', async () => {
+        cloud.board = { orders: qrBoard() };
+        await get(BOARD);
+        await cloudGoesDown();
+        const sent = cloud.seen.length;
+        const res = await bump('qi-1', { orderId: 'qr-1', toStatus: 'preparing' });
+        expect(res.statusCode).toBe(503);
+        expect(res.json()).toMatchObject({ code: 'KDS_MIRROR_BUMP_UNSUPPORTED' });
+        expect(res.json().message).toMatch(/oblaka/);
+        expect(outbox()).toHaveLength(0);
+        expect(db.prepare('SELECT COUNT(*) AS c FROM kds_bump_log').get()).toEqual({ c: 0 });
+        expect(cloud.seen.length).toBe(sent); // nothing was forwarded to a dead cloud
+        const after = await get(BOARD);
+        const qr1 = after.json().orders.find((o: any) => o.orderId === 'qr-1');
+        expect(qr1.items[0]).toMatchObject({ id: 'qi-1', status: 'sent' }); // not moved
+      });
+
+      it('with the cloud answering it still goes to the cloud, as before', async () => {
+        cloud.board = { orders: qrBoard() };
+        await get(BOARD);
+        const res = await bump('qi-1', { orderId: 'qr-1', toStatus: 'preparing' });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({ from: 'cloud-bump' });
+        expect(cloudPatches()).toHaveLength(1);
+        expect(outbox()).toHaveLength(0);
+      });
+
+      it('a local item is still bumped here in the outage', async () => {
+        cloud.board = { orders: qrBoard() };
+        await get(BOARD);
+        await cloudGoesDown();
+        expect((await bump('item-1')).statusCode).toBe(202);
+        expect(outbox()).toHaveLength(1);
+      });
     });
   });
 
