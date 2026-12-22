@@ -573,6 +573,45 @@ describe('LocalKdsService', () => {
       expect(grillItem()).toMatchObject({ pendingSync: true, syncFailed: false });
     });
 
+    describe.each(['rejected', 'dead-lettered'] as const)(
+      'preparing and then ready were both %s',
+      (how) => {
+        const bases = () => kdsOutbox().map((r) => JSON.parse(r.payload).baseRevision as number);
+        const failBoth = () => {
+          kds.bump(SCOPE, 'order-1-loose', { orderId: 'order-1', toStatus: 'preparing' });
+          kds.bump(SCOPE, 'order-1-loose', { orderId: 'order-1', toStatus: 'ready' });
+          for (const event of bumpLog('order-1-loose')) {
+            deadLetter(event.id, 'item_cancelled'); // the outbox gave up on it
+            // A cloud refusal is also written by the sync answer; dead-lettering alone leaves the
+            // verdict for the next board look to write, which a tap must not wait for.
+            if (how === 'rejected') {
+              db.prepare(
+                `UPDATE kds_bump_log SET sync_result = 'rejected:item_cancelled' WHERE id = ?`
+              ).run(event.id);
+            }
+          }
+        };
+
+        it.each(['ready', 'preparing'] as const)(
+          'a further tap on %s is a NEW event with the next base revision, and the failure clears',
+          (toStatus) => {
+            failBoth();
+            const before = kdsOutbox().length;
+            const tap = kds.bump(SCOPE, 'order-1-loose', { orderId: 'order-1', toStatus });
+            expect(tap).toMatchObject({ kind: 'accepted', status: toStatus, revision: 4 });
+            expect(kdsOutbox()).toHaveLength(before + 1);
+            expect(bases().at(-1)).toBe(3);
+            expect(itemRow('order-1-loose')).toMatchObject({ status: toStatus, pending_sync: 1 });
+            const onBoard = kds
+              .board(SCOPE)
+              .orders[0].items.concat(kds.board(SCOPE).orders[0].readyItems)
+              .find((i) => i.id === 'order-1-loose')!;
+            expect(onBoard).toMatchObject({ syncFailed: false, pendingSync: true });
+          }
+        );
+      }
+    );
+
     it('an operator requeue makes it pending again until the cloud answers', () => {
       const [event] = bumpLog('order-1-grill');
       deadLetter(event.id, 'refused');

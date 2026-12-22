@@ -175,6 +175,17 @@ export class LocalKdsService {
     );
   }
 
+  /** The item's LATEST bump was refused by the cloud or given up on by the outbox. */
+  private latestBumpFailed(scope: KdsScope, itemId: string): boolean {
+    const latest = this.db
+      .prepare(
+        `SELECT sync_result FROM kds_bump_log WHERE tenant_id = ? AND item_id = ?
+         ORDER BY new_revision DESC LIMIT 1`
+      )
+      .get(scope.tenantId, itemId) as { sync_result: string | null } | undefined;
+    return syncFailureReason(latest?.sync_result ?? null) !== null;
+  }
+
   /**
    * Brings the bump log in line with the outbox rows the worker gave up on, from the board side
    * (the worker never calls onSyncAnswer for a dead-lettered or quarantined row, so without this
@@ -414,9 +425,16 @@ export class LocalKdsService {
       // ready would otherwise get a noop and the cloud would stay at preparing. So it is a new
       // event with the next revision. While an earlier bump to this status is still unanswered
       // the tap is the double tap it looks like.
+      this.reconcileDeadLettered(scope);
       const reassert =
         row.status === input.toStatus && !this.hasUnansweredBump(scope, itemId, input.toStatus);
-      if (RANK[row.status] >= RANK[input.toStatus] && !reassert) {
+      // The other exception: the item's latest bump will never be applied by the cloud (refused or
+      // dead-lettered), so the local row is ahead of a cloud that never heard it. Any tap is then a
+      // new event, in either direction: the board shows the cloud's older status, and a noop would
+      // leave the kitchen with a button that does nothing. The outbox's give-up is written to the
+      // log only when something looks, so look first.
+      const retry = this.latestBumpFailed(scope, itemId);
+      if (RANK[row.status] >= RANK[input.toStatus] && !reassert && !retry) {
         return { kind: 'noop', ...current, status: row.status, revision: row.local_revision };
       }
 
