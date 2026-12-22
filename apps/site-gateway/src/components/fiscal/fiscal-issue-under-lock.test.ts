@@ -121,6 +121,38 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
+  // created_at has second precision and is read as the END of its second (+1 s), so only a bill whose
+  // whole second ends strictly before lockedAt (09:00:00) passes. Sorted by what each row proves:
+  // 08:59:58 ends 08:59:59 (< lockedAt) passes; 08:59:59 ends 09:00:00 (= lockedAt) and 09:00:00
+  // itself are refused, which is the safe side of the HardLockState.lockedAt contract.
+  it.each([
+    ['08:59:58', 'succeeded'],
+    ['08:59:59', 'refused'],
+    ['09:00:00', 'refused'],
+  ])(
+    'the second a bill was created in (%s) decides against lockedAt: %s',
+    async (time, outcome) => {
+      const { db, service } = setup();
+      seedOrder(db, 'o-edge', { createdAt: `2026-12-21 ${time}` });
+      if (outcome === 'succeeded') {
+        expect((await service.issue(sale('o-edge'))).status).toBe('succeeded');
+      } else {
+        await expect(service.issue(sale('o-edge'))).rejects.toBeInstanceOf(FiscalLockedError);
+        expect(docCount(db)).toBe(0);
+      }
+      db.close();
+    }
+  );
+
+  it('compares parsed dates: a lockedAt with milliseconds still orders against the SQLite created_at', async () => {
+    // As a string '2026-12-21 08:00:00' < '2026-12-21T09:00:00.000Z' is true only by luck of the
+    // ' ' < 'T' ordering; a later date proves the parse, not the character order.
+    const { db, service } = setup({ isLocked: true, lockedAt: '2026-12-21T09:00:00.000Z' });
+    seedOrder(db, 'o-late', { createdAt: '2026-12-21 10:00:00' });
+    await expect(service.issue(sale('o-late'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
   it('refuses an order opened after the lock began', async () => {
     const { db, service } = setup();
     seedOrder(db, 'o-new', { createdAt: '2026-12-21 09:30:00' });

@@ -431,7 +431,10 @@ export class FiscalizationService {
       refuse('captured payments do not cover the invoice total');
     }
     const createdMs = toEpochMs(order!.createdAt);
-    if (Number.isNaN(createdMs) || createdMs >= lockedAtMs) {
+    // created_at has second precision (SQLite 'YYYY-MM-DD HH:MM:SS', UTC), so the bill may have been
+    // created anywhere inside that second: count it as the END of the second (+1 s), per the
+    // HardLockState.lockedAt contract. A bill created in the same second as the lock is refused.
+    if (Number.isNaN(createdMs) || createdMs + 1000 >= lockedAtMs) {
       refuse('the order was opened after the lock began');
     }
   }

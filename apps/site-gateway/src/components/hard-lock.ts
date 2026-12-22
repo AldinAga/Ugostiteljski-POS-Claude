@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
@@ -12,6 +13,26 @@ export interface HardLockState {
   /** Serbian, shown on the till as is. */
   reason: string;
   reasonCode?: string;
+  /**
+   * A LOWER BOUND on when the current lock began, as an ISO string with T and Z
+   * ("2026-12-01T10:00:00.000Z"); absent while unlocked. It is the last moment the till was
+   * known to be unlocked, floored to the second, or an earlier plain licence expiry.
+   *
+   * Contract for consumers:
+   *  - The real lock began at or after it, by at most one 30 s evaluation period plus any time the
+   *    gateway was down. Treat a bill as "opened before the lock" only when its created_at, taken
+   *    as the END of its second (+1 s), is before lockedAt; a bill created inside that window is
+   *    refused while locked, which is the safe side.
+   *  - ABSENT while locked means "unknown": refuse. Without a stored last-unlocked time (a fresh
+   *    database) nothing can date the lock, and an invented time would let bills created during
+   *    the lock pass as "opened before it".
+   *  - Compare PARSED dates (Date.parse), never strings: local_orders.created_at is SQLite
+   *    "YYYY-MM-DD HH:MM:SS" without a Z, and ' ' sorts before 'T'.
+   *  - Known limit: lockedAt is dated by the trusted clock and created_at by the local SQLite
+   *    clock, so after a wall-clock rollback created_at can lie earlier than the real time. The
+   *    two are not reconciled here; the consumer decides how far to trust created_at.
+   */
+  lockedAt?: string;
   allowlistedActions: string[];
   licence?: LicenceSnapshot;
   clockTamperSuspected?: boolean;
@@ -24,6 +45,8 @@ export interface LicenceSource {
 
 /** The rollback-resistant clock (licensing/trusted-clock.ts). */
 export interface TrustedClockLike {
+  /** max(local clock, trusted floor); lockedAt uses it so a set-back clock cannot date a lock early. */
+  getTrustedNow?(): Date;
   isRollbackSuspected(): boolean;
   getLastTrustedTime(): string | null;
 }
@@ -32,11 +55,130 @@ export interface HardLockDeps {
   licence: LicenceSource;
   clock: TrustedClockLike;
   /**
+   * Where lockedAt survives a restart (local_config). Without it, or when it cannot be read or
+   * written, lockedAt is left out of the state (the lock itself still holds): a consumer that
+   * needs the time, such as a fiscal exemption for bills opened before the lock, must treat a
+   * missing lockedAt as "refuse".
+   */
+  db?: Database.Database;
+  /** Monotonic milliseconds (default performance.now); a test injects it. */
+  monotonicMs?: () => number;
+  /**
    * True when `orderId` is a bill of this tenant and location that has been paid in full (closed).
    * While locked, POST /print/jobs prints only such a bill's receipt; without this dependency
    * every print is refused (fail closed).
    */
   isPaidOrder?: (scope: { tenantId: string; locationId: string }, orderId: string) => boolean;
+  /**
+   * True when `printerId` is an active printer of this location. While locked a receipt may go
+   * only to such a printer; without this dependency every print is refused (fail closed).
+   */
+  isLocationPrinter?: (scope: { locationId: string }, printerId: string) => boolean;
+}
+
+/** Largest base64 payload POST /print/jobs accepts while locked (a receipt, not a document). */
+export const LOCKED_PRINT_PAYLOAD_MAX = 64 * 1024;
+
+/** The isLocationPrinter dependency over the printers table; no location matches nothing. */
+export function locationPrinterLookup(
+  db: Database.Database
+): NonNullable<HardLockDeps['isLocationPrinter']> {
+  return (scope, printerId) =>
+    scope.locationId !== '' &&
+    db
+      .prepare(`SELECT 1 FROM printers WHERE id = ? AND active = 1 AND location_id = ?`)
+      .get(printerId, scope.locationId) !== undefined;
+}
+
+/**
+ * The isPaidOrder dependency over local_orders: a bill of this tenant AND location that is
+ * closed. A device with no location (empty string) matches nothing, so a gateway configured
+ * without LOCATION_ID prints no receipt while locked rather than any location's.
+ */
+export function paidOrderLookup(db: Database.Database): NonNullable<HardLockDeps['isPaidOrder']> {
+  return (scope, orderId) =>
+    scope.tenantId !== '' &&
+    scope.locationId !== '' &&
+    db
+      .prepare(
+        `SELECT 1 FROM local_orders
+          WHERE id = ? AND tenant_id = ? AND location_id = ? AND closed_at IS NOT NULL`
+      )
+      .get(orderId, scope.tenantId, scope.locationId) !== undefined;
+}
+
+const LOCK_TIME_FORMAT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+const EARLIEST_PLAUSIBLE_LOCK_MS = Date.UTC(2020, 0, 1);
+const LOCK_TIME_FUTURE_SLACK_MS = 60_000;
+
+/** A strict ISO time (T and Z), real calendar date, from 2020 on, at most a minute ahead of now. */
+function isPlausibleLockTime(value: string, now: Date): boolean {
+  if (!LOCK_TIME_FORMAT.test(value)) return false;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return false;
+  // 2026-02-31 must not slide into March and pass.
+  if (new Date(ms).toISOString().slice(0, 19) !== value.slice(0, 19)) return false;
+  return ms >= EARLIEST_PLAUSIBLE_LOCK_MS && ms <= now.getTime() + LOCK_TIME_FUTURE_SLACK_MS;
+}
+
+/** The earlier of two ISO times; an absent one is ignored. */
+function earliest(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Date.parse(b) < Date.parse(a) ? b : a;
+}
+
+/**
+ * Subscription statuses under which an EXPIRED licence can only mean the term ran out. A list
+ * of what qualifies, not of what is excluded: a status added later (or an absent one) locks at
+ * a time the licence does not state, so it must not date the lock by graceUntil.
+ */
+const PLAIN_EXPIRY_STATUSES: readonly string[] = ['active', 'trial', 'past_due'];
+
+/**
+ * The instant a plain licence expiry locked the till (graceUntil), or undefined when the lock
+ * has another cause (suspended, cancelled, anything not on the list above), or when the expiry
+ * is still in the future and so cannot be the cause.
+ */
+function lockExpiryInstant(
+  licence: LicenceSnapshot,
+  reasonCode: string,
+  now: Date
+): string | undefined {
+  if (reasonCode !== 'ENTITLEMENT_EXPIRED') return undefined;
+  if (!PLAIN_EXPIRY_STATUSES.includes(licence.subscriptionStatus ?? '')) return undefined;
+  const at = licence.graceUntil;
+  if (typeof at !== 'string' || !LOCK_TIME_FORMAT.test(at)) return undefined;
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms) || ms > now.getTime()) return undefined;
+  const iso = new Date(ms).toISOString();
+  return isPlausibleLockTime(iso, now) ? iso : undefined;
+}
+
+/** The local_config rows the hard lock owns; PUT /api/config/:key refuses to write them. */
+export const HARD_LOCK_LOCKED_AT_KEY = 'hard_lock_locked_at';
+export const HARD_LOCK_LAST_UNLOCKED_KEY = 'hard_lock_last_unlocked_at';
+const LOCKED_AT_KEY = HARD_LOCK_LOCKED_AT_KEY;
+const LAST_UNLOCKED_KEY = HARD_LOCK_LAST_UNLOCKED_KEY;
+const UNLOCKED_WRITE_INTERVAL_MS = 30_000;
+const CLOCK_JUMP_SLACK_MS = 60_000;
+const LOCK_WARN_REPEAT_MS = 10 * 60_000;
+export const LOCK_TICK_INTERVAL_MS = 30_000;
+
+/**
+ * Evaluates the lock now and then every LOCK_TICK_INTERVAL_MS, so a quiet till keeps
+ * hard_lock_last_unlocked_at fresh. Returns the function that stops it (called at shutdown).
+ */
+export function startLockTimer(manager: Pick<HardLockManager, 'getHardLockState'>): () => void {
+  const tick = () => void manager.getHardLockState().catch(() => undefined);
+  tick();
+  const timer = setInterval(tick, LOCK_TICK_INTERVAL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+export function isHardLockOwnedKey(key: string): boolean {
+  return key === LOCKED_AT_KEY || key === LAST_UNLOCKED_KEY;
 }
 
 const DEFAULT_ALLOWLIST = [
@@ -189,6 +331,15 @@ export class HardLockManager {
   private cloudCheckInterval = 60_000;
   private stateCacheTtl = 5_000;
   private cachedHardLockState: HardLockState | null = null;
+  private lockedAt: string | undefined;
+  /** The last unlocked moment this process computed, with the monotonic time it was computed at. */
+  private unlockedMark: { ms: number; mono: number } | undefined;
+  private lastUnlockedWriteMono: number | undefined;
+  /** The previous evaluation was locked, so the next unlocked one writes at once. */
+  private wasLocked = false;
+  private warnedBadRow = false;
+  private lastWarnedReason: string | undefined;
+  private lastWarnedMono: number | undefined;
 
   constructor(config: Config, deps: HardLockDeps, logger: Logger) {
     this.config = config;
@@ -312,6 +463,129 @@ export class HardLockManager {
     };
   }
 
+  /**
+   * lockedAt is a LOWER BOUND that errs towards refusing: the last moment the till was KNOWN to
+   * be unlocked. Nothing is guessed from when somebody happened to ask, because evaluation only
+   * happens on demand and a guess dated by the first evaluation after a quiet spell is too late:
+   * a bill adopted at 10:30 would pass as "opened before a lock that began at 10:00".
+   *
+   * So while unlocked, every evaluation (the timer in main.ts runs one every 30 s) stores
+   * hard_lock_last_unlocked_at, floored to the second. When a lock is seen, lockedAt is that
+   * value, claimed once in hard_lock_locked_at (INSERT ... DO NOTHING, then read back, so a
+   * second process that stored first keeps its time) and deleted on unlock. The real lock began
+   * at or after it, by at most one timer period plus any time the gateway was down; a bill
+   * created in that window is refused while locked, which is the safe side.
+   *
+   * With a plain, already-passed licence expiry the earlier of the two is used. Without a
+   * readable last-unlocked time (a fresh database, an unreadable row) lockedAt is absent and
+   * consumers refuse. A stored value is trusted only as a strict ISO time from 2020 on, at most
+   * a minute ahead of the trusted clock; otherwise it is reported once and treated as unknown.
+   * A row older than the last unlocked time belongs to a lock whose delete failed and is removed.
+   */
+  private trackLockedAt(
+    isLocked: boolean,
+    licence: LicenceSnapshot,
+    reasonCode: string
+  ): string | undefined {
+    const now = this.deps.clock.getTrustedNow?.() ?? new Date();
+    const mono = (this.deps.monotonicMs ?? (() => performance.now()))();
+    const db = this.deps.db;
+    if (!isLocked) this.lockedAt = undefined;
+    if (!db) {
+      this.wasLocked = isLocked;
+      return undefined;
+    }
+    const read = (key: string) =>
+      (
+        db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(key) as
+          { value: string } | undefined
+      )?.value;
+    const usable = (key: string, value: string | undefined): string | undefined => {
+      if (value === undefined) return undefined;
+      if (isPlausibleLockTime(value, now)) return value;
+      if (!this.warnedBadRow) {
+        this.warnedBadRow = true;
+        this.logger.warn({ key, value }, `${key} is not a usable time; treating it as unknown`);
+      }
+      return undefined;
+    };
+    try {
+      if (!isLocked) {
+        this.warnedBadRow = false;
+        this.markUnlocked(db, now, mono);
+        this.wasLocked = false;
+        if (read(LOCKED_AT_KEY) !== undefined) {
+          db.prepare(`DELETE FROM local_config WHERE key = ?`).run(LOCKED_AT_KEY);
+        }
+        return undefined;
+      }
+      this.wasLocked = true;
+
+      const lastUnlocked = usable(LAST_UNLOCKED_KEY, read(LAST_UNLOCKED_KEY));
+      const known = earliest(lastUnlocked, lockExpiryInstant(licence, reasonCode, now));
+      let stored = read(LOCKED_AT_KEY);
+      // A row older than the last time the till was unlocked belongs to an earlier lock whose
+      // delete failed: it must not date this one.
+      if (
+        stored !== undefined &&
+        lastUnlocked !== undefined &&
+        isPlausibleLockTime(stored, now) &&
+        Date.parse(stored) < Date.parse(lastUnlocked)
+      ) {
+        db.prepare(`DELETE FROM local_config WHERE key = ?`).run(LOCKED_AT_KEY);
+        stored = undefined;
+      }
+      if (stored === undefined && known !== undefined) {
+        db.prepare(
+          `INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
+           ON CONFLICT(key) DO NOTHING`
+        ).run(LOCKED_AT_KEY, known);
+        stored = read(LOCKED_AT_KEY);
+      }
+      const trusted = usable(LOCKED_AT_KEY, stored);
+      // Never later than what this gateway itself knows about the lock.
+      this.lockedAt = trusted === undefined ? undefined : earliest(trusted, known);
+    } catch (err) {
+      this.lockedAt = undefined;
+      this.logger.warn({ err }, 'Could not read or persist hard lock lockedAt');
+    }
+    return isLocked ? this.lockedAt : undefined;
+  }
+
+  /**
+   * Records that the till was unlocked at this moment (floored to the second, so it is never
+   * later than the real moment). The value cannot run ahead of this process's own monotonic
+   * time by more than a minute, so a clock set forward does not push it into the future.
+   *
+   * The (wall, monotonic) anchor moves only while the wall clock is within that bound. A clock
+   * set days ahead therefore leaves the anchor where it was and the value stays one minute
+   * ahead of it however many ticks pass: re-anchoring on the capped value would hand out
+   * another minute on every tick. A monotonic clock that lags the wall clock (sleep) keeps the
+   * value older, which is the safe side. Written at most every 30 s, and at once after a lock
+   * or at start.
+   */
+  private markUnlocked(db: Database.Database, now: Date, mono: number): void {
+    let ms = now.getTime();
+    if (this.unlockedMark) {
+      const bound = this.unlockedMark.ms + (mono - this.unlockedMark.mono) + CLOCK_JUMP_SLACK_MS;
+      if (ms <= bound) this.unlockedMark = { ms, mono };
+      else ms = bound;
+    } else {
+      this.unlockedMark = { ms, mono };
+    }
+    const due =
+      this.lastUnlockedWriteMono === undefined ||
+      this.wasLocked ||
+      mono - this.lastUnlockedWriteMono >= UNLOCKED_WRITE_INTERVAL_MS;
+    if (!due) return;
+    const value = new Date(Math.floor(ms / 1000) * 1000).toISOString();
+    db.prepare(
+      `INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+    ).run(LAST_UNLOCKED_KEY, value);
+    this.lastUnlockedWriteMono = mono;
+  }
+
   async getHardLockState(): Promise<HardLockState> {
     const now = Date.now();
 
@@ -345,18 +619,33 @@ export class HardLockManager {
       (licence.state === 'INVALID' && licence.reason === 'clock_rollback') ||
       this.deps.clock.isRollbackSuspected();
     const { isLocked, reason, reasonCode } = this.classify(licence, clockTamper);
+    const lockedAt = this.trackLockedAt(isLocked, licence, reasonCode);
 
     this.cachedHardLockState = {
       isLocked,
       reason,
       reasonCode,
+      ...(lockedAt ? { lockedAt } : {}),
       allowlistedActions: this.hardLockConfig.allowlistedActions,
       licence,
       clockTamperSuspected: clockTamper,
     };
 
-    if (isLocked) {
-      this.logger.warn({ reasonCode, licenceReason: licence.reason }, 'Hard lock active');
+    // The 30 s timer evaluates continuously, so log a lock when it appears, when its reason
+    // changes, and as a reminder every 10 minutes, not on every evaluation.
+    if (!isLocked) {
+      this.lastWarnedReason = undefined;
+    } else {
+      const mono = (this.deps.monotonicMs ?? (() => performance.now()))();
+      if (
+        this.lastWarnedReason !== reasonCode ||
+        this.lastWarnedMono === undefined ||
+        mono - this.lastWarnedMono >= LOCK_WARN_REPEAT_MS
+      ) {
+        this.lastWarnedReason = reasonCode;
+        this.lastWarnedMono = mono;
+        this.logger.warn({ reasonCode, licenceReason: licence.reason }, 'Hard lock active');
+      }
     }
 
     return this.cachedHardLockState;
@@ -445,12 +734,21 @@ export class HardLockManager {
     // documentType is a client label, so on its own it proves nothing: the document must be a bill
     // of this device's tenant and location that was paid in full. The scope comes from the
     // authenticated device, never from the body.
-    const body = request.body as { documentType?: unknown; documentId?: unknown } | undefined;
+    // The bytes come from the client (the gateway has no receipt renderer), so the request is also
+    // bounded: a receipt-sized payload, to an active printer of this location.
+    const body = request.body as
+      | { documentType?: unknown; documentId?: unknown; printerId?: unknown; payload?: unknown }
+      | undefined;
     if (
       body?.documentType === 'receipt' &&
       typeof body.documentId === 'string' &&
       body.documentId.length > 0 &&
+      typeof body.payload === 'string' &&
+      body.payload.length <= LOCKED_PRINT_PAYLOAD_MAX &&
+      typeof body.printerId === 'string' &&
       request.tenantId &&
+      this.deps.isLocationPrinter?.({ locationId: request.locationId ?? '' }, body.printerId) ===
+        true &&
       this.deps.isPaidOrder?.(
         { tenantId: request.tenantId, locationId: request.locationId ?? '' },
         body.documentId

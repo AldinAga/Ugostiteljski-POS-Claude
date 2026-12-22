@@ -66,6 +66,12 @@ export abstract class ParentLinkClient {
   ): Promise<void>;
 }
 
+// Strict ISO 8601 (Date.parse accepts '1' or '0' as years).
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+function isIsoDate(v: unknown): v is string {
+  return typeof v === 'string' && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v));
+}
+
 const LICENCE_STATUSES = new Set(['active', 'expired', 'suspended', 'none']);
 
 /**
@@ -107,6 +113,25 @@ export class HttpParentLinkClient extends ParentLinkClient {
     }
     if (typeof body.status !== 'string' || !LICENCE_STATUSES.has(body.status)) {
       throw new ParentUnavailableError('Centralni admin je vratio neočekivan odgovor o licenci');
+    }
+    // An 'active' verdict is stored and later read as VALID/GRACE from graceUntil; an unparseable
+    // date would become an Invalid Date (NaN compares false against "now", i.e. never expires).
+    if (body.status === 'active') {
+      // graceUntil decides VALID/GRACE; currentPeriodEnd is optional (null = VALID in
+      // licence-state.service) but must be well formed when present.
+      const grace = body.graceUntil;
+      const period = body.currentPeriodEnd;
+      const bad =
+        !isIsoDate(grace) ||
+        (period !== undefined && period !== null && !isIsoDate(period)) ||
+        (typeof period === 'string' &&
+          isIsoDate(period) &&
+          Date.parse(grace as string) < Date.parse(period));
+      if (bad) {
+        // One restaurant's broken answer is "cannot tell", not an outage: an outage error
+        // would end the whole sweep and lapse every restaurant queued behind this one.
+        throw new ParentLicenceUnknownError('Centralni admin je vratio neispravan rok licence');
+      }
     }
     return {
       status: body.status as LicenceVerdict['status'],
@@ -182,9 +207,15 @@ export class HttpParentLinkClient extends ParentLinkClient {
     const err = parsed as { code?: unknown; message?: unknown } | undefined;
     if (res.status >= 400 && res.status < 500 && typeof err?.code === 'string') {
       throw new ParentRequestError(
-        err.code,
+        // The code also reaches the log and the 503 body, so it gets the same redaction.
+        this.token ? err.code.split(this.token).join('[redacted]') : err.code,
         res.status,
-        typeof err.message === 'string' ? err.message : undefined
+        // The parent's text ends up in logs and parent_feed_cursor.last_error: never our token.
+        typeof err.message === 'string'
+          ? this.token
+            ? err.message.split(this.token).join('[redacted]')
+            : err.message
+          : undefined
       );
     }
     // 5xx, redirects, 4xx without the documented shape: we do not know what happened.
