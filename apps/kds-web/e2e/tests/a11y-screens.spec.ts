@@ -157,3 +157,34 @@ for (const scheme of ['light', 'dark'] as const) {
     await shot('expo');
   });
 }
+
+// Station and Expo at wall-screen and tablet sizes; tablet buttons must be at least 44px.
+const SIZES = [
+  { name: '1920x1080', width: 1920, height: 1080 },
+  { name: 'tablet-1024x768', width: 1024, height: 768 },
+  { name: 'tablet-768x1024', width: 768, height: 1024 },
+];
+for (const size of SIZES) {
+  test(`velicine, ${size.name}`, async ({ page }) => {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await mock(page);
+    for (const [route, ready, file] of [
+      ['/kuhinja/station/st-0', 'Pljeskavica', 'station'],
+      ['/kuhinja/expo', 'Sto 4', 'expo'],
+    ] as const) {
+      await page.goto(route);
+      await expect(page.getByText(ready).first()).toBeVisible();
+      await page.screenshot({ path: join(SHOTS, `${file}-${size.name}.png`) });
+      const small = await page.$$eval('button, a[href]', (els) =>
+        els
+          .map((e) => ({
+            t: (e.textContent || e.getAttribute('aria-label') || '').trim(),
+            r: e.getBoundingClientRect(),
+          }))
+          .filter((x) => x.r.width > 0 && (x.r.width < 44 || x.r.height < 44))
+          .map((x) => `${x.t}:${Math.round(x.r.width)}x${Math.round(x.r.height)}`)
+      );
+      expect(small, `${file} targets < 44px`).toEqual([]);
+    }
+  });
+}
