@@ -77,10 +77,10 @@ async function startCloud(): Promise<Cloud> {
           .writeHead(403)
           .end(JSON.stringify({ statusCode: 403, message: 'Missing required permission' }));
       }
-      if (cloud.mode === 'denied' && req.method === 'GET') {
+      if (cloud.mode === 'denied') {
         return void res.writeHead(403).end(JSON.stringify({ statusCode: 403, message: 'denied' }));
       }
-      if (cloud.mode === 'revoked' && req.method === 'GET') {
+      if (cloud.mode === 'revoked') {
         return void res.writeHead(401).end(JSON.stringify({ statusCode: 401, message: 'revoked' }));
       }
       if (cloud.mode === 'slow' && req.method === 'PATCH') {
@@ -389,29 +389,108 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(back.headers['x-kds-source']).toBe('cloud');
     });
 
-    it('a 401 or 403 from the probe is not a good answer: the screen stays local until three real ones', async () => {
+    describe.each([
+      ['denied', 403],
+      ['revoked', 401],
+    ] as const)(
+      'a probe the cloud answers with %s (%i): reachable, but it refuses this terminal',
+      (mode, status) => {
+        it('three of them end the local mode, and the screen is then given the cloud refusal, not the local board', async () => {
+          cloud.mode = 'down';
+          await get('/api/backend/kds/board');
+          await get('/api/backend/kds/board');
+          expect(selector.source()).toBe('local');
+
+          cloud.mode = mode;
+          for (let i = 0; i < 3; i += 1) {
+            tick += 11_000;
+            const local = await get('/api/backend/kds/board');
+            expect(local.headers['x-kds-source']).toBe('local'); // the probe never delays the poll
+            await settle();
+          }
+          expect(selector.source()).toBe('cloud');
+
+          const refused = await get('/api/backend/kds/board');
+          expect(refused.statusCode).toBe(status);
+          expect(refused.headers['x-kds-source']).toBe('cloud');
+          expect(refused.json().orders).toBeUndefined(); // no order, no table name
+        });
+
+        it('a bump from that terminal then goes to the cloud and is refused, not accepted locally', async () => {
+          cloud.mode = 'down';
+          await get('/api/backend/kds/board');
+          await get('/api/backend/kds/board');
+          cloud.mode = mode;
+          for (let i = 0; i < 3; i += 1) {
+            tick += 11_000;
+            await get('/api/backend/kds/board');
+            await settle();
+          }
+          await get('/api/backend/kds/board'); // the cloud's refusal reaches the screen
+
+          const res = await bump('item-1');
+          expect(res.statusCode).toBe(status);
+          expect(cloudPatches()).toHaveLength(1);
+          expect(outbox()).toHaveLength(0);
+          expect(db.prepare(`SELECT status FROM local_kds_items`).all()).toEqual([
+            { status: 'queued' },
+          ]);
+        });
+      }
+    );
+
+    it('a 5xx probe is a failure, and one 5xx among good probes restarts the count of three', async () => {
       cloud.mode = 'down';
       await get('/api/backend/kds/board');
       await get('/api/backend/kds/board');
-      expect(selector.source()).toBe('local');
-
-      // GET -> 401 / 403: the cloud is reachable but does not accept the terminal
-      // Three of each in a row: three good probes would be enough to flip if either counted.
-      for (const mode of ['denied', 'denied', 'denied', 'revoked', 'revoked', 'revoked'] as const) {
+      for (const mode of ['ok', 'ok', 'unavailable', 'ok', 'ok'] as const) {
         cloud.mode = mode;
         tick += 11_000;
         await get('/api/backend/kds/board');
         await settle();
       }
+      expect(selector.source()).toBe('local'); // the 5xx reset the run: never three in a row
+    });
+
+    it('the probe also learns the table names of the cloud board it got', async () => {
+      const orders = new LocalOrderService(db, logger, {
+        now: () => new Date('2026-12-22T10:00:00.000Z'),
+      });
+      orders.createOrder({
+        id: 'order-t',
+        tenantId: 'tenant-a',
+        locationId: 'loc-a',
+        tableId: 'table-9',
+        businessDate: '2026-12-22',
+      });
+      orders.addItem('order-t', {
+        id: 'item-t',
+        productName: 'Gulas',
+        quantity: 1,
+        unitPriceMinor: 900,
+        kitchenStation: 'grill',
+      });
+      orders.sendToKitchen('order-t');
+      cloud.board = {
+        orders: [{ orderId: 'order-t', tableId: 'table-9', tableName: 'Terasa 4', items: [] }],
+      };
+
+      // Local mode without a single normal cloud answer, then ONE answered probe (the cloud is
+      // back but the selector has not switched yet): the name can only have come from the probe.
+      cloud.mode = 'down';
+      await get('/api/backend/kds/board');
+      await get('/api/backend/kds/board');
+      expect(selector.source()).toBe('local');
+      cloud.mode = 'ok';
+      tick += 11_000;
+      await get('/api/backend/kds/board');
+      await settle();
       expect(selector.source()).toBe('local');
 
-      cloud.mode = 'ok';
-      for (let i = 0; i < 3; i += 1) {
-        tick += 11_000;
-        await get('/api/backend/kds/board');
-        await settle();
-      }
-      expect(selector.source()).toBe('cloud');
+      const board = await get('/api/backend/kds/board');
+      expect(board.headers['x-kds-source']).toBe('local');
+      const named = board.json().orders as Array<{ orderId: string; tableName: string | null }>;
+      expect(named.find((o) => o.orderId === 'order-t')?.tableName).toBe('Terasa 4');
     });
 
     it('hysteresis: one failure between good answers never makes the screen switch', async () => {

@@ -218,6 +218,14 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
   };
 
+  // Screens whose last cloud answer was a 401/403: the cloud refuses this terminal, so a bump from it
+  // goes to the cloud (which refuses it too) instead of being accepted on the local board.
+  const refusedScreens = new Set<string>();
+  const noteRefusal = (kds: KdsScope, answer: CloudBoardAnswer) => {
+    if (answer.status === 401 || answer.status === 403) refusedScreens.add(screenKey(kds));
+    else refusedScreens.delete(screenKey(kds));
+  };
+
   const serveLocal = (
     request: FastifyRequest,
     reply: FastifyReply,
@@ -302,9 +310,11 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
           (answer) => {
             learnStation(answer, station);
             learnTables(kds, answer);
-            // 401/403: the cloud is there but does not accept this terminal, so the screen's own
-            // cloud board would fail too. Not a good probe, and never marks the cloud healthy.
-            selector.report(answer.status < 500 && answer.status !== 401 && answer.status !== 403);
+            // Any answer below 500 is a reachable cloud, a 401/403 included: it is there and refuses
+            // THIS terminal. The screen must go back to the cloud path so that refusal reaches it
+            // (a revoked terminal kept on the local board would keep its orders and keep bumping).
+            if (answer.status < 500) noteRefusal(kds, answer);
+            selector.report(answer.status < 500);
           },
           () => selector.report(false)
         );
@@ -342,6 +352,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
     if (answer.status >= 500) return degraded();
     selector.report(true);
+    noteRefusal(kds, answer);
     // The cloud no longer accepts this terminal (revoked, session gone): its stale board must not
     // keep being shown on the next failure. Every query of this screen, not just this one.
     if (answer.status === 401 || answer.status === 403) {
@@ -419,6 +430,12 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
     };
 
+    if (refusedScreens.has(screenKey(kds))) {
+      return viaCloud({
+        code: 'KDS_CLOUD_UNREACHABLE',
+        message: 'Oblak trenutno ne odgovara. Pokusajte ponovo.',
+      });
+    }
     if (carriesEmployeeSession(request)) {
       return viaCloud({
         code: 'KDS_EMPLOYEE_SESSION_UNVERIFIABLE',
