@@ -41,16 +41,59 @@ const CASES = [
   ['https://stg-admin.ald1n.com', null, 'https://stg-admin.ald1n.com', false],
   ['https://admin-dev.ald1n.com', null, 'https://admin-dev.ald1n.com', false],
   ['https://test.ald1n.com', null, 'https://test.ald1n.com', false],
+  ['https://admin-qa.ald1n.com', null, 'https://admin-qa.ald1n.com', false],
+  ['https://uat-admin.ald1n.com', null, 'https://uat-admin.ald1n.com', false],
+  ['https://stage.ald1n.com', null, 'https://stage.ald1n.com', false],
+  ['https://admin-stage.ald1n.com', null, 'https://admin-stage.ald1n.com', false],
+  ['https://sandbox.ald1n.com', null, 'https://sandbox.ald1n.com', false],
+  ['https://admin-demo.ald1n.com', null, 'https://admin-demo.ald1n.com', false],
+  ['https://preprod.ald1n.com', null, 'https://preprod.ald1n.com', false],
   ['https://x.test-kafe.rs', 'https://x.test-kafe.rs', 'https://x.test-kafe.rs', true],
   ['https://test-kafe.rs', 'https://test-kafe.rs', 'https://test-kafe.rs', true],
+  // The new words are matched as whole parts, and the registered domain keeps its name.
+  ['https://demo-kafe.rs', 'https://demo-kafe.rs', 'https://demo-kafe.rs', true],
+  ['https://x.qa-kafe.rs', 'https://x.qa-kafe.rs', 'https://x.qa-kafe.rs', true],
+  [
+    'https://backstage.ald1n.com',
+    'https://backstage.ald1n.com',
+    'https://backstage.ald1n.com',
+    true,
+  ],
+  // A test word inside a longer word is no test environment (an unanchored regex would refuse these).
+  ...['qatar', 'squat', 'demonstrator', 'devon', 'attestation', 'preproduction', 'sandboxes'].map(
+    (word) => [
+      `https://${word}.ald1n.com`,
+      `https://${word}.ald1n.com`,
+      `https://${word}.ald1n.com`,
+      true,
+    ]
+  ),
+  // Under co.rs, org.rs and the other Serbian second-level suffixes the registered domain has three
+  // labels: demo.co.rs is a name somebody registered, not a test environment of co.rs.
+  ['https://admin.demo.co.rs', 'https://admin.demo.co.rs', 'https://admin.demo.co.rs', true],
+  ['https://demo.co.rs', 'https://demo.co.rs', 'https://demo.co.rs', true],
+  ['https://admin.test.org.rs', 'https://admin.test.org.rs', 'https://admin.test.org.rs', true],
+  ['https://admin.qa.gov.rs', 'https://admin.qa.gov.rs', 'https://admin.qa.gov.rs', true],
+  // A test word below the registered domain is still refused, with or without the second level.
+  ['https://demo.cafe.co.rs', null, 'https://demo.cafe.co.rs', false],
+  ['https://admin-qa.cafe.org.rs', null, 'https://admin-qa.cafe.org.rs', false],
+  ['https://uat.kafe.ac.rs', null, 'https://uat.kafe.ac.rs', false],
+  ['https://demo.cafe.rs', null, 'https://demo.cafe.rs', false],
+  ['https://admin.demo.rs', 'https://admin.demo.rs', 'https://admin.demo.rs', true],
+  // Only admin.ald1n.com is free of the warning: every other host, ald1n.com subdomains
+  // included (pos.ald1n.com is the restaurants' admin-web), needs the confirmation.
+  ['https://pos.ald1n.com', 'https://pos.ald1n.com', 'https://pos.ald1n.com', true],
+  ['https://meni.ald1n.com', 'https://meni.ald1n.com', 'https://meni.ald1n.com', true],
+  ['https://www.ald1n.com', 'https://www.ald1n.com', 'https://www.ald1n.com', true],
+  ['https://x.admin.ald1n.com', 'https://x.admin.ald1n.com', 'https://x.admin.ald1n.com', true],
   [
     'https://developer.ald1n.com',
     'https://developer.ald1n.com',
     'https://developer.ald1n.com',
-    false,
+    true,
   ],
   ['  https://admin.ald1n.com  ', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
-  ['https://ald1n.com', 'https://ald1n.com', 'https://ald1n.com', false],
+  ['https://ald1n.com', 'https://ald1n.com', 'https://ald1n.com', true],
   // Trust lies in the pinned key, not the domain: any public https host is allowed, with a warning.
   ['https://admin.example.rs', 'https://admin.example.rs', 'https://admin.example.rs', true],
   ['https://evil-ald1n.com', 'https://evil-ald1n.com', 'https://evil-ald1n.com', true],
@@ -296,10 +339,10 @@ describe('host characters and homographs', () => {
     expect(checkLine(JSON.stringify({ BUILD_ENV: 'production' }), HOMOGRAPH)).toMatch(
       /^ok\thttps:\/\/xn--[a-z0-9-]+\.com\t1$/
     );
-    // A look-alike label in FRONT of the real domain is still the real owner's domain.
+    // A look-alike label in FRONT of the real domain is the owner's domain, but not admin.ald1n.com.
     expect(checkCentralAdminUrl('https://\u0430dmin.ald1n.com', 'production')).toMatchObject({
       ok: true,
-      foreign: false,
+      foreign: true,
     });
   });
 

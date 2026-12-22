@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LICENCE_POLL_MS, startLicenceStatusPoll } from './licenceStatusPoll';
 import { getLicenceLock, setLicenceLock, subscribeLicenceLock } from './licenceLock';
@@ -80,6 +82,13 @@ describe('licence status poll', () => {
     await Promise.resolve();
     expect(getLicenceLock()).toBe('subscription_expired');
     stop();
+  });
+
+  // The licence-screen flag must not gate the poll (production runs with it off).
+  it('the hook and navigator do not tie the poll to the licence flag (source guard)', () => {
+    const read = (f: string) => readFileSync(join(__dirname, '..', f), 'utf8');
+    expect(read('licence/useLicenceStatusPoll.ts')).not.toMatch(/enabled|features/);
+    expect(read('navigation/MainNavigator.tsx')).toMatch(/useLicenceStatusPoll\(\);/);
   });
 
   it('the stop function ends the timer', () => {

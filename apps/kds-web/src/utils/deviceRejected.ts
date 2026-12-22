@@ -89,6 +89,18 @@ export function cloudFailureMessage(
   return null;
 }
 
+/**
+ * True when the failure is a lost link (no response at all, or the proxy's 502/503/504): the only
+ * case where "check the network" and a reload are the right advice. A codeless 401, any other
+ * 5xx or a pending/rejected screen is a different problem and gets its own text.
+ */
+export function isConnectionOutage(error: unknown): boolean {
+  const response = (error as { response?: { status?: number; data?: unknown } } | null)?.response;
+  if (!response) return true;
+  if (isDeviceRejectionBody(response.data) || isDevicePendingBody(response.data)) return false;
+  return response.status === 502 || response.status === 503 || response.status === 504;
+}
+
 /** The gateway's own Serbian wording for a rejection, when it sent one that names no admin. */
 export function deviceRejectionMessage(data: unknown): string | undefined {
   const message = (data as RejectionBody | undefined)?.error?.message;

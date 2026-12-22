@@ -10,7 +10,7 @@
  *
  * Trust in the licence parent lies in the pinned root key set, not in the domain. A production
  * Setup therefore accepts any PUBLIC https host, and only warns (`foreign`) when it is not
- * ald1n.com. Staging builds keep their looser rules (http, LAN hosts).
+ * admin.ald1n.com. Staging builds keep their looser rules (http, LAN hosts).
  */
 import { isIP } from 'node:net';
 
@@ -32,6 +32,16 @@ const NON_PUBLIC_SUFFIXES = new Set([
   'example',
   'arpa',
 ]);
+
+// Public suffixes below .rs: a name under one of them is registered one label deeper.
+const SERBIAN_SECOND_LEVEL = new Set(['co', 'org', 'in', 'edu', 'ac', 'gov']);
+
+// The one host a production Setup accepts without the "foreign" confirmation.
+const DEFAULT_CENTRAL_ADMIN_HOST = 'admin.ald1n.com';
+
+// Test-environment words, matched as whole hyphen-separated parts of a subdomain label
+// (admin-qa, uat-admin), so "stage" does not catch "backstage".
+const TEST_ENVIRONMENT_PART = /(^|-)(stg|dev|test|staging|qa|uat|stage|sandbox|demo|preprod)(-|$)/;
 
 /**
  * "production" or "staging", nothing else: a mistyped value must not switch the gate off.
@@ -113,13 +123,18 @@ export function checkCentralAdminUrl(value, buildEnv) {
       return refuse('je adresa probnog (staging) okruženja');
     }
     // Subdomain labels like admin-stg or stg-admin (everything left of the registered domain)
-    // are a test environment too; the registered domain itself (test-kafe.rs) stays valid.
-    if (labels.slice(0, -2).some((label) => /(^|-)(stg|dev|test|staging)(-|$)/.test(label))) {
+    // are a test environment too; the registered domain itself (test-kafe.rs) stays valid. Under
+    // co.rs, org.rs and the like the registered domain has three labels (demo.co.rs).
+    // shortcut: only the Serbian second-level suffixes, not the full public suffix list.
+    const registeredLabels =
+      last === 'rs' && SERBIAN_SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2;
+    if (labels.slice(0, -registeredLabels).some((label) => TEST_ENVIRONMENT_PART.test(label))) {
       return refuse('je adresa probnog (staging) okruženja');
     }
-    // A port other than the https default is not the production Centralni Admin: it takes the
-    // same explicit opt-in as a foreign host.
-    foreign = (host !== 'ald1n.com' && !host.endsWith('.ald1n.com')) || url.port !== '';
+    // Only the registered default host is free of the warning: another ald1n.com subdomain
+    // (pos.ald1n.com is the restaurants' admin-web) is the wrong address for this field. A port
+    // other than the https default takes the same explicit opt-in.
+    foreign = host !== DEFAULT_CENTRAL_ADMIN_HOST || url.port !== '';
   } else if (host === '' || host.split('.').includes('')) {
     return refuse('nije ispravno ime domena');
   }
