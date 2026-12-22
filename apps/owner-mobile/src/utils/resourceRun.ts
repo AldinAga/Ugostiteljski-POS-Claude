@@ -17,7 +17,7 @@
 
 import { isOfflineError } from './freshness';
 import { classifyApiError } from '../api/apiErrors';
-import { licenceLockCode, licenceLockMode } from '../licence/licenceLock';
+import { isFullLicenceLock, licenceLockCode, licenceLockMode } from '../licence/licenceLock';
 import { readSnapshot, writeSnapshot } from './snapshotCache';
 
 /**
@@ -138,7 +138,7 @@ export async function runResource<T>({
     const lock = licenceLockCode(err);
     const wasOffline = isOfflineError(err);
     // Full lock (suspended, revoked, unknown reason) hides the cache too; every other failure keeps it.
-    const fullLock = lock !== null && licenceLockMode(lock) === 'full';
+    const fullLock = isFullLicenceLock() || (lock !== null && licenceLockMode(lock) === 'full');
     const snapshot = fullLock ? null : readSnapshot<T>(key);
     // A licence lock (402) takes this same path on purpose: the snapshot is kept and shown with
     // its "Podaci od" label, never deleted and never turned into an empty result.
@@ -152,7 +152,10 @@ export async function runResource<T>({
       sink.setLastUpdatedAt(snapshot.fetchedAt);
       sink.setError(null);
     } else {
-      if (fullLock) sink.setData(null);
+      if (fullLock) {
+        sink.setData(null);
+        sink.setLastUpdatedAt(null);
+      }
       sink.setError(
         fullLock
           ? 'Pristup je zaključan.'

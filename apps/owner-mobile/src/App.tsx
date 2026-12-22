@@ -14,6 +14,7 @@ import { ThemeProvider, useTheme } from './stores/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { DeepLinkHandler } from './components/DeepLinkHandler';
 import { THEME_CONFIG } from './constants';
+import { hydrateLicenceLock } from './licence/licenceLock';
 import { hydrateSnapshots } from './utils/snapshotCache';
 import { hydratePreferences } from './utils/preferences';
 import { FONT_FAMILY, installWebFonts } from './utils/webFonts';
@@ -46,7 +47,7 @@ function AppContent() {
         // the existing splash gate, means no screen ever renders against an
         // empty cache that is about to become non-empty, and no filter flashes
         // its default before the stored value arrives. Neither call rejects.
-        await Promise.all([hydrateSnapshots(), hydratePreferences()]);
+        await Promise.all([hydrateSnapshots(), hydratePreferences(), hydrateLicenceLock()]);
         if (Platform.OS === 'web') {
           let storage: Storage | null = null;
           try {
