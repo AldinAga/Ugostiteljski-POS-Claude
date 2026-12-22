@@ -20,9 +20,11 @@ interface Props {
 
 /** Keeps Tab inside the dialog: from the last control it goes to the first, and back. */
 function trapTab(event: React.KeyboardEvent<HTMLFormElement>) {
+  // One plain selector, then filter: jsdom 29 returns a `:not(:disabled)` selector list grouped by
+  // selector instead of in document order, which made "first" and "last" the wrong controls.
   const items = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')
-  );
+    event.currentTarget.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')
+  ).filter((control) => !control.disabled);
   const first = items[0];
   const last = items[items.length - 1];
   if (!first || !last) return;

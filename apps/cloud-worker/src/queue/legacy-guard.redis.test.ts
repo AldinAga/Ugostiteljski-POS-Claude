@@ -146,7 +146,8 @@ describe('dropIfStaleRepeat against a real Redis', () => {
       expect(await dropIfStaleRepeat(concatQueue, { repeatJobKey: concat }, KNOWN_IDS)).toBe(true);
 
       expect(await concatQueue.getRepeatableJobs()).toEqual([]);
-      // With removeJobScheduler first, this delayed job stayed behind as an orphan.
+      // For a concat key neither removeRepeatableByKey nor removeJobScheduler deletes the delayed
+      // job (in either order), so it is gone only because the guard removes it itself.
       expect(await concatQueue.getDelayed()).toEqual([]);
     } finally {
       await concatQueue.obliterate({ force: true }).catch(() => undefined);

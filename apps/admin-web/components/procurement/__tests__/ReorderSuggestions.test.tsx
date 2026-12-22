@@ -77,4 +77,11 @@ describe('ReorderSuggestions', () => {
     setup(false);
     expect(screen.queryByLabelText('Izaberi Brašno')).toBeNull();
   });
+
+  it('tabela ima ime i zaglavlja sa scope', () => {
+    setup();
+    expect(screen.getByRole('table', { name: 'Artikli ispod minimalne zalihe' })).toBeTruthy();
+    for (const h of screen.getAllByRole('columnheader'))
+      expect(h.getAttribute('scope')).toBe('col');
+  });
 });
