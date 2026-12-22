@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
-import { addLicenceRefusedHandler, isLicenceLocked, setLicenceLocked } from '@/lib/licenceLock';
+import { addLicenceRefusedHandler, isLicenceLocked, setLicenceLockLevel } from '@/lib/licenceLock';
 import type { LicenceStatus } from '@/types/licence';
 
 export const LICENCE_STATUS_KEY = ['licence-status'] as const;
@@ -22,7 +22,10 @@ export function useLicenceStatus(enabled = true) {
     queryKey: [...LICENCE_STATUS_KEY, tenantId],
     queryFn: async () => {
       const status = await apiClient.get<LicenceStatus>('/licence/status');
-      setLicenceLocked(status.state === 'EXPIRED');
+      // EXPIRED with reason 'expired' is a real expiry (reading stays); any other reason, or none, is a block.
+      setLicenceLockLevel(
+        status.state !== 'EXPIRED' ? 'none' : status.reason === 'expired' ? 'writes' : 'full'
+      );
       return status;
     },
     enabled,

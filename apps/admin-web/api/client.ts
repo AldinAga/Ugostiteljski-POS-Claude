@@ -1,5 +1,10 @@
 import { licenceErrorMessage } from '@/lib/licence';
-import { assertWritable, notifyLicenceRefused, setLicenceLocked } from '@/lib/licenceLock';
+import {
+  assertWritable,
+  escalateLicenceLock,
+  lockLevelForCode,
+  notifyLicenceRefused,
+} from '@/lib/licenceLock';
 import {
   bootstrapSession,
   COOKIE_CAPABLE_HEADER,
@@ -15,7 +20,7 @@ function httpError(
   error: { code?: unknown; reason?: unknown; message?: string; tenants?: unknown }
 ) {
   if (status === 402) {
-    setLicenceLocked(true);
+    escalateLicenceLock(lockLevelForCode(error.code));
     notifyLicenceRefused();
   }
   // The machine-readable `code` (when the server sends one) rides along so a screen can show

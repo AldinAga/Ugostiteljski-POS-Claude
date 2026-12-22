@@ -3,7 +3,7 @@ import { bannerFor, licenceErrorMessage, stateExplanation, stateLabel } from '..
 import type { LicenceStatus } from '@/types/licence';
 
 const NOW = new Date('2026-12-20T12:00:00Z');
-const expired = (reason?: string): LicenceStatus => ({
+const expired = (reason?: string | null): LicenceStatus => ({
   state: 'EXPIRED',
   reason,
   currentPeriodEnd: null,
@@ -15,7 +15,7 @@ const expired = (reason?: string): LicenceStatus => ({
 const BLOCK = 'Licenca je blokirana. Obratite se podršci.';
 
 describe('reason-specific licence text', () => {
-  it.each(['suspended', 'revoked', 'cancelled', 'unknown', 'something_else'])(
+  it.each(['suspended', 'revoked', 'cancelled', 'unknown', 'something_else', null, undefined])(
     'EXPIRED + reason %s is a block everywhere, never "istekla"',
     (reason) => {
       expect(bannerFor(expired(reason), NOW)!.text).toBe(BLOCK);
@@ -24,20 +24,20 @@ describe('reason-specific licence text', () => {
     }
   );
 
-  it('EXPIRED + reason expired is a real expiry', () => {
+  it('EXPIRED + reason expired is a real expiry and says reading works', () => {
     expect(bannerFor(expired('expired'), NOW)!.text).toBe(
-      'Licenca je istekla. Izmene su zaključane.'
+      'Licenca je istekla. Pregled radi, izmene su zaključane.'
     );
     expect(stateLabel('EXPIRED', 'expired')).toBe('Licenca je istekla');
   });
 
-  it('EXPIRED without a reason (older server) keeps the neutral text', () => {
-    expect(bannerFor(expired(), NOW)!.text).toBe(
-      'Licenca je istekla ili je suspendovana. Izmene su zaključane.'
-    );
+  it('licence_blocked and unknown 402 codes map to the block text', () => {
+    expect(licenceErrorMessage(402, 'licence_blocked')).toBe(BLOCK);
+    expect(licenceErrorMessage(402, 'brand_new')).toBe(BLOCK);
+    expect(licenceErrorMessage(402, undefined)).toBe(BLOCK);
   });
 
-  it('a licence_blocked 402 maps to the block text whatever the reason', () => {
-    expect(licenceErrorMessage(402, 'licence_blocked')).toBe(BLOCK);
+  it('only a 402 is touched', () => {
+    expect(licenceErrorMessage(500, 'licence_blocked')).toBeUndefined();
   });
 });

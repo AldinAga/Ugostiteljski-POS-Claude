@@ -1,20 +1,39 @@
 import { licenceErrorMessage } from '@/lib/licence';
 
+/**
+ * none   : nothing known against the licence.
+ * writes : a real expiry (or no entitlement): changes are refused, reading still works.
+ * full   : blocked (suspended/revoked/cancelled/unknown, or a 402 code we do not know): no reading either.
+ */
+export type LockLevel = 'none' | 'writes' | 'full';
+const RANK: Record<LockLevel, number> = { none: 0, writes: 1, full: 2 };
+
 // Module-level so the non-React api client can read it. Set by a fetched EXPIRED or any 402 from
 // the server. An unknown answer (network error, 401/403/5xx) keeps the last known state; it is
 // cleared only by a fetched VALID/GRACE/NONE or by a session change/end (utils/sessionAuth.ts).
-let locked = false;
+let level: LockLevel = 'none';
 const listeners = new Set<() => void>();
-export const setLicenceLocked = (v: boolean) => {
-  if (locked === v) return;
-  locked = v;
+export const setLicenceLockLevel = (next: LockLevel) => {
+  if (level === next) return;
+  level = next;
   listeners.forEach((l) => l());
 };
-export const isLicenceLocked = () => locked;
+/** A 402 can only make the lock stricter; only a fetched status or a session end relaxes it. */
+export const escalateLicenceLock = (next: LockLevel) => {
+  if (RANK[next] > RANK[level]) setLicenceLockLevel(next);
+};
+export const setLicenceLocked = (v: boolean) => setLicenceLockLevel(v ? 'writes' : 'none');
+export const getLicenceLockLevel = () => level;
+export const isLicenceLocked = () => level !== 'none';
+export const isLicenceReadBlocked = () => level === 'full';
 export const subscribeLicenceLock = (l: () => void) => {
   listeners.add(l);
   return () => void listeners.delete(l);
 };
+
+/** The lock a 402 body asks for. Only a genuine expiry and no_entitlement leave reading open. */
+export const lockLevelForCode = (code: unknown): LockLevel =>
+  code === 'subscription_expired' || code === 'no_entitlement' ? 'writes' : 'full';
 
 // Registered by useLicenceStatus (one per mounted instance): a refused write means our status may
 // be stale, so refetch it.
@@ -29,12 +48,10 @@ export const notifyLicenceRefused = () => refusedHandlers.forEach((h) => h());
 // Login, activation and logout must keep working with an expired licence.
 const ALWAYS_ALLOWED = new Set(['/auth/login', '/auth/owner-activation', '/auth/logout']);
 
-/** Same error shape as a server 402 subscription_expired, but thrown before any network call. */
+/** Same error shape as a server 402, but thrown before any network call. */
 export function assertWritable(endpoint: string): void {
-  if (!locked || ALWAYS_ALLOWED.has(endpoint)) return;
+  if (level === 'none' || ALWAYS_ALLOWED.has(endpoint)) return;
   notifyLicenceRefused();
-  throw Object.assign(new Error(licenceErrorMessage(402, 'subscription_expired')), {
-    code: 'subscription_expired',
-    status: 402,
-  });
+  const code = level === 'full' ? 'licence_blocked' : 'subscription_expired';
+  throw Object.assign(new Error(licenceErrorMessage(402, code)), { code, status: 402 });
 }

@@ -73,7 +73,7 @@ describe('admin ApiClient session headers', () => {
     });
   });
 
-  it('keeps the server text for a 402 with an unknown code', async () => {
+  it('shows the block text for a 402 with an unknown code, not the server text', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
@@ -82,6 +82,8 @@ describe('admin ApiClient session headers', () => {
         json: async () => ({ message: 'Drugo', code: 'other' }),
       })
     );
-    await expect(apiClient.patch('/settings', {})).rejects.toMatchObject({ message: 'Drugo' });
+    await expect(apiClient.patch('/settings', {})).rejects.toMatchObject({
+      message: 'Licenca je blokirana. Obratite se podršci.',
+    });
   });
 });

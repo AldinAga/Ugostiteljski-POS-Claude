@@ -152,13 +152,11 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     }, testInfo) => {
       backend.licenceAnswer = () => ({
         status: 200,
-        body: status('EXPIRED', { currentPeriodEnd: inDays(-20) }),
+        body: status('EXPIRED', { reason: 'expired', currentPeriodEnd: inDays(-20) }),
       });
       await page.goto('/pretplata');
       const banner = headerBanner(page);
-      await expect(banner).toContainText(
-        'Licenca je istekla ili je suspendovana. Izmene su zaključane'
-      );
+      await expect(banner).toContainText('Licenca je istekla. Pregled radi, izmene su zaključane');
       await expect(banner).toHaveClass(/bg-red-100/);
       await expect(banner.getByRole('link', { name: 'Pretplata i moduli' })).toHaveAttribute(
         'href',
@@ -234,7 +232,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       }, testInfo) => {
         backend.licenceAnswer = () => ({
           status: 200,
-          body: status('EXPIRED', { currentPeriodEnd: inDays(-20) }),
+          body: status('EXPIRED', { reason: 'expired', currentPeriodEnd: inDays(-20) }),
         });
         await page.goto('/pretplata');
         await expect(headerBanner(page)).toBeVisible();

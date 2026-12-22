@@ -86,7 +86,7 @@ export const BLOCKED_TEXT = 'Licenca je blokirana. Obratite se podršci.';
 
 /** EXPIRED with a reason other than 'expired' (also an unrecognised one) is a block, not an expiry. */
 export const isBlocked = (state: LicenceState, reason?: string | null) =>
-  state === 'EXPIRED' && reason != null && reason !== 'expired';
+  state === 'EXPIRED' && reason !== 'expired';
 
 export const stateLabel = (s: LicenceState, reason?: string | null) =>
   isBlocked(s, reason) ? 'Licenca je blokirana' : STATE_LABEL[s];
@@ -134,11 +134,7 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
       level: 'expired',
       role: 'alert',
       dismissible: false,
-      text: blocked
-        ? BLOCKED_TEXT
-        : status.reason === 'expired'
-          ? 'Licenca je istekla. Izmene su zaključane.'
-          : 'Licenca je istekla ili je suspendovana. Izmene su zaključane.',
+      text: blocked ? BLOCKED_TEXT : 'Licenca je istekla. Pregled radi, izmene su zaključane.',
     };
   }
   if (status.state === 'GRACE') {
@@ -184,9 +180,8 @@ export function licenceErrorMessage(status: number, code: unknown): string | und
   if (code === 'subscription_expired') {
     return 'Licenca je istekla ili je suspendovana. Izmene nisu moguće dok se licenca ne obnovi. Pogledajte stranicu Pretplata.';
   }
-  if (code === 'licence_blocked') return BLOCKED_TEXT;
   if (code === 'no_entitlement') return 'Nema aktivne licence. Pretplata je obavezna.';
-  return undefined;
+  return BLOCKED_TEXT; // licence_blocked or a code we do not know: a block, never the server text
 }
 
 /** mailto:/tel:/https: link for the configured support contact; null when unset or not recognisable. */

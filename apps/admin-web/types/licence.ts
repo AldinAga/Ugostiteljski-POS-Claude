@@ -15,7 +15,7 @@ export interface LicenceUsage {
 export interface LicenceStatus {
   state: LicenceState;
   /** Only with state EXPIRED, and only from a server that sends it; any value but 'expired' is a block. */
-  reason?: LicenceReason | string;
+  reason?: LicenceReason | string | null;
   currentPeriodEnd: string | null;
   graceUntil: string | null;
   modules: string[];
