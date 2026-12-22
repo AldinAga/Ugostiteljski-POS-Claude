@@ -24,9 +24,21 @@ import { ParentDouble } from '../test-support/parent-double.js';
 import { HardLockManager, hardLockAllowlist } from '../components/hard-lock.js';
 import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
-import { LicenceStore, INSTALLATION_KEY_FILENAME } from './licence-store.js';
+import {
+  LicenceStore,
+  INSTALLATION_KEY_FILENAME,
+  PROTECTED_CONFIG_KEYS,
+  REVOCATION_VERDICTS_KEY,
+} from './licence-store.js';
 import { LicenceClient } from './licence-client.js';
-import { LicenceManager, loadRootKeySet, parseRootKeySet } from './licence-manager.js';
+import {
+  LicenceManager,
+  REVOCATION_CONFIRM_COUNT,
+  REVOCATION_CONFIRM_SPAN_MS,
+  REVOCATION_MAX_GAP_MS,
+  loadRootKeySet,
+  parseRootKeySet,
+} from './licence-manager.js';
 import { TrustedClock } from './trusted-clock.js';
 
 /**
@@ -236,12 +248,276 @@ describe('clock rollback', () => {
   });
 });
 
+/** Three revoked verdicts 31 minutes apart: the confirmation a mis-set address can not fake in one go. */
+async function confirmRevocation(g: Awaited<ReturnType<typeof activated>>) {
+  for (let i = 0; i < REVOCATION_CONFIRM_COUNT; i++) {
+    if (i > 0) nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+  }
+}
+
+/** The same confirmation through refreshLicence(), the call the till-facing tests use. */
+async function confirmRevocationRefreshes(g: Awaited<ReturnType<typeof activated>>) {
+  for (let i = 0; i < REVOCATION_CONFIRM_COUNT; i++) {
+    if (i > 0) nowMs += 31 * 60 * 1000;
+    await g.licence.refreshLicence();
+  }
+}
+
 describe('revoked installation (Review Focus 5)', () => {
-  it('a 403 installation_revoked on the next refresh hard-locks with a Serbian reason', async () => {
+  // The 403 body is not signed, so one answer from a mis-set CENTRAL_ADMIN_URL must not lock for good.
+  it('one or two unsigned 403 installation_revoked do not lock; the till keeps working', async () => {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
 
     await g.licence.heartbeat();
+    nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    expect(await g.hardLock.forceRefresh()).toMatchObject({ isLocked: false });
+    expect(g.licence.evaluate().lastRefreshError).toMatch(/opozvana/);
+  });
+
+  it('three 403s inside one hour do not lock either (they must span more than an hour)', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    for (let i = 0; i < 5; i++) {
+      await g.licence.heartbeat();
+      nowMs += 5 * 60 * 1000;
+    }
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  it('an answer that is not a revocation starts the count again', async () => {
+    const g = await activated();
+    const id = g.store.getInstallationId()!;
+    double.revoke(id);
+    await g.licence.heartbeat();
+    nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+    // The parent now knows the installation again (the address was fixed): a normal answer.
+    double.reinstate(id);
+    await g.licence.heartbeat();
+    double.revoke(id);
+    nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+    nowMs += 31 * 60 * 1000;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  const MIN = 60 * 1000;
+
+  // This one is held by the gap rule: a 90-minute pause ends the streak, so the second answer is a
+  // new first. The count is not what stops it.
+  it('two verdicts far apart never lock: the pause ends the streak', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 90 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 1 });
+  });
+
+  // REVOCATION_CONFIRM_COUNT cannot be tested on its own: with the gap bound, a streak of two spans
+  // at most one gap, and no streak of two can be "more than an hour" long. So the count is implied
+  // by the other two rules (kept as a plain safety net), and this pins the numbers that make it
+  // so. Lowering the count to 2 changes no behaviour; breaking these two inequalities does.
+  it('the count rule is implied by gap and span: two verdicts cannot span an hour, three can', () => {
+    expect(REVOCATION_MAX_GAP_MS).toBeLessThanOrEqual(REVOCATION_CONFIRM_SPAN_MS);
+    expect(2 * REVOCATION_MAX_GAP_MS).toBeGreaterThan(REVOCATION_CONFIRM_SPAN_MS);
+    expect(REVOCATION_CONFIRM_COUNT).toBe(3);
+  });
+
+  it('the third verdict locks once the first is more than an hour old, each following the last within the gap bound', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 1 * MIN;
+    await g.licence.heartbeat();
+    nowMs += 40 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull(); // 41 minutes after the first: not yet
+    nowMs += 20 * MIN; // a fourth, 61 minutes after the first
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a pause longer than the gap bound ends the streak: false answers around an outage never add up', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += REVOCATION_MAX_GAP_MS + MIN; // an outage, then two more within minutes of each other
+    await g.licence.heartbeat();
+    nowMs += 5 * MIN;
+    await g.licence.heartbeat();
+    nowMs += 5 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 3 });
+    // The streak that started after the pause does lock once it spans more than an hour.
+    for (let i = 0; i < 12; i++) {
+      nowMs += 5 * MIN;
+      await g.licence.heartbeat();
+    }
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a verdict exactly one hour after the first is not yet "more than an hour"', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 30 * MIN;
+    await g.licence.heartbeat();
+    nowMs += 30 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  it('a restart does not reset the count: the verdicts are kept in the database', async () => {
+    const first = await activated();
+    double.revoke(first.store.getInstallationId()!);
+    await first.licence.heartbeat();
+    nowMs += 31 * MIN;
+    await first.licence.heartbeat();
+    expect(first.store.getRevocationVerdicts()).toMatchObject({ count: 2 });
+
+    // The service restarts: new store and manager on the same database.
+    const restarted = gateway();
+    nowMs += 31 * MIN;
+    await restarted.licence.heartbeat();
+    expect(restarted.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a successful heartbeat clears the stored count', async () => {
+    const g = await activated();
+    const id = g.store.getInstallationId()!;
+    double.revoke(id);
+    await g.licence.heartbeat();
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 1 });
+    double.reinstate(id);
+    await g.licence.heartbeat();
+    expect(g.store.getRevocationVerdicts()).toBeNull();
+  });
+
+  it('a successful licence fetch clears the count', async () => {
+    const g = await activated();
+    const id = g.store.getInstallationId()!;
+    double.revoke(id);
+    await g.licence.refreshLicence();
+    nowMs += 31 * MIN;
+    await g.licence.refreshLicence();
+    double.reinstate(id);
+    await g.licence.refreshLicence();
+    expect(g.store.getRevocationVerdicts()).toBeNull();
+    double.revoke(id);
+    await g.licence.refreshLicence();
+    nowMs += 90 * MIN;
+    await g.licence.refreshLicence();
+    expect(g.store.getRecord().revokedAt).toBeNull(); // 2 verdicts since the reset, not 4
+  });
+
+  // The real parent (Admin Panel, apps/admin-api) runs one InstallationAuthGuard in front of every
+  // /v1 installation route, so a revoked installation gets the same 403 installation_revoked on
+  // POST /v1/heartbeat and on GET /v1/license. The gateway alternates the two calls, and the count
+  // must survive that: each call adds a verdict, neither one resets the other's.
+  it('heartbeat and licence fetch answer alike for a revoked installation: alternating calls still lock', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 31 * MIN;
+    await g.licence.refreshLicence();
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 2 });
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a different refusal from the parent clears the count', async () => {
+    let refuse = false;
+    const g = gateway({
+      fetchImpl: (async (input: any, init: any) =>
+        refuse
+          ? new Response(JSON.stringify({ code: 'request_unauthenticated', message: 'x' }), {
+              status: 401,
+              headers: { 'content-type': 'application/json' },
+            })
+          : double.fetch(input, init)) as typeof fetch,
+    });
+    expect(await g.licence.activate(double.issueActivationCode())).toMatchObject({ ok: true });
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    refuse = true;
+    await g.licence.heartbeat();
+    expect(g.store.getRevocationVerdicts()).toBeNull();
+    refuse = false;
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    nowMs += 90 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  it('a database error on the counter neither crashes nor unlocks early; the count goes on in memory', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    const broken = () => {
+      throw new Error('database is locked');
+    };
+    vi.spyOn(g.store, 'getRevocationVerdicts').mockImplementation(broken);
+    vi.spyOn(g.store, 'saveRevocationVerdicts').mockImplementation(broken);
+    vi.spyOn(g.store, 'clearRevocationVerdicts').mockImplementation(broken);
+
+    await expect(g.licence.heartbeat()).resolves.toBeUndefined();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a counter that cannot be written (reads work) still advances in memory and locks', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    vi.spyOn(g.store, 'saveRevocationVerdicts').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    for (let i = 0; i < REVOCATION_CONFIRM_COUNT; i++) {
+      if (i > 0) nowMs += 31 * MIN;
+      await g.licence.heartbeat();
+    }
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('activation clears verdicts left by an earlier installation', async () => {
+    // The follow-up heartbeat cannot reach the parent, so only the clear in activate() can empty it.
+    const g = gateway({
+      fetchImpl: (async (input: any, init: any) => {
+        if (!String(input).includes('/v1/installations/activate')) throw new TypeError('offline');
+        return double.fetch(input, init);
+      }) as typeof fetch,
+    });
+    g.store.saveRevocationVerdicts({ firstAt: nowMs - 2 * HOUR, lastAt: nowMs, count: 2 });
+    expect(await g.licence.activate(double.issueActivationCode())).toMatchObject({ ok: true });
+    expect(g.store.getRevocationVerdicts()).toBeNull();
+  });
+
+  it('PUT /api/config refuses the counter key', () => {
+    expect(PROTECTED_CONFIG_KEYS).toContain(REVOCATION_VERDICTS_KEY);
+  });
+
+  it('a 403 installation_revoked on the next refresh hard-locks with a Serbian reason', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+
+    await confirmRevocation(g);
 
     const state = await g.hardLock.forceRefresh();
     expect(state).toMatchObject({ isLocked: true, reasonCode: 'INSTALLATION_REVOKED' });
@@ -259,7 +535,7 @@ describe('revoked installation (Review Focus 5)', () => {
   it('the till sees the revocation reason on a refused business write', async () => {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
-    await g.licence.refreshLicence();
+    await confirmRevocationRefreshes(g);
 
     let status = 0;
     let body: any;
@@ -289,7 +565,7 @@ describe('fiscalization under a hard lock', () => {
   ) {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
-    await g.licence.refreshLicence();
+    await confirmRevocationRefreshes(g);
     let status = 0;
     let body: any;
     const reply = {
@@ -405,7 +681,7 @@ describe('fiscalization under a hard lock', () => {
     expect(waiting.status).toBe('failed_retryable');
 
     double.revoke(g.store.getInstallationId()!);
-    await g.licence.refreshLicence();
+    await confirmRevocationRefreshes(g);
     // The state was read once already (while unlocked), so drop the cached answer.
     await g.hardLock.forceRefresh();
     fdb.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(waiting.id);

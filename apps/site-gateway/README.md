@@ -148,6 +148,42 @@ verifiable licence), `ENTITLEMENT_EXPIRED`, `ENTITLEMENT_SUSPENDED`,
 for this installation, the gateway must be paired again as a new one). In every
 locked state the allow-list (`ENTITLEMENT_HARD_LOCK_ACTIONS`) keeps working.
 
+The `403 installation_revoked` answer is not signed, so one of them is not trusted: a
+mis-set `CENTRAL_ADMIN_URL` (a parent that does not know this installation) would lock
+the till for good. The gateway locks only after **3 such answers in a row spread over
+more than 1 hour** (heartbeats run every 5 minutes, so a really revoked installation
+locks about an hour after the first answer). Centralni admin (Admin Panel, `apps/admin-api`)
+authenticates every `/v1` installation route with one guard, `InstallationAuthGuard`, so a revoked
+installation gets the same `403 installation_revoked` on `POST /v1/heartbeat` and on
+`GET /v1/license`, and the two calls add to one count, in whatever order they run. Any other answer
+from the parent (a 401, a 429, a 304 or a normal 200) resets the
+count, and so does a pause of more than 45 minutes (`REVOCATION_MAX_GAP_MS`, nine
+heartbeats) between two answers, so a false answer, a long outage and two more false
+answers do not add up. The count (first answer, latest answer and number) is stored in the database (`local_config`, key
+`licence_revocation_verdicts`, which `PUT /api/config/:key` refuses), so restarts do not reset it; a
+database error never unlocks or crashes, the count then goes on in memory. Until then the till works and
+the last refresh error says the installation is reported as revoked and to check the
+address. The protocol has no signed revocation yet; if Centralni admin gets one, the
+gateway could lock at once on a verified one. The "3 in a row" count is implied by the other two
+rules (a streak of two answers spans at most 45 minutes, never more than an hour), so
+`REVOCATION_CONFIRM_COUNT` is a safety net and the gap and span rules decide.
+
+**A lock caused by a wrong `CENTRAL_ADMIN_URL` does not lift itself.** If the address points at a
+parent that keeps answering `installation_revoked` for this installation, the till locks after
+about an hour. The lock is a permanent mark (`revoked_at` in `installation_licence`, set once by
+`markRevoked`): from then on the gateway no longer sends heartbeats or licence requests, so
+correcting `CENTRAL_ADMIN_URL` (and `CENTRAL_ADMIN_ROOT_KEYSET`, if that was wrong too) and
+restarting is necessary but does not unlock anything. The only thing that clears the mark is a new
+activation (`saveActivation` writes `revoked_at = NULL`): the gateway must be paired again, as a
+new installation with a new key pair, through the cloud-link wizard (the re-link steps above); the
+old installation record at the parent is not reused. Until then the till shows
+`INSTALLATION_REVOKED`: "Ova instalacija je opozvana u Centralnom adminu. Kasa može samo da
+zatvori otvorene račune i odštampa račun; obratite se podršci." and only the allow-list works
+(closing a bill, printing the receipt, login, status). The linking route stays open in this
+state, which is how the operator gets out. Before the lock, the warning in the last refresh
+error ("check that `CENTRAL_ADMIN_URL` is correct") is the chance to fix the address without
+re-pairing: a correct answer from the right parent resets the count.
+
 **`lockedAt`** (in the hard-lock state, stored in `local_config` as `hard_lock_locked_at`)
 is a lower bound that errs towards refusing: the last moment the till was known to be
 unlocked, as an ISO time with `T` and `Z`. The lock is evaluated only when something asks,
@@ -352,6 +388,113 @@ also picks up the parent's `node_modules/@types`. The first build takes about
 | `UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` | no       | `EMPLOYEE_ASSERTION_PUBLIC_KEY`         |
 | `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | no       | `UPDATE_TRUSTED_PUBLIC_KEY`             |
 | `UGPOS_SIGN_COMMAND`                  | no       | Authenticode signing (see below)        |
+| `UGPOS_BUILD_ENV`                     | yes      | `production` or `staging`, no default   |
+
+`UGPOS_BUILD_ENV` must be set to exactly `production` or `staging`; the build fails otherwise (an
+unset or mistyped value never means staging). It is written to `installer-defaults.json` as
+`BUILD_ENV`, and `configure.js` and Setup's address check read it from there. No flag says "production".
+
+`production` makes `UGPOS_CENTRAL_ADMIN_URL` mandatory and accepts only an https address of a
+**public** host: no IP address, `localhost`, `.local`/`.lan`/`.internal` or single-label name, no
+credentials, path, query or fragment, and no `stg`/`staging` label. The trust lies in the pinned root
+key set, not in the domain, so any other public host is allowed but needs confirmation (below). Only
+`admin.ald1n.com` goes without it; `pos.ald1n.com` (the restaurants' admin-web) and every other
+`ald1n.com` subdomain count as another host, because they are the wrong address for this field.
+`staging` keeps its looser rules (http, LAN hosts). The address is stored normalized: host in lower
+case, no trailing dot (Node's TLS does not match a host with one), no default port, no trailing
+slash. A staging build without an address leaves the wizard field empty.
+
+The rules exist once, in `src/installer/central-admin-url.js` (plain JavaScript with JSDoc types, so
+the release build needs no type stripping and runs on Node 20). `build.mjs` imports that file,
+`configure.ts` imports it (tsc compiles it with `allowJs` into `dist/installer/`), and Setup runs the
+compiled `dist/installer/check-central-admin-url.js` with its bundled `node.exe` (Node 24.22.3, see
+`installer/versions.json`); `gateway.iss` has no rules of its own.
+
+Setup.exe asks for the Centralni Admin address in one wizard step that is always shown. Prefill, in
+order: `/CentralAdminUrl=<url>` on the command line, the address already in the installed `.env`
+(an empty `CENTRAL_ADMIN_URL=` counts as none; single or double quotes around it are removed), the
+build's address. What the step holds is written to `.env`, so this is also how the address is changed
+later (run Setup again, or `/CentralAdminUrl=` in a silent run). A production Setup applies the
+production rules to it, so a staging address left in `.env` blocks the upgrade until it is changed.
+
+For any host other than `admin.ald1n.com` the wizard shows "Adresa nije admin.ald1n.com. Nastavi samo ako je to
+namerno." and goes on only after a Yes. In a `/SILENT` or `/VERYSILENT` run the address is checked in
+`InitializeSetup`, before the service is stopped or a file is copied; a refused address ends Setup
+with exit code 1, and any host other than `admin.ald1n.com` is accepted only with `/AllowOtherCentralAdmin=1`.
+This also holds for an upgrade: a silent upgrade of a gateway whose `.env` already holds another
+host fails until `/AllowOtherCentralAdmin=1` is added (the wizard asks instead). The
+address already in `.env` is read by the same parser `configure.js` uses (spaces around `=`,
+`export`, either quote style, inline comments); if `.env` exists but cannot be read, a silent run
+fails and asks for `/CentralAdminUrl=` rather than fall back to the built-in address.
+
+In `mergeEnv`, an empty value (`KEY=`) counts as absent for every key the build has a default for
+(`CLOUD_API_URL`, `CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_ROOT_KEYSET`, the two public keys, `LOG_LEVEL`),
+so a blank `LOG_LEVEL=` becomes `info`; keys without a default are left alone.
+
+A production Setup refuses test-environment names: any label `stg` or `staging`, and a subdomain
+label (left of the registered domain) that has `stg`, `dev`, `test`, `staging`, `qa`, `uat`, `stage`,
+`sandbox`, `demo` or `preprod` as a whole hyphen-separated part (`admin-stg.ald1n.com`,
+`stg-admin.ald1n.com`, `test.ald1n.com`, `admin-qa.ald1n.com`, `demo.ald1n.com`); a longer word such
+as `backstage` is not a match, and the registered domain itself (`test-kafe.rs`, `demo-kafe.rs`) stays
+valid. A port other than the https default (`:8443`) is not refused but is treated like any other
+host: the wizard asks, a silent run needs `/AllowOtherCentralAdmin=1`.
+When `.env` holds `CENTRAL_ADMIN_URL` more than once, the last non-empty one counts (that is what
+`util.parseEnv`, the gateway's loader, keeps).
+
+A host is accepted only if it is made of letters, digits, dots and hyphens (an IDN is stored as
+punycode, `xn--...`, and shown that way in the warning); `%22`, `%27`, `%24` and the like are refused.
+
+#### What the tests cover, and the manual Windows check
+
+CI runs on Ubuntu only. The address rules, the normalization, the `installer-defaults.json` parsing and
+`prepareInstallEnv` (what `configure.js` decides before it touches the machine) are pure and tested on
+every OS (`installer/central-admin-url.test.mjs`, `installer/production-build-urls.test.mjs`). The CLI
+tests of `configure.js` (`src/installer/configure.test.ts`, "CLI") run only on Windows, and the Pascal
+in `installer/gateway.iss` is not run by any test. A Windows run (the CLI tests, plus the sandbox
+check below) covers them before a release.
+
+Windows Sandbox checklist for the Pascal parts (production Setup.exe, built with
+`UGPOS_BUILD_ENV=production`; run the commands in an elevated PowerShell in the folder with the
+installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
+
+1. BOM: `(Get-Content .\gateway.iss -Encoding Byte -TotalCount 3) -join ' '` in `installer\` prints
+   `239 187 191`. Open the wizard and check that Serbian letters (č, š, ž) display correctly.
+2. Silent, host outside ald1n.com, no switch: install once so the service exists, then run
+   `& $S /VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://admin.example.rs; $LASTEXITCODE`. Expect exit code 1
+   with no dialog (without `/SUPPRESSMSGBOXES` the refusal box waits for a click),
+   the service still `Running` (`sc.exe query UgostiteljskiPOS-Gateway`), and no new folder under
+   `C:\ProgramData\UgostiteljskiPOS\Gateway\installs\`. The Setup log (`/LOG=setup.log`) has
+   "Central admin address refused".
+3. Same command with `/AllowOtherCentralAdmin=1` added: exit code 0 with no confirmation dialog (the
+   wizard's Yes/No box is skipped in a silent run; `NextButtonClick` runs there too), and `.env` has
+   `CENTRAL_ADMIN_URL=https://admin.example.rs`.
+   3a. Silent upgrade with a foreign host already in `.env`: with `CENTRAL_ADMIN_URL = https://admin.example.rs`
+   (spaces around `=` on purpose) in `.env`, run `& $S /VERYSILENT /SUPPRESSMSGBOXES; $LASTEXITCODE`. Expect exit code 1
+   (the foreign host needs `/AllowOtherCentralAdmin=1`) and `.env` unchanged; with the switch added it
+   exits 0 and `.env` still has that address, not the built-in one.
+4. Silent, refused address (`/CentralAdminUrl=https://nas.local.` and `http://admin.ald1n.com`, with
+   `/VERYSILENT /SUPPRESSMSGBOXES`): exit code 1 and the service untouched.
+5. Wizard: run `& $S /CentralAdminUrl=https://admin.other.example`. On the "Centralni Admin" step press
+   Next. The message "Adresa nije admin.ald1n.com. Nastavi samo ako je to namerno." appears with the
+   address below it; "No" stays on the step, "Yes" continues.
+6. Wizard: the same step with `https://admin.ald1n.com` goes on without a message; with
+   `https://192.168.1.199` or an address with a path it shows the refusal and stays.
+
+Manual check on a clean Windows Sandbox with a production Setup.exe: the step shows
+`https://admin.ald1n.com`; `http://admin.ald1n.com`, `https://admin.stg.ald1n.com`,
+`https://admin-stg.ald1n.com`, `https://stg-admin.ald1n.com`, `https://admin-dev.ald1n.com`, `https://admin-qa.ald1n.com`, `https://demo.ald1n.com`, `https://nas.local.`, `https://192.168.1.199`, an address with a path and one with `user@` are refused
+with a message; `https://admin.example.rs`, `https://pos.ald1n.com` (another `ald1n.com` subdomain) and `https://admin.ald1n.com:8443` (any port other than the default) ask for confirmation, and a silent run needs `/AllowOtherCentralAdmin=1` for them; after install `.env` has the typed
+value; running Setup again shows the `.env` value (also when it is in double quotes), and changing it
+changes `.env`; with `CENTRAL_ADMIN_URL=https://x.stg.ald1n.com` in `.env` the upgrade stops at the
+step; `/VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://nas.local.` exits 1 before the service is
+touched; `/VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://admin.example.rs` exits 1 and the same
+with `/AllowOtherCentralAdmin=1` installs.
+
+Silent runs always need `/SUPPRESSMSGBOXES`: Inno Setup shows the `MsgBox` dialogs of a script even
+under `/VERYSILENT`, and only `SuppressibleMsgBox` obeys the switch. Every box a silent Setup or
+silent uninstall can reach is a `SuppressibleMsgBox` with the default answer OK (refuse, exit code 1 or
+4); the Yes/No and wizard-button boxes are never reached silently. This was read from the Inno Setup
+documentation (command line, `NextButtonClick`, `SuppressibleMsgBox`), not run.
 
 Without one of the two required values the build refuses to start. Missing
 optional values are listed in the first build step ("inputs and toolchain

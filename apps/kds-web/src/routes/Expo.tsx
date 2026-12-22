@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useExpoSync } from '@/hooks/useExpoSync';
@@ -12,6 +12,7 @@ import { cacheTimeLabel } from '@/utils/boardCache';
 import { ConnectionLossBanner } from '@/components/ConnectionLossBanner';
 import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { LicenceBanner } from '@/components/LicenceBanner';
+import { BackToTop } from '@/components/BackToTop';
 // The top bar is deliberately the same markup and look as the station board's.
 import station from './Station.module.css';
 import styles from './Expo.module.css';
@@ -31,6 +32,7 @@ export function Expo() {
   const { isFullscreen, toggleFullscreen } = useFullscreen();
 
   const [now, setNow] = useState(() => Date.now());
+  const gridRef = useRef<HTMLDivElement>(null);
   useInterval(() => setNow(Date.now()), 1000);
 
   useEffect(() => {
@@ -142,10 +144,11 @@ export function Expo() {
           <h2>Nema narudžbi u pripremi</h2>
         </div>
       ) : (
-        <div className={styles.grid} data-no-select="true">
+        <div className={styles.grid} data-no-select="true" ref={gridRef}>
           {sorted.map((order) => (
             <ExpoCard key={order.orderId} order={order} now={now} />
           ))}
+          <BackToTop target={gridRef} />
         </div>
       )}
     </div>

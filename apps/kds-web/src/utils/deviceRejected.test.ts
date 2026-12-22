@@ -17,7 +17,10 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/login');
 });
 
-afterEach(() => window.history.replaceState(null, '', '/'));
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+  localStorage.clear();
+});
 
 describe('device rejection', () => {
   it('clears the credential on the codes that mean the screen is dead, by code only', () => {

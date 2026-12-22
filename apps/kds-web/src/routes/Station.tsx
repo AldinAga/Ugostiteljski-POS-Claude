@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -11,6 +11,7 @@ import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { ConnectionLossBanner } from '@/components/ConnectionLossBanner';
 import { LicenceBanner } from '@/components/LicenceBanner';
+import { BackToTop } from '@/components/BackToTop';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
 import styles from './Station.module.css';
@@ -37,6 +38,7 @@ export function Station() {
 
   // Live sat za header + tekuće elapsed vrijeme.
   const [now, setNow] = useState(() => Date.now());
+  const boardRef = useRef<HTMLDivElement>(null);
   useInterval(() => setNow(Date.now()), 1000);
 
   // Podesi stanicu u store-u (potrebno za board sync i bump).
@@ -61,7 +63,9 @@ export function Station() {
 
   // Under the licence lock the cloud is reachable and refusing (the WS ticket too): "check the
   // network" and its beep would send the kitchen after the wrong problem.
-  const connectionLost = useConnectionLossAlert(ready && !licenceLocked);
+  // A real failure (error set) overrides the lock: then the outage is true again.
+  const lockOnly = !!licenceLocked && !error;
+  const connectionLost = useConnectionLossAlert(ready && !lockOnly);
 
   const liveOrders = ready
     ? orders.map((o) => {
@@ -92,8 +96,8 @@ export function Station() {
             </Link>
           )}
           <h1 className={styles.stationTitle}>{stationName ?? 'Kuhinjska stanica'}</h1>
-          {/* Locked: the cloud answers and the banner explains; "Bez veze" would be false. */}
-          {!licenceLocked && (
+          {/* Lock only (no read error): the cloud answers and the banner explains; "Bez veze" would be false. */}
+          {!lockOnly && (
             <span
               className={`${styles.status} ${
                 isConnected ? styles.statusOnline : styles.statusOffline
@@ -174,10 +178,11 @@ export function Station() {
           <p>Nove narudžbe za ovu stanicu će se pojaviti ovdje.</p>
         </div>
       ) : (
-        <div className={styles.board} data-no-select="true">
+        <div className={styles.board} data-no-select="true" ref={boardRef}>
           {liveOrders.map((order) => (
             <OrderCard key={order.orderId} order={order} />
           ))}
+          <BackToTop target={boardRef} />
         </div>
       )}
     </div>

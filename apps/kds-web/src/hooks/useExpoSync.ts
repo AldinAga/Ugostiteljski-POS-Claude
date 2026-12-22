@@ -67,6 +67,8 @@ export function useExpoSync(locationId: string | null) {
       // A real failure after a refusal: the lock no longer explains the screen.
       setRefused(false);
       logger.warn('Učitavanje expo pregleda nije uspjelo', err);
+      // A real outage after a lock: the chip and the normal poll come back.
+      setRefused(false);
       setError(cloudFailureMessage(err) ?? 'Nema veze sa serverom.');
     } finally {
       // A superseded request must not clear the flag of the new location's request.

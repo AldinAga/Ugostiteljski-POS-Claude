@@ -15,7 +15,7 @@ import {
   type VerifierMemory,
 } from '@platform/licensing';
 import type { Logger } from '../core/logger.js';
-import type { LicenceStore, InstallationSecret } from './licence-store.js';
+import type { LicenceStore, InstallationSecret, RevocationVerdicts } from './licence-store.js';
 import {
   ParentRefusal,
   ParentUnavailable,
@@ -109,6 +109,21 @@ const MSG_UNAUTHENTICATED =
   'Centralni admin nije prihvatio potpis gateway-a. Proverite da li sat gateway-a tačno ' +
   'pokazuje vreme (dozvoljeno odstupanje je 5 minuta).';
 const MSG_REVOKED = 'Instalacija je opozvana u Centralnom adminu.';
+const MSG_REVOKED_UNCONFIRMED =
+  'Centralni admin javlja da je instalacija opozvana. Gateway se zaključava tek ako se to ' +
+  'ponovi u narednom satu; proverite da je CENTRAL_ADMIN_URL ispravan.';
+/**
+ * Unsigned "installation_revoked" answers needed in a row, and the time they must span. With the
+ * gap bound below the count is implied (two answers can never span more than the span), so it is a
+ * safety net that documents the "3 in a row" promise; the gap and span rules do the real work.
+ */
+export const REVOCATION_CONFIRM_COUNT = 3;
+export const REVOCATION_CONFIRM_SPAN_MS = 60 * 60 * 1000;
+/**
+ * Longest pause between two verdicts that still count as one streak: 9 heartbeats (5 minutes
+ * each). Without it a false answer, a long outage and two more false answers would add up to a lock.
+ */
+export const REVOCATION_MAX_GAP_MS = 45 * 60 * 1000;
 
 /**
  * CENTRAL_ADMIN_ROOT_KEYSET: the key set an operator pins at install time. Accepts what
@@ -244,6 +259,10 @@ export class LicenceManager {
   private lastLicenceFetchAt = 0;
   private lastKeySyncAt = 0;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  // The revocation-verdict counter. The database is read once (a restart keeps the count); after
+  // that this copy is the truth, so a write that fails while reads work cannot pin the count at 1.
+  private revocationVerdicts: RevocationVerdicts | null = null;
+  private verdictsLoaded = false;
 
   constructor(options: LicenceManagerOptions) {
     this.store = options.store;
@@ -515,6 +534,7 @@ export class LicenceManager {
         memory: evaluation.memory,
         at,
       });
+      this.clearVerdicts(); // a new installation starts without the old one's verdicts
       this.lastLicenceFetchAt = this.now().getTime();
       this.logger.info(
         { installationId: response.installationId, revision: response.license.payload.revision },
@@ -634,15 +654,80 @@ export class LicenceManager {
     if (walked.accepted.length > 0) this.store.saveKeySet(walked.keySet, walked.accepted);
   }
 
+  // The three helpers never throw: a database error must neither crash the refresh cycle nor
+  // unlock anything. When the counter cannot be read or written the in-memory mirror carries on,
+  // so the count still advances toward the lock.
+  private readVerdicts(): RevocationVerdicts | null {
+    if (!this.verdictsLoaded) {
+      try {
+        const stored = this.store.getRevocationVerdicts();
+        // A first read that failed may have left a count in memory: keep the higher one.
+        if (!this.revocationVerdicts || (stored && stored.count >= this.revocationVerdicts.count)) {
+          this.revocationVerdicts = stored;
+        }
+        this.verdictsLoaded = true;
+      } catch (err) {
+        this.logger.error({ err }, 'Could not read the revocation verdict counter; using memory');
+      }
+    }
+    return this.revocationVerdicts;
+  }
+
+  private writeVerdicts(verdicts: RevocationVerdicts): void {
+    this.revocationVerdicts = verdicts;
+    try {
+      this.store.saveRevocationVerdicts(verdicts);
+    } catch (err) {
+      this.logger.error({ err }, 'Could not store the revocation verdict counter');
+    }
+  }
+
+  private clearVerdicts(): void {
+    this.revocationVerdicts = null;
+    this.verdictsLoaded = true; // memory says "none"; a stale row the clear missed must not return
+    try {
+      this.store.clearRevocationVerdicts();
+    } catch (err) {
+      this.logger.error({ err }, 'Could not clear the revocation verdict counter');
+    }
+  }
+
   private handleCallError(err: unknown, at: string): void {
     if (err instanceof ParentRefusal) {
       this.reachable = true;
       if (err.code === 'installation_revoked') {
-        this.store.markRevoked(at);
-        this.store.recordRefresh(at, MSG_REVOKED, true);
-        this.logger.error('Centralni admin reports this installation as revoked; hard lock');
+        // The refusal body is not signed: a mis-set CENTRAL_ADMIN_URL (another parent that does
+        // not know this installation) would otherwise lock the till for good on one answer.
+        // The lock needs REVOCATION_CONFIRM_COUNT consecutive verdicts spread over more than
+        // REVOCATION_CONFIRM_SPAN_MS, none more than REVOCATION_MAX_GAP_MS after the previous;
+        // any other answer from the parent starts the count again.
+        const nowMs = this.now().getTime();
+        const before = this.readVerdicts();
+        // A pause longer than REVOCATION_MAX_GAP_MS ends the streak: this answer starts a new one.
+        const streak = before && nowMs - before.lastAt <= REVOCATION_MAX_GAP_MS ? before : null;
+        const seen = {
+          firstAt: streak?.firstAt ?? nowMs,
+          lastAt: nowMs,
+          count: (streak?.count ?? 0) + 1,
+        };
+        this.writeVerdicts(seen);
+        if (
+          seen.count >= REVOCATION_CONFIRM_COUNT &&
+          nowMs - seen.firstAt > REVOCATION_CONFIRM_SPAN_MS
+        ) {
+          this.store.markRevoked(at);
+          this.store.recordRefresh(at, MSG_REVOKED, true);
+          this.logger.error('Centralni admin reports this installation as revoked; hard lock');
+          return;
+        }
+        this.store.recordRefresh(at, MSG_REVOKED_UNCONFIRMED, true);
+        this.logger.warn(
+          { verdicts: seen.count },
+          'Centralni admin reported this installation as revoked; waiting for confirmation before locking'
+        );
         return;
       }
+      this.clearVerdicts();
       const message =
         err.code === 'request_unauthenticated'
           ? MSG_UNAUTHENTICATED
@@ -695,6 +780,7 @@ export class LicenceManager {
     try {
       const answer = await this.client.heartbeat(auth, this.version);
       this.reachable = true;
+      this.clearVerdicts();
       const serverTime = normalizeServerTime(answer.serverTime);
       if (serverTime) this.recordServerTime(serverTime);
       this.store.recordRefresh(at, null, true);
@@ -723,6 +809,7 @@ export class LicenceManager {
       const held = this.store.getEnvelope()?.payload?.revision ?? null;
       const answer = await this.client.getLicence(auth, held);
       this.reachable = true;
+      this.clearVerdicts();
       this.lastLicenceFetchAt = this.now().getTime();
       if (answer.status === 'not_modified') {
         this.store.recordRefresh(at, null, true);

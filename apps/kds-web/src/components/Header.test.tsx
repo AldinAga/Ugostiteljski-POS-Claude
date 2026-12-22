@@ -30,6 +30,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe('Header behind the gateway', () => {
@@ -63,8 +65,6 @@ describe('Header behind the gateway', () => {
     await waitFor(() => expect(assign).toHaveBeenCalled());
     expect(localStorage.getItem('kds_board_cache:t-1:l1:s1')).toBeNull();
     expect(localStorage.getItem('till_other')).toBe('keep');
-    localStorage.removeItem('till_other');
-    vi.unstubAllGlobals();
   });
 
   it('forgets the station once the PIN is allowed', async () => {

@@ -75,11 +75,16 @@ export function useBoardSync(): void {
         // Not an outage: the cloud refuses reads, so keep what is on screen and stop the 3 s retry loop.
         store.setLicenceLocked(lock);
         setReadRefused(true);
-        // A dead WS is still a dead feed: the chip must not say "Povezano" over a stale board.
+        // The cloud answers: an earlier outage message is no longer true.
+        setErrorRef.current(null);
+        // The chip is hidden while only the lock explains things, but isConnected stays honest: a dead
+        // WS is a dead feed, so once a real error returns the chip says "Bez veze", not "Povezano".
         if (!store.wsConnected) store.setConnected(false);
         return;
       }
       logger.warn('Učitavanje board-a nije uspjelo', err);
+      // A real outage after a lock: the error below brings the chip and the alarm back, poll goes fast.
+      setReadRefused(false);
       setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
       // With the WS down the poll is the only feed. Its earlier success left isConnected true, so
       // without this the header would say "Povezano" over a board that can no longer refresh.
