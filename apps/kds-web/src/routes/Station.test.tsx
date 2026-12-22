@@ -5,7 +5,7 @@ import { act, render, screen } from '@testing-library/react';
 import { CONNECTION_LOSS_THRESHOLD_MS } from '@/hooks/useConnectionLossAlert';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn() }));
+vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn(() => ({ readRefused: false })) }));
 // The banner's status read stays pending: these tests set the lock themselves.
 vi.mock('@/api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/endpoints')>()),
@@ -13,6 +13,7 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
 }));
 
 import { Station } from './Station';
+import { useBoardSync } from '@/hooks/useBoardSync';
 
 function renderStation() {
   return render(
@@ -106,11 +107,74 @@ describe('Station offline', () => {
     expect(screen.getByText('01:05')).toBeInTheDocument();
   });
 
+  it('promises reading only while the board is served live; a refused or failed read promises nothing', () => {
+    const syncMock = vi.mocked(useBoardSync);
+    const READABLE =
+      'Licenca je istekla. Postojeće narudžbe možete pregledati i završavati; nove narudžbe i izmene su zaključane.';
+    const UNREAD = 'Licenca je istekla. Obratite se podršci.';
+    const bannerText = () => screen.getByTestId('licence-banner').textContent;
+    useKDSStore.setState({ licenceLocked: 'expired', lastUpdatedAt: Date.now() } as never);
+    const { unmount } = renderStation();
+    expect(bannerText()).toBe(READABLE);
+    act(() => useKDSStore.setState({ readFailed: true } as never));
+    expect(bannerText()).toBe(UNREAD);
+    unmount();
+
+    syncMock.mockReturnValue({ readRefused: true });
+    useKDSStore.setState({ readFailed: false } as never);
+    const second = renderStation();
+    expect(bannerText()).toBe(UNREAD);
+    second.unmount();
+
+    // A saved snapshot after a restart is not a loaded board either.
+    syncMock.mockReturnValue({ readRefused: false });
+    useKDSStore.setState({ lastUpdatedAt: null, cachedAt: Date.now() } as never);
+    renderStation();
+    expect(bannerText()).toBe(UNREAD);
+  });
+
   it('does not claim "no orders" when nothing could be loaded', () => {
     useKDSStore.setState({ licenceLocked: 'expired', cachedAt: null } as never);
     renderStation();
     expect(screen.getByText('Narudžbe trenutno nisu dostupne')).toBeInTheDocument();
     expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
+  });
+
+  it.each([
+    ['blocked', 'Licenca je blokirana. Obratite se podršci.'],
+    ['none', 'Nema aktivne licence. Obratite se podršci.'],
+  ])('a %s lock shows no tickets, counts or snapshot label, only its message', (lock, message) => {
+    // Set directly, past the store actions that already empty the board: the screen itself must hide it.
+    useKDSStore.setState({
+      orders: [
+        {
+          orderId: 'o1',
+          orderNumber: '1',
+          status: 'sent',
+          type: 'normal',
+          elapsedSeconds: 5,
+          items: [],
+          readyItems: [],
+        },
+      ],
+      isConnected: false,
+      lastUpdatedAt: Date.now(),
+      cachedAt: Date.now(),
+      licenceLocked: lock,
+    } as never);
+    renderStation();
+    expect(screen.queryByText('#1')).toBeNull();
+    expect(screen.queryByText(/Poslednje stanje/)).toBeNull();
+    expect(screen.queryByText(/zastarjeli/)).toBeNull();
+    expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
+    // Only the banner speaks: no second message under it.
+    expect(screen.queryByText('Narudžbe trenutno nisu dostupne')).toBeNull();
+    expect(screen.queryByText(/Narudžbe:/)).toBeNull();
+    expect(screen.getByTestId('licence-banner')).toHaveTextContent(message);
+
+    // Control: the same board under a real expiry stays on screen.
+    act(() => useKDSStore.setState({ licenceLocked: 'expired' } as never));
+    expect(screen.getByText('#1')).toBeInTheDocument();
   });
 
   it('under the licence lock the status chip says neither Povezano nor Bez veze', () => {

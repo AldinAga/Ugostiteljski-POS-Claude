@@ -2,6 +2,8 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { resolve } from 'path';
+// One name for the SW cache and for clearBoardCaches(), which drops it under a licence block.
+import { KDS_API_CACHE_NAME } from './src/utils/clearBoardCaches';
 
 export default defineConfig(({ mode }) => {
   // loadEnv (not import.meta.env) -- this file runs in plain Node before
@@ -67,7 +69,7 @@ export default defineConfig(({ mode }) => {
                     urlPattern: /^https?:\/\/.*\/api\/.*/i,
                     handler: 'NetworkFirst',
                     options: {
-                      cacheName: 'kds-session-api-v2',
+                      cacheName: KDS_API_CACHE_NAME,
                       expiration: {
                         maxEntries: 100,
                         maxAgeSeconds: 60 * 60,
