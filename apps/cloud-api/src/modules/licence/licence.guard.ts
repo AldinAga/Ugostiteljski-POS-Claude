@@ -58,7 +58,17 @@ export class LicenceGuard implements CanActivate {
 
     const licence = await this.licenceState.getForTenant(tenantId);
 
-    if (licence.state === 'NONE') throw licenceRefusal(licence);
+    if (licence.state === 'NONE') {
+      // A cancelled subscription arrives as the parent's 'none': it is a block like a suspension,
+      // so the till set may still settle open bills. A tenant with no row at all (never licensed)
+      // has nothing open and stays locked.
+      const blockedOk =
+        licence.parentNone === true &&
+        this.reflector.get<boolean>(ALLOW_BLOCKED_LICENCE_KEY, context.getHandler()) === true;
+      if (!blockedOk) throw licenceRefusal(licence);
+      request.licence = licence;
+      return true;
+    }
     if (licence.state === 'EXPIRED') {
       // Read/finish routes carry @AllowLapsedLicence: the kitchen and the till keep seeing (and
       // finishing) what was opened while the licence was valid. NONE never gets here: a

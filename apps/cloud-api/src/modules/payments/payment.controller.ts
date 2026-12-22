@@ -117,6 +117,10 @@ export class PaymentController {
   // Cash sessions
   @RequireModule('cash')
   @Post('cash-sessions')
+  // Opening the till shift is needed to take cash for a bill that is already open; it starts no
+  // new order (the owner's "pay what is open, nothing else").
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('cash_shifts.open')
   @ApiOperation({ summary: 'Otvori kasu (cash session)' })
   @ApiResponse({ status: 201, description: 'Kasa je otvorena' })

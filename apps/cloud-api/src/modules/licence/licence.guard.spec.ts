@@ -2,6 +2,7 @@ import { ExecutionContext, HttpException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { LicenceGuard } from './licence.guard';
 import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
+import { resolveLicence } from './licence-state.service';
 import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
 import { ALLOW_BLOCKED_LICENCE_KEY } from '../../common/guards/blocked-licence.decorator';
 
@@ -110,6 +111,37 @@ describe('LicenceGuard under a blocked licence (owner: the till still sees, pays
       handlerWith(ALLOW_BLOCKED_LICENCE_KEY, ALLOW_LAPSED_LICENCE_KEY)
     );
     expect(err.getResponse()).toMatchObject({ code: 'no_entitlement' });
+  });
+
+  it("the parent's own 'none' (how a cancelled subscription arrives): the till set opens, nothing else", async () => {
+    const cancelledAsNone = { state: 'NONE', parentNone: true, modules: new Set(), limits: {} };
+    expect(await run(cancelledAsNone, handlerWith(ALLOW_BLOCKED_LICENCE_KEY))).toBe(true);
+    const lapsedOnly = await run(cancelledAsNone, handlerWith(ALLOW_LAPSED_LICENCE_KEY));
+    expect(lapsedOnly.getResponse()).toMatchObject({ code: 'no_entitlement' });
+    const unmarked = await run(cancelledAsNone, handlerWith());
+    expect(unmarked.getStatus()).toBe(402);
+  });
+
+  it('a genuine expiry opens the till set too, including opening the shift', async () => {
+    const expired = {
+      state: 'EXPIRED',
+      reason: 'expired',
+      lapsedReadable: true,
+      modules: new Set(),
+      limits: {},
+    };
+    expect(await run(expired, handlerWith(ALLOW_LAPSED_LICENCE_KEY))).toBe(true);
+  });
+});
+
+describe('resolveLicence: parent none versus no row', () => {
+  const now = new Date('2026-12-22T10:00:00Z');
+  const row = (status: string | null) =>
+    ({ status, modules: [], limits: {}, currentPeriodEnd: null, graceUntil: null }) as any;
+  it("marks the parent's 'none' and leaves a missing or never-checked row unmarked", () => {
+    expect(resolveLicence(row('none'), now)).toMatchObject({ state: 'NONE', parentNone: true });
+    expect(resolveLicence(undefined, now).parentNone).toBeUndefined();
+    expect(resolveLicence(row(null), now).parentNone).toBeUndefined();
   });
 });
 

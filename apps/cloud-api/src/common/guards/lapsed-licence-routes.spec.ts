@@ -42,6 +42,8 @@ const READABLE_AFTER_EXPIRY: Record<string, string> = {
   'GET /payments': 'the till lists the payments already taken',
   'GET /payments/:id': 'the till opens one payment already taken',
   'GET /payments/methods': 'the till offers the payment methods to settle an existing bill',
+  'POST /payments/cash-sessions':
+    'the till opens its shift so cash for an already open bill can be taken (starts no new order)',
   'GET /payments/cash-sessions': 'the till finds its open cash session to take cash',
   'GET /payments/cash-sessions/:id/movements': 'the till reads its cash session movements',
   'GET /payments/cash-sessions/:id/summary': 'the till reads its cash session summary',
@@ -61,6 +63,7 @@ const FINISHING_WRITES = [
   'POST /auth/ws-ticket',
   'POST /orders/:id/close',
   'POST /payments',
+  'POST /payments/cash-sessions',
 ];
 
 function controllerFiles(dir: string): string[] {
@@ -86,6 +89,8 @@ interface Marked {
 const BLOCKED_STILL_WORKS = [
   'GET /areas',
   'GET /areas/:id',
+  'GET /locations',
+  'GET /locations/:id',
   'GET /orders',
   'GET /orders/:id',
   'GET /orders/:id/item-balances',
@@ -99,6 +104,7 @@ const BLOCKED_STILL_WORKS = [
   'GET /tables/:id',
   'POST /orders/:id/close',
   'POST /payments',
+  'POST /payments/cash-sessions',
 ];
 
 function markedRoutes(): {
@@ -187,7 +193,6 @@ describe('@AllowLapsedLicence: the routes that stay readable after the licence e
         id.startsWith('GET /kds') ||
         id.startsWith('PATCH /kds') ||
         id.startsWith('GET /catalog') ||
-        id.startsWith('GET /locations') ||
         id === 'PATCH /orders/:id/status' ||
         id === 'POST /auth/ws-ticket' ||
         id === 'POST /orders' ||

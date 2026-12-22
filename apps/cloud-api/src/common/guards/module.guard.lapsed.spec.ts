@@ -66,6 +66,16 @@ describe('ModuleGuard lapsedPass', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it("a cancelled subscription (the parent's 'none') passes the module tier on the till set only", async () => {
+    const cancelled = { state: 'NONE', parentNone: true, modules: new Set<string>() } as any;
+    await expect(guard().canActivate(ctx(OrderController, 'findById', cancelled))).resolves.toBe(
+      true
+    );
+    await expect(
+      guard().canActivate(ctx(KdsController, 'getBoard', cancelled))
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('the till marker never helps a VALID licence that lacks the module', async () => {
     const valid = { state: 'VALID', modules: NONE_MODULES };
     await expect(

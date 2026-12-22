@@ -91,7 +91,13 @@ export class ModuleGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest();
     const licence = request.licence as
-      { state?: string; lapsedReadable?: boolean; modules: ReadonlySet<string> } | undefined;
+      | {
+          state?: string;
+          lapsedReadable?: boolean;
+          parentNone?: boolean;
+          modules: ReadonlySet<string>;
+        }
+      | undefined;
 
     if (!licence) {
       // Should not happen: LicenceGuard runs first and would already have thrown if the
@@ -112,7 +118,7 @@ export class ModuleGuard implements CanActivate {
         this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler()) === true) ||
       // The till set of a blocked licence (owner decision): LicenceGuard only lets it through when
       // the state is EXPIRED, and ModuleGuard re-checks that here.
-      (licence.state === 'EXPIRED' &&
+      ((licence.state === 'EXPIRED' || (licence.state === 'NONE' && licence.parentNone === true)) &&
         this.reflector.get<boolean>(ALLOW_BLOCKED_LICENCE_KEY, context.getHandler()) === true);
     const unlicensed = lapsedPass ? undefined : findLicenceBlock(chain, licence.modules);
     if (unlicensed) {
