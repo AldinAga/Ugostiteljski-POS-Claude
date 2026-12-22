@@ -81,6 +81,7 @@ export class PaymentController {
       // After a genuine expiry only an order already sent to the kitchen may be paid (finishing).
       // EXPIRED, or NONE (the parent's cancelled 'none' on the till set): both finish, never start.
       lapsedFinish: request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE',
+      licence: request.licence,
       // The key (required by the interceptor) fixes the payment id: see paymentIdForIdempotencyKey.
       id: key ? paymentIdForIdempotencyKey(request.tenantId, String(key)) : undefined,
     });
