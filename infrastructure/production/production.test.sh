@@ -149,6 +149,7 @@ MUTANTS=(
   'api-gw: metrics otvoren|gw|/api\/v1\/metrics/,+1s#return 404;#return 200;#'
   'api-gw: central blok uklonjen|gw|/api\/v1\/central/,+2d'
   'api-gw: map zaobilaska se ne primenjuje|gw|s#if (\$unsafe_uri)#if ($nista)#'
+  'api-gw: map propusta bajt van ASCII|gw|/x21-/d'
   'api-gw: map propusta %2f|gw|s#(%2f#(%zz#'
   'api-gw: map propusta %2e|gw|s#%2e#%zz#'
   'api-gw: map propusta %5c|gw|s#%5c#%zz#'

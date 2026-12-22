@@ -507,6 +507,7 @@ const unsafe = /if \(\$unsafe_uri\) \{\s*return 404;/.test(gw)
   : [];
 const gwDenies = (u) => unsafe.some((r) => r.test(u)) || blocks(gw).some((r) => r.test(norm(u)));
 const GW_DENY = [
+  '/api/v1/metrics\xa0',
   '/api/v1/metrics',
   '/api/v1/Metrics/',
   '/api/v1/metrics?x=1',
