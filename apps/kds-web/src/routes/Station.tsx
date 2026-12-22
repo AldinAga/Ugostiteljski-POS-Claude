@@ -25,8 +25,8 @@ export function Station() {
   const setStation = useKDSStore((s) => s.setStation);
   const stationName = useKDSStore((s) => s.stationName);
   const orders = useKDSStore((s) => s.orders);
-  const isConnected = useKDSStore((s) => s.isConnected);
   const error = useKDSStore((s) => s.error);
+  const isConnected = useKDSStore((s) => s.isConnected);
   const readFailed = useKDSStore((s) => s.readFailed);
   const lastUpdatedAt = useKDSStore((s) => s.lastUpdatedAt);
   const cachedAt = useKDSStore((s) => s.cachedAt);
@@ -67,7 +67,10 @@ export function Station() {
   // A real failed read (readFailed, set by useBoardSync, not the shared error text) overrides the
   // lock: then the outage is true again.
   const lockOnly = !!licenceLocked && !readFailed;
-  const connectionLost = useConnectionLossAlert(ready && !lockOnly);
+  // WS down while the poll still answers is a working link: no loss alarm (the chip already follows the poll).
+  const wsConnected = useKDSStore((s) => s.wsConnected);
+  const linkUp = wsConnected || (lastUpdatedAt !== null && !readFailed);
+  const connectionLost = useConnectionLossAlert(ready && !lockOnly, linkUp);
 
   const liveOrders = ready
     ? orders.map((o) => {
