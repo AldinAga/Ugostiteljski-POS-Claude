@@ -1,0 +1,326 @@
+##############################################################################
+# Ugostiteljski POS - PRODUKCIJA na NAS-u iza Cloudflare Tunnel-a (projekat pos-prod)
+#
+# PRIMER, nije pokretan nigde. Struktura prati Admin Panel (infra/production) i staging
+# (infrastructure/nas/docker-compose.yml). Nema nijednog objavljenog porta: u kontejnere se
+# ulazi samo kroz tunel koji cloudflared otvara ka Cloudflare-u.
+# Tajne nisu u ovom fajlu; dolaze iz prod.env na serveru (vidi prod.env.example), mod 600.
+#
+# Pokretanje (na NAS-u, /volume1/docker/pos-prod):
+#   docker compose --env-file /volume1/docker/pos-prod/prod.env -f <repo>/infrastructure/production/docker-compose.yml up -d --remove-orphans
+#
+# Slike pravi README.md (docker build iz git archive, bez buildx), tag je sha commita:
+#   pos-api-prod, pos-worker-prod, pos-admin-prod, pos-kds-prod, pos-guest-prod, pos-owner-prod, pos-pos-prod.
+# Podmreza 172.30.100.0/24 mora biti slobodna na NAS-u (docker network ls, pa inspect).
+#
+# Dve mreze:
+#   edge - cloudflared i sve sto tunel dosize; ima izlaz napolje.
+#   data - internal: true, bez izlaza napolje; postgres, redis, cloud-api i cloud-worker.
+# Posledica: cloud-worker ne moze napolje (Expo push, e-mail relej). Do tada su PUSH_PROVIDER i
+# EMAIL_PROVIDER noop (podrazumevano) i radnik to belezi kao pravi neuspeh. Ko ukljuci pravi
+# provajder, mora radniku da doda mrezu edge.
+#
+# Pravila u Cloudflare nalogu (public hostname, podesava se tamo, ne ovde):
+#   pos.ald1n.com      -> http://172.30.100.13:3000   admin-web (restoran admin)
+#   kuhinja.ald1n.com  -> http://172.30.100.14:80     kds-web
+#   meni.ald1n.com     -> http://172.30.100.15:80     guest-web
+#   vlasnik.ald1n.com  -> http://172.30.100.16:80     owner-mobile-web
+#   api-pos.ald1n.com  -> http://172.30.100.12:3000   cloud-api (PUBLIC_BASE_URL)
+#   pos-web (172.30.100.17) u tunel NE ide: kasa je lokalna, bez javnog imena.
+#
+# U ovom fajlu nema ni site-gateway-a: on radi u restoranu, ne na NAS-u.
+##############################################################################
+name: pos-prod
+
+x-hardening: &hardening
+  security_opt: ['no-new-privileges:true']
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: '10m', max-file: '5' }
+
+x-node: &node
+  <<: [*hardening, *logging]
+  pull_policy: never
+  restart: unless-stopped
+  init: true
+
+x-spa: &spa
+  <<: [*hardening, *logging]
+  pull_policy: never
+  restart: unless-stopped
+  healthcheck: &spa-health
+    test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:80/healthz']
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+
+# POSTGRES_PASSWORD i REDIS_PASSWORD generisi kao hex: znakovi @ / : kvare URL.
+x-db-url: &db-url postgresql://postgres:${POSTGRES_PASSWORD:?postavi u prod.env}@postgres:5432/ugostiteljski_pos
+x-redis-url: &redis-url redis://:${REDIS_PASSWORD:?postavi u prod.env}@redis:6379/0
+
+services:
+  postgres:
+    <<: [*hardening, *logging]
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ugostiteljski_pos
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?postavi u prod.env}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d ugostiteljski_pos']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks: [data]
+
+  redis:
+    <<: [*hardening, *logging]
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?postavi u prod.env}
+      # redis-cli cita ovu promenljivu, pa healthcheck ne nosi lozinku u argv.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?postavi u prod.env}
+    # noreviction umesto staging-ovog allkeys-lru: BullMQ drzi redove u Redisu i eviction bi tiho brisao poslove.
+    # Preporuka BullMQ dokumentacije, nije proveravano na ovoj instalaciji.
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [data]
+
+  # check-env.sh se montira samo za citanje i zove sa `sh`, pa slici ne treba izmena ni bit izvrsavanja.
+  # Entrypoint je zamenjen jer ENTRYPOINT slike vec pokrece migrate.js, a provera mora da prethodi migraciji.
+  # Migracije se vrte ovde, pre nego sto server slusa (migrate.js drzi advisory lock i preskace primenjene
+  # zapise, pa ponovni start nije opasan). Neuspela migracija drzi healthcheck crvenim.
+  cloud-api:
+    <<: *node
+    image: pos-api-prod:${IMAGE_TAG:?postavi u prod.env}
+    working_dir: /app
+    entrypoint:
+      - sh
+      - -c
+      - sh /check-env.sh api && node /app/migrate.js && exec node dist/main.js
+    command: []
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    volumes:
+      - ./check-env.sh:/check-env.sh:ro
+      - api_uploads:/app/uploads
+    environment:
+      NODE_ENV: production
+      APP_ENV: production
+      LOG_LEVEL: info
+      PORT: '3000'
+      PUBLIC_BASE_URL: https://api-pos.ald1n.com
+      DATABASE_URL: *db-url
+      # Redis je obavezan. Aplikacija nema REQUIRE_REDIS; Redis je "ukljucen" kad je REDIS_URL postavljen,
+      # a odsustvo URL-a hvata check-env.sh (bez njega bi red obavestenja tiho presao na noop).
+      REDIS_URL: *redis-url
+      UPLOADS_DIR: /app/uploads
+      # U produkciji su obavezni i neprazni: JWT_SECRET, CSRF_SECRET, GUEST_QR_SECRET, EMPLOYEE_ASSERTION_PRIVATE_KEY
+      # (bootstrap/resolve-secrets.ts), uz PIN_LOOKUP_KEY (najmanje 32 znaka; menja se nikad, vidi staging).
+      JWT_SECRET: ${JWT_SECRET:?postavi u prod.env}
+      JWT_ACCESS_TTL_SECONDS: '900'
+      CSRF_SECRET: ${CSRF_SECRET:?postavi u prod.env}
+      GUEST_QR_SECRET: ${GUEST_QR_SECRET:?postavi u prod.env}
+      PIN_LOOKUP_KEY: ${PIN_LOOKUP_KEY:?postavi u prod.env}
+      AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
+      # Broj proxy skokova ciji se X-Forwarded-For veruje (cita se samo TRUST_PROXY_HOPS; TRUST_PROXY ne postoji u kodu).
+      # NEPOTVRDJENO za lanac Cloudflare -> cloudflared -> cloud-api/nginx. Sta znamo iz koda: nginx-spa.conf ne postavlja
+      # X-Forwarded-For (prosledjuje primljeno), a Cloudflare dopisuje adresu posetioca. Za putanju cloudflared -> cloud-api
+      # a verovatno i nginx -> cloud-api to znaci 1, ali da li cloudflared i Next rewrite admin-web-a dopisuju jos jedan skok
+      # nije izmereno. Previsok broj dozvoljava klijentu da sam odredi request.ip; prenizak je bezbedan (svi liče na isti
+      # unutrasnji izvor). Zato je podrazumevano 0 dok se ne izmeri (izmeriti: logovati request.ip za poznatog klijenta).
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
+      CORS_ORIGINS: https://pos.ald1n.com,https://kuhinja.ald1n.com,https://meni.ald1n.com,https://vlasnik.ald1n.com
+      PROXY_IDENTITY_ENFORCEMENT_ENABLED: 'true'
+      PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?postavi u prod.env}
+      # OTVORENO PITANJE: kasa je lokalna, pa nema javnog izvora. Ako je identitet postavljen, aplikacija trazi
+      # izvor (URL); stavi tacan lokalni izvor kase iz prod.env. Odluka vlasnika, nije potvrdjeno.
+      PROXY_IDENTITY_POS_WEB_ORIGIN: ${PROXY_IDENTITY_POS_WEB_ORIGIN:?postavi u prod.env (otvoreno pitanje, vidi README)}
+      PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?postavi u prod.env}
+      PROXY_IDENTITY_KDS_WEB_ORIGIN: https://kuhinja.ald1n.com
+      PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?postavi u prod.env}
+      PROXY_IDENTITY_ADMIN_WEB_ORIGIN: https://pos.ald1n.com
+      EMPLOYEE_ASSERTION_PRIVATE_KEY: ${EMPLOYEE_ASSERTION_PRIVATE_KEY:?postavi u prod.env}
+      EMPLOYEE_ASSERTION_KEY_ID: ${EMPLOYEE_ASSERTION_KEY_ID:-prod-assertion-key-1}
+      BUILD_VERSION: 0.0.1
+      BUILD_COMMIT: ${IMAGE_TAG}
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?postavi u prod.env}
+      # Veza ka Centralnom adminu: https je obavezan u produkciji, token kreira operater.
+      CENTRAL_ADMIN_URL: https://admin.ald1n.com
+      CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
+      # Opciono. Citaju ga modules/delivery (kljuc za sifrovanje podataka dostave), nije potvrdjeno da li je u produkciji obavezan.
+      DELIVERY_SECRET_ENCRYPTION_KEY: ${DELIVERY_SECRET_ENCRYPTION_KEY:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      LOGIN_BACKGROUND_URL: ${LOGIN_BACKGROUND_URL:-}
+      # FISCAL_PRODUCTION se u cloud stacku ne postavlja (cita ga site-gateway u restoranu).
+      # Naplata/fakturisanje i SEF: u kodu aplikacije nema promenljivih za njih (provereno pretragom), pa nema sta da se iskljuci.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/v1/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+    networks:
+      edge: { ipv4_address: 172.30.100.12 }
+      data: {}
+
+  cloud-worker:
+    <<: *node
+    image: pos-worker-prod:${IMAGE_TAG:?postavi u prod.env}
+    working_dir: /app
+    entrypoint:
+      - sh
+      - -c
+      - sh /check-env.sh worker && exec node dist/bootstrap.js
+    command: []
+    depends_on:
+      cloud-api: { condition: service_healthy }
+    volumes:
+      - ./check-env.sh:/check-env.sh:ro
+    environment:
+      NODE_ENV: production
+      APP_ENV: production
+      LOG_LEVEL: info
+      LOG_PRETTY: 'false'
+      HEALTH_PORT: '8081'
+      DATABASE_URL: *db-url
+      REDIS_URL: *redis-url
+      # Dok vlasnik ne odluci o mail provajderu, e-mail ostaje noop: radnik belezi pravi neuspeh, nista ne salje.
+      EMAIL_PROVIDER: noop
+      WEBHOOK_PROVIDER: noop
+      PUSH_PROVIDER: noop
+      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?postavi u prod.env}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8081/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks: [data]
+
+  # Restoran admin, javno https://pos.ald1n.com. NEXT_PUBLIC_API_URL je upisan u bundle pri gradnji (README).
+  admin-web:
+    <<: *node
+    image: pos-admin-prod:${IMAGE_TAG:?postavi u prod.env}
+    depends_on:
+      cloud-api: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?postavi u prod.env}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      edge: { ipv4_address: 172.30.100.13 }
+
+  # Kuhinja, javno https://kuhinja.ald1n.com. nginx-spa prosledjuje /api/backend/ i /ws/kds ka cloud-api:3000.
+  kds-web:
+    <<: *spa
+    image: pos-kds-prod:${IMAGE_TAG:?postavi u prod.env}
+    depends_on:
+      cloud-api: { condition: service_healthy }
+    environment:
+      PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?postavi u prod.env}
+    networks:
+      edge: { ipv4_address: 172.30.100.14 }
+
+  # Meni za goste, javno https://meni.ald1n.com. Anoniman po dizajnu, bez identiteta.
+  guest-web:
+    <<: *spa
+    image: pos-guest-prod:${IMAGE_TAG:?postavi u prod.env}
+    depends_on:
+      cloud-api: { condition: service_healthy }
+    networks:
+      edge: { ipv4_address: 172.30.100.15 }
+
+  # Vlasnik (Expo web izvoz), javno https://vlasnik.ald1n.com. Bearer prijava, bez identiteta.
+  owner-mobile-web:
+    <<: *spa
+    image: pos-owner-prod:${IMAGE_TAG:?postavi u prod.env}
+    depends_on:
+      cloud-api: { condition: service_healthy }
+    networks:
+      edge: { ipv4_address: 172.30.100.16 }
+
+  # Kasa je LOKALNA. Servis je u stacku, ali NE sme u Cloudflare tunel: nema pravila za 172.30.100.17
+  # i nema javnog imena. Dostupan je samo kontejnerima na mrezi edge.
+  pos-web:
+    <<: *spa
+    image: pos-pos-prod:${IMAGE_TAG:?postavi u prod.env}
+    depends_on:
+      cloud-api: { condition: service_healthy }
+    environment:
+      PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?postavi u prod.env}
+    networks:
+      edge: { ipv4_address: 172.30.100.17 }
+
+  # Tunel. Adresa .10 je cloudflared; .11 je rezervisana (drugi cloudflared ako zatreba) i ne koristi se.
+  cloudflared:
+    <<: [*hardening, *logging]
+    # Verzija zadata zadatkom (2026.12.2). Digest nije upisan: procitaj ga na Docker Hub-u pri deployu i dodaj @sha256.
+    image: cloudflare/cloudflared:2026.12.2
+    pull_policy: if_not_present
+    restart: unless-stopped
+    command: ['tunnel', '--no-autoupdate', '--metrics', '127.0.0.1:2000', 'run']
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?postavi u prod.env na serveru, nikad u repo}
+    healthcheck:
+      test: ['CMD', 'cloudflared', 'tunnel', '--metrics', '127.0.0.1:2000', 'ready'] # nije proveren
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    depends_on: [cloud-api, admin-web, kds-web, guest-web, owner-mobile-web]
+    networks:
+      edge: { ipv4_address: 172.30.100.10 }
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.100.0/24
+  data:
+    internal: true
+
+volumes:
+  pgdata:
+  redis_data:
+  api_uploads:
