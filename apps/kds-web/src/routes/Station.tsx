@@ -14,6 +14,7 @@ import { LicenceBanner } from '@/components/LicenceBanner';
 import { BackToTop } from '@/components/BackToTop';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
+import { isHardLock } from '@/utils/licenceLock';
 import styles from './Station.module.css';
 
 export function Station() {
@@ -57,7 +58,9 @@ export function Station() {
   }, [fullscreenOnStart, toggleFullscreen]);
 
   // Sinkronizuj board (WS + polling).
-  useBoardSync();
+  const { readRefused } = useBoardSync();
+  // The cloud served this board live and its last read was not refused or failed.
+  const boardLoaded = lastUpdatedAt !== null && !readFailed && !readRefused;
 
   const effectiveStationId = stationId;
   const ready = !!effectiveStationId && !!locationId;
@@ -72,19 +75,22 @@ export function Station() {
   const linkUp = wsConnected || (lastUpdatedAt !== null && !readFailed);
   const connectionLost = useConnectionLossAlert(ready && !lockOnly, linkUp);
 
-  const liveOrders = ready
-    ? orders.map((o) => {
-        const offset = elapsedBase ? (now - elapsedBase) / 1000 : 0;
-        return {
-          ...o,
-          elapsedSeconds: Math.max(0, o.elapsedSeconds + Math.floor(offset)),
-          items: o.items.map((it) => ({
-            ...it,
-            elapsedSeconds: Math.max(0, it.elapsedSeconds + Math.floor(offset)),
-          })),
-        };
-      })
-    : [];
+  // A blocked licence or none at all shows no board (owner's decision): only the banner's message.
+  const blocked = isHardLock(licenceLocked);
+  const liveOrders =
+    ready && !blocked
+      ? orders.map((o) => {
+          const offset = elapsedBase ? (now - elapsedBase) / 1000 : 0;
+          return {
+            ...o,
+            elapsedSeconds: Math.max(0, o.elapsedSeconds + Math.floor(offset)),
+            items: o.items.map((it) => ({
+              ...it,
+              elapsedSeconds: Math.max(0, it.elapsedSeconds + Math.floor(offset)),
+            })),
+          };
+        })
+      : [];
 
   const totalItems = liveOrders.reduce((acc, o) => acc + o.items.length, 0);
 
@@ -92,7 +98,7 @@ export function Station() {
     <div className={styles.page}>
       <NewOrderAnnouncer />
       <ConnectionLossBanner lost={connectionLost} />
-      <LicenceBanner now={now} />
+      <LicenceBanner now={now} boardLoaded={boardLoaded} />
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
           {!gateway && (
@@ -135,20 +141,24 @@ export function Station() {
       </header>
 
       <div className={styles.summaryBar}>
-        <span className={styles.summaryItem}>
-          Narudžbe: <strong>{liveOrders.length}</strong>
-        </span>
-        <span className={styles.summaryItem}>
-          Stavke: <strong>{totalItems}</strong>
-        </span>
+        {!blocked && (
+          <>
+            <span className={styles.summaryItem}>
+              Narudžbe: <strong>{liveOrders.length}</strong>
+            </span>
+            <span className={styles.summaryItem}>
+              Stavke: <strong>{totalItems}</strong>
+            </span>
+          </>
+        )}
         {error && <span className={styles.errorText}>{error}</span>}
         {/* Orders stay on screen while offline; this tells the kitchen how old they are. */}
-        {!isConnected && lastUpdatedAt !== null && (
+        {!blocked && !isConnected && lastUpdatedAt !== null && (
           <span className={styles.errorText} role="status">
             {staleLabel(lastUpdatedAt)}
           </span>
         )}
-        {cachedAt !== null && (
+        {!blocked && cachedAt !== null && (
           <span className={styles.warningText} role="status">
             {cacheTimeLabel(cachedAt)}
           </span>
@@ -172,7 +182,9 @@ export function Station() {
             </>
           )}
         </div>
-      ) : liveOrders.length === 0 && elapsedBase === null && (error || licenceLocked) ? (
+      ) : blocked ? null : liveOrders.length === 0 &&
+        elapsedBase === null &&
+        (error || licenceLocked) ? (
         // Nothing was ever loaded and the read fails: "no orders" would be a claim we cannot make.
         <div className={styles.empty}>
           <h2>Narudžbe trenutno nisu dostupne</h2>

@@ -8,6 +8,7 @@ import { registerApiRoutes } from './api/routes.js';
 import { registerAdminPage } from './api/admin-page.js';
 import { registerStickerPage } from './api/sticker-page.js';
 import { baseLinkInput, registerCloudLinkRoutes } from './api/cloud-link-routes.js';
+import { logHardLockAllowlist } from './components/hard-lock-allowlist-check.js';
 import os from 'node:os';
 import {
   applyCloudLink,
@@ -199,6 +200,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       }
     },
   });
+  logHardLockAllowlist(config, logger);
   const hardLockManager = new HardLockManager(
     config,
     {

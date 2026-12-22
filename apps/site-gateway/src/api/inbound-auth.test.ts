@@ -1,4 +1,5 @@
 import { PairingRequestStore } from '../components/pairing-requests.js';
+import { OutboxWorker } from '../components/outbox-worker.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -766,6 +767,57 @@ describe('outbox dead-letter admin', () => {
     expect(list.json().failed.find((r: { id: string }) => r.id === 'evt-dead-2').quarantined).toBe(
       true
     );
+  });
+
+  it('shows unfinished snapshot requests (they block re-pairing): count and order ids in /status, rows in /failed, no payload', async () => {
+    // The worker's constructor creates the table.
+    new OutboxWorker(h.db, { info() {}, warn() {}, error() {}, debug() {} } as any, {
+      syncEndpointUrl: 'https://cloud.example/sync/events',
+    });
+    const add = (eventId: string, orderId: string, doneAt: string | null, payload: string) =>
+      h.db
+        .prepare(
+          `INSERT INTO outbox_snapshot_requests
+             (event_id, order_id, event_type, aggregate_type, payload, status, outcome,
+              requested_at, done_at)
+           VALUES (?, ?, 'kds.item.bumped.offline', 'order', ?, 'accepted', 'delivered',
+                   '2026-12-22T08:00:00Z', ?)`
+        )
+        .run(eventId, orderId, payload, doneAt);
+    add('snap-1', 'order-snap-1', null, 'TOKEN-IN-PAYLOAD');
+    add('snap-2', 'order-snap-2', null, 'x');
+    add('snap-done', 'order-snap-done', '2026-12-22T00:00:00Z', 'x');
+
+    const pos = pairDevice(h.db, { id: 'dev-pos', tenantId: TENANT_A, locationId: LOCATION_A });
+    const status = await h.app.inject({
+      method: 'GET',
+      url: '/api/outbox/status',
+      headers: pos.headers,
+    });
+    expect(status.statusCode).toBe(200);
+    // Existing fields are unchanged, the new ones are added.
+    expect(status.json()).toMatchObject({ pending: 3, failed: 2, held: 0, quarantined: 0 });
+    expect(status.json().pendingSnapshotRequests).toBe(2);
+    expect(status.json().pendingSnapshotOrderIds.sort()).toEqual(['order-snap-1', 'order-snap-2']);
+    expect(status.body).not.toContain('TOKEN-IN-PAYLOAD');
+
+    const list = await h.app.inject({ method: 'GET', url: '/api/outbox/failed', headers: admin });
+    const { snapshotRequests } = list.json();
+    expect(snapshotRequests.count).toBe(2);
+    expect(snapshotRequests.requests.map((r: { orderId: string }) => r.orderId)).toEqual([
+      'order-snap-1',
+      'order-snap-2',
+    ]);
+    expect(snapshotRequests.requests[0]).toMatchObject({ eventId: 'snap-1', attempts: 0 });
+    expect(list.body).not.toContain('TOKEN-IN-PAYLOAD');
+
+    h.db.prepare("UPDATE outbox_snapshot_requests SET done_at = '2026-12-22T00:00:00Z'").run();
+    const after = await h.app.inject({
+      method: 'GET',
+      url: '/api/outbox/status',
+      headers: pos.headers,
+    });
+    expect(after.json()).toMatchObject({ pendingSnapshotRequests: 0, pendingSnapshotOrderIds: [] });
   });
 
   it('requeues every dead-lettered event for the admin token', async () => {

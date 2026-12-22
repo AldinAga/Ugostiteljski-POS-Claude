@@ -42,6 +42,32 @@ describe('guest request store', () => {
     get.mockReset();
   });
 
+  it.each([
+    ['sr', 'Poziv konobara trenutno nije dostupan. Obratite se osoblju.'],
+    ['en', 'Calling the waiter is not available right now. Please ask the staff.'],
+    [
+      'de',
+      'Den Kellner zu rufen ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
+    ],
+  ] as const)('a locked licence (402) says calling is unavailable, in %s', async (lang, text) => {
+    setLang(lang);
+    post.mockRejectedValue(
+      new AxiosError('x', 'ERR', undefined, undefined, {
+        status: 402,
+        statusText: '',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+        data: { code: 'licence_blocked', reason: 'suspended' },
+      })
+    );
+    await useGuestRequestStore.getState().send('call_waiter');
+    const s = useGuestRequestStore.getState();
+    expect(s.errorKeys.call_waiter).toBe('unavailable.request');
+    expect(s.errors.call_waiter).toBe(text);
+    expect(s.latest.call_waiter).toBeUndefined();
+    expect(JSON.stringify(s.errors)).not.toMatch(/licen|subscription|pretplat/i);
+  });
+
   it('idle -> open after a successful tap, with the per-type labels', async () => {
     post.mockResolvedValue(row({}));
     expect(

@@ -72,9 +72,13 @@ describe('KDS sync hooks wired to the outbox worker', () => {
 
   /** One worker poll; `answers` maps an order id to the cloud's reply for its events. */
   async function run(answers: Record<string, unknown>) {
-    const fetchMock = vi.fn(async (_u: string, init: any) =>
-      reply(answers[JSON.parse(init.body).aggregateId])
-    );
+    const fetchMock = vi.fn(async (_u: string, init: any) => {
+      const body = JSON.parse(init.body);
+      // Orders and items are not KDS events: the worker delivers them only on a valid ack.
+      if (body.eventType !== KDS_BUMP_EVENT_TYPE)
+        return reply({ status: 'accepted', eventId: body.eventId });
+      return reply(answers[body.aggregateId]);
+    });
     const hooks = createKdsSyncHooks({ db, logger, cloudOrders: { snapshot } as any });
     const worker = new OutboxWorker(
       db,

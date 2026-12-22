@@ -188,7 +188,7 @@ export function isHardLockOwnedKey(key: string): boolean {
   return key === LOCKED_AT_KEY || key === LAST_UNLOCKED_KEY;
 }
 
-const DEFAULT_ALLOWLIST = DEFAULT_HARD_LOCK_ACTIONS.split(',');
+export const DEFAULT_ALLOWLIST = DEFAULT_HARD_LOCK_ACTIONS.split(',');
 
 /**
  * The allow-list from ENTITLEMENT_HARD_LOCK_ACTIONS. Also the licence resolver's safe-mode set:
@@ -257,7 +257,7 @@ function isExemptRoute(method: string, path: string | null): boolean {
  * job whose type is unknown here, so they stay locked. The till never calls cloud-api's
  * POST /orders/:id/close (it pays through the gateway), so that route is not listed either.
  */
-const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
+export const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
   { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
   { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
   // A bill accepted before the lock still needs its fiscal receipt. The middleware cannot read the
