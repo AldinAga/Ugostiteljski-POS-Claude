@@ -24,9 +24,9 @@ overrides:
   '@react-native-community/cli-platform-android>fast-xml-parser': ^5.12.1
   '@react-native-community/cli-platform-apple>fast-xml-parser': ^5.12.1
   '@platform/fiscal-rs': file:vendor/platform/platform-fiscal-rs-0.1.2.tgz
-  '@platform/licensing': file:vendor/platform/platform-licensing-0.6.1.tgz
+  '@platform/licensing': file:vendor/platform/platform-licensing-0.7.1.tgz
   '@platform/onboarding': file:vendor/platform/platform-onboarding-0.1.0.tgz
-  '@platform/money': file:vendor/platform/platform-money-0.2.1.tgz
+  '@platform/money': file:vendor/platform/platform-money-0.3.0.tgz
   send@>=0.0.0 <0.19.0: '>=0.19.0 <1.0.0'
   js-yaml@>=4.0.0 <4.3.2: '>=4.3.2 <5.0.0'
   lodash@>=4.0.0 <4.18.0: '>=4.18.0 <5.0.0'
@@ -465,8 +465,8 @@ importers:
   apps/guest-web:
     dependencies:
       '@platform/money':
-        specifier: file:../../vendor/platform/platform-money-0.2.1.tgz
-        version: file:vendor/platform/platform-money-0.2.1.tgz
+        specifier: file:../../vendor/platform/platform-money-0.3.0.tgz
+        version: file:vendor/platform/platform-money-0.3.0.tgz
       axios:
         specifier: ^1.20.0
         version: 1.22.0
@@ -690,8 +690,8 @@ importers:
         specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.2.tgz
         version: file:vendor/platform/platform-fiscal-rs-0.1.2.tgz
       '@platform/money':
-        specifier: file:../../vendor/platform/platform-money-0.2.1.tgz
-        version: file:vendor/platform/platform-money-0.2.1.tgz
+        specifier: file:../../vendor/platform/platform-money-0.3.0.tgz
+        version: file:vendor/platform/platform-money-0.3.0.tgz
       '@pos/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
@@ -796,8 +796,8 @@ importers:
         specifier: file:../../vendor/platform/platform-fiscal-rs-0.1.2.tgz
         version: file:vendor/platform/platform-fiscal-rs-0.1.2.tgz
       '@platform/licensing':
-        specifier: file:../../vendor/platform/platform-licensing-0.6.1.tgz
-        version: file:vendor/platform/platform-licensing-0.6.1.tgz
+        specifier: file:../../vendor/platform/platform-licensing-0.7.1.tgz
+        version: file:vendor/platform/platform-licensing-0.7.1.tgz
       '@platform/onboarding':
         specifier: file:../../vendor/platform/platform-onboarding-0.1.0.tgz
         version: file:vendor/platform/platform-onboarding-0.1.0.tgz
@@ -4240,14 +4240,14 @@ packages:
     version: 0.1.2
     engines: {node: '>=20'}
 
-  '@platform/licensing@file:vendor/platform/platform-licensing-0.6.1.tgz':
-    resolution: {integrity: sha512-nw/whWzc4w4DGF+wYWJCT0/YV0eNSTdcDn5WFDWx/2YDrN12hsJl+WKHshkU6PwFWOezaWKS3ACyOPklafQYlw==, tarball: file:vendor/platform/platform-licensing-0.6.1.tgz}
-    version: 0.6.1
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.7.1.tgz':
+    resolution: {integrity: sha512-mjYUE56RsZeO4OkFYY0YhluQ0p5pgE3RRHXiF6lZ3cw6JJEyyFgCHITyYHhGaTWb4BAR/+bw76krk899dYZLeA==, tarball: file:vendor/platform/platform-licensing-0.7.1.tgz}
+    version: 0.7.1
     engines: {node: '>=20'}
 
-  '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz':
-    resolution: {integrity: sha512-gZMpVuFq9aYBOeGIYZixQZ+w/a/h1U4WQs8/JgfspleC8AjkKqAEB9BkwNBTD26+1HnXG0AwDYrxJwmfKOo8Ow==, tarball: file:vendor/platform/platform-money-0.2.1.tgz}
-    version: 0.2.1
+  '@platform/money@file:vendor/platform/platform-money-0.3.0.tgz':
+    resolution: {integrity: sha512-J4k+uCdWKovMogdtdz8VUdLycm1WAtwnIvfd1e2kMWe0YqiqS5AYX+ddDyUK5jcCm92ZICVhHWHylR2dBNJZ5w==, tarball: file:vendor/platform/platform-money-0.3.0.tgz}
+    version: 0.3.0
     engines: {node: '>=20'}
 
   '@platform/onboarding@file:vendor/platform/platform-onboarding-0.1.0.tgz':
@@ -15525,9 +15525,9 @@ snapshots:
 
   '@platform/fiscal-rs@file:vendor/platform/platform-fiscal-rs-0.1.2.tgz': {}
 
-  '@platform/licensing@file:vendor/platform/platform-licensing-0.6.1.tgz': {}
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.7.1.tgz': {}
 
-  '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz': {}
+  '@platform/money@file:vendor/platform/platform-money-0.3.0.tgz': {}
 
   '@platform/onboarding@file:vendor/platform/platform-onboarding-0.1.0.tgz': {}
 
