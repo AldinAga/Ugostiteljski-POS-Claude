@@ -54,6 +54,25 @@ const BOARD = {
   ],
 };
 
+const EXPO = {
+  orders: [
+    {
+      orderId: 'o7',
+      orderNumber: '17',
+      status: 'sent',
+      tableId: 't7',
+      tableName: 'Sto 7',
+      areaName: 'Sala',
+      stations: [],
+      overallState: 'QUEUED',
+      allReady: false,
+      oldestQueuedAt: iso(2),
+      allReadyAt: null,
+    },
+  ],
+};
+const STALE = /Nije uživo/;
+
 type Lock = 'blocked' | 'none';
 const LOCK = {
   blocked: {
@@ -81,14 +100,31 @@ const LOCK = {
 
 /** What the mock cloud answers; flipped by the tests mid-run. */
 interface Cloud {
-  /** 'ok' 200, a lock's 402, or 'down' (a network failure: the SW falls back to its cache). */
+  /** /kds/board and /kds/expo: 'ok' 200, a lock's 402, or 'down' (a network failure). */
   board: 'ok' | Lock | 'down';
   /** /licence/status: VALID, a lock's status, or 'down'. */
   status: 'valid' | Lock | 'down';
+  /** /auth/me: the session, or 'down' (a network failure, as in a real outage). */
+  auth: 'ok' | 'down';
   boardReads: number;
   /** Board reads the service worker itself made (so they went through runtimeCaching). */
   swBoardReads: number;
+  expoReads: number;
+  swExpoReads: number;
+  authReads: number;
 }
+
+const newCloud = (over: Partial<Cloud> = {}): Cloud => ({
+  board: 'ok',
+  status: 'valid',
+  auth: 'ok',
+  boardReads: 0,
+  swBoardReads: 0,
+  expoReads: 0,
+  swExpoReads: 0,
+  authReads: 0,
+  ...over,
+});
 
 async function mockCloud(context: BrowserContext, page: Page, cloud: Cloud) {
   await page.addInitScript(() => {
@@ -99,6 +135,9 @@ async function mockCloud(context: BrowserContext, page: Page, cloud: Cloud) {
   });
   await context.route('**/api/backend/**', async (route) => {
     const url = route.request().url();
+    if (url.includes('/auth/me')) cloud.authReads += 1;
+    // 'down' is a real outage: every /api read fails, /auth/me included.
+    if (cloud.auth === 'down') return route.abort('internetdisconnected');
     if (url.includes('/auth/me')) {
       return route.fulfill(
         json(200, {
@@ -146,6 +185,13 @@ async function mockCloud(context: BrowserContext, page: Page, cloud: Cloud) {
       if (cloud.board !== 'ok') return route.fulfill(json(402, LOCK[cloud.board].refusal));
       return route.fulfill(json(200, BOARD));
     }
+    if (url.includes('/kds/expo')) {
+      cloud.expoReads += 1;
+      if (route.request().serviceWorker()) cloud.swExpoReads += 1;
+      if (cloud.board === 'down') return route.abort('internetdisconnected');
+      if (cloud.board !== 'ok') return route.fulfill(json(402, LOCK[cloud.board].refusal));
+      return route.fulfill(json(200, EXPO));
+    }
     return route.fulfill(json(200, {}));
   });
 }
@@ -161,47 +207,165 @@ const swHasBoard = async (page: Page) =>
 
 const banner = (page: Page) => page.getByTestId('licence-banner');
 
-/** Opens the station and waits until the SW controls the page. */
-async function openStation(page: Page) {
-  await page.goto('/');
-  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
-  await page.getByRole('link', { name: /Kuhinja/ }).click();
+/**
+ * One more /api read through the SW, waited for until it is in the cache. Cache writes land in
+ * request order, so once this one is there every earlier board/expo read had its chance.
+ */
+async function sentinelCached(page: Page) {
+  await page.evaluate(() => fetch('/api/backend/kds/sw-sentinel'));
+  await expect
+    .poll(async () => ((await swCacheUrls(page)) ?? []).some((u) => u.includes('/sw-sentinel')))
+    .toBe(true);
 }
 
-/** Reload, then wait for one more board read so the screen has acted on its answer. */
-async function reloadAndRead(page: Page, cloud: Cloud) {
-  const before = cloud.boardReads;
+/** Opens a screen ('Kuhinja' station or 'Expo') and waits until the SW controls the page. */
+async function openScreen(page: Page, link: RegExp = /Kuhinja/) {
+  await page.goto('/');
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await page.getByRole('link', { name: link }).click();
+}
+const openStation = (page: Page) => openScreen(page);
+const openExpo = (page: Page) => openScreen(page, /^Expo$/);
+
+/** Reload, then wait for one more board (or expo) read so the screen has acted on its answer. */
+async function reloadAndRead(
+  page: Page,
+  cloud: Cloud,
+  reads: 'boardReads' | 'expoReads' = 'boardReads'
+) {
+  const before = cloud[reads];
   await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
-  await expect.poll(() => cloud.boardReads).toBeGreaterThan(before);
+  await expect.poll(() => cloud[reads]).toBeGreaterThan(before);
   await page.waitForTimeout(1000);
 }
 
-test('(A) pravi service worker: /api odgovori idu u kds-session-api-v2, tabla nikad', async ({
+test('(A) pravi service worker: /api odgovori idu u kds-session-api-v2, tabla i expo nikad', async ({
   context,
   page,
 }) => {
-  const cloud: Cloud = { board: 'ok', status: 'valid', boardReads: 0, swBoardReads: 0 };
+  const cloud = newCloud();
   await mockCloud(context, page, cloud);
   await openStation(page);
   await expect(page.getByText('Sto 4')).toBeVisible();
-
   // The WS has no backend, so the 3 s poll runs; each read now goes through the SW.
   await expect.poll(() => cloud.swBoardReads).toBeGreaterThan(1);
-  // Expo has the same lock and the same NetworkOnly rule; the screen is not opened, one read is enough.
-  await page.evaluate(() => fetch('/api/backend/kds/expo?locationId=loc-mock'));
-  // The SW's API cache is live (other /api reads are in it), board and expo reads are not.
-  await expect.poll(async () => ((await swCacheUrls(page)) ?? []).length).toBeGreaterThan(0);
+
+  // The expo screen itself, so its reads are the app's own, through the same SW.
+  await page.getByRole('link', { name: 'Nazad na stanice' }).click();
+  await page.getByRole('link', { name: /^Expo$/ }).click();
+  await expect(page.getByText('Sto 7')).toBeVisible();
+  await expect.poll(() => cloud.swExpoReads).toBeGreaterThan(1);
+
+  await sentinelCached(page);
   const urls = (await swCacheUrls(page)) ?? [];
   expect(urls.filter((u) => /\/kds\/(board|expo)/.test(u))).toEqual([]);
 });
+
+// Control for (B) and (C): the same offline restart with no lock brings the board back as the
+// labelled snapshot. So a hidden board there is the lock's doing, not a flow that shows nothing.
+// /auth/me still answers here; with it down too the screen never gets this far, see (D).
+for (const screen of ['board', 'expo'] as const) {
+  test(`(B0) bez lock-a: ${screen} posle reload-a bez mreže je označeni snimak`, async ({
+    context,
+    page,
+  }) => {
+    const cloud = newCloud();
+    const order = screen === 'board' ? 'Sto 4' : 'Sto 7';
+    await mockCloud(context, page, cloud);
+    await (screen === 'board' ? openStation(page) : openExpo(page));
+    await expect(page.getByText(order)).toBeVisible();
+    await expect(page.getByText(STALE)).toBeHidden();
+
+    cloud.board = 'down';
+    cloud.status = 'down';
+    await reloadAndRead(page, cloud, screen === 'board' ? 'boardReads' : 'expoReads');
+    await expect(page.getByText(order)).toBeVisible();
+    await expect(page.getByText(STALE)).toBeVisible();
+  });
+}
+
+// What a cook sees after a FULL outage restart on the cloud build: /auth/me fails with the rest.
+// The cloud session is an HttpOnly cookie and nothing about it is kept in the browser, so an
+// unanswered /auth/me cannot be told from no session: the screen goes to /login and the saved
+// snapshot is not shown. Kept as-is on purpose: letting the screen past /login on a failed probe
+// would need a session marker in storage that an expired or revoked cookie cannot clear while
+// offline. (B0) is the control. The phases of (B) and (C) "with the network gone" keep /auth/me
+// answering, so they test the caches, not a real outage.
+for (const cut of ['abort', 'setOffline'] as const) {
+  test(`(D) ${cut}: pun prekid mreže, reload sa važećom licencom vodi na /login, snimak se ne vidi`, async ({
+    context,
+    page,
+  }) => {
+    const cloud = newCloud();
+    await mockCloud(context, page, cloud);
+    await openStation(page);
+    await expect(page.getByText('Sto 4')).toBeVisible();
+    await expect(banner(page)).toBeHidden();
+    // The labelled snapshot is on this screen, ready for an offline restart.
+    expect(
+      await page.evaluate(() =>
+        Object.keys(localStorage).some((k) => k.startsWith('kds_board_cache:'))
+      )
+    ).toBe(true);
+
+    const authBefore = cloud.authReads;
+    // abort: every /api read, /auth/me included, fails at the mock. setOffline: the browser's own
+    // offline switch with the mock removed. Measured on 1.62.1: context.route is still hit under
+    // setOffline(true), so offline alone with the mock in place restores the board as if online.
+    if (cut === 'abort') {
+      cloud.auth = 'down';
+      cloud.board = 'down';
+      cloud.status = 'down';
+    } else {
+      await context.unrouteAll({ behavior: 'wait' });
+      await context.setOffline(true);
+    }
+    await page.reload();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole('heading', { name: 'Kuhinjski ekran' })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveText('Provjera sesije nije uspjela.');
+    await expect(page.getByText('Sto 4')).toBeHidden();
+    await expect(page.getByText(STALE)).toBeHidden();
+    // The probe was really made (and failed), not skipped.
+    if (cut === 'abort') expect(cloud.authReads).toBeGreaterThan(authBefore);
+    // Offline for real: the same probe through the SW is a network error, not the preview
+    // server's 500 (its proxy has no backend), which would also land on /login.
+    else
+      expect(
+        await page.evaluate(() =>
+          fetch('/api/backend/auth/me').then(
+            (r) => r.status,
+            () => 'neterr'
+          )
+        )
+      ).toBe('neterr');
+  });
+}
+
+for (const lock of ['blocked', 'none'] as const) {
+  test(`(E) ${lock}: expo pod lock-om ne prikazuje narudžbe ni sa 200 odgovorom`, async ({
+    context,
+    page,
+  }) => {
+    // Expo answers 200 with an order; only the status says locked. (A) is the unlocked control.
+    const cloud = newCloud({ status: lock });
+    await mockCloud(context, page, cloud);
+    await openExpo(page);
+    await expect(banner(page)).toHaveText(LOCK[lock].text);
+    const seen = cloud.expoReads;
+    await expect.poll(() => cloud.expoReads).toBeGreaterThan(seen);
+    await page.waitForTimeout(1000);
+    await expect(page.getByText('Sto 7')).toBeHidden();
+  });
+}
 
 for (const lock of ['blocked', 'none'] as const) {
   test(`(B) ${lock}: 402 briše SW keš, posle reload-a tabla se ne vraća ni iz SW-a ni iz localStorage-a`, async ({
     context,
     page,
   }) => {
-    const cloud: Cloud = { board: 'ok', status: 'valid', boardReads: 0, swBoardReads: 0 };
+    const cloud = newCloud();
     await mockCloud(context, page, cloud);
     await openStation(page);
     await expect(page.getByText('Sto 4')).toBeVisible();
@@ -246,7 +410,7 @@ for (const lock of ['blocked', 'none'] as const) {
     context,
     page,
   }) => {
-    const cloud: Cloud = { board: 'ok', status: lock, boardReads: 0, swBoardReads: 0 };
+    const cloud = newCloud({ status: lock });
     await mockCloud(context, page, cloud);
     await openStation(page);
     await expect(banner(page)).toHaveText(LOCK[lock].text);
