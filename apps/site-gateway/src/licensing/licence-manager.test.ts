@@ -328,6 +328,8 @@ describe('revoked installation (Review Focus 5)', () => {
   it('the count rule is implied by gap and span: two verdicts cannot span an hour, three can', () => {
     expect(REVOCATION_MAX_GAP_MS).toBeLessThanOrEqual(REVOCATION_CONFIRM_SPAN_MS);
     expect(2 * REVOCATION_MAX_GAP_MS).toBeGreaterThan(REVOCATION_CONFIRM_SPAN_MS);
+    // A change detector, not a guard: it only notices the constant being edited. The gap and span
+    // rules above are what keep a short streak from locking.
     expect(REVOCATION_CONFIRM_COUNT).toBe(3);
   });
 
@@ -461,6 +463,34 @@ describe('revoked installation (Review Focus 5)', () => {
     nowMs += 90 * MIN;
     await g.licence.heartbeat();
     expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  // licence-client.ts turns a 4xx into a refusal (which resets the count) only when the body has a
+  // string `code`; anything else, a 429 without one or a 5xx, is "parent unavailable" and leaves it.
+  it.each([
+    ['429 with a string code', 429, { code: 'too_many_requests', message: 'slow down' }, null],
+    ['429 without a code', 429, { message: 'slow down' }, { count: 2 }],
+    ['503 without a code', 503, { message: 'maintenance' }, { count: 2 }],
+  ])('%s: the count after it', async (_name, status, body, expected) => {
+    let answer = false;
+    const g = gateway({
+      fetchImpl: (async (input: any, init: any) =>
+        answer
+          ? new Response(JSON.stringify(body), {
+              status,
+              headers: { 'content-type': 'application/json' },
+            })
+          : double.fetch(input, init)) as typeof fetch,
+    });
+    expect(await g.licence.activate(double.issueActivationCode())).toMatchObject({ ok: true });
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    answer = true;
+    await g.licence.heartbeat();
+    if (expected) expect(g.store.getRevocationVerdicts()).toMatchObject(expected);
+    else expect(g.store.getRevocationVerdicts()).toBeNull();
   });
 
   it('a database error on the counter neither crashes nor unlocks early; the count goes on in memory', async () => {
