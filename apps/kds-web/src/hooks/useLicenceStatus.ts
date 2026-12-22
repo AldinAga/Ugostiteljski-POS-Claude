@@ -31,11 +31,17 @@ export function useLicenceStatus(now: number): void {
       // lift a block the cloud has since refused with.
       if (request !== lastRequest.current) return;
       if (useKDSStore.getState().licenceLockSeq !== lockSeq) return;
-      const lock = licenceLockFromStatus((body as { state?: unknown } | null)?.state);
+      const { state, reason } = (body ?? {}) as { state?: unknown; reason?: unknown };
+      const lock = licenceLockFromStatus(state, reason);
       if (lock === undefined) return;
-      // The status has no name for a blocked licence (the cloud reports it as EXPIRED), so a
-      // 402 that said "blocked" is more precise than EXPIRED/NONE.
-      if (lock !== null && useKDSStore.getState().licenceLocked === 'blocked') return;
+      // A cloud older than #341 sends no reason and reports a block as EXPIRED/NONE, so there a
+      // 402 that said "blocked" is more precise. With a reason the status is authoritative.
+      if (
+        lock !== null &&
+        (reason === undefined || reason === null) &&
+        useKDSStore.getState().licenceLocked === 'blocked'
+      )
+        return;
       setLicenceLocked(lock);
     } catch {
       /* unknown is not expired */

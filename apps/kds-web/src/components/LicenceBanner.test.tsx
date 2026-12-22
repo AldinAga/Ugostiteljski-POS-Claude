@@ -20,7 +20,7 @@ const bannerText = () => banner().textContent;
 const EXPIRED_READABLE =
   'Licenca je istekla. Postojeće narudžbe možete pregledati i završavati; nove narudžbe i izmene su zaključane.';
 const EXPIRED_UNREAD = 'Licenca je istekla. Obratite se podršci.';
-const NONE = 'Licenca nije aktivirana. Obratite se podršci.';
+const NONE = 'Nema aktivne licence. Obratite se podršci.';
 const BLOCKED = 'Licenca je blokirana. Obratite se podršci.';
 
 describe('LicenceBanner', () => {

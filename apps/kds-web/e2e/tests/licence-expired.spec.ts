@@ -22,9 +22,16 @@ const UNREAD_TEXT = 'Licenca je istekla. Obratite se podršci.';
 const BLOCKED_TEXT = 'Licenca je blokirana. Obratite se podršci.';
 const EXPIRED_402 = {
   statusCode: 402,
-  message: 'Subscription expired',
+  message: 'Licenca je istekla.',
+  error: 'Payment Required',
   code: 'subscription_expired',
+  reason: 'expired',
 };
+/** The 402 the cloud sends for a code (#341): a block carries its own reason. */
+const refusal = (code?: string) =>
+  code === 'licence_blocked'
+    ? { ...EXPIRED_402, message: 'Licenca je blokirana.', code, reason: 'suspended' }
+    : { ...EXPIRED_402, code: code ?? EXPIRED_402.code };
 
 /** The always-mounted licence banner: a polite status region, not an alert. */
 const banner = (page: Page) => page.getByTestId('licence-banner');
@@ -33,6 +40,8 @@ async function mockExpiredKitchen(
   page: Page,
   opts: {
     statusExpired: boolean;
+    /** /licence/status reason under EXPIRED (default expired); a suspended licence is EXPIRED too. */
+    statusReason?: string;
     boardRefused?: { on: boolean };
     /** Held bump: answered only once this resolves, so the optimistic state can be seen. */
     bumpGate?: Promise<void>;
@@ -74,17 +83,21 @@ async function mockExpiredKitchen(
     }
     if (url.includes('/bump')) {
       await opts.bumpGate;
-      return route.fulfill(json(402, { ...EXPIRED_402, code: opts.bumpCode ?? EXPIRED_402.code }));
+      return route.fulfill(json(402, refusal(opts.bumpCode)));
     }
     if (url.includes('/licence/status')) {
-      return route.fulfill(json(200, { state: opts.statusExpired ? 'EXPIRED' : 'VALID' }));
+      return route.fulfill(
+        json(
+          200,
+          opts.statusExpired
+            ? { state: 'EXPIRED', reason: opts.statusReason ?? 'expired' }
+            : { state: 'VALID', reason: null }
+        )
+      );
     }
     if (url.includes('/kds/board')) {
       if (opts.boardFrozen?.on) return new Promise<void>(() => {});
-      if (opts.boardRefused?.on)
-        return route.fulfill(
-          json(402, { ...EXPIRED_402, code: opts.boardCode ?? EXPIRED_402.code })
-        );
+      if (opts.boardRefused?.on) return route.fulfill(json(402, refusal(opts.boardCode)));
       const item = {
         id: 'it-1',
         productName: 'Gulaš',
@@ -189,7 +202,7 @@ test('istekla licenca (402 na bump-u, status VALID): baner se pojavi tek posle o
 test('blokirana licenca (402 licence_blocked na bump-u): tabla nestaje i ne vraća se posle reload-a', async ({
   page,
 }) => {
-  // The cloud reports a blocked licence as EXPIRED in /licence/status; the 402 code is the precise one.
+  // The status reads EXPIRED + expired until the bump: the 402 alone must block.
   const boardRefused = { on: false };
   await mockExpiredKitchen(page, {
     statusExpired: true,
@@ -217,6 +230,26 @@ test('blokirana licenca (402 licence_blocked na bump-u): tabla nestaje i ne vra�
   await expect(page.getByText('Sto 4')).toBeHidden();
   await expect(page.getByText(/Poslednje stanje/)).toBeHidden();
   expect(await savedBoards()).toEqual([]);
+});
+
+test('suspendovana licenca (status EXPIRED + reason suspended): tabla se sakrije, bez obećanja pregleda', async ({
+  page,
+}, info) => {
+  await mockExpiredKitchen(page, {
+    statusExpired: true,
+    statusReason: 'suspended',
+    boardRefused: { on: true },
+    boardCode: 'licence_blocked',
+  });
+  await page.goto('/kuhinja/');
+  await page.getByRole('link', { name: /Kuhinja/ }).click();
+
+  await expect(banner(page)).toHaveText(BLOCKED_TEXT);
+  await expect(page.getByText('Sto 4')).toBeHidden();
+  await expect(page.getByText(/pregledati/)).toBeHidden();
+  if (info.project.name === '1280x800') {
+    await page.screenshot({ path: join(SHOTS, 'licenca-blokirana-status.png') });
+  }
 });
 
 test('istekla licenca: 402 na čitanju boarda posle reload-a prikazuje sačuvano stanje bez obećanja', async ({

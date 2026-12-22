@@ -197,17 +197,20 @@ describe('useExpoSync under the licence lock (402)', () => {
     expect(result.current.orders.map((o) => o.orderId)).toEqual(['B']);
   });
 
-  it('a 402 that names no licence lock brings back no saved snapshot and sets no lock', async () => {
+  it.each([
+    ['without a code', { response: { status: 402, data: {} } }, null],
+    ['with an unknown code', refused('module_not_enabled'), 'blocked'],
+  ])('a 402 %s brings back no saved snapshot', async (_, err, lock) => {
     useAuthStore.setState({ user: { tenantId: 't1' } as never });
     get.mockResolvedValueOnce(feed('A'));
     const first = renderHook(() => useExpoSync('loc-1'));
     await act(async () => Promise.resolve());
     first.unmount();
 
-    get.mockRejectedValue(refused('module_not_enabled'));
+    get.mockRejectedValue(err);
     const { result } = renderHook(() => useExpoSync('loc-1'));
     await act(async () => Promise.resolve());
-    expect(useKDSStore.getState().licenceLocked).toBeNull();
+    expect(useKDSStore.getState().licenceLocked).toBe(lock);
     expect(result.current.orders).toEqual([]);
     expect(result.current.cachedAt).toBeNull();
   });
