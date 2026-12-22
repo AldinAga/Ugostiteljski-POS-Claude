@@ -1,0 +1,128 @@
+import { createHash } from 'node:crypto';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  registerSchedule,
+  removeLegacyRepeatables,
+  type ScheduleQueue,
+  type ScheduleSpec,
+} from './schedules.js';
+
+interface Entry {
+  key: string;
+  /** Present only for schedulers: BullMQ writes the iteration count for them alone. */
+  iterationCount?: number;
+}
+
+type FakeQueue = ScheduleQueue & {
+  removed: string[];
+  upserts: Array<{ id: string; repeat: unknown; template: unknown }>;
+};
+
+// A small double standing in for the Queue methods the module uses; the cast is the price of not
+// constructing a real Queue (which opens a Redis connection). Both lists read the one entry
+// array, as BullMQ does with its shared repeat set.
+function fakeQueue(entries: Entry[]): FakeQueue {
+  const removed: string[] = [];
+  const upserts: Array<{ id: string; repeat: unknown; template: unknown }> = [];
+  return {
+    removed,
+    upserts,
+    getRepeatableJobs: vi.fn(async () => entries.map((e) => ({ key: e.key }))),
+    getJobSchedulers: vi.fn(async () =>
+      entries.map((e) => ({ key: e.key, iterationCount: e.iterationCount }))
+    ),
+    removeRepeatableByKey: vi.fn(async (key: string) => {
+      removed.push(key);
+      return true;
+    }),
+    upsertJobScheduler: vi.fn(async (id: string, repeat: unknown, template: unknown) => {
+      upserts.push({ id, repeat, template });
+      return {};
+    }),
+  } as unknown as FakeQueue;
+}
+
+const spec: ScheduleSpec = {
+  id: 'crash-report-prune-daily',
+  pattern: '0 3 * * *',
+  name: 'crash-report:prune',
+  data: { type: 'crash-report:prune' },
+  opts: { removeOnComplete: true, removeOnFail: 100 },
+};
+
+// Real BullMQ 5 legacy forms: the concatenated key (name:id:endDate:tz:pattern, so a name that
+// holds a colon adds more) and the md5 hash newer 5.x versions store instead.
+const concatKey = 'crash-report:prune:crash-report-prune-daily:::0 3 * * *';
+const hashKey = createHash('md5').update(concatKey).digest('hex');
+
+describe('removeLegacyRepeatables', () => {
+  it('removes legacy repeats of both key shapes and keeps schedulers, whatever their id looks like', async () => {
+    const queue = fakeQueue([
+      { key: concatKey },
+      { key: hashKey },
+      { key: 'crash-report-prune-daily', iterationCount: 4 },
+      { key: 'a:b:c:d:e:f-id-with-colons', iterationCount: 0 },
+    ]);
+
+    const count = await removeLegacyRepeatables(queue);
+
+    expect(count).toBe(2);
+    expect(queue.removed).toEqual([concatKey, hashKey]);
+  });
+
+  it('does nothing when only schedulers are left (the second start)', async () => {
+    const queue = fakeQueue([
+      { key: 'crash-report-prune-daily', iterationCount: 1 },
+      { key: 'owner-daily-summary', iterationCount: 0 },
+    ]);
+
+    expect(await removeLegacyRepeatables(queue)).toBe(0);
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it('lets a failed removal propagate instead of carrying on with a repeat BullMQ 6 cannot read', async () => {
+    const queue = fakeQueue([{ key: concatKey }]);
+    vi.mocked(queue.removeRepeatableByKey).mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(removeLegacyRepeatables(queue)).rejects.toThrow('redis down');
+  });
+});
+
+describe('registerSchedule', () => {
+  it('clears legacy repeats first, then upserts the scheduler with the literal pattern', async () => {
+    const queue = fakeQueue([{ key: concatKey }]);
+    const order: string[] = [];
+    vi.mocked(queue.removeRepeatableByKey).mockImplementation(async () => {
+      order.push('remove');
+      return true;
+    });
+    vi.mocked(queue.upsertJobScheduler).mockImplementation(async () => {
+      order.push('upsert');
+      return {} as never;
+    });
+
+    await registerSchedule(queue, spec);
+
+    expect(order).toEqual(['remove', 'upsert']);
+    expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
+      'crash-report-prune-daily',
+      { pattern: '0 3 * * *' },
+      { name: 'crash-report:prune', data: { type: 'crash-report:prune' }, opts: spec.opts }
+    );
+  });
+
+  it('does not upsert when the cleanup failed', async () => {
+    const queue = fakeQueue([{ key: concatKey }]);
+    vi.mocked(queue.removeRepeatableByKey).mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(registerSchedule(queue, spec)).rejects.toThrow('redis down');
+    expect(queue.upsertJobScheduler).not.toHaveBeenCalled();
+  });
+
+  it('lets a failed upsert propagate, so startup crash-loops instead of running unscheduled', async () => {
+    const queue = fakeQueue([]);
+    vi.mocked(queue.upsertJobScheduler).mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(registerSchedule(queue, spec)).rejects.toThrow('redis down');
+  });
+});
