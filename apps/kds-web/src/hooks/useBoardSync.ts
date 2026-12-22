@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useWebSocket } from '@/hooks/useWebSocket';
@@ -9,6 +9,7 @@ import { logger } from '@/utils/logger';
 import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
 import { BoardResponse } from '@/types/kds';
+import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
 // apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
@@ -35,6 +36,8 @@ export function useBoardSync(): void {
   const wsConnected = useKDSStore((s) => s.wsConnected);
   const setBoard = useKDSStore((s) => s.setBoard);
   const setError = useKDSStore((s) => s.setError);
+  // Keyed on the read itself, not the licence flag: a refused bump must not throttle a board that still loads.
+  const [readRefused, setReadRefused] = useState(false);
   const autoRefreshInterval = useSettingsStore((s) => s.autoRefreshInterval);
   const soundEnabled = useSettingsStore((s) => s.soundEnabled);
 
@@ -62,7 +65,18 @@ export function useBoardSync(): void {
       const board = await boardApi.get(lid, sid);
       if (seq !== snapshotSeqRef.current) return;
       setBoardRef.current(board);
+      setReadRefused(false);
     } catch (err) {
+      const store = useKDSStore.getState();
+      // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
+      if (store.orders.length === 0 && store.lastUpdatedAt === null) store.restoreCachedBoard();
+      const lock = licenceLockOf(err);
+      if (lock) {
+        // Not an outage: the cloud refuses reads, so keep what is on screen and stop the 3 s retry loop.
+        store.setLicenceLocked(lock);
+        setReadRefused(true);
+        return;
+      }
       logger.warn('Učitavanje board-a nije uspjelo', err);
       setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
       // With the WS down the poll is the only feed. Its earlier success left isConnected true, so
@@ -100,9 +114,11 @@ export function useBoardSync(): void {
   // Polling: slow safety net while WS is up, fast fallback while it's down.
   const pollInterval = !active
     ? null
-    : wsConnected
-      ? autoRefreshInterval
-      : FALLBACK_POLL_INTERVAL_MS;
+    : readRefused
+      ? LICENCE_LOCK_POLL_INTERVAL_MS
+      : wsConnected
+        ? autoRefreshInterval
+        : FALLBACK_POLL_INTERVAL_MS;
   useInterval(() => {
     if (active) void fetchBoard();
   }, pollInterval);

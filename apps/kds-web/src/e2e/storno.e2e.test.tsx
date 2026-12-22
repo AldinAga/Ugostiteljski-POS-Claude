@@ -16,6 +16,10 @@ const requests: InternalAxiosRequestConfig[] = [];
 const originalAdapter = client.defaults.adapter;
 
 const adapter: AxiosAdapter = async (config) => {
+  // The licence banner reads this on mount; it is not a poll, so it must not skew the request counts.
+  if (config.url === '/licence/status') {
+    return { data: { state: 'VALID' }, status: 200, statusText: 'OK', headers: {}, config };
+  }
   requests.push(config);
   const data = replies.length > 0 ? replies.shift()! : last;
   last = data;

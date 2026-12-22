@@ -60,6 +60,11 @@ export async function registerPush(d: PushDeps): Promise<PushStatus> {
     switch (classifyApiError(err)) {
       case 'not_entitled':
         return { state: 'not_entitled' };
+      case 'licence_locked':
+        return {
+          state: 'error',
+          reason: 'licenca je istekla ili nije aktivna, obaveštenja su zaključana',
+        };
       case 'forbidden':
         return { state: 'error', reason: 'nalog nema dozvolu za obaveštenja' };
       case 'offline':

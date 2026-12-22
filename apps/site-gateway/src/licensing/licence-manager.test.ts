@@ -1,14 +1,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createPrivateKey, sign } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_MEMORY,
   acceptKeySet,
+  canonicalize,
   evaluateLicense,
   generateSigningKeyPair,
   signKeySet,
+  toBase64Url,
 } from '@platform/licensing';
 import { runMigrations } from '../database/migrate.js';
 import { ParentDouble } from '../test-support/parent-double.js';
@@ -879,6 +882,40 @@ describe('a bare { issued_at, keys } pin after a key change', () => {
     expect(verdict(revoked, b).state).toBe('VALID');
     expect(verdict(revoked, a)).toMatchObject({ state: 'INVALID', reason: 'unknown_key' });
   });
+
+  it('keeps a retired key retired: the pin is returned as given, nothing is reopened', () => {
+    double.rotateKey();
+    const pin = bare(double.latestKeySetEnvelope()) as { issued_at: string; keys: any[] };
+    expect(pin.keys.some((k: any) => k.active_until !== null)).toBe(true);
+    expect(parseRootKeySet(JSON.stringify(pin))).toEqual(pin);
+  });
+
+  it('refuses a pin whose every key is retired, so no later set could ever be accepted', () => {
+    double.rotateKey();
+    const pin = bare(double.latestKeySetEnvelope()) as { issued_at: string; keys: any[] };
+    const allRetired = {
+      ...pin,
+      keys: pin.keys.map((k) => ({ ...k, active_until: k.active_until ?? pin.issued_at })),
+    };
+    expect(() => parseRootKeySet(JSON.stringify(allRetired))).toThrow(/nema otvorenog ključa/);
+  });
+});
+
+describe('main.ts hands the pin outcome to the LicenceManager', () => {
+  // Structural check, not a boot: bootstrap() needs the database, the network and the process.
+  // It fails when the call is deleted or either value stops being passed on.
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.ts'), 'utf8');
+  const options = main.slice(main.indexOf('new LicenceManager({'));
+  const block = options.slice(0, options.indexOf('});'));
+
+  it('reads the pin with loadRootKeySet from CENTRAL_ADMIN_ROOT_KEYSET', () => {
+    expect(main).toMatch(/loadRootKeySet\(\s*config\.CENTRAL_ADMIN_ROOT_KEYSET\s*\)/);
+  });
+
+  it('passes both the key set and the error into new LicenceManager', () => {
+    expect(block).toMatch(/\brootKeySet,/);
+    expect(block).toMatch(/\brootKeySetError,/);
+  });
 });
 
 describe('a bare { issued_at, keys } set is a pin shape, never an incoming set', () => {
@@ -1053,26 +1090,27 @@ describe('a pinned set is checked the same way in both shapes', () => {
   const other = () => ({ ...good('key-2'), public_key: generateSigningKeyPair().publicKey });
   const shapes = (keys: any[], issuedAt = AT) => {
     const bare = JSON.stringify({ issued_at: issuedAt, keys });
-    let signed: string | null = null;
-    try {
-      signed = JSON.stringify(
-        signKeySet(
-          { type: 'keyset', issued_at: issuedAt, keys },
-          { keyId: keys[0].key_id, privateKeyPem: kp.privateKeyPem }
-        )
-      );
-    } catch {
-      // The SDK refuses to sign it, so only the bare shape can reach us.
-    }
+    // signKeySet refuses to sign a malformed set, but an attacker or a buggy server is not bound
+    // by the SDK's signer. Sign the canonical bytes directly, as signPayload does, so the signed
+    // shape reaches checkShape with a VALID signature and only the structure is wrong.
+    const payload = { type: 'keyset', issued_at: issuedAt, keys };
+    const signature = sign(
+      null,
+      Buffer.from(canonicalize(payload), 'utf8'),
+      createPrivateKey(kp.privateKeyPem)
+    );
+    const signed = JSON.stringify({
+      format: 1,
+      key_id: keys[0].key_id,
+      payload,
+      signature: toBase64Url(signature),
+    });
     return { bare, signed };
   };
   const refused = (keys: any[], why: RegExp) => {
     const { bare, signed } = shapes(keys);
     expect(() => parseRootKeySet(bare, NOW)).toThrow(why);
-    // Measured: signKeySet itself refuses to sign every malformed set used with refused() below,
-    // so for these cases only the bare shape can exist. The signed shape is covered where the SDK
-    // does sign (issued_at tests) and by the sound-set test above, which asserts it is non-null.
-    if (signed) expect(() => parseRootKeySet(signed, NOW)).toThrow(why);
+    expect(() => parseRootKeySet(signed, NOW)).toThrow(why);
   };
 
   it('accepts a sound set in both shapes', () => {

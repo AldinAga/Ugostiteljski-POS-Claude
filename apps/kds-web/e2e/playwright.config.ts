@@ -21,7 +21,7 @@ export default defineConfig({
     { name: '1280x800', use: { viewport: { width: 1280, height: 800 } } },
   ],
   webServer: {
-    command: `npx vite --host 127.0.0.1 --port ${PORT} --strictPort`,
+    command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${PORT} --strictPort`,
     cwd: '..',
     url: `http://127.0.0.1:${PORT}/kuhinja/`,
     reuseExistingServer: !process.env.CI,
