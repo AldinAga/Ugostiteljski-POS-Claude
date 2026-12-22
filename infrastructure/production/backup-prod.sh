@@ -115,7 +115,8 @@ log "archive secrets"
 if [ -n "$APP_ENV_FILE" ]; then
   # Drugi tar ne moze da se nadoveze na prvi kroz istu cev; app.env ide u poseban sifrovani fajl.
   SEC2_NAME="pos-prod-secrets-app-$TS.tar.age"
-  tar -cf - -C "$(dirname "$APP_ENV_FILE")" "$(basename "$APP_ENV_FILE")" | "$AGE" -R "$TMP/rcpt" -o "$TMP/$SEC2_NAME" || fail "age failed on app.env"
+  { tar -cf - -C "$(dirname "$APP_ENV_FILE")" "$(basename "$APP_ENV_FILE")" || : > "$TMP/app_failed"; } | "$AGE" -R "$TMP/rcpt" -o "$TMP/$SEC2_NAME" || fail "age failed on app.env"
+  [ ! -e "$TMP/app_failed" ] || fail "tar of app.env failed"
 fi
 
 # 3. Uploads: docker cp u tar na stdout.

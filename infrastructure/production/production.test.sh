@@ -29,9 +29,10 @@ rm -f "${TMPDIR:-/tmp}/cc.$$"
 # ---------- 2. check-env.sh ----------
 # SENT je sentinel koji nikad ne sme da procuri u izlaz; dug je i raznovrstan da prodje politiku duzine i entropije.
 SENT="sentinel-9f3a7c-vrednost-0123456789abcdef"
+PROXIES=("PROXY_IDENTITY_ADMIN_WEB=$SENT" "PROXY_IDENTITY_KDS_WEB=$SENT")
 GOOD_API=(NODE_ENV=production APP_ENV=production "DATABASE_URL=postgresql://pos_app:$SENT@postgres:5432/db"
   "REDIS_URL=redis://:$SENT@redis:6379/0" "JWT_SECRET=$SENT" "CSRF_SECRET=$SENT" "GUEST_QR_SECRET=$SENT"
-  "PIN_LOOKUP_KEY=$SENT" "INTERNAL_JOB_TOKEN=$SENT" "EMPLOYEE_ASSERTION_PRIVATE_KEY=$SENT" TRUST_PROXY_HOPS=1)
+  "PIN_LOOKUP_KEY=$SENT" "INTERNAL_JOB_TOKEN=$SENT" "EMPLOYEE_ASSERTION_PRIVATE_KEY=$SENT" TRUST_PROXY_HOPS=1 "${PROXIES[@]}")
 GOOD_WORKER=(NODE_ENV=production APP_ENV=production "DATABASE_URL=postgresql://pos_app:$SENT@postgres:5432/db"
   "REDIS_URL=redis://:$SENT@redis:6379/0" "INTERNAL_JOB_TOKEN=$SENT")
 OUT=""; OUTARR=()
@@ -70,6 +71,18 @@ env_cases() {
   run "api: NODE_ENV=development odbijen" 1 api "${GOOD_API[@]}" NODE_ENV=development; named NODE_ENV
   omit APP_ENV "${GOOD_API[@]}"; run "api: fali APP_ENV" 1 api "${OUTARR[@]}"; named APP_ENV
   run "api: DATABASE_URL kao superkorisnik postgres odbijen" 1 api "${GOOD_API[@]}" "DATABASE_URL=postgresql://postgres:$SENT@postgres:5432/db"; named DATABASE_URL
+  run "api: POS_APP_PASSWORD kratka odbijena" 1 api "${GOOD_API[@]}" DATABASE_URL=postgresql://pos_app:abc123def456@postgres:5432/db; named POS_APP_PASSWORD
+  run "api: DATABASE_URL bez lozinke odbijen" 1 api "${GOOD_API[@]}" DATABASE_URL=postgresql://pos_app@postgres:5432/db; named POS_APP_PASSWORD
+  run "worker: POS_APP_PASSWORD slaba odbijena" 1 worker "${GOOD_WORKER[@]}" DATABASE_URL=postgresql://pos_app:changeme-0123456789-abcdefghij-klmnop@postgres:5432/db; named POS_APP_PASSWORD
+  run "api: REDIS_PASSWORD kratka odbijena" 1 api "${GOOD_API[@]}" REDIS_URL=redis://:abc123def456@redis:6379/0; named REDIS_PASSWORD
+  run "worker: REDIS_PASSWORD niske entropije odbijena" 1 worker "${GOOD_WORKER[@]}" REDIS_URL=redis://:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@redis:6379/0; named REDIS_PASSWORD
+  for n in PROXY_IDENTITY_ADMIN_WEB PROXY_IDENTITY_KDS_WEB; do
+    omit "$n" "${GOOD_API[@]}"; run "api: fali $n" 1 api "${OUTARR[@]}"; named "$n"
+    run "api: $n kratak odbijen" 1 api "${GOOD_API[@]}" "$n=short"; named "$n"
+  done
+  run "api: PROXY_IDENTITY_POS_WEB slab odbijen" 1 api "${GOOD_API[@]}" PROXY_IDENTITY_POS_WEB=short; named PROXY_IDENTITY_POS_WEB
+  run "api: TRUST_PROXY_HOPS=2 odbijen" 1 api "${GOOD_API[@]}" TRUST_PROXY_HOPS=2; named TRUST_PROXY_HOPS
+  run "api: TRUST_PROXY_HOPS=99 odbijen" 1 api "${GOOD_API[@]}" TRUST_PROXY_HOPS=99; named TRUST_PROXY_HOPS
   omit DATABASE_URL "${GOOD_API[@]}"; run "api: fali DATABASE_URL" 1 api "${OUTARR[@]}"; named DATABASE_URL
   run "api: TRUST_PROXY_HOPS=0 odbijen" 1 api "${GOOD_API[@]}" TRUST_PROXY_HOPS=0; named TRUST_PROXY_HOPS
   omit TRUST_PROXY_HOPS "${GOOD_API[@]}"; run "api: fali TRUST_PROXY_HOPS" 1 api "${OUTARR[@]}"; named TRUST_PROXY_HOPS
@@ -122,13 +135,28 @@ MUTANTS=(
   'nginx-spa dopisuje X-Forwarded-For|spa|s#proxy_set_header Host \$host;#proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;#'
   'check-env: bez provere legacy PIN|env|s# || fail "LEGACY_PIN_LOGIN_ENABLED must not be true in production"# || true#'
   'check-env: bez provere DEMO/INSECURE|env|s#\[ -z "\$(val "\$n")" \] || fail "\$n must not be set in production"#true#'
-  'check-env: bez provere duzine|env|s#\[ "\${\#v}" -ge 32 \] || fail#true || fail#'
+  'check-env: bez provere duzine|env|s#\[ "\${\#2}" -ge 32 \] || fail#true || fail#'
   'check-env: bez provere entropije|env|s#\[ "\$distinct" -ge 10 \] || fail#true || fail#'
-  'check-env: bez provere slabih vrednosti|env|s#if weak "\$n"; then#if false; then#'
+  'check-env: bez provere slabih vrednosti|env|s#if weak "\$2"; then#if false; then#'
   'check-env: NODE_ENV/APP_ENV se ne proveravaju|env|s#\[ "\$(val "\$n")" = production \] ||#true ||#'
-  'check-env: REDIS_URL bez lozinke prolazi|env|s#redis://\*:?\*@\* | rediss://\*:?\*@\*) ;;#*) ;;#'
   'check-env: superkorisnik u DATABASE_URL prolazi|env|s#fail "DATABASE_URL must not use the postgres superuser"#true#'
-  'check-env: TRUST_PROXY_HOPS=0 prolazi|env|s#\[1-9\] | \[1-9\]\[0-9\]) ;;#*) ;;#'
+  'check-env: TRUST_PROXY_HOPS bilo koji|env|s# || fail "TRUST_PROXY_HOPS must be 1"# || true#'
+  'check-env: lozinka baze se ne proverava|env|s#strong "POS_APP_PASSWORD (in DATABASE_URL)"#true#'
+  'check-env: lozinka Redisa se ne proverava|env|s#strong "REDIS_PASSWORD (in REDIS_URL)"#true#'
+  'check-env: PROXY_IDENTITY se ne proverava|env|s#else strong "\$n" "\$(val "\$n")"; fi#else true; fi#'
+  'check-env: POS_WEB identitet se ne proverava|env|s#strong PROXY_IDENTITY_POS_WEB #true #'
+  'api-gw: javna slika sa pull_policy never|compose|s#^    pull_policy: if_not_present$#    pull_policy: never#'
+  'api-gw: metrics otvoren|gw|/api\/v1\/metrics/,+1s#return 404;#return 200;#'
+  'api-gw: central blok uklonjen|gw|/api\/v1\/central/,+2d'
+  'api-gw: map zaobilaska se ne primenjuje|gw|s#if (\$unsafe_uri)#if ($nista)#'
+  'api-gw: map propusta bajt van ASCII|gw|/x21-/d'
+  'api-gw: map propusta %2f|gw|s#(%2f#(%zz#'
+  'api-gw: map propusta %2e|gw|s#%2e#%zz#'
+  'api-gw: map propusta %5c|gw|s#%5c#%zz#'
+  'api-gw: map propusta obrnutu kosu crtu|gw|s#[\][\][\][\]##'
+  'api-gw: map propusta tackaste segmente|gw|s#/[\][.][\][.]?#/zzzz#'
+  'api-gw: map propusta #|gw|/"~#" 1;/d'
+  'nginx-spa: metrics se prosledjuje|spa|s#central|metrics#central#'
   'check-env: REDIS_URL nije obavezan|env|s#\[ -n "\$(val REDIS_URL)" \] || fail "REDIS_URL is required and is empty or unset"#true#'
   'check-env: fail() ne postavlja izlazni kod|env|s#bad=1; }#true; }#'
 )

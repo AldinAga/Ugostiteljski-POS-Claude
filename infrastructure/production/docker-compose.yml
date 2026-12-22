@@ -190,7 +190,7 @@ services:
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
       # Broj proxy skokova ciji se X-Forwarded-For veruje (cita se samo TRUST_PROXY_HOPS; TRUST_PROXY ne postoji u kodu).
       # OBAVEZNO u prod.env, bez tihe nule i bez pogadjanja. Ocekivana vrednost je 1 za SVE hostove (tabela u README),
-      # ali je mora potvrditi merenje na stagingu iza tunela. check-env.sh odbija 0 (svi klijenti dele jedan IP u throttle-u).
+      # ali je mora potvrditi merenje na stagingu iza tunela. check-env.sh prima samo 1.
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:?izmeri broj skokova iza tunela i postavi u prod.env (vidi prod.env.example)}
       CORS_ORIGINS: https://pos.ald1n.com,https://kuhinja.ald1n.com,https://meni.ald1n.com,https://vlasnik.ald1n.com
       PROXY_IDENTITY_ENFORCEMENT_ENABLED: 'true'
@@ -283,6 +283,8 @@ services:
   api-gw:
     <<: *nginx
     image: nginx:1.27-alpine
+    # Javna slika: sidro *nginx nosi pull_policy never (za sopstvene slike), pa bi prvi start pao bez rucnog pull-a.
+    pull_policy: if_not_present
     depends_on:
       cloud-api: { condition: service_healthy }
     volumes:

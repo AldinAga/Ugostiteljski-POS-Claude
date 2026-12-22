@@ -14,6 +14,7 @@
 # nigde u apps/ i packages/, pa se ne proveravaju (ne izmisljamo imena).
 # NODE_ENV i APP_ENV moraju biti production: tek tada demo seed odbija rad (database/seed-guard.ts) i
 # CENTRAL_ADMIN_ALLOW_INSECURE se odbija u aplikaciji.
+# Iste provere vaze i za lozinke iz DATABASE_URL (POS_APP_PASSWORD) i REDIS_URL (REDIS_PASSWORD) i za PROXY_IDENTITY_*.
 # Duzina >= 32 i broj razlicitih znakova su POLITIKA ovog stacka (tajne se prave kao hex od 48 znakova), ne zahtev koda.
 # Radnik (worker) ne dobija JWT_SECRET ni PIN_LOOKUP_KEY, pa se obavezna imena razlikuju po ulozi.
 set -u
@@ -42,37 +43,44 @@ done
 case $(val DATABASE_URL) in
   postgres://postgres:* | postgresql://postgres:* | postgres://postgres@* | postgresql://postgres@*) fail "DATABASE_URL must not use the postgres superuser" ;;
 esac
-# Redis mora imati lozinku: redis://:lozinka@host ili redis://korisnik:lozinka@host.
-if [ -n "$(val REDIS_URL)" ]; then
-  case $(val REDIS_URL) in
-    redis://*:?*@* | rediss://*:?*@*) ;;
-    *) fail "REDIS_URL must carry a password (redis://:password@host)" ;;
-  esac
-fi
-
 # Tajne: duzina, razlicitost znakova i poznate slabe vrednosti. Samo vrednosti koje stack sam pravi.
-weak() { # $1 = naziv; trazi poznate slabe vrednosti (poredjenje bez velikih slova, i kao deo vrednosti)
-  lower=$(printf '%s' "$(val "$1")" | tr 'A-Z' 'a-z')
+weak() { # $1 = vrednost; trazi poznate slabe vrednosti (poredjenje bez velikih slova, i kao deo vrednosti)
+  lower=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
   case $lower in
     changeme* | *changeme* | password* | *password* | test | test* | dev | dev* | secret | example* | placeholder* | default* | admin | 123456*) return 0 ;;
   esac
   return 1
 }
+strong() { # $1 = naziv za poruku, $2 = vrednost
+  [ "${#2}" -ge 32 ] || fail "$1 must be at least 32 characters"
+  distinct=$(printf '%s' "$2" | fold -w1 | sort -u | wc -l | tr -d ' ')
+  [ "$distinct" -ge 10 ] || fail "$1 has too few distinct characters (low entropy)"
+  if weak "$2"; then fail "$1 looks like a placeholder or a known weak value"; fi
+}
 for n in $secrets; do
   v=$(val "$n")
   if [ -z "$v" ]; then fail "$n is required and is empty or unset"; continue; fi
-  [ "${#v}" -ge 32 ] || fail "$n must be at least 32 characters"
-  distinct=$(printf '%s' "$v" | fold -w1 | sort -u | wc -l | tr -d ' ')
-  [ "$distinct" -ge 10 ] || fail "$n has too few distinct characters (low entropy)"
-  if weak "$n"; then fail "$n looks like a placeholder or a known weak value"; fi
+  strong "$n" "$v"
 done
 
+# Lozinka iz adrese scheme://korisnik:lozinka@host (prazna adresa je vec prijavljena gore).
+url_password() {
+  rest=${1#*://}
+  case $rest in *@*) rest=${rest%@*} ;; *) rest= ;; esac
+  case $rest in *:*) printf '%s' "${rest#*:}" ;; esac
+}
+[ -z "$(val DATABASE_URL)" ] || strong "POS_APP_PASSWORD (in DATABASE_URL)" "$(url_password "$(val DATABASE_URL)")"
+[ -z "$(val REDIS_URL)" ] || strong "REDIS_PASSWORD (in REDIS_URL)" "$(url_password "$(val REDIS_URL)")"
+
 if [ "$role" = api ]; then
-  # Izmerena vrednost (README, tabela). 0 znaci da svi klijenti dele jedan IP u throttle-u.
-  case $(val TRUST_PROXY_HOPS) in
-    [1-9] | [1-9][0-9]) ;;
-    *) fail "TRUST_PROXY_HOPS must be a measured whole number >= 1" ;;
-  esac
+  # Kasa je lokalna, pa je POS_WEB identitet opcion; ako je postavljen, vazi ista politika.
+  for n in PROXY_IDENTITY_ADMIN_WEB PROXY_IDENTITY_KDS_WEB; do
+    if [ -z "$(val "$n")" ]; then fail "$n is required and is empty or unset"; else strong "$n" "$(val "$n")"; fi
+  done
+  [ -z "$(val PROXY_IDENTITY_POS_WEB)" ] || strong PROXY_IDENTITY_POS_WEB "$(val PROXY_IDENTITY_POS_WEB)"
+  # Samo 1 (README, tabela): svaki put do cloud-api ima tacno jedan proxy kome se veruje. 0 znaci da svi klijenti dele
+  # jedan IP u throttle-u, a 2 i vise da klijent sam bira request.ip. Ako merenje pokaze drugo, menja se kod, ne broj.
+  [ "$(val TRUST_PROXY_HOPS)" = 1 ] || fail "TRUST_PROXY_HOPS must be 1"
 fi
 
 # Zabranjeno u produkciji: svaka neprazna vrednost. Odluka: i CENTRAL_ADMIN_ALLOW_INSECURE=0 se odbija

@@ -266,6 +266,7 @@ for (const n of names) {
   );
   if (img.startsWith('pos-'))
     say(s.pull_policy === 'never', `${n}: sopstvena slika ima pull_policy never`);
+  else say(s.pull_policy !== 'never', `${n}: javna slika nema pull_policy never`);
   if (!img.startsWith('pos-') && !img.includes('@sha256:')) {
     todo++;
     console.log(`TODO(digest) ${n}: ${img} nije zakucana digest-om`);
@@ -492,6 +493,79 @@ say(
 );
 say(!/set_real_ip_from (0\.0\.0\.0\/0|::\/0)/.test(gw), 'api-gw: realip ne veruje svima');
 const spa = conf(SPA_CONF);
+
+// Zaobilazak blokova. Simulacija nginx-a (pravi nginx ovde nije dostupan): map nad SIROVOM putanjom, zatim regex
+// location nad normalizovanom (percent-decode, spojene kose crte, razresene . i ..).
+const blocks = (c) =>
+  [...c.matchAll(/location ~\* (\S+) \{\s*return 404;/g)].map((m) => new RegExp(m[1], 'i'));
+const norm = (u) => path.posix.normalize(decodeURIComponent(u.split(/[?#]/)[0]));
+const mapBody = (gw.match(/map \$request_uri \$unsafe_uri \{([\s\S]*?)\n\}/) || [])[1] || '';
+const unsafe = /if \(\$unsafe_uri\) \{\s*return 404;/.test(gw)
+  ? [...mapBody.matchAll(/"~(\*?)(.*)" 1;/g)].map(
+      (m) => new RegExp(m[2].replace(/\\(["\\])/g, '$1'), m[1] ? 'i' : '')
+    )
+  : [];
+const gwDenies = (u) => unsafe.some((r) => r.test(u)) || blocks(gw).some((r) => r.test(norm(u)));
+const GW_DENY = [
+  '/api/v1/metrics\xa0',
+  '/api/v1/metrics',
+  '/api/v1/Metrics/',
+  '/api/v1/metrics?x=1',
+  '/api/v1/%6Detrics',
+  '/api/v1//metrics',
+  '/api/v1/internal/jobs',
+  '/api/v1/central',
+  '/api/v1/central/x',
+  '/api/v1/%69nternal/jobs',
+  '/api/v1/internal/..%2F..%2Fhealth',
+  '/api/v1/internal/jobs/%2e%2e/%2e%2e/health',
+  '/api/v1/internal/demo-tenants/../../health',
+  '/api/v1/x/..%2finternal/jobs',
+  '/api/v1/x/%2E%2E/metrics',
+  '/api/v1%2Finternal/jobs',
+  '/api/v1%5Cinternal',
+  '/api/v1\\internal#',
+  '/api/v1\\health',
+  '/api/v1/health#x',
+  '/api/v1/./internal',
+  '/api//v1/internal',
+  '/api/v1/health/..',
+  '/api/v1/health/.?a',
+];
+const GW_PASS = [
+  '/api/v1/health/live',
+  '/api/v1/orders?next=%2Fa%2F..',
+  '/api/v1/uploads/a.b..c.jpg',
+  '/api/v1/metricsx',
+  '/api/v1/products/%C5%A1',
+  '/healthz',
+];
+const leaked = GW_DENY.filter((u) => !gwDenies(u));
+const refused = GW_PASS.filter(gwDenies);
+say(
+  leaked.length === 0,
+  `api-gw: blokovi i njihovi zaobilasci vracaju 404${leaked.length ? ' (prolazi: ' + leaked.join(' ') + ')' : ''}`
+);
+say(
+  refused.length === 0,
+  `api-gw: obicne putanje prolaze${refused.length ? ' (odbijeno: ' + refused.join(' ') + ')' : ''}`
+);
+// SPA: rewrite menja URI, pa nginx prosledjuje normalizovan $uri; dovoljna je provera nad njim.
+const spaBlocks = blocks(spa);
+const spaLeaked = [
+  '/api/backend/metrics',
+  '/api/backend/Metrics',
+  '/api/backend/%6Detrics',
+  '/api/backend/x/..%2Fmetrics',
+  '/api/backend/internal/jobs',
+  '/api/backend/central',
+].filter((u) => !spaBlocks.some((r) => r.test(norm(u))));
+say(
+  spaLeaked.length === 0 &&
+    !spaBlocks.some((r) => r.test('/api/backend/health')) &&
+    /rewrite \^\/api\/backend\//.test(spa),
+  `nginx-spa.conf: metrics, internal i central se ne prosledjuju${spaLeaked.length ? ' (prolazi: ' + spaLeaked.join(' ') + ')' : ''}`
+);
 say(
   !/proxy_set_header\s+X-Forwarded-For/i.test(spa),
   'nginx-spa.conf: ne menja X-Forwarded-For (ni ne dopisuje skok, ni ne prepisuje klijentov): pretpostavka za TRUST_PROXY_HOPS=1'
