@@ -81,6 +81,21 @@ describe('useLicenceStatus stale answers', () => {
     await act(async () => useKDSStore.getState().recheckLicenceIfLocked());
     expect(useKDSStore.getState().licenceLocked).toBeNull();
   });
+
+  it.each([
+    [true, 'blocked'],
+    [false, null],
+  ])(
+    'the site gateway lock (423: %s) is not lifted by a VALID cloud status, a cloud lock is',
+    async (fromGateway, after) => {
+      status.mockResolvedValue({ state: 'VALID', reason: null });
+      act(() => useKDSStore.getState().lockLicence('blocked', fromGateway));
+      renderHook(() => useLicenceStatus(T));
+      await act(async () => {});
+      expect(status).toHaveBeenCalled();
+      expect(useKDSStore.getState().licenceLocked).toBe(after);
+    }
+  );
 });
 
 describe('useLicenceStatus reads state AND reason (#341: suspended is EXPIRED too)', () => {

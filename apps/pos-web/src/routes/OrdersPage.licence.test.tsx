@@ -124,20 +124,49 @@ describe('OrdersPage under a locked licence', () => {
 
     // The cloud being fine does not unlock the gateway: still locked while the gateway says so.
     cloud.get.mockResolvedValue({ state: 'VALID', reason: null });
-    gateway.post.mockResolvedValueOnce({ isLocked: true });
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: true } });
     await act(async () => {
       button('Proveri ponovo')?.click();
     });
-    expect(gateway.post).toHaveBeenCalledWith('/api/hard-lock/refresh');
+    expect(gateway.post).toHaveBeenCalledWith('/api/entitlement/refresh');
     expect(cloud.get).not.toHaveBeenCalledWith('/licence/status');
     expect(tiles()[0].disabled).toBe(true);
 
-    gateway.post.mockResolvedValueOnce({ isLocked: false });
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: false } });
     await act(async () => {
       button('Proveri ponovo')?.click();
     });
     expect(tiles()[0].disabled).toBe(false);
     expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
+  });
+
+  it('keeps a gateway lock on when the refresh says nothing about it, or is throttled', async () => {
+    useLicenceLockStore.getState().report({
+      isAxiosError: true,
+      response: { status: 423, data: { error: 'Locked' } },
+    });
+    await mount();
+
+    // An answer with no hardLock (an older gateway, an error body) must not count as unlocked.
+    gateway.post.mockResolvedValueOnce({});
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(true);
+
+    // 429: the refresh is throttled, nothing was re-evaluated.
+    gateway.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 429, data: {} } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(true);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).not.toBeNull();
+
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: false } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(false);
   });
 
   it('does not let the cloud lifting hide a gateway lock that is still on', async () => {
@@ -150,7 +179,7 @@ describe('OrdersPage under a locked licence', () => {
     await mount();
 
     cloud.get.mockResolvedValue({ state: 'VALID', reason: null });
-    gateway.post.mockResolvedValue({ isLocked: true });
+    gateway.post.mockResolvedValue({ hardLock: { isLocked: true } });
     await act(async () => {
       button('Proveri ponovo')?.click();
     });

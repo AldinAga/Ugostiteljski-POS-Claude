@@ -173,6 +173,8 @@ const OPEN_ORDER_STATUSES = new Set(['open', 'sent', 'in_progress', 'ready', 'se
 const TABLE_LOOKUP_ERROR = 'Neuspešno učitavanje otvorenog računa za sto. Pokušajte ponovo.';
 const LOCKED_LOOKUP_NOTICE =
   'Račun ovog stola se ne može proveriti dok je licenca zaključana. Ako je sto zauzet, račun koji je gost otvorio preko QR menija se ne vidi.';
+const LOCKED_LOCAL_BILL_NOTICE =
+  'Prikazan je račun ovog stola sa kase. Dok je licenca zaključana ne vidi se račun koji je gost otvorio preko QR menija.';
 const QR_ORDER_OFFLINE_ERROR = 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.';
 
 /** An open bill at the table as cloud-api lists it (GET /orders by table). */
@@ -369,12 +371,21 @@ export const useCartStore = create<CartState>((set, get) => {
             setIfCurrent(generation, { ...mapOrder(localBills[0]), isLoadingOrder: false });
             if (generation === cartGeneration) tableLookupPending = false;
             const localIds = new Set(localBills.map((b) => b.id));
-            // Offline this simply finds nothing; the local bills are already on screen.
+            // Offline this simply finds nothing; the local bills are already on screen. A locked
+            // licence is different: the cloud REFUSED, so a QR bill may exist that is not shown,
+            // and the cashier is told instead of seeing a complete-looking table.
+            let cloudRefused = false;
             const cloudOnly = await openCloudBills(get, tableId)
               .then((bills) => bills.filter((b) => !localIds.has(b.id)))
-              .catch(() => [] as CloudBill[]);
+              .catch((err) => {
+                cloudRefused = licenceLockOf(err) !== null;
+                return [] as CloudBill[];
+              });
             const choices = [...localBills.map(localChoice), ...cloudOnly.map(cloudChoice)];
-            setIfCurrent(generation, { billChoices: choices.length > 1 ? choices : [] });
+            setIfCurrent(generation, {
+              billChoices: choices.length > 1 ? choices : [],
+              ...(cloudRefused ? { error: LOCKED_LOCAL_BILL_NOTICE } : {}),
+            });
             return;
           }
 

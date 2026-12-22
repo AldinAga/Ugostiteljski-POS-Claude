@@ -35,6 +35,9 @@ export function useLicenceStatus(now: number): void {
       const { state, reason } = (body ?? {}) as { state?: unknown; reason?: unknown };
       const lock = licenceLockFromStatus(state, reason);
       if (lock === undefined) return;
+      // The gateway's own lock (423, e.g. a clock set back) is not the cloud's to judge: a VALID
+      // here would lift it, the next board read would lock again, and so on (useBoardSync lifts it).
+      if (useKDSStore.getState().licenceLockFromGateway) return;
       // A cloud older than #341 has no `reason` key and reports a block as EXPIRED/NONE, so there a
       // 402 that said "blocked" or "none" is more precise. With the key (even null) the status is
       // authoritative.

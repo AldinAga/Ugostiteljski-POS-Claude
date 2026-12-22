@@ -222,6 +222,11 @@ button {
   );
 }
 
+/* Room for the fixed request bar when the confirmation page shows it (0 on the other pages). */
+.redeem-page {
+  padding-bottom: calc(var(--spacing-2xl) + var(--guest-request-bar-h, 0px));
+}
+
 .redeem-page .logo-mark {
   width: 56px;
   height: 56px;

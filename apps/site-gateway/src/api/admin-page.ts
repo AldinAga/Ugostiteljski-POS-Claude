@@ -234,7 +234,7 @@ ${BACK_TO_TOP_CSS}</style>
     <p class="hint" style="margin:0 0 .75rem">Događaji na čekanju se šalju sami čim veza proradi, redom po porudžbini.</p>
     <div id="held-wrap" hidden>
       <h3 style="margin:.25rem 0 .5rem;font-size:.95rem">Čeka licencu</h3>
-      <p class="hint" style="margin:0 0 .5rem">Oblak odbija ove događaje dok licenca nije važeća. Ne gube se i ne računaju se kao greška: šalju se sami čim se licenca obnovi. Uplate iste porudžbine nisu zaustavljene.</p>
+      <p class="hint" style="margin:0 0 .5rem">Oblak odbija ove događaje dok licenca nije važeća. Ne gube se i ne računaju se kao greška: šalju se sami čim se licenca obnovi. Zadržana uplata (ili porudžbina) zadržava i kasnije događaje iste porudžbine, koji čekaju iza nje; druge porudžbine nisu zaustavljene.</p>
       <ul id="held-list"></ul>
     </div>
     <div id="snapshot-wrap" hidden>

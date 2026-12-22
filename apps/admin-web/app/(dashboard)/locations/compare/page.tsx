@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import Link from 'next/link';
 import { ArrowDown, ArrowUp, ArrowUpDown, Store } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
@@ -103,10 +104,12 @@ export default function LocationsComparePage() {
           Učitavanje…
         </div>
       ) : dashboardQuery.isError ? (
-        <div role="alert" className="admin-card p-6 text-center text-red-700 dark:text-red-400">
-          Nije moguće učitati poređenje lokacija
-          {dashboardQuery.error instanceof Error ? `: ${dashboardQuery.error.message}` : '.'}
-        </div>
+        <QueryErrorNotice error={dashboardQuery.error}>
+          <div role="alert" className="admin-card p-6 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati poređenje lokacija
+            {dashboardQuery.error instanceof Error ? `: ${dashboardQuery.error.message}` : '.'}
+          </div>
+        </QueryErrorNotice>
       ) : byLocation.length < 2 ? (
         <div className="admin-card flex flex-col items-center gap-2 p-10 text-center text-gray-500 dark:text-gray-400">
           <Store className="h-8 w-8" strokeWidth={1.5} aria-hidden />

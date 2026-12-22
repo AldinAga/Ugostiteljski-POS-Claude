@@ -84,8 +84,8 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: 'EXPIRED',
-    status: { ...base, state: 'EXPIRED', currentPeriodEnd: fromNow(-20) },
-    text: 'Licenca je istekla. Rad je ograničen.',
+    status: { ...base, state: 'EXPIRED', reason: 'expired', currentPeriodEnd: fromNow(-20) },
+    text: 'Licenca je istekla. Pregled radi, izmene su zaključane.',
     role: 'alert',
     tone: /bg-red-100/,
     dismissible: false,
@@ -95,10 +95,11 @@ const SCENARIOS: Scenario[] = [
     status: {
       ...base,
       state: 'EXPIRED',
+      reason: 'expired',
       currentPeriodEnd: fromNow(-90),
       graceUntil: fromNow(-60),
     },
-    text: 'Licenca je istekla. Rad je ograničen.',
+    text: 'Licenca je istekla. Pregled radi, izmene su zaključane.',
     role: 'alert',
     tone: /bg-red-100/,
     dismissible: false,
@@ -128,7 +129,7 @@ const MODULES = [
 
 /** The strip under the fixed header (a div; the card on the page uses a p). */
 const headerBanner = (page: Page): Locator =>
-  page.locator('div[role="status"], div[role="alert"]').filter({ hasText: 'Pretplata i moduli' });
+  page.locator('div[role="status"], div[role="alert"]').filter({ hasText: 'Licenca' });
 
 async function shot(page: Page, testInfo: TestInfo, name: string, theme: Theme, width: number) {
   const file = `${name.replace(/[^\p{L}\p{N}]+/gu, '-')}-${theme}-${width}.png`;
@@ -168,7 +169,7 @@ for (const width of [1440, 375]) {
           await expect(banner.getByText(s.text, { exact: true })).toBeVisible();
           await expect(banner).toHaveAttribute('role', s.role!);
           await expect(banner).toHaveClass(s.tone!);
-          await expect(banner.getByRole('link', { name: 'Pretplata i moduli' })).toHaveAttribute(
+          await expect(banner.getByRole('link', { name: 'Licenca' })).toHaveAttribute(
             'href',
             '/pretplata'
           );

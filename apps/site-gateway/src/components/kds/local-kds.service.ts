@@ -116,6 +116,25 @@ export function seedKdsItems(db: Database.Database, items: KdsItemSeed[], nowIso
 
 class StaleBumpKey extends Error {}
 
+/**
+ * The reason, when a bump's sync_result says the cloud will never apply it: `dead_lettered:` (the
+ * outbox gave up, see reconcileDeadLettered) or `rejected:` (the cloud answered no, written by
+ * kds-sync-hooks). Null for anything else. The ` | snapshot_` marker the hooks append is not part
+ * of the reason.
+ */
+export function syncFailureReason(syncResult: string | null | undefined): string | null {
+  const prefix = ['dead_lettered:', 'rejected:'].find((p) => syncResult?.startsWith(p));
+  if (!prefix || !syncResult) return null;
+  // The outbox's own wording for a refused row ("Rejected by the cloud: <code>") is dropped, so the
+  // board gets the cloud's short code (item_cancelled, not_found, ...). A "Quarantine: ..." text
+  // and any other last_error stay as they are.
+  return syncResult
+    .slice(prefix.length)
+    .split(' | snapshot_')[0]
+    .replace(/^Rejected by the cloud: /, '')
+    .slice(0, 120);
+}
+
 export class LocalKdsService {
   private readonly now: () => Date;
   private readonly localNow: () => Date;
@@ -154,6 +173,17 @@ export class LocalKdsService {
         )
         .get(scope.tenantId, itemId, toStatus) !== undefined
     );
+  }
+
+  /** The item's LATEST bump was refused by the cloud or given up on by the outbox. */
+  private latestBumpFailed(scope: KdsScope, itemId: string): boolean {
+    const latest = this.db
+      .prepare(
+        `SELECT sync_result FROM kds_bump_log WHERE tenant_id = ? AND item_id = ?
+         ORDER BY new_revision DESC LIMIT 1`
+      )
+      .get(scope.tenantId, itemId) as { sync_result: string | null } | undefined;
+    return syncFailureReason(latest?.sync_result ?? null) !== null;
   }
 
   /**
@@ -221,7 +251,8 @@ export class LocalKdsService {
         const revived = this.db
           .prepare(
             `SELECT b.id FROM kds_bump_log b JOIN outbox o ON o.id = b.id
-             WHERE b.tenant_id = ? AND b.location_id = ? AND b.sync_result LIKE 'dead_lettered:%'
+             WHERE b.tenant_id = ? AND b.location_id = ?
+               AND (b.sync_result LIKE 'dead_lettered:%' OR b.sync_result LIKE 'rejected:%')
                AND o.dead_lettered_at IS NULL AND o.processed_at IS NULL`
           )
           .all(scope.tenantId, scope.locationId) as Array<{ id: string }>;
@@ -263,6 +294,38 @@ export class LocalKdsService {
       revision: r.local_revision,
       readyAt: r.ready_at,
     }));
+  }
+
+  /**
+   * Items whose LATEST bump the cloud will never apply (rejected or dead-lettered): the overlay
+   * flags them on the cloud's board while it still shows an older status. A newer bump replaces
+   * the latest one, so the flag clears by itself.
+   */
+  failedItems(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>
+  ): Array<{ itemId: string; status: KdsItemStatus; reason: string }> {
+    this.reconcileDeadLettered(scope);
+    const rows = this.db
+      .prepare(
+        `SELECT k.item_id, k.status,
+                (SELECT b.sync_result FROM kds_bump_log b
+                  WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
+                  ORDER BY b.new_revision DESC LIMIT 1) AS last_sync_result
+         FROM local_kds_items k
+         WHERE k.tenant_id = ? AND k.location_id = ? AND k.pending_sync = 0
+           AND EXISTS (SELECT 1 FROM kds_bump_log x
+                        WHERE x.tenant_id = k.tenant_id AND x.item_id = k.item_id
+                          AND (x.sync_result LIKE 'dead_lettered:%' OR x.sync_result LIKE 'rejected:%'))`
+      )
+      .all(scope.tenantId, scope.locationId) as Array<{
+      item_id: string;
+      status: KdsItemStatus;
+      last_sync_result: string | null;
+    }>;
+    return rows.flatMap((r) => {
+      const reason = syncFailureReason(r.last_sync_result);
+      return reason === null ? [] : [{ itemId: r.item_id, status: r.status, reason }];
+    });
   }
 
   /** Local changes the cloud has not acknowledged yet (the overlay the board has to show). */
@@ -362,9 +425,16 @@ export class LocalKdsService {
       // ready would otherwise get a noop and the cloud would stay at preparing. So it is a new
       // event with the next revision. While an earlier bump to this status is still unanswered
       // the tap is the double tap it looks like.
+      this.reconcileDeadLettered(scope);
       const reassert =
         row.status === input.toStatus && !this.hasUnansweredBump(scope, itemId, input.toStatus);
-      if (RANK[row.status] >= RANK[input.toStatus] && !reassert) {
+      // The other exception: the item's latest bump will never be applied by the cloud (refused or
+      // dead-lettered), so the local row is ahead of a cloud that never heard it. Any tap is then a
+      // new event, in either direction: the board shows the cloud's older status, and a noop would
+      // leave the kitchen with a button that does nothing. The outbox's give-up is written to the
+      // log only when something looks, so look first.
+      const retry = this.latestBumpFailed(scope, itemId);
+      if (RANK[row.status] >= RANK[input.toStatus] && !reassert && !retry) {
         return { kind: 'noop', ...current, status: row.status, revision: row.local_revision };
       }
 
@@ -547,9 +617,7 @@ export class LocalKdsService {
         };
         orders.set(r.local_order_id, order);
       }
-      const syncFailed = r.last_sync_result?.startsWith('dead_lettered:')
-        ? r.last_sync_result.slice('dead_lettered:'.length, 'dead_lettered:'.length + 120)
-        : null;
+      const syncFailed = syncFailureReason(r.last_sync_result);
       const item: LocalBoardItem = {
         id: r.item_id,
         productName: r.product_name,
@@ -629,7 +697,7 @@ export interface LocalBoardItem {
   slaState: 'ok' | 'warning' | 'critical';
   modifiers: Array<{ id: string; name: string; quantity: number; priceDeltaMinor: number }>;
   pendingSync: boolean;
-  /** The cloud never accepted this item's latest bump (dead-lettered); see reconcileDeadLettered. */
+  /** The cloud never accepted this item's latest bump (dead-lettered or rejected); see syncFailureReason. */
   syncFailed: boolean;
   syncFailedReason: string | null;
   revision: number;

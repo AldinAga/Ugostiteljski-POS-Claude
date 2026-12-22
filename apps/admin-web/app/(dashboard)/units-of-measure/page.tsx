@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useUnitsOfMeasure,
@@ -207,9 +208,11 @@ export default function UnitsOfMeasurePage() {
             Učitavanje…
           </p>
         ) : unitsQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
-            Nije moguće učitati jedinice mere.
-          </p>
+          <QueryErrorNotice error={unitsQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+              Nije moguće učitati jedinice mere.
+            </p>
+          </QueryErrorNotice>
         ) : units.length === 0 ? (
           <p role="status" className="p-6 text-center text-gray-600 dark:text-gray-400">
             Nema jedinica mere. Kreirajte prvu.

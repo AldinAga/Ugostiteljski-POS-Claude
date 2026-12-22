@@ -39,7 +39,8 @@ describe('KdsGateway subscription permissions', () => {
       kdsEvents,
       {} as any,
       guestEvents,
-      { canAccess } as any
+      { canAccess } as any,
+      { getForTenant: jest.fn(async () => ({ state: 'VALID', modules: new Set() })) } as any
     );
     gateway.onModuleInit();
   });

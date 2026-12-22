@@ -121,9 +121,10 @@ const CLOUD_RANK: Record<string, number> = { sent: 0, queued: 0, preparing: 1, r
  */
 function overlayPendingBumps(
   answer: CloudBoardAnswer,
-  pending: ReturnType<LocalKdsService['pendingItems']>
+  pending: ReturnType<LocalKdsService['pendingItems']>,
+  failed: ReturnType<LocalKdsService['failedItems']>
 ): string {
-  if (answer.status !== 200 || pending.length === 0) return answer.body;
+  if (answer.status !== 200 || (pending.length === 0 && failed.length === 0)) return answer.body;
   let board: { orders?: Array<{ items?: CloudBoardItem[]; readyItems?: CloudBoardItem[] }> };
   try {
     board = JSON.parse(answer.body);
@@ -132,6 +133,7 @@ function overlayPendingBumps(
   }
   if (!board || !Array.isArray(board.orders)) return answer.body;
   const byId = new Map(pending.map((p) => [p.itemId, p]));
+  const failedById = new Map(failed.map((f) => [f.itemId, f]));
   let changed = false;
   for (const order of board.orders) {
     if (!Array.isArray(order.items)) continue;
@@ -139,6 +141,14 @@ function overlayPendingBumps(
     for (const item of order.items) {
       const local = typeof item.id === 'string' ? byId.get(item.id) : undefined;
       const cloudRank = CLOUD_RANK[String(item.status)] ?? 0;
+      // The cloud refused the kitchen's latest bump and still shows an older status: say so, and
+      // leave the cloud's own status alone. The two fields are ABSENT unless true.
+      const refused = typeof item.id === 'string' ? failedById.get(item.id) : undefined;
+      if (!local && refused && (CLOUD_RANK[refused.status] ?? 0) > cloudRank) {
+        changed = true;
+        stay.push({ ...item, syncFailed: true, syncFailedReason: refused.reason });
+        continue;
+      }
       if (!local || (CLOUD_RANK[local.status] ?? 0) <= cloudRank) {
         stay.push(item);
         continue;
@@ -188,6 +198,34 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
   };
 
+  // `tenant|table id` -> table name, learned from the cloud's own boards: the gateway holds no
+  // table data (a local order stores only table_id), and kds-web would print "Sto <guests>" for a
+  // null name. shortcut: in memory only, so a table never named since this process started stays
+  // null on the local board; upgrade by having the till send the name with the order.
+  const tableNames = new Map<string, string>();
+  const learnTables = (kds: KdsScope, answer: CloudBoardAnswer) => {
+    if (answer.status !== 200) return;
+    try {
+      const orders = (JSON.parse(answer.body) as { orders?: unknown }).orders;
+      if (!Array.isArray(orders)) return;
+      for (const o of orders as Array<{ tableId?: unknown; tableName?: unknown }>) {
+        if (typeof o?.tableId === 'string' && typeof o.tableName === 'string' && o.tableName) {
+          tableNames.set(`${kds.tenantId}|${o.tableId}`, o.tableName);
+        }
+      }
+    } catch {
+      // Not a board we can read: nothing to learn.
+    }
+  };
+
+  // Screens whose last cloud answer was a 401/403: the cloud refuses this terminal, so a bump from it
+  // goes to the cloud (which refuses it too) instead of being accepted on the local board.
+  const refusedScreens = new Set<string>();
+  const noteRefusal = (kds: KdsScope, answer: CloudBoardAnswer) => {
+    if (answer.status === 401 || answer.status === 403) refusedScreens.add(screenKey(kds));
+    else refusedScreens.delete(screenKey(kds));
+  };
+
   const serveLocal = (
     request: FastifyRequest,
     reply: FastifyReply,
@@ -223,7 +261,10 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     const board = deps.service.board(kds, { stationId: keys });
     return reply.header('x-kds-source', 'local').send({
       station: { id: stationId ?? 'local', code: code ?? 'LOCAL', name: 'Lokalna tabla' },
-      orders: board.orders,
+      orders: board.orders.map((o) => ({
+        ...o,
+        tableName: (o.tableId && tableNames.get(`${kds.tenantId}|${o.tableId}`)) || null,
+      })),
       source: 'local',
       lastSyncedAt: null,
       pendingSyncCount: board.pendingSyncCount,
@@ -244,7 +285,9 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     return reply
       .header('x-kds-source', source)
       .status(answer.status)
-      .send(overlayPendingBumps(answer, deps.service.pendingItems(kds)));
+      .send(
+        overlayPendingBumps(answer, deps.service.pendingItems(kds), deps.service.failedItems(kds))
+      );
   };
 
   scope.get('/api/backend/kds/board', async (request, reply) => {
@@ -266,6 +309,11 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         void deps.fetchCloudBoard(request).then(
           (answer) => {
             learnStation(answer, station);
+            learnTables(kds, answer);
+            // Any answer below 500 is a reachable cloud, a 401/403 included: it is there and refuses
+            // THIS terminal. The screen must go back to the cloud path so that refusal reaches it
+            // (a revoked terminal kept on the local board would keep its orders and keep bumping).
+            if (answer.status < 500) noteRefusal(kds, answer);
             selector.report(answer.status < 500);
           },
           () => selector.report(false)
@@ -304,6 +352,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
     if (answer.status >= 500) return degraded();
     selector.report(true);
+    noteRefusal(kds, answer);
     // The cloud no longer accepts this terminal (revoked, session gone): its stale board must not
     // keep being shown on the next failure. Every query of this screen, not just this one.
     if (answer.status === 401 || answer.status === 403) {
@@ -315,6 +364,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       return serveLocal(request, reply, kds, station, 'expired');
     }
     learnStation(answer, station);
+    learnTables(kds, answer);
     if (answer.status === 200) {
       lastGoodBoard.set(cacheKey, { answer, at: now() });
       for (const [key, entry] of lastGoodBoard) {
@@ -380,6 +430,12 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
     };
 
+    if (refusedScreens.has(screenKey(kds))) {
+      return viaCloud({
+        code: 'KDS_CLOUD_UNREACHABLE',
+        message: 'Oblak trenutno ne odgovara. Pokusajte ponovo.',
+      });
+    }
     if (carriesEmployeeSession(request)) {
       return viaCloud({
         code: 'KDS_EMPLOYEE_SESSION_UNVERIFIABLE',
@@ -422,6 +478,9 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
           status: result.status,
           revision: result.revision,
           pendingSync: true,
+          syncFailed: false,
+          syncFailedReason: null,
+          // The new bump is the item's latest, so an earlier refusal no longer applies to it.
           source: 'local',
           licenceLock: verdict.licenceLock,
         });

@@ -5,7 +5,12 @@ import { LocalOrderService } from '../orders/local-order.service.js';
 import { OutboxWorker } from '../outbox-worker.js';
 import { createKdsSyncHooks } from './kds-sync-hooks.js';
 import { CloudOrderRefusedError, CloudUnreachableError } from '../orders/cloud-order-client.js';
-import { KDS_BUMP_EVENT_TYPE, LocalKdsService, type KdsScope } from './local-kds.service.js';
+import {
+  KDS_BUMP_EVENT_TYPE,
+  LocalKdsService,
+  syncFailureReason,
+  type KdsScope,
+} from './local-kds.service.js';
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
 const SCOPE: KdsScope = { tenantId: 'tenant-a', locationId: 'loc-a', deviceId: 'kds-1' };
@@ -122,6 +127,48 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     await run({ 'order-1': { status: 'rejected', reason: 'licence_blocked' } });
     expect(syncResult('order-1-b')).toBe('held:licence_blocked');
     expect(item('order-1-b').p).toBe(1); // still unanswered for good
+  });
+
+  describe('a rejection answered by the cloud, as the board shows it', () => {
+    const boardItem = (id: string) =>
+      kds
+        .board(SCOPE)
+        .orders.flatMap((o) => [...o.items, ...o.readyItems])
+        .find((i) => i.id === id)!;
+
+    it("is syncFailed with the cloud's reason, and no longer pending", async () => {
+      bump('order-2', 'a');
+      await run({ 'order-2': { status: 'rejected', reason: 'item_cancelled' } });
+      expect(boardItem('order-2-a')).toMatchObject({
+        pendingSync: false,
+        syncFailed: true,
+        syncFailedReason: 'item_cancelled',
+      });
+      // An accepted bump stays clean.
+      bump('order-1', 'a');
+      await run({ 'order-1': { status: 'accepted' } });
+      expect(boardItem('order-1-a')).toMatchObject({ syncFailed: false, syncFailedReason: null });
+    });
+
+    it('does not leak the snapshot marker into the reason', async () => {
+      snapshot.mockResolvedValue({ items: [] });
+      bump('order-2', 'a');
+      await run({
+        'order-2': { status: 'rejected', reason: 'item_cancelled', snapshotRequired: true },
+      });
+      expect(syncResult('order-2-a')).toContain(' | snapshot_');
+      expect(boardItem('order-2-a').syncFailedReason).toBe('item_cancelled');
+    });
+
+    it('is pending again, not failed, once an operator requeues the rejected row', async () => {
+      bump('order-2', 'a');
+      await run({ 'order-2': { status: 'rejected', reason: 'item_cancelled' } });
+      expect(boardItem('order-2-a').syncFailed).toBe(true);
+      db.prepare(`UPDATE outbox SET dead_lettered_at = NULL WHERE id = ?`).run(
+        eventId('order-2-a')
+      );
+      expect(boardItem('order-2-a')).toMatchObject({ pendingSync: true, syncFailed: false });
+    });
   });
 
   it('keeps an item pending while an earlier bump of it is still held, however later ones are answered', () => {
@@ -297,5 +344,21 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     expect(snapshot).toHaveBeenCalledTimes(1);
     expect(syncResult('order-1-a')).toBeNull(); // onSyncAnswer is not called for it
     expect(item('order-1-a')).toEqual({ status: 'preparing', p: 1 }); // snapshot skips pending rows
+  });
+});
+
+describe('syncFailureReason: what the board shows for each stored sync_result', () => {
+  it.each([
+    ['rejected:item_cancelled', 'item_cancelled'],
+    ['rejected:not_found', 'not_found'],
+    ['rejected:item_cancelled | snapshot_applied:1', 'item_cancelled'],
+    ['dead_lettered:Rejected by the cloud: item_cancelled', 'item_cancelled'],
+    ['dead_lettered:Quarantine: unknown cloud answer', 'Quarantine: unknown cloud answer'],
+    ['dead_lettered:HTTP 400 bad request', 'HTTP 400 bad request'],
+    ['delivered:accepted', null],
+    ['held:licence_blocked', null],
+    [null, null],
+  ])('%s -> %s', (stored, shown) => {
+    expect(syncFailureReason(stored)).toBe(shown);
   });
 });

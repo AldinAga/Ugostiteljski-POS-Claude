@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
-import { useConfirm } from '../ConfirmDialog';
+import { ConfirmDialog, useConfirm } from '../ConfirmDialog';
 
 function Harness({ onAnswer }: { onAnswer: (a: boolean) => void }) {
   const { ask, dialog } = useConfirm();
@@ -71,5 +71,28 @@ describe('useConfirm / ConfirmDialog', () => {
 
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(confirmBtn);
+  });
+});
+
+describe('ConfirmDialog with an expired licence', () => {
+  it('disables the confirm button, not the cancel button', async () => {
+    const { setLicenceLocked } = await import('@/lib/licenceLock');
+    const { act } = await import('@testing-library/react');
+    act(() => setLicenceLocked(true));
+    render(
+      <ConfirmDialog
+        title="t"
+        message="m"
+        confirmLabel="Obriši"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    const ok = screen.getByRole('button', { name: 'Obriši' });
+    expect((ok as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Odustani' }) as HTMLButtonElement).disabled).toBe(
+      false
+    );
+    act(() => setLicenceLocked(false));
   });
 });

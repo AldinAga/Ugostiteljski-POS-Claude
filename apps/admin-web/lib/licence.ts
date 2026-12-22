@@ -82,9 +82,18 @@ export const STATE_LABEL: Record<LicenceState, string> = {
   NONE: 'Nema licence',
 };
 
-export const stateLabel = (s: LicenceState) => STATE_LABEL[s];
+export const BLOCKED_LABEL = 'Licenca je blokirana';
+export const BLOCKED_TEXT = `${BLOCKED_LABEL}. Obratite se podršci.`;
 
-export function stateExplanation(s: LicenceState): string {
+/** EXPIRED with a reason other than 'expired' (also an unrecognised one) is a block, not an expiry. */
+export const isBlocked = (state: LicenceState, reason?: string | null) =>
+  state === 'EXPIRED' && reason !== 'expired';
+
+export const stateLabel = (s: LicenceState, reason?: string | null) =>
+  isBlocked(s, reason) ? BLOCKED_LABEL : STATE_LABEL[s];
+
+export function stateExplanation(s: LicenceState, reason?: string | null): string {
+  if (isBlocked(s, reason)) return BLOCKED_TEXT;
   switch (s) {
     case 'VALID':
       return 'Svi moduli iz vaše licence rade bez ograničenja.';
@@ -120,12 +129,13 @@ export const TONE_CLASS: Record<Banner['tone'], string> = {
 export function bannerFor(status: LicenceStatus | null | undefined, now: Date): Banner | null {
   if (!status) return null;
   if (status.state === 'EXPIRED') {
+    const blocked = isBlocked(status.state, status.reason);
     return {
       tone: 'danger',
       level: 'expired',
       role: 'alert',
       dismissible: false,
-      text: 'Licenca je istekla. Rad je ograničen.',
+      text: blocked ? BLOCKED_TEXT : 'Licenca je istekla. Pregled radi, izmene su zaključane.',
     };
   }
   if (status.state === 'GRACE') {
@@ -169,10 +179,10 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
 export function licenceErrorMessage(status: number, code: unknown): string | undefined {
   if (status !== 402) return undefined;
   if (code === 'subscription_expired') {
-    return 'Licenca je istekla ili je suspendovana. Izmene nisu moguće dok se licenca ne obnovi. Pogledajte stranicu Pretplata.';
+    return 'Licenca je istekla ili je suspendovana. Izmene nisu moguće dok se licenca ne obnovi. Pogledajte stranicu Licenca.';
   }
-  if (code === 'no_entitlement') return 'Nema aktivne licence. Pretplata je obavezna.';
-  return undefined;
+  // licence_blocked, no_entitlement, no code, or a code we do not know: a block, never the server text.
+  return BLOCKED_TEXT;
 }
 
 /** mailto:/tel:/https: link for the configured support contact; null when unset or not recognisable. */

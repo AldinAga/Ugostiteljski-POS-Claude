@@ -1,12 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-const flag = { on: true };
-vi.mock('@/lib/licenceStatusFlag', () => ({
-  get LICENCE_STATUS_ENABLED() {
-    return flag.on;
-  },
-}));
 const nav = { path: '/orders' };
 vi.mock('next/navigation', () => ({ usePathname: () => nav.path }));
 const query = vi.fn();
@@ -34,7 +28,6 @@ const base = {
 const data = (over: object) => ({ data: { ...base, ...over } });
 
 beforeEach(() => {
-  flag.on = true;
   nav.path = '/orders';
   sessionStorage.clear();
   query.mockReturnValue({ data: undefined });
@@ -46,28 +39,21 @@ describe('LicenceBanner', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('renders nothing with the flag off, even if data exists', () => {
-    flag.on = false;
-    query.mockReturnValue(data({ state: 'EXPIRED' }));
-    const { container } = render(<LicenceBanner />);
-    expect(container.innerHTML).toBe('');
-  });
-
   it('GRACE: yellow status strip with the date and a link', () => {
     query.mockReturnValue(data({ state: 'GRACE', graceUntil: '2027-01-03T10:00:00Z' }));
     render(<LicenceBanner />);
     expect(screen.getByRole('status').textContent).toContain(
       'Licenca je istekla, radite u prelaznom roku do 03.01.2027.'
     );
-    expect(screen.getByRole('link', { name: 'Pretplata i moduli' }).getAttribute('href')).toBe(
-      '/pretplata'
-    );
+    expect(screen.getByRole('link', { name: 'Licenca' }).getAttribute('href')).toBe('/pretplata');
   });
 
   it('EXPIRED: alert', () => {
-    query.mockReturnValue(data({ state: 'EXPIRED' }));
+    query.mockReturnValue(data({ state: 'EXPIRED', reason: 'expired' }));
     render(<LicenceBanner />);
-    expect(screen.getByRole('alert').textContent).toContain('Licenca je istekla. Rad je ograničen');
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Licenca je istekla. Pregled radi, izmene su zaključane'
+    );
   });
 
   it('30 days left does not warn', () => {
@@ -173,7 +159,7 @@ describe('dismissal', () => {
     query.mockReturnValue(data(over));
     render(<LicenceBanner />);
     expect(closeBtn()).toBeNull();
-    expect(screen.getByRole('link', { name: 'Pretplata i moduli' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Licenca' })).toBeTruthy();
   });
 });
 

@@ -5,6 +5,7 @@ import type { WebSocket } from 'ws';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { RbacService } from '../auth/rbac.service';
 import { KdsService } from './kds.service';
+import { LicenceStateService } from '../licence/licence-state.service';
 import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
 import { PROXY_IDENTITY_HEADER, ProxyIdentityService } from '../../common/auth';
 import { GuestRequestsEventsService } from '../guest-requests/guest-requests-events.service';
@@ -179,10 +180,25 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly guestRequestEvents: GuestRequestsEventsService,
     private readonly rbacService: RbacService,
+    // The WS path does not pass through LicenceGuard, so it asks the same source itself.
+    private readonly licenceState: LicenceStateService,
     // Only a kitchen-screen socket needs it (to see a revocation); absent, such a socket is
     // refused every permission rather than trusted blindly.
     @Optional() @Inject('DRIZZLE_DB') private readonly db?: any
   ) {}
+
+  /**
+   * What a socket of this tenant may be shown: the REST board is behind LicenceGuard, the
+   * WebSocket is not, so the same rule is applied here. A genuine expiry keeps the board readable
+   * but without the SLA claim (a write that also sends push/email); suspended, revoked and
+   * never-licensed tenants get nothing. The service is required (not @Optional): a missing wiring must fail at start-up, never open the board.
+   */
+  private async boardAccess(tenantId: string): Promise<'full' | 'readonly' | 'denied'> {
+    const licence = await this.licenceState.getForTenant(tenantId);
+    if (licence.state === 'VALID' || licence.state === 'GRACE') return 'full';
+    if (licence.state === 'EXPIRED' && licence.lapsedReadable === true) return 'readonly';
+    return 'denied';
+  }
 
   /**
    * The WS twin of PermissionGuard. A valid token (either mode) only proves who
@@ -473,10 +489,16 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   private async sendSnapshot(client: WebSocket, state: ClientState): Promise<void> {
     if (!state.locationId || !state.stationId) return;
     try {
+      const access = await this.boardAccess(state.tenantId);
+      if (access === 'denied') {
+        this.logger.warn('KDS snapshot refused: the licence does not allow reading the board');
+        return;
+      }
       const board = await this.kdsService.getBoard({
         locationId: state.locationId,
         stationId: state.stationId,
         tenantId: state.tenantId,
+        ...(access === 'readonly' ? { readOnly: true } : {}),
       });
       this.sendTo(client, 'board:sync', board);
     } catch (err) {
@@ -536,10 +558,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
 
     let board: unknown;
     try {
+      const access = await this.boardAccess(event.tenantId);
+      if (access === 'denied') return;
       board = await this.kdsService.getBoard({
         locationId: event.locationId,
         stationId: event.stationId,
         tenantId: event.tenantId,
+        ...(access === 'readonly' ? { readOnly: true } : {}),
       });
     } catch (err) {
       this.logger.warn(`KDS broadcast getBoard failed: ${(err as Error)?.message ?? err}`);

@@ -411,8 +411,10 @@ export class HardLockManager {
         isLocked: true,
         reasonCode: 'CLOCK_TAMPER_SUSPECTED',
         reason:
-          'Sat gateway-a je vraćen unazad. Podesite tačno vreme i povežite gateway na internet ' +
-          'radi ponovne provere licence.',
+          'Sat gateway-a pokazuje vreme pre poslednjeg poznatog. Podesite tačno vreme. Ako je sat ' +
+          'ranije bio pomeran unapred, kasa se otključava kad stvarno vreme stigne do tog trenutka ' +
+          'ili kad preuzme novu licencu od Centralnog admina (za to kasa mora da ima internet ' +
+          'vezu); inače se obratite podršci.',
       };
     }
     const offline = licence.centralAdminReachable === false;

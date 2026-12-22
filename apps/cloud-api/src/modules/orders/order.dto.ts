@@ -145,6 +145,15 @@ export class OrderModifierDto {
 }
 
 export class AddOrderItemDto {
+  @ApiPropertyOptional({
+    description:
+      'Trajni ID stavke koji generiše klijent. Ponovljen zahtev sa istim ID-jem je bez efekta ' +
+      '(odgovor sa izgubljenim odgovorom ne dodaje stavku dvaput). Bez ID-ja, server ga dodeljuje.',
+  })
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()

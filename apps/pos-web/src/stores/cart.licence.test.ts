@@ -155,6 +155,31 @@ describe('cart under a locked licence', () => {
     expect(useCartStore.getState().orderId).toBe('qr-1');
   });
 
+  it('shows the till bill but says a QR bill may be hidden, when the cloud refuses with a local bill', async () => {
+    useCartStore.setState({ locationId: 'loc-1', tableId: 'table-9', tableLabel: 'Sto 9' });
+    gatewayGetMock.mockResolvedValueOnce({ order: openBill, orders: [openBill] });
+    getMock.mockRejectedValueOnce(locked());
+
+    await useCartStore.getState().resumeTableOrder();
+
+    const state = useCartStore.getState();
+    expect(state.orderId).toBe('order-9');
+    expect(state.items.map((i) => i.id)).toEqual(['item-1']);
+    expect(state.error).toContain('QR');
+    expect(state.isLoadingOrder).toBe(false);
+  });
+
+  it('stays quiet for a local bill when the cloud is merely unreachable', async () => {
+    useCartStore.setState({ locationId: 'loc-1', tableId: 'table-9', tableLabel: 'Sto 9' });
+    gatewayGetMock.mockResolvedValueOnce({ order: openBill, orders: [openBill] });
+    getMock.mockRejectedValueOnce(new Error('Network Error'));
+
+    await useCartStore.getState().resumeTableOrder();
+
+    expect(useCartStore.getState().orderId).toBe('order-9');
+    expect(useCartStore.getState().error).toBeNull();
+  });
+
   it('says so when the table cannot be checked, instead of looking empty', async () => {
     useCartStore.setState({ locationId: 'loc-1', tableId: 'table-9', tableLabel: 'Sto 9' });
     gatewayGetMock.mockResolvedValueOnce({ order: null, orders: [] });

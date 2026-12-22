@@ -125,6 +125,42 @@ describe('Closing a bill requires payment (Postgres)', () => {
     expect(consume).not.toHaveBeenCalled();
   });
 
+  describe('after a genuine licence expiry (lapsedFinish)', () => {
+    it('a sent bill with ZERO payments still cannot be closed: 409, nothing written', async () => {
+      const s = await seed();
+      const id = await bill(s, 1000, 0);
+      for (const call of [
+        () => orders.closeOrder(id, { tenantId: s.tenantId, lapsedFinish: true }),
+        () => orders.changeStatus(id, 'closed', { tenantId: s.tenantId, lapsedFinish: true }),
+      ]) {
+        await expect(call()).rejects.toMatchObject({ status: 409 });
+      }
+      expect((await row(id)).status).toBe('sent');
+      expect(await history(id)).toHaveLength(0);
+      expect(await tableStatus(s)).toBe('occupied');
+    });
+
+    it('a fully paid sent bill is closed (finishing existing work still works)', async () => {
+      const s = await seed();
+      const id = await bill(s, 1000, 1000);
+      const res = await orders.closeOrder(id, { tenantId: s.tenantId, lapsedFinish: true });
+      expect(res.status).toBe('closed');
+    });
+
+    it('force-close is refused with 402 subscription_expired and writes nothing', async () => {
+      const s = await seed();
+      const id = await bill(s, 1000, 0);
+      await expect(
+        orders.closeOrder(id, {
+          tenantId: s.tenantId,
+          lapsedFinish: true,
+          forceClose: { reason: 'gost otišao' },
+        })
+      ).rejects.toMatchObject({ status: 402 });
+      expect((await row(id)).status).toBe('sent');
+    });
+  });
+
   it('refuses a partly paid bill', async () => {
     const s = await seed();
     const id = await bill(s, 1000, 400, 'served');

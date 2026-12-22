@@ -73,6 +73,21 @@ function makeReadyItem(overrides: Partial<BoardOrder['readyItems'][number]> = {}
   };
 }
 
+describe('table on the card', () => {
+  it('shows the table name the board sends', () => {
+    render(<OrderCard order={makeOrder({ tableName: 'Sto 4', guestCount: 12 })} />);
+    expect(screen.getByText('Sto 4')).toBeInTheDocument();
+  });
+
+  it('without a table name invents no table from the guest count', () => {
+    const { container } = render(
+      <OrderCard order={makeOrder({ tableName: null, guestCount: 12 })} />
+    );
+    expect(container).not.toHaveTextContent(/Sto\b/);
+    expect(container).not.toHaveTextContent('12');
+  });
+});
+
 describe('OrderCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
