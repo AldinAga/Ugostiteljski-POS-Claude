@@ -156,10 +156,95 @@ export class LocalKdsService {
     );
   }
 
+  /**
+   * Brings the bump log in line with the outbox rows the worker gave up on, from the board side
+   * (the worker never calls onSyncAnswer for a dead-lettered or quarantined row, so without this
+   * `pending_sync` would stay 1 for ever and the board would claim the item is ready AND in sync).
+   *
+   * - A bump whose outbox row is dead-lettered (cloud refused it N times, or the unknown-status
+   *   quarantine; the reason is in outbox.last_error) gets sync_result `dead_lettered:<reason>`,
+   *   exactly once: the UPDATE only matches a still-unanswered row. The item's pending flag is
+   *   cleared unless another of its bumps is still waiting.
+   * - The reverse: an operator requeued the row (dead_lettered_at NULL again, not processed): the
+   *   bump is unanswered again, so the item is pending again until the cloud answers.
+   *
+   * DECISION: the local status is NOT reverted. The cook did make the dish; reverting would show a
+   * false "preparing", and the cloud's refusal may be about the order (cancelled) rather than the
+   * item. The item stays as the kitchen left it and the board says `syncFailed` instead. The
+   * status only moves again by a new bump (a re-tap of the same status is a new event, see
+   * `reassert`) or by a cloud snapshot, as before: forward-only is untouched.
+   * Idempotent, one transaction; a failure here must not take the board down.
+   */
+  private reconcileDeadLettered(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): void {
+    try {
+      this.db.transaction(() => {
+        const dead = this.db
+          .prepare(
+            `SELECT b.id, o.last_error
+             FROM kds_bump_log b JOIN outbox o ON o.id = b.id
+             WHERE b.tenant_id = ? AND b.location_id = ?
+               AND (b.sync_result IS NULL OR b.sync_result LIKE 'held:%')
+               AND o.dead_lettered_at IS NOT NULL AND o.processed_at IS NULL`
+          )
+          .all(scope.tenantId, scope.locationId) as Array<{
+          id: string;
+          last_error: string | null;
+        }>;
+        for (const row of dead) {
+          const reason = (row.last_error ?? 'no reason recorded').replace(/\s+/g, ' ');
+          const marked = this.db
+            .prepare(
+              `UPDATE kds_bump_log SET sync_result = ?
+               WHERE id = ? AND (sync_result IS NULL OR sync_result LIKE 'held:%')`
+            )
+            .run(`dead_lettered:${reason}`.slice(0, 200), row.id).changes;
+          if (marked !== 1) continue;
+          this.logger.warn(
+            { eventId: row.id },
+            'A kitchen bump was dead-lettered by the outbox: the cloud never accepted it'
+          );
+          this.db
+            .prepare(
+              `UPDATE local_kds_items SET pending_sync = 0
+               WHERE pending_sync = 1 AND tenant_id = ?
+                 AND item_id IN (SELECT item_id FROM kds_bump_log WHERE id = ?)
+                 AND NOT EXISTS (
+                   SELECT 1 FROM kds_bump_log b
+                   WHERE b.tenant_id = local_kds_items.tenant_id
+                     AND b.item_id = local_kds_items.item_id
+                     AND (b.sync_result IS NULL OR b.sync_result LIKE 'held:%')
+                 )`
+            )
+            .run(scope.tenantId, row.id);
+        }
+        // Requeued by an operator: unanswered again, and so is the item.
+        const revived = this.db
+          .prepare(
+            `SELECT b.id FROM kds_bump_log b JOIN outbox o ON o.id = b.id
+             WHERE b.tenant_id = ? AND b.location_id = ? AND b.sync_result LIKE 'dead_lettered:%'
+               AND o.dead_lettered_at IS NULL AND o.processed_at IS NULL`
+          )
+          .all(scope.tenantId, scope.locationId) as Array<{ id: string }>;
+        for (const row of revived) {
+          this.db.prepare(`UPDATE kds_bump_log SET sync_result = NULL WHERE id = ?`).run(row.id);
+          this.db
+            .prepare(
+              `UPDATE local_kds_items SET pending_sync = 1
+               WHERE tenant_id = ? AND item_id IN (SELECT item_id FROM kds_bump_log WHERE id = ?)`
+            )
+            .run(scope.tenantId, row.id);
+        }
+      })();
+    } catch (err) {
+      this.logger.warn({ err }, 'Could not reconcile dead-lettered kitchen bumps');
+    }
+  }
+
   /** Items whose local state is ahead of what the cloud has acknowledged. */
   pendingItems(
     scope: Pick<KdsScope, 'tenantId' | 'locationId'>
   ): Array<{ itemId: string; status: KdsItemStatus; revision: number; readyAt: string | null }> {
+    this.reconcileDeadLettered(scope);
     return (
       this.db
         .prepare(
@@ -182,6 +267,11 @@ export class LocalKdsService {
 
   /** Local changes the cloud has not acknowledged yet (the overlay the board has to show). */
   pendingSyncCount(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): number {
+    this.reconcileDeadLettered(scope);
+    return this.countPending(scope);
+  }
+
+  private countPending(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): number {
     return (
       this.db
         .prepare(
@@ -386,6 +476,7 @@ export class LocalKdsService {
     options: { stationId?: string | string[] | null } = {}
   ): LocalBoard {
     const stationKeys = [options.stationId ?? []].flat().filter(Boolean) as string[];
+    this.reconcileDeadLettered(scope);
     const now = this.now();
     const nowMs = now.getTime();
     const oldestSent = new Date(nowMs - BOARD_WINDOW_HOURS * 3_600_000).toISOString();
@@ -397,6 +488,9 @@ export class LocalKdsService {
       .prepare(
         `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.local_revision,
                 k.pending_sync, k.sent_at, k.ready_at,
+                (SELECT b.sync_result FROM kds_bump_log b
+                  WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
+                  ORDER BY b.new_revision DESC LIMIT 1) AS last_sync_result,
                 oi.product_name, oi.quantity, oi.note AS item_note, oi.modifiers_json,
                 o.type AS order_type, o.guest_count, o.table_id, o.note AS order_note,
                 o.local_sequence
@@ -453,6 +547,9 @@ export class LocalKdsService {
         };
         orders.set(r.local_order_id, order);
       }
+      const syncFailed = r.last_sync_result?.startsWith('dead_lettered:')
+        ? r.last_sync_result.slice('dead_lettered:'.length, 'dead_lettered:'.length + 120)
+        : null;
       const item: LocalBoardItem = {
         id: r.item_id,
         productName: r.product_name,
@@ -471,6 +568,10 @@ export class LocalKdsService {
         slaState: 'ok',
         modifiers: parseModifiers(r.modifiers_json),
         pendingSync: r.pending_sync === 1,
+        // The cloud never accepted the item's latest bump (dead-lettered / quarantined): the state
+        // shown is the kitchen's, not the cloud's. Cleared by a new bump or an operator requeue.
+        syncFailed: syncFailed !== null,
+        syncFailedReason: syncFailed,
         revision: r.local_revision,
       };
       if (r.status === 'ready') {
@@ -484,7 +585,7 @@ export class LocalKdsService {
       orders: [...orders.values()],
       unroutedCount,
       otherStationCount,
-      pendingSyncCount: this.pendingSyncCount(scope),
+      pendingSyncCount: this.countPending(scope),
     };
   }
 }
@@ -496,6 +597,7 @@ interface BoardRow {
   status: KdsItemStatus;
   local_revision: number;
   pending_sync: number;
+  last_sync_result: string | null;
   sent_at: string;
   ready_at: string | null;
   product_name: string;
@@ -527,6 +629,9 @@ export interface LocalBoardItem {
   slaState: 'ok' | 'warning' | 'critical';
   modifiers: Array<{ id: string; name: string; quantity: number; priceDeltaMinor: number }>;
   pendingSync: boolean;
+  /** The cloud never accepted this item's latest bump (dead-lettered); see reconcileDeadLettered. */
+  syncFailed: boolean;
+  syncFailedReason: string | null;
   revision: number;
 }
 

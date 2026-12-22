@@ -481,6 +481,110 @@ describe('LocalKdsService', () => {
     });
   });
 
+  describe('a bump the outbox gave up on (dead-lettered or quarantined)', () => {
+    const bumpLog = (itemId: string) =>
+      db
+        .prepare('SELECT id, sync_result FROM kds_bump_log WHERE item_id = ? ORDER BY new_revision')
+        .all(itemId) as Array<{ id: string; sync_result: string | null }>;
+    const deadLetter = (eventId: string, lastError: string) =>
+      db
+        .prepare(`UPDATE outbox SET dead_lettered_at = ?, last_error = ? WHERE id = ?`)
+        .run('2026-12-22T10:01:00.000Z', lastError, eventId);
+    const grillItem = () =>
+      kds
+        .board(SCOPE, { stationId: 'grill' })
+        .orders[0].readyItems.find((i) => i.id === 'order-1-grill')!;
+    const deadWarnings = () =>
+      logger.warn.mock.calls.filter((c: unknown[]) => String(c[1]).includes('dead-lettered'))
+        .length;
+
+    beforeEach(() => {
+      sentOrder();
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      kds.bump(SCOPE, 'order-1-bar', { orderId: 'order-1', toStatus: 'ready' });
+      logger.warn.mockClear();
+    });
+
+    it('is no longer pending, is flagged syncFailed, and the log says why, exactly once', () => {
+      const [event] = bumpLog('order-1-grill');
+      deadLetter(event.id, 'Cloud sync endpoint returned 409: item_cancelled');
+      expect(itemRow('order-1-grill').pending_sync).toBe(1); // nothing has looked yet
+
+      const item = grillItem();
+      expect(item).toMatchObject({
+        status: 'ready', // NOT reverted: the dish was made, the board says the cloud never heard
+        pendingSync: false,
+        syncFailed: true,
+      });
+      expect(item.syncFailedReason).toContain('item_cancelled');
+      expect(itemRow('order-1-grill').pending_sync).toBe(0);
+      expect(bumpLog('order-1-grill')[0].sync_result).toBe(
+        'dead_lettered:Cloud sync endpoint returned 409: item_cancelled'
+      );
+      expect(kds.pendingItems(SCOPE).map((p) => p.itemId)).toEqual(['order-1-bar']);
+
+      // Written once: a later look neither rewrites the verdict nor logs it again.
+      db.prepare(`UPDATE outbox SET last_error = 'something else' WHERE id = ?`).run(event.id);
+      grillItem();
+      kds.pendingSyncCount(SCOPE);
+      expect(bumpLog('order-1-grill')[0].sync_result).toContain('item_cancelled');
+      expect(deadWarnings()).toBe(1);
+    });
+
+    it('a quarantined row (unknown 200 answers) is the same', () => {
+      const [event] = bumpLog('order-1-grill');
+      deadLetter(event.id, 'Quarantine: Unknown status from the cloud after 5 answers: {"x":1}');
+      expect(grillItem()).toMatchObject({ pendingSync: false, syncFailed: true });
+      expect(bumpLog('order-1-grill')[0].sync_result).toMatch(/^dead_lettered:Quarantine: /);
+    });
+
+    it('leaves every other item alone, and every other tenant', () => {
+      const [event] = bumpLog('order-1-grill');
+      deadLetter(event.id, 'refused');
+      const board = kds.board(SCOPE);
+      const bar = board.orders[0].readyItems.find((i) => i.id === 'order-1-bar')!;
+      expect(bar).toMatchObject({ pendingSync: true, syncFailed: false, syncFailedReason: null });
+      expect(bumpLog('order-1-bar')[0].sync_result).toBeNull();
+      expect(board.pendingSyncCount).toBe(1);
+
+      deadLetter(bumpLog('order-1-bar')[0].id, 'refused');
+      // Another tenant's look does not reconcile this tenant's rows.
+      const other: KdsScope = { ...SCOPE, tenantId: 'tenant-b' };
+      kds.board(other);
+      expect(itemRow('order-1-bar').pending_sync).toBe(1);
+    });
+
+    it('an item with a second bump still waiting stays pending', () => {
+      // preparing then ready on a fresh item: the first is dead-lettered, the second still waits.
+      kds.bump(SCOPE, 'order-1-loose', { orderId: 'order-1', toStatus: 'preparing' });
+      kds.bump(SCOPE, 'order-1-loose', { orderId: 'order-1', toStatus: 'ready' });
+      const [first] = bumpLog('order-1-loose');
+      deadLetter(first.id, 'refused');
+      kds.board(SCOPE);
+      expect(itemRow('order-1-loose').pending_sync).toBe(1);
+    });
+
+    it('a new tap on the failed item is a new event: pending again, no failure flag', () => {
+      deadLetter(bumpLog('order-1-grill')[0].id, 'refused');
+      expect(grillItem().syncFailed).toBe(true);
+      expect(kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' }).kind).toBe(
+        'accepted'
+      );
+      expect(grillItem()).toMatchObject({ pendingSync: true, syncFailed: false });
+    });
+
+    it('an operator requeue makes it pending again until the cloud answers', () => {
+      const [event] = bumpLog('order-1-grill');
+      deadLetter(event.id, 'refused');
+      expect(grillItem().syncFailed).toBe(true);
+      db.prepare(
+        `UPDATE outbox SET dead_lettered_at = NULL, rejection_count = 0, next_attempt_at = NULL WHERE id = ?`
+      ).run(event.id);
+      expect(grillItem()).toMatchObject({ pendingSync: true, syncFailed: false });
+      expect(bumpLog('order-1-grill')[0].sync_result).toBeNull();
+    });
+  });
+
   function clockIso(): string {
     return new Date(clock).toISOString();
   }
