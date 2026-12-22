@@ -46,6 +46,7 @@ describe('checkHardLockAllowlist', () => {
       'logout',
       'subscription_status',
       'health',
+      'kds_bump',
     ]);
   });
 
@@ -58,6 +59,7 @@ describe('checkHardLockAllowlist', () => {
       'logout',
       'refresh_entitlement',
       'subscription_status',
+      'kds_bump',
     ]);
   });
 

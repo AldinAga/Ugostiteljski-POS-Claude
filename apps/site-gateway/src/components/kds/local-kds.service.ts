@@ -1,0 +1,689 @@
+/**
+ * The gateway's own kitchen state (Phase 1 of docs/superpowers/specs/2026-12-22-gateway-local-kds-plan.md).
+ *
+ * `local_kds_items` is what a kitchen screen needs when the cloud is not there: one row per sent
+ * item with a status that only moves forward and a per-ITEM revision. A bump is applied here
+ * first, always, even when the cloud works: the screen that tapped shows the new state at once,
+ * and an outbox row carries it to the cloud later.
+ *
+ * THE RULES THAT MATTER
+ * ---------------------
+ * 1. Claim, do not check-then-write. The status change is one UPDATE guarded by the status AND the
+ *    revision that were just read, and its row count is checked. A second screen that tapped the
+ *    same item a moment earlier changes zero rows and gets a no-op, not a second event.
+ * 2. The status change, the bump log row and the outbox row are ONE transaction. A bump that
+ *    cannot queue its event must not change the board, or the screen would show a state the cloud
+ *    will never hear about.
+ * 3. Every query is scoped by the tenant (and the location) of the authenticated terminal. An item
+ *    id from the client is a selector, never an authorisation.
+ * 4. The board is decided by ITEM state, not by order state: a paid order stays while its items are
+ *    still in the kitchen.
+ */
+
+import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import type { Logger } from '../../core/logger.js';
+import { clampOccurredAt } from '../../licensing/trusted-clock.js';
+
+export type KdsItemStatus = 'queued' | 'preparing' | 'ready' | 'cancelled';
+export type KdsBumpTarget = 'preparing' | 'ready';
+
+/** Forward-only order of the statuses a bump can move through (the cloud's KDS_ITEM_TRANSITIONS). */
+const RANK: Record<'queued' | 'preparing' | 'ready', number> = {
+  queued: 0,
+  preparing: 1,
+  ready: 2,
+};
+
+export const KDS_BUMP_EVENT_TYPE = 'kds.item.bumped.offline';
+
+/** How long a finished (ready) item stays on the board, as the cloud's RECALL_WINDOW_SECONDS. */
+export const READY_WINDOW_SECONDS = 300;
+/** An order sent longer ago than this is not a live ticket any more. */
+export const BOARD_WINDOW_HOURS = 12;
+
+/** The authenticated terminal a call comes from. Never read from a body or a query. */
+export interface KdsScope {
+  tenantId: string;
+  locationId: string;
+  /** The gateway-local id of the kitchen screen; part of the idempotency key. */
+  deviceId: string;
+}
+
+export interface KdsItemSeed {
+  itemId: string;
+  tenantId: string;
+  locationId: string;
+  localOrderId: string;
+  stationId: string | null;
+}
+
+export interface BumpInput {
+  orderId: string;
+  toStatus: KdsBumpTarget;
+  employeeId?: string | null;
+}
+
+export type BumpResult =
+  | { kind: 'accepted'; itemId: string; orderId: string; status: KdsItemStatus; revision: number }
+  | { kind: 'noop'; itemId: string; orderId: string; status: KdsItemStatus; revision: number }
+  | { kind: 'not_found' }
+  | { kind: 'cancelled'; code: 'KDS_ITEM_CANCELLED' };
+
+interface KdsItemRow {
+  item_id: string;
+  local_order_id: string;
+  status: KdsItemStatus;
+  local_revision: number;
+  station_id: string | null;
+  voided: number;
+}
+
+export interface LocalKdsServiceOptions {
+  /** The trusted clock (`getTrustedNow`), so a set-back wall clock cannot date a bump early. */
+  now?: () => Date;
+  /** The raw wall clock (clampOccurredAt's `nowWallMs`); a seam for tests. Default: new Date(). */
+  localNow?: () => Date;
+  /**
+   * The trusted floor alone (`TrustedClock.getFloorMs`), never the trusted "now": the lower bound
+   * of an event's occurredAt. Absent or null = no lower bound.
+   */
+  floorMs?: () => number | null;
+}
+
+/** Written inside the caller's transaction (LocalOrderService.sendToKitchen): one row per item. */
+export function seedKdsItems(db: Database.Database, items: KdsItemSeed[], nowIso: string): void {
+  if (items.length === 0) return;
+  // INSERT OR IGNORE: a replayed send must not reset a status the kitchen already moved.
+  const stmt = db.prepare(
+    `INSERT OR IGNORE INTO local_kds_items
+       (tenant_id, item_id, location_id, local_order_id, station_id, status, local_revision,
+        pending_sync, sent_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'queued', 1, 0, ?, ?)`
+  );
+  for (const item of items) {
+    stmt.run(
+      item.tenantId,
+      item.itemId,
+      item.locationId,
+      item.localOrderId,
+      item.stationId,
+      nowIso,
+      nowIso
+    );
+  }
+}
+
+class StaleBumpKey extends Error {}
+
+export class LocalKdsService {
+  private readonly now: () => Date;
+  private readonly localNow: () => Date;
+  private readonly floorMs: (() => number | null) | undefined;
+
+  constructor(
+    private readonly db: Database.Database,
+    private readonly logger: Pick<Logger, 'info' | 'warn'>,
+    options: LocalKdsServiceOptions = {}
+  ) {
+    this.now = options.now ?? (() => new Date());
+    this.localNow = options.localNow ?? (() => new Date());
+    this.floorMs = options.floorMs;
+  }
+
+  /** True when this terminal's tenant and location have a kitchen row for the item. */
+  itemExists(scope: KdsScope, itemId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM local_kds_items WHERE tenant_id = ? AND location_id = ? AND item_id = ?`
+        )
+        .get(scope.tenantId, scope.locationId, itemId) !== undefined
+    );
+  }
+
+  /** A bump of this item to this status that the cloud has not answered (or only held). */
+  private hasUnansweredBump(scope: KdsScope, itemId: string, toStatus: KdsBumpTarget): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM kds_bump_log
+           WHERE tenant_id = ? AND item_id = ? AND to_status = ?
+             AND (sync_result IS NULL OR sync_result LIKE 'held:%')
+           LIMIT 1`
+        )
+        .get(scope.tenantId, itemId, toStatus) !== undefined
+    );
+  }
+
+  /**
+   * Brings the bump log in line with the outbox rows the worker gave up on, from the board side
+   * (the worker never calls onSyncAnswer for a dead-lettered or quarantined row, so without this
+   * `pending_sync` would stay 1 for ever and the board would claim the item is ready AND in sync).
+   *
+   * - A bump whose outbox row is dead-lettered (cloud refused it N times, or the unknown-status
+   *   quarantine; the reason is in outbox.last_error) gets sync_result `dead_lettered:<reason>`,
+   *   exactly once: the UPDATE only matches a still-unanswered row. The item's pending flag is
+   *   cleared unless another of its bumps is still waiting.
+   * - The reverse: an operator requeued the row (dead_lettered_at NULL again, not processed): the
+   *   bump is unanswered again, so the item is pending again until the cloud answers.
+   *
+   * DECISION: the local status is NOT reverted. The cook did make the dish; reverting would show a
+   * false "preparing", and the cloud's refusal may be about the order (cancelled) rather than the
+   * item. The item stays as the kitchen left it and the board says `syncFailed` instead. The
+   * status only moves again by a new bump (a re-tap of the same status is a new event, see
+   * `reassert`) or by a cloud snapshot, as before: forward-only is untouched.
+   * Idempotent, one transaction; a failure here must not take the board down.
+   */
+  private reconcileDeadLettered(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): void {
+    try {
+      this.db.transaction(() => {
+        const dead = this.db
+          .prepare(
+            `SELECT b.id, o.last_error
+             FROM kds_bump_log b JOIN outbox o ON o.id = b.id
+             WHERE b.tenant_id = ? AND b.location_id = ?
+               AND (b.sync_result IS NULL OR b.sync_result LIKE 'held:%')
+               AND o.dead_lettered_at IS NOT NULL AND o.processed_at IS NULL`
+          )
+          .all(scope.tenantId, scope.locationId) as Array<{
+          id: string;
+          last_error: string | null;
+        }>;
+        for (const row of dead) {
+          const reason = (row.last_error ?? 'no reason recorded').replace(/\s+/g, ' ');
+          const marked = this.db
+            .prepare(
+              `UPDATE kds_bump_log SET sync_result = ?
+               WHERE id = ? AND (sync_result IS NULL OR sync_result LIKE 'held:%')`
+            )
+            .run(`dead_lettered:${reason}`.slice(0, 200), row.id).changes;
+          if (marked !== 1) continue;
+          this.logger.warn(
+            { eventId: row.id },
+            'A kitchen bump was dead-lettered by the outbox: the cloud never accepted it'
+          );
+          this.db
+            .prepare(
+              `UPDATE local_kds_items SET pending_sync = 0
+               WHERE pending_sync = 1 AND tenant_id = ?
+                 AND item_id IN (SELECT item_id FROM kds_bump_log WHERE id = ?)
+                 AND NOT EXISTS (
+                   SELECT 1 FROM kds_bump_log b
+                   WHERE b.tenant_id = local_kds_items.tenant_id
+                     AND b.item_id = local_kds_items.item_id
+                     AND (b.sync_result IS NULL OR b.sync_result LIKE 'held:%')
+                 )`
+            )
+            .run(scope.tenantId, row.id);
+        }
+        // Requeued by an operator: unanswered again, and so is the item.
+        const revived = this.db
+          .prepare(
+            `SELECT b.id FROM kds_bump_log b JOIN outbox o ON o.id = b.id
+             WHERE b.tenant_id = ? AND b.location_id = ? AND b.sync_result LIKE 'dead_lettered:%'
+               AND o.dead_lettered_at IS NULL AND o.processed_at IS NULL`
+          )
+          .all(scope.tenantId, scope.locationId) as Array<{ id: string }>;
+        for (const row of revived) {
+          this.db.prepare(`UPDATE kds_bump_log SET sync_result = NULL WHERE id = ?`).run(row.id);
+          this.db
+            .prepare(
+              `UPDATE local_kds_items SET pending_sync = 1
+               WHERE tenant_id = ? AND item_id IN (SELECT item_id FROM kds_bump_log WHERE id = ?)`
+            )
+            .run(scope.tenantId, row.id);
+        }
+      })();
+    } catch (err) {
+      this.logger.warn({ err }, 'Could not reconcile dead-lettered kitchen bumps');
+    }
+  }
+
+  /** Items whose local state is ahead of what the cloud has acknowledged. */
+  pendingItems(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>
+  ): Array<{ itemId: string; status: KdsItemStatus; revision: number; readyAt: string | null }> {
+    this.reconcileDeadLettered(scope);
+    return (
+      this.db
+        .prepare(
+          `SELECT item_id, status, local_revision, ready_at FROM local_kds_items
+           WHERE tenant_id = ? AND location_id = ? AND pending_sync = 1`
+        )
+        .all(scope.tenantId, scope.locationId) as Array<{
+        item_id: string;
+        status: KdsItemStatus;
+        local_revision: number;
+        ready_at: string | null;
+      }>
+    ).map((r) => ({
+      itemId: r.item_id,
+      status: r.status,
+      revision: r.local_revision,
+      readyAt: r.ready_at,
+    }));
+  }
+
+  /** Local changes the cloud has not acknowledged yet (the overlay the board has to show). */
+  pendingSyncCount(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): number {
+    this.reconcileDeadLettered(scope);
+    return this.countPending(scope);
+  }
+
+  private countPending(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM local_kds_items
+           WHERE tenant_id = ? AND location_id = ? AND pending_sync = 1`
+        )
+        .get(scope.tenantId, scope.locationId) as { c: number }
+    ).c;
+  }
+
+  private readItem(scope: KdsScope, itemId: string): KdsItemRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT k.item_id, k.local_order_id, k.status, k.local_revision, k.station_id,
+                CASE WHEN oi.status = 'voided' THEN 1 ELSE 0 END AS voided
+         FROM local_kds_items k
+         JOIN local_order_items oi ON oi.id = k.item_id AND oi.local_order_id = k.local_order_id
+         WHERE k.tenant_id = ? AND k.location_id = ? AND k.item_id = ?`
+      )
+      .get(scope.tenantId, scope.locationId, itemId) as KdsItemRow | undefined;
+  }
+
+  /**
+   * The guarded UPDATE, and nothing else: moves the item only if it is still in `fromStatus` at
+   * `baseRevision`. Returns whether this call won. Exposed so the guard is testable on its own.
+   */
+  claimStatus(
+    scope: KdsScope,
+    itemId: string,
+    fromStatus: KdsItemStatus,
+    baseRevision: number,
+    toStatus: KdsBumpTarget,
+    nowIso: string
+  ): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE local_kds_items
+         SET status = ?, local_revision = local_revision + 1, pending_sync = 1,
+             started_at = CASE WHEN ? = 'preparing' THEN ? ELSE COALESCE(started_at, ?) END,
+             ready_at = CASE WHEN ? = 'ready' THEN ? ELSE ready_at END,
+             updated_at = ?
+         WHERE tenant_id = ? AND location_id = ? AND item_id = ?
+           AND status = ? AND local_revision = ?`
+      )
+      .run(
+        toStatus,
+        toStatus,
+        nowIso,
+        nowIso,
+        toStatus,
+        nowIso,
+        nowIso,
+        scope.tenantId,
+        scope.locationId,
+        itemId,
+        fromStatus,
+        baseRevision
+      );
+    return result.changes === 1;
+  }
+
+  bump(scope: KdsScope, itemId: string, input: BumpInput): BumpResult {
+    const nowIso = this.now().toISOString();
+    // The cloud drops an event stamped more than 5 minutes ahead of it. clampOccurredAt keeps the
+    // time within wall clock + 5 min and never earlier than the trusted floor (ISO UTC out).
+    const occurredAt = new Date(
+      clampOccurredAt(
+        this.now().getTime(),
+        this.localNow().getTime(),
+        this.floorMs ? this.floorMs() : null
+      )
+    ).toISOString();
+
+    const run = this.db.transaction((): BumpResult => {
+      const row = this.readItem(scope, itemId);
+      // The order id from the body must match the item's own order: a mismatch is "not found",
+      // not a hint that the item exists elsewhere.
+      if (!row || row.local_order_id !== input.orderId) return { kind: 'not_found' };
+      if (row.voided === 1 || row.status === 'cancelled') {
+        return { kind: 'cancelled', code: 'KDS_ITEM_CANCELLED' };
+      }
+
+      const current = { itemId, orderId: row.local_order_id };
+      // Same or further along is not an error: a double tap and the second screen both end here.
+      // One exception: the SAME status again, once the cloud has answered the earlier bump. The
+      // cloud can move an item backwards on its own (recall, which is never synced offline), and
+      // the local row would still say `ready`; a screen showing the item as preparing and tapping
+      // ready would otherwise get a noop and the cloud would stay at preparing. So it is a new
+      // event with the next revision. While an earlier bump to this status is still unanswered
+      // the tap is the double tap it looks like.
+      const reassert =
+        row.status === input.toStatus && !this.hasUnansweredBump(scope, itemId, input.toStatus);
+      if (RANK[row.status] >= RANK[input.toStatus] && !reassert) {
+        return { kind: 'noop', ...current, status: row.status, revision: row.local_revision };
+      }
+
+      const baseRevision = row.local_revision;
+      if (!this.claimStatus(scope, itemId, row.status, baseRevision, input.toStatus, nowIso)) {
+        const fresh = this.readItem(scope, itemId);
+        return {
+          kind: 'noop',
+          ...current,
+          status: fresh?.status ?? row.status,
+          revision: fresh?.local_revision ?? baseRevision,
+        };
+      }
+
+      const eventId = randomUUID();
+      const dedupeKey = [scope.tenantId, scope.deviceId, itemId, input.toStatus, baseRevision].join(
+        ':'
+      );
+      try {
+        this.db
+          .prepare(
+            `INSERT INTO kds_bump_log
+               (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
+                base_revision, new_revision, dedupe_key, employee_id, occurred_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            eventId,
+            scope.tenantId,
+            scope.locationId,
+            scope.deviceId,
+            row.local_order_id,
+            itemId,
+            row.status,
+            input.toStatus,
+            baseRevision,
+            baseRevision + 1,
+            dedupeKey,
+            input.employeeId ?? null,
+            occurredAt
+          );
+      } catch (err) {
+        // The business key was already used: this exact bump exists. Undo the UPDATE above.
+        if ((err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE')
+          throw new StaleBumpKey();
+        throw err;
+      }
+
+      // Exactly the fields of docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md
+      // (#314, section 2). The business key is rebuilt by the cloud from the credentials plus
+      // these fields, so nothing else is sent. `occurredAt` is the trusted clock, ISO UTC.
+      this.db
+        .prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES (?, 'order', ?, ?, ?)`
+        )
+        .run(
+          eventId,
+          row.local_order_id,
+          KDS_BUMP_EVENT_TYPE,
+          JSON.stringify({
+            orderId: row.local_order_id,
+            orderItemId: itemId,
+            toStatus: input.toStatus,
+            occurredAt,
+            baseRevision,
+          })
+        );
+
+      return {
+        kind: 'accepted',
+        ...current,
+        status: input.toStatus,
+        revision: baseRevision + 1,
+      };
+    });
+
+    try {
+      const result = run.immediate();
+      if (result.kind === 'accepted') {
+        this.logger.info(
+          { itemId, toStatus: result.status, revision: result.revision },
+          'Kitchen item bumped locally (pending cloud sync)'
+        );
+      }
+      return result;
+    } catch (err) {
+      if (err instanceof StaleBumpKey) {
+        const row = this.readItem(scope, itemId);
+        if (!row) return { kind: 'not_found' };
+        return {
+          kind: 'noop',
+          itemId,
+          orderId: row.local_order_id,
+          status: row.status,
+          revision: row.local_revision,
+        };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * The local board of one location, optionally one station. `stationId` may be several spellings
+   * of the SAME station (its code and its cloud id): a row matches any of them.
+   */
+  board(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
+    options: { stationId?: string | string[] | null } = {}
+  ): LocalBoard {
+    const stationKeys = [options.stationId ?? []].flat().filter(Boolean) as string[];
+    this.reconcileDeadLettered(scope);
+    const now = this.now();
+    const nowMs = now.getTime();
+    const oldestSent = new Date(nowMs - BOARD_WINDOW_HOURS * 3_600_000).toISOString();
+    const readyAfter = new Date(nowMs - READY_WINDOW_SECONDS * 1000).toISOString();
+
+    // The order's payment state is deliberately absent from this query (V3): a paid order is on
+    // the board as long as its items are. Voided items are out.
+    const rows = this.db
+      .prepare(
+        `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.local_revision,
+                k.pending_sync, k.sent_at, k.ready_at,
+                (SELECT b.sync_result FROM kds_bump_log b
+                  WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
+                  ORDER BY b.new_revision DESC LIMIT 1) AS last_sync_result,
+                oi.product_name, oi.quantity, oi.note AS item_note, oi.modifiers_json,
+                o.type AS order_type, o.guest_count, o.table_id, o.note AS order_note,
+                o.local_sequence
+         FROM local_kds_items k
+         JOIN local_order_items oi ON oi.id = k.item_id AND oi.local_order_id = k.local_order_id
+         JOIN local_orders o ON o.id = k.local_order_id
+              AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
+         WHERE k.tenant_id = ? AND k.location_id = ?
+           AND k.status IN ('queued', 'preparing', 'ready')
+           AND oi.status <> 'voided'
+           AND k.sent_at >= ?
+           AND (k.status <> 'ready' OR k.ready_at >= ?)
+         ORDER BY k.sent_at ASC, k.item_id ASC`
+      )
+      .all(scope.tenantId, scope.locationId, oldestSent, readyAfter) as BoardRow[];
+
+    let unroutedCount = 0;
+    let otherStationCount = 0;
+    const orders = new Map<string, LocalBoardOrder>();
+    for (const r of rows) {
+      // An item the till sent WITHOUT a station (null or empty) must never vanish from the kitchen:
+      // it is on EVERY station's board, flagged `unrouted`, with kitchenStation null (kds-web's
+      // BoardItem allows null and ignores the extra flag). Any screen can finish it.
+      const unrouted = !r.station_id;
+      if (unrouted) {
+        unroutedCount += 1;
+      } else if (stationKeys.length > 0 && !stationKeys.includes(r.station_id!)) {
+        // Routed to another station: not this screen's, but counted so the answer accounts for it.
+        otherStationCount += 1;
+        continue;
+      }
+
+      let order = orders.get(r.local_order_id);
+      if (!order) {
+        order = {
+          orderId: r.local_order_id,
+          // The cloud number does not exist yet; the screen shows the local one and says so.
+          orderNumber: `L-${r.local_sequence}`,
+          orderNumberPending: true,
+          localOnly: true,
+          status: 'sent',
+          type: r.order_type,
+          guestCount: r.guest_count,
+          tableId: r.table_id,
+          tableName: null,
+          areaName: null,
+          note: r.order_note,
+          openedAt: r.sent_at,
+          elapsedSeconds: secondsBetween(r.sent_at, nowMs),
+          slaState: 'ok',
+          items: [],
+          readyItems: [],
+          cancelledItems: [],
+        };
+        orders.set(r.local_order_id, order);
+      }
+      const syncFailed = r.last_sync_result?.startsWith('dead_lettered:')
+        ? r.last_sync_result.slice('dead_lettered:'.length, 'dead_lettered:'.length + 120)
+        : null;
+      const item: LocalBoardItem = {
+        id: r.item_id,
+        productName: r.product_name,
+        variantName: null,
+        quantity: r.quantity,
+        // kds-web calls a not-yet-started item `sent`.
+        status: r.status === 'queued' ? 'sent' : (r.status as 'preparing' | 'ready'),
+        kitchenStation: r.station_id || null,
+        unrouted,
+        note: r.item_note,
+        seatNumber: null,
+        course: null,
+        displayOrder: null,
+        sentAt: r.sent_at,
+        elapsedSeconds: secondsBetween(r.sent_at, nowMs),
+        slaState: 'ok',
+        modifiers: parseModifiers(r.modifiers_json),
+        pendingSync: r.pending_sync === 1,
+        // The cloud never accepted the item's latest bump (dead-lettered / quarantined): the state
+        // shown is the kitchen's, not the cloud's. Cleared by a new bump or an operator requeue.
+        syncFailed: syncFailed !== null,
+        syncFailedReason: syncFailed,
+        revision: r.local_revision,
+      };
+      if (r.status === 'ready') {
+        order.readyItems.push({ ...item, status: 'ready', readyAt: r.ready_at });
+      } else {
+        order.items.push(item);
+      }
+    }
+
+    return {
+      orders: [...orders.values()],
+      unroutedCount,
+      otherStationCount,
+      pendingSyncCount: this.countPending(scope),
+    };
+  }
+}
+
+interface BoardRow {
+  item_id: string;
+  local_order_id: string;
+  station_id: string | null;
+  status: KdsItemStatus;
+  local_revision: number;
+  pending_sync: number;
+  last_sync_result: string | null;
+  sent_at: string;
+  ready_at: string | null;
+  product_name: string;
+  quantity: number;
+  item_note: string | null;
+  modifiers_json: string;
+  order_type: string;
+  guest_count: number | null;
+  table_id: string | null;
+  order_note: string | null;
+  local_sequence: number;
+}
+
+export interface LocalBoardItem {
+  id: string;
+  productName: string;
+  variantName: string | null;
+  quantity: number;
+  status: 'sent' | 'preparing' | 'ready';
+  kitchenStation: string | null;
+  /** True when the till sent the item without a station (kitchenStation is then null). */
+  unrouted: boolean;
+  note: string | null;
+  seatNumber: number | null;
+  course: number | null;
+  displayOrder: number | null;
+  sentAt: string | null;
+  elapsedSeconds: number;
+  slaState: 'ok' | 'warning' | 'critical';
+  modifiers: Array<{ id: string; name: string; quantity: number; priceDeltaMinor: number }>;
+  pendingSync: boolean;
+  /** The cloud never accepted this item's latest bump (dead-lettered); see reconcileDeadLettered. */
+  syncFailed: boolean;
+  syncFailedReason: string | null;
+  revision: number;
+}
+
+export interface LocalBoardOrder {
+  orderId: string;
+  orderNumber: string;
+  orderNumberPending: boolean;
+  localOnly: boolean;
+  status: string;
+  type: string;
+  guestCount: number | null;
+  tableId: string | null;
+  tableName: string | null;
+  areaName: string | null;
+  note: string | null;
+  openedAt: string;
+  elapsedSeconds: number;
+  slaState: 'ok' | 'warning' | 'critical';
+  items: LocalBoardItem[];
+  readyItems: Array<Omit<LocalBoardItem, 'status'> & { status: 'ready'; readyAt: string | null }>;
+  cancelledItems: never[];
+}
+
+export interface LocalBoard {
+  orders: LocalBoardOrder[];
+  /** Items with no station: shown on every station's board (flagged `unrouted`), counted here. */
+  unroutedCount: number;
+  /** Items routed to a station other than the one asked for: hidden from this board, counted. */
+  otherStationCount: number;
+  pendingSyncCount: number;
+}
+
+function secondsBetween(iso: string, nowMs: number): number {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? Math.max(0, Math.floor((nowMs - t) / 1000)) : 0;
+}
+
+function parseModifiers(json: string): LocalBoardItem['modifiers'] {
+  try {
+    const raw = JSON.parse(json) as Array<{
+      modifierId?: string;
+      name?: string;
+      priceDeltaMinor?: number;
+      quantity?: number;
+    }>;
+    return raw.map((m) => ({
+      id: String(m.modifierId ?? ''),
+      name: String(m.name ?? ''),
+      quantity: Number(m.quantity ?? 1),
+      priceDeltaMinor: Number(m.priceDeltaMinor ?? 0),
+    }));
+  } catch {
+    return [];
+  }
+}

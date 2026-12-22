@@ -1,7 +1,8 @@
 // MUST be the first import — see src/tracing.ts for why (OTel auto-
 // instrumentation has to patch http/express/pg before those modules are
 // first required by anything else, including AppModule below).
-import './tracing';
+import { shutdownTracing } from './tracing';
+import { installGracefulShutdown } from './graceful-shutdown';
 
 // ADR-0022's resolveRequiredSecrets() (below) reads process.env.DATABASE_URL
 // etc. BEFORE NestFactory.create(AppModule) ever runs — which is also when
@@ -258,11 +259,11 @@ async function bootstrap() {
     logger.log(`Swagger UI available at ${publicBaseUrl}/api/docs`);
   }
 
-  // Required for OnModuleDestroy/OnApplicationShutdown hooks to run on
-  // SIGTERM/SIGINT (rolling deploys). Without this, providers holding real
-  // connections — e.g. BullMqNotificationQueueProvider's ioredis client —
-  // are never closed and leak on every restart.
-  app.enableShutdownHooks();
+  // Close the app on SIGTERM/SIGINT so OnModuleDestroy/OnApplicationShutdown hooks run (providers
+  // holding real connections, e.g. BullMqNotificationQueueProvider's ioredis client, would
+  // otherwise leak on every restart) and exit 0. NOT app.enableShutdownHooks(): Nest re-raises the
+  // signal after the hooks, which makes the container exit 143 on every stop.
+  installGracefulShutdown(app, { flush: shutdownTracing });
 
   // ─── Crash-ingest pre-parse body limit ───────────────────────────────────
   // Mounted directly on the Express instance via app.use(path, fn), which

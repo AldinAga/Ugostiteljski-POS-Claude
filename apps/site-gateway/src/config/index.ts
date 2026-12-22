@@ -6,6 +6,15 @@ import os from 'os';
 import fs from 'fs';
 import * as util from 'util';
 
+/**
+ * What keeps working in hard lock when ENTITLEMENT_HARD_LOCK_ACTIONS is not set. The ONE list:
+ * env-schema fills it in as the config value, and components/hard-lock.ts reads it as its own
+ * default, so the two cannot drift (they had: a default that lacked kds_bump locked the kitchen
+ * on a real expiry in every deployment that did not set the variable).
+ */
+export const DEFAULT_HARD_LOCK_ACTIONS =
+  'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health,kds_bump';
+
 const ConfigSchema = Type.Object({
   NODE_ENV: Type.Optional(
     Type.Union([Type.Literal('development'), Type.Literal('production'), Type.Literal('test')], {
@@ -47,12 +56,7 @@ const ConfigSchema = Type.Object({
   // live location. NODE_ENV cannot carry this, the installer writes production on staging boxes too.
   FISCAL_PRODUCTION: Type.Optional(Type.String()),
   LICENCE_HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000, minimum: 10000 })),
-  ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
-    Type.String({
-      default:
-        'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health',
-    })
-  ),
+  ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(Type.String({ default: DEFAULT_HARD_LOCK_ACTIONS })),
   // Outbox -> Cloud sync delivery
   SYNC_ENDPOINT_URL: Type.Optional(Type.String()),
   SYNC_POLL_INTERVAL_MS: Type.Optional(Type.Number({ default: 1000 })),
