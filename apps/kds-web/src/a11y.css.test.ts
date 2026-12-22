@@ -169,8 +169,8 @@ describe('reduced motion and focus visibility', () => {
 
   it('gives the footer credit link a 44px touch target without growing the pill', () => {
     const link = block(footerCss, '.link');
-    expect(link).toMatch(/padding:\s*14px 8px/);
-    expect(link).toMatch(/margin:\s*-14px -8px/);
+    expect(link).toMatch(/padding:\s*16px 8px/);
+    expect(link).toMatch(/margin:\s*-16px -8px/);
   });
 });
 
@@ -186,5 +186,13 @@ describe('BackToTop.module.css (floating Nazad na vrh)', () => {
     expect(css).toMatch(/min-height:\s*var\(--touch-target-min\)/);
     expect(css).toMatch(/\.btn:focus-visible\s*\{[^}]*outline:\s*3px/);
     expect(css).toMatch(/prefers-reduced-motion: reduce[^}]*\{[^}]*animation:\s*none/);
+  });
+});
+
+describe('header on tablet widths', () => {
+  it('wraps instead of clipping the right-hand buttons', () => {
+    const header = read('./components/Header.module.css');
+    expect(block(header, '.header')).toMatch(/flex-wrap:\s*wrap/);
+    expect(block(header, '.right')).toMatch(/flex-wrap:\s*wrap/);
   });
 });
