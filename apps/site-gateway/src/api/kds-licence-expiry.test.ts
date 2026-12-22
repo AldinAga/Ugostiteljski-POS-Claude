@@ -145,7 +145,12 @@ describe('local KDS under a real licence expiry', () => {
 
   it('control: a valid licence is unlocked and the bump goes through', async () => {
     expect(await lock.forceRefresh()).toMatchObject({ isLocked: false });
-    expect((await board()).statusCode).toBe(200);
+    // Unlocked, so the board is the cloud's to answer; nothing listens there, and one failed
+    // request is a 503 with a retry hint (not a lock, and not yet the local board).
+    const first = await board();
+    expect(first.statusCode).toBe(503);
+    expect(first.json()).toMatchObject({ code: 'KDS_CLOUD_UNREACHABLE' });
+    expect((await board()).json()).toMatchObject({ source: 'local' });
     expect((await bump()).statusCode).toBe(202);
   });
 

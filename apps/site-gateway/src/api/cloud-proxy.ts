@@ -60,7 +60,7 @@ export interface CloudProxyOptions {
    * The gateway's own kitchen board and bump (api/kds-local-routes.ts). Absent means the kitchen
    * routes go to the cloud like every other `/api/backend/*` call.
    */
-  localKds?: Omit<LocalKdsRouteDeps, 'fetchCloudBoard'> & {
+  localKds?: Omit<LocalKdsRouteDeps, 'fetchCloudBoard' | 'forwardCloudBump'> & {
     /** How long the cloud may take to answer a board request before the local one is served. */
     cloudBoardTimeoutMs?: number;
   };
@@ -275,28 +275,42 @@ export async function registerCloudProxy(
     // calls are answered here and every other `/api/backend/*` call is still forwarded.
     if (options.localKds) {
       const { cloudBoardTimeoutMs = 2500, ...kdsDeps } = options.localKds;
+      const callCloud = async (
+        request: FastifyRequest,
+        path: string,
+        init: { method: string; body?: string }
+      ) => {
+        const forwarded: Record<string, string> = { accept: 'application/json' };
+        if (init.body !== undefined) forwarded['content-type'] = 'application/json';
+        // As the proxy does: the kitchen session travels on, the terminal identity is replaced.
+        for (const name of ['cookie', 'authorization'] as const) {
+          const value = request.headers[name];
+          if (typeof value === 'string') forwarded[name] = value;
+        }
+        const response = await fetch(`${cloudApiUrl}${path}`, {
+          ...init,
+          headers: { ...forwarded, ...identityHeaders(request) },
+          signal: AbortSignal.timeout(cloudBoardTimeoutMs),
+        });
+        return {
+          status: response.status,
+          contentType: response.headers.get('content-type'),
+          body: await response.text(),
+        };
+      };
       registerLocalKdsRoutes(scope, {
         ...kdsDeps,
-        fetchCloudBoard: async (request) => {
+        fetchCloudBoard: (request) => {
           const query = request.url.includes('?')
             ? request.url.slice(request.url.indexOf('?'))
             : '';
-          const forwarded: Record<string, string> = { accept: 'application/json' };
-          // As the proxy does: the kitchen session travels on, the terminal identity is replaced.
-          for (const name of ['cookie', 'authorization'] as const) {
-            const value = request.headers[name];
-            if (typeof value === 'string') forwarded[name] = value;
-          }
-          const response = await fetch(`${cloudApiUrl}/api/v1/kds/board${query}`, {
-            headers: { ...forwarded, ...identityHeaders(request) },
-            signal: AbortSignal.timeout(cloudBoardTimeoutMs),
-          });
-          return {
-            status: response.status,
-            contentType: response.headers.get('content-type'),
-            body: await response.text(),
-          };
+          return callCloud(request, `/api/v1/kds/board${query}`, { method: 'GET' });
         },
+        forwardCloudBump: (request, itemId, body) =>
+          callCloud(request, `/api/v1/kds/items/${encodeURIComponent(itemId)}/bump`, {
+            method: 'PATCH',
+            body: JSON.stringify(body ?? {}),
+          }),
       });
     }
 

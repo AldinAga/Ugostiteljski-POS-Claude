@@ -2,7 +2,7 @@
  * The gateway's own kitchen routes (Phase 1 of docs/superpowers/specs/2026-12-22-gateway-local-kds-plan.md):
  *
  *   GET   /api/backend/kds/board                  the kitchen board, from the cloud or from here
- *   PATCH /api/backend/kds/items/:itemId/bump     move an item forward, ALWAYS through the local queue
+ *   PATCH /api/backend/kds/items/:itemId/bump     move an item forward, through the local queue
  *
  * They are registered by cloud-proxy.ts inside its own scope, after the onRequest hook (so the
  * terminal is authenticated and the Origin is checked) and next to the http-proxy wildcard, which
@@ -10,6 +10,14 @@
  *
  * Every route checks the licence FIRST, GET included (components/kds/kds-licence-gate.ts): the hard
  * lock lets every GET through, so it cannot be relied on for reading.
+ *
+ * WHO MAY BUMP. The cloud authorises a kitchen screen that has no employee session by its terminal
+ * identity alone (KDS_TERMINAL_PERMISSIONS: kds.orders.view, kds.bump_ticket, kds.recall_ticket;
+ * the sync contract, section 8, adds no new right). The local path asks for the same thing: an
+ * authenticated `kds` terminal. A request that DOES carry an employee session (a bearer token or
+ * a session cookie) is judged by the cloud against that employee's permissions, which the gateway
+ * cannot evaluate, so it is never answered here: it goes to the cloud, and without the cloud it is
+ * refused (403), never allowed on the strength of the terminal.
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -18,7 +26,7 @@ import { judgeKdsLicence } from '../components/kds/kds-licence-gate.js';
 import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
 import type { KdsScope, LocalKdsService } from '../components/kds/local-kds.service.js';
 
-/** What the cloud answered to a board request. A request that got no answer throws instead. */
+/** What the cloud answered to a forwarded request. A request that got no answer throws instead. */
 export interface CloudBoardAnswer {
   status: number;
   contentType: string | null;
@@ -30,17 +38,41 @@ export interface LocalKdsRouteDeps {
   /** The licence state, as the hard lock computes it (offline, from the signed licence). */
   getLicenceState: () => Promise<Pick<HardLockState, 'isLocked' | 'reasonCode'>>;
   fetchCloudBoard: (request: FastifyRequest) => Promise<CloudBoardAnswer>;
+  /**
+   * Sends a bump to the cloud as the terminal, unchanged. Used for an item this gateway has no row
+   * for (a QR or pickup order, an item sent before the upgrade) and for a request that carries an
+   * employee session. Absent = those bumps cannot be answered and say so.
+   */
+  forwardCloudBump?: (
+    request: FastifyRequest,
+    itemId: string,
+    body: unknown
+  ) => Promise<CloudBoardAnswer>;
   selector?: KdsSourceSelector;
   /**
+   * How long the last good cloud board may be shown after ONE failed request, before the 503 with
+   * a retry hint. The second failure in a row switches to the local board (the selector's rule).
+   */
+  staleBoardMs?: number;
+  /** A clock in ms; a seam for tests. */
+  now?: () => number;
+  /**
    * Serve the gateway's own board while it holds changes the cloud has not acknowledged, even
-   * when the cloud answers. Off by default: the local board only knows orders sent from this
-   * gateway, so with it on a cloud-origin ticket (QR, another site device) is missing until the
-   * queue has drained. Default is "serve local only when the cloud is known unreachable".
+   * when the cloud answers. Off by default, and main.ts leaves it off on purpose: the local board
+   * only knows orders sent from this gateway, so with it on a cloud-origin ticket (QR, another
+   * site device) would be missing until the queue has drained. The cost of "off" is covered
+   * differently: the cloud's board is overlaid with the local bumps it has not heard yet.
    */
   serveLocalWhilePending?: boolean;
 }
 
 const BUMP_TARGETS = new Set(['preparing', 'ready']);
+const DEFAULT_STALE_BOARD_MS = 15_000;
+const RETRY_AFTER_SECONDS = 2;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// The cloud's session cookies (cloud-api common/auth/session-auth.constants.ts).
+const SESSION_COOKIE = /(?:^|;\s*)(?:tenant|pos|kds|admin)_access_token=/;
 
 function localScope(request: FastifyRequest): KdsScope | null {
   const device = request.device;
@@ -52,25 +84,148 @@ function refuse(reply: FastifyReply, status: number, code: string, message: stri
   return reply.status(status).send({ statusCode: status, code, message });
 }
 
+/** True when the cloud would judge this request by an employee's permissions, not the terminal's. */
+function carriesEmployeeSession(request: FastifyRequest): boolean {
+  const { authorization, cookie } = request.headers;
+  return (
+    (typeof authorization === 'string' && authorization.startsWith('Bearer ')) ||
+    (typeof cookie === 'string' && SESSION_COOKIE.test(cookie))
+  );
+}
+
+// The parts of a cloud board item the overlay reads; everything else is passed on untouched.
+interface CloudBoardItem {
+  id?: unknown;
+  status?: unknown;
+  pendingSync?: unknown;
+  revision?: unknown;
+  readyAt?: unknown;
+  [key: string]: unknown;
+}
+
+const CLOUD_RANK: Record<string, number> = { sent: 0, queued: 0, preparing: 1, ready: 2 };
+
+/**
+ * The cloud's board, with the local bumps it has not heard yet laid over it. The board is read
+ * before the outbox event is delivered, so without this the item the cook just moved would jump
+ * back until the next poll after delivery. Only moves an item FORWARD, never touches the rest.
+ */
+function overlayPendingBumps(
+  answer: CloudBoardAnswer,
+  pending: ReturnType<LocalKdsService['pendingItems']>
+): string {
+  if (answer.status !== 200 || pending.length === 0) return answer.body;
+  let board: { orders?: Array<{ items?: CloudBoardItem[]; readyItems?: CloudBoardItem[] }> };
+  try {
+    board = JSON.parse(answer.body);
+  } catch {
+    return answer.body;
+  }
+  if (!board || !Array.isArray(board.orders)) return answer.body;
+  const byId = new Map(pending.map((p) => [p.itemId, p]));
+  let changed = false;
+  for (const order of board.orders) {
+    if (!Array.isArray(order.items)) continue;
+    const stay: CloudBoardItem[] = [];
+    for (const item of order.items) {
+      const local = typeof item.id === 'string' ? byId.get(item.id) : undefined;
+      const cloudRank = CLOUD_RANK[String(item.status)] ?? 0;
+      if (!local || (CLOUD_RANK[local.status] ?? 0) <= cloudRank) {
+        stay.push(item);
+        continue;
+      }
+      changed = true;
+      const moved = { ...item, status: local.status, pendingSync: true, revision: local.revision };
+      if (local.status === 'ready') {
+        order.readyItems = [...(order.readyItems ?? []), { ...moved, readyAt: local.readyAt }];
+      } else {
+        stay.push(moved);
+      }
+    }
+    order.items = stay;
+  }
+  return changed ? JSON.stringify(board) : answer.body;
+}
+
 export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRouteDeps): void {
   const selector = deps.selector ?? new KdsSourceSelector();
+  const now = deps.now ?? (() => Date.now());
+  const staleBoardMs = deps.staleBoardMs ?? DEFAULT_STALE_BOARD_MS;
+
+  // station UUID -> code, learned from the cloud's own answers (the gateway holds no station
+  // data), and the last good board per screen and query.
+  const stationCodes = new Map<string, string>();
+  const lastGoodBoard = new Map<string, { answer: CloudBoardAnswer; at: number }>();
+
+  const learnStation = (answer: CloudBoardAnswer, requested: string | undefined) => {
+    if (answer.status !== 200 || !requested) return;
+    try {
+      const station = (JSON.parse(answer.body) as { station?: { id?: unknown; code?: unknown } })
+        .station;
+      if (station?.id === requested && typeof station.code === 'string' && station.code) {
+        stationCodes.set(requested, station.code);
+      }
+    } catch {
+      // Not a board we can read: nothing to learn.
+    }
+  };
 
   const serveLocal = (
+    request: FastifyRequest,
     reply: FastifyReply,
     kds: KdsScope,
     stationId: string | undefined,
     licenceLock: 'expired' | null
   ) => {
-    const board = deps.service.board(kds, { stationId });
+    // kds-web asks by the station's UUID, but a local row carries the station CODE (as the cloud's
+    // items do). A UUID has to be mapped to the code the rows carry. Unmapped (no board of that
+    // station was answered by the cloud since this process started) it must NOT filter: an empty
+    // board in a kitchen is the worst answer, so every routed local item is shown and the answer
+    // says so.
+    let keys: string[] | undefined;
+    let code: string | undefined;
+    let stationFilter: 'none' | 'applied' | 'unresolved' = 'none';
+    if (stationId && !UUID.test(stationId)) {
+      keys = [stationId];
+      code = stationId;
+      stationFilter = 'applied';
+    } else if (stationId) {
+      code = stationCodes.get(stationId);
+      if (code) {
+        keys = [stationId, code];
+        stationFilter = 'applied';
+      } else {
+        stationFilter = 'unresolved';
+        request.log.warn?.(
+          { stationId },
+          'Local KDS board: station id is not known here yet, showing every routed item'
+        );
+      }
+    }
+    const board = deps.service.board(kds, { stationId: keys });
     return reply.header('x-kds-source', 'local').send({
-      station: { id: stationId ?? 'local', code: 'LOCAL', name: 'Lokalna tabla' },
+      station: { id: stationId ?? 'local', code: code ?? 'LOCAL', name: 'Lokalna tabla' },
       orders: board.orders,
       source: 'local',
       lastSyncedAt: null,
       pendingSyncCount: board.pendingSyncCount,
       unroutedCount: board.unroutedCount,
+      stationFilter,
       licenceLock,
     });
+  };
+
+  const sendCloudBoard = (
+    reply: FastifyReply,
+    kds: KdsScope,
+    answer: CloudBoardAnswer,
+    source: 'cloud' | 'cloud-stale'
+  ) => {
+    if (answer.contentType) reply.header('content-type', answer.contentType);
+    return reply
+      .header('x-kds-source', source)
+      .status(answer.status)
+      .send(overlayPendingBumps(answer, deps.service.pendingItems(kds)));
   };
 
   scope.get('/api/backend/kds/board', async (request, reply) => {
@@ -82,39 +237,64 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     const verdict = judgeKdsLicence(await deps.getLicenceState(), { kind: 'read' });
     if (!verdict.allow) return reply.status(verdict.status).send(verdict.body);
     // A real expiry: the cloud would answer 402, the kitchen keeps its board.
-    if (verdict.licenceLock === 'expired') return serveLocal(reply, kds, station, 'expired');
+    if (verdict.licenceLock === 'expired')
+      return serveLocal(request, reply, kds, station, 'expired');
 
     if (selector.source() === 'local') {
       // Never wait for a dead cloud on a polling screen; look again at most every interval.
       if (selector.shouldProbe()) {
         void deps.fetchCloudBoard(request).then(
-          (answer) => selector.report(answer.status < 500),
+          (answer) => {
+            learnStation(answer, station);
+            selector.report(answer.status < 500);
+          },
           () => selector.report(false)
         );
       }
-      return serveLocal(reply, kds, station, null);
+      return serveLocal(request, reply, kds, station, null);
     }
     if (deps.serveLocalWhilePending && deps.service.pendingSyncCount(kds) > 0) {
-      return serveLocal(reply, kds, station, null);
+      return serveLocal(request, reply, kds, station, null);
     }
+
+    const cacheKey = [kds.tenantId, kds.locationId, kds.deviceId, request.url].join('|');
+    // One failed request is not an outage (the selector needs two in a row): the last good answer
+    // for this screen is shown while it is fresh, else a 503 the screen retries on its next poll.
+    // The second failure flips the selector and the local board answers.
+    const degraded = () => {
+      selector.report(false);
+      if (selector.source() === 'local') return serveLocal(request, reply, kds, station, null);
+      const hit = lastGoodBoard.get(cacheKey);
+      if (hit && now() - hit.at <= staleBoardMs) {
+        return sendCloudBoard(reply, kds, hit.answer, 'cloud-stale');
+      }
+      return reply.status(503).header('retry-after', String(RETRY_AFTER_SECONDS)).send({
+        statusCode: 503,
+        code: 'KDS_CLOUD_UNREACHABLE',
+        message: 'Oblak trenutno ne odgovara. Tabla se osvežava ponovo.',
+        retryAfterSeconds: RETRY_AFTER_SECONDS,
+      });
+    };
 
     let answer: CloudBoardAnswer;
     try {
       answer = await deps.fetchCloudBoard(request);
     } catch {
-      selector.report(false);
-      return serveLocal(reply, kds, station, null);
+      return degraded();
     }
-    if (answer.status >= 500) {
-      selector.report(false);
-      return serveLocal(reply, kds, station, null);
-    }
+    if (answer.status >= 500) return degraded();
     selector.report(true);
     if (answer.status === 402 && /"code"\s*:\s*"subscription_expired"/.test(answer.body)) {
-      return serveLocal(reply, kds, station, 'expired');
+      return serveLocal(request, reply, kds, station, 'expired');
     }
-    if (answer.contentType) reply.header('content-type', answer.contentType);
-    return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
+    learnStation(answer, station);
+    if (answer.status === 200) {
+      lastGoodBoard.set(cacheKey, { answer, at: now() });
+      for (const [key, entry] of lastGoodBoard) {
+        if (now() - entry.at > staleBoardMs) lastGoodBoard.delete(key);
+      }
+    }
+    return sendCloudBoard(reply, kds, answer, 'cloud');
   });
 
   scope.patch('/api/backend/kds/items/:itemId/bump', async (request, reply) => {
@@ -144,11 +324,42 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
 
     // The licence is judged on whether the item EXISTS for this terminal's tenant and location:
     // under an expiry only an item already in the kitchen can still be finished.
+    const known = deps.service.itemExists(kds, itemId);
     const verdict = judgeKdsLicence(await deps.getLicenceState(), {
       kind: 'bump',
-      itemExists: deps.service.itemExists(kds, itemId),
+      itemExists: known,
     });
     if (!verdict.allow) return reply.status(verdict.status).send(verdict.body);
+
+    const viaCloud = async (failure: { status: number; code: string; message: string }) => {
+      try {
+        if (!deps.forwardCloudBump) throw new Error('no cloud forwarder');
+        const answer = await deps.forwardCloudBump(request, itemId, request.body);
+        if (answer.contentType) reply.header('content-type', answer.contentType);
+        return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
+      } catch {
+        // Never a success that did not happen, and never an answer on the cloud's behalf.
+        return refuse(reply, failure.status, failure.code, failure.message);
+      }
+    };
+
+    if (carriesEmployeeSession(request)) {
+      return viaCloud({
+        status: 403,
+        code: 'KDS_EMPLOYEE_SESSION_UNVERIFIABLE',
+        message: 'Prava zaposlenog se ne mogu proveriti bez veze sa oblakom.',
+      });
+    }
+    // Unknown here: not an item this gateway sent (QR, pickup, sent before the upgrade). The cloud
+    // owns it. Under a real expiry it never gets here (402 above). Without the cloud it stays an
+    // honest refusal, not a 404 that would say the item does not exist.
+    if (!known && deps.forwardCloudBump) {
+      return viaCloud({
+        status: 503,
+        code: 'KDS_CLOUD_UNREACHABLE',
+        message: 'Stavka nije u lokalnoj tabli, a oblak ne odgovara. Pokušajte ponovo.',
+      });
+    }
 
     let result;
     try {

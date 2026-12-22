@@ -377,11 +377,15 @@ export class LocalKdsService {
     }
   }
 
-  /** The local board of one location, optionally one station. */
+  /**
+   * The local board of one location, optionally one station. `stationId` may be several spellings
+   * of the SAME station (its code and its cloud id): a row matches any of them.
+   */
   board(
     scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
-    options: { stationId?: string | null } = {}
+    options: { stationId?: string | string[] | null } = {}
   ): LocalBoard {
+    const stationKeys = [options.stationId ?? []].flat().filter(Boolean) as string[];
     const now = this.now();
     const nowMs = now.getTime();
     const oldestSent = new Date(nowMs - BOARD_WINDOW_HOURS * 3_600_000).toISOString();
@@ -416,7 +420,7 @@ export class LocalKdsService {
         unroutedCount += 1;
         continue;
       }
-      if (options.stationId && r.station_id !== options.stationId) continue;
+      if (stationKeys.length > 0 && !stationKeys.includes(r.station_id)) continue;
 
       let order = orders.get(r.local_order_id);
       if (!order) {
