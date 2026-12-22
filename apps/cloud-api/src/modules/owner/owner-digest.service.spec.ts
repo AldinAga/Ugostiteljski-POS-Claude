@@ -27,6 +27,13 @@ describe('tenantsWithNotifications', () => {
     expect(tenantsWithNotifications([row({ modules: ['identity', 'orders'] })], now)).toEqual([]);
   });
 
+  it('a cancelled, revoked or suspended subscription gets no digest even inside its window', () => {
+    for (const subscriptionStatus of ['cancelled', 'revoked', 'suspended']) {
+      expect(tenantsWithNotifications([row({ subscriptionStatus })], now)).toEqual([]);
+    }
+    expect(tenantsWithNotifications([row({ subscriptionStatus: 'active' })], now)).toEqual(['t']);
+  });
+
   it('excludes a licence past its grace window even though the stored status says active', () => {
     expect(
       tenantsWithNotifications([row({ graceUntil: past, currentPeriodEnd: past })], now)

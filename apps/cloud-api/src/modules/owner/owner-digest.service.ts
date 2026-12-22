@@ -26,6 +26,7 @@ export function tenantsWithNotifications(
     limits: unknown;
     currentPeriodEnd: Date | null;
     graceUntil: Date | null;
+    subscriptionStatus?: string | null;
   }>,
   now: Date
 ): string[] {
@@ -56,6 +57,9 @@ export class OwnerDigestService {
         limits: schema.tenantLicenceState.limits,
         currentPeriodEnd: schema.tenantLicenceState.currentPeriodEnd,
         graceUntil: schema.tenantLicenceState.graceUntil,
+        // A cancelled/revoked/suspended subscription locks the licence; without it the digest
+        // would still count such a tenant as entitled to notifications.
+        subscriptionStatus: schema.tenantLicenceState.subscriptionStatus,
       })
       .from(schema.tenantLicenceState)
       .innerJoin(schema.tenants, eq(schema.tenants.id, schema.tenantLicenceState.tenantId))

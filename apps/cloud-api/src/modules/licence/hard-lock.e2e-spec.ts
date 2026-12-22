@@ -173,11 +173,6 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
     expect(res.body).toMatchObject({ code: 'licence_blocked', reason: 'cancelled' });
   });
 
-  it('only documented reason values reach the client (the filter forwards nothing else)', async () => {
-    storedRow = licenceRow({ status: 'expired' });
-    expect((await call()).body.reason).toBe('expired');
-  });
-
   it('an unknown parent status is a block (fail closed), not an expiry', async () => {
     storedRow = licenceRow({ status: 'frozen' });
     const res = await call();

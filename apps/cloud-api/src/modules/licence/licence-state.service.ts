@@ -24,15 +24,14 @@ interface LicenceRow {
   limits: unknown;
   currentPeriodEnd: Date | null;
   graceUntil: Date | null;
-  /** The parent's subscription verdict ('cancelled', 'canceled', ...). Only read once the row is expired. */
+  /**
+   * The parent's subscription verdict. Read for an expired row, and for an active row that is
+   * still inside its window (a cancelled/revoked/suspended value locks it there too).
+   */
   subscriptionStatus?: string | null;
 }
 
-/**
- * What an expired row is really: the sync stores a cancelled or revoked subscription as
- * status 'expired' plus subscription_status, so the reason lives in the second column. 'canceled'
- * (American spelling, the old enum) is a cancellation too.
- */
+/** subscription_status values that mean a normal paid period (an expired row with one is a real expiry). */
 const PAID_PERIOD_SUBSCRIPTION = new Set(['', 'trial', 'trialing', 'active', 'past_due']);
 
 /**

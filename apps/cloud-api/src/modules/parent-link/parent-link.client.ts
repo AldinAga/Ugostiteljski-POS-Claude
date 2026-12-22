@@ -27,7 +27,8 @@ export interface ParentClientInfo {
  * stored as a verdict.
  */
 export interface LicenceVerdict {
-  status: 'active' | 'expired' | 'suspended' | 'none';
+  /** 'unknown': the parent sent a status we do not recognise; stored so the row locks. */
+  status: 'active' | 'expired' | 'suspended' | 'none' | 'unknown';
   subscriptionStatus?: string | null;
   modules: string[];
   limits: Record<string, unknown>;
@@ -117,8 +118,23 @@ export class HttpParentLinkClient extends ParentLinkClient {
       // outage either, so it gets its own class (see ParentLicenceUnknownError).
       throw new ParentLicenceUnknownError('Centralni admin nije uspeo da proveri licencu');
     }
-    if (typeof body.status !== 'string' || !LICENCE_STATUSES.has(body.status)) {
+    if (typeof body.status !== 'string') {
       throw new ParentUnavailableError('Centralni admin je vratio neočekivan odgovor o licenci');
+    }
+    // A string status we do not know is a verdict that must LOCK the row: throwing here would leave
+    // the stored 'active' row valid until grace_until. A cancelled or revoked answer keeps its
+    // meaning (expired + subscription_status); anything else is stored as 'unknown'.
+    if (!LICENCE_STATUSES.has(body.status)) {
+      const lower = body.status.toLowerCase();
+      const lockedAs = ['revoked', 'cancelled', 'canceled'].includes(lower) ? lower : null;
+      return {
+        status: lockedAs ? 'expired' : 'unknown',
+        subscriptionStatus: lockedAs,
+        modules: [],
+        limits: {},
+        currentPeriodEnd: null,
+        graceUntil: null,
+      };
     }
     // An 'active' verdict is stored and later read as VALID/GRACE from graceUntil; an unparseable
     // date would become an Invalid Date (NaN compares false against "now", i.e. never expires).

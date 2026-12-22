@@ -107,6 +107,25 @@ describe('HttpParentLinkClient', () => {
     });
     expect((ok.mock.calls[0] as any)[1].body).toBe(JSON.stringify({ clientId: 'c1' }));
 
+    // A status we do not know, or a revoked/cancelled one, is a verdict that locks the row; it
+    // must not throw (a throw would leave the old active row valid until grace_until).
+    for (const [status, expected] of [
+      ['revoked', { status: 'expired', subscriptionStatus: 'revoked' }],
+      ['cancelled', { status: 'expired', subscriptionStatus: 'cancelled' }],
+      ['canceled', { status: 'expired', subscriptionStatus: 'canceled' }],
+      ['frozen', { status: 'unknown', subscriptionStatus: null }],
+    ] as const) {
+      const f = jest.fn(async () => json(200, { status }));
+      expect(await clientWith(f).checkLicence('c1')).toMatchObject({
+        ...expected,
+        modules: [],
+        graceUntil: null,
+      });
+    }
+    await expect(
+      clientWith(jest.fn(async () => json(200, { modules: [] }))).checkLicence('c1')
+    ).rejects.toBeInstanceOf(ParentUnavailableError);
+
     const err = jest.fn(async () => json(200, { status: 'error', code: 'db_down' }));
     // Its own class: the parent ANSWERED that it cannot tell, which is not an outage and must
     // not stop a feed or a sweep (see ParentSyncService).
