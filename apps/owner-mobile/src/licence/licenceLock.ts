@@ -76,7 +76,11 @@ export function licenceLockMessage(
   code: LicenceLockCode,
   reason?: LicenceReason
 ): { title: string; body: string } {
-  if (reason && code !== 'no_entitlement') return REASON_TEXTS[reason];
+  // A full lock never promises a preview: licence_blocked with reason expired (not sent by the server) or
+  // an unknown reason uses the full-lock text below, not the read-only expiry text.
+  const fullLockNoCause =
+    code === 'licence_blocked' && (reason === 'expired' || reason === 'unknown');
+  if (reason && code !== 'no_entitlement' && !fullLockNoCause) return REASON_TEXTS[reason];
   switch (code) {
     case 'no_entitlement':
       return {
