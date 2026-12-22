@@ -1,3 +1,4 @@
+import { BLOCKED_TEXT } from '@/lib/licence';
 import { setLicenceLocked } from '@/lib/licenceLock';
 
 export const PROXY_IDENTITY_HEADER = 'x-proxy-identity';
@@ -38,7 +39,7 @@ export function sessionBootstrapMessage(status: number): string {
     return 'Nalog je prijavljen, ali restoran trenutno nema pristup Upravljanju lokalom (pretplata ne uključuje potreban modul). Obratite se podršci.';
   }
   if (status === 402) {
-    return 'Pretplata za ovaj restoran nije aktivna. Obratite se podršci da biste nastavili.';
+    return BLOCKED_TEXT; // same wording as the banner and the 402 on any other call
   }
   if (status >= 500) {
     return 'Server trenutno nije dostupan. Pokušajte ponovo za nekoliko trenutaka.';

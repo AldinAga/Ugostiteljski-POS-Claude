@@ -38,7 +38,7 @@ describe('sessionBootstrapMessage', () => {
     expect(sessionBootstrapMessage(403)).toMatch(/nema pristup/);
   });
   it('explains 402, 5xx and other statuses distinctly', () => {
-    expect(sessionBootstrapMessage(402)).toMatch(/Pretplata/);
+    expect(sessionBootstrapMessage(402)).toBe('Licenca je blokirana. Obratite se podršci.');
     expect(sessionBootstrapMessage(503)).toMatch(/Server/);
     expect(sessionBootstrapMessage(418)).toMatch(/418/);
   });
