@@ -33,6 +33,9 @@ const NON_PUBLIC_SUFFIXES = new Set([
   'arpa',
 ]);
 
+// Public suffixes below .rs: a name under one of them is registered one label deeper.
+const SERBIAN_SECOND_LEVEL = new Set(['co', 'org', 'in', 'edu', 'ac', 'gov']);
+
 // The one host a production Setup accepts without the "foreign" confirmation.
 const DEFAULT_CENTRAL_ADMIN_HOST = 'admin.ald1n.com';
 
@@ -120,8 +123,12 @@ export function checkCentralAdminUrl(value, buildEnv) {
       return refuse('je adresa probnog (staging) okruženja');
     }
     // Subdomain labels like admin-stg or stg-admin (everything left of the registered domain)
-    // are a test environment too; the registered domain itself (test-kafe.rs) stays valid.
-    if (labels.slice(0, -2).some((label) => TEST_ENVIRONMENT_PART.test(label))) {
+    // are a test environment too; the registered domain itself (test-kafe.rs) stays valid. Under
+    // co.rs, org.rs and the like the registered domain has three labels (demo.co.rs).
+    // shortcut: only the Serbian second-level suffixes, not the full public suffix list.
+    const registeredLabels =
+      last === 'rs' && SERBIAN_SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2;
+    if (labels.slice(0, -registeredLabels).some((label) => TEST_ENVIRONMENT_PART.test(label))) {
       return refuse('je adresa probnog (staging) okruženja');
     }
     // Only the registered default host is free of the warning: another ald1n.com subdomain
