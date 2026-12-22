@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '@/api/client';
 import { extractErrorMessage } from '@/utils/errors';
+import { licenceLockOf } from '@/utils/licenceLock';
 
 /** One row of GET /payments/cash-sessions (PaymentController.paginate envelope). */
 interface CashSessionRow {
@@ -28,6 +29,11 @@ export function isCashBlocked(state: CashSessionState): boolean {
 }
 
 function lookupFailureReason(error: unknown): string {
+  // A locked licence refuses the shift lookup too. Its generic text says an open bill can still
+  // be paid, which is true for the bill but not for cash, so say what is actually blocked.
+  if (licenceLockOf(error)) {
+    return 'Smena se ne može proveriti dok je licenca zaključana, pa je plaćanje gotovinom privremeno blokirano. Pritisnite „Proveri ponovo” kad se licenca obnovi.';
+  }
   const status = (error as { response?: { status?: number } } | null)?.response?.status;
   if (status === 403) {
     return 'Nemate dozvolu da proverite smenu. Pozovite menadžera ili pritisnite „Proveri ponovo”.';
