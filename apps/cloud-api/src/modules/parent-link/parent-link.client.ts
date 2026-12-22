@@ -67,9 +67,15 @@ export abstract class ParentLinkClient {
 }
 
 // Strict ISO 8601 (Date.parse accepts '1' or '0' as years).
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+// A zone is required: without Z/offset Date.parse reads the value in the server's local time.
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 function isIsoDate(v: unknown): v is string {
-  return typeof v === 'string' && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v));
+  if (typeof v !== 'string') return false;
+  const m = ISO_DATE.exec(v);
+  if (!m || Number.isNaN(Date.parse(v))) return false;
+  // Date.parse rolls 2026-02-31 over to March instead of rejecting it.
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
 }
 
 const LICENCE_STATUSES = new Set(['active', 'expired', 'suspended', 'none']);

@@ -28,6 +28,8 @@ export interface LicenceSweepResult {
   configured: boolean;
   refreshed: number;
   failed: number;
+  /** HTTP status of the last 403 in the sweep, so the worker's error can name it. */
+  lastStatus?: number;
 }
 
 /**
@@ -194,6 +196,7 @@ export class ParentSyncService {
       .where(eq(schema.tenants.isDemo, false));
     let refreshed = 0;
     let failed = 0;
+    let lastStatus: number | undefined;
     for (const row of rows) {
       try {
         await this.refreshLicence(row.tenantId, row.subscriptionId);
@@ -209,14 +212,24 @@ export class ParentSyncService {
         // (their graceUntil would lapse and lock them).
         if (e instanceof ParentRequestError && (e.status === 401 || e.status === 429)) {
           throw new ParentUnavailableError(
-            `Centralni admin je odbio zahtev (HTTP ${e.status}, ${e.code}); proveriti servisni token`
+            e.status === 429
+              ? `Centralni admin ograničava brzinu zahteva (HTTP 429, ${e.code}); sweep se ponavlja kasnije`
+              : `Centralni admin je odbio zahtev (HTTP ${e.status}, ${e.code}); proveriti servisni token`
           );
         }
         failed++;
         // "Cannot tell" (ParentLicenceUnknownError) lands here too: counted as failed, stored
         // state untouched, next restaurant.
         const code = e instanceof ParentRequestError ? e.code : (e as Error).message;
-        this.logger.warn(`Provera licence za restoran ${row.tenantId} nije uspela: ${code}`);
+        const msg = `Provera licence za restoran ${row.tenantId} nije uspela: ${code}`;
+        // A 403 is an alarm (revoked or mis-scoped token looks exactly like this), a 404 or a bad
+        // date is one broken restaurant: only the former is logged at error level.
+        if (e instanceof ParentRequestError && e.status === 403) {
+          lastStatus = e.status;
+          this.logger.error(`${msg} (HTTP 403)`);
+        } else {
+          this.logger.warn(msg);
+        }
       }
     }
     // A revoked token can show up as a 403 on every restaurant (see above: 403 is per-restaurant
@@ -226,10 +239,10 @@ export class ParentSyncService {
     // round -- it has no restaurant to blame, so there it is ParentUnavailableError.
     if (refreshed === 0 && failed > 0) {
       throw new ParentUnavailableError(
-        `Nijedna provera licence nije uspela (${failed} neuspelih); proveriti vezu i servisni token`
+        `Nijedna provera licence nije uspela (${failed} neuspelih${lastStatus ? `, HTTP ${lastStatus}` : ''}); proveriti vezu i servisni token`
       );
     }
-    return { configured: true, refreshed, failed };
+    return { configured: true, refreshed, failed, ...(lastStatus ? { lastStatus } : {}) };
   }
 
   /**
