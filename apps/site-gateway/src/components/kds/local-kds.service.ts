@@ -23,6 +23,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
+import { occurredAtFor } from '../outbox-occurred-at.js';
 
 export type KdsItemStatus = 'queued' | 'preparing' | 'ready' | 'cancelled';
 export type KdsBumpTarget = 'preparing' | 'ready';
@@ -81,6 +82,8 @@ interface KdsItemRow {
 export interface LocalKdsServiceOptions {
   /** The trusted clock (`getTrustedNow`), so a set-back wall clock cannot date a bump early. */
   now?: () => Date;
+  /** The raw wall clock; a seam so a test can run it ahead of `now`. Default: new Date(). */
+  localNow?: () => Date;
 }
 
 /** Written inside the caller's transaction (LocalOrderService.sendToKitchen): one row per item. */
@@ -110,6 +113,7 @@ class StaleBumpKey extends Error {}
 
 export class LocalKdsService {
   private readonly now: () => Date;
+  private readonly localNow: () => Date;
 
   constructor(
     private readonly db: Database.Database,
@@ -117,6 +121,7 @@ export class LocalKdsService {
     options: LocalKdsServiceOptions = {}
   ) {
     this.now = options.now ?? (() => new Date());
+    this.localNow = options.localNow ?? (() => new Date());
   }
 
   /** True when this terminal's tenant and location have a kitchen row for the item. */
@@ -195,6 +200,9 @@ export class LocalKdsService {
 
   bump(scope: KdsScope, itemId: string, input: BumpInput): BumpResult {
     const nowIso = this.now().toISOString();
+    // The cloud drops an event stamped more than 5 minutes ahead; occurredAtFor sends the trusted
+    // time instead when the wall clock is that far ahead (ISO UTC either way).
+    const occurredAt = occurredAtFor(this.localNow(), this.now());
 
     const run = this.db.transaction((): BumpResult => {
       const row = this.readItem(scope, itemId);
@@ -247,7 +255,7 @@ export class LocalKdsService {
             baseRevision + 1,
             dedupeKey,
             input.employeeId ?? null,
-            nowIso
+            occurredAt
           );
       } catch (err) {
         // The business key was already used: this exact bump exists. Undo the UPDATE above.
@@ -272,7 +280,7 @@ export class LocalKdsService {
             orderId: row.local_order_id,
             orderItemId: itemId,
             toStatus: input.toStatus,
-            occurredAt: nowIso,
+            occurredAt,
             baseRevision,
           })
         );

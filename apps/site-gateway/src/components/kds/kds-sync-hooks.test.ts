@@ -1,0 +1,150 @@
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runMigrations } from '../../database/migrate.js';
+import { LocalOrderService } from '../orders/local-order.service.js';
+import { OutboxWorker } from '../outbox-worker.js';
+import { createKdsSyncHooks } from './kds-sync-hooks.js';
+import { LocalKdsService, type KdsScope } from './local-kds.service.js';
+
+const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+const SCOPE: KdsScope = { tenantId: 'tenant-a', locationId: 'loc-a', deviceId: 'kds-1' };
+
+function reply(body: unknown) {
+  return new Response(JSON.stringify(body), { status: 200 });
+}
+
+describe('KDS sync hooks wired to the outbox worker', () => {
+  let db: Database.Database;
+  let kds: LocalKdsService;
+  let snapshot: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db = new Database(':memory:');
+    runMigrations(db);
+    const orders = new LocalOrderService(db, logger);
+    kds = new LocalKdsService(db, logger);
+    for (const id of ['order-1', 'order-2']) {
+      orders.createOrder({
+        id,
+        tenantId: 'tenant-a',
+        locationId: 'loc-a',
+        type: 'dine_in',
+        currency: 'RSD',
+        businessDate: '2026-12-22',
+      });
+      for (const n of ['a', 'b']) {
+        orders.addItem(id, {
+          id: `${id}-${n}`,
+          productName: 'Jelo',
+          quantity: 1,
+          unitPriceMinor: 100,
+          kitchenStation: 'grill',
+        });
+      }
+      orders.sendToKitchen(id);
+    }
+    snapshot = vi.fn();
+  });
+  afterEach(() => db.close());
+
+  const bump = (orderId: string, item: string, toStatus: 'preparing' | 'ready' = 'preparing') =>
+    kds.bump(SCOPE, `${orderId}-${item}`, { orderId, toStatus });
+  const eventId = (itemId: string) =>
+    (
+      db
+        .prepare(`SELECT id FROM kds_bump_log WHERE item_id = ? ORDER BY rowid DESC LIMIT 1`)
+        .get(itemId) as { id: string }
+    ).id;
+  const syncResult = (itemId: string) =>
+    (
+      db
+        .prepare(`SELECT sync_result AS r FROM kds_bump_log WHERE item_id = ? ORDER BY rowid DESC`)
+        .get(itemId) as { r: string | null }
+    ).r;
+  const item = (itemId: string) =>
+    db.prepare(`SELECT status, pending_sync AS p FROM local_kds_items WHERE item_id = ?`).get(
+      itemId
+    ) as { status: string; p: number };
+  const outboxRow = (id: string) =>
+    db.prepare(`SELECT processed_at, dead_lettered_at FROM outbox WHERE id = ?`).get(id) as any;
+
+  /** One worker poll; `answers` maps an order id to the cloud's reply for its events. */
+  async function run(answers: Record<string, unknown>) {
+    const fetchMock = vi.fn(async (_u: string, init: any) =>
+      reply(answers[JSON.parse(init.body).aggregateId])
+    );
+    const hooks = createKdsSyncHooks({ db, logger, cloudOrders: { snapshot } as any });
+    await new OutboxWorker(
+      db,
+      logger,
+      {
+        syncEndpointUrl: 'https://cloud.example/sync/events',
+        random: () => 0,
+        onSyncAnswer: hooks.onSyncAnswer,
+        onSnapshotRequired: hooks.onSnapshotRequired,
+      },
+      fetchMock as any
+    ).pollOnce();
+  }
+
+  it('writes sync_result for delivered, rejected and held, and keeps pending only for held', async () => {
+    bump('order-1', 'a');
+    bump('order-2', 'a');
+    await run({
+      'order-1': { status: 'accepted', reason: 'already_applied' },
+      'order-2': { status: 'rejected', reason: 'item_cancelled' },
+    });
+    expect(syncResult('order-1-a')).toBe('delivered:already_applied');
+    expect(syncResult('order-2-a')).toBe('rejected:item_cancelled');
+    expect(item('order-1-a').p).toBe(0);
+    expect(item('order-2-a').p).toBe(0);
+
+    bump('order-1', 'b');
+    await run({ 'order-1': { status: 'rejected', reason: 'licence_blocked' } });
+    expect(syncResult('order-1-b')).toBe('held:licence_blocked');
+    expect(item('order-1-b').p).toBe(1); // still unanswered for good
+  });
+
+  it('a failing sync_result update does not undo the delivery and does not stop the snapshot', async () => {
+    bump('order-1', 'a');
+    db.exec(`CREATE TRIGGER no_log_update BEFORE UPDATE ON kds_bump_log
+             BEGIN SELECT RAISE(ABORT, 'log is read-only'); END`);
+    snapshot.mockResolvedValue({ items: [] });
+    await run({ 'order-1': { status: 'accepted', snapshotRequired: true } });
+    expect(outboxRow(eventId('order-1-a')).processed_at).not.toBeNull();
+    expect(logger.warn).toHaveBeenCalled();
+    expect(snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches the snapshot once per answer, applies it forward-only, and never for held rows', async () => {
+    bump('order-1', 'a'); // local preparing
+    bump('order-2', 'a');
+    snapshot.mockResolvedValue({
+      items: [
+        { id: 'order-1-a', status: 'ready' }, // ahead of local: applied
+        { id: 'order-1-b', status: 'sent' }, // not ahead: left alone
+      ],
+    });
+    await run({
+      'order-1': { status: 'accepted', reason: 'superseded', snapshotRequired: true },
+      'order-2': { status: 'rejected', reason: 'licence_blocked', snapshotRequired: true },
+    });
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(snapshot).toHaveBeenCalledWith('order-1');
+    expect(item('order-1-a').status).toBe('ready');
+    expect(item('order-1-b').status).toBe('queued');
+    expect(item('order-2-a').status).toBe('preparing'); // held: no fetch, no change
+    expect(syncResult('order-1-a')).toBe('delivered:superseded | snapshot_applied:1');
+  });
+
+  it('records a failed fetch as a failure, leaves the rows alone, and keeps the delivery', async () => {
+    bump('order-1', 'a');
+    snapshot.mockRejectedValue(new Error('Cloud unreachable: timeout'));
+    await run({ 'order-1': { status: 'accepted', snapshotRequired: true } });
+    expect(outboxRow(eventId('order-1-a')).processed_at).not.toBeNull();
+    expect(syncResult('order-1-a')).toContain('snapshot_failed:Cloud unreachable: timeout');
+    expect(syncResult('order-1-a')).not.toContain('snapshot_applied');
+    expect(item('order-1-a').status).toBe('preparing');
+  });
+});

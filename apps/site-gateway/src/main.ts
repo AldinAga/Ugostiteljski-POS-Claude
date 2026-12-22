@@ -58,6 +58,7 @@ import { LicenceClient } from './licensing/licence-client.js';
 import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
 import { TrustedClock } from './licensing/trusted-clock.js';
 import { LocalKdsService } from './components/kds/local-kds.service.js';
+import { createKdsSyncHooks } from './components/kds/kds-sync-hooks.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
@@ -388,7 +389,10 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     );
   }
 
+  const kdsSyncHooks = createKdsSyncHooks({ db, logger, cloudOrders });
   const outboxWorker = new OutboxWorker(db, logger, {
+    onSyncAnswer: kdsSyncHooks.onSyncAnswer,
+    onSnapshotRequired: kdsSyncHooks.onSnapshotRequired,
     syncEndpointUrl: config.syncEndpointUrl,
     gatewayId: config.SITE_ID ?? config.DEVICE_ID ?? 'unknown',
     tenantId: config.TENANT_ID,

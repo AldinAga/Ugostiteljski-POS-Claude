@@ -143,6 +143,22 @@ describe('LocalKdsService', () => {
       });
     });
 
+    it('dates the event with the trusted clock when the wall clock is more than 5 minutes ahead', () => {
+      const ahead = (ms: number) =>
+        new LocalKdsService(db, logger, { now, localNow: () => new Date(clock + ms) });
+      ahead(10 * 60_000).bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
+      // 4 minutes ahead is inside the cloud's tolerance: the wall clock is kept.
+      ahead(4 * 60_000).bump(SCOPE, 'order-1-bar', { orderId: 'order-1', toStatus: 'preparing' });
+      const at = (item: string) =>
+        JSON.parse(kdsOutbox().find((r) => r.payload.includes(item))!.payload).occurredAt;
+      expect(at('order-1-grill')).toBe('2026-12-22T10:00:00.000Z');
+      expect(at('order-1-bar')).toBe('2026-12-22T10:04:00.000Z');
+      const logged = db
+        .prepare(`SELECT occurred_at FROM kds_bump_log WHERE item_id = 'order-1-grill'`)
+        .get();
+      expect(logged).toEqual({ occurred_at: '2026-12-22T10:00:00.000Z' });
+    });
+
     it('is idempotent: the same bump twice is one change and one outbox row', () => {
       const input = { orderId: 'order-1', toStatus: 'preparing' as const };
       const first = kds.bump(SCOPE, 'order-1-grill', input);
