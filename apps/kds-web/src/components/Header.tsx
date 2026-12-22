@@ -62,7 +62,7 @@ export function Header() {
           </Link>
           {brand && <span className={styles.restaurantName}>{brand.name}</span>}
           <span className={styles.stationName}>
-            {stationName ? stationName : 'Kitchen Display'}
+            {stationName ? stationName : 'Kuhinjski ekran'}
           </span>
           <DemoChip />
         </div>

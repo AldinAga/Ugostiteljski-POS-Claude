@@ -10,6 +10,7 @@ const loginCss = read('./routes/Login.module.css');
 const footerCss = read('./components/Footer.module.css');
 const stationCss = read('./routes/Station.module.css');
 const dashboardCss = read('./routes/Dashboard.module.css');
+const backToTopCss = read('./components/BackToTop.module.css');
 const pinCss = read('./components/ManagerPinDialog.module.css');
 
 type Rgba = [number, number, number, number];
@@ -170,5 +171,20 @@ describe('reduced motion and focus visibility', () => {
     const link = block(footerCss, '.link');
     expect(link).toMatch(/padding:\s*14px 8px/);
     expect(link).toMatch(/margin:\s*-14px -8px/);
+  });
+});
+
+describe('BackToTop.module.css (floating Nazad na vrh)', () => {
+  const css = backToTopCss;
+  it('is fixed bottom-right with safe-area margins', () => {
+    expect(css).toMatch(/position:\s*fixed/);
+    expect(css).toMatch(/right:[^;]*env\(safe-area-inset-right\)/);
+    expect(css).toMatch(/bottom:[^;]*env\(safe-area-inset-bottom\)/);
+  });
+  it('has a 48px touch target, visible focus and reduced-motion handling', () => {
+    expect(css).toMatch(/min-width:\s*var\(--touch-target-min\)/);
+    expect(css).toMatch(/min-height:\s*var\(--touch-target-min\)/);
+    expect(css).toMatch(/\.btn:focus-visible\s*\{[^}]*outline:\s*3px/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce[^}]*\{[^}]*animation:\s*none/);
   });
 });
