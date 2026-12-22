@@ -115,7 +115,7 @@ function keysetAsBase64(value: string): string {
 
 /**
  * Merges the installer's keys into the owner's `.env` text. Installer-owned keys are rewritten in
- * place (first occurrence; later duplicates dropped, since dotenv would let the last one win);
+ * place (first occurrence; later duplicates dropped, since util.parseEnv lets the last one win);
  * set-if-absent keys never override the owner (an empty `KEY=` counts as absent); every other
  * line is kept verbatim and in order. `overrides.centralAdminUrl` is the address the owner
  * confirmed in the wizard: it replaces whatever `.env` holds.

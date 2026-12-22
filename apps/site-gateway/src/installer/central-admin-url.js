@@ -112,7 +112,14 @@ export function checkCentralAdminUrl(value, buildEnv) {
     if (labels.some((label) => label === 'stg' || label === 'staging')) {
       return refuse('je adresa probnog (staging) okruženja');
     }
-    foreign = host !== 'ald1n.com' && !host.endsWith('.ald1n.com');
+    // Subdomain labels like admin-stg or stg-admin (everything left of the registered domain)
+    // are a test environment too; the registered domain itself (test-kafe.rs) stays valid.
+    if (labels.slice(0, -2).some((label) => /(^|-)(stg|dev|test|staging)(-|$)/.test(label))) {
+      return refuse('je adresa probnog (staging) okruženja');
+    }
+    // A port other than the https default is not the production Centralni Admin: it takes the
+    // same explicit opt-in as a foreign host.
+    foreign = (host !== 'ald1n.com' && !host.endsWith('.ald1n.com')) || url.port !== '';
   } else if (host === '' || host.split('.').includes('')) {
     return refuse('nije ispravno ime domena');
   }
@@ -129,20 +136,24 @@ export const ENV_ASSIGNMENT = /^\s*(?:export\s+)?([\w.-]+)\s*=/;
 
 /**
  * CENTRAL_ADMIN_URL of an installed gateway's .env text ('' when there is none or it is empty).
- * The first occurrence counts, as in mergeEnv. A value may be single- or double-quoted; an unquoted
- * one ends at " #".
+ * The LAST non-empty occurrence counts: util.parseEnv, which the gateway loads .env with
+ * (src/config/index.ts), lets a later duplicate win, and mergeEnv keeps every non-empty line while
+ * dropping an empty `KEY=` duplicate, so the last non-empty value is the one that stays in effect.
+ * A value may be single- or double-quoted; an unquoted one ends at " #".
  * @param {string} envText
  * @returns {string}
  */
 export function existingCentralAdminUrl(envText) {
+  let found = '';
   for (const line of envText.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const assignment = ENV_ASSIGNMENT.exec(line);
     if (assignment?.[1] !== 'CENTRAL_ADMIN_URL') continue;
     const rest = line.slice(assignment[0].length).trim();
     const quoted = /^(['"])(.*?)\1/.exec(rest);
-    return quoted ? quoted[2].trim() : rest.replace(/\s+#.*$/, '').trim();
+    const value = quoted ? quoted[2].trim() : rest.replace(/\s+#.*$/, '').trim();
+    if (value) found = value;
   }
-  return '';
+  return found;
 }
 
 /** @param {string} problem @returns {CentralAdminCheck} */

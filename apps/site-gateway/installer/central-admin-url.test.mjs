@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
 import { checkLine, run } from '../src/installer/check-central-admin-url.ts';
 import {
@@ -26,12 +27,23 @@ const CASES = [
   ['https://ADMIN.Ald1n.com', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
   ['https://admin.ald1n.com.', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
   ['https://admin.ald1n.com:443', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
+  // A non-default port is not the production Centralni Admin: it needs the same opt-in as a foreign host.
   [
     'https://admin.ald1n.com:8443',
     'https://admin.ald1n.com:8443',
     'https://admin.ald1n.com:8443',
-    false,
+    true,
   ],
+  ['https://admin.ald1n.com:0', 'https://admin.ald1n.com:0', 'https://admin.ald1n.com:0', true],
+  // Test-environment names are refused in production, also as part of a label (the registered
+  // domain itself may contain them).
+  ['https://admin-stg.ald1n.com', null, 'https://admin-stg.ald1n.com', false],
+  ['https://stg-admin.ald1n.com', null, 'https://stg-admin.ald1n.com', false],
+  ['https://admin-dev.ald1n.com', null, 'https://admin-dev.ald1n.com', false],
+  ['https://test.ald1n.com', null, 'https://test.ald1n.com', false],
+  ['https://x.test-kafe.rs', 'https://x.test-kafe.rs', 'https://x.test-kafe.rs', true],
+  ['https://test-kafe.rs', 'https://test-kafe.rs', 'https://test-kafe.rs', true],
+  ['https://developer.ald1n.com', 'https://developer.ald1n.com', 'https://developer.ald1n.com', false],
   ['  https://admin.ald1n.com  ', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
   ['https://ald1n.com', 'https://ald1n.com', 'https://ald1n.com', false],
   // Trust lies in the pinned key, not the domain: any public https host is allowed, with a warning.
@@ -328,12 +340,13 @@ describe('the address already in .env', () => {
     expect(existingCentralAdminUrl(text)).toBe(expected);
   });
 
-  it('the first occurrence counts, as in mergeEnv', () => {
-    expect(
-      existingCentralAdminUrl(
-        'CENTRAL_ADMIN_URL=https://a.example.rs\nCENTRAL_ADMIN_URL=https://b.example.rs'
-      )
-    ).toBe('https://a.example.rs');
+  it('the last non-empty occurrence counts, as util.parseEnv (the gateway loader) and mergeEnv leave it', () => {
+    const text =
+      'CENTRAL_ADMIN_URL=https://a.example.rs\nCENTRAL_ADMIN_URL=https://b.example.rs\nCENTRAL_ADMIN_URL=\n';
+    expect(existingCentralAdminUrl(text)).toBe('https://b.example.rs');
+    // The same file after mergeEnv, read by the real loader: the same address.
+    const merged = mergeEnv(text, { CENTRAL_ADMIN_URL: 'https://baked.ald1n.com' }, paths);
+    expect(parseEnv(merged).CENTRAL_ADMIN_URL).toBe('https://b.example.rs');
   });
 
   it('mergeEnv keeps "CENTRAL_ADMIN_URL = https://x" when the wizard passes nothing', () => {
