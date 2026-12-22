@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
+import { API_BASE } from '@/api/client';
 import { Logo } from '@/components';
 import { useT } from '@/i18n';
 import { useSessionStore, type GuestSession } from '@/stores/session';
@@ -27,7 +28,7 @@ export function RedeemPage() {
     }
     let cancelled = false;
     axios
-      .post<GuestSession>('/api/backend/guest/session', { token })
+      .post<GuestSession>(`${API_BASE}/guest/session`, { token })
       .then((response) => {
         if (cancelled) return;
         setSession(response.data);

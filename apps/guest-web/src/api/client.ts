@@ -10,9 +10,21 @@ import { useSessionStore } from '@/stores/session';
  * specifically to make a proxied *employee* session cookie-capable, which doesn't apply to a
  * token this app holds in memory itself.
  */
+/**
+ * Build-time VITE_API_BASE_URL (e.g. https://api-pos.ald1n.com) makes the app call the API
+ * cross-origin; unset keeps the same-origin '/api/backend' proxy used in dev. The API must
+ * then allow this origin via CORS (Bearer token, no cookies, so no credentials mode).
+ */
+export function resolveApiBase(raw: string | undefined): string {
+  const base = raw?.trim().replace(/\/+$/, '');
+  return base ? `${base}/api/v1` : '/api/backend';
+}
+
+export const API_BASE = resolveApiBase(import.meta.env.VITE_API_BASE_URL);
+
 class ApiClient {
   private instance = axios.create({
-    baseURL: '/api/backend',
+    baseURL: API_BASE,
     timeout: Number(import.meta.env.VITE_API_TIMEOUT) || 15000,
     headers: { 'Content-Type': 'application/json' },
   });

@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import axios, { AxiosError } from 'axios';
 
 vi.mock('@/api/client', () => ({
+  API_BASE: '/api/backend',
   apiClient: { get: vi.fn().mockResolvedValue([]), post: vi.fn() },
 }));
 
