@@ -204,7 +204,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       await page.goto('/pretplata');
       await expect(page.getByText('novi-modul-xyz')).toBeVisible();
       await expect(page.getByText('Kuhinjski ekran')).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Pretplata i moduli' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Licenca', exact: true })).toBeVisible();
       await shot(page, testInfo, 'h-nepoznat-modul', theme);
     });
 
