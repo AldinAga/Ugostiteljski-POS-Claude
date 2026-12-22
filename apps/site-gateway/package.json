@@ -21,7 +21,7 @@
   "dependencies": {
     "@fastify/cors": "^11.3.0",
     "@fastify/helmet": "^13.1.1",
-    "@fastify/http-proxy": "11.6.5",
+    "@fastify/http-proxy": "11.7.2",
     "@fastify/static": "11.0.0",
     "@fastify/websocket": "^11.0.1",
     "@platform/fiscal-rs": "0.1.2",
