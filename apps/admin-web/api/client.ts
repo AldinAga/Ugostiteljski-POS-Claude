@@ -1,5 +1,5 @@
 import { licenceErrorMessage } from '@/lib/licence';
-import { assertWritable } from '@/lib/licenceLock';
+import { assertWritable, notifyLicenceRefused } from '@/lib/licenceLock';
 import {
   bootstrapSession,
   COOKIE_CAPABLE_HEADER,
@@ -41,6 +41,7 @@ class ApiClient {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
+      if (response.status === 402 && error.code === 'subscription_expired') notifyLicenceRefused();
       // The machine-readable `code` (when the server sends one) rides along so a screen can show
       // its own wording instead of the raw message.
       throw Object.assign(

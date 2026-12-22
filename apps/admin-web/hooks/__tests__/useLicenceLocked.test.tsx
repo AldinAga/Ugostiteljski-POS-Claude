@@ -1,27 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderHook } from '@testing-library/react';
-
-vi.mock('@/lib/licenceStatusFlag', () => ({ LICENCE_STATUS_ENABLED: true }));
-const query = vi.fn();
-vi.mock('@/hooks/useLicenceStatus', () => ({ useLicenceStatus: () => query() }));
+import { afterEach, describe, expect, it } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
 import { useLicenceLocked } from '../useLicenceLocked';
+import { setLicenceLocked } from '@/lib/licenceLock';
 
-const locked = () => renderHook(() => useLicenceLocked()).result.current;
+afterEach(() => setLicenceLocked(false));
 
 describe('useLicenceLocked', () => {
-  beforeEach(() => query.mockReset());
-  it('is true only for a fetched EXPIRED', () => {
-    query.mockReturnValue({ data: { state: 'EXPIRED' } });
-    expect(locked()).toBe(true);
+  it('is false by default (loading/error/unknown)', () => {
+    expect(renderHook(() => useLicenceLocked()).result.current).toBe(false);
   });
-  it.each([
-    ['VALID', { data: { state: 'VALID' } }],
-    ['GRACE', { data: { state: 'GRACE' } }],
-    ['NONE', { data: { state: 'NONE' } }],
-    ['loading', { data: undefined, isLoading: true }],
-    ['network error', { data: undefined, isError: true, error: new Error('x') }],
-  ])('is false for %s', (_n, result) => {
-    query.mockReturnValue(result);
-    expect(locked()).toBe(false);
+  it('follows the lock live, without a provider', () => {
+    const { result } = renderHook(() => useLicenceLocked());
+    act(() => setLicenceLocked(true));
+    expect(result.current).toBe(true);
+    act(() => setLicenceLocked(false));
+    expect(result.current).toBe(false);
   });
 });

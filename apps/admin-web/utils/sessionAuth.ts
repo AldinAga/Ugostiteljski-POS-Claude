@@ -1,3 +1,5 @@
+import { setLicenceLocked } from '@/lib/licenceLock';
+
 export const PROXY_IDENTITY_HEADER = 'x-proxy-identity';
 export const COOKIE_CAPABLE_HEADER = 'x-client-cookie-capable';
 export const CSRF_HEADER = 'x-csrf-token';
@@ -62,18 +64,21 @@ export function acceptSession(
   nextCsrfToken: string | undefined,
   session?: TenantSessionUser
 ): void {
+  setLicenceLocked(false); // a new session may be another restaurant
   csrfToken = nextCsrfToken ?? null;
   bootstrapResult = session;
   bootstrapPromise = null;
 }
 
 export function clearSessionMemory(): void {
+  setLicenceLocked(false);
   csrfToken = null;
   bootstrapResult = undefined;
   bootstrapPromise = null;
 }
 
 export function markSessionUnauthenticated(): void {
+  setLicenceLocked(false);
   csrfToken = null;
   bootstrapResult = null;
   bootstrapPromise = null;

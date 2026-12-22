@@ -68,7 +68,7 @@ describe('LicenceBanner', () => {
     query.mockReturnValue(data({ state: 'EXPIRED' }));
     render(<LicenceBanner />);
     expect(screen.getByRole('alert').textContent).toContain(
-      'Licenca je istekla: pregled radi, izmene ne'
+      'Licenca je istekla ili je suspendovana. Izmene su zaključane'
     );
   });
 

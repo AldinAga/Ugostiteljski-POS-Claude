@@ -42,3 +42,26 @@ describe('apiClient with an expired licence', () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 });
+
+describe('refusals refresh the status', () => {
+  it('a local refusal and a server 402 subscription_expired both notify', async () => {
+    const { setLicenceRefusedHandler } = await import('@/lib/licenceLock');
+    const h = vi.fn();
+    setLicenceRefusedHandler(h);
+    setLicenceLocked(true);
+    await expect(apiClient.patch('/x', {})).rejects.toBeTruthy();
+    expect(h).toHaveBeenCalledTimes(1);
+    setLicenceLocked(false);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 402,
+        json: async () => ({ code: 'subscription_expired' }),
+      })
+    );
+    await expect(apiClient.patch('/x', {})).rejects.toBeTruthy();
+    expect(h).toHaveBeenCalledTimes(2);
+    setLicenceRefusedHandler(null);
+  });
+});

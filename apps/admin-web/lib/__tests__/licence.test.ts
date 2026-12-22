@@ -122,7 +122,7 @@ describe('bannerFor', () => {
     expect(bannerFor(status({ state: 'EXPIRED' }), NOW)).toMatchObject({
       tone: 'danger',
       role: 'alert',
-      text: 'Licenca je istekla: pregled radi, izmene ne.',
+      text: 'Licenca je istekla ili je suspendovana. Izmene su zaključane.',
     });
   });
   it('VALID warns only within 14 days', () => {
