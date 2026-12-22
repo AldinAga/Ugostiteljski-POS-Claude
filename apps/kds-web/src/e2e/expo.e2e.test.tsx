@@ -98,7 +98,7 @@ describe('Expo screen (e2e over a faked network)', () => {
     renderExpo();
     await flush();
     expect(statusReads).toBe(1);
-    expect(screen.getByText(/^Licenca je istekla\./)).toHaveAttribute('role', 'alert');
+    expect(screen.getByText(/^Licenca je istekla:/)).toHaveAttribute('role', 'alert');
 
     await tick(5 * 60_000 - 1000);
     expect(statusReads).toBe(1);
@@ -106,7 +106,7 @@ describe('Expo screen (e2e over a faked network)', () => {
     licenceState = 'VALID';
     await tick(1000);
     expect(statusReads).toBe(2);
-    expect(screen.queryByText(/^Licenca je istekla\./)).toBeNull();
+    expect(screen.queryByText(/^Licenca je istekla:/)).toBeNull();
   });
 
   it('shows every station of an order as a chip with its Serbian status', async () => {
