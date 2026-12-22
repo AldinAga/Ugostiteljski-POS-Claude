@@ -2,7 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import {
   DeviceAuthService,
@@ -11,7 +11,8 @@ import {
   sha256Hex,
 } from '../core/device-auth.js';
 import { LocalOrderService } from '../components/orders/local-order.service.js';
-import { LocalKdsService } from '../components/kds/local-kds.service.js';
+import { KDS_BUMP_EVENT_TYPE, LocalKdsService } from '../components/kds/local-kds.service.js';
+import { createKdsSyncHooks } from '../components/kds/kds-sync-hooks.js';
 import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
 import { judgeKdsLicence } from '../components/kds/kds-licence-gate.js';
 import { registerCloudProxy } from './cloud-proxy.js';
@@ -525,7 +526,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(res.statusCode).toBe(504);
       expect(res.statusCode).not.toBe(403);
       expect(res.json()).toMatchObject({ code: 'KDS_BUMP_RESULT_UNKNOWN', refreshBoard: true });
-      expect(res.json().message).toMatch(/Osvežite tablu/);
+      expect(res.json().message).toMatch(/OsveĹľite tablu/);
       expect(outbox()).toHaveLength(0); // not queued: it is the cloud's item
 
       // Within the longer window the same slow answer is simply the cloud's answer.
@@ -798,6 +799,90 @@ describe('local KDS routes (through the real cloud proxy)', () => {
         status: 'preparing',
         pendingSync: true,
       });
+    });
+  });
+
+  describe('a bump the cloud rejected, on the board served from the cloud', () => {
+    const cloudItem = (id: string, status: string) => ({
+      id,
+      productName: id,
+      status,
+      kitchenStation: 'grill',
+      pendingSync: false,
+    });
+    const hooks = () =>
+      createKdsSyncHooks({ db, logger, cloudOrders: { snapshot: async () => ({ items: [] }) } as any });
+    /** The cloud answers the item's latest bump through the real hook, as the worker would. */
+    const answer = (itemId: string, outcome: 'rejected' | 'delivered') => {
+      const row = db
+        .prepare(`SELECT id FROM kds_bump_log WHERE item_id = ? ORDER BY new_revision DESC LIMIT 1`)
+        .get(itemId) as { id: string };
+      // The worker dead-letters a refused row before it tells the hook (rejectPermanently).
+      if (outcome === 'rejected') {
+        db.prepare(`UPDATE outbox SET dead_lettered_at = datetime('now') WHERE id = ?`).run(row.id);
+      }
+      hooks().onSyncAnswer({
+        eventId: row.id,
+        eventType: KDS_BUMP_EVENT_TYPE,
+        aggregateType: 'order',
+        aggregateId: 'order-1',
+        payload: {},
+        status: outcome === 'rejected' ? 'rejected' : 'accepted',
+        reason: outcome === 'rejected' ? 'item_cancelled' : undefined,
+        snapshotRequired: false,
+        outcome,
+      });
+    };
+    const BOARD = '/api/backend/kds/board?stationId=grill';
+    const items = async (res?: Awaited<ReturnType<typeof get>>) => {
+      const order = (res ?? (await get(BOARD))).json().orders[0];
+      return [...order.items, ...(order.readyItems ?? [])] as any[];
+    };
+    beforeEach(() => {
+      cloud.board = {
+        orders: [{ orderId: 'order-1', items: [cloudItem('item-1', 'sent')], readyItems: [] }],
+      };
+    });
+
+    it('flags the item with the reason while the cloud still shows an older status', async () => {
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      const [item] = await items();
+      expect(item).toMatchObject({
+        id: 'item-1',
+        status: 'sent', // the cloud's own status is not rewritten
+        syncFailed: true,
+        syncFailedReason: 'item_cancelled',
+      });
+    });
+
+    it('leaves the item byte-identical when nothing failed, or the cloud has caught up', async () => {
+      expect(await items()).toEqual([cloudItem('item-1', 'sent')]);
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      cloud.board = {
+        orders: [{ orderId: 'order-1', items: [cloudItem('item-1', 'preparing')], readyItems: [] }],
+      };
+      expect(await items()).toEqual([cloudItem('item-1', 'preparing')]);
+    });
+
+    it('clears when a newer bump of the item exists', async () => {
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      await bump('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      expect((await items())[0].syncFailed).toBeUndefined(); // pending overlay, not a failure
+      answer('item-1', 'delivered');
+      expect((await items())[0].syncFailed).toBeUndefined();
+    });
+
+    it('also shows on the last good board served after one failed request', async () => {
+      await get(BOARD);
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      cloud.mode = 'down';
+      const res = await get(BOARD);
+      expect(res.headers['x-kds-source']).toBe('cloud-stale');
+      expect((await items(res))[0]).toMatchObject({ syncFailed: true });
     });
   });
 

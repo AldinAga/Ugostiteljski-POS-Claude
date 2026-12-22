@@ -121,9 +121,10 @@ const CLOUD_RANK: Record<string, number> = { sent: 0, queued: 0, preparing: 1, r
  */
 function overlayPendingBumps(
   answer: CloudBoardAnswer,
-  pending: ReturnType<LocalKdsService['pendingItems']>
+  pending: ReturnType<LocalKdsService['pendingItems']>,
+  failed: ReturnType<LocalKdsService['failedItems']>
 ): string {
-  if (answer.status !== 200 || pending.length === 0) return answer.body;
+  if (answer.status !== 200 || (pending.length === 0 && failed.length === 0)) return answer.body;
   let board: { orders?: Array<{ items?: CloudBoardItem[]; readyItems?: CloudBoardItem[] }> };
   try {
     board = JSON.parse(answer.body);
@@ -132,6 +133,7 @@ function overlayPendingBumps(
   }
   if (!board || !Array.isArray(board.orders)) return answer.body;
   const byId = new Map(pending.map((p) => [p.itemId, p]));
+  const failedById = new Map(failed.map((f) => [f.itemId, f]));
   let changed = false;
   for (const order of board.orders) {
     if (!Array.isArray(order.items)) continue;
@@ -139,6 +141,14 @@ function overlayPendingBumps(
     for (const item of order.items) {
       const local = typeof item.id === 'string' ? byId.get(item.id) : undefined;
       const cloudRank = CLOUD_RANK[String(item.status)] ?? 0;
+      // The cloud refused the kitchen's latest bump and still shows an older status: say so, and
+      // leave the cloud's own status alone. The two fields are ABSENT unless true.
+      const refused = typeof item.id === 'string' ? failedById.get(item.id) : undefined;
+      if (!local && refused && (CLOUD_RANK[refused.status] ?? 0) > cloudRank) {
+        changed = true;
+        stay.push({ ...item, syncFailed: true, syncFailedReason: refused.reason });
+        continue;
+      }
       if (!local || (CLOUD_RANK[local.status] ?? 0) <= cloudRank) {
         stay.push(item);
         continue;
@@ -267,7 +277,9 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     return reply
       .header('x-kds-source', source)
       .status(answer.status)
-      .send(overlayPendingBumps(answer, deps.service.pendingItems(kds)));
+      .send(
+        overlayPendingBumps(answer, deps.service.pendingItems(kds), deps.service.failedItems(kds))
+      );
   };
 
   scope.get('/api/backend/kds/board', async (request, reply) => {

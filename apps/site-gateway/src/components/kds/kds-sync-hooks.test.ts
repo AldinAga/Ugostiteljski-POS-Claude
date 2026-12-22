@@ -124,6 +124,48 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     expect(item('order-1-b').p).toBe(1); // still unanswered for good
   });
 
+  describe('a rejection answered by the cloud, as the board shows it', () => {
+    const boardItem = (id: string) =>
+      kds
+        .board(SCOPE)
+        .orders.flatMap((o) => [...o.items, ...o.readyItems])
+        .find((i) => i.id === id)!;
+
+    it('is syncFailed with the cloud\'s reason, and no longer pending', async () => {
+      bump('order-2', 'a');
+      await run({ 'order-2': { status: 'rejected', reason: 'item_cancelled' } });
+      expect(boardItem('order-2-a')).toMatchObject({
+        pendingSync: false,
+        syncFailed: true,
+        syncFailedReason: 'item_cancelled',
+      });
+      // An accepted bump stays clean.
+      bump('order-1', 'a');
+      await run({ 'order-1': { status: 'accepted' } });
+      expect(boardItem('order-1-a')).toMatchObject({ syncFailed: false, syncFailedReason: null });
+    });
+
+    it('does not leak the snapshot marker into the reason', async () => {
+      snapshot.mockResolvedValue({ items: [] });
+      bump('order-2', 'a');
+      await run({
+        'order-2': { status: 'rejected', reason: 'item_cancelled', snapshotRequired: true },
+      });
+      expect(syncResult('order-2-a')).toContain(' | snapshot_');
+      expect(boardItem('order-2-a').syncFailedReason).toBe('item_cancelled');
+    });
+
+    it('is pending again, not failed, once an operator requeues the rejected row', async () => {
+      bump('order-2', 'a');
+      await run({ 'order-2': { status: 'rejected', reason: 'item_cancelled' } });
+      expect(boardItem('order-2-a').syncFailed).toBe(true);
+      db.prepare(`UPDATE outbox SET dead_lettered_at = NULL WHERE id = ?`).run(
+        eventId('order-2-a')
+      );
+      expect(boardItem('order-2-a')).toMatchObject({ pendingSync: true, syncFailed: false });
+    });
+  });
+
   it('keeps an item pending while an earlier bump of it is still held, however later ones are answered', () => {
     bump('order-1', 'a'); // e1: preparing
     const e1 = eventId('order-1-a');

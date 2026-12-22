@@ -116,6 +116,18 @@ export function seedKdsItems(db: Database.Database, items: KdsItemSeed[], nowIso
 
 class StaleBumpKey extends Error {}
 
+/**
+ * The reason, when a bump's sync_result says the cloud will never apply it: `dead_lettered:` (the
+ * outbox gave up, see reconcileDeadLettered) or `rejected:` (the cloud answered no, written by
+ * kds-sync-hooks). Null for anything else. The ` | snapshot_` marker the hooks append is not part
+ * of the reason.
+ */
+export function syncFailureReason(syncResult: string | null | undefined): string | null {
+  const prefix = ['dead_lettered:', 'rejected:'].find((p) => syncResult?.startsWith(p));
+  if (!prefix || !syncResult) return null;
+  return syncResult.slice(prefix.length).split(' | snapshot_')[0].slice(0, 120);
+}
+
 export class LocalKdsService {
   private readonly now: () => Date;
   private readonly localNow: () => Date;
@@ -221,7 +233,8 @@ export class LocalKdsService {
         const revived = this.db
           .prepare(
             `SELECT b.id FROM kds_bump_log b JOIN outbox o ON o.id = b.id
-             WHERE b.tenant_id = ? AND b.location_id = ? AND b.sync_result LIKE 'dead_lettered:%'
+             WHERE b.tenant_id = ? AND b.location_id = ?
+               AND (b.sync_result LIKE 'dead_lettered:%' OR b.sync_result LIKE 'rejected:%')
                AND o.dead_lettered_at IS NULL AND o.processed_at IS NULL`
           )
           .all(scope.tenantId, scope.locationId) as Array<{ id: string }>;
@@ -263,6 +276,38 @@ export class LocalKdsService {
       revision: r.local_revision,
       readyAt: r.ready_at,
     }));
+  }
+
+  /**
+   * Items whose LATEST bump the cloud will never apply (rejected or dead-lettered): the overlay
+   * flags them on the cloud's board while it still shows an older status. A newer bump replaces
+   * the latest one, so the flag clears by itself.
+   */
+  failedItems(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>
+  ): Array<{ itemId: string; status: KdsItemStatus; reason: string }> {
+    this.reconcileDeadLettered(scope);
+    const rows = this.db
+      .prepare(
+        `SELECT k.item_id, k.status,
+                (SELECT b.sync_result FROM kds_bump_log b
+                  WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
+                  ORDER BY b.new_revision DESC LIMIT 1) AS last_sync_result
+         FROM local_kds_items k
+         WHERE k.tenant_id = ? AND k.location_id = ? AND k.pending_sync = 0
+           AND EXISTS (SELECT 1 FROM kds_bump_log x
+                        WHERE x.tenant_id = k.tenant_id AND x.item_id = k.item_id
+                          AND (x.sync_result LIKE 'dead_lettered:%' OR x.sync_result LIKE 'rejected:%'))`
+      )
+      .all(scope.tenantId, scope.locationId) as Array<{
+      item_id: string;
+      status: KdsItemStatus;
+      last_sync_result: string | null;
+    }>;
+    return rows.flatMap((r) => {
+      const reason = syncFailureReason(r.last_sync_result);
+      return reason === null ? [] : [{ itemId: r.item_id, status: r.status, reason }];
+    });
   }
 
   /** Local changes the cloud has not acknowledged yet (the overlay the board has to show). */
@@ -547,9 +592,7 @@ export class LocalKdsService {
         };
         orders.set(r.local_order_id, order);
       }
-      const syncFailed = r.last_sync_result?.startsWith('dead_lettered:')
-        ? r.last_sync_result.slice('dead_lettered:'.length, 'dead_lettered:'.length + 120)
-        : null;
+      const syncFailed = syncFailureReason(r.last_sync_result);
       const item: LocalBoardItem = {
         id: r.item_id,
         productName: r.product_name,
@@ -629,7 +672,7 @@ export interface LocalBoardItem {
   slaState: 'ok' | 'warning' | 'critical';
   modifiers: Array<{ id: string; name: string; quantity: number; priceDeltaMinor: number }>;
   pendingSync: boolean;
-  /** The cloud never accepted this item's latest bump (dead-lettered); see reconcileDeadLettered. */
+  /** The cloud never accepted this item's latest bump (dead-lettered or rejected); see syncFailureReason. */
   syncFailed: boolean;
   syncFailedReason: string | null;
   revision: number;
