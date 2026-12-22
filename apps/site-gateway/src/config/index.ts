@@ -13,7 +13,7 @@ import * as util from 'util';
  * on a real expiry in every deployment that did not set the variable).
  */
 export const DEFAULT_HARD_LOCK_ACTIONS =
-  'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health,kds_bump';
+  'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health,kds_bump,cash_session';
 
 const ConfigSchema = Type.Object({
   NODE_ENV: Type.Optional(

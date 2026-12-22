@@ -273,6 +273,21 @@ export const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; a
   // lock reason is in force are decided by the handler (api/kds-local-routes.ts, which answers 402
   // for an unknown item and 423 for every lock that is not a plain expiry). It is listed nowhere else.
   { method: 'PATCH', path: /^\/api\/backend\/kds\/items\/[^/]+\/bump$/, action: 'kds_bump' },
+  // Opening, closing and reconciling the till shift, so cash can still be taken for a bill that is
+  // already open. Exactly the three cash-session routes cloud-api marks @AllowLapsedLicence +
+  // @AllowBlockedLicence (payment.controller.ts); the cloud still checks the permission and the
+  // licence itself. POST .../movements (pay in/out) is deliberately NOT here and stays locked.
+  { method: 'POST', path: /^\/api\/backend\/payments\/cash-sessions$/, action: 'cash_session' },
+  {
+    method: 'POST',
+    path: /^\/api\/backend\/payments\/cash-sessions\/[^/]+\/close$/,
+    action: 'cash_session',
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/backend\/payments\/cash-sessions\/[^/]+\/reconcile$/,
+    action: 'cash_session',
+  },
 ];
 
 function allowlistedRouteAction(method: string, path: string | null): string | undefined {

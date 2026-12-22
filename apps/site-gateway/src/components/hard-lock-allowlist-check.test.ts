@@ -47,6 +47,7 @@ describe('checkHardLockAllowlist', () => {
       'subscription_status',
       'health',
       'kds_bump',
+      'cash_session',
     ]);
   });
 
@@ -60,7 +61,14 @@ describe('checkHardLockAllowlist', () => {
       'refresh_entitlement',
       'subscription_status',
       'kds_bump',
+      'cash_session',
     ]);
+  });
+
+  it('reports a list that lacks only cash_session as missing but not critical', () => {
+    const r = check(DEFAULT_ALLOWLIST.filter((a) => a !== 'cash_session').join(','));
+    expect(r.missingDefaults).toEqual(['cash_session']);
+    expect(r.criticalMissing).toEqual([]);
   });
 
   it('flags a typo as unknown and as a missing close_order', () => {
