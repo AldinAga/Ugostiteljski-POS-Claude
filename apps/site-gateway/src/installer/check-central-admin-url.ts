@@ -4,7 +4,7 @@
  *   node check-central-admin-url.js --defaults <installer-defaults.json> --url <address> --out <file>
  *
  * Writes one tab-separated line to <file> for gateway.iss to read:
- *   ok <TAB> normalized address <TAB> 1 if the host is not ald1n.com (warn the owner), else 0
+ *   ok <TAB> normalized address <TAB> 1 if the host is not admin.ald1n.com or the port is not the default (warn the owner), else 0
  *   error <TAB> the Serbian reason
  * A second mode, `--existing-env <.env path> --out <file>`, writes `existing <TAB> address` with the
  * CENTRAL_ADMIN_URL of an installed gateway (empty when none), read by the same parser configure.js
