@@ -178,6 +178,16 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       logger.error((err as Error).message);
     }
   }
+  const trustedClock = new TrustedClock(db, {
+    memory: () => {
+      try {
+        return licenceStore.getMemory();
+      } catch {
+        return null;
+      }
+    },
+    logger,
+  });
   const licence = new LicenceManager({
     store: licenceStore,
     client: licenceClient,
@@ -187,15 +197,18 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     version: config.UPDATE_CURRENT_VERSION ?? '0.0.0',
     safeModeAllowed: hardLockAllowlist(config),
     heartbeatIntervalMs: config.LICENCE_HEARTBEAT_INTERVAL_MS,
-  });
-  const trustedClock = new TrustedClock(db, {
-    memory: () => {
-      try {
-        return licenceStore.getMemory();
-      } catch {
-        return null;
-      }
-    },
+    // The licence deadline is compared with the anchored clock only while an anchor is fresh; with
+    // none it stays the local clock, so a clock set back cannot stretch a licence (rollback
+    // detection is untouched).
+    now: () => trustedClock.getAnchoredNow() ?? new Date(),
+    // The heartbeat answer is the anchor only over a link to Centralni admin that is checked
+    // (TLS); with CENTRAL_ADMIN_ALLOW_INSECURE the time could be written by anyone on the path.
+    onServerTime:
+      config.CENTRAL_ADMIN_ALLOW_INSECURE === '1'
+        ? undefined
+        : (serverTime) => {
+            trustedClock.anchorCloudTime(serverTime);
+          },
   });
   const hardLockManager = new HardLockManager(
     config,

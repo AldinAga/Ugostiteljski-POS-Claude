@@ -84,6 +84,12 @@ export interface LicenceManagerOptions {
   /** The gateway's hard-lock allow-list: what an expired safe_mode licence still permits. */
   safeModeAllowed?: Iterable<string>;
   now?: () => Date;
+  /**
+   * Called with every heartbeat serverTime that was accepted (not the ones ignored as too far
+   * ahead). The gateway uses it as the trusted clock's anchor, so it must only be wired when the
+   * answer is authenticated (TLS to a known Centralni admin), never over an insecure link.
+   */
+  onServerTime?: (serverTime: Date) => void;
   heartbeatIntervalMs?: number;
   licenceIntervalMs?: number;
 }
@@ -251,6 +257,7 @@ export class LicenceManager {
   private readonly logger: Logger;
   private readonly version: string;
   private readonly now: () => Date;
+  private readonly onServerTime?: (serverTime: Date) => void;
   private readonly resolve: ReturnType<typeof createAccessResolver>;
   private readonly heartbeatIntervalMs: number;
   private readonly licenceIntervalMs: number;
@@ -272,6 +279,7 @@ export class LicenceManager {
     this.logger = options.logger;
     this.version = options.version.slice(0, 64) || '0.0.0';
     this.now = options.now ?? (() => new Date());
+    this.onServerTime = options.onServerTime;
     this.resolve = createAccessResolver({
       safeModeAllowed: new Set(options.safeModeAllowed ?? []),
     });
@@ -765,6 +773,12 @@ export class LicenceManager {
       return;
     }
     this.store.raiseLastServerTime(serverTime);
+    try {
+      this.onServerTime?.(new Date(serverTime));
+    } catch (err) {
+      // The anchor is an improvement to the clock, never a reason for a heartbeat to fail.
+      this.logger.warn({ err: (err as Error).message }, 'onServerTime handler failed');
+    }
   }
 
   /** POST /v1/heartbeat; records serverTime; pulls the licence when a newer revision exists. */
