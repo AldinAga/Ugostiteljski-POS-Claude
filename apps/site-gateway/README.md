@@ -278,7 +278,12 @@ Tables: `outbox`, `inbox`, `device`, `local_config`, `schema_version`.
 
 ## Background Workers (skeletons)
 
-- **OutboxWorker** — polls the `outbox` table, marks messages processed, increments `retry_count` on failure (max 5). Delivery logic to be implemented in later phases.
+- **OutboxWorker** — polls the `outbox` table and delivers rows to the cloud (`src/components/outbox-worker.ts` documents the rules: retry with backoff, dead letter, per-order ordering).
+  - KDS events (`kds.item.bumped.offline`, `order.status_changed.offline`) are answered in the response body. A licence refusal (HTTP 402 `subscription_expired` / `licence_blocked` / `no_entitlement`, HTTP 423, or a 200 with such a reason) HOLDS the event: it stays queued with `last_error` starting `Held: `, is sent again after `licenceHoldMs`, and counts as neither a failure nor a refusal. Held rows are shown as `held` in `GET /api/outbox/failed` (`status.held`), not as stuck.
+  - An unknown cloud answer is retried and then quarantined (dead-lettered with a `Quarantine: ` reason, `status.quarantined`); `rejected` without a reason is quarantined at once.
+  - `snapshotRequired` answers are stored in `outbox_snapshot_requests` and replayed until the snapshot hook has run. No hook is wired in this PR, so those requests wait in the table.
+  - `occurredAtFor` (`outbox-occurred-at.ts`) has no caller here; the KDS board branch uses it.
+  - **Re-pairing with a held row.** `hasUnsyncedEvents` refuses to link the gateway to a different restaurant while any outbox row is not delivered, held rows included (a cancelled subscription keeps its kitchen events queued). The normal way out is to renew the licence of the old restaurant: the rows then go out on their own. If the subscription is really over and the kitchen events are worthless, support stops the gateway, copies the SQLite file, and marks only the held KDS rows delivered by hand: `UPDATE outbox SET processed_at = datetime('now') WHERE processed_at IS NULL AND last_error LIKE 'Held: %' AND event_type IN ('kds.item.bumped.offline','order.status_changed.offline');`. Payments and orders are never cleared this way. The operator page "skip" only dead-letters a row, which still blocks re-pairing.
 - **InboxProcessor** — polls the `inbox` table with in-memory deduplication, marks messages processed. Apply logic to be implemented in later phases.
 - **DeviceManager** — creates/reads the local device identity row.
 

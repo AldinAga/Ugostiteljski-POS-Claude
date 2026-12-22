@@ -7,6 +7,10 @@
  *
  * Call it where the event payload is built, e.g.
  * `occurredAtFor(new Date(), trustedClock.getTrustedNow())`.
+ *
+ * NO CALLER IN THIS PR: occurredAtFor and MAX_CLOCK_AHEAD_MS are exported for the KDS board
+ * branch (feat/gateway-local-kds-board), which builds the bump payloads. They are tested here
+ * (outbox-occurred-at.test.ts) so the rule is pinned before the first caller lands.
  */
 export const MAX_CLOCK_AHEAD_MS = 5 * 60 * 1000;
 
