@@ -93,13 +93,15 @@ export default function ReceivePurchaseOrderDialog({
           </div>
         )}
 
-        <table className="min-w-full text-left text-sm">
+        <table className="min-w-full text-left text-sm" aria-label="Stavke narudžbenice">
           <thead>
             <tr className="border-b text-gray-500 dark:border-gray-700">
-              <th className="py-2">Stavka</th>
-              <th>Naručeno</th>
-              <th>Već primljeno</th>
-              <th>Primljeno sada</th>
+              <th scope="col" className="py-2">
+                Stavka
+              </th>
+              <th scope="col">Naručeno</th>
+              <th scope="col">Već primljeno</th>
+              <th scope="col">Primljeno sada</th>
             </tr>
           </thead>
           <tbody>
