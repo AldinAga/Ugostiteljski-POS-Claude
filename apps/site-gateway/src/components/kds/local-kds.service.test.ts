@@ -1,0 +1,364 @@
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runMigrations } from '../../database/migrate.js';
+import { LocalOrderService } from '../orders/local-order.service.js';
+import { LocalKdsService, type KdsScope } from './local-kds.service.js';
+
+const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+
+const SCOPE: KdsScope = { tenantId: 'tenant-a', locationId: 'loc-a', deviceId: 'kds-1' };
+const T0 = Date.parse('2026-12-22T10:00:00.000Z');
+
+describe('LocalKdsService', () => {
+  let db: Database.Database;
+  let clock: number;
+  let orders: LocalOrderService;
+  let kds: LocalKdsService;
+
+  const now = () => new Date(clock);
+
+  /** An order of tenant-a/loc-a with a grill item, a bar item and an unrouted item, sent. */
+  function sentOrder(id = 'order-1', tenantId = 'tenant-a') {
+    orders.createOrder({
+      id,
+      tenantId,
+      locationId: 'loc-a',
+      employeeId: 'emp-1',
+      type: 'dine_in',
+      currency: 'RSD',
+      businessDate: '2026-12-22',
+    });
+    orders.addItem(id, {
+      id: `${id}-grill`,
+      productName: 'Pljeskavica',
+      quantity: 2,
+      unitPriceMinor: 50000,
+      kitchenStation: 'grill',
+      note: 'bez luka',
+      modifiers: [{ modifierId: 'm1', name: 'Kajmak', priceDeltaMinor: 5000, quantity: 1 }],
+    });
+    orders.addItem(id, {
+      id: `${id}-bar`,
+      productName: 'Cedevita',
+      quantity: 1,
+      unitPriceMinor: 20000,
+      kitchenStation: 'bar',
+    });
+    orders.addItem(id, {
+      id: `${id}-loose`,
+      productName: 'Hleb',
+      quantity: 1,
+      unitPriceMinor: 10000,
+    });
+    orders.sendToKitchen(id);
+  }
+
+  const kdsOutbox = () =>
+    db.prepare(`SELECT * FROM outbox WHERE event_type = 'kds.item.bumped.offline'`).all() as Array<{
+      id: string;
+      aggregate_type: string;
+      aggregate_id: string;
+      payload: string;
+    }>;
+  const itemRow = (itemId: string) =>
+    db
+      .prepare('SELECT status, local_revision, pending_sync FROM local_kds_items WHERE item_id = ?')
+      .get(itemId) as { status: string; local_revision: number; pending_sync: number };
+
+  beforeEach(() => {
+    clock = T0;
+    db = new Database(':memory:');
+    runMigrations(db);
+    orders = new LocalOrderService(db, logger, { now });
+    kds = new LocalKdsService(db, logger, { now });
+  });
+
+  afterEach(() => db.close());
+
+  it('sending to the kitchen creates a queued row per item at revision 1, in the same transaction', () => {
+    sentOrder();
+    expect(itemRow('order-1-grill')).toEqual({
+      status: 'queued',
+      local_revision: 1,
+      pending_sync: 0,
+    });
+    expect(itemRow('order-1-bar').status).toBe('queued');
+
+    // A send that fails after the seed (the outbox row cannot be written) leaves no kitchen rows.
+    orders.createOrder({
+      id: 'order-2',
+      tenantId: 'tenant-a',
+      locationId: 'loc-a',
+      type: 'dine_in',
+      currency: 'RSD',
+      businessDate: '2026-12-22',
+    });
+    orders.addItem('order-2', { id: 'o2-i', productName: 'X', quantity: 1, unitPriceMinor: 1 });
+    db.exec(
+      `CREATE TRIGGER no_send BEFORE INSERT ON outbox WHEN NEW.event_type = 'order.sent_to_kitchen.offline'
+       BEGIN SELECT RAISE(ABORT, 'no outbox'); END`
+    );
+    expect(() => orders.sendToKitchen('order-2')).toThrow();
+    expect(
+      db.prepare(`SELECT COUNT(*) AS c FROM local_kds_items WHERE item_id = 'o2-i'`).get()
+    ).toEqual({ c: 0 });
+  });
+
+  describe('bump', () => {
+    beforeEach(() => sentOrder());
+
+    it('moves the item, logs it and writes ONE outbox row with the #314 payload on the order aggregate', () => {
+      const result = kds.bump(SCOPE, 'order-1-grill', {
+        orderId: 'order-1',
+        toStatus: 'preparing',
+      });
+      expect(result).toMatchObject({ kind: 'accepted', status: 'preparing', revision: 2 });
+      expect(itemRow('order-1-grill')).toEqual({
+        status: 'preparing',
+        local_revision: 2,
+        pending_sync: 1,
+      });
+
+      const rows = kdsOutbox();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].aggregate_type).toBe('order');
+      expect(rows[0].aggregate_id).toBe('order-1');
+      // Exactly the contract's fields, and nothing else: no localSeq, no clientSeq.
+      expect(JSON.parse(rows[0].payload)).toEqual({
+        orderId: 'order-1',
+        orderItemId: 'order-1-grill',
+        toStatus: 'preparing',
+        occurredAt: '2026-12-22T10:00:00.000Z',
+        baseRevision: 1,
+      });
+
+      const log = db.prepare('SELECT * FROM kds_bump_log').all() as Array<Record<string, unknown>>;
+      expect(log).toHaveLength(1);
+      expect(log[0]).toMatchObject({
+        id: rows[0].id, // the outbox id is the eventId the cloud dedupes on
+        dedupe_key: 'tenant-a:kds-1:order-1-grill:preparing:1',
+        from_status: 'queued',
+        base_revision: 1,
+        new_revision: 2,
+      });
+    });
+
+    it('is idempotent: the same bump twice is one change and one outbox row', () => {
+      const input = { orderId: 'order-1', toStatus: 'preparing' as const };
+      const first = kds.bump(SCOPE, 'order-1-grill', input);
+      const second = kds.bump(SCOPE, 'order-1-grill', input);
+
+      expect(first.kind).toBe('accepted');
+      expect(second).toMatchObject({ kind: 'noop', status: 'preparing', revision: 2 });
+      expect(kdsOutbox()).toHaveLength(1);
+      expect(db.prepare('SELECT COUNT(*) AS c FROM kds_bump_log').get()).toEqual({ c: 1 });
+      expect(itemRow('order-1-grill').local_revision).toBe(2);
+    });
+
+    it('a second screen that taps the same item gets a no-op, not a second event', () => {
+      const other: KdsScope = { ...SCOPE, deviceId: 'kds-2' };
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      const late = kds.bump(other, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      expect(late.kind).toBe('noop');
+      expect(kdsOutbox()).toHaveLength(1);
+    });
+
+    it('only moves forward, and may skip queued to ready', () => {
+      const skip = kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      expect(skip).toMatchObject({ kind: 'accepted', status: 'ready', revision: 2 });
+
+      const back = kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
+      expect(back).toMatchObject({ kind: 'noop', status: 'ready', revision: 2 });
+      expect(itemRow('order-1-grill').status).toBe('ready');
+      expect(kdsOutbox()).toHaveLength(1);
+    });
+
+    it('the claim is guarded by the REVISION: a stale base revision changes nothing', () => {
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
+      // The cloud's snapshot moved the item's revision on without changing its status.
+      db.prepare(
+        `UPDATE local_kds_items SET local_revision = 5 WHERE item_id = 'order-1-grill'`
+      ).run();
+
+      const won = kds.claimStatus(SCOPE, 'order-1-grill', 'preparing', 2, 'ready', clockIso());
+      expect(won).toBe(false);
+      expect(itemRow('order-1-grill')).toMatchObject({ status: 'preparing', local_revision: 5 });
+    });
+
+    it('the claim is guarded by the STATUS: an item that is no longer in the status read is not moved', () => {
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
+      const won = kds.claimStatus(SCOPE, 'order-1-grill', 'queued', 2, 'ready', clockIso());
+      expect(won).toBe(false);
+      expect(itemRow('order-1-grill').status).toBe('preparing');
+    });
+
+    it('the status change and the outbox row are one transaction: no outbox row, no new status', () => {
+      db.exec(
+        `CREATE TRIGGER no_kds_outbox BEFORE INSERT ON outbox WHEN NEW.event_type = 'kds.item.bumped.offline'
+         BEGIN SELECT RAISE(ABORT, 'no outbox'); END`
+      );
+      expect(() =>
+        kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' })
+      ).toThrow();
+      expect(itemRow('order-1-grill')).toEqual({
+        status: 'queued',
+        local_revision: 1,
+        pending_sync: 0,
+      });
+      expect(db.prepare('SELECT COUNT(*) AS c FROM kds_bump_log').get()).toEqual({ c: 0 });
+    });
+
+    it('a business key that already exists rolls the whole bump back instead of queueing a second event', () => {
+      // As if the guarded UPDATE had been bypassed: the log already holds this exact key.
+      db.prepare(
+        `INSERT INTO kds_bump_log (id, tenant_id, location_id, device_id, order_id, item_id, from_status,
+           to_status, base_revision, new_revision, dedupe_key, occurred_at)
+         VALUES ('old', 'tenant-a', 'loc-a', 'kds-1', 'order-1', 'order-1-grill', 'queued', 'preparing', 1, 2, 'k', 'x')`
+      ).run();
+      const result = kds.bump(SCOPE, 'order-1-grill', {
+        orderId: 'order-1',
+        toStatus: 'preparing',
+      });
+      expect(result.kind).toBe('noop');
+      expect(itemRow('order-1-grill').status).toBe('queued');
+      expect(kdsOutbox()).toHaveLength(0);
+    });
+
+    it('does not find an item through the wrong order id', () => {
+      expect(
+        kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-other', toStatus: 'ready' })
+      ).toEqual({
+        kind: 'not_found',
+      });
+    });
+
+    it('refuses a voided item', () => {
+      db.prepare(`UPDATE local_order_items SET status = 'voided' WHERE id = 'order-1-grill'`).run();
+      expect(kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' })).toEqual({
+        kind: 'cancelled',
+        code: 'KDS_ITEM_CANCELLED',
+      });
+      expect(kdsOutbox()).toHaveLength(0);
+    });
+  });
+
+  describe('tenant scoping', () => {
+    beforeEach(() => sentOrder());
+
+    it('another tenant, or another location, can neither see nor bump the item', () => {
+      const tenantB: KdsScope = { ...SCOPE, tenantId: 'tenant-b' };
+      const locB: KdsScope = { ...SCOPE, locationId: 'loc-b' };
+      for (const scope of [tenantB, locB]) {
+        expect(kds.itemExists(scope, 'order-1-grill')).toBe(false);
+        expect(kds.bump(scope, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' })).toEqual(
+          {
+            kind: 'not_found',
+          }
+        );
+        expect(kds.board(scope).orders).toEqual([]);
+        expect(kds.pendingSyncCount(scope)).toBe(0);
+      }
+      expect(itemRow('order-1-grill').status).toBe('queued');
+      expect(kdsOutbox()).toHaveLength(0);
+    });
+
+    it('two tenants with the same item id keep separate rows', () => {
+      // Same client-generated id in another tenant (ids are not globally unique across tenants).
+      db.prepare(
+        `INSERT INTO local_kds_items (tenant_id, item_id, location_id, local_order_id, station_id, sent_at, updated_at)
+         VALUES ('tenant-b', 'order-1-grill', 'loc-a', 'order-1', 'grill', 'x', 'x')`
+      ).run();
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      const b = db
+        .prepare(
+          `SELECT status FROM local_kds_items WHERE tenant_id = 'tenant-b' AND item_id = 'order-1-grill'`
+        )
+        .get();
+      expect(b).toEqual({ status: 'queued' });
+    });
+  });
+
+  describe('board', () => {
+    beforeEach(() => sentOrder());
+
+    it('shows the new state at once after a bump (read-after-write), marked as not yet synced', () => {
+      const before = kds.board(SCOPE, { stationId: 'grill' });
+      expect(before.orders).toHaveLength(1);
+      expect(before.orders[0]).toMatchObject({ orderNumber: 'L-1', orderNumberPending: true });
+      expect(before.orders[0].items[0]).toMatchObject({
+        id: 'order-1-grill',
+        status: 'sent',
+        pendingSync: false,
+        revision: 1,
+        productName: 'Pljeskavica',
+        quantity: 2,
+        note: 'bez luka',
+        modifiers: [{ id: 'm1', name: 'Kajmak', quantity: 1, priceDeltaMinor: 5000 }],
+      });
+
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
+      const after = kds.board(SCOPE, { stationId: 'grill' });
+      expect(after.orders[0].items[0]).toMatchObject({
+        status: 'preparing',
+        pendingSync: true,
+        revision: 2,
+      });
+      expect(after.pendingSyncCount).toBe(1);
+
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      const done = kds.board(SCOPE, { stationId: 'grill' });
+      expect(done.orders[0].items).toEqual([]);
+      expect(done.orders[0].readyItems[0]).toMatchObject({ id: 'order-1-grill', status: 'ready' });
+    });
+
+    it('filters by station and counts unrouted items instead of showing them anywhere', () => {
+      const bar = kds.board(SCOPE, { stationId: 'bar' });
+      expect(bar.orders[0].items.map((i) => i.id)).toEqual(['order-1-bar']);
+      expect(bar.unroutedCount).toBe(1);
+    });
+
+    it('a ready item leaves after its short window, and the card with it', () => {
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      kds.bump(SCOPE, 'order-1-bar', { orderId: 'order-1', toStatus: 'ready' });
+      expect(kds.board(SCOPE).orders).toHaveLength(1);
+      clock = T0 + 301_000;
+      expect(kds.board(SCOPE).orders).toEqual([]);
+    });
+
+    it('a PAID order stays on the board while its items are in the kitchen, and can still be bumped', () => {
+      const total = (
+        db
+          .prepare(
+            `SELECT SUM(line_total_minor) AS t FROM local_order_items WHERE local_order_id = 'order-1'`
+          )
+          .get() as { t: number }
+      ).t;
+      orders.recordPayment('order-1', { amountMinor: total });
+      const closed = db
+        .prepare(`SELECT closed_at FROM local_orders WHERE id = 'order-1'`)
+        .get() as {
+        closed_at: string | null;
+      };
+      expect(closed.closed_at).not.toBeNull();
+
+      expect(kds.board(SCOPE, { stationId: 'grill' }).orders).toHaveLength(1);
+      expect(
+        kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' }).kind
+      ).toBe('accepted');
+    });
+
+    it('a voided item leaves the board', () => {
+      db.prepare(`UPDATE local_order_items SET status = 'voided' WHERE id = 'order-1-grill'`).run();
+      expect(kds.board(SCOPE, { stationId: 'grill' }).orders).toEqual([]);
+    });
+
+    it('an order sent more than 12 hours ago is not a live ticket', () => {
+      clock = T0 + 12 * 3_600_000 + 1000;
+      expect(kds.board(SCOPE).orders).toEqual([]);
+    });
+  });
+
+  function clockIso(): string {
+    return new Date(clock).toISOString();
+  }
+});
