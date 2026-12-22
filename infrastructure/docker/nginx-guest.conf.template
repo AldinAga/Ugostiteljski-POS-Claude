@@ -1,0 +1,92 @@
+# guest-web production config (meni.ald1n.com). The QR menu is opened on a guest's own phone, so
+# unlike the staff apps it carries NO proxy identity: guests are anonymous and authenticate with
+# a scoped Bearer token that cloud-api issues from POST /guest/session.
+#
+# Installed as /etc/nginx/templates/default.conf.template; envsubst fills only CLOUD_API_ORIGIN
+# (NGINX_ENVSUBST_FILTER in Dockerfile.guest-web). TLS is terminated upstream (Cloudflare Tunnel),
+# so this listens on plain :80 and sets no HSTS (see the note at the bottom of nginx-spa.conf).
+#
+# Same-origin design: the browser only ever talks to meni.ald1n.com. nginx forwards the few API
+# paths the app uses to CLOUD_API_ORIGIN (https://api-pos.ald1n.com), so cloud-api needs no CORS
+# rule for this app and the CSP can pin connect-src to 'self'. Build WITHOUT VITE_API_BASE_URL.
+
+# Cache-Control by map, not per-location add_header (add_header inheritance replaces, it does not
+# merge, so a location with its own add_header would drop the security headers below).
+map $uri $spa_cache_control {
+    default                     "";
+    ~^/assets/                  "public, max-age=31536000, immutable";
+    ~^/sw\.js$                  "no-cache";
+    ~^/manifest\.webmanifest$   "no-cache";
+}
+
+server {
+    listen 80;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # script-src 'self': Vite emits only external module scripts, no inline script.
+    # connect-src 'self': every API call is same-origin through the proxy below.
+    # img-src https: because dish photos come from operator-supplied catalog URLs.
+    # style-src 'unsafe-inline': React style props and the build's critical CSS.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'; frame-ancestors 'none'" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "geolocation=(), camera=(), microphone=(), payment=(), usb=(), serial=(), bluetooth=()" always;
+    # No `always`: a 404 for a missing /assets/* file must not get a year-long Cache-Control.
+    add_header Cache-Control $spa_cache_control;
+
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json
+               image/svg+xml application/manifest+json;
+    gzip_min_length 1024;
+
+    # Only the endpoints guest-web calls (src/stores/*, src/routes/RedeemPage.tsx, src/orderStatus):
+    #   POST /guest/session, GET|POST /guest/requests, GET /guest/orders/:id/status,
+    #   GET /catalog/categories|products, POST /orders, POST /orders/:id/items|send-to-kitchen.
+    # Everything else under /api/backend/ is refused here, so the public menu hostname is not a
+    # general door to staff routes. cloud-api's own guards remain the real control.
+    location ^~ /api/backend/ {
+        # Case-insensitive on purpose: Express routing is, so /Internal/... must not slip past.
+        location ~* ^/api/backend/(guest|catalog|orders)(/|$) {
+            resolver 127.0.0.11 valid=30s ipv6=off;
+            set $cloud_api_upstream "${CLOUD_API_ORIGIN}";
+            rewrite ^/api/backend/(.*)$ /api/v1/$1 break;
+            proxy_pass $cloud_api_upstream;
+            proxy_http_version 1.1;
+            proxy_ssl_server_name on;
+            proxy_ssl_name $proxy_host;
+            proxy_set_header Host $proxy_host;
+            # A browser must not be able to present a staff identity through this hostname.
+            proxy_set_header x-proxy-identity "";
+            proxy_set_header x-client-cookie-capable "";
+            proxy_set_header Cookie "";
+        }
+        return 404;
+    }
+
+    location = /sw.js {
+        try_files $uri =404;
+    }
+
+    location = /manifest.webmanifest {
+        try_files $uri =404;
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+    }
+
+    # SPA fallback so /t/:token and /meni work on hard refresh and from a scanned QR code.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+}

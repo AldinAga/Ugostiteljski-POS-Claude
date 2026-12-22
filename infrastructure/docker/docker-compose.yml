@@ -337,6 +337,9 @@ services:
       secrets:
         - npmrc
     container_name: ugpos-guest-web
+    environment:
+      # Dev/staging stack proxies to the compose-internal API; the image default is the public one.
+      CLOUD_API_ORIGIN: ${GUEST_WEB_CLOUD_API_ORIGIN:-http://cloud-api:3000}
     restart: unless-stopped
     depends_on:
       cloud-api:
