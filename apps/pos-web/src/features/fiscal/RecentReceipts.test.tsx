@@ -87,6 +87,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   cloud.get.mockReset();
   cloud.post.mockReset();
   gateway.get.mockReset();
@@ -474,6 +475,48 @@ describe('Advance dialog', () => {
     await click('Pokušaj ponovo');
     expect(gateway.post).toHaveBeenCalledTimes(2);
     expect(gateway.post.mock.calls[1][1].orderId).toBe(gateway.post.mock.calls[0][1].orderId);
+  });
+
+  it('an unknown advance keeps its key through Zatvori, Odustani on the resumed dialog and leaving the screen', async () => {
+    gateway.post.mockRejectedValueOnce(new Error('Network Error'));
+    await mount(ALL);
+    await click('Novi avans');
+    await typeAmount('100');
+    await click('Dalje');
+    await click('Izdaj avans');
+    const key = gateway.post.mock.calls[0][1].orderId as string;
+
+    await click('Zatvori');
+    await click('Novi avans'); // resumes the unconfirmed attempt
+    await click('Odustani'); // must NOT throw the key away: the first request may have been issued
+
+    // Leaving the screen (another route) and coming back.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await mount(ALL);
+    expect(host.textContent).toContain('nije potvrđen');
+
+    await click('Novi avans');
+    gateway.post.mockResolvedValueOnce({
+      document: doc({ id: 'a1', invoice_type: 'Advance', order_id: key }),
+    });
+    await click('Pokušaj ponovo');
+    expect(gateway.post).toHaveBeenCalledTimes(2);
+    expect(gateway.post.mock.calls[1][1].orderId).toBe(key);
+  });
+
+  it('a definitive answer releases the key: nothing is kept for the next advance', async () => {
+    gateway.post.mockResolvedValueOnce({
+      document: doc({ id: 'a1', invoice_type: 'Advance', order_id: 'whatever' }),
+    });
+    await mount(ALL);
+    await click('Novi avans');
+    await typeAmount('100');
+    await click('Dalje');
+    await click('Izdaj avans');
+    await click('Zatvori');
+    expect(sessionStorage.getItem('pos.fiscal.advanceDraft')).toBeNull();
+    expect(host.textContent).not.toContain('nije potvrđen');
   });
 
   it('required mode + terminal advance keeps a blocked state with advance wording, never the sale text', async () => {

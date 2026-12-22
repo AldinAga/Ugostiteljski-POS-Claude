@@ -126,10 +126,18 @@ describe('AdvanceDialog — the 503 LockStateUnknown wait', () => {
     ).not.toContain('Otkaži');
   });
 
-  it('Escape cancels the wait like Otkaži', async () => {
+  it('focus stays inside the dialog while it works (the submit button turns disabled)', async () => {
+    gateway.post.mockImplementation(() => new Promise(() => {}));
+    await startIssuing();
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    expect(document.activeElement).not.toBe(document.body);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it('Escape cancels the wait like Otkaži, from wherever focus is', async () => {
     await startIssuing();
     await act(async () => {
-      button('Otkaži').dispatchEvent(
+      (document.activeElement as HTMLElement).dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
       );
     });

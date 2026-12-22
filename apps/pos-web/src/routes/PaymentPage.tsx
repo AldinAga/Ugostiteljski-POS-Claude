@@ -6,6 +6,7 @@ import { config } from '@/utils/config';
 import { getActiveTenantId } from '@/utils/tenant';
 import { formatMinor } from '@/utils/money';
 import { useAuthStore, useCartStore } from '@/stores';
+import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import {
   issueFiscalInvoice,
   getFiscalComplianceMode,
@@ -181,6 +182,7 @@ export function PaymentPage() {
       return true;
     }
     let outcome;
+    let cancelledByCashier = false;
     const controller = new AbortController();
     fiscalAbort.current = controller;
     setFiscalRetry(null);
@@ -216,12 +218,26 @@ export function PaymentPage() {
     } catch {
       // Also a cancelled wait: the last answer was "gateway could not read its lock state", which
       // writes nothing, so this reads as a failed call.
+      cancelledByCashier = controller.signal.aborted;
       outcome = resolveFiscalUiOutcomeForError(mode);
     } finally {
       if (fiscalAbort.current === controller) fiscalAbort.current = null;
       setFiscalRetry(null);
     }
 
+    // A wait the cashier cancelled is not an answer: the receipt is still missing, so the screen
+    // keeps its retry (also in 'optional' mode, where it would otherwise move on by itself).
+    const hold = outcome.blocked || cancelledByCashier;
+    if (unmounted.current) {
+      // The screen is gone (browser back): its retry button is gone too. Leave a warning where the
+      // cashier will see it instead of a paid sale quietly without a receipt.
+      if (outcome.kind !== 'success') {
+        useUnfiscalizedStore
+          .getState()
+          .add({ orderId: orderId as string, message: outcome.message });
+      }
+      return hold;
+    }
     setFiscalResult({
       variant:
         outcome.kind === 'success' ? 'success' : outcome.kind === 'blocked' ? 'error' : 'warning',
@@ -229,8 +245,8 @@ export function PaymentPage() {
       invoiceNumber: outcome.kind === 'success' ? outcome.invoiceNumber : undefined,
       verificationUrl: outcome.kind === 'success' ? outcome.verificationUrl : undefined,
     });
-    setFiscalBlocked(outcome.blocked);
-    return outcome.blocked;
+    setFiscalBlocked(hold);
+    return hold;
   }
 
   async function handleRetryFiscal() {
@@ -503,7 +519,15 @@ export function PaymentPage() {
                         ? 'Ponovni pokušaj fiskalizacije…'
                         : 'Pokušaj ponovo (fiskalizacija)'}
                     </TouchButton>
-                    <TouchButton variant="secondary" size="lg" fullWidth onClick={handleContinue}>
+                    {/* Not while a manual try is running: a request on its way may still issue
+                        the receipt, and continuing now invites a second one by hand. */}
+                    <TouchButton
+                      variant="secondary"
+                      size="lg"
+                      fullWidth
+                      onClick={handleContinue}
+                      disabled={isRetryingFiscal}
+                    >
                       Nastavi bez fiskalizacije (supervizor)
                     </TouchButton>
                   </div>
