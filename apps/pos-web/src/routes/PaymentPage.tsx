@@ -5,7 +5,7 @@ import { DemoChip } from '@/components/DemoChip';
 import { config } from '@/utils/config';
 import { getActiveTenantId } from '@/utils/tenant';
 import { formatMinor } from '@/utils/money';
-import { useAuthStore, useCartStore } from '@/stores';
+import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import {
   issueFiscalInvoice,
@@ -173,6 +173,28 @@ export function PaymentPage() {
     cashierId: string
   ): Promise<boolean> {
     const mode = complianceModeRef.current;
+    // The trace is written BEFORE anything is sent and removed only by a receipt: a reload (F5) or
+    // a sign-out in the middle of fiscalization would otherwise leave a paid sale without one and
+    // without any warning. The banner is hidden on this screen, which shows the state itself.
+    // Table and time are taken ONCE, here: the second call comes after an await, by which time the
+    // cashier may have gone back and picked another table, and the cart then names that one.
+    const tableId = useCartStore.getState().tableId;
+    const table = useTablesStore.getState().tables.find((t) => t.id === tableId);
+    const tableLabel = table ? (table.name ?? `Sto ${table.number}`) : undefined;
+    const at = new Date().toISOString();
+    const flagUnfiscalized = (message: string) => {
+      useUnfiscalizedStore.getState().add({
+        orderId: orderId as string,
+        message,
+        totalMinor: summary.totalMinor,
+        currency,
+        tableLabel,
+        locationId: locationIdArg,
+        tenantId: getActiveTenantId(),
+        at,
+      });
+    };
+    flagUnfiscalized('Fiskalizacija je počela, ali nije potvrđena.');
     const mismatch = billMismatch(summary);
     if (mismatch) {
       // Never sign a receipt whose lines do not add up to its total. Blocking keeps the retry
@@ -228,16 +250,12 @@ export function PaymentPage() {
     // A wait the cashier cancelled is not an answer: the receipt is still missing, so the screen
     // keeps its retry (also in 'optional' mode, where it would otherwise move on by itself).
     const hold = outcome.blocked || cancelledByCashier;
-    if (unmounted.current) {
-      // The screen is gone (browser back): its retry button is gone too. Leave a warning where the
-      // cashier will see it instead of a paid sale quietly without a receipt.
-      if (outcome.kind !== 'success') {
-        useUnfiscalizedStore
-          .getState()
-          .add({ orderId: orderId as string, message: outcome.message });
-      }
-      return hold;
-    }
+    // A receipt that finally exists ends any earlier warning for this sale (also one raised by a
+    // previous visit to this screen): a stale banner would invite a second, manual receipt.
+    if (outcome.kind === 'success') useUnfiscalizedStore.getState().dismiss(orderId as string);
+    else flagUnfiscalized(outcome.message);
+    // The screen is gone (browser back): its retry button is gone too; the banner carries it.
+    if (unmounted.current) return hold;
     setFiscalResult({
       variant:
         outcome.kind === 'success' ? 'success' : outcome.kind === 'blocked' ? 'error' : 'warning',
