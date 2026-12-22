@@ -25,6 +25,93 @@ export type ScheduleQueue = Pick<
   'getRepeatableJobs' | 'getJobSchedulers' | 'removeRepeatableByKey' | 'upsertJobScheduler'
 >;
 
+/** What the stale-repeat guard needs from a Queue. */
+export type StaleRepeatQueue = Pick<
+  AnyQueue,
+  'removeJobScheduler' | 'removeRepeatableByKey' | 'getDelayed'
+>;
+
+/**
+ * The two legacy key forms BullMQ 5 writes: the md5 hash, or name:id:endDate:tz:pattern. A
+ * heuristic on the key shape only: BullMQ itself also probes the scheduler metadata for keys with
+ * four or more colons (worker.js), which this does not. It is safe because every caller checks the
+ * ids this process registers first, so one of our own ids never reaches it.
+ */
+function looksLegacy(key: string): boolean {
+  return /^[0-9a-f]{32}$/.test(key) || key.split(':').length >= 5;
+}
+
+interface RepeatJobLike {
+  repeatJobKey?: string;
+  opts?: { repeat?: unknown };
+}
+
+/**
+ * Remove the delayed jobs of stale chains. removeRepeatableByKey cannot reach a delayed job whose
+ * repeat-set entry is already gone (an orphan), and when such an orphan comes due BullMQ creates
+ * the next job with an empty repeat key. A delayed job is stale when it has repeat options and
+ * either no key, or a legacy-looking key we do not register.
+ */
+async function removeStaleDelayed(
+  queue: StaleRepeatQueue,
+  knownIds: ReadonlySet<string>
+): Promise<void> {
+  for (const delayed of await queue.getDelayed()) {
+    const key = delayed.repeatJobKey;
+    if (key) {
+      // The delayed job of a live legacy md5 chain is recognised by BullMQ as a scheduler job, and
+      // Job.remove() throws on those. Removing the chain by its key removes that job with it.
+      if (!knownIds.has(key) && looksLegacy(key)) {
+        await queue.removeJobScheduler(key);
+        await queue.removeRepeatableByKey(key);
+      }
+    } else if (delayed.opts?.repeat) {
+      // An orphan has no repeat-set entry, so it can only be removed as a job. Best effort: another
+      // worker may hold it at this instant, and it is then removed on a later pick-up.
+      try {
+        await delayed.remove();
+      } catch (error) {
+        if (!/locked/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      }
+    }
+  }
+}
+
+/**
+ * Stop a stale repeat chain the moment a worker picks one of its jobs up. Returns true when the
+ * job belongs to a repeat key this process does not register and must NOT be run.
+ *
+ * Cleaning at start is not enough. BullMQ 5 re-schedules a legacy repeat job as soon as a worker
+ * takes it, before the processor runs, and for a legacy key without colons (the md5 form) it even
+ * turns the entry into a job scheduler named by the hash. So one pick-up after the start-up
+ * cleanup (an old container still draining during a rolling deploy) re-creates the key and the
+ * next delayed job, and the chain keeps itself alive next to our scheduler: every tick runs
+ * twice. By the time the processor runs the stale entry can look exactly like a scheduler, so the
+ * only reliable test is the id: only the ids in `knownIds` (the ones registerSchedule creates)
+ * may run. Anything else is removed both ways (as a scheduler and as a legacy key), which also
+ * removes the next job that pick-up just scheduled. A job with no repeat key passes untouched.
+ */
+export async function dropIfStaleRepeat(
+  queue: StaleRepeatQueue,
+  job: RepeatJobLike,
+  knownIds: ReadonlySet<string>
+): Promise<boolean> {
+  const key = job.repeatJobKey;
+  if (key) {
+    if (knownIds.has(key)) return false;
+    // A free-form name is a scheduler from a newer or older deploy sharing this queue during a
+    // rolling deploy or rollback. It is a real job: run it, never delete its schedule.
+    if (!looksLegacy(key)) return false;
+    await queue.removeJobScheduler(key);
+    await queue.removeRepeatableByKey(key);
+  } else if (!job.opts?.repeat) {
+    return false;
+  }
+  // No key but repeat options is an orphan: the previous pick-up lost its repeat-set entry.
+  await removeStaleDelayed(queue, knownIds);
+  return true;
+}
+
 export interface ScheduleSpec {
   /** Stable id of the scheduler. */
   id: string;
