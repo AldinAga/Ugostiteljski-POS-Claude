@@ -101,13 +101,22 @@ export interface OutboxWorkerConfig {
    * and NOTHING WIRES IT IN THIS PR (main.ts is untouched; the KDS board branch does).
    *
    * The request is persisted in table outbox_snapshot_requests in the same transaction that
-   * settles the row, then the hook runs from the stored request and the request is marked done
-   * when it returns. A throwing hook is logged, never undoes the delivery, and leaves the
-   * request pending: it runs again on the first poll after a restart and then every minute.
-   * With no hook configured the requests just wait in the table. The hook may therefore run
-   * more than once for one request (crash after it returned, before done_at): make it idempotent.
+   * settles (or, for order_not_found / stale_base_revision, re-queues) the row. The hook then
+   * runs from the stored request in its own pass, never inside the delivery loop: a slow or
+   * hanging hook cannot delay a payment. Each call is cut off after snapshotHookTimeoutMs, at
+   * most snapshotReplayPerPass requests run per pass, and the request is marked done only when
+   * the hook returned. A throwing or timed-out hook is logged, recorded in the request's
+   * last_error/attempts, never undoes the delivery, and leaves the request pending: it runs
+   * again on the first poll after a restart and then every minute. With no hook configured the
+   * requests just wait in the table (and hasUnsyncedEvents counts them). The hook may run more
+   * than once for one request (crash after it returned, a timeout that finished late): make it
+   * idempotent. The stored payload never carries an employee assertion or other bearer field.
    */
   onSnapshotRequired?: (ctx: SyncAnswerContext) => void | Promise<void>;
+  /** Longest one snapshot hook call may take before it counts as failed. Default 5000. */
+  snapshotHookTimeoutMs?: number;
+  /** Pending snapshot requests one pass runs (the rest wait for the next pass). Default 10. */
+  snapshotReplayPerPass?: number;
   /** Called once per parsed answer, e.g. to write kds_bump_log.sync_result. Same error rule. */
   onSyncAnswer?: (ctx: SyncAnswerContext) => void | Promise<void>;
 }
@@ -146,7 +155,11 @@ function boundText(text: string): string {
   return text.replace(/[\u0000-\u001f]+/g, ' ').slice(0, MAX_ERROR_BODY_CHARS);
 }
 
-/** Null when the body is not the contract's JSON object with a string `status`. */
+/**
+ * Null when the body is not the contract's JSON object with a string `status`. Anything else
+ * (empty, truncated, HTML, a bare JSON value, an object without `status`) is not an answer
+ * from the cloud's sync code at all: it is what a captive portal or a cut connection produces.
+ */
 export function parseSyncAnswer(text: string): SyncAnswer | null {
   try {
     const parsed = JSON.parse(text) as Record<string, unknown> | null;
@@ -205,24 +218,40 @@ function licenceHoldFromHttp(httpStatus: number, body: string): SyncAnswer | nul
 /** Largest response body the worker reads; the rest is dropped (a runaway proxy page, say). */
 const MAX_BODY_BYTES = 16 * 1024;
 
+/**
+ * Throws when the connection breaks while the body is read: a body cut in the middle is a
+ * network fault, and the caller must treat it as one (retried, never counted as the cloud's
+ * answer) instead of seeing an empty string.
+ */
 async function readBoundedText(response: Response): Promise<string> {
-  try {
-    if (!response.body) return (await response.text()).slice(0, MAX_BODY_BYTES);
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (total < MAX_BODY_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      total += value.length;
-    }
-    await reader.cancel().catch(() => undefined);
-    // A multibyte character cut at the limit decodes to U+FFFD, never throws.
-    return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, MAX_BODY_BYTES));
-  } catch {
-    return '';
+  if (!response.body) return (await response.text()).slice(0, MAX_BODY_BYTES);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (total < MAX_BODY_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.length;
   }
+  await reader.cancel().catch(() => undefined);
+  // A multibyte character cut at the limit decodes to U+FFFD, never throws.
+  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, MAX_BODY_BYTES));
+}
+
+/** Keys that hold a bearer secret; never copied into a snapshot request. */
+const SECRET_KEY = /assertion|token|credential|secret|password/i;
+
+function withoutSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutSecrets);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => !SECRET_KEY.test(key))
+        .map(([key, v]) => [key, withoutSecrets(v)])
+    );
+  }
+  return value;
 }
 
 /**
@@ -308,8 +337,12 @@ export function classifyDeliveryFailure(
   return 'retryable';
 }
 
-/** What one attempt did to a row; anything but `retry` lets its aggregate move on. */
-type DeliveryOutcome = 'delivered' | 'dead-lettered' | 'retry';
+/**
+ * What one attempt did to a row. `delivered` and `dead-lettered` let its aggregate move on;
+ * `held` leaves the row queued but pushes it out of the due set (a licence hold), so a round that
+ * only held rows still made room for the rows behind them; `retry` is a plain failure.
+ */
+type DeliveryOutcome = 'delivered' | 'dead-lettered' | 'held' | 'retry';
 
 /** A failed delivery, carrying the status the classification needs. */
 class DeliveryError extends Error {
@@ -333,7 +366,7 @@ interface SnapshotRequestRow {
   outcome: string;
 }
 
-/** Pending snapshot requests are replayed on the first poll and then at most this often. */
+/** After a pass with a failed hook call, the next pass waits this long (clean passes chain at once). */
 const SNAPSHOT_REPLAY_EVERY_MS = 60_000;
 
 /** Upper bound on poll rounds per pollOnce, so one call cannot monopolise the worker. */
@@ -348,6 +381,8 @@ const DEFAULTS = {
   requestTimeoutMs: 10000,
   licenceHoldMs: 60000,
   unknownStatusQuarantineAfter: 10,
+  snapshotHookTimeoutMs: 5000,
+  snapshotReplayPerPass: 10,
 };
 
 export class OutboxWorker {
@@ -363,6 +398,7 @@ export class OutboxWorker {
   private warnedMissingCredential = false;
   private snapshotHook: ((ctx: SyncAnswerContext) => void | Promise<void>) | undefined;
   private nextSnapshotReplayAt = 0;
+  private snapshotPass: Promise<void> | null = null;
 
   constructor(
     db: Database.Database,
@@ -395,6 +431,14 @@ export class OutboxWorker {
         config.unknownStatusQuarantineAfter ?? DEFAULTS.unknownStatusQuarantineAfter
       ),
       onSyncAnswer: config.onSyncAnswer ?? (() => undefined),
+      snapshotHookTimeoutMs: Math.max(
+        1,
+        config.snapshotHookTimeoutMs ?? DEFAULTS.snapshotHookTimeoutMs
+      ),
+      snapshotReplayPerPass: Math.max(
+        1,
+        config.snapshotReplayPerPass ?? DEFAULTS.snapshotReplayPerPass
+      ),
     };
     this.snapshotHook = config.onSnapshotRequired;
     this.bodyContractTypes = new Set(config.bodyContractEventTypes ?? KDS_SYNC_EVENT_TYPES);
@@ -412,9 +456,30 @@ export class OutboxWorker {
          reason TEXT,
          outcome TEXT NOT NULL,
          requested_at TEXT NOT NULL,
-         done_at TEXT
+         done_at TEXT,
+         tenant_id TEXT,
+         attempts INTEGER NOT NULL DEFAULT 0,
+         last_error TEXT
        )`
     );
+    // A table created by an earlier build of this branch lacks the later columns; CREATE TABLE
+    // IF NOT EXISTS leaves it alone, so add what is missing.
+    const have = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(outbox_snapshot_requests)').all() as Array<{
+          name: string;
+        }>
+      ).map((c) => c.name)
+    );
+    for (const [column, ddl] of [
+      ['tenant_id', 'TEXT'],
+      ['attempts', 'INTEGER NOT NULL DEFAULT 0'],
+      ['last_error', 'TEXT'],
+    ] as const) {
+      if (!have.has(column)) {
+        this.db.exec(`ALTER TABLE outbox_snapshot_requests ADD COLUMN ${column} ${ddl}`);
+      }
+    }
   }
 
   start(): void {
@@ -457,26 +522,28 @@ export class OutboxWorker {
     this.polling = true;
     const attempted = new Set<string>();
     try {
-      // First poll after a start, then at most once a minute: pending snapshot requests whose
-      // hook failed or never ran (a crash after processed_at) are run again.
-      if (this.snapshotHook && Date.now() >= this.nextSnapshotReplayAt) {
-        this.nextSnapshotReplayAt = Date.now() + SNAPSHOT_REPLAY_EVERY_MS;
-        await this.replaySnapshotRequests();
-      }
       for (let round = 0; round < MAX_DRAIN_ROUNDS; round++) {
-        const settled = await this.processBatch(attempted);
-        if (settled === 0) break;
+        const progressed = await this.processBatch(attempted);
+        if (progressed === 0) break;
       }
     } finally {
       this.polling = false;
     }
+    // After delivery and not awaited: snapshot hooks never hold up the next poll's deliveries.
+    this.kickSnapshotPass();
   }
 
-  /** @returns how many rows this round settled (delivered or dead-lettered). */
+  /**
+   * @returns how many rows this round moved: delivered, dead-lettered or held (a held row leaves
+   * the due set like a settled one, so the rows behind it are reached in the next round).
+   */
   private async processBatch(attempted: Set<string>): Promise<number> {
     let messages: OutboxRow[];
     try {
       const nowIso = new Date().toISOString();
+      // Held rows sort AFTER everything else. With plain rowid order a few hundred licence-held
+      // bumps, each due again after 30-60 s, filled every batch of 20 and a payment with a
+      // larger rowid never got its turn.
       messages = this.db
         .prepare(
           `
@@ -487,7 +554,7 @@ export class OutboxWorker {
             AND NOT EXISTS (
               SELECT 1 FROM outbox earlier WHERE ${earlierBlocksSql('o', 'earlier')}
             )
-          ORDER BY o.rowid ASC
+          ORDER BY COALESCE(o.last_error LIKE '${HELD_PREFIX}%', 0) ASC, o.rowid ASC
           LIMIT ?
         `
         )
@@ -586,10 +653,16 @@ export class OutboxWorker {
       }
 
       if (!response.ok) {
-        const text = await readBoundedText(response);
-        if (this.bodyContractTypes.has(message.event_type)) {
+        // The 16 KB bound is for the KDS events only. Every other event reads its error body as
+        // it always did: cutting a large 400 envelope there would make it unparseable and a real
+        // refusal would be retried forever instead of dead-lettered.
+        const isBodyContract = this.bodyContractTypes.has(message.event_type);
+        const text = isBodyContract
+          ? await readBoundedText(response)
+          : await response.text().catch(() => '');
+        if (isBodyContract) {
           const hold = licenceHoldFromHttp(response.status, text);
-          if (hold) return this.holdForLicence(message, payload, hold);
+          if (hold) return await this.holdForLicence(message, payload, hold);
         }
         throw new DeliveryError(
           `Cloud sync endpoint returned ${response.status}: ${text}`,
@@ -610,13 +683,17 @@ export class OutboxWorker {
             isLicenceHold(answer)
           )
         ) {
-          // Never read an unknown or missing verdict as success: keep the row, say why.
-          return this.recordUnknownAnswer(message, text);
+          // Never read an unknown or missing verdict as success: keep the row, say why. Only a
+          // well-formed object with an unknown status is the cloud speaking and counts toward
+          // quarantine; an empty, cut or non-JSON body is the network or a proxy and does not.
+          return this.recordUnknownAnswer(message, text, answer !== null);
         }
-        if (isLicenceHold(answer)) return this.holdForLicence(message, payload, answer);
+        // `return await`: a throw inside these (a storage error) must reach the catch below and
+        // be recorded as an ordinary failure, not escape the poll.
+        if (isLicenceHold(answer)) return await this.holdForLicence(message, payload, answer);
         if (answer.status === 'rejected') {
           if (!answer.reason) {
-            return this.quarantine(
+            return await this.quarantine(
               message,
               payload,
               answer,
@@ -625,13 +702,17 @@ export class OutboxWorker {
             );
           }
           if (RETRYABLE_REJECTION_REASONS.has(answer.reason)) {
+            // The snapshot the cloud asks for is stored with the failure record, so it is not
+            // lost although the row stays queued.
             return this.recordFailure(
               message,
               `Cloud rejected the event for now (${answer.reason}); will be sent again`,
-              'retryable'
+              'retryable',
+              0,
+              answer
             );
           }
-          return this.rejectPermanently(message, payload, answer, nowIso);
+          return await this.rejectPermanently(message, payload, answer, nowIso);
         }
       }
 
@@ -703,16 +784,30 @@ export class OutboxWorker {
       'Outbox message held by the cloud licence check; stays queued'
     );
     await this.notify(message, payload, answer, 'held-licence');
-    return 'retry';
+    return 'held';
   }
 
   /**
    * An answer the contract does not define. Retried with backoff (a proxy page or a newer cloud
-   * may heal), but each one counts as a refusal; at unknownStatusQuarantineAfter the row is
-   * quarantined: dead-lettered with a `Quarantine: ` reason so the admin page shows it, instead
-   * of being retried forever. Only this row leaves the queue; its lane followers move on.
+   * may heal). When `fromCloud` (a well-formed JSON object with an unknown status) each one
+   * counts as a refusal; at unknownStatusQuarantineAfter the row is quarantined: dead-lettered
+   * with a `Quarantine: ` reason so the admin page shows it, instead of being retried forever.
+   * Only this row leaves the queue; its lane followers move on. A body that is not such an
+   * object (a captive portal's HTML, an empty or cut body) is a network fault: ordinary backoff,
+   * no refusal counted, never quarantined.
    */
-  private recordUnknownAnswer(message: OutboxRow, text: string): DeliveryOutcome {
+  private recordUnknownAnswer(
+    message: OutboxRow,
+    text: string,
+    fromCloud: boolean
+  ): DeliveryOutcome {
+    if (!fromCloud) {
+      return this.recordFailure(
+        message,
+        `Cloud answered 200 without a recognised sync status: ${boundText(text)}`,
+        'retryable'
+      );
+    }
     const nextRejections = message.rejection_count + 1;
     if (nextRejections >= this.cfg.unknownStatusQuarantineAfter) {
       this.db
@@ -795,17 +890,16 @@ export class OutboxWorker {
     } catch (error) {
       this.logger.error({ err: error, messageId: message.id }, 'Sync answer hook failed');
     }
-    // After the answer hook, so a hook that throws never skips the snapshot.
-    if (answer.snapshotRequired && outcome !== 'held-licence') {
-      await this.runSnapshotRequest(message.id);
-    }
+    // The snapshot hook is NOT called here: the request is already stored and runs in its own
+    // pass (kickSnapshotPass), so a slow hook never sits inside the delivery loop.
   }
 
   /**
-   * The snapshot request is written down BEFORE anyone is told (same transaction as the
-   * settled row), then the hook runs from the stored request and marks it done. A crash or a
-   * failing hook leaves it pending; replaySnapshotRequests runs it again at the next poll
-   * window or start. Without a configured hook requests simply wait in the table.
+   * The snapshot request is written down in the same transaction as the settled (or re-queued)
+   * row, so no crash can lose it. An upsert: a requeued row that gets another snapshotRequired
+   * answer makes its request pending again (done_at cleared, attempts reset) instead of being
+   * ignored. The payload copy has every bearer field (employeeAssertion, tokens) removed: the
+   * request only needs the ids, and a pending request can wait in the table for a long time.
    */
   private saveSnapshotRequest(
     message: OutboxRow,
@@ -813,78 +907,149 @@ export class OutboxWorker {
     outcome: SyncAnswerContext['outcome'],
     nowIso: string
   ): void {
+    let payload = 'null';
+    try {
+      payload = JSON.stringify(withoutSecrets(JSON.parse(message.payload)));
+    } catch {
+      // not JSON: the hook gets null, the request is about the order id
+    }
     this.db
       .prepare(
-        `INSERT OR IGNORE INTO outbox_snapshot_requests
-           (event_id, order_id, event_type, aggregate_type, payload, status, reason, outcome, requested_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO outbox_snapshot_requests
+           (event_id, order_id, event_type, aggregate_type, payload, status, reason, outcome,
+            requested_at, tenant_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(event_id) DO UPDATE SET
+           order_id = excluded.order_id, event_type = excluded.event_type,
+           aggregate_type = excluded.aggregate_type, payload = excluded.payload,
+           status = excluded.status, reason = excluded.reason, outcome = excluded.outcome,
+           requested_at = excluded.requested_at, tenant_id = excluded.tenant_id,
+           done_at = NULL, attempts = 0, last_error = NULL`
       )
       .run(
         message.id,
         message.aggregate_id,
         message.event_type,
         message.aggregate_type,
-        message.payload,
+        payload,
         answer.status,
         answer.reason ?? null,
         outcome,
-        nowIso
+        nowIso,
+        this.cfg.tenantId || null
       );
+    this.nextSnapshotReplayAt = 0; // a new request is not held back by an earlier failure window
   }
 
-  private async runSnapshotRequest(eventId: string): Promise<void> {
+  /** One hook call, cut off after snapshotHookTimeoutMs (the late result is ignored). */
+  private async callSnapshotHook(ctx: SyncAnswerContext): Promise<void> {
     const hook = this.snapshotHook;
     if (!hook) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(new Error(`snapshot hook timed out after ${this.cfg.snapshotHookTimeoutMs} ms`)),
+        this.cfg.snapshotHookTimeoutMs
+      );
+      timer.unref?.();
+    });
+    try {
+      await Promise.race([Promise.resolve().then(() => hook(ctx)), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** @returns false when the hook failed or timed out (the request stays pending). */
+  private async runSnapshotRequest(eventId: string): Promise<boolean> {
     try {
       const req = this.db
         .prepare('SELECT * FROM outbox_snapshot_requests WHERE event_id = ? AND done_at IS NULL')
         .get(eventId) as SnapshotRequestRow | undefined;
-      if (!req) return;
+      if (!req) return true;
       let payload: unknown = null;
       try {
         payload = JSON.parse(req.payload);
       } catch {
         // the hook gets null; the request is about the order id
       }
-      await hook({
-        eventId: req.event_id,
-        eventType: req.event_type,
-        aggregateType: req.aggregate_type,
-        aggregateId: req.order_id,
-        payload,
-        status: req.status,
-        reason: req.reason ?? undefined,
-        snapshotRequired: true,
-        outcome: req.outcome as SyncAnswerContext['outcome'],
-      });
+      try {
+        await this.callSnapshotHook({
+          eventId: req.event_id,
+          eventType: req.event_type,
+          aggregateType: req.aggregate_type,
+          aggregateId: req.order_id,
+          payload,
+          status: req.status,
+          reason: req.reason ?? undefined,
+          snapshotRequired: true,
+          outcome: req.outcome as SyncAnswerContext['outcome'],
+        });
+      } catch (error) {
+        this.db
+          .prepare(
+            `UPDATE outbox_snapshot_requests SET attempts = attempts + 1, last_error = ?
+             WHERE event_id = ? AND done_at IS NULL`
+          )
+          .run(boundText(error instanceof Error ? error.message : 'Unknown error'), eventId);
+        throw error;
+      }
       this.db
         .prepare(
-          'UPDATE outbox_snapshot_requests SET done_at = ? WHERE event_id = ? AND done_at IS NULL'
+          'UPDATE outbox_snapshot_requests SET done_at = ?, last_error = NULL WHERE event_id = ? AND done_at IS NULL'
         )
         .run(new Date().toISOString(), eventId);
+      return true;
     } catch (error) {
       this.logger.error(
         { err: error, eventId },
         'Snapshot request hook failed; the request stays pending and is retried'
       );
+      return false;
     }
   }
 
-  /** Runs every pending snapshot request again, oldest first (start, and after a failed hook). */
-  async replaySnapshotRequests(): Promise<void> {
-    if (!this.snapshotHook) return;
+  /**
+   * Runs pending snapshot requests, at most snapshotReplayPerPass per pass, those with the fewest
+   * failed attempts first (then oldest), so a request whose hook keeps timing out does not starve
+   * the ones behind it. Concurrent callers share the running pass. Awaitable for tests and for a
+   * shutdown; pollOnce starts it without waiting (kickSnapshotPass).
+   */
+  replaySnapshotRequests(): Promise<void> {
+    if (!this.snapshotHook) return Promise.resolve();
+    this.snapshotPass ??= this.runSnapshotPass().finally(() => {
+      this.snapshotPass = null;
+    });
+    return this.snapshotPass;
+  }
+
+  private async runSnapshotPass(): Promise<void> {
     let ids: Array<{ event_id: string }>;
     try {
       ids = this.db
         .prepare(
-          'SELECT event_id FROM outbox_snapshot_requests WHERE done_at IS NULL ORDER BY requested_at, rowid'
+          `SELECT event_id FROM outbox_snapshot_requests WHERE done_at IS NULL
+           ORDER BY attempts, requested_at, rowid LIMIT ?`
         )
-        .all() as Array<{ event_id: string }>;
+        .all(this.cfg.snapshotReplayPerPass) as Array<{ event_id: string }>;
     } catch (error) {
       this.logger.error({ err: error }, 'Failed to read pending snapshot requests');
       return;
     }
-    for (const { event_id } of ids) await this.runSnapshotRequest(event_id);
+    let failed = false;
+    for (const { event_id } of ids) {
+      if (!(await this.runSnapshotRequest(event_id))) failed = true;
+    }
+    this.nextSnapshotReplayAt = failed ? Date.now() + SNAPSHOT_REPLAY_EVERY_MS : 0;
+  }
+
+  /** Starts a pass when one is due and none is running; never awaited by the delivery loop. */
+  private kickSnapshotPass(): void {
+    if (!this.snapshotHook || this.snapshotPass || Date.now() < this.nextSnapshotReplayAt) return;
+    void inFlightWork.track('outbox-snapshot', this.replaySnapshotRequests()).catch((error) => {
+      this.logger.error({ err: error }, 'Snapshot pass threw unexpectedly');
+    });
   }
 
   private recordFailure(
@@ -892,7 +1057,9 @@ export class OutboxWorker {
     errorMessage: string,
     failureClass: DeliveryFailureClass,
     /** Refusals to count although the class is retryable (unknown 200 answers). */
-    extraRejections = 0
+    extraRejections = 0,
+    /** The cloud's answer, when it asked for a snapshot: stored in the same transaction. */
+    snapshotOf?: SyncAnswer
   ): DeliveryOutcome {
     const nextRetryCount = message.retry_count + 1;
     const nextRejectionCount =
@@ -923,13 +1090,18 @@ export class OutboxWorker {
     const nextAttemptAt = new Date(Date.now() + this.backoffMs(message.retry_count)).toISOString();
     // Row is never deleted and never marked processed on failure — it stays pending and is
     // picked up again once next_attempt_at passes, however long the outage lasts.
-    this.db
-      .prepare(
-        `UPDATE outbox
-         SET retry_count = ?, rejection_count = ?, last_error = ?, next_attempt_at = ?
-         WHERE id = ? AND processed_at IS NULL`
-      )
-      .run(nextRetryCount, nextRejectionCount, errorMessage, nextAttemptAt, message.id);
+    this.db.transaction(() => {
+      const r = this.db
+        .prepare(
+          `UPDATE outbox
+           SET retry_count = ?, rejection_count = ?, last_error = ?, next_attempt_at = ?
+           WHERE id = ? AND processed_at IS NULL`
+        )
+        .run(nextRetryCount, nextRejectionCount, errorMessage, nextAttemptAt, message.id);
+      if (r.changes > 0 && snapshotOf?.snapshotRequired) {
+        this.saveSnapshotRequest(message, snapshotOf, 'rejected', new Date().toISOString());
+      }
+    })();
 
     this.logger.warn(
       { messageId: message.id, retryCount: nextRetryCount, failureClass, nextAttemptAt },

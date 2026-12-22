@@ -25,6 +25,13 @@ const itemKey = (alias: string) =>
  * bump waits only for earlier bumps of the SAME item (and for order-level status changes, which
  * have no item and so order against every bump). A KDS row still waits for earlier non-KDS rows
  * of its order (the order and its items must reach the cloud before a bump of them).
+ *
+ * CONSEQUENCE, deliberate: an `order.item_voided.offline` row (non-KDS) can overtake an earlier
+ * held bump of the same item. The cloud then receives the bump for an item it already knows as
+ * voided and answers `rejected` / `item_cancelled` (the contract's permanent reason), so the
+ * bump dead-letters with that reason and changes nothing. Making the void wait for the bump
+ * instead would be worse: the void blocks every later non-KDS row of the order by plain FIFO,
+ * so a payment would end up parked behind a bump held for a KDS licence the venue may never buy.
  */
 export function earlierBlocksSql(o = 'o', earlier = 'earlier'): string {
   return `${earlier}.aggregate_type = ${o}.aggregate_type

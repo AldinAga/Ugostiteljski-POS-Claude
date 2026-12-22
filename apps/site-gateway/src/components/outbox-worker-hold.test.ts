@@ -258,9 +258,22 @@ describe('OutboxWorker KDS licence hold, lanes and quarantine', () => {
     it('a restart in the middle of a hold continues: the new worker honours the stored wait, then sends', async () => {
       insert(db, 'a1', 'order-1');
       insert(db, 'a2', 'order-1', BUMP, { orderId: 'order-1', orderItemId: 'item-of-a1' });
+      // Four processes in a row each meet the expired licence. Without the hold, the third 402
+      // would dead-letter the row (rejection budget 3); with it, nothing is counted at all.
       const first = cloud({ a1: expired });
-      await worker(first).pollOnce();
+      for (let i = 0; i < 4; i++) {
+        await worker(i === 0 ? first : cloud({ a1: expired })).pollOnce();
+        const held = row(db, 'a1');
+        expect(held).toMatchObject({ dead_lettered_at: null, rejection_count: 0, retry_count: 0 });
+        expect(held.last_error).toMatch(/^Held: /);
+        makeDue(db, 'a1');
+      }
       expect(sentIds(first)).toEqual(['a1']);
+      expect(row(db, 'a2').processed_at).toBeNull(); // the follower never left the queue
+      db.prepare('UPDATE outbox SET next_attempt_at = ? WHERE id = ?').run(
+        new Date(Date.now() + 60_000).toISOString(),
+        'a1'
+      );
 
       const second = cloud({});
       const w2 = worker(second);
@@ -339,6 +352,105 @@ describe('OutboxWorker KDS licence hold, lanes and quarantine', () => {
     );
   });
 
+  describe('round 2, finding 1: held rows cannot starve a payment', () => {
+    const heldError = 'Held: the cloud refused while the licence is not valid; will be sent again';
+
+    it('more than one batch of due held rows does not keep a later payment from being sent', async () => {
+      for (let i = 0; i < 45; i++) {
+        insert(db, `h${i}`, `order-h${i}`);
+        db.prepare('UPDATE outbox SET last_error = ?, next_attempt_at = ? WHERE id = ?').run(
+          heldError,
+          PAST,
+          `h${i}`
+        );
+      }
+      insert(db, 'pay', 'order-pay', PAYMENT, { orderId: 'order-pay' }); // larger rowid than all
+      const expired = () =>
+        http(402, { statusCode: 402, message: 'x', code: 'subscription_expired' });
+      const answers: Record<string, () => Response> = {};
+      for (let i = 0; i < 45; i++) answers[`h${i}`] = expired;
+      const fetchMock = cloud(answers);
+      await worker(fetchMock).pollOnce();
+
+      expect(row(db, 'pay').processed_at).not.toBeNull();
+      expect(sentIds(fetchMock)[0]).toBe('pay'); // before any held row, not after the 20th
+    });
+
+    it('fresh KDS rows that all get held in this poll do not stop the rows behind them', async () => {
+      const expired = () =>
+        http(402, { statusCode: 402, message: 'x', code: 'subscription_expired' });
+      const answers: Record<string, () => Response> = {};
+      for (let i = 0; i < 30; i++) {
+        insert(db, `b${i}`, `order-b${i}`);
+        answers[`b${i}`] = expired;
+      }
+      insert(db, 'pay', 'order-pay', PAYMENT, { orderId: 'order-pay' });
+      const fetchMock = cloud(answers);
+      await worker(fetchMock).pollOnce(); // one poll: 20 held, then the round after that goes on
+
+      expect(row(db, 'pay').processed_at).not.toBeNull();
+      expect(getOutboxStatus(db).held).toBe(30);
+    });
+  });
+
+  describe('round 2, finding 6: an item void overtakes a held bump, and that is deliberate', () => {
+    const expired = () =>
+      http(402, { statusCode: 402, message: 'x', code: 'subscription_expired' });
+    const VOID = 'order.item_voided.offline';
+
+    it('the void and the payment behind a held bump are sent; the bump later ends as a permanent item_cancelled rejection, nothing is applied twice', async () => {
+      insert(db, 'bump', 'order-1', BUMP, { orderId: 'order-1', orderItemId: 'i1' });
+      insert(db, 'void-i1', 'order-1', VOID, { clientOrderId: 'order-1', clientItemId: 'i1' });
+      insert(db, 'pay', 'order-1', PAYMENT, { orderId: 'order-1' });
+      let licenceOk = false;
+      const fetchMock = cloud({
+        // KDS module licence is back, but the cloud already knows the item as voided.
+        bump: () =>
+          licenceOk ? ok200({ status: 'rejected', reason: 'item_cancelled' }) : expired(),
+      });
+      const w = worker(fetchMock);
+      await w.pollOnce();
+
+      // The void and the payment are not parked behind the held bump (a void waiting for it
+      // would drag the payment behind it by plain FIFO).
+      expect(sentIds(fetchMock)).toEqual(['bump', 'void-i1', 'pay']);
+      expect(row(db, 'void-i1').processed_at).not.toBeNull();
+      expect(row(db, 'pay').processed_at).not.toBeNull();
+      expect(row(db, 'bump').processed_at).toBeNull();
+
+      licenceOk = true;
+      makeDue(db, 'bump');
+      await w.pollOnce();
+      const bump = row(db, 'bump');
+      expect(bump.processed_at).toBeNull(); // never claimed as delivered
+      expect(bump.dead_lettered_at).not.toBeNull();
+      expect(bump.last_error).toBe('Rejected by the cloud: item_cancelled');
+    });
+  });
+
+  describe('round 2, finding 8: a settle that fails half-way leaves no half state', () => {
+    it('deadLetter is one transaction: a failing snapshot insert undoes the dead-letter and the assertion removal', async () => {
+      insert(db, 'a1', 'order-1', BUMP, {
+        orderId: 'order-1',
+        orderItemId: 'i1',
+        employeeAssertion: 'ASSERTION-XYZ',
+      });
+      const w = worker(
+        cloud({
+          a1: () => ok200({ status: 'rejected', reason: 'item_cancelled', snapshotRequired: true }),
+        })
+      );
+      db.exec('DROP TABLE outbox_snapshot_requests'); // the INSERT inside deadLetter will throw
+      await w.pollOnce();
+
+      const r = row(db, 'a1');
+      expect(r.dead_lettered_at).toBeNull();
+      expect(r.processed_at).toBeNull();
+      expect(r.payload).toContain('ASSERTION-XYZ'); // not cleared: the UPDATE was rolled back
+      expect(r.retry_count).toBe(1); // only the ordinary failure record remains
+    });
+  });
+
   describe('finding 8: the response body is read with a limit', () => {
     it('stops pulling a huge body after 16 KB and still records a bounded error', async () => {
       insert(db, 'a1', 'order-1');
@@ -361,9 +473,15 @@ describe('OutboxWorker KDS licence hold, lanes and quarantine', () => {
 
     it('a body split in the middle of a multibyte character does not throw', async () => {
       insert(db, 'a1', 'order-1');
-      const body = 'š'.repeat(20000); // 2 bytes each, cut at an odd byte count is possible
+      // One ASCII byte first, so the 16384-byte limit falls in the middle of a 2-byte character.
+      const body = 'a' + 'š'.repeat(20000);
       await worker(cloud({ a1: () => http(500, body) })).pollOnce();
-      expect(row(db, 'a1').retry_count).toBe(1);
+      const r = row(db, 'a1');
+      expect(r.retry_count).toBe(1);
+      // Bounded: ~8.2 K characters kept, not the 20 001 of the whole body, and the cut
+      // character became U+FFFD instead of breaking anything.
+      expect(r.last_error.length).toBeLessThan(9000);
+      expect(r.last_error.endsWith('�')).toBe(true);
     });
   });
 });
