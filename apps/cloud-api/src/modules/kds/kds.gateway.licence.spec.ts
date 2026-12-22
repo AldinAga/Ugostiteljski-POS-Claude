@@ -64,6 +64,7 @@ describe('KdsGateway board access by licence', () => {
   it('a valid licence is unchanged: full board, SLA claim allowed', async () => {
     const { gateway, kdsService } = build({ state: 'VALID', modules: new Set(['production']) });
     await gateway.broadcastBoardChanged(event);
-    expect(kdsService.getBoard).toHaveBeenCalledWith(expect.objectContaining({ readOnly: false }));
+    expect(kdsService.getBoard).toHaveBeenCalledTimes(1);
+    expect((kdsService.getBoard.mock.calls[0] as any[])[0].readOnly).toBeUndefined();
   });
 });

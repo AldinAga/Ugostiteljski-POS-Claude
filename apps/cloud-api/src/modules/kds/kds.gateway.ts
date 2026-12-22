@@ -499,7 +499,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
         locationId: state.locationId,
         stationId: state.stationId,
         tenantId: state.tenantId,
-        readOnly: access === 'readonly',
+        ...(access === 'readonly' ? { readOnly: true } : {}),
       });
       this.sendTo(client, 'board:sync', board);
     } catch (err) {
@@ -565,7 +565,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
         locationId: event.locationId,
         stationId: event.stationId,
         tenantId: event.tenantId,
-        readOnly: access === 'readonly',
+        ...(access === 'readonly' ? { readOnly: true } : {}),
       });
     } catch (err) {
       this.logger.warn(`KDS broadcast getBoard failed: ${(err as Error)?.message ?? err}`);
