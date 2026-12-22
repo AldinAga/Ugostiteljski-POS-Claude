@@ -194,6 +194,20 @@ describe('ManagerPinDialog', () => {
     expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
   });
 
+  it("a cloud 402 under a gateway lock takes the gateway's mark off (the cloud has spoken)", async () => {
+    api.post.mockRejectedValue({
+      response: { status: 402, data: { statusCode: 402, code: 'subscription_expired' } },
+    });
+    useKDSStore.setState({ licenceLocked: 'blocked', licenceLockFromGateway: true });
+    open();
+
+    enter('1234');
+
+    await screen.findByRole('alert');
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
+  });
+
   it('cancels without sending anything', () => {
     const { onCancel } = open();
     fireEvent.click(screen.getByRole('button', { name: 'Otkaži' }));

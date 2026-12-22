@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { managerPinApi } from '@/api/endpoints';
 import { cloudFailureMessage, PIN_CLOUD_UNREACHABLE_MESSAGE } from '@/utils/deviceRejected';
-import { licenceLockOf, licenceLockMessage } from '@/utils/licenceLock';
+import { isGatewayLock, licenceLockOf, licenceLockMessage } from '@/utils/licenceLock';
 import { useKDSStore } from '@/stores/kdsStore';
 import styles from './ManagerPinDialog.module.css';
 
@@ -85,10 +85,14 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
       const licenceLock = licenceLockOf(err);
       // verify-manager-pin is not on the gateway's allowlist, so its 423 is no board verdict: it
       // locks as the cloud's (the status read lifts it) and keeps an existing gateway lock's mark.
+      // A cloud 402 is the cloud's verdict and takes the mark off, as everywhere else.
       if (licenceLock)
         useKDSStore
           .getState()
-          .lockLicence(licenceLock, useKDSStore.getState().licenceLockFromGateway);
+          .lockLicence(
+            licenceLock,
+            isGatewayLock(err) && useKDSStore.getState().licenceLockFromGateway
+          );
       setError(
         licenceLock
           ? licenceLockMessage(licenceLock, false)
