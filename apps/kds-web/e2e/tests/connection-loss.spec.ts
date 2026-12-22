@@ -58,6 +58,8 @@ test('pad veze: baner i zvučni prag, pa povratak na dugme Pokušaj ponovo', asy
       );
     }
     if (url.includes('/kds/board')) {
+      // A working poll counts as a live link (Station linkUp), so an outage must fail it too.
+      if (!gatewayUp) return r.fulfill(json({}, 503));
       return r.fulfill(json({ station: { id: 'st-1', code: 'KUH', name: 'Kuhinja' }, orders: [] }));
     }
     return r.fulfill(json({}));
