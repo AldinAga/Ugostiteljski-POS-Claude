@@ -249,11 +249,13 @@ export function ReportsScreen() {
             dailyTotals && rows.length > 0 ? (
               <View style={styles.totals}>
                 <StatCard
+                  stacked
                   label="Ukupan promet"
                   value={formatMinor(dailyTotals.grossRevenueMinor)}
                 />
-                <StatCard label="Broj računa" value={String(dailyTotals.orderCount)} />
+                <StatCard stacked label="Broj računa" value={String(dailyTotals.orderCount)} />
                 <StatCard
+                  stacked
                   label="Prosečan račun"
                   value={formatMinor(dailyTotals.averageOrderMinor)}
                 />

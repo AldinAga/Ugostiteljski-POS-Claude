@@ -1,5 +1,6 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { HeaderBackButton } from '../components/HeaderBackButton';
 import { MainTabNavigator } from './MainTabNavigator';
 import { InventoryScreen } from '../screens/InventoryScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
@@ -34,6 +35,7 @@ export function MainNavigator() {
           headerStyle: { backgroundColor: theme.colors.surface },
           headerTintColor: theme.colors.text,
           headerTitleStyle: { color: theme.colors.text },
+          headerLeft: () => <HeaderBackButton />,
         }}
       >
         <Stack.Screen name="Tabs" component={MainTabNavigator} options={{ headerShown: false }} />
