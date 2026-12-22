@@ -122,3 +122,19 @@ describe('freshnessAccessibilityLabel', () => {
     expect(label).toContain('Podaci od ');
   });
 });
+
+describe('describeFreshness under a licence lock', () => {
+  it('names the licence, not connectivity, when nothing is cached', () => {
+    const r = describeFreshness({
+      lastUpdatedAt: null,
+      now: NOW,
+      offline: true,
+      licenceLocked: true,
+    });
+    expect(r.label).toBe('LICENCA ZAKLJUČANA');
+  });
+  it('keeps OFFLINE PODACI for a real connectivity failure', () => {
+    const r = describeFreshness({ lastUpdatedAt: null, now: NOW, offline: true });
+    expect(r.label).toBe('OFFLINE PODACI');
+  });
+});

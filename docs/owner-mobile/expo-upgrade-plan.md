@@ -22,6 +22,7 @@ Pročitao sam `docs/security/audit-exceptions.md` i `docs/security/major-upgrade
 - Od 77 nalaza (2026-12-09) ostao je jedan: `glob` (CVE-2026-144291, GHSA-c6wh-w8c3-cv3g, pogođeno `<=14.0.5`, popravka `>=14.0.6`, produkcijska zavisnost).
 - PR #187 (`deps/glob-minimatch`, merge `0d29ca85`) prebacio je glob 10 i 13 na 14.0.9 i minimatch na 11.0.19, preko scoped override-a u korenskom `package.json`.
 - Ostale su kopije `glob` 7.2.3 i 7.1.6. Plan ih vezuje za četiri paketa: `exceljs > archiver > archiver-utils` (cloud-api), te `@expo/config`, `@expo/cli` i `react-native` (owner-mobile i ui-mobile). Ciljni datum PR-a je 2026-12-30.
+- Od 2026-12-22 na listi izuzetaka je i `plist` 3.1.1 (CVE-2026-124078, GHSA-rwwr-mcmf-whxp, high, pogođeno `<5.0.1`), samo kroz build alat: `expo > @expo/cli > @expo/config-plugins > xcode > simple-plist > plist`. Override na plist 5 nije moguć jer je plist 5 samo ESM, a `simple-plist` ga učitava preko `require()`. Ova nadogradnja mora da ukloni i taj red; posle nje proveriti `pnpm audit --prod` sa praznim `ignoreCves` (da li novi SDK i dalje vuče plist ispod 5.0.1 nisam proverio).
 - Plan predlaže scoped override na `glob` ^14.0.6 za svaku od četiri putanje, pa proveru `expo export` i Excel izvoza. Ako nešto pukne, rezervni put je dopis na listu izuzetaka sa datumom isteka, što je odluka vlasnika.
 
 Veza sa Expo SDK-om, proverena u npm registru danas:

@@ -80,6 +80,15 @@ function stamps(g: Gw) {
   return { valid: Date.parse(p.valid_until), grace: Date.parse(p.grace_until) };
 }
 
+/**
+ * The allow-listed routes that finish an open bill. The lock reads the action from the method and
+ * path only (an X-Action header opens nothing), so the tests name the real route.
+ */
+const ROUTE_OF_ACTION: Record<string, string> = {
+  close_order: '/orders/o-1/payments',
+  print_receipt: '/print/jobs',
+};
+
 /** What the till gets back for a business write: null = let through, else the 423 body. */
 async function write(g: Gw, action?: string): Promise<any | null> {
   let status = 0;
@@ -87,8 +96,8 @@ async function write(g: Gw, action?: string): Promise<any | null> {
   await g.hardLock.hardLockMiddleware(
     {
       method: 'POST',
-      url: '/api/orders',
-      headers: action ? { 'x-action': action } : {},
+      url: action ? ROUTE_OF_ACTION[action]! : '/api/orders',
+      headers: {},
     },
     {
       code: (n: number) => ({
