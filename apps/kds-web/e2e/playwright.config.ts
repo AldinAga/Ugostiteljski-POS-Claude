@@ -10,7 +10,7 @@ const PORT = Number(process.env.KDS_E2E_PORT ?? 5199);
 
 export default defineConfig({
   testDir: './tests',
-  // Needs the cloud build's service worker, which this gateway dev server has: playwright.sw.config.ts.
+  // Needs the cloud build's service worker, which this gateway dev server lacks: playwright.sw.config.ts.
   testIgnore: 'licence-sw.spec.ts',
   timeout: 90_000, // cold Vite transform on a fresh checkout is slow
   expect: { timeout: 10_000 },

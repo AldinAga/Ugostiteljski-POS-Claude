@@ -188,9 +188,12 @@ test('(A) pravi service worker: /api odgovori idu u kds-session-api-v2, tabla ni
 
   // The WS has no backend, so the 3 s poll runs; each read now goes through the SW.
   await expect.poll(() => cloud.swBoardReads).toBeGreaterThan(1);
-  // The SW's API cache is live (other /api reads are in it), the board read is not.
+  // Expo has the same lock and the same NetworkOnly rule; the screen is not opened, one read is enough.
+  await page.evaluate(() => fetch('/api/backend/kds/expo?locationId=loc-mock'));
+  // The SW's API cache is live (other /api reads are in it), board and expo reads are not.
   await expect.poll(async () => ((await swCacheUrls(page)) ?? []).length).toBeGreaterThan(0);
-  expect(await swHasBoard(page)).toBe(false);
+  const urls = (await swCacheUrls(page)) ?? [];
+  expect(urls.filter((u) => /\/kds\/(board|expo)/.test(u))).toEqual([]);
 });
 
 for (const lock of ['blocked', 'none'] as const) {
@@ -203,8 +206,8 @@ for (const lock of ['blocked', 'none'] as const) {
     await openStation(page);
     await expect(page.getByText('Sto 4')).toBeVisible();
     await expect.poll(() => swCacheUrls(page)).not.toBeNull();
-    // A board an older SW (before board reads were NetworkOnly) left in the cache, at the URL the
-    // screen reads, so the SW would serve it on a network failure.
+    // A board an older SW (before board reads were NetworkOnly) could have left in the cache, at the
+    // URL the screen reads: the lock must drop the whole cache, that entry included.
     await page.evaluate(
       async ([name, body]) => {
         const url = performance
