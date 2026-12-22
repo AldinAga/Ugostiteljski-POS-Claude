@@ -62,6 +62,15 @@ export function stampSessionEpoch<T extends object>(
   return Object.assign(requestConfig, { sessionEpoch: sessionEpoch() });
 }
 
+/** True when at least one value is a parseable ISO date and every parseable one is before `now`. */
+function datesAllPast(values: unknown[], now: number): boolean {
+  const ms = values.flatMap((v) => {
+    const t = typeof v === 'string' ? Date.parse(v) : NaN;
+    return Number.isNaN(t) ? [] : [t];
+  });
+  return ms.length > 0 && ms.every((t) => t < now);
+}
+
 const MUTATIONS = new Set(['post', 'put', 'patch', 'delete']);
 
 /**
@@ -71,16 +80,25 @@ const MUTATIONS = new Set(['post', 'put', 'patch', 'delete']);
  * /auth is exempt from the guard, so it proves nothing. An answer to a request from an earlier
  * session (sign-out, other tenant) proves nothing about this one.
  */
-export function handleResponseSuccess(response: {
-  config?: { url?: string; method?: string; sessionEpoch?: number };
-  data?: unknown;
-}): void {
+export function handleResponseSuccess(
+  response: {
+    config?: { url?: string; method?: string; sessionEpoch?: number };
+    data?: unknown;
+  },
+  now: number = Date.now()
+): void {
   const cfg = response.config;
   if (cfg?.sessionEpoch !== undefined && cfg.sessionEpoch !== sessionEpoch()) return;
   const url = String(cfg?.url ?? '');
   if (url.startsWith('/licence/status')) {
-    const state = (response.data as { state?: unknown } | null | undefined)?.state;
+    const body = response.data as
+      { state?: unknown; currentPeriodEnd?: unknown; graceUntil?: unknown } | null | undefined;
+    const state = body?.state;
     if (state === 'VALID' || state === 'GRACE') setLicenceLock(null);
+    // A real expiry: EXPIRED and every date it carries is past. The backend sends EXPIRED for
+    // suspended/revoked too, so EXPIRED with no past date proves nothing and is left to the 402.
+    else if (state === 'EXPIRED' && datesAllPast([body?.currentPeriodEnd, body?.graceUntil], now))
+      setLicenceLock('subscription_expired');
     return;
   }
   if (url.startsWith('/auth')) return;
