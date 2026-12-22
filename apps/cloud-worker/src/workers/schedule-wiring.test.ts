@@ -8,11 +8,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const registerSchedule = vi.hoisted(() => vi.fn());
+const events = vi.hoisted(() => [] as string[]);
+const workerCalls = vi.hoisted(
+  () => [] as Array<{ queue: string; schedulerIds?: ReadonlySet<string> }>
+);
 
 vi.mock('../queue/schedules.js', () => ({ registerSchedule }));
 vi.mock('../queue/index.js', () => ({
   createQueue: (name: string) => ({ name, close: vi.fn() }),
-  createWorker: () => ({ close: vi.fn() }),
+  createWorker: (queue: string, _processor: unknown, options?: { schedulerIds?: Set<string> }) => {
+    workerCalls.push({ queue, schedulerIds: options?.schedulerIds });
+    return {
+      close: vi.fn(),
+      run: vi.fn(async () => {
+        events.push(`run:${queue}`);
+      }),
+    };
+  },
   getDeadLetterQueue: () => ({ name: 'dead-letter', close: vi.fn() }),
   createJobMetadata: () => ({ job_id: 'meta' }),
 }));
@@ -52,7 +64,11 @@ type Call = [{ name: string }, { id: string; pattern: string; name: string; opts
 
 beforeEach(() => {
   registerSchedule.mockReset();
-  registerSchedule.mockResolvedValue(undefined);
+  registerSchedule.mockImplementation(async (queue: { name: string }, spec: { id: string }) => {
+    events.push(`register:${queue.name}:${spec.id}`);
+  });
+  events.length = 0;
+  workerCalls.length = 0;
 });
 
 describe('buildWorkerRegistry schedules', () => {
@@ -104,5 +120,44 @@ describe('buildWorkerRegistry schedules', () => {
     registerSchedule.mockRejectedValueOnce(new Error('redis down'));
 
     await expect(buildWorkerRegistry()).rejects.toThrow('redis down');
+  });
+
+  it('gives each scheduled queue a worker that only accepts the ids registered on that queue', async () => {
+    await buildWorkerRegistry();
+
+    const registered = new Map<string, Set<string>>();
+    for (const [queue, spec] of registerSchedule.mock.calls as Call[]) {
+      registered.set(queue.name, (registered.get(queue.name) ?? new Set()).add(spec.id));
+    }
+    const guarded = new Map(
+      workerCalls.filter((w) => w.schedulerIds).map((w) => [w.queue, w.schedulerIds])
+    );
+
+    expect(guarded).toEqual(registered);
+    // Queues without a schedule keep their plain worker.
+    expect(workerCalls.filter((w) => !w.schedulerIds).map((w) => w.queue)).not.toContain(
+      'q-parent-feed'
+    );
+  });
+
+  it('starts the guarded workers only after every schedule is registered', async () => {
+    await buildWorkerRegistry();
+
+    const lastRegister = events.map((e) => e.startsWith('register:')).lastIndexOf(true);
+    const firstRun = events.findIndex((e) => e.startsWith('run:'));
+    expect(lastRegister).toBeGreaterThanOrEqual(0);
+    expect(firstRun).toBeGreaterThan(lastRegister);
+    expect(events.filter((e) => e.startsWith('run:')).sort()).toEqual([
+      'run:q-crash-prune',
+      'run:q-daily-summary',
+      'run:q-parent-feed',
+    ]);
+  });
+
+  it('never starts a guarded worker when a registration failed', async () => {
+    registerSchedule.mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(buildWorkerRegistry()).rejects.toThrow('redis down');
+    expect(events.some((e) => e.startsWith('run:'))).toBe(false);
   });
 });

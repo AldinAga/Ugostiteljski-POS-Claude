@@ -96,8 +96,9 @@ plist below 5.0.1 is not checked, so run `pnpm audit --prod` with the allowlist 
 
 ## jsdom 24/25 to 27.4 or newer (admin-web, guest-web, pos-web, kds-web)
 
-This one has a deadline: before production, because it removes the allowlist row CVE-2026-133245
-(parse5 7.3.0, a test-tooling dependency; see `docs/security/audit-exceptions.md`).
+Done in the `jsdom` 29.1.1 pull request: it removed the allowlist row CVE-2026-133245 (parse5 7.3.0, a
+test-tooling dependency; see `docs/security/audit-exceptions.md`) and set the root `engines.node` to
+`>=20.19.0`. The notes below are kept for the next jsdom move.
 
 - Needs: Node 20.19 or newer in CI and `engines` (jsdom 27.4 and later ask for `^20.19.0 || ^22.12.0 || >=24`),
   because parse5 8 is ESM-only and jsdom loads it through `require()`. jsdom 31 asks for Node 22.22 or 24.15,

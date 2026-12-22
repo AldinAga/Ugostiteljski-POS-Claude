@@ -17,10 +17,12 @@ import { MainStackParamList } from '../types';
 import { PushStatusRow } from '../components/PushStatusRow';
 import { PushPrefsSection } from '../notifications/PushPrefsSection';
 import { config } from '../utils/config';
+import { useBackToTop } from '../components/BackToTop';
 
 export function SettingsScreen() {
   const { theme, preference, setPreference } = useTheme();
   const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
+  const { scrollProps, button } = useBackToTop();
 
   const choose = async (next: ThemePreference) => {
     try {
@@ -32,7 +34,7 @@ export function SettingsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView {...scrollProps} contentContainerStyle={styles.scrollContent}>
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Izgled</Text>
           <View
@@ -84,20 +86,22 @@ export function SettingsScreen() {
           </View>
         </View>
 
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
-            Obaveštenja
-          </Text>
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-            ]}
-          >
-            <PushStatusRow />
-            {config.features.push ? <PushPrefsSection /> : null}
+        {config.features.push ? (
+          <View style={styles.section}>
+            <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
+              Obaveštenja
+            </Text>
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+              ]}
+            >
+              <PushStatusRow />
+              <PushPrefsSection />
+            </View>
           </View>
-        </View>
+        ) : null}
 
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Nalog</Text>
@@ -154,6 +158,7 @@ export function SettingsScreen() {
           </View>
         </View>
       </ScrollView>
+      {button}
     </View>
   );
 }

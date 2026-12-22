@@ -64,12 +64,92 @@ describe('resolveLicence', () => {
     expect(resolveLicence(row({ graceUntil: null }), NOW).state).toBe('EXPIRED');
   });
 
-  it.each(['expired', 'suspended'])(
-    "status '%s' -> EXPIRED even if dates are in the future",
-    (s) => {
-      expect(resolveLicence(row({ status: s }), NOW).state).toBe('EXPIRED');
+  it.each([
+    ['expired', 'expired'],
+    ['suspended', 'suspended'],
+    ['revoked', 'revoked'],
+    ['cancelled', 'cancelled'],
+    ['something-new', 'unknown'],
+  ])("status '%s' -> EXPIRED with reason '%s' even if dates are in the future", (s, reason) => {
+    const l = resolveLicence(row({ status: s }), NOW);
+    expect(l.state).toBe('EXPIRED');
+    expect(l.reason).toBe(reason);
+  });
+
+  it('only a lapsed grace window is an "expired" reason; active without grace_until is a block', () => {
+    expect(
+      resolveLicence(row({ currentPeriodEnd: iso(-30 * HOUR), graceUntil: iso(-HOUR) }), NOW).reason
+    ).toBe('expired');
+    expect(resolveLicence(row({ graceUntil: null }), NOW).reason).toBe('unknown');
+  });
+
+  it('Central Admin sends a cancelled subscription as status none: no entitlement, nothing readable', () => {
+    const l = resolveLicence(row({ status: 'none', subscriptionStatus: null }), NOW);
+    expect(l.state).toBe('NONE');
+    expect(l.modules.size).toBe(0);
+    expect(l.reason).toBeUndefined();
+  });
+
+  it('expired + subscription_status: only a paid-period value is a genuine expiry', () => {
+    for (const [sub, reason] of [
+      [null, 'expired'],
+      ['', 'expired'],
+      ['trial', 'expired'],
+      ['active', 'expired'],
+      ['past_due', 'expired'],
+      ['suspended', 'suspended'],
+      ['cancelled', 'cancelled'],
+      ['canceled', 'cancelled'],
+      ['CANCELLED', 'cancelled'],
+      ['revoked', 'revoked'],
+      ['frozen', 'unknown'],
+    ] as const) {
+      expect(resolveLicence(row({ status: 'expired', subscriptionStatus: sub }), NOW).reason).toBe(
+        reason
+      );
     }
-  );
+    // Same for an active row whose grace window has passed.
+    expect(
+      resolveLicence(
+        row({
+          currentPeriodEnd: iso(-30 * HOUR),
+          graceUntil: iso(-HOUR),
+          subscriptionStatus: 'cancelled',
+        }),
+        NOW
+      ).reason
+    ).toBe('cancelled');
+  });
+
+  it('an active row past grace with a suspended subscription is suspended, not expired', () => {
+    const past = { currentPeriodEnd: iso(-30 * HOUR), graceUntil: iso(-HOUR) };
+    expect(resolveLicence(row({ ...past, subscriptionStatus: 'suspended' }), NOW).reason).toBe(
+      'suspended'
+    );
+  });
+
+  it('an active row still inside its window but cancelled, revoked or suspended is locked', () => {
+    for (const sub of ['cancelled', 'revoked', 'suspended']) {
+      const l = resolveLicence(row({ subscriptionStatus: sub }), NOW);
+      expect(l.state).toBe('EXPIRED');
+      expect(l.reason).toBe(sub);
+      expect(l.modules.size).toBe(0);
+    }
+    // an unrecognised value does not lock a licence that is still in its window
+    expect(resolveLicence(row({ subscriptionStatus: 'frozen' }), NOW).state).toBe('VALID');
+  });
+
+  it('a cancelled subscription is never readable after the fact (lock completely)', () => {
+    expect(
+      resolveLicence(row({ status: 'expired', subscriptionStatus: 'cancelled' }), NOW).reason
+    ).not.toBe('expired');
+  });
+
+  it('VALID, GRACE and NONE carry no reason', () => {
+    expect(resolveLicence(row(), NOW).reason).toBeUndefined();
+    expect(resolveLicence(row({ currentPeriodEnd: iso(-HOUR) }), NOW).reason).toBeUndefined();
+    expect(resolveLicence(undefined, NOW).reason).toBeUndefined();
+  });
 
   it('ignores junk in modules/limits instead of throwing', () => {
     const l = resolveLicence(row({ modules: ['orders', 7, null], limits: { a: 'x', b: 2 } }), NOW);

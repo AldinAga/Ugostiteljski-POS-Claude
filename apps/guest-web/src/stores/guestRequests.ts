@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import axios from 'axios';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
+import { isServiceUnavailable } from '@/api/unavailable';
 import { t, type MessageKey } from '@/i18n';
 
 export type GuestRequestType = 'call_waiter' | 'request_bill';
@@ -82,7 +83,12 @@ export const useGuestRequestStore = create<GuestRequestState>((set, get) => ({
         });
       } else {
         // No background retry: the guest's tap is the only trigger, so a call can't fire later.
-        const key = isOffline(err) ? 'request.offline' : 'request.error';
+        // Licence locked or module off: say plainly the call is not available, not "try again".
+        const key = isOffline(err)
+          ? 'request.offline'
+          : isServiceUnavailable(err)
+            ? 'unavailable.request'
+            : 'request.error';
         set({
           errors: { ...get().errors, [type]: t(key) },
           errorKeys: { ...get().errorKeys, [type]: key },

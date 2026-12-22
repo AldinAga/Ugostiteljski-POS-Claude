@@ -150,7 +150,7 @@ describe('KDS behind the gateway while the gateway has no cloud', () => {
     // Not an empty board and not the "no orders" claim; unpairing is not triggered by an uncoded 503.
     expect(screen.getByText('#O1')).toBeInTheDocument();
     expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
-    expect(screen.getByText(/Nije moguće učitati narudžbe/)).toBeInTheDocument();
+    expect(screen.getByText(/Nema veze sa oblakom/)).toBeInTheDocument();
     expect(useKDSStore.getState().isConnected).toBe(false);
     expect(useKDSStore.getState().readFailed).toBe(true);
     expect(banner()).toBeNull(); // below the threshold

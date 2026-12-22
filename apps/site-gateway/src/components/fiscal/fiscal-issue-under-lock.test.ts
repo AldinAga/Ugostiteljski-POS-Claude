@@ -481,12 +481,55 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     }
   );
 
-  it('failed read, the lock row wins over a recent last_unlocked row', async () => {
+  it('failed read, a lock row NEWER than last_unlocked wins: final 423', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
-    storeLock(db, '2026-12-21T09:00:00.000Z');
-    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(1));
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(30));
+    storeLock(db, minutesAgo(5));
     await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
     db.close();
+  });
+
+  it('failed read, locked_at EQUAL to last_unlocked is a real lock (the normal state): 423, an earlier bill still issues', async () => {
+    // hard-lock.ts writes locked_at = earliest(last_unlocked, expiry), so equal is what a real lock
+    // looks like. Reading equal as "leftover" would turn it into a 503 and an accepted bill could
+    // not be fiscalized.
+    const X = '2026-12-21T09:00:00.000Z';
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeLock(db, X);
+    storeKey(db, 'hard_lock_last_unlocked_at', X);
+    seedOrder(db, 'o-1');
+    seedOrder(db, 'o-new', { createdAt: '2026-12-21 09:30:00' });
+    expect((await service.issue(sale('o-1'))).status).toBe('succeeded');
+    await expect(service.issue(sale('o-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('failed read, a lock row OLDER than last_unlocked is a leftover: unknown (503), not a final 423', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeLock(db, minutesAgo(30));
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(1));
+    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
+  it('"from the future" limit is 60 s, inclusive: 59 s and exactly 60 s ahead are fine, 61 s is unknown', async () => {
+    for (const ahead of [59_000, 60_000]) {
+      const ok = setup(hangs, fixedClock);
+      storeKey(ok.db, 'hard_lock_last_unlocked_at', at(-ahead));
+      expect((await ok.service.issue(sale('brand-new'))).status).toBe('succeeded');
+      ok.db.close();
+    }
+
+    const bad = setup(hangs, fixedClock);
+    storeKey(bad.db, 'hard_lock_last_unlocked_at', at(-61_000));
+    await expect(bad.service.issue(sale('brand-new'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
+    bad.db.close();
   });
 
   it('refuses an order the cloud reported cancelled (stale_at), even if it was paid', async () => {

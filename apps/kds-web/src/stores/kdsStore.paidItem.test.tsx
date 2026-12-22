@@ -8,7 +8,7 @@ import type { BoardResponse } from '@/types/kds';
 
 // Split bill / plaćanje po stavkama: plaćena stavka koja je još u pripremi mora ostati na
 // ekranu i moći da se bump-uje. Vidi docs/analysis/kds-split-bill-impact.md.
-vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn() }));
+vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn(() => ({ readRefused: false })) }));
 vi.mock('@/api/endpoints', () => ({
   boardApi: { bump: vi.fn().mockResolvedValue({}), recall: vi.fn(), get: vi.fn() },
 }));

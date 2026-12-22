@@ -99,7 +99,11 @@ describe('isServiceUnavailable', () => {
       isServiceUnavailable(httpError(403, { message: "Module 'orders' is not entitled" }))
     ).toBe(true);
     expect(isServiceUnavailable(httpError(403, { message: 'Forbidden resource' }))).toBe(false);
-    expect(isServiceUnavailable(httpError(402, { code: 'something_else' }))).toBe(false);
+    // Licence contract: a client that does not know a 402 code treats it as a block.
+    expect(isServiceUnavailable(httpError(402, { code: 'something_else' }))).toBe(true);
+    expect(
+      isServiceUnavailable(httpError(402, { code: 'licence_blocked', reason: 'suspended' }))
+    ).toBe(true);
     expect(isServiceUnavailable(httpError(500, { message: "Module 'x'" }))).toBe(false);
     expect(isServiceUnavailable(new Error('boom'))).toBe(false);
   });
