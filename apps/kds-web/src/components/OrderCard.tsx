@@ -21,6 +21,21 @@ function bumpLabel(status: BoardItem['status']): string {
   return 'Done';
 }
 
+/**
+ * A local bump the cloud has not confirmed. Every bump carries it for a second or two while the
+ * net works (V4): quiet text, no live region, no animation.
+ */
+function SyncPending() {
+  return (
+    <span
+      className={styles.syncPending}
+      title="Promena je sačuvana na gateway-u i čeka slanje u oblak"
+    >
+      <span aria-hidden="true">⏱ </span>čeka oblak
+    </span>
+  );
+}
+
 const ItemRow = memo(
   function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
     const bumpItem = useKDSStore((s) => s.bumpItem);
@@ -72,16 +87,7 @@ const ItemRow = memo(
               {item.slaState === 'critical' ? 'KASNI' : 'Sporo'}
             </span>
           )}
-          {item.pendingSync && (
-            // Every bump carries this for a second or two while the net works (V4): quiet text, no
-            // live region, no animation.
-            <span
-              className={styles.syncPending}
-              title="Promena je sačuvana na gateway-u i čeka slanje u oblak"
-            >
-              <span aria-hidden="true">⏱ </span>čeka oblak
-            </span>
-          )}
+          {item.pendingSync && <SyncPending />}
           <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
           <button
             className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
@@ -147,6 +153,7 @@ const ReadyItemRow = memo(
         </div>
 
         <div className={styles.itemActions}>
+          {item.pendingSync && <SyncPending />}
           <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
           <button
             className={`${styles.bumpButton} ${styles.recallButton}`}

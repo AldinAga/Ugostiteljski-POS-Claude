@@ -285,4 +285,18 @@ describe('lokalni broj narudžbe (V2) i neusklađena stavka', () => {
     // Quiet: no live region announces it on every bump.
     expect(marks[0]!.closest('[role="status"]')).toBeNull();
   });
+
+  it('marks a ready item still waiting for the cloud too (offline its recall is refused)', () => {
+    const ready = { ...item('r1', 'sent', { pendingSync: true }), status: 'ready' as const };
+    useKDSStore.getState().setBoard(
+      board(
+        order('o-a', [item('i2', 'preparing')], {
+          readyItems: [{ ...ready, readyAt: '2026-12-22T10:05:00Z' }],
+        })
+      )
+    );
+    renderStation();
+    const mark = screen.getByText('čeka oblak');
+    expect(mark.closest('[data-recallable]')).toHaveTextContent('Jelo r1');
+  });
 });
