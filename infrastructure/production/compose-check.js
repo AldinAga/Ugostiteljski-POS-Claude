@@ -21,9 +21,12 @@ function stripComment(line) {
   let q = null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"') i++; }
-    else if (c === '"' || c === "'") { if (i === 0 || /[\s:\[{,-]/.test(line[i - 1])) q = c; }
-    else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+    if (q) {
+      if (c === q) q = null;
+      else if (c === '\\' && q === '"') i++;
+    } else if (c === '"' || c === "'") {
+      if (i === 0 || /[\s:\[{,-]/.test(line[i - 1])) q = c;
+    } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
   }
   return line;
 }
@@ -38,26 +41,61 @@ function scalar(s) {
 }
 function flow(s) {
   let i = 0;
-  const ws = () => { while (/\s/.test(s[i] || '')) i++; };
+  const ws = () => {
+    while (/\s/.test(s[i] || '')) i++;
+  };
   function value() {
     ws();
-    if (s[i] === '[') { i++; const a = []; ws(); while (s[i] !== ']') { a.push(value()); ws(); if (s[i] === ',') i++; ws(); } i++; return a; }
-    if (s[i] === '{') {
-      i++; const o = {}; ws();
-      while (s[i] !== '}') {
-        const k = token(':'); ws(); i++; // ':'
-        o[k] = value(); ws(); if (s[i] === ',') i++; ws();
+    if (s[i] === '[') {
+      i++;
+      const a = [];
+      ws();
+      while (s[i] !== ']') {
+        a.push(value());
+        ws();
+        if (s[i] === ',') i++;
+        ws();
       }
-      i++; return o;
+      i++;
+      return a;
     }
-    if (s[i] === '*') { const n = token(',]}'); return anchors[n.slice(1)]; }
+    if (s[i] === '{') {
+      i++;
+      const o = {};
+      ws();
+      while (s[i] !== '}') {
+        const k = token(':');
+        ws();
+        i++; // ':'
+        o[k] = value();
+        ws();
+        if (s[i] === ',') i++;
+        ws();
+      }
+      i++;
+      return o;
+    }
+    if (s[i] === '*') {
+      const n = token(',]}');
+      return anchors[n.slice(1)];
+    }
     return token(',]}');
   }
   function token(stops) {
     ws();
-    if (s[i] === "'" || s[i] === '"') { const q = s[i]; let j = i + 1; while (s[j] !== q) j++; const r = s.slice(i + 1, j); i = j + 1; return r; }
-    let j = i; while (j < s.length && !stops.includes(s[j])) j++;
-    const r = s.slice(i, j).trim(); i = j; return scalar(r);
+    if (s[i] === "'" || s[i] === '"') {
+      const q = s[i];
+      let j = i + 1;
+      while (s[j] !== q) j++;
+      const r = s.slice(i + 1, j);
+      i = j + 1;
+      return r;
+    }
+    let j = i;
+    while (j < s.length && !stops.includes(s[j])) j++;
+    const r = s.slice(i, j).trim();
+    i = j;
+    return scalar(r);
   }
   return value();
 }
@@ -65,7 +103,10 @@ function parseValue(raw) {
   raw = raw.trim();
   let anchor = null;
   const am = raw.match(/^&([\w-]+)\s*(.*)$/);
-  if (am) { anchor = am[1]; raw = am[2]; }
+  if (am) {
+    anchor = am[1];
+    raw = am[2];
+  }
   let v;
   if (raw === '') v = undefined;
   else if (raw[0] === '*') v = anchors[raw.slice(1)];
@@ -97,7 +138,10 @@ function parseYaml(text) {
           // "- key: value" pocinje mapu cija su ostala polja uvucena za dva mesta
           lines[p] = { ind: ind + 2, t: body };
           arr.push(block(ind + 2));
-        } else { arr.push(parseValue(body).v); p++; }
+        } else {
+          arr.push(parseValue(body).v);
+          p++;
+        }
       }
       return arr;
     }
@@ -121,10 +165,14 @@ function parseYaml(text) {
 }
 
 // ---------- provere ----------
-let failed = 0, todo = 0;
+let failed = 0,
+  todo = 0;
 const say = (ok, msg) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} (a) ${msg}`);
-  if (!ok) { failed++; if (process.env.FAILFAST) process.exit(1); }
+  if (!ok) {
+    failed++;
+    if (process.env.FAILFAST) process.exit(1);
+  }
 };
 const eq = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const asArr = (x) => (Array.isArray(x) ? x : x ? [x] : []);
@@ -135,8 +183,27 @@ const doc = parseYaml(raw);
 const S = doc.services || {};
 const names = Object.keys(S);
 
-const EXPECT_SERVICES = ['postgres', 'redis', 'cloud-api', 'cloud-worker', 'api-gw', 'admin-web', 'kds-web', 'guest-web', 'owner-mobile-web', 'cloudflared'];
-const EDGE = ['cloud-api', 'api-gw', 'admin-web', 'kds-web', 'guest-web', 'owner-mobile-web', 'cloudflared'];
+const EXPECT_SERVICES = [
+  'postgres',
+  'redis',
+  'cloud-api',
+  'cloud-worker',
+  'api-gw',
+  'admin-web',
+  'kds-web',
+  'guest-web',
+  'owner-mobile-web',
+  'cloudflared',
+];
+const EDGE = [
+  'cloud-api',
+  'api-gw',
+  'admin-web',
+  'kds-web',
+  'guest-web',
+  'owner-mobile-web',
+  'cloudflared',
+];
 const DATA = ['postgres', 'redis', 'cloud-api', 'cloud-worker'];
 const NODE_SVC = ['cloud-api', 'cloud-worker', 'admin-web'];
 const NGINX_SVC = ['api-gw', 'kds-web', 'guest-web', 'owner-mobile-web'];
@@ -145,107 +212,294 @@ const READONLY = ['cloud-api', 'cloud-worker', 'redis', 'cloudflared', ...NGINX_
 const NGINX_CAPS = ['CHOWN', 'SETGID', 'SETUID', 'NET_BIND_SERVICE'];
 
 say(doc.name === 'pos-prod', 'projekat se zove pos-prod');
-say(eq(names, EXPECT_SERVICES), `servisi su tacno: ${EXPECT_SERVICES.join(', ')} (nema pos-web ni site-gateway); nadjeno: ${names.join(', ')}`);
+say(
+  eq(names, EXPECT_SERVICES),
+  `servisi su tacno: ${EXPECT_SERVICES.join(', ')} (nema pos-web ni site-gateway); nadjeno: ${names.join(', ')}`
+);
 
 // zabranjeni kljucevi bilo gde u stablu servisa (hvata i navodnike i flow oblik, jer se gleda parsirano stablo)
-const FORBIDDEN_KEYS = ['ports', 'expose', 'network_mode', 'privileged', 'env_file', 'pid', 'ipc', 'devices', 'cap_add_all'];
+const FORBIDDEN_KEYS = [
+  'ports',
+  'expose',
+  'network_mode',
+  'privileged',
+  'env_file',
+  'pid',
+  'ipc',
+  'devices',
+  'cap_add_all',
+];
 function walk(o, f, trail = '') {
-  if (o && typeof o === 'object') for (const k of Object.keys(o)) { f(k, o[k], trail); walk(o[k], f, `${trail}.${k}`); }
+  if (o && typeof o === 'object')
+    for (const k of Object.keys(o)) {
+      f(k, o[k], trail);
+      walk(o[k], f, `${trail}.${k}`);
+    }
 }
 for (const n of names) {
   const hits = [];
-  walk(S[n], (k, v, trail) => { if (FORBIDDEN_KEYS.includes(k)) hits.push(`${trail}.${k}`.replace(/^\./, '')); });
-  say(hits.length === 0, `${n}: nema ${FORBIDDEN_KEYS.slice(0, 7).join('/')}${hits.length ? ' (nadjeno ' + hits.join(',') + ')' : ''}`);
+  walk(S[n], (k, v, trail) => {
+    if (FORBIDDEN_KEYS.includes(k)) hits.push(`${trail}.${k}`.replace(/^\./, ''));
+  });
+  say(
+    hits.length === 0,
+    `${n}: nema ${FORBIDDEN_KEYS.slice(0, 7).join('/')}${hits.length ? ' (nadjeno ' + hits.join(',') + ')' : ''}`
+  );
   const vols = asArr(S[n].volumes).map(String);
-  say(vols.every((v) => !v.startsWith('/') && !v.includes('docker.sock')), `${n}: nema apsolutnih host montiranja ni docker.sock`);
+  say(
+    vols.every((v) => !v.startsWith('/') && !v.includes('docker.sock')),
+    `${n}: nema apsolutnih host montiranja ni docker.sock`
+  );
 }
 
 for (const n of names) {
   const s = S[n];
   const img = String(s.image || '');
-  const tag = img.includes('${') ? (/\$\{IMAGE_TAG:\?/.test(img) ? 'IMAGE_TAG' : '') : (img.split('@')[0].split(':')[1] || '');
-  say(img !== '' && tag !== '' && tag !== 'latest', `${n}: slika ima nepomican tag (nije :latest ni bez taga): ${img.replace(/@sha256:[0-9a-f]+/, '@sha256:..')}`);
-  if (img.startsWith('pos-')) say(s.pull_policy === 'never', `${n}: sopstvena slika ima pull_policy never`);
-  if (!img.startsWith('pos-') && !img.includes('@sha256:')) { todo++; console.log(`TODO(digest) ${n}: ${img} nije zakucana digest-om`); }
+  const tag = img.includes('${')
+    ? /\$\{IMAGE_TAG:\?/.test(img)
+      ? 'IMAGE_TAG'
+      : ''
+    : img.split('@')[0].split(':')[1] || '';
+  say(
+    img !== '' && tag !== '' && tag !== 'latest',
+    `${n}: slika ima nepomican tag (nije :latest ni bez taga): ${img.replace(/@sha256:[0-9a-f]+/, '@sha256:..')}`
+  );
+  if (img.startsWith('pos-'))
+    say(s.pull_policy === 'never', `${n}: sopstvena slika ima pull_policy never`);
+  if (!img.startsWith('pos-') && !img.includes('@sha256:')) {
+    todo++;
+    console.log(`TODO(digest) ${n}: ${img} nije zakucana digest-om`);
+  }
   say(s.restart === 'unless-stopped', `${n}: restart je unless-stopped`);
-  say(Array.isArray(s.healthcheck && s.healthcheck.test) && s.healthcheck.test.length > 1, `${n}: ima healthcheck.test`);
-  say(asArr(s.security_opt).includes('no-new-privileges:true'), `${n}: security_opt no-new-privileges:true`);
+  say(
+    Array.isArray(s.healthcheck && s.healthcheck.test) && s.healthcheck.test.length > 1,
+    `${n}: ima healthcheck.test`
+  );
+  say(
+    asArr(s.security_opt).includes('no-new-privileges:true'),
+    `${n}: security_opt no-new-privileges:true`
+  );
   if (!CAPDROP_EXEMPT.includes(n)) say(asArr(s.cap_drop).includes('ALL'), `${n}: cap_drop ALL`);
   const adds = asArr(s.cap_add);
-  say(NGINX_SVC.includes(n) ? adds.length > 0 && adds.every((c) => NGINX_CAPS.includes(c)) : adds.length === 0, `${n}: cap_add ${NGINX_SVC.includes(n) ? 'samo ' + NGINX_CAPS.join('/') : 'prazan'}`);
+  say(
+    NGINX_SVC.includes(n)
+      ? adds.length > 0 && adds.every((c) => NGINX_CAPS.includes(c))
+      : adds.length === 0,
+    `${n}: cap_add ${NGINX_SVC.includes(n) ? 'samo ' + NGINX_CAPS.join('/') : 'prazan'}`
+  );
   say(!!s.mem_limit && !!s.cpus && !!s.pids_limit, `${n}: ima mem_limit, cpus i pids_limit`);
   if (READONLY.includes(n)) say(s.read_only === true, `${n}: read_only`);
 }
-if (process.env.STRICT_DIGESTS && todo) say(false, `${todo} slika nije zakucano digest-om (STRICT_DIGESTS)`);
+if (process.env.STRICT_DIGESTS && todo)
+  say(false, `${todo} slika nije zakucano digest-om (STRICT_DIGESTS)`);
 
 // mreze
 const N = doc.networks || {};
 const sub = N.edge && N.edge.ipam && N.edge.ipam.config && N.edge.ipam.config[0];
-say(sub && sub.subnet === '172.30.100.0/24' && sub.ip_range === '172.30.100.128/25', 'edge: podmreza 172.30.100.0/24 sa ip_range 172.30.100.128/25');
+say(
+  sub && sub.subnet === '172.30.100.0/24' && sub.ip_range === '172.30.100.128/25',
+  'edge: podmreza 172.30.100.0/24 sa ip_range 172.30.100.128/25'
+);
 say(N.data && N.data.internal === true, 'mreza data je internal: true');
-const onNet = (net) => names.filter((n) => { const x = S[n].networks; return Array.isArray(x) ? x.includes(net) : x && net in x; });
-say(eq(onNet('edge'), EDGE), `na edge su tacno: ${EDGE.join(', ')}; nadjeno: ${onNet('edge').join(', ')}`);
-say(eq(onNet('data'), DATA), `na data su tacno: ${DATA.join(', ')}; nadjeno: ${onNet('data').join(', ')}`);
+const onNet = (net) =>
+  names.filter((n) => {
+    const x = S[n].networks;
+    return Array.isArray(x) ? x.includes(net) : x && net in x;
+  });
+say(
+  eq(onNet('edge'), EDGE),
+  `na edge su tacno: ${EDGE.join(', ')}; nadjeno: ${onNet('edge').join(', ')}`
+);
+say(
+  eq(onNet('data'), DATA),
+  `na data su tacno: ${DATA.join(', ')}; nadjeno: ${onNet('data').join(', ')}`
+);
 const addr = {};
-for (const n of names) { const e = S[n].networks && !Array.isArray(S[n].networks) && S[n].networks.edge; if (e && e.ipv4_address) addr[n] = e.ipv4_address; }
+for (const n of names) {
+  const e = S[n].networks && !Array.isArray(S[n].networks) && S[n].networks.edge;
+  if (e && e.ipv4_address) addr[n] = e.ipv4_address;
+}
 const ips = Object.values(addr);
-say(ips.length === EDGE.length && new Set(ips).size === ips.length, 'svaki edge servis ima fiksnu adresu i adrese su jedinstvene');
-say(ips.every((a) => { const m = a.match(/^172\.30\.100\.(\d+)$/); return m && +m[1] >= 10 && +m[1] <= 127; }), 'adrese su u 172.30.100.10-127 (van ip_range 128+)');
+say(
+  ips.length === EDGE.length && new Set(ips).size === ips.length,
+  'svaki edge servis ima fiksnu adresu i adrese su jedinstvene'
+);
+say(
+  ips.every((a) => {
+    const m = a.match(/^172\.30\.100\.(\d+)$/);
+    return m && +m[1] >= 10 && +m[1] <= 127;
+  }),
+  'adrese su u 172.30.100.10-127 (van ip_range 128+)'
+);
 say(addr.cloudflared === '172.30.100.10', 'cloudflared je na .10');
 say(!ips.includes('172.30.100.11'), '.11 je rezervisana (nikome dodeljena)');
 
 // zavisnosti
-const dep = (n, d) => S[n].depends_on && S[n].depends_on[d] && S[n].depends_on[d].condition === 'service_healthy';
-const DEPS = { 'cloud-api': ['postgres', 'redis'], 'cloud-worker': ['cloud-api'], 'api-gw': ['cloud-api'], 'admin-web': ['api-gw'], 'kds-web': ['cloud-api'], 'guest-web': ['cloud-api'], 'owner-mobile-web': ['cloud-api'], cloudflared: ['api-gw', 'admin-web', 'kds-web', 'guest-web', 'owner-mobile-web'] };
-for (const n of Object.keys(DEPS)) for (const d of DEPS[n]) say(!!dep(n, d), `${n}: depends_on ${d} sa service_healthy`);
+const dep = (n, d) =>
+  S[n].depends_on && S[n].depends_on[d] && S[n].depends_on[d].condition === 'service_healthy';
+const DEPS = {
+  'cloud-api': ['postgres', 'redis'],
+  'cloud-worker': ['cloud-api'],
+  'api-gw': ['cloud-api'],
+  'admin-web': ['api-gw'],
+  'kds-web': ['cloud-api'],
+  'guest-web': ['cloud-api'],
+  'owner-mobile-web': ['cloud-api'],
+  cloudflared: ['api-gw', 'admin-web', 'kds-web', 'guest-web', 'owner-mobile-web'],
+};
+for (const n of Object.keys(DEPS))
+  for (const d of DEPS[n]) say(!!dep(n, d), `${n}: depends_on ${d} sa service_healthy`);
 
 // provera okruzenja pre migracije
 const ep = (n) => asArr(S[n].entrypoint).join(' ');
-say(ep('cloud-api').includes('sh /check-env.sh api && node /app/migrate.js && exec node dist/main.js'), 'cloud-api: check-env.sh api ide pre migrate.js i servera');
-say(ep('cloud-worker').includes('sh /check-env.sh worker && exec node dist/bootstrap.js'), 'cloud-worker: check-env.sh worker ide pre pokretanja');
-for (const n of ['cloud-api', 'cloud-worker']) say(asArr(S[n].volumes).includes('./check-env.sh:/check-env.sh:ro'), `${n}: check-env.sh montiran :ro`);
+say(
+  ep('cloud-api').includes(
+    'sh /check-env.sh api && node /app/migrate.js && exec node dist/main.js'
+  ),
+  'cloud-api: check-env.sh api ide pre migrate.js i servera'
+);
+say(
+  ep('cloud-worker').includes('sh /check-env.sh worker && exec node dist/bootstrap.js'),
+  'cloud-worker: check-env.sh worker ide pre pokretanja'
+);
+for (const n of ['cloud-api', 'cloud-worker'])
+  say(
+    asArr(S[n].volumes).includes('./check-env.sh:/check-env.sh:ro'),
+    `${n}: check-env.sh montiran :ro`
+  );
 
 // redis
 const rc = asArr(S.redis.command).join(' ');
-say(!/requirepass[ =]/.test(rc.replace(/printf "requirepass %s\\n"/, '')), 'redis: --requirepass nije u argv (lozinka ide u konfiguraciju na tmpfs)');
-say(/--maxmemory \d+mb/.test(rc) && rc.includes('--maxmemory-policy noeviction') && rc.includes('--appendonly yes'), 'redis: appendonly, maxmemory uz noeviction');
+say(
+  !/requirepass[ =]/.test(rc.replace(/printf "requirepass %s\\n"/, '')),
+  'redis: --requirepass nije u argv (lozinka ide u konfiguraciju na tmpfs)'
+);
+say(
+  /--maxmemory \d+mb/.test(rc) &&
+    rc.includes('--maxmemory-policy noeviction') &&
+    rc.includes('--appendonly yes'),
+  'redis: appendonly, maxmemory uz noeviction'
+);
 
 // tajne i vrednosti
-const REQUIRED = ['POSTGRES_PASSWORD', 'POS_APP_PASSWORD', 'REDIS_PASSWORD', 'JWT_SECRET', 'CSRF_SECRET', 'GUEST_QR_SECRET', 'PIN_LOOKUP_KEY', 'INTERNAL_JOB_TOKEN', 'EMPLOYEE_ASSERTION_PRIVATE_KEY', 'TUNNEL_TOKEN', 'IMAGE_TAG', 'TRUST_PROXY_HOPS', 'PROXY_IDENTITY_ADMIN_WEB', 'PROXY_IDENTITY_KDS_WEB'];
-for (const v of REQUIRED) say(new RegExp('\\$\\{' + v + ':\\?').test(rawNoComments) && !new RegExp('\\$\\{' + v + ':-').test(rawNoComments), `${v} je obavezan (:?) i nema podrazumevanu vrednost`);
+const REQUIRED = [
+  'POSTGRES_PASSWORD',
+  'POS_APP_PASSWORD',
+  'REDIS_PASSWORD',
+  'JWT_SECRET',
+  'CSRF_SECRET',
+  'GUEST_QR_SECRET',
+  'PIN_LOOKUP_KEY',
+  'INTERNAL_JOB_TOKEN',
+  'EMPLOYEE_ASSERTION_PRIVATE_KEY',
+  'TUNNEL_TOKEN',
+  'IMAGE_TAG',
+  'TRUST_PROXY_HOPS',
+  'PROXY_IDENTITY_ADMIN_WEB',
+  'PROXY_IDENTITY_KDS_WEB',
+];
+for (const v of REQUIRED)
+  say(
+    new RegExp('\\$\\{' + v + ':\\?').test(rawNoComments) &&
+      !new RegExp('\\$\\{' + v + ':-').test(rawNoComments),
+    `${v} je obavezan (:?) i nema podrazumevanu vrednost`
+  );
 const defaults = [...rawNoComments.matchAll(/\$\{[A-Z_]+:-([^}]*)\}/g)].map((m) => m[1]);
-say(defaults.every((d) => !/changeme|password|test|dev|secret|admin/i.test(d)), 'nijedna podrazumevana vrednost (:-) ne lici na slabu lozinku');
-say(!/PROXY_IDENTITY_POS_WEB[A-Z_]*:\?/.test(rawNoComments), 'PROXY_IDENTITY_POS_WEB* nije obavezan');
-for (const v of ['LEGACY_PIN_LOGIN_ENABLED', 'DEMO_ADMIN_TOKEN', 'DEMO_MAIL_ALLOWLIST', 'CENTRAL_ADMIN_ALLOW_INSECURE']) say(!raw.includes(v), `compose ne sadrzi ${v}`);
+say(
+  defaults.every((d) => !/changeme|password|test|dev|secret|admin/i.test(d)),
+  'nijedna podrazumevana vrednost (:-) ne lici na slabu lozinku'
+);
+say(
+  !/PROXY_IDENTITY_POS_WEB[A-Z_]*:\?/.test(rawNoComments),
+  'PROXY_IDENTITY_POS_WEB* nije obavezan'
+);
+for (const v of [
+  'LEGACY_PIN_LOGIN_ENABLED',
+  'DEMO_ADMIN_TOKEN',
+  'DEMO_MAIL_ALLOWLIST',
+  'CENTRAL_ADMIN_ALLOW_INSECURE',
+])
+  say(!raw.includes(v), `compose ne sadrzi ${v}`);
 say(!/^\s*FISCAL_PRODUCTION\s*:/m.test(rawNoComments), 'compose ne postavlja FISCAL_PRODUCTION');
-const api = (S['cloud-api'].environment) || {};
-const wrk = (S['cloud-worker'].environment) || {};
+const api = S['cloud-api'].environment || {};
+const wrk = S['cloud-worker'].environment || {};
 const E = [
-  ['cloud-api NODE_ENV=production', api.NODE_ENV === 'production'], ['cloud-api APP_ENV=production', api.APP_ENV === 'production'],
-  ['cloud-worker NODE_ENV=production', wrk.NODE_ENV === 'production'], ['cloud-worker APP_ENV=production', wrk.APP_ENV === 'production'],
+  ['cloud-api NODE_ENV=production', api.NODE_ENV === 'production'],
+  ['cloud-api APP_ENV=production', api.APP_ENV === 'production'],
+  ['cloud-worker NODE_ENV=production', wrk.NODE_ENV === 'production'],
+  ['cloud-worker APP_ENV=production', wrk.APP_ENV === 'production'],
   ['PUBLIC_BASE_URL', api.PUBLIC_BASE_URL === 'https://api-pos.ald1n.com'],
-  ['CORS_ORIGINS', api.CORS_ORIGINS === 'https://pos.ald1n.com,https://kuhinja.ald1n.com,https://meni.ald1n.com,https://vlasnik.ald1n.com'],
-  ['PROXY_IDENTITY_ADMIN_WEB_ORIGIN', api.PROXY_IDENTITY_ADMIN_WEB_ORIGIN === 'https://pos.ald1n.com'],
-  ['PROXY_IDENTITY_KDS_WEB_ORIGIN', api.PROXY_IDENTITY_KDS_WEB_ORIGIN === 'https://kuhinja.ald1n.com'],
+  [
+    'CORS_ORIGINS',
+    api.CORS_ORIGINS ===
+      'https://pos.ald1n.com,https://kuhinja.ald1n.com,https://meni.ald1n.com,https://vlasnik.ald1n.com',
+  ],
+  [
+    'PROXY_IDENTITY_ADMIN_WEB_ORIGIN',
+    api.PROXY_IDENTITY_ADMIN_WEB_ORIGIN === 'https://pos.ald1n.com',
+  ],
+  [
+    'PROXY_IDENTITY_KDS_WEB_ORIGIN',
+    api.PROXY_IDENTITY_KDS_WEB_ORIGIN === 'https://kuhinja.ald1n.com',
+  ],
   ['PROXY_IDENTITY_ENFORCEMENT_ENABLED=true', api.PROXY_IDENTITY_ENFORCEMENT_ENABLED === 'true'],
   ['CENTRAL_ADMIN_URL je https', /^https:\/\//.test(api.CENTRAL_ADMIN_URL || '')],
-  ['DATABASE_URL koristi pos_app, ne postgres', /^postgresql:\/\/pos_app:/.test(api.DATABASE_URL || '') && /^postgresql:\/\/pos_app:/.test(wrk.DATABASE_URL || '')],
-  ['REDIS_URL ima lozinku', /^redis:\/\/:\$\{REDIS_PASSWORD:\?/.test(api.REDIS_URL || '') && /^redis:\/\/:\$\{REDIS_PASSWORD:\?/.test(wrk.REDIS_URL || '')],
-  ['worker: EMAIL/WEBHOOK/PUSH provider su noop', wrk.EMAIL_PROVIDER === 'noop' && wrk.WEBHOOK_PROVIDER === 'noop' && wrk.PUSH_PROVIDER === 'noop'],
-  ['admin-web: CLOUD_API_INTERNAL_URL je api-gw', (S['admin-web'].environment || {}).CLOUD_API_INTERNAL_URL === 'http://api-gw:8080'],
+  [
+    'DATABASE_URL koristi pos_app, ne postgres',
+    /^postgresql:\/\/pos_app:/.test(api.DATABASE_URL || '') &&
+      /^postgresql:\/\/pos_app:/.test(wrk.DATABASE_URL || ''),
+  ],
+  [
+    'REDIS_URL ima lozinku',
+    /^redis:\/\/:\$\{REDIS_PASSWORD:\?/.test(api.REDIS_URL || '') &&
+      /^redis:\/\/:\$\{REDIS_PASSWORD:\?/.test(wrk.REDIS_URL || ''),
+  ],
+  [
+    'worker: EMAIL/WEBHOOK/PUSH provider su noop',
+    wrk.EMAIL_PROVIDER === 'noop' &&
+      wrk.WEBHOOK_PROVIDER === 'noop' &&
+      wrk.PUSH_PROVIDER === 'noop',
+  ],
+  [
+    'admin-web: CLOUD_API_INTERNAL_URL je api-gw',
+    (S['admin-web'].environment || {}).CLOUD_API_INTERNAL_URL === 'http://api-gw:8080',
+  ],
 ];
 for (const [m, ok] of E) say(ok, m);
 
 // lanac X-Forwarded-For (TRUST_PROXY_HOPS=1 za sve hostove, README)
-const conf = (f) => fs.readFileSync(f, 'utf8').split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
+const conf = (f) =>
+  fs
+    .readFileSync(f, 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .join('\n');
 const gw = conf(API_GW_CONF);
-say(/set_real_ip_from 172\.30\.100\.0\/24;/.test(gw) && /real_ip_header X-Forwarded-For;/.test(gw) && /real_ip_recursive on;/.test(gw), 'api-gw: realip veruje samo podmrezi edge (recursive)');
-say(/proxy_set_header X-Forwarded-For \$remote_addr;/.test(gw) && !/\$proxy_add_x_forwarded_for|\$http_x_forwarded_for/.test(gw), 'api-gw: X-Forwarded-For se postavlja na jednu adresu ($remote_addr), ne prosledjuje se klijentov');
-say(/location ~\* \^\/api\/v1\/internal\(\/\|\$\) \{\s*return 404;/.test(gw), 'api-gw: /api/v1/internal/* vraca 404 spolja');
+say(
+  /set_real_ip_from 172\.30\.100\.0\/24;/.test(gw) &&
+    /real_ip_header X-Forwarded-For;/.test(gw) &&
+    /real_ip_recursive on;/.test(gw),
+  'api-gw: realip veruje samo podmrezi edge (recursive)'
+);
+say(
+  /proxy_set_header X-Forwarded-For \$remote_addr;/.test(gw) &&
+    !/\$proxy_add_x_forwarded_for|\$http_x_forwarded_for/.test(gw),
+  'api-gw: X-Forwarded-For se postavlja na jednu adresu ($remote_addr), ne prosledjuje se klijentov'
+);
+say(
+  /location ~\* \^\/api\/v1\/internal\(\/\|\$\) \{\s*return 404;/.test(gw),
+  'api-gw: /api/v1/internal/* vraca 404 spolja'
+);
 say(!/set_real_ip_from (0\.0\.0\.0\/0|::\/0)/.test(gw), 'api-gw: realip ne veruje svima');
 const spa = conf(SPA_CONF);
-say(!/proxy_set_header\s+X-Forwarded-For/i.test(spa), 'nginx-spa.conf: ne menja X-Forwarded-For (ni ne dopisuje skok, ni ne prepisuje klijentov): pretpostavka za TRUST_PROXY_HOPS=1');
+say(
+  !/proxy_set_header\s+X-Forwarded-For/i.test(spa),
+  'nginx-spa.conf: ne menja X-Forwarded-For (ni ne dopisuje skok, ni ne prepisuje klijentov): pretpostavka za TRUST_PROXY_HOPS=1'
+);
 
-if (todo) console.log(`TODO(digest): ${todo} slika nije zakucano digest-om (nije greska bez STRICT_DIGESTS=1)`);
+if (todo)
+  console.log(
+    `TODO(digest): ${todo} slika nije zakucano digest-om (nije greska bez STRICT_DIGESTS=1)`
+  );
 console.log(failed ? `FAILED: ${failed}` : 'compose-check: sve provere prosle');
 process.exit(failed ? 1 : 0);

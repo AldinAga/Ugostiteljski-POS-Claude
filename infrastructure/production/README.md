@@ -4,18 +4,18 @@ Produkcioni stack Ugostiteljskog POS-a iza Cloudflare Tunnel-a. Uzor: staging (`
 
 ## Sta je u folderu
 
-| Fajl | Namena |
-| --- | --- |
-| `docker-compose.yml` | postgres, redis, cloud-api, cloud-worker, api-gw, admin-web, kds-web, guest-web, owner-mobile-web, cloudflared |
-| `nginx-api-gw.conf` | nginx ispred cloud-api: svodi X-Forwarded-For na jednu adresu i blokira `/api/v1/internal/*` spolja |
-| `postgres-init/10-app-role.sh` | pravi aplikacionu ulogu `pos_app` (bez superkorisnika) pri prvom pokretanju baze |
-| `check-env.sh` | provera pri startu cloud-api (`api`) i cloud-worker (`worker`), pre `migrate.js` |
-| `prod.env.example` | imena promenljivih za `/volume1/docker/pos-prod/prod.env` |
-| `backup.env.example` | imena za `backup.env` (konfiguracija backup skripte, ne aplikacije) |
-| `backup-prod.sh` | pg_dump, tajne i uploads, age, Google Drive, retencija 14 dnevnih, 8 nedeljnih, 12 mesecnih |
-| `restore-check.sh` | dokaz da se kopija otvara; pokrece ga SAMO vlasnik |
-| `compose-check.js` | staticka provera compose fajla i nginx konfiguracije (bez npm paketa) |
-| `production.test.sh`, `backup-prod.test.sh` | testovi sa mutacijama (vidi "Test") |
+| Fajl                                        | Namena                                                                                                         |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `docker-compose.yml`                        | postgres, redis, cloud-api, cloud-worker, api-gw, admin-web, kds-web, guest-web, owner-mobile-web, cloudflared |
+| `nginx-api-gw.conf`                         | nginx ispred cloud-api: svodi X-Forwarded-For na jednu adresu i blokira `/api/v1/internal/*` spolja            |
+| `postgres-init/10-app-role.sh`              | pravi aplikacionu ulogu `pos_app` (bez superkorisnika) pri prvom pokretanju baze                               |
+| `check-env.sh`                              | provera pri startu cloud-api (`api`) i cloud-worker (`worker`), pre `migrate.js`                               |
+| `prod.env.example`                          | imena promenljivih za `/volume1/docker/pos-prod/prod.env`                                                      |
+| `backup.env.example`                        | imena za `backup.env` (konfiguracija backup skripte, ne aplikacije)                                            |
+| `backup-prod.sh`                            | pg_dump, tajne i uploads, age, Google Drive, retencija 14 dnevnih, 8 nedeljnih, 12 mesecnih                    |
+| `restore-check.sh`                          | dokaz da se kopija otvara; pokrece ga SAMO vlasnik                                                             |
+| `compose-check.js`                          | staticka provera compose fajla i nginx konfiguracije (bez npm paketa)                                          |
+| `production.test.sh`, `backup-prod.test.sh` | testovi sa mutacijama (vidi "Test")                                                                            |
 
 Site-gateway i pos-web nisu u ovom stacku: kasa je lokalna i ide preko gatewaya u restoranu. Servis na mrezi `edge` bi bio dostizan iz tunela, pa pos-web ovde ne postoji. Aplikacija dozvoljava prazne `PROXY_IDENTITY_POS_WEB` i `PROXY_IDENTITY_POS_WEB_ORIGIN`: `config.schema.ts` trazi izvor samo kad je identitet postavljen, a `proxy-identity.service.ts` bez identiteta ne prepoznaje tu aplikaciju, dok se terminal preko gatewaya prepoznaje po sopstvenom tipu.
 
@@ -29,11 +29,11 @@ Pravila u Cloudflare nalogu (public hostname): `pos.ald1n.com` -> admin-web `:30
 
 cloud-api ima **jednu globalnu** vrednost (`config.schema.ts` `trustProxyHops`, `main.ts` `applyTrustProxy`): ne moze da razlikuje hostove. Zato je lanac napravljen tako da svaki put do cloud-api ima isti oblik: tacno jedan nginx kontejner kome se veruje, a zdesna u X-Forwarded-For je stvarna adresa klijenta (koju dopisuje Cloudflare).
 
-| Host | Put do cloud-api | Skokovi | Zasto |
-| --- | --- | --- | --- |
-| kuhinja, meni, vlasnik | Cloudflare, cloudflared, nginx SPA, cloud-api | 1 | `nginx-spa.conf` ne postavlja X-Forwarded-For, pa prosledjuje primljeno; zdesna je adresa koju je dopisao Cloudflare. Klijentov lazni red je levo i ignorise se. Test cuva da konfiguracija to ne menja. |
-| pos (admin) | Cloudflare, cloudflared, admin-web (Next rewrite), **api-gw**, cloud-api | 1 | Next rewrite dopisuje sopstveni skok (adresu cloudflared-a), pa bi cloud-api sa vrednoscu 1 video adresu cloudflared-a (jedan zajednicki throttle bucket i pogresan audit IP). Zato admin-web zove api-gw, koji preko `realip` (verovanje samo podmrezi 172.30.100.0/24, rekurzivno) uzima stvarnu adresu i postavlja X-Forwarded-For na tu jednu adresu. |
-| api-pos (gateway-i) | Cloudflare, cloudflared, **api-gw**, cloud-api | 1 | Isti api-gw, isti obrazac. Bez njega bi ovaj host imao jedan skok manje od admin puta. |
+| Host                   | Put do cloud-api                                                         | Skokovi | Zasto                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kuhinja, meni, vlasnik | Cloudflare, cloudflared, nginx SPA, cloud-api                            | 1       | `nginx-spa.conf` ne postavlja X-Forwarded-For, pa prosledjuje primljeno; zdesna je adresa koju je dopisao Cloudflare. Klijentov lazni red je levo i ignorise se. Test cuva da konfiguracija to ne menja.                                                                                                                                                  |
+| pos (admin)            | Cloudflare, cloudflared, admin-web (Next rewrite), **api-gw**, cloud-api | 1       | Next rewrite dopisuje sopstveni skok (adresu cloudflared-a), pa bi cloud-api sa vrednoscu 1 video adresu cloudflared-a (jedan zajednicki throttle bucket i pogresan audit IP). Zato admin-web zove api-gw, koji preko `realip` (verovanje samo podmrezi 172.30.100.0/24, rekurzivno) uzima stvarnu adresu i postavlja X-Forwarded-For na tu jednu adresu. |
+| api-pos (gateway-i)    | Cloudflare, cloudflared, **api-gw**, cloud-api                           | 1       | Isti api-gw, isti obrazac. Bez njega bi ovaj host imao jedan skok manje od admin puta.                                                                                                                                                                                                                                                                    |
 
 Ocekivana vrednost je dakle **1 za sve**, ali `TRUST_PROXY_HOPS` je i dalje obavezan u `prod.env` i `check-env.sh` odbija 0: vrednost mora potvrditi merenje na stagingu iza tunela, ne ovaj dokument. Merenje: sa poznate adrese posalji zahtev kroz svaki od tri oblika hosta (sa i bez zaglavlja `X-Forwarded-For: 203.0.113.7`) i uporedi `request.ip` u audit zapisu prijave ili u logu. Nema posebnog endpointa koji vraca `request.ip`.
 
@@ -146,15 +146,15 @@ Svaki red tabele `MUTANTS` u oba testa kvari KOPIJU jednog fajla i test mora da 
 Ni `deploy.test.sh` iz `infrastructure/nas` ni ovi testovi nisu u `.github/workflows`. Gotov korak za dodavanje:
 
 ```yaml
-  infra-production:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: bash infrastructure/production/production.test.sh
-      - run: bash infrastructure/production/backup-prod.test.sh
+infra-production:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+    - run: bash infrastructure/production/production.test.sh
+    - run: bash infrastructure/production/backup-prod.test.sh
 ```
 
 ## Nije potvrdjeno i otvorena pitanja
