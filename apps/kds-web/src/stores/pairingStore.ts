@@ -113,6 +113,7 @@ export function hasUsablePairing(): boolean {
   if (stored && !stored.tenantId) {
     // A pairing without a tenant could only guess a restaurant. Ask to be approved again.
     clearDeviceCredential();
+    clearBoardCaches();
     return false;
   }
   return stored !== null;

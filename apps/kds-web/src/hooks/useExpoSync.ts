@@ -65,6 +65,8 @@ export function useExpoSync(locationId: string | null) {
         return;
       }
       logger.warn('Učitavanje expo pregleda nije uspjelo', err);
+      // A real outage after a lock: the chip and the normal poll come back.
+      setRefused(false);
       setError(cloudFailureMessage(err) ?? 'Nema veze sa serverom.');
     } finally {
       // A superseded request must not clear the flag of the new location's request.
