@@ -153,7 +153,9 @@ mis-set `CENTRAL_ADMIN_URL` (a parent that does not know this installation) woul
 the till for good. The gateway locks only after **3 such answers in a row spread over
 more than 1 hour** (heartbeats run every 5 minutes, so a really revoked installation
 locks about an hour after the first answer). Any other answer from the parent resets the
-count. The count (first answer and number) is stored in the database (`local_config`, key
+count, and so does a pause of more than 45 minutes (`REVOCATION_MAX_GAP_MS`, nine
+heartbeats) between two answers, so a false answer, a long outage and two more false
+answers do not add up. The count (first answer, latest answer and number) is stored in the database (`local_config`, key
 `licence_revocation_verdicts`, which `PUT /api/config/:key` refuses), so restarts do not reset it; a
 database error never unlocks or crashes, the count then goes on in memory. Until then the till works and
 the last refresh error says the installation is reported as revoked and to check the

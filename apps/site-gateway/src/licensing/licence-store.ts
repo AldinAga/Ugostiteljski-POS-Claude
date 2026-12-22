@@ -30,6 +30,13 @@ export const INSTALLATION_KEY_FILENAME = 'installation-key.json';
  * local_config key of the revocation-verdict counter. PUT /api/config/:key refuses it (see
  * PROTECTED_CONFIG_KEYS): a till must not be able to reset the count a revocation depends on.
  */
+/** A streak of unsigned `installation_revoked` answers: first and latest answer (ms), and how many. */
+export interface RevocationVerdicts {
+  firstAt: number;
+  lastAt: number;
+  count: number;
+}
+
 export const REVOCATION_VERDICTS_KEY = 'licence_revocation_verdicts';
 export const PROTECTED_CONFIG_KEYS: readonly string[] = [REVOCATION_VERDICTS_KEY];
 
@@ -261,13 +268,17 @@ export class LicenceStore {
    * local_config so a restart does not restart the count. Throws on a database error; the caller
    * decides what that means. An unreadable value counts as none.
    */
-  getRevocationVerdicts(): { firstAt: number; count: number } | null {
+  getRevocationVerdicts(): RevocationVerdicts | null {
     const row = this.db
       .prepare('SELECT value FROM local_config WHERE key = ?')
       .get(REVOCATION_VERDICTS_KEY) as { value: string } | undefined;
     if (!row) return null;
     try {
-      const parsed = JSON.parse(row.value) as { firstAt?: unknown; count?: unknown };
+      const parsed = JSON.parse(row.value) as {
+        firstAt?: unknown;
+        lastAt?: unknown;
+        count?: unknown;
+      };
       if (
         typeof parsed.firstAt === 'number' &&
         Number.isFinite(parsed.firstAt) &&
@@ -275,7 +286,12 @@ export class LicenceStore {
         Number.isInteger(parsed.count) &&
         parsed.count > 0
       ) {
-        return { firstAt: parsed.firstAt, count: parsed.count };
+        // A row written before `lastAt` existed counts as one whose last answer was the first.
+        const lastAt =
+          typeof parsed.lastAt === 'number' && Number.isFinite(parsed.lastAt)
+            ? parsed.lastAt
+            : parsed.firstAt;
+        return { firstAt: parsed.firstAt, lastAt, count: parsed.count };
       }
     } catch {
       // fall through: a value nobody can read is no evidence
@@ -283,7 +299,7 @@ export class LicenceStore {
     return null;
   }
 
-  saveRevocationVerdicts(verdicts: { firstAt: number; count: number }): void {
+  saveRevocationVerdicts(verdicts: RevocationVerdicts): void {
     this.db
       .prepare(
         `INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))

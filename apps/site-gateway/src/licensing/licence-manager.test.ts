@@ -28,6 +28,7 @@ import { LicenceClient } from './licence-client.js';
 import {
   LicenceManager,
   REVOCATION_CONFIRM_COUNT,
+  REVOCATION_MAX_GAP_MS,
   loadRootKeySet,
   parseRootKeySet,
 } from './licence-manager.js';
@@ -302,14 +303,37 @@ describe('revoked installation (Review Focus 5)', () => {
     expect(g.store.getRecord().revokedAt).toBeNull();
   });
 
-  it('the third verdict locks once the first is more than an hour old, even if the second came right after it', async () => {
+  it('the third verdict locks once the first is more than an hour old, each following the last within the gap bound', async () => {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
     await g.licence.heartbeat();
     nowMs += 1 * MIN;
     await g.licence.heartbeat();
-    nowMs += 60 * MIN; // 61 minutes after the first
+    nowMs += 40 * MIN;
     await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull(); // 41 minutes after the first: not yet
+    nowMs += 20 * MIN; // a fourth, 61 minutes after the first
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a pause longer than the gap bound ends the streak: false answers around an outage never add up', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += REVOCATION_MAX_GAP_MS + MIN; // an outage, then two more within minutes of each other
+    await g.licence.heartbeat();
+    nowMs += 5 * MIN;
+    await g.licence.heartbeat();
+    nowMs += 5 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 3 });
+    // The streak that started after the pause does lock once it spans more than an hour.
+    for (let i = 0; i < 12; i++) {
+      nowMs += 5 * MIN;
+      await g.licence.heartbeat();
+    }
     expect(g.store.getRecord().revokedAt).not.toBeNull();
   });
 
@@ -412,6 +436,32 @@ describe('revoked installation (Review Focus 5)', () => {
     nowMs += 31 * MIN;
     await g.licence.heartbeat();
     expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('a counter that cannot be written (reads work) still advances in memory and locks', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    vi.spyOn(g.store, 'saveRevocationVerdicts').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    for (let i = 0; i < REVOCATION_CONFIRM_COUNT; i++) {
+      if (i > 0) nowMs += 31 * MIN;
+      await g.licence.heartbeat();
+    }
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
+  it('activation clears verdicts left by an earlier installation', async () => {
+    // The follow-up heartbeat cannot reach the parent, so only the clear in activate() can empty it.
+    const g = gateway({
+      fetchImpl: (async (input: any, init: any) => {
+        if (!String(input).includes('/v1/installations/activate')) throw new TypeError('offline');
+        return double.fetch(input, init);
+      }) as typeof fetch,
+    });
+    g.store.saveRevocationVerdicts({ firstAt: nowMs - 2 * HOUR, lastAt: nowMs, count: 2 });
+    expect(await g.licence.activate(double.issueActivationCode())).toMatchObject({ ok: true });
+    expect(g.store.getRevocationVerdicts()).toBeNull();
   });
 
   it('PUT /api/config refuses the counter key', () => {
