@@ -55,19 +55,21 @@ export function useExpoSync(locationId: string | null) {
       setCachedAt(null);
       setLastUpdatedAt(Date.now());
       saveBoardCache(boardCacheKey(lid, 'expo'), res.orders);
+      useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
       if (currentLocation.current !== lid) return;
-      if (!loadedLive.current) {
+      const lock = licenceLockOf(err);
+      if (lock) useKDSStore.getState().lockLicence(lock);
+      // A blocked licence may not read at all (owner's decision), the saved copy included.
+      if (!loadedLive.current && useKDSStore.getState().licenceLocked !== 'blocked') {
         const cached = loadBoardCache<ExpoOrder[]>(boardCacheKey(lid, 'expo'));
         if (cached && Array.isArray(cached.data)) {
           setOrders(cached.data);
           setCachedAt(cached.savedAt);
         }
       }
-      const lock = licenceLockOf(err);
       if (lock) {
         // The cloud is up and refusing; "Nema veze" would send someone to check the network.
-        useKDSStore.getState().setLicenceLocked(lock);
         setRefused(true);
         setOutage(false);
         setError(null);

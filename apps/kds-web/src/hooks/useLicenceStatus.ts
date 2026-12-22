@@ -1,24 +1,36 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { licenceApi } from '@/api/endpoints';
 import { useKDSStore } from '@/stores/kdsStore';
-import { licenceLockFromStatus, LICENCE_STATUS_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import {
+  licenceLockFromStatus,
+  LICENCE_RECHECK_MIN_INTERVAL_MS,
+  LICENCE_STATUS_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 
 /**
  * Reads GET /licence/status on mount and again every LICENCE_STATUS_POLL_INTERVAL_MS, measured on
  * the screen's own clock (`now`, already ticking every second) so the re-read adds no live timer.
+ * A 402 or a success under the lock (`licenceRecheckSeq`) asks for an early re-read, at most once
+ * per LICENCE_RECHECK_MIN_INTERVAL_MS, so a renewal lifts the banner within a minute.
  * EXPIRED / NONE lock the screen, VALID / GRACE lift the lock. Anything else (an offline read, a
  * body without a known `state`, the gateway's HTML fallback) says nothing about the licence and
  * changes nothing.
  */
 export function useLicenceStatus(now: number): void {
   const setLicenceLocked = useKDSStore((s) => s.setLicenceLocked);
+  const recheckSeq = useKDSStore((s) => s.licenceRecheckSeq);
   const lastCheck = useRef<{ wall: number; mono: number } | null>(null);
 
   const check = useCallback(async () => {
     try {
       const body: unknown = await licenceApi.status();
       const lock = licenceLockFromStatus((body as { state?: unknown } | null)?.state);
-      if (lock !== undefined) setLicenceLocked(lock);
+      if (lock === undefined) return;
+      // The status has no name for a blocked licence (the cloud reports it as EXPIRED), so a
+      // 402 that said "blocked" or an unknown code is more precise than EXPIRED/NONE.
+      const current = useKDSStore.getState().licenceLocked;
+      if (lock !== null && (current === 'blocked' || current === 'unknown')) return;
+      setLicenceLocked(lock);
     } catch {
       /* unknown is not expired */
     }
@@ -38,4 +50,13 @@ export function useLicenceStatus(now: number): void {
     lastCheck.current = { wall: now, mono };
     void check();
   }, [now, check]);
+
+  useEffect(() => {
+    if (recheckSeq === 0) return;
+    const mono = performance.now();
+    const last = lastCheck.current;
+    if (last !== null && mono - last.mono < LICENCE_RECHECK_MIN_INTERVAL_MS) return;
+    lastCheck.current = { wall: Date.now(), mono };
+    void check();
+  }, [recheckSeq, check]);
 }

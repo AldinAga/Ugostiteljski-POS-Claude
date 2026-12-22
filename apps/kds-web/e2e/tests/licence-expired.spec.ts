@@ -14,16 +14,30 @@ const json = (status: number, body: unknown) => ({
   contentType: 'application/json',
   body: JSON.stringify(body),
 });
-const LOCK_TEXT = 'Licenca je istekla: pregled radi, nove narudžbe ne. Obratite se podršci.';
+// A real expiry with a board the cloud still serves: the only case that promises reading.
+const READABLE_TEXT =
+  'Licenca je istekla. Postojeće narudžbe možete pregledati i završavati; nove narudžbe i izmene su zaključane.';
+// The board read itself refused: nothing is promised.
+const UNREAD_TEXT = 'Licenca je istekla. Obratite se podršci.';
+const BLOCKED_TEXT = 'Licenca je blokirana. Obratite se podršci.';
 const EXPIRED_402 = {
   statusCode: 402,
   message: 'Subscription expired',
   code: 'subscription_expired',
 };
 
+/** The always-mounted licence banner: a polite status region, not an alert. */
+const banner = (page: Page) => page.getByTestId('licence-banner');
+
 async function mockExpiredKitchen(
   page: Page,
-  opts: { statusExpired: boolean; boardRefused?: { on: boolean } }
+  opts: {
+    statusExpired: boolean;
+    boardRefused?: { on: boolean };
+    /** Held bump: answered only once this resolves, so the optimistic state can be seen. */
+    bumpGate?: Promise<void>;
+    bumpCode?: string;
+  }
 ) {
   await page.addInitScript(() => {
     localStorage.setItem('kds_gateway_device_id', 'mock-device');
@@ -34,7 +48,7 @@ async function mockExpiredKitchen(
       JSON.stringify({ state: { locationId: 'loc-mock' }, version: 0 })
     );
   });
-  await page.route('**/api/backend/**', (route) => {
+  await page.route('**/api/backend/**', async (route) => {
     const url = route.request().url();
     if (url.includes('/kds/stations')) {
       return route.fulfill(
@@ -54,7 +68,10 @@ async function mockExpiredKitchen(
         ])
       );
     }
-    if (url.includes('/bump')) return route.fulfill(json(402, EXPIRED_402));
+    if (url.includes('/bump')) {
+      await opts.bumpGate;
+      return route.fulfill(json(402, { ...EXPIRED_402, code: opts.bumpCode ?? EXPIRED_402.code }));
+    }
     if (url.includes('/licence/status')) {
       return route.fulfill(json(200, { state: opts.statusExpired ? 'EXPIRED' : 'VALID' }));
     }
@@ -104,7 +121,7 @@ async function mockExpiredKitchen(
   });
 }
 
-test('istekla licenca (status EXPIRED): narudžba ostaje, baner je role=alert', async ({
+test('istekla licenca (status EXPIRED, board 200): narudžba ostaje, pregled je obećan, baner je status', async ({
   page,
 }, info) => {
   await mockExpiredKitchen(page, { statusExpired: true });
@@ -112,35 +129,44 @@ test('istekla licenca (status EXPIRED): narudžba ostaje, baner je role=alert', 
   await page.getByRole('link', { name: /Kuhinja/ }).click();
 
   await expect(page.getByRole('button', { name: 'Start stavku Gulaš' })).toBeVisible();
-  await expect(page.getByRole('alert').filter({ hasText: LOCK_TEXT })).toBeVisible();
+  await expect(banner(page)).toHaveText(READABLE_TEXT);
+  await expect(banner(page)).toHaveAttribute('role', 'status');
+  await expect(banner(page)).toHaveAttribute('aria-live', 'polite');
   if (info.project.name === '1920x1080') {
     await page.screenshot({ path: join(SHOTS, 'licenca-istekla-status.png') });
   }
 });
 
-test('istekla licenca (status EXPIRED, board 200): bump 402 vraća stavku i baner ostaje', async ({
+test('istekla licenca (status EXPIRED, board 200): bump 402 prvo pomeri stavku, pa je vrati', async ({
   page,
 }) => {
-  await mockExpiredKitchen(page, { statusExpired: true });
+  let release!: () => void;
+  const bumpGate = new Promise<void>((r) => (release = r));
+  await mockExpiredKitchen(page, { statusExpired: true, bumpGate });
   await page.goto('/kuhinja/');
   await page.getByRole('link', { name: /Kuhinja/ }).click();
   await expect(page.getByText('Sto 4')).toBeVisible();
 
   await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
-  // Rollback: the refused bump leaves the item in "sent"; the lock text stays.
+  // Optimistic: while the bump is in flight the item has moved on.
+  await expect(page.getByRole('button', { name: 'Gotovo stavku Gulaš' })).toBeVisible();
+  release();
+  // Rollback: the refused bump puts the item back in "sent"; the lock text stays.
   await expect(page.getByRole('button', { name: 'Start stavku Gulaš' })).toBeVisible();
-  await expect(page.getByRole('alert').filter({ hasText: LOCK_TEXT })).toBeVisible();
+  await expect(banner(page)).toHaveText(READABLE_TEXT);
 });
 
-test('istekla licenca (402): akcija odbijena, jasna poruka, narudžba ostaje', async ({
+test('istekla licenca (402 na bump-u, status VALID): baner se pojavi tek posle odbijanja', async ({
   page,
 }, info) => {
   await mockExpiredKitchen(page, { statusExpired: false });
   await page.goto('/kuhinja/');
   await page.getByRole('link', { name: /Kuhinja/ }).click();
+  await expect(page.getByText('Sto 4')).toBeVisible();
+  await expect(banner(page)).toHaveText('');
 
   await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: LOCK_TEXT })).toBeVisible();
+  await expect(banner(page)).toHaveText(READABLE_TEXT);
   // Rollback: the item is back to "sent" and still on the board.
   await expect(page.getByRole('button', { name: 'Start stavku Gulaš' })).toBeVisible();
   await expect(page.getByText('Sto 4')).toBeVisible();
@@ -149,7 +175,20 @@ test('istekla licenca (402): akcija odbijena, jasna poruka, narudžba ostaje', a
   }
 });
 
-test('istekla licenca: 402 na čitanju boarda posle reload-a prikazuje sačuvano stanje', async ({
+test('blokirana licenca (402 licence_blocked na bump-u): bez obećanja pregleda', async ({
+  page,
+}) => {
+  await mockExpiredKitchen(page, { statusExpired: false, bumpCode: 'licence_blocked' });
+  await page.goto('/kuhinja/');
+  await page.getByRole('link', { name: /Kuhinja/ }).click();
+  await expect(page.getByText('Sto 4')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
+  await expect(banner(page)).toHaveText(BLOCKED_TEXT);
+  await expect(page.getByRole('button', { name: 'Start stavku Gulaš' })).toBeVisible();
+});
+
+test('istekla licenca: 402 na čitanju boarda posle reload-a prikazuje sačuvano stanje bez obećanja', async ({
   page,
 }, info) => {
   const boardRefused = { on: false };
@@ -160,7 +199,7 @@ test('istekla licenca: 402 na čitanju boarda posle reload-a prikazuje sačuvano
 
   boardRefused.on = true;
   await page.reload();
-  await expect(page.getByRole('alert').filter({ hasText: LOCK_TEXT })).toBeVisible();
+  await expect(banner(page)).toHaveText(UNREAD_TEXT);
   await expect(page.getByText('Sto 4')).toBeVisible();
   await expect(page.getByText(/Poslednje stanje \d{2}:\d{2}.*Nije uživo/)).toBeVisible();
   if (info.project.name === '1920x1080') {

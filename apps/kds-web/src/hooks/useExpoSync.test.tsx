@@ -148,6 +148,30 @@ describe('useExpoSync under the licence lock (402)', () => {
     expect(result.current.orders.map((o) => o.orderId)).toEqual(['C']);
     expect(result.current.cachedAt).toBeNull();
   });
+
+  it('a blocked licence does not bring back the saved snapshot', async () => {
+    useAuthStore.setState({ user: { tenantId: 't1' } as never });
+    get.mockResolvedValueOnce(feed('A'));
+    const first = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    first.unmount();
+
+    get.mockRejectedValue(refused('licence_blocked'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(result.current.orders).toEqual([]);
+    expect(result.current.cachedAt).toBeNull();
+  });
+
+  it('a successful poll under the lock asks for a status re-read, without lifting the lock', async () => {
+    useKDSStore.setState({ licenceLocked: 'expired', licenceRecheckSeq: 0 });
+    get.mockResolvedValue(feed('A'));
+    renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(useKDSStore.getState().licenceRecheckSeq).toBe(1);
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+  });
 });
 
 describe('useExpoSync outage vs other failures', () => {

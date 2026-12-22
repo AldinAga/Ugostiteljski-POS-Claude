@@ -57,7 +57,9 @@ export function Station() {
   }, [fullscreenOnStart, toggleFullscreen]);
 
   // Sinkronizuj board (WS + polling).
-  useBoardSync();
+  const { readRefused } = useBoardSync();
+  // The cloud served this board live and its last read was not refused or failed.
+  const boardLoaded = lastUpdatedAt !== null && !readFailed && !readRefused;
 
   const effectiveStationId = stationId;
   const ready = !!effectiveStationId && !!locationId;
@@ -89,7 +91,7 @@ export function Station() {
     <div className={styles.page}>
       <NewOrderAnnouncer />
       <ConnectionLossBanner lost={connectionLost} />
-      <LicenceBanner now={now} />
+      <LicenceBanner now={now} boardLoaded={boardLoaded} />
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
           {!gateway && (

@@ -5,34 +5,53 @@
  */
 export const LICENCE_LOCK_STATUS = 402;
 
-/** Why the cloud refuses work: the licence ran out, or there never was one. */
-export type LicenceLock = 'expired' | 'none';
+/**
+ * Why the cloud refuses work: the licence ran out, there never was one, it was blocked
+ * (suspended/revoked/cancelled), or a 402 with a code this screen does not know yet.
+ */
+export type LicenceLock = 'expired' | 'none' | 'blocked' | 'unknown';
 
 const LOCK_BY_CODE = new Map<string, LicenceLock>([
   ['subscription_expired', 'expired'],
   ['no_entitlement', 'none'],
+  ['licence_blocked', 'blocked'],
 ]);
 
 /**
-/**
- * What the screen says while locked. Expired: the board is still readable, new orders are not.
- * Nothing is promised about bump/status: the cloud decides per action and a refusal rolls back.
+ * What the screen says while locked. Only a real expiry with a board that the cloud is still
+ * serving promises reading and finishing; every other lock promises nothing.
  */
-export const LICENCE_LOCK_MESSAGES: Record<LicenceLock, string> = {
-  expired: 'Licenca je istekla: pregled radi, nove narudžbe ne. Obratite se podršci.',
-  none: 'Licenca nije aktivirana: pregled radi, nove narudžbe ne. Obratite se podršci.',
-};
+export function licenceLockMessage(lock: LicenceLock, boardLoaded: boolean): string {
+  switch (lock) {
+    case 'expired':
+      return boardLoaded
+        ? 'Licenca je istekla. Postojeće narudžbe možete pregledati i završavati; nove narudžbe i izmene su zaključane.'
+        : 'Licenca je istekla. Obratite se podršci.';
+    case 'none':
+      return 'Licenca nije aktivirana. Obratite se podršci.';
+    case 'blocked':
+      return 'Licenca je blokirana. Obratite se podršci.';
+    default:
+      return 'Licenca ne dozvoljava ovu radnju. Obratite se podršci.';
+  }
+}
+
+/** Least spacing between the extra status re-reads a 402 or a success under the lock asks for. */
+export const LICENCE_RECHECK_MIN_INTERVAL_MS = 60_000;
 
 /** While a board read is refused it is re-tried this slowly, so a renewal is picked up without a retry storm. */
 export const LICENCE_LOCK_POLL_INTERVAL_MS = 60_000;
 
-/** The lock a 402 from LicenceGuard names, or null for any other failure. */
+/**
+ * The lock a 402 from LicenceGuard names, 'unknown' for a 402 with a code we do not know yet, or
+ * null for any other failure (including a 402 without a code, which LicenceGuard never sends).
+ */
 export function licenceLockOf(err: unknown): LicenceLock | null {
   const response = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
     ?.response;
   const code = response?.data?.code;
   if (response?.status !== LICENCE_LOCK_STATUS || typeof code !== 'string') return null;
-  return LOCK_BY_CODE.get(code) ?? null;
+  return LOCK_BY_CODE.get(code) ?? 'unknown';
 }
 
 /**

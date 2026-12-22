@@ -30,6 +30,10 @@ function setSync(over: Record<string, unknown>) {
   sync.value = { orders: [], error: null, loading: false, lastUpdatedAt: 1, ...over };
 }
 
+/** Status notices other than the always-mounted licence banner. */
+const notices = () =>
+  screen.queryAllByRole('status').filter((el) => el.dataset.testid !== 'licence-banner');
+
 function renderExpo() {
   return render(
     <MemoryRouter>
@@ -123,7 +127,8 @@ describe('Expo', () => {
   it('shows loading before the first response', () => {
     setSync({ loading: true, lastUpdatedAt: null });
     renderExpo();
-    expect(screen.getByRole('status')).toHaveTextContent('Učitavanje…');
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]).toHaveTextContent('Učitavanje…');
   });
 
   it('keeps orders and shows the error banner when a poll fails', () => {
@@ -141,13 +146,14 @@ describe('Expo', () => {
       lastUpdatedAt: new Date('2026-12-13T10:15:30').getTime(),
     });
     renderExpo();
-    expect(screen.getByRole('status')).toHaveTextContent(/zastarjeli.*10:15:30/);
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]).toHaveTextContent(/zastarjeli.*10:15:30/);
   });
 
   it('shows no stale notice while polls succeed', () => {
     setSync({ orders: [order('A')] });
     renderExpo();
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(notices()).toEqual([]);
   });
 
   it('asks for a location when none is set', () => {

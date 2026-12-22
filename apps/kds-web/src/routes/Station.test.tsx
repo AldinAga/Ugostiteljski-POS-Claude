@@ -5,7 +5,7 @@ import { act, render, screen } from '@testing-library/react';
 import { CONNECTION_LOSS_THRESHOLD_MS } from '@/hooks/useConnectionLossAlert';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn() }));
+vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn(() => ({ readRefused: false })) }));
 // The banner's status read stays pending: these tests set the lock themselves.
 vi.mock('@/api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/endpoints')>()),
@@ -13,6 +13,7 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
 }));
 
 import { Station } from './Station';
+import { useBoardSync } from '@/hooks/useBoardSync';
 
 function renderStation() {
   return render(
@@ -88,6 +89,32 @@ describe('Station offline', () => {
     expect(screen.getByText('#1')).toBeInTheDocument();
     // 5 s at the snapshot + 60 s since: the ticket must not look younger than it is.
     expect(screen.getByText('01:05')).toBeInTheDocument();
+  });
+
+  it('promises reading only while the board is served live; a refused or failed read promises nothing', () => {
+    const syncMock = vi.mocked(useBoardSync);
+    const READABLE =
+      'Licenca je istekla. Postojeće narudžbe možete pregledati i završavati; nove narudžbe i izmene su zaključane.';
+    const UNREAD = 'Licenca je istekla. Obratite se podršci.';
+    const bannerText = () => screen.getByTestId('licence-banner').textContent;
+    useKDSStore.setState({ licenceLocked: 'expired', lastUpdatedAt: Date.now() } as never);
+    const { unmount } = renderStation();
+    expect(bannerText()).toBe(READABLE);
+    act(() => useKDSStore.setState({ readFailed: true } as never));
+    expect(bannerText()).toBe(UNREAD);
+    unmount();
+
+    syncMock.mockReturnValue({ readRefused: true });
+    useKDSStore.setState({ readFailed: false } as never);
+    const second = renderStation();
+    expect(bannerText()).toBe(UNREAD);
+    second.unmount();
+
+    // A saved snapshot after a restart is not a loaded board either.
+    syncMock.mockReturnValue({ readRefused: false });
+    useKDSStore.setState({ lastUpdatedAt: null, cachedAt: Date.now() } as never);
+    renderStation();
+    expect(bannerText()).toBe(UNREAD);
   });
 
   it('does not claim "no orders" when nothing could be loaded', () => {

@@ -93,20 +93,53 @@ afterEach(() => {
 });
 
 describe('Expo screen (e2e over a faked network)', () => {
-  it('re-reads /licence/status every 5 minutes of the screen clock, and lifts the banner on renewal', async () => {
+  it('under an expired licence with a live board the banner promises reading, politely, and a renewal lifts it within a minute', async () => {
+    // The early re-read is paced on the monotonic clock, so fake it too (a second
+    // useFakeTimers call without useRealTimers keeps the first configuration).
+    vi.useRealTimers();
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+    });
+    vi.setSystemTime(new Date('2026-12-08T10:10:00Z'));
     licenceState = 'EXPIRED';
+    replies = [{ orders: [order('1')] }];
     renderExpo();
     await flush();
     expect(statusReads).toBe(1);
-    expect(screen.getByText(/^Licenca je istekla:/)).toHaveAttribute('role', 'alert');
+    const banner = screen.getByTestId('licence-banner');
+    expect(banner).toHaveTextContent(
+      /^Licenca je istekla\. Postojeće narudžbe možete pregledati i završavati; nove narudžbe i izmene su zaključane\.$/
+    );
+    expect(banner).toHaveAttribute('role', 'status');
+    expect(banner).toHaveAttribute('aria-live', 'polite');
 
-    await tick(5 * 60_000 - 1000);
+    // Polls succeed every 3 s under the lock; they ask for a status re-read at most once a minute.
+    await tick(60_000 - 3000);
     expect(statusReads).toBe(1);
 
     licenceState = 'VALID';
-    await tick(1000);
+    await tick(3000);
     expect(statusReads).toBe(2);
-    expect(screen.queryByText(/^Licenca je istekla:/)).toBeNull();
+    expect(banner).toHaveTextContent(/^$/);
+  });
+
+  it('a refused expo read under an expired licence promises nothing', async () => {
+    licenceState = 'EXPIRED';
+    client.defaults.adapter = async (config) => {
+      if (config.url === '/licence/status') return adapter(config);
+      throw new AxiosError('Payment Required', 'ERR_BAD_REQUEST', config, null, {
+        status: 402,
+        statusText: 'Payment Required',
+        headers: {},
+        config,
+        data: { statusCode: 402, code: 'subscription_expired' },
+      });
+    };
+    renderExpo();
+    await flush();
+    expect(screen.getByTestId('licence-banner')).toHaveTextContent(
+      /^Licenca je istekla\. Obratite se podršci\.$/
+    );
   });
 
   it('shows every station of an order as a chip with its Serbian status', async () => {
@@ -242,7 +275,6 @@ describe('Expo screen (e2e over a faked network)', () => {
     expect(screen.getByText('Povezano')).toBeInTheDocument();
 
     await tick(3000);
-    // The licence banner is a second, always-mounted (empty) alert region.
     expect(screen.getByText('Nema veze sa serverom.')).toHaveAttribute('role', 'alert');
     expect(screen.getByText('Sto 1')).toBeInTheDocument();
     expect(screen.getByText('Bez veze')).toBeInTheDocument();

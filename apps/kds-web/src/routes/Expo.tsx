@@ -59,7 +59,7 @@ export function Expo() {
   return (
     <div className={station.page}>
       <ConnectionLossBanner lost={connectionLost} />
-      <LicenceBanner now={now} />
+      <LicenceBanner now={now} boardLoaded={connected} />
       <header className={station.topBar}>
         <div className={station.topLeft}>
           {/* Always shown: a gateway wall screen has no browser back button. */}

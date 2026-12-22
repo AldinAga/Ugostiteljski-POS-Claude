@@ -30,7 +30,7 @@ export const FALLBACK_POLL_INTERVAL_MS = 3000;
  *   na FALLBACK_POLL_INTERVAL_MS dok se veza ne vrati.
  * - Zvučni signal za pridošle narudžbe (ako je uključen u postavkama).
  */
-export function useBoardSync(): void {
+export function useBoardSync(): { readRefused: boolean } {
   const stationId = useKDSStore((s) => s.stationId);
   const locationId = useKDSStore((s) => s.locationId);
   const wsConnected = useKDSStore((s) => s.wsConnected);
@@ -67,14 +67,16 @@ export function useBoardSync(): void {
       setBoardRef.current(board);
       setReadRefused(false);
       useKDSStore.getState().setReadFailed(false);
+      useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
       const store = useKDSStore.getState();
+      const lock = licenceLockOf(err);
+      // Locked first, so a blocked licence does not bring back the saved board.
+      if (lock) store.lockLicence(lock);
       // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
       if (store.orders.length === 0 && store.lastUpdatedAt === null) store.restoreCachedBoard();
-      const lock = licenceLockOf(err);
       if (lock) {
         // Not an outage: the cloud refuses reads, so keep what is on screen and stop the 3 s retry loop.
-        store.setLicenceLocked(lock);
         setReadRefused(true);
         // The cloud answers: an earlier outage message is no longer true.
         setErrorRef.current(null);
@@ -179,4 +181,6 @@ export function useBoardSync(): void {
       if (refetchTimer) clearTimeout(refetchTimer);
     };
   }, [fetchBoard]);
+
+  return { readRefused };
 }
