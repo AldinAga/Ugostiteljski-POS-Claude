@@ -122,4 +122,35 @@ describe('dropIfStaleRepeat against a real Redis', () => {
     expect(delayed.length).toBeGreaterThanOrEqual(1);
     expect(delayed.every((job) => job.repeatJobKey === SCHEDULER_ID)).toBe(true);
   }, 30_000);
+
+  it('removes a concat-key chain (older BullMQ) together with its delayed job', async (ctx) => {
+    if (!redisAvailable) {
+      ctx.skip();
+      return;
+    }
+    // Own queue and no workers, so nothing else touches the chain. `repeat.key` makes BullMQ store
+    // the name:id:endDate:tz:pattern form older 5.x versions wrote; the start date far ahead keeps
+    // its first job delayed for the whole test.
+    const concatQueue = new Queue(`${QUEUE_NAME}-concat`, { connection: connect() });
+    try {
+      const concat = 'tick:legacy-id::UTC:every3600000';
+      await concatQueue.add(
+        'tick',
+        { n: 9 },
+        { repeat: { every: 3_600_000, startDate: Date.now() + 600_000, key: concat } }
+      );
+      expect((await concatQueue.getRepeatableJobs()).map((entry) => entry.key)).toEqual([concat]);
+      expect((await concatQueue.getDelayed()).map((job) => job.repeatJobKey)).toEqual([concat]);
+
+      // A worker picked this chain up: the guard must remove it, entry and delayed job alike.
+      expect(await dropIfStaleRepeat(concatQueue, { repeatJobKey: concat }, KNOWN_IDS)).toBe(true);
+
+      expect(await concatQueue.getRepeatableJobs()).toEqual([]);
+      // With removeJobScheduler first, this delayed job stayed behind as an orphan.
+      expect(await concatQueue.getDelayed()).toEqual([]);
+    } finally {
+      await concatQueue.obliterate({ force: true }).catch(() => undefined);
+      await concatQueue.close();
+    }
+  }, 20_000);
 });

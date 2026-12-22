@@ -216,8 +216,12 @@ export function createWorker<TPayload, TResult>(
   if (guardQueue) {
     const closeWorker = worker.close.bind(worker);
     worker.close = async (force?: boolean) => {
-      await closeWorker(force);
-      await guardQueue.close();
+      // finally: a worker that fails to close must not leak the guard queue's connection.
+      try {
+        await closeWorker(force);
+      } finally {
+        await guardQueue.close();
+      }
     };
   }
 
