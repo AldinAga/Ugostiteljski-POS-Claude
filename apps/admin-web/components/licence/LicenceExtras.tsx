@@ -1,21 +1,21 @@
-import { formatCheckedAt, renewalMessage } from '@/lib/licenceScreen';
+import { formatRefreshedAt, renewalMessage } from '@/lib/licenceScreen';
 import type { LicenceStatus } from '@/types/licence';
 
-/** Renewal message and the time of the last successful GET /licence/status. */
+/** Renewal message and when this browser last loaded the licence data (not a server-side check). */
 export function LicenceExtras({
   status,
-  checkedAtMs,
+  refreshedAtMs,
 }: {
   status: LicenceStatus;
-  checkedAtMs: number;
+  refreshedAtMs: number;
 }) {
   const renewal = renewalMessage(status, new Date());
-  const checked = formatCheckedAt(checkedAtMs);
+  const refreshed = formatRefreshedAt(refreshedAtMs);
   return (
     <div className="space-y-2">
       {renewal && <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{renewal}</p>}
-      <p className="text-sm text-gray-700 dark:text-gray-300" data-testid="licence-last-check">
-        Poslednja provera: {checked ?? 'još nije izvršena'}
+      <p className="text-sm text-gray-700 dark:text-gray-300" data-testid="licence-refreshed-at">
+        Podaci osveženi: {refreshed ?? 'još nisu učitani'}
       </p>
     </div>
   );

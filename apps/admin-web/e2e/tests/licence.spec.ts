@@ -77,7 +77,7 @@ async function shot(page: Page, testInfo: TestInfo, name: string, theme: Theme) 
 
 /** The strip under the fixed header (a div; the card on the page uses a p). */
 const headerBanner = (page: Page): Locator =>
-  page.locator('div[role="status"], div[role="alert"]').filter({ hasText: 'Pretplata i moduli' });
+  page.locator('div[role="status"], div[role="alert"]').filter({ hasText: 'Licenca' });
 
 for (const theme of ['light', 'dark'] as Theme[]) {
   test.describe(`licenca, ${theme} tema`, () => {
@@ -158,7 +158,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       const banner = headerBanner(page);
       await expect(banner).toContainText('Licenca je istekla. Pregled radi, izmene su zaključane');
       await expect(banner).toHaveClass(/bg-red-100/);
-      await expect(banner.getByRole('link', { name: 'Pretplata i moduli' })).toHaveAttribute(
+      await expect(banner.getByRole('link', { name: 'Licenca' })).toHaveAttribute(
         'href',
         '/pretplata'
       );

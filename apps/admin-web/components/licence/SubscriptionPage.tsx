@@ -115,7 +115,7 @@ function LicenceSection() {
   return (
     <>
       <LicenceCard status={q.data} />
-      <LicenceExtras status={q.data} checkedAtMs={q.dataUpdatedAt} />
+      <LicenceExtras status={q.data} refreshedAtMs={q.dataUpdatedAt} />
     </>
   );
 }

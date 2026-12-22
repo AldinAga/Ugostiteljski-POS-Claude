@@ -59,7 +59,7 @@ export default function DashboardShell({ children }: { children: React.ReactNode
                   href="/pretplata"
                   className="btn-primary mt-4 inline-flex min-h-11 items-center px-4 text-sm"
                 >
-                  Pretplata i moduli
+                  Licenca
                 </Link>
               </div>
             ) : (

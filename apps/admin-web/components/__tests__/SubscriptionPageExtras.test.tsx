@@ -42,15 +42,15 @@ describe('Licenca screen extras', () => {
   it('shows the time of the last successful check', () => {
     licenceQuery.mockReturnValue(ok(data(), new Date(2026, 11, 22, 9, 7).getTime()));
     render(<SubscriptionPage />);
-    expect(screen.getByTestId('licence-last-check').textContent).toBe(
-      'Poslednja provera: 22.12.2026. 09:07'
+    expect(screen.getByTestId('licence-refreshed-at').textContent).toBe(
+      'Podaci osveženi: 22.12.2026. 09:07'
     );
   });
 
-  it('never-fetched data shows "još nije izvršena", not 1970', () => {
+  it('never-fetched data shows "još nisu učitani", not 1970', () => {
     licenceQuery.mockReturnValue(ok(data(), 0));
     render(<SubscriptionPage />);
-    expect(screen.getByTestId('licence-last-check').textContent).toContain('još nije izvršena');
+    expect(screen.getByTestId('licence-refreshed-at').textContent).toContain('još nisu učitani');
     expect(screen.queryByText(/1970/)).toBeNull();
   });
 
@@ -65,7 +65,7 @@ describe('Licenca screen extras', () => {
   it('a healthy licence shows no renewal message', () => {
     licenceQuery.mockReturnValue(ok(data(), Date.now()));
     render(<SubscriptionPage />);
-    expect(screen.queryByText(/obratite se podršci/)).toBeNull();
+    expect(screen.queryByText(/se obratite podršci/)).toBeNull();
   });
 
   it('the page heading is Licenca', () => {
