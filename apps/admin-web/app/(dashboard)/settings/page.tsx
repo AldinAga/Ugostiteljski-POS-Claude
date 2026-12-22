@@ -709,12 +709,14 @@ function WebhookEndpointsSection() {
       )}
 
       {endpointsQuery.isLoading ? (
-        <p className="py-4 text-sm text-gray-500 dark:text-gray-400">Učitavanje…</p>
+        <p role="status" className="py-4 text-sm text-gray-500 dark:text-gray-400">
+          Učitavanje…
+        </p>
       ) : endpoints.length === 0 ? (
         <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">Nema podešenih endpoint-a.</p>
       ) : (
         <div className="mb-6 overflow-x-auto">
-          <table className="min-w-full text-left text-sm">
+          <table className="min-w-full text-left text-sm" aria-label="Endpoint-i">
             <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400">
               <tr>
                 <th scope="col" className="px-3 py-2">

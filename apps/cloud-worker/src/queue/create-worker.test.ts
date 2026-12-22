@@ -57,6 +57,7 @@ vi.mock('../config/logger.js', () => {
   return { logger: { ...log, child: () => log } };
 });
 
+import { logger } from '../config/logger.js';
 import { createWorker } from './index.js';
 
 const process = vi.fn(async () => 'done');
@@ -150,5 +151,34 @@ describe('createWorker with schedulerIds', () => {
     await worker.close();
 
     expect(order).toEqual(['worker', 'guard']);
+  });
+
+  it('still closes the guard queue when closing the worker fails, and reports that failure', async () => {
+    const worker = createWorker('q', processor, { schedulerIds: known });
+    h.workerClose.mockRejectedValueOnce(new Error('close failed'));
+
+    await expect(worker.close()).rejects.toThrow('close failed');
+
+    expect(h.queues[0]!.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the worker failure and logs the guard queue failure when both fail to close', async () => {
+    const worker = createWorker('q', processor, { schedulerIds: known });
+    h.workerClose.mockRejectedValueOnce(new Error('worker close failed'));
+    h.queues[0]!.close.mockRejectedValueOnce(new Error('guard close failed'));
+
+    await expect(worker.close()).rejects.toThrow('worker close failed');
+
+    expect(logger.error).toHaveBeenCalledWith(
+      { error: expect.objectContaining({ message: 'guard close failed' }) },
+      'Guard queue also failed to close'
+    );
+  });
+
+  it('reports the guard queue failure when only it fails to close', async () => {
+    const worker = createWorker('q', processor, { schedulerIds: known });
+    h.queues[0]!.close.mockRejectedValueOnce(new Error('guard close failed'));
+
+    await expect(worker.close()).rejects.toThrow('guard close failed');
   });
 });

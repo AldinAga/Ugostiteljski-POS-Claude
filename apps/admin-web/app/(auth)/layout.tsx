@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import BackToTop from '@/components/BackToTop';
 import { LoginBackground } from '@/components/LoginBackground';
 
 export const metadata: Metadata = {
@@ -29,6 +30,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <p className="mt-8 rounded-full bg-gray-950/85 px-4 py-1.5 text-xs text-white backdrop-blur-sm">
         &copy; {new Date().getFullYear()} Ugostiteljski POS. Sva prava pridržana.
       </p>
+      <BackToTop />
     </div>
   );
 }

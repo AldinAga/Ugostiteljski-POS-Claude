@@ -172,6 +172,105 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
     }
   );
 
+  describe('finding 3: a network fault is never counted as the cloud refusing the event', () => {
+    /** A body that breaks after its first chunk, like a connection cut mid-response. */
+    const cutBody = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"status":"acc'));
+            controller.error(new Error('terminated'));
+          },
+        }),
+        { status: 200 }
+      );
+
+    it.each([
+      [
+        'a captive portal 200 with HTML',
+        () => answer('<html><body>Sign in to Wi-Fi</body></html>'),
+      ],
+      ['an empty body', () => answer('')],
+      ['truncated JSON that ends cleanly', () => answer('{"status":"acc')],
+      ['a connection cut in the middle of the body', cutBody],
+      ['a JSON object without a status', () => answer({ ok: true })],
+    ])('%s: retried 15 times, never dead-lettered, no refusal counted', async (_n, make) => {
+      insert(db, 'a1', 'order-1');
+      const w = worker(cloud({ a1: make }), { unknownStatusQuarantineAfter: 10 });
+      for (let i = 0; i < 15; i++) {
+        await w.pollOnce();
+        db.prepare(
+          "UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z' WHERE id = 'a1'"
+        ).run();
+      }
+      const r = row(db, 'a1');
+      expect(r.dead_lettered_at).toBeNull();
+      expect(r.processed_at).toBeNull();
+      expect(r.rejection_count).toBe(0);
+      expect(r.retry_count).toBe(15);
+    });
+
+    it('a well-formed JSON object with an unknown status still quarantines at the threshold', async () => {
+      insert(db, 'a1', 'order-1');
+      const w = worker(cloud({ a1: () => answer({ status: 'mystery' }) }), {
+        unknownStatusQuarantineAfter: 10,
+      });
+      for (let i = 0; i < 10; i++) {
+        await w.pollOnce();
+        db.prepare(
+          "UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z' WHERE id = 'a1'"
+        ).run();
+      }
+      const r = row(db, 'a1');
+      expect(r.dead_lettered_at).not.toBeNull();
+      expect(r.last_error).toMatch(/^Quarantine: /);
+    });
+
+    it('a cut body in the error path of a KDS event is retried too, not read as an empty envelope', async () => {
+      insert(db, 'a1', 'order-1');
+      const cut = () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"statusCode":4'));
+              controller.error(new Error('terminated'));
+            },
+          }),
+          { status: 400 }
+        );
+      const w = worker(cloud({ a1: cut }));
+      for (let i = 0; i < 5; i++) {
+        await w.pollOnce();
+        db.prepare(
+          "UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z' WHERE id = 'a1'"
+        ).run();
+      }
+      expect(row(db, 'a1').dead_lettered_at).toBeNull();
+      expect(row(db, 'a1').rejection_count).toBe(0);
+    });
+  });
+
+  describe('finding 7d: the 16 KB read bound belongs to the KDS events only', () => {
+    const bigEnvelope = () =>
+      new Response(
+        JSON.stringify({ statusCode: 400, message: 'x'.repeat(40_000), error: 'Bad Request' }),
+        { status: 400 }
+      );
+
+    it('a non-KDS event still dead-letters on a 400 envelope larger than 16 KB', async () => {
+      insert(db, 'p1', 'order-1', 'order.payment_recorded.offline');
+      const w = worker(cloud({ p1: bigEnvelope }), { deadLetterAfterRejections: 3 });
+      for (let i = 0; i < 3; i++) {
+        await w.pollOnce();
+        db.prepare(
+          "UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z' WHERE id = 'p1'"
+        ).run();
+      }
+      expect(row(db, 'p1').dead_lettered_at).not.toBeNull();
+      expect(row(db, 'p1').rejection_count).toBe(3);
+    });
+  });
+
   it('bounds the body kept in last_error', async () => {
     insert(db, 'a1', 'order-1');
     const long = JSON.stringify({ status: 'mystery', note: 'x'.repeat(5000) });
@@ -189,7 +288,9 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
     });
     const w = worker(fetchMock, { onSnapshotRequired });
     await w.pollOnce();
+    await w.replaySnapshotRequests();
     await w.pollOnce();
+    await w.replaySnapshotRequests();
 
     expect(onSnapshotRequired).toHaveBeenCalledTimes(1);
     expect(onSnapshotRequired).toHaveBeenCalledWith(
@@ -205,7 +306,9 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
       a1: () => answer({ status: 'rejected', reason: 'licence_blocked', snapshotRequired: true }),
       b1: () => answer({ status: 'accepted', snapshotRequired: true }),
     });
-    await worker(fetchMock, { onSnapshotRequired }).pollOnce();
+    const w = worker(fetchMock, { onSnapshotRequired });
+    await w.pollOnce();
+    await w.replaySnapshotRequests();
 
     expect(onSnapshotRequired).toHaveBeenCalledTimes(1); // b1 only
     expect(row(db, 'b1').processed_at).not.toBeNull();

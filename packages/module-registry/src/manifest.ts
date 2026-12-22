@@ -113,8 +113,10 @@ export function buildPosManifest(version: string): ProductManifest {
     version,
     modules,
     limit_types: LIMIT_TYPES.map((l) => ({ ...l })),
-    // The POS refuses business actions after expiry (402 subscription_expired); there is no
-    // read-only "safe mode", so offering it would promise behavior the POS does not have.
+    // The POS refuses business actions after expiry (402 subscription_expired), after a block
+    // (402 licence_blocked: suspended, or a defensive revoked/cancelled) and without entitlement
+    // (402 no_entitlement; Central Admin sends a cancelled subscription as status none). There is
+    // no read-only "safe mode" for the manifest, so offering it would promise what it does not do.
     expiry_modes: ['hard_lock'],
   };
 }
