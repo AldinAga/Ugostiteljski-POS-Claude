@@ -173,6 +173,25 @@ describe('hard lock: lockedAt is the last moment the till was known to be unlock
       );
     });
 
+    it('a clock that lags for many ticks stays older, and never creeps ahead', async () => {
+      const db = open();
+      const { lock } = manager(db);
+      await lock.forceRefresh(); // 10:00:00
+      const wallAtSleep = Date.parse('2026-12-01T18:00:00.000Z'); // eight hours after a sleep
+      for (let tick = 1; tick <= 40; tick++) {
+        mono += 30_000;
+        vi.setSystemTime(new Date(wallAtSleep + tick * 30_000));
+        await lock.forceRefresh();
+        expect(Date.parse(row(db, UNLOCKED)!)).toBeLessThanOrEqual(
+          Date.parse('2026-12-01T10:00:00.000Z') + tick * 30_000 + 60_000
+        );
+      }
+      // It did keep following the elapsed monotonic time, so it is not frozen at the sleep.
+      expect(Date.parse(row(db, UNLOCKED)!)).toBeGreaterThan(
+        Date.parse('2026-12-01T10:00:00.000Z') + 39 * 30_000
+      );
+    });
+
     it('follows a clock stepped forward within a minute each time (a correction, not a jump)', async () => {
       const db = open();
       const { lock } = manager(db);
