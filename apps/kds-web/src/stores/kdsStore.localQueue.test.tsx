@@ -271,12 +271,15 @@ describe('bump kroz lokalni red gateway-a', () => {
   });
 
   it('202 does not lift a licence lock: the local queue is not the cloud accepting a write', async () => {
-    useKDSStore.setState({ licenceLocked: 'expired' } as never);
+    useKDSStore.setState({ licenceLocked: 'expired', licenceRecheckSeq: 0 } as never);
     useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
     bump.mockResolvedValue(queued);
 
     await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
     expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    // Not even a status re-read: that is how a cloud-accepted bump answers (and a soft lock still queues).
+    expect(useKDSStore.getState().licenceRecheckSeq).toBe(0);
+    expect(useKDSStore.getState().queuedBumps.i1?.to).toBe('preparing');
   });
 
   it('200 noop: takes the status the gateway reports (another screen got further)', async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { managerPinApi } from '@/api/endpoints';
 import { cloudFailureMessage, PIN_CLOUD_UNREACHABLE_MESSAGE } from '@/utils/deviceRejected';
-import { isGatewayLock, licenceLockOf, licenceLockMessage } from '@/utils/licenceLock';
+import { licenceLockOf, licenceLockMessage } from '@/utils/licenceLock';
 import { useKDSStore } from '@/stores/kdsStore';
 import styles from './ManagerPinDialog.module.css';
 
@@ -83,7 +83,12 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
       const locked = response?.status === 429;
       const message = data?.message ?? data?.error?.message;
       const licenceLock = licenceLockOf(err);
-      if (licenceLock) useKDSStore.getState().lockLicence(licenceLock, isGatewayLock(err));
+      // verify-manager-pin is not on the gateway's allowlist, so its 423 is no board verdict: it
+      // locks as the cloud's (the status read lifts it) and keeps an existing gateway lock's mark.
+      if (licenceLock)
+        useKDSStore
+          .getState()
+          .lockLicence(licenceLock, useKDSStore.getState().licenceLockFromGateway);
       setError(
         licenceLock
           ? licenceLockMessage(licenceLock, false)

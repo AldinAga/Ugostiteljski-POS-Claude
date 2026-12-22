@@ -62,6 +62,18 @@ export function useBoardSync(): { readRefused: boolean } {
   // Bumped by every WS snapshot. A REST answer that was requested before one is older than it.
   const snapshotSeqRef = useRef(0);
 
+  // Only this hook's board read lifts a gateway lock, so leaving the station screen lifts it too:
+  // on Expo (no gateway 423 on its GET) it would stick for good. The next 423 sets it again.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (useKDSStore.getState().licenceLockFromGateway)
+        useKDSStore.getState().setLicenceLocked(null);
+    };
+  }, []);
+
   const fetchBoard = useCallback(async () => {
     const sid = stationIdRef.current;
     const lid = locationIdRef.current;
@@ -83,7 +95,8 @@ export function useBoardSync(): { readRefused: boolean } {
       const store = useKDSStore.getState();
       const lock = licenceLockOf(err);
       // Locked first, so a hard lock does not bring back the saved board (restoreCachedBoard refuses).
-      if (lock) store.lockLicence(lock, isGatewayLock(err));
+      // A 423 that lands after unmount locks as the cloud's: no board read is left to lift it.
+      if (lock) store.lockLicence(lock, isGatewayLock(err) && mountedRef.current);
       // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
       if (store.orders.length === 0 && store.lastUpdatedAt === null) store.restoreCachedBoard();
       if (lock) {

@@ -138,7 +138,7 @@ describe('ManagerPinDialog', () => {
     [{ statusCode: 423, error: 'Locked', reasonCode: 'ENTITLEMENT_MISSING' }, 'none'],
     [{ statusCode: 423, error: 'Locked', reasonCode: 'CLOCK_ROLLBACK' }, 'blocked'],
   ])(
-    "a gateway 423 %j locks as %s like a board read, marked as the gateway's, and asks for one status read",
+    "a gateway 423 %j locks as %s like a board read, as the cloud's (no board read lifts it), and the status read lifts it",
     async (data, lock) => {
       const err = { response: { status: 423, data } };
       expect(licenceLockOf(err)).toBe(lock);
@@ -163,8 +163,8 @@ describe('ManagerPinDialog', () => {
       );
       const st = useKDSStore.getState();
       expect(st.licenceLocked).toBe(lock);
-      // The cloud's VALID must not lift the gateway's verdict.
-      expect(st.licenceLockFromGateway).toBe(true);
+      // verify-manager-pin is not on the gateway's allowlist: its 423 is not the board's verdict.
+      expect(st.licenceLockFromGateway).toBe(false);
       expect(st.licenceRecheckSeq).toBe(1);
       expect(st.licenceLockSeq).toBe(1);
       // Within 60 s of the mount read the recheck is debounced away...
@@ -175,9 +175,24 @@ describe('ManagerPinDialog', () => {
       enter('1234');
       await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
       rerender({ now: Date.now() });
-      expect(useKDSStore.getState().licenceLocked).toBe(lock);
+      // The cloud's VALID lifts it: nothing else would on a screen without a board read.
+      await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBeNull());
     }
   );
+
+  it("a 423 under a gateway lock keeps the gateway's mark (only the board read lifts that one)", async () => {
+    api.post.mockRejectedValue({
+      response: { status: 423, data: { statusCode: 423, error: 'Locked' } },
+    });
+    useKDSStore.setState({ licenceLocked: 'blocked', licenceLockFromGateway: true });
+    open();
+
+    enter('1234');
+
+    await screen.findByRole('alert');
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+  });
 
   it('cancels without sending anything', () => {
     const { onCancel } = open();

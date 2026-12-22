@@ -311,6 +311,34 @@ describe('KDS under an expired licence', () => {
     }
   );
 
+  it('leaving the station screen lifts a gateway lock: no board read is left to lift it', async () => {
+    get.mockRejectedValue(gatewayLocked);
+    const { unmount } = renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLockFromGateway).toBe(true));
+    unmount();
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
+  });
+
+  it("leaving the station screen keeps a cloud lock (the status read's to lift)", async () => {
+    get.mockRejectedValue({ response: { status: 402, data: { code: 'licence_blocked' } } });
+    const { unmount } = renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('blocked'));
+    unmount();
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+  });
+
+  it("a 423 landing after the station screen is gone locks as the cloud's, not the gateway's", async () => {
+    let refuse!: (e: unknown) => void;
+    get.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    const { unmount } = renderHook(() => useBoardSync());
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    unmount();
+    await act(async () => refuse(gatewayLocked));
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
+  });
+
   it("a cloud lock is not lifted by a served board (that is the status read's job)", async () => {
     get.mockRejectedValueOnce({ response: { status: 402, data: { code: 'licence_blocked' } } });
     renderHook(() => useBoardSync());
