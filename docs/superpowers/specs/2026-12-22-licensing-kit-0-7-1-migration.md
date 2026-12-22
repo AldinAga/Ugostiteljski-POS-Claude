@@ -1,6 +1,15 @@
 # Migration of apps/site-gateway to @platform/licensing 0.7.1
 
-Date: 2026-12-22. Branch: `feat/licensing-kit-0-7-1` (from master d3b2b8a0). Status: prepared, nothing vendored.
+Date: 2026-12-22. Branch: `feat/licensing-kit-0-7-1` (from master d3b2b8a0). Status: the vendoring itself landed in master through the lockfile owner's PR #328; this document keeps the analysis and the test proof.
+
+## Proof that the gateway runs on 0.7.1
+
+Before #328, the tarball was vendored on this branch (commit e3ed9fbc, later reverted here so the lockfile change stays with its owner) and the gateway was run against it through a private overlay of `node_modules` (the shared install was not touched):
+
+- The tarball's sha512 (`sha512-mjYUE56RsZeO4OkFYY0YhluQ0p5pgE3RRHXiF6lZ3cw6JJEyyFgCHITyYHhGaTWb4BAR/+bw76krk899dYZLeA==`) matched `releases.json` of Platform Kit at 1ef89079 and the value the orchestrator gave. sha256 `1957B024A45D39F0E5B87319EE29C25E8C357D6FA6895D8F283445B017515996`, 75776 bytes. Tag `licensing-v0.7.1` is 7d77eb51, an ancestor of 1ef89079.
+- `tsc --noEmit -p .` in `apps/site-gateway`: exit 0.
+- `vitest run src/licensing src/api src/components src/installer`: 56 files, 1446 tests passed, 2 expected-fail, exit 0.
+- Not run: the kit's `runLicenseContract` and `tools/check-vendored-licensing.mjs`.
 
 ## Result in one line
 
