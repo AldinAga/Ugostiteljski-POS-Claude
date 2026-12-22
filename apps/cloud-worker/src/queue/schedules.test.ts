@@ -92,13 +92,15 @@ describe('removeLegacyRepeatables', () => {
 describe('dropIfStaleRepeat', () => {
   const known = new Set(['crash-report-prune-daily']);
 
-  function guardQueue() {
+  function guardQueue(delayed: unknown[] = []) {
     return {
       removeJobScheduler: vi.fn(async () => true),
       removeRepeatableByKey: vi.fn(async () => true),
+      getDelayed: vi.fn(async () => delayed),
     } as unknown as Parameters<typeof dropIfStaleRepeat>[0] & {
       removeJobScheduler: ReturnType<typeof vi.fn>;
       removeRepeatableByKey: ReturnType<typeof vi.fn>;
+      getDelayed: ReturnType<typeof vi.fn>;
     };
   }
 
@@ -129,6 +131,40 @@ describe('dropIfStaleRepeat', () => {
     expect(await dropIfStaleRepeat(queue, { repeatJobKey: key }, known)).toBe(true);
     expect(queue.removeJobScheduler).toHaveBeenCalledWith(key);
     expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(key);
+  });
+
+  it('never deletes a free-form scheduler name it does not know: another deploy owns it', async () => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: 'billing-sweep' }, known)).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it('removes the delayed jobs of stale chains, including an orphan with no key, and keeps ours', async () => {
+    const remove = () => vi.fn(async () => undefined);
+    const orphan = { repeatJobKey: '', opts: { repeat: { every: 1 } }, remove: remove() };
+    const staleKeyed = { repeatJobKey: hashKey, opts: {}, remove: remove() };
+    const ours = { repeatJobKey: 'crash-report-prune-daily', opts: {}, remove: remove() };
+    const foreign = { repeatJobKey: 'billing-sweep', opts: {}, remove: remove() };
+    const plain = { repeatJobKey: '', opts: {}, remove: remove() };
+    const queue = guardQueue([orphan, staleKeyed, ours, foreign, plain]);
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: hashKey }, known)).toBe(true);
+
+    expect(orphan.remove).toHaveBeenCalled();
+    expect(staleKeyed.remove).toHaveBeenCalled();
+    expect(ours.remove).not.toHaveBeenCalled();
+    expect(foreign.remove).not.toHaveBeenCalled();
+    expect(plain.remove).not.toHaveBeenCalled();
+  });
+
+  it('refuses to run an orphan job that has repeat options but no key, and sweeps its chain', async () => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, { opts: { repeat: { every: 1 } } }, known)).toBe(true);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.getDelayed).toHaveBeenCalled();
   });
 
   it('lets a failed removal propagate, so the caller can fail closed', async () => {

@@ -71,33 +71,21 @@ export function createWorker<TPayload, TResult>(
       const startTime = Date.now();
 
       if (guardQueue && schedulerIds) {
-        let reason: string | undefined;
-        try {
-          if (await dropIfStaleRepeat(guardQueue, job, schedulerIds)) {
-            staleRepeatsDropped += 1;
-            reason = 'stale repeat job, replaced by a job scheduler';
-            workerLogger.warn(
-              {
-                job_name: job.name,
-                repeat_key: job.repeatJobKey,
-                dropped_total: staleRepeatsDropped,
-              },
-              'Dropped a stale repeat job and its chain; the scheduler runs this job instead'
-            );
-          }
-        } catch (error) {
-          // Fail closed: if Redis cannot answer, do not run a job that may be a duplicate. The
-          // scheduler's own job arrives on its own; the stale chain is dropped on a later pick-up.
-          reason = 'repeat guard failed, job not run';
-          workerLogger.error(
-            { job_name: job.name, repeat_key: job.repeatJobKey, error },
-            'Repeat guard failed; skipping the job instead of risking a duplicate run'
+        // A guard failure throws: the job fails and BullMQ retries it, instead of the error being
+        // recorded as a success. Nothing runs twice, and the failure stays visible.
+        if (await dropIfStaleRepeat(guardQueue, job, schedulerIds)) {
+          staleRepeatsDropped += 1;
+          workerLogger.warn(
+            {
+              job_name: job.name,
+              repeat_key: job.repeatJobKey,
+              dropped_total: staleRepeatsDropped,
+            },
+            'Dropped a stale repeat job and its chain; the scheduler runs this job instead'
           );
-        }
-        if (reason) {
           return {
             success: true,
-            skipped: reason,
+            skipped: 'stale repeat job, replaced by a job scheduler',
             processed_at: new Date().toISOString(),
             duration_ms: Date.now() - startTime,
           };
@@ -223,9 +211,15 @@ export function createWorker<TPayload, TResult>(
     workerLogger.error({ error }, 'Worker error');
   });
 
-  worker.on('closed', () => {
-    void guardQueue?.close();
-  });
+  // The guard queue lives and dies with the worker, so closeWorkerRegistry() awaiting w.close()
+  // also closes it.
+  if (guardQueue) {
+    const closeWorker = worker.close.bind(worker);
+    worker.close = async (force?: boolean) => {
+      await closeWorker(force);
+      await guardQueue.close();
+    };
+  }
 
   worker.on('stalled', (jobId) => {
     workerLogger.warn({ job_id: jobId }, 'Job stalled');

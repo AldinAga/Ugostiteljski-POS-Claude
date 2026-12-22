@@ -26,7 +26,37 @@ export type ScheduleQueue = Pick<
 >;
 
 /** What the stale-repeat guard needs from a Queue. */
-export type StaleRepeatQueue = Pick<AnyQueue, 'removeJobScheduler' | 'removeRepeatableByKey'>;
+export type StaleRepeatQueue = Pick<
+  AnyQueue,
+  'removeJobScheduler' | 'removeRepeatableByKey' | 'getDelayed'
+>;
+
+/** The two legacy key forms BullMQ 5 writes: the md5 hash, or name:id:endDate:tz:pattern. */
+function looksLegacy(key: string): boolean {
+  return /^[0-9a-f]{32}$/.test(key) || key.split(':').length >= 5;
+}
+
+interface RepeatJobLike {
+  repeatJobKey?: string;
+  opts?: { repeat?: unknown };
+}
+
+/**
+ * Remove the delayed jobs of stale chains. removeRepeatableByKey cannot reach a delayed job whose
+ * repeat-set entry is already gone (an orphan), and when such an orphan comes due BullMQ creates
+ * the next job with an empty repeat key. A delayed job is stale when it has repeat options and
+ * either no key, or a legacy-looking key we do not register.
+ */
+async function removeStaleDelayed(
+  queue: StaleRepeatQueue,
+  knownIds: ReadonlySet<string>
+): Promise<void> {
+  for (const delayed of await queue.getDelayed()) {
+    const key = delayed.repeatJobKey;
+    const stale = key ? !knownIds.has(key) && looksLegacy(key) : Boolean(delayed.opts?.repeat);
+    if (stale) await delayed.remove();
+  }
+}
 
 /**
  * Stop a stale repeat chain the moment a worker picks one of its jobs up. Returns true when the
@@ -44,13 +74,22 @@ export type StaleRepeatQueue = Pick<AnyQueue, 'removeJobScheduler' | 'removeRepe
  */
 export async function dropIfStaleRepeat(
   queue: StaleRepeatQueue,
-  job: { repeatJobKey?: string },
+  job: RepeatJobLike,
   knownIds: ReadonlySet<string>
 ): Promise<boolean> {
   const key = job.repeatJobKey;
-  if (!key || knownIds.has(key)) return false;
-  await queue.removeJobScheduler(key);
-  await queue.removeRepeatableByKey(key);
+  if (key) {
+    if (knownIds.has(key)) return false;
+    // A free-form name is a scheduler from a newer or older deploy sharing this queue during a
+    // rolling deploy or rollback. It is a real job: run it, never delete its schedule.
+    if (!looksLegacy(key)) return false;
+    await queue.removeJobScheduler(key);
+    await queue.removeRepeatableByKey(key);
+  } else if (!job.opts?.repeat) {
+    return false;
+  }
+  // No key but repeat options is an orphan: the previous pick-up lost its repeat-set entry.
+  await removeStaleDelayed(queue, knownIds);
   return true;
 }
 
