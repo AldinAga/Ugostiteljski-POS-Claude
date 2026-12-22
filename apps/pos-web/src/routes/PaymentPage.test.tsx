@@ -13,7 +13,7 @@ vi.mock('@/api/client', () => ({ apiClient: cloud }));
 vi.mock('@/services/print', () => ({ printReceipt }));
 
 import { PaymentPage } from './PaymentPage';
-import { useAuthStore, useCartStore } from '@/stores';
+import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import { __resetCashSessionCacheForTests } from '@/features/payment/useOpenCashSession';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
@@ -896,12 +896,63 @@ describe('PaymentPage — several payments on one bill', () => {
       });
       await closeBillWithCard();
       await act(async () => root.unmount());
-      expect(useUnfiscalizedStore.getState().sales).toHaveLength(0); // still trying
+      // Still trying: the trace already exists (written before the first request), unconfirmed.
+      expect(useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual([ORDER_ID]);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
       expect(fiscalCalls()).toHaveLength(4);
       expect(useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual([ORDER_ID]);
+    });
+
+    it('a reload in the middle of fiscalization still leaves a trace (written before the request)', async () => {
+      useUnfiscalizedStore.setState({ sales: [] });
+      fiscalAnswers(() => new Promise(() => {}) as never); // the request never answers
+      await closeBillWithCard();
+      const stored = JSON.parse(localStorage.getItem('pos.unfiscalized.sales') ?? '[]');
+      expect(stored.map((s: { orderId: string }) => s.orderId)).toEqual([ORDER_ID]);
+      expect(stored[0].tenantId).toBeDefined();
+    });
+
+    it('a receipt that succeeds clears an earlier warning for the same sale', async () => {
+      useUnfiscalizedStore.setState({ sales: [{ orderId: ORDER_ID, message: 'stara' }] });
+      await closeBillWithCard(); // the default gateway answer is a succeeded document
+      expect(useUnfiscalizedStore.getState().sales).toEqual([]);
+    });
+
+    it('the warning names the table, amount and location', async () => {
+      vi.useFakeTimers();
+      useUnfiscalizedStore.setState({ sales: [] });
+      const venueTable = (id: string, number: number) =>
+        ({
+          id,
+          areaId: 'a1',
+          number,
+          name: null,
+          capacity: 4,
+          status: 'occupied',
+          position: {},
+        }) as never;
+      useTablesStore.setState({ tables: [venueTable('t7', 7), venueTable('t8', 8)] });
+      useCartStore.setState({ tableId: 't7' });
+      fiscalAnswers(() => {
+        throw unknown503();
+      });
+      await closeBillWithCard();
+      await act(async () => root.unmount());
+      // The cashier went back and opened another table while the receipt was still being retried:
+      // the warning must still name the table that was PAID, not the one now in the cart.
+      useCartStore.setState({ tableId: 't8' });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(useUnfiscalizedStore.getState().sales[0]).toMatchObject({
+        orderId: ORDER_ID,
+        totalMinor: 10000,
+        currency: 'RSD',
+        locationId: LOCATION_ID,
+        tableLabel: 'Sto 7',
+      });
     });
 
     it('a receipt that succeeds after the screen was left leaves no warning', async () => {
