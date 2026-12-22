@@ -125,7 +125,7 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
       level: 'expired',
       role: 'alert',
       dismissible: false,
-      text: 'Licenca je istekla. Rad je ograničen.',
+      text: 'Licenca je istekla: pregled radi, izmene ne.',
     };
   }
   if (status.state === 'GRACE') {

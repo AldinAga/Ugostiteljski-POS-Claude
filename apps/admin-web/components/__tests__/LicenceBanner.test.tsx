@@ -67,7 +67,9 @@ describe('LicenceBanner', () => {
   it('EXPIRED: alert', () => {
     query.mockReturnValue(data({ state: 'EXPIRED' }));
     render(<LicenceBanner />);
-    expect(screen.getByRole('alert').textContent).toContain('Licenca je istekla. Rad je ograničen');
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Licenca je istekla: pregled radi, izmene ne'
+    );
   });
 
   it('30 days left does not warn', () => {

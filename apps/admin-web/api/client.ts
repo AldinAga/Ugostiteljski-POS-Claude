@@ -1,4 +1,5 @@
 import { licenceErrorMessage } from '@/lib/licence';
+import { assertWritable } from '@/lib/licenceLock';
 import {
   bootstrapSession,
   COOKIE_CAPABLE_HEADER,
@@ -18,6 +19,7 @@ class ApiClient {
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const method = (options.method ?? 'GET').toUpperCase();
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      assertWritable(endpoint);
       await bootstrapSession();
     }
 
@@ -87,6 +89,7 @@ class ApiClient {
    *  NOT go through request()'s JSON path — no Content-Type is set here so the browser can
    *  add its own multipart boundary, and the body is FormData, not a JSON string. */
   async postFile<T>(endpoint: string, file: File): Promise<T> {
+    assertWritable(endpoint);
     await bootstrapSession();
     const headers = new Headers();
     headers.set(COOKIE_CAPABLE_HEADER, '1');
