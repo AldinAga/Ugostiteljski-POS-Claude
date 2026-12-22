@@ -10,7 +10,12 @@ import { Platform } from 'react-native';
 import { AuthTokens } from '../types';
 import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
-import { licenceLockCode, setLicenceLock } from '../licence/licenceLock';
+import {
+  licenceLockCode,
+  lockFromReason,
+  raiseLicenceLock,
+  setLicenceLock,
+} from '../licence/licenceLock';
 import { sessionEpoch } from '../utils/sessionEpoch';
 
 // Web storage polyfill - use a safe approach that works in all environments
@@ -48,7 +53,7 @@ export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure
   const lock = licenceLockCode(error);
   // A refusal to a request sent before the last sign-out belongs to the old session.
   const sent = err?.config?.sessionEpoch;
-  if (lock && (sent === undefined || sent === sessionEpoch())) setLicenceLock(lock);
+  if (lock && (sent === undefined || sent === sessionEpoch())) raiseLicenceLock(lock);
   if (status === 401) {
     setLicenceLock(null);
     onAuthFailure?.();
@@ -62,15 +67,6 @@ export function stampSessionEpoch<T extends object>(
   return Object.assign(requestConfig, { sessionEpoch: sessionEpoch() });
 }
 
-/** True when at least one value is a parseable ISO date and every parseable one is before `now`. */
-function datesAllPast(values: unknown[], now: number): boolean {
-  const ms = values.flatMap((v) => {
-    const t = typeof v === 'string' ? Date.parse(v) : NaN;
-    return Number.isNaN(t) ? [] : [t];
-  });
-  return ms.length > 0 && ms.every((t) => t < now);
-}
-
 const MUTATIONS = new Set(['post', 'put', 'patch', 'delete']);
 
 /**
@@ -80,25 +76,20 @@ const MUTATIONS = new Set(['post', 'put', 'patch', 'delete']);
  * /auth is exempt from the guard, so it proves nothing. An answer to a request from an earlier
  * session (sign-out, other tenant) proves nothing about this one.
  */
-export function handleResponseSuccess(
-  response: {
-    config?: { url?: string; method?: string; sessionEpoch?: number };
-    data?: unknown;
-  },
-  now: number = Date.now()
-): void {
+export function handleResponseSuccess(response: {
+  config?: { url?: string; method?: string; sessionEpoch?: number };
+  data?: unknown;
+}): void {
   const cfg = response.config;
   if (cfg?.sessionEpoch !== undefined && cfg.sessionEpoch !== sessionEpoch()) return;
   const url = String(cfg?.url ?? '');
   if (url.startsWith('/licence/status')) {
-    const body = response.data as
-      { state?: unknown; currentPeriodEnd?: unknown; graceUntil?: unknown } | null | undefined;
+    const body = response.data as { state?: unknown; reason?: unknown } | null | undefined;
     const state = body?.state;
     if (state === 'VALID' || state === 'GRACE') setLicenceLock(null);
-    // A real expiry: EXPIRED and every date it carries is past. The backend sends EXPIRED for
-    // suspended/revoked too, so EXPIRED with no past date proves nothing and is left to the 402.
-    else if (state === 'EXPIRED' && datesAllPast([body?.currentPeriodEnd, body?.graceUntil], now))
-      setLicenceLock('subscription_expired');
+    // The backend sends EXPIRED for suspended and revoked too, so only the server's reason can
+    // say which one this is. No reason means unconfirmed. Dates and the phone clock are never evidence.
+    else if (state === 'EXPIRED') raiseLicenceLock(lockFromReason(body?.reason));
     return;
   }
   if (url.startsWith('/auth')) return;

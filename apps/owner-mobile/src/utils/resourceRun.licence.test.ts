@@ -16,6 +16,14 @@ const locked = {
   },
 };
 
+const suspended = {
+  isAxiosError: true,
+  response: {
+    status: 402,
+    data: { statusCode: 402, message: 'x', code: 'subscription_expired', reason: 'suspended' },
+  },
+};
+
 function run(load: () => Promise<unknown>) {
   const notEntitled = vi.fn();
   const s = {
@@ -41,6 +49,16 @@ function run(load: () => Promise<unknown>) {
 }
 
 beforeEach(() => __setSnapshotStorage(new MemoryDurableStore()));
+
+describe('runResource under a full licence lock', () => {
+  it('a suspended licence hides the cached report as well', async () => {
+    writeSnapshot('k', { total: 1234 }, 1000);
+    const s = await run(() => Promise.reject(suspended));
+    expect(s.data).toBeNull();
+    expect(s.error).toBe('Pristup je zaključan.');
+    expect(readSnapshot('k')?.data).toEqual({ total: 1234 });
+  });
+});
 
 describe('runResource under a licence lock (402)', () => {
   it('keeps the cached report on screen, labelled as cached, and does not treat the lock as a plan limit', async () => {

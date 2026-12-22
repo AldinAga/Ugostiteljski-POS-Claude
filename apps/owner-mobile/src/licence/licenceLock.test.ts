@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { licenceLockCode, licenceLockMessage, getLicenceLock, setLicenceLock } from './licenceLock';
+import {
+  licenceLockCode,
+  licenceLockMessage,
+  licenceLockMode,
+  getLicenceLock,
+  setLicenceLock,
+} from './licenceLock';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyApiError } from '../api/apiErrors';
@@ -27,7 +33,7 @@ beforeEach(() => setLicenceLock(null));
 
 describe('licenceLockCode / classifyApiError', () => {
   it('reads the code from the real guard bodies', () => {
-    expect(licenceLockCode(EXPIRED)).toBe('subscription_expired');
+    expect(licenceLockCode(EXPIRED)).toBe('licence_unconfirmed');
     expect(licenceLockCode(NONE)).toBe('no_entitlement');
     expect(classifyApiError(EXPIRED)).toBe('licence_locked');
   });
@@ -53,7 +59,7 @@ describe('handleResponseError', { timeout: 30000 }, () => {
     const { handleResponseError } = await import('../api/client');
     const out = vi.fn();
     handleResponseError(EXPIRED, out);
-    expect(getLicenceLock()).toBe('subscription_expired');
+    expect(getLicenceLock()).toBe('licence_unconfirmed');
     expect(out).not.toHaveBeenCalled();
   });
   it('does not sign out on a 403, and a 403 sets no banner', async () => {
@@ -71,6 +77,8 @@ describe('handleResponseError', { timeout: 30000 }, () => {
   });
 });
 
+// Regression guards only: handleResponseError is unchanged by this PR, so these prove nothing about the new
+// decision above; they keep the old contract from drifting.
 describe('a lost connection is not an expired licence', { timeout: 30000 }, () => {
   const outages = [
     { isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error', request: {} },
@@ -102,63 +110,72 @@ describe('a lost connection is not an expired licence', { timeout: 30000 }, () =
   });
 });
 
-describe('a real expiry locks writes and keeps reads on the cache', { timeout: 30000 }, () => {
-  const NOW = Date.parse('2026-12-22T10:00:00Z');
-  const status = (data: unknown) => ({ config: { url: '/licence/status', method: 'get' }, data });
-  it('EXPIRED with its dates in the past sets the lock', async () => {
-    const { handleResponseSuccess } = await import('../api/client');
-    handleResponseSuccess(
-      status({
-        state: 'EXPIRED',
-        currentPeriodEnd: '2026-11-01T00:00:00.000Z',
-        graceUntil: '2026-11-08T00:00:00.000Z',
-      }),
-      NOW
-    );
-    expect(getLicenceLock()).toBe('subscription_expired');
-  });
-  it('EXPIRED with only a past period end (no grace date) sets the lock', async () => {
-    const { handleResponseSuccess } = await import('../api/client');
-    handleResponseSuccess(
-      status({ state: 'EXPIRED', currentPeriodEnd: '2026-11-01T00:00:00.000Z', graceUntil: null }),
-      NOW
-    );
-    expect(getLicenceLock()).toBe('subscription_expired');
-  });
-  it('EXPIRED without a date in the past proves nothing: no lock from the status alone', async () => {
-    const { handleResponseSuccess } = await import('../api/client');
-    for (const dates of [
-      { currentPeriodEnd: null, graceUntil: null },
-      { currentPeriodEnd: '2027-01-01T00:00:00.000Z', graceUntil: '2027-01-08T00:00:00.000Z' },
-      { currentPeriodEnd: '2026-11-01T00:00:00.000Z', graceUntil: '2027-01-08T00:00:00.000Z' },
-      { currentPeriodEnd: 'not a date', graceUntil: null },
-    ]) {
-      handleResponseSuccess(status({ state: 'EXPIRED', ...dates }), NOW);
-      expect(getLicenceLock()).toBeNull();
-    }
-  });
-  it('VALID or GRACE with past dates never locks; a stale answer from an old session never locks', async () => {
-    const { handleResponseSuccess, stampSessionEpoch } = await import('../api/client');
-    const { clearSessionData } = await import('../utils/sessionReset');
+describe(
+  'which licence lock a refusal means (no dates, no phone clock)',
+  { timeout: 30000 },
+  () => {
+    const status = (data: unknown) => ({ config: { url: '/licence/status', method: 'get' }, data });
     const past = {
-      currentPeriodEnd: '2026-11-01T00:00:00.000Z',
-      graceUntil: '2026-11-08T00:00:00.000Z',
+      currentPeriodEnd: '2000-11-01T00:00:00.000Z',
+      graceUntil: '2000-11-08T00:00:00.000Z',
     };
-    for (const state of ['VALID', 'GRACE']) {
-      handleResponseSuccess(status({ state, ...past }), NOW);
+    const refusal = (extra: object) =>
+      httpErr(402, { statusCode: 402, message: 'x', code: 'subscription_expired', ...extra });
+    it('EXPIRED with both dates in the past and no reason is NOT a read-only expiry (suspended shape)', async () => {
+      const { handleResponseSuccess } = await import('../api/client');
+      handleResponseSuccess(status({ state: 'EXPIRED', ...past }));
+      expect(getLicenceLock()).toBe('licence_unconfirmed');
+      expect(licenceLockMode(getLicenceLock()!)).toBe('unconfirmed');
+    });
+    it('status reason expired is a confirmed read-only expiry; any other reason locks everything', async () => {
+      const { handleResponseSuccess } = await import('../api/client');
+      handleResponseSuccess(status({ state: 'EXPIRED', reason: 'expired' }));
+      expect(getLicenceLock()).toBe('subscription_expired');
+      for (const reason of ['suspended', 'revoked', 'cancelled', 'brand_new', 7, {}]) {
+        setLicenceLock(null);
+        handleResponseSuccess(status({ state: 'EXPIRED', reason, ...past }));
+        expect(licenceLockMode(getLicenceLock()!)).toBe('full');
+      }
+    });
+    it('a 402 maps by reason: expired read-only, absent unconfirmed, suspended/revoked/cancelled/unknown full', () => {
+      expect(licenceLockCode(refusal({ reason: 'expired' }))).toBe('subscription_expired');
+      expect(licenceLockCode(refusal({}))).toBe('licence_unconfirmed');
+      for (const reason of ['suspended', 'revoked', 'cancelled', 'new_thing', 3]) {
+        expect(licenceLockCode(refusal({ reason }))).toBe('licence_blocked');
+      }
+    });
+    it('an unknown 402 code fails safe (full lock)', () => {
+      expect(licenceLockCode(httpErr(402, { code: 'something_new' }))).toBe('licence_blocked');
+    });
+    it('a bare 402 never weakens a known suspension', async () => {
+      const { handleResponseError } = await import('../api/client');
+      setLicenceLock('licence_blocked');
+      handleResponseError(EXPIRED, null);
+      expect(getLicenceLock()).toBe('licence_blocked');
+    });
+    it('VALID or GRACE never locks; a stale answer from an old session never locks', async () => {
+      const { handleResponseSuccess, stampSessionEpoch } = await import('../api/client');
+      const { clearSessionData } = await import('../utils/sessionReset');
+      for (const state of ['VALID', 'GRACE']) {
+        handleResponseSuccess(status({ state, ...past }));
+        expect(getLicenceLock()).toBeNull();
+      }
+      const sent = stampSessionEpoch({ url: '/licence/status', method: 'get' });
+      await clearSessionData();
+      handleResponseSuccess({ config: sent, data: { state: 'EXPIRED', reason: 'expired' } });
       expect(getLicenceLock()).toBeNull();
-    }
-    const sent = stampSessionEpoch({ url: '/licence/status', method: 'get' });
-    await clearSessionData();
-    handleResponseSuccess({ config: sent, data: { state: 'EXPIRED', ...past } }, NOW);
-    expect(getLicenceLock()).toBeNull();
-  });
-  it('the banner says reads stay and changes are locked, in Serbian', () => {
-    const m = licenceLockMessage('subscription_expired');
-    expect(m.body).toMatch(/Izmene su zaključane/);
-    expect(m.body).toMatch(/Izveštaji .* ostaju vidljivi/);
-  });
-});
+    });
+    it('banner texts: read-only keeps reports, unconfirmed names no cause, full locks viewing', () => {
+      expect(licenceLockMessage('subscription_expired').body).toMatch(
+        /Izveštaji .* ostaju vidljivi/
+      );
+      expect(licenceLockMessage('licence_unconfirmed').body).toMatch(/Izmene su zaključane/);
+      expect(licenceLockMessage('licence_unconfirmed').body).not.toMatch(/ostaju vidljivi|istekla/);
+      expect(licenceLockMessage('licence_blocked').body).toMatch(/pregled podataka/);
+      expect(licenceLockMessage('licence_blocked').body).not.toMatch(/ostaju vidljivi/);
+    });
+  }
+);
 
 describe('licence lock is cleared and fenced by the client policy', { timeout: 30000 }, () => {
   it('a 401 clears an existing lock and signs out', async () => {
@@ -192,7 +209,7 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
       config: { url: '/licence/status', method: 'get' },
       data: { state },
     });
-    for (const state of ['EXPIRED', 'NONE', 'SOMETHING_NEW']) {
+    for (const state of ['NONE', 'SOMETHING_NEW']) {
       setLicenceLock('subscription_expired');
       handleResponseSuccess(status(state));
       expect(getLicenceLock()).toBe('subscription_expired');
@@ -206,6 +223,15 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
     setLicenceLock('subscription_expired');
     handleResponseSuccess({ config: { url: '/licence/status', method: 'get' }, data: null });
     expect(getLicenceLock()).toBe('subscription_expired');
+  });
+  it('EXPIRED on the status route never clears a lock', async () => {
+    const { handleResponseSuccess } = await import('../api/client');
+    setLicenceLock('licence_blocked');
+    handleResponseSuccess({
+      config: { url: '/licence/status', method: 'get' },
+      data: { state: 'EXPIRED' },
+    });
+    expect(getLicenceLock()).toBe('licence_blocked');
   });
   it('a /licence/status VALID answer stamped before sign-out does not lift the new lock', async () => {
     const { handleResponseSuccess, stampSessionEpoch } = await import('../api/client');
@@ -260,7 +286,7 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
     expect(getLicenceLock()).toBeNull();
     // A request sent after the sign-out is still honoured.
     handleResponseError({ ...EXPIRED, config: stampSessionEpoch({ url: '/x' }) }, null);
-    expect(getLicenceLock()).toBe('subscription_expired');
+    expect(getLicenceLock()).toBe('licence_unconfirmed');
   });
 });
 

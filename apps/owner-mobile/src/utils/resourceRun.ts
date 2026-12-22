@@ -17,7 +17,7 @@
 
 import { isOfflineError } from './freshness';
 import { classifyApiError } from '../api/apiErrors';
-import { licenceLockCode } from '../licence/licenceLock';
+import { licenceLockCode, licenceLockMode } from '../licence/licenceLock';
 import { readSnapshot, writeSnapshot } from './snapshotCache';
 
 /**
@@ -137,7 +137,9 @@ export async function runResource<T>({
     }
     const lock = licenceLockCode(err);
     const wasOffline = isOfflineError(err);
-    const snapshot = readSnapshot<T>(key);
+    // Full lock (suspended, revoked, unknown reason) hides the cache too; every other failure keeps it.
+    const fullLock = lock !== null && licenceLockMode(lock) === 'full';
+    const snapshot = fullLock ? null : readSnapshot<T>(key);
     // A licence lock (402) takes this same path on purpose: the snapshot is kept and shown with
     // its "Podaci od" label, never deleted and never turned into an empty result.
     // "offline" means: what is on screen is NOT fresh from the server. That is
@@ -150,12 +152,15 @@ export async function runResource<T>({
       sink.setLastUpdatedAt(snapshot.fetchedAt);
       sink.setError(null);
     } else {
+      if (fullLock) sink.setData(null);
       sink.setError(
-        lock
-          ? 'Nema sačuvanih podataka za ovaj prikaz.'
-          : wasOffline
-            ? 'Nema internet konekcije i nema sačuvanih podataka.'
-            : errorMessage
+        fullLock
+          ? 'Pristup je zaključan.'
+          : lock
+            ? 'Nema sačuvanih podataka za ovaj prikaz.'
+            : wasOffline
+              ? 'Nema internet konekcije i nema sačuvanih podataka.'
+              : errorMessage
       );
     }
   } finally {

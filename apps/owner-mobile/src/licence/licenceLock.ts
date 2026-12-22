@@ -10,29 +10,89 @@
  * Only 402 counts: a 403 carrying the code is not part of the wire contract and is not guessed at.
  */
 
-export type LicenceLockCode = 'subscription_expired' | 'no_entitlement';
+/**
+ * Lock codes, each carrying a mode:
+ *  - subscription_expired: the server said reason 'expired'. Changes locked, loaded reports stay readable.
+ *  - no_entitlement: no licence activated. Same mode as above.
+ *  - licence_unconfirmed: the server refused but gave no reason (the backend answers
+ *    subscription_expired for suspended and revoked too). Changes locked, cache shown, cause not claimed.
+ *  - licence_blocked: reason suspended / revoked / cancelled or any value we do not know. Everything locked.
+ * The decision never looks at the phone clock or at dates.
+ */
+export type LicenceLockCode =
+  'subscription_expired' | 'no_entitlement' | 'licence_unconfirmed' | 'licence_blocked';
+export type LicenceLockMode = 'read_only' | 'unconfirmed' | 'full';
 
-const CODES: readonly string[] = ['subscription_expired', 'no_entitlement'];
+const MODES: Record<LicenceLockCode, LicenceLockMode> = {
+  subscription_expired: 'read_only',
+  no_entitlement: 'read_only',
+  licence_unconfirmed: 'unconfirmed',
+  licence_blocked: 'full',
+};
+const SEVERITY: Record<LicenceLockMode, number> = { read_only: 0, unconfirmed: 1, full: 2 };
+
+export function licenceLockMode(code: LicenceLockCode): LicenceLockMode {
+  return MODES[code];
+}
+
+/**
+ * Maps the optional reason field to a lock. Tolerant on purpose: the field shape is not yet fixed,
+ * so absent means unconfirmed, only the exact string 'expired' is a confirmed expiry, and anything else
+ * (suspended, revoked, cancelled, a new value, a non-string) locks everything.
+ */
+export function lockFromReason(reason: unknown): LicenceLockCode {
+  if (reason === undefined || reason === null || reason === '') return 'licence_unconfirmed';
+  return typeof reason === 'string' && reason.trim().toLowerCase() === 'expired'
+    ? 'subscription_expired'
+    : 'licence_blocked';
+}
 
 /** The licence code of a 402 refusal, or null when the error is anything else (including any 403). */
 export function licenceLockCode(err: unknown): LicenceLockCode | null {
-  const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
-    ?.response;
+  const res = (
+    err as { response?: { status?: number; data?: { code?: unknown; reason?: unknown } } } | null
+  )?.response;
   if (!res || res.status !== 402) return null;
   const code = res.data?.code;
-  return typeof code === 'string' && CODES.includes(code) ? (code as LicenceLockCode) : null;
+  if (typeof code !== 'string' || code === '') return null;
+  if (code === 'no_entitlement') return 'no_entitlement';
+  // subscription_expired is sent for expiry, suspension and revocation alike; any new code is unknown, so safe side.
+  return code === 'subscription_expired' ? lockFromReason(res.data?.reason) : 'licence_blocked';
 }
 
+const BODY_TAIL = ' Obratite se podršci ili agenciji koja vam održava sistem.';
+
 export function licenceLockMessage(code: LicenceLockCode): { title: string; body: string } {
-  return code === 'no_entitlement'
-    ? {
+  switch (code) {
+    case 'no_entitlement':
+      return {
         title: 'Licenca nije aktivirana',
-        body: 'Izmene su zaključane dok se licenca ne aktivira. Izveštaji i računi koje ste već učitali ostaju vidljivi. Obratite se podršci ili agenciji koja vam održava sistem.',
-      }
-    : {
-        title: 'Licenca je istekla ili je suspendovana',
-        body: 'Izmene su zaključane dok se licenca ne obnovi. Izveštaji i računi koje ste već učitali ostaju vidljivi. Obratite se podršci ili agenciji koja vam održava sistem.',
+        body:
+          'Izmene su zaključane dok se licenca ne aktivira. Izveštaji i računi koje ste već učitali ostaju vidljivi.' +
+          BODY_TAIL,
       };
+    case 'licence_unconfirmed':
+      return {
+        title: 'Licenca nije potvrđena',
+        body:
+          'Izmene su zaključane dok se licenca ne potvrdi. Prikazani podaci su sa vašeg telefona i mogu biti zastareli.' +
+          BODY_TAIL,
+      };
+    case 'licence_blocked':
+      return {
+        title: 'Pristup je zaključan',
+        body:
+          'Licenca ovog objekta trenutno ne važi, pa su zaključani i izmene i pregled podataka.' +
+          BODY_TAIL,
+      };
+    default:
+      return {
+        title: 'Licenca je istekla',
+        body:
+          'Izmene su zaključane dok se licenca ne obnovi. Izveštaji i računi koje ste već učitali ostaju vidljivi.' +
+          BODY_TAIL,
+      };
+  }
 }
 
 let current: LicenceLockCode | null = null;
@@ -46,6 +106,12 @@ export function setLicenceLock(code: LicenceLockCode | null): void {
   if (current === code) return;
   current = code;
   listeners.forEach((l) => l());
+}
+
+/** Sets a lock but never weakens a stricter one already shown (a bare 402 must not undo a known suspension). */
+export function raiseLicenceLock(code: LicenceLockCode): void {
+  if (current && SEVERITY[MODES[current]] > SEVERITY[MODES[code]]) return;
+  setLicenceLock(code);
 }
 
 export function subscribeLicenceLock(listener: () => void): () => void {
