@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ExpoOrder } from '@/types/kds';
 
@@ -8,6 +8,7 @@ vi.mock('@/hooks/useExpoSync', () => ({ useExpoSync: () => sync.value }));
 
 import { Expo } from './Expo';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useKDSStore } from '@/stores/kdsStore';
 
 function order(id: string, over: Partial<ExpoOrder> = {}): ExpoOrder {
   return {
@@ -30,6 +31,12 @@ function setSync(over: Record<string, unknown>) {
   sync.value = { orders: [], error: null, loading: false, lastUpdatedAt: 1, ...over };
 }
 
+/** Visible status notices: not the always-mounted licence banner, not the sr-only ready announcer. */
+const notices = () =>
+  screen
+    .queryAllByRole('status')
+    .filter((el) => el.dataset.testid !== 'licence-banner' && el.textContent !== '');
+
 function renderExpo() {
   return render(
     <MemoryRouter>
@@ -40,6 +47,7 @@ function renderExpo() {
 
 beforeEach(() => {
   useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
+  useKDSStore.setState({ licenceLocked: null });
   setSync({});
 });
 
@@ -82,6 +90,45 @@ describe('Expo', () => {
     expect(screen.getByText('Sto A')).toBeInTheDocument();
   });
 
+  it.each([
+    ['blocked', 'Licenca je blokirana. Obratite se podršci.'],
+    ['none', 'Nema aktivne licence. Obratite se podršci.'],
+  ] as const)(
+    'a %s lock shows no orders and no "no orders" claim, only its message',
+    (lock, message) => {
+      // A lock raised elsewhere (a Station bump) while this screen still holds orders.
+      useKDSStore.setState({ licenceLocked: lock });
+      setSync({ orders: [order('A')], cachedAt: Date.now() });
+      renderExpo();
+      expect(screen.queryByText('Sto A')).toBeNull();
+      expect(screen.queryByText(/Poslednje stanje/)).toBeNull();
+      expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+      // Only the banner speaks: no second message under it.
+      expect(screen.queryByText('Narudžbe trenutno nisu dostupne')).toBeNull();
+      expect(screen.getByTestId('licence-banner')).toHaveTextContent(message);
+
+      // Control: the same orders under a real expiry stay on screen.
+      act(() => useKDSStore.setState({ licenceLocked: 'expired' }));
+      expect(screen.getByText('Sto A')).toBeInTheDocument();
+    }
+  );
+
+  it.each(['blocked', 'none'] as const)(
+    'a %s lock does not announce orders to a screen reader either',
+    (lock) => {
+      useKDSStore.setState({ licenceLocked: lock });
+      setSync({ orders: [order('A')] });
+      const { rerender } = renderExpo();
+      setSync({ orders: [order('A', { allReady: true })] });
+      rerender(
+        <MemoryRouter>
+          <Expo />
+        </MemoryRouter>
+      );
+      expect(screen.queryByText(/Spremno za izdavanje/)).toBeNull();
+    }
+  );
+
   it('a plain outage still says "Bez veze"', () => {
     setSync({ orders: [order('A')], error: 'Nema veze sa serverom.' });
     renderExpo();
@@ -123,7 +170,8 @@ describe('Expo', () => {
   it('shows loading before the first response', () => {
     setSync({ loading: true, lastUpdatedAt: null });
     renderExpo();
-    expect(screen.getByText('Učitavanje…')).toHaveAttribute('role', 'status');
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]).toHaveTextContent('Učitavanje…');
   });
 
   it('keeps orders and shows the error banner when a poll fails', () => {
@@ -141,13 +189,14 @@ describe('Expo', () => {
       lastUpdatedAt: new Date('2026-12-13T10:15:30').getTime(),
     });
     renderExpo();
-    expect(screen.getByText(/zastarjeli.*10:15:30/)).toBeInTheDocument();
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]).toHaveTextContent(/zastarjeli.*10:15:30/);
   });
 
   it('shows no stale notice while polls succeed', () => {
     setSync({ orders: [order('A')] });
     renderExpo();
-    expect(screen.queryByText(/zastarjeli/)).toBeNull();
+    expect(notices()).toEqual([]);
   });
 
   it('asks for a location when none is set', () => {

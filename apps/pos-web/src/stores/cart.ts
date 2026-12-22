@@ -565,6 +565,10 @@ export const useCartStore = create<CartState>((set, get) => {
           // Omitted (not sent empty) for plain items so their request is byte-for-byte unchanged.
           ...(options?.modifiers?.length ? { modifiers: options.modifiers } : {}),
           ...(options?.note ? { note: options.note } : {}),
+          // The station code lets the gateway route the item to its own kitchen board while the
+          // WAN is down (it holds no catalog to look the product up in). Online, cloud-api would
+          // fall back to the product's station anyway; offline nothing else fills it in.
+          ...(product.kitchenStation ? { kitchenStation: product.kitchenStation } : {}),
         });
         const mapped = mapOrder(order);
         setIfCurrent(generation, {

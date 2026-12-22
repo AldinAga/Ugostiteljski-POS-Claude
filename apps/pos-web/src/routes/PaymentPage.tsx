@@ -5,7 +5,8 @@ import { DemoChip } from '@/components/DemoChip';
 import { config } from '@/utils/config';
 import { getActiveTenantId } from '@/utils/tenant';
 import { formatMinor } from '@/utils/money';
-import { useAuthStore, useCartStore } from '@/stores';
+import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
+import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import {
   issueFiscalInvoice,
   getFiscalComplianceMode,
@@ -73,11 +74,33 @@ export function PaymentPage() {
   // The summary that closed the bill — the fiscal retry must fiscalize exactly these tenders.
   const closedSummaryRef = useRef<PaymentSummary | null>(null);
 
+  // Progress of the 503 LockStateUnknown retries ("Pokušavam ponovo 2/3") and the way to end them.
+  // `cancellable` is true only while the till is waiting between tries; once a request is on its
+  // way the gateway may issue the document, so it can no longer be cancelled.
+  const [fiscalRetry, setFiscalRetry] = useState<{ text: string; cancellable: boolean } | null>(
+    null
+  );
+  const fiscalAbort = useRef<AbortController | null>(null);
+  const unmounted = useRef(false);
+  const blockedActions = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
+    unmounted.current = false;
     return () => {
+      // Leaving the screen only cancels the auto-continue (reset() and navigate('/tables') would
+      // pull the cashier out of wherever they went). The fiscal attempts are NOT aborted: the
+      // sale is already paid, and stopping them would leave it without a receipt.
+      unmounted.current = true;
       if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current);
     };
   }, []);
+
+  // A blocked result is an alert: put the keyboard on its first action (also after "Otkaži",
+  // whose button disappears with the progress block).
+  useEffect(() => {
+    if (fiscalBlocked && !isRetryingFiscal)
+      blockedActions.current?.querySelector('button')?.focus();
+  }, [fiscalBlocked, isRetryingFiscal, fiscalResult]);
 
   // Fetch the location's fiscal compliance mode up front so a payment-time fiscal failure can
   // be judged correctly. The fetch never blocks the payment flow; when it cannot produce an
@@ -150,6 +173,28 @@ export function PaymentPage() {
     cashierId: string
   ): Promise<boolean> {
     const mode = complianceModeRef.current;
+    // The trace is written BEFORE anything is sent and removed only by a receipt: a reload (F5) or
+    // a sign-out in the middle of fiscalization would otherwise leave a paid sale without one and
+    // without any warning. The banner is hidden on this screen, which shows the state itself.
+    // Table and time are taken ONCE, here: the second call comes after an await, by which time the
+    // cashier may have gone back and picked another table, and the cart then names that one.
+    const tableId = useCartStore.getState().tableId;
+    const table = useTablesStore.getState().tables.find((t) => t.id === tableId);
+    const tableLabel = table ? (table.name ?? `Sto ${table.number}`) : undefined;
+    const at = new Date().toISOString();
+    const flagUnfiscalized = (message: string) => {
+      useUnfiscalizedStore.getState().add({
+        orderId: orderId as string,
+        message,
+        totalMinor: summary.totalMinor,
+        currency,
+        tableLabel,
+        locationId: locationIdArg,
+        tenantId: getActiveTenantId(),
+        at,
+      });
+    };
+    flagUnfiscalized('Fiskalizacija je počela, ali nije potvrđena.');
     const mismatch = billMismatch(summary);
     if (mismatch) {
       // Never sign a receipt whose lines do not add up to its total. Blocking keeps the retry
@@ -159,31 +204,58 @@ export function PaymentPage() {
       return true;
     }
     let outcome;
+    let cancelledByCashier = false;
+    const controller = new AbortController();
+    fiscalAbort.current = controller;
+    setFiscalRetry(null);
     try {
-      const document = await issueFiscalInvoice({
-        tenantId: getActiveTenantId(),
-        locationId: locationIdArg,
-        orderId: orderId as string,
-        totalAmountMinor: summary.totalMinor,
-        items: billItems.map((item) => ({
-          name: item.productName,
-          // Placeholder: the catalog has no real per-product tax-category
-          // field yet (real Serbian tax-category assignment is done
-          // per-business by the tax admin), so every item gets the same
-          // configurable default label for now.
-          taxLabel: config.fiscal.defaultTaxLabel,
-          totalAmountMinor: item.lineTotalMinor,
-          unitPriceMinor: item.unitPriceMinor,
-          quantity: item.quantity,
-        })),
-        payments: toFiscalPayments(summary.payments),
-        cashier: cashierId,
-      });
+      const document = await issueFiscalInvoice(
+        {
+          tenantId: getActiveTenantId(),
+          locationId: locationIdArg,
+          orderId: orderId as string,
+          totalAmountMinor: summary.totalMinor,
+          items: billItems.map((item) => ({
+            name: item.productName,
+            // Placeholder: the catalog has no real per-product tax-category
+            // field yet (real Serbian tax-category assignment is done
+            // per-business by the tax admin), so every item gets the same
+            // configurable default label for now.
+            taxLabel: config.fiscal.defaultTaxLabel,
+            totalAmountMinor: item.lineTotalMinor,
+            unitPriceMinor: item.unitPriceMinor,
+            quantity: item.quantity,
+          })),
+          payments: toFiscalPayments(summary.payments),
+          cashier: cashierId,
+        },
+        {
+          signal: controller.signal,
+          onRetry: (retry, max) =>
+            setFiscalRetry({ text: `Pokušavam ponovo ${retry}/${max}`, cancellable: true }),
+          onResend: () => setFiscalRetry((r) => (r ? { ...r, cancellable: false } : r)),
+        }
+      );
       outcome = resolveFiscalUiOutcome(mode, document);
     } catch {
+      // Also a cancelled wait: the last answer was "gateway could not read its lock state", which
+      // writes nothing, so this reads as a failed call.
+      cancelledByCashier = controller.signal.aborted;
       outcome = resolveFiscalUiOutcomeForError(mode);
+    } finally {
+      if (fiscalAbort.current === controller) fiscalAbort.current = null;
+      setFiscalRetry(null);
     }
 
+    // A wait the cashier cancelled is not an answer: the receipt is still missing, so the screen
+    // keeps its retry (also in 'optional' mode, where it would otherwise move on by itself).
+    const hold = outcome.blocked || cancelledByCashier;
+    // A receipt that finally exists ends any earlier warning for this sale (also one raised by a
+    // previous visit to this screen): a stale banner would invite a second, manual receipt.
+    if (outcome.kind === 'success') useUnfiscalizedStore.getState().dismiss(orderId as string);
+    else flagUnfiscalized(outcome.message);
+    // The screen is gone (browser back): its retry button is gone too; the banner carries it.
+    if (unmounted.current) return hold;
     setFiscalResult({
       variant:
         outcome.kind === 'success' ? 'success' : outcome.kind === 'blocked' ? 'error' : 'warning',
@@ -191,8 +263,8 @@ export function PaymentPage() {
       invoiceNumber: outcome.kind === 'success' ? outcome.invoiceNumber : undefined,
       verificationUrl: outcome.kind === 'success' ? outcome.verificationUrl : undefined,
     });
-    setFiscalBlocked(outcome.blocked);
-    return outcome.blocked;
+    setFiscalBlocked(hold);
+    return hold;
   }
 
   async function handleRetryFiscal() {
@@ -201,7 +273,7 @@ export function PaymentPage() {
     setIsRetryingFiscal(true);
     try {
       const blocked = await attemptFiscalIssuance(summary, locationId, user.id);
-      if (!blocked) {
+      if (!blocked && !unmounted.current) {
         autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS);
       }
     } finally {
@@ -254,8 +326,9 @@ export function PaymentPage() {
     setIsFinalizing(false);
 
     // A REQUIRED-mode terminal fiscal failure must not silently auto-continue — the cashier
-    // has to take an explicit action (manual retry or supervisor override) instead.
-    if (!blocked) {
+    // has to take an explicit action (manual retry or supervisor override) instead. And a screen
+    // that was left meanwhile must not navigate anyone away 8 s later.
+    if (!blocked && !unmounted.current) {
       autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS);
     }
   }
@@ -394,7 +467,27 @@ export function PaymentPage() {
                   </div>
                 </div>
               )}
-              {fiscalResult ? (
+              {fiscalRetry && (
+                <div
+                  className="fiscal-result__detail"
+                  aria-live="polite"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && fiscalRetry.cancellable) fiscalAbort.current?.abort();
+                  }}
+                >
+                  Izdavanje fiskalnog računa… {fiscalRetry.text}
+                  {fiscalRetry.cancellable && (
+                    <TouchButton
+                      variant="secondary"
+                      size="md"
+                      onClick={() => fiscalAbort.current?.abort()}
+                    >
+                      Otkaži
+                    </TouchButton>
+                  )}
+                </div>
+              )}
+              {fiscalResult && !isRetryingFiscal ? (
                 <>
                   <div
                     className={`banner banner--${fiscalResult.variant === 'success' ? 'success' : fiscalResult.variant === 'error' ? 'error' : 'warning'}`}
@@ -412,9 +505,11 @@ export function PaymentPage() {
                   )}
                 </>
               ) : (
-                <div className="fiscal-result__detail" aria-live="polite">
-                  Izdavanje fiskalnog računa…
-                </div>
+                !fiscalRetry && (
+                  <div className="fiscal-result__detail" aria-live="polite">
+                    Izdavanje fiskalnog računa…
+                  </div>
+                )
               )}
               {printStatus === 'queued' && (
                 <div className="fiscal-result__detail">🖶 Račun poslat na štampu</div>
@@ -430,7 +525,7 @@ export function PaymentPage() {
                   // auto-continue, no soft-dismiss banner — an explicit action is mandatory
                   // (manual retry, or a supervisor override of the already-captured-but-
                   // unfiscalized sale).
-                  <div className="fiscal-result__blocked" role="alert">
+                  <div className="fiscal-result__blocked" role="alert" ref={blockedActions}>
                     <TouchButton
                       variant="danger"
                       size="xl"
@@ -442,7 +537,15 @@ export function PaymentPage() {
                         ? 'Ponovni pokušaj fiskalizacije…'
                         : 'Pokušaj ponovo (fiskalizacija)'}
                     </TouchButton>
-                    <TouchButton variant="secondary" size="lg" fullWidth onClick={handleContinue}>
+                    {/* Not while a manual try is running: a request on its way may still issue
+                        the receipt, and continuing now invites a second one by hand. */}
+                    <TouchButton
+                      variant="secondary"
+                      size="lg"
+                      fullWidth
+                      onClick={handleContinue}
+                      disabled={isRetryingFiscal}
+                    >
                       Nastavi bez fiskalizacije (supervizor)
                     </TouchButton>
                   </div>

@@ -103,6 +103,7 @@ async function startAdvance() {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   mode = 'required';
   listed = [doc()];
   movements = [];

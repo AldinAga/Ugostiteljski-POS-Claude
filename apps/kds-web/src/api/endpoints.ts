@@ -82,8 +82,8 @@ export const expoApi = {
   get: (locationId: string) => api.get<ExpoResponse>('/kds/expo', { params: { locationId } }),
 };
 
-/** cloud-api GET /licence/status (@SkipLicence: answers while locked); only `state` is read here. */
+/** cloud-api GET /licence/status (@SkipLicence: answers while locked); only `state` and `reason` are read here. */
 export type LicenceStateName = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 export const licenceApi = {
-  status: () => api.get<{ state: LicenceStateName }>('/licence/status'),
+  status: () => api.get<{ state: LicenceStateName; reason?: string | null }>('/licence/status'),
 };
