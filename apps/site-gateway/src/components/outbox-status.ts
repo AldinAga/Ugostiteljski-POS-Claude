@@ -1,6 +1,11 @@
 import type Database from 'better-sqlite3';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from './outbox-bearer.js';
-import { HELD_PREFIX, QUARANTINE_PREFIX, earlierBlocksSql } from './outbox-lanes.js';
+import {
+  HELD_PREFIX,
+  QUARANTINE_PREFIX,
+  earlierBlocksSql,
+  ensureUnknownAnswerColumn,
+} from './outbox-lanes.js';
 
 /**
  * Shared outbox-lag query logic.
@@ -306,8 +311,10 @@ export function listFailedOutbox(db: Database.Database, limit = 100): FailedOutb
  * @returns how many rows were requeued.
  */
 export function requeueFailedOutbox(db: Database.Database, ids?: string[]): number {
+  ensureUnknownAnswerColumn(db);
   const base = `UPDATE outbox
-                   SET dead_lettered_at = NULL, rejection_count = 0, next_attempt_at = NULL
+                   SET dead_lettered_at = NULL, rejection_count = 0, unknown_answer_count = 0,
+                       next_attempt_at = NULL
                  WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL`;
   if (ids === undefined) {
     return db.prepare(base).run().changes;

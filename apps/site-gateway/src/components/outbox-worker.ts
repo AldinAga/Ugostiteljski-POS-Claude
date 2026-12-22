@@ -7,6 +7,7 @@ import {
   KDS_SYNC_EVENT_TYPES,
   QUARANTINE_PREFIX,
   earlierBlocksSql,
+  ensureUnknownAnswerColumn,
 } from './outbox-lanes.js';
 
 /**
@@ -299,6 +300,8 @@ interface OutboxRow {
   next_attempt_at: string | null;
   last_attempt_at: string | null;
   rejection_count: number;
+  /** Unknown 200 answers (ensureUnknownAnswerColumn), counted apart from the 4xx rejection_count. */
+  unknown_answer_count: number;
   dead_lettered_at: string | null;
 }
 
@@ -467,6 +470,7 @@ export class OutboxWorker {
         config.snapshotReplayPerPass ?? DEFAULTS.snapshotReplayPerPass
       ),
     };
+    ensureUnknownAnswerColumn(this.db);
     this.snapshotHook = config.onSnapshotRequired;
     this.bodyContractTypes = new Set(config.bodyContractEventTypes ?? KDS_SYNC_EVENT_TYPES);
     // Created here, not in schema.sql: schema.sql only runs on a SCHEMA_VERSION bump, and this
@@ -832,7 +836,8 @@ export class OutboxWorker {
   /**
    * An answer the contract does not define. Retried with backoff (a proxy page or a newer cloud
    * may heal). When `fromCloud` (a well-formed JSON object with an unknown status) each one
-   * counts as a refusal; at unknownStatusQuarantineAfter the row is quarantined: dead-lettered
+   * is counted in unknown_answer_count (apart from the 4xx refusals in rejection_count, so the
+   * two budgets never add up); at unknownStatusQuarantineAfter the row is quarantined: dead-lettered
    * with a `Quarantine: ` reason so the admin page shows it, instead of being retried forever.
    * Only this row leaves the queue; its lane followers move on. A body that is not such an
    * object (a captive portal's HTML, an empty or cut body) is a network fault: ordinary backoff,
@@ -850,19 +855,21 @@ export class OutboxWorker {
         'retryable'
       );
     }
-    const nextRejections = message.rejection_count + 1;
-    if (nextRejections >= this.cfg.unknownStatusQuarantineAfter) {
+    // Own counter: the 4xx refusals in rejection_count must not push an event toward quarantine,
+    // nor these answers toward the 4xx dead-lettering.
+    const nextUnknown = message.unknown_answer_count + 1;
+    if (nextUnknown >= this.cfg.unknownStatusQuarantineAfter) {
       this.db
         .prepare(
           `UPDATE outbox
-           SET retry_count = ?, rejection_count = ?, last_error = ?, dead_lettered_at = ?,
+           SET retry_count = ?, unknown_answer_count = ?, last_error = ?, dead_lettered_at = ?,
                ${CLEAR_EMPLOYEE_ASSERTION_SQL}
            WHERE id = ? AND processed_at IS NULL`
         )
         .run(
           message.retry_count + 1,
-          nextRejections,
-          `${QUARANTINE_PREFIX}Unknown status from the cloud after ${nextRejections} answers: ${boundText(text)}`,
+          nextUnknown,
+          `${QUARANTINE_PREFIX}Unknown status from the cloud after ${nextUnknown} answers: ${boundText(text)}`,
           new Date().toISOString(),
           message.id
         );
@@ -1105,14 +1112,14 @@ export class OutboxWorker {
     message: OutboxRow,
     errorMessage: string,
     failureClass: DeliveryFailureClass,
-    /** Refusals to count although the class is retryable (unknown 200 answers). */
-    extraRejections = 0,
+    /** Unknown 200 answers to count (their own counter, not a refusal). */
+    extraUnknown = 0,
     /** The cloud's answer, when it asked for a snapshot: stored in the same transaction. */
     snapshotOf?: SyncAnswer
   ): DeliveryOutcome {
     const nextRetryCount = message.retry_count + 1;
-    const nextRejectionCount =
-      message.rejection_count + (failureClass === 'rejected' ? 1 : extraRejections);
+    const nextRejectionCount = message.rejection_count + (failureClass === 'rejected' ? 1 : 0);
+    const nextUnknownCount = message.unknown_answer_count + extraUnknown;
 
     if (failureClass === 'rejected' && nextRejectionCount >= this.cfg.deadLetterAfterRejections) {
       this.db
@@ -1143,10 +1150,18 @@ export class OutboxWorker {
       const r = this.db
         .prepare(
           `UPDATE outbox
-           SET retry_count = ?, rejection_count = ?, last_error = ?, next_attempt_at = ?
+           SET retry_count = ?, rejection_count = ?, unknown_answer_count = ?, last_error = ?,
+               next_attempt_at = ?
            WHERE id = ? AND processed_at IS NULL`
         )
-        .run(nextRetryCount, nextRejectionCount, errorMessage, nextAttemptAt, message.id);
+        .run(
+          nextRetryCount,
+          nextRejectionCount,
+          nextUnknownCount,
+          errorMessage,
+          nextAttemptAt,
+          message.id
+        );
       if (r.changes > 0 && snapshotOf?.snapshotRequired) {
         this.saveSnapshotRequest(message, snapshotOf, 'rejected', new Date().toISOString());
       }
