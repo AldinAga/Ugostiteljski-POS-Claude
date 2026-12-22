@@ -614,6 +614,17 @@ function main() {
       encoding: 'utf8',
     }).stdout.trim();
     if (!pnpmVersion) throw new Error('pnpm --version printed nothing; is pnpm installed?');
+    // The lockfile points at files in the checkout: patchedDependencies under patches/ and the
+    // @platform tarballs under vendor/. The frozen install opens them, so the scratch workspace
+    // needs the same folders, and a changed file must rebuild it.
+    const sideDirs = ['patches', 'vendor'].filter((dir) => existsSync(join(repoRoot, dir)));
+    const listFiles = (dir) =>
+      readdirSync(join(repoRoot, dir), { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .flatMap((entry) =>
+          entry.isDirectory() ? listFiles(join(dir, entry.name)) : [join(dir, entry.name)]
+        );
+    const patchFiles = sideDirs.flatMap(listFiles);
     const key = workspaceCacheKey(
       [
         'pnpm-lock.yaml',
@@ -621,6 +632,7 @@ function main() {
         'package.json',
         join('apps', 'site-gateway', 'package.json'),
         join('packages', 'config', 'package.json'),
+        ...patchFiles,
       ].map((file) => join(repoRoot, file)),
       [`pnpm ${pnpmVersion}`]
     );
@@ -630,6 +642,8 @@ function main() {
       mkdirSync(join(wsDir, 'packages', 'config'), { recursive: true });
       for (const file of ['pnpm-lock.yaml', '.npmrc', 'package.json'])
         cpSync(join(repoRoot, file), join(wsDir, file));
+      for (const dir of sideDirs)
+        cpSync(join(repoRoot, dir), join(wsDir, dir), { recursive: true });
       writeFileSync(
         join(wsDir, 'pnpm-workspace.yaml'),
         'packages:\n  - "apps/*"\n  - "packages/*"\n'
