@@ -22,7 +22,7 @@ import { useLicenceLockStore } from '@/stores/licenceLock';
 const PRODUCT: Product = {
   id: 'p-kafa',
   categoryId: 'cat-1',
-  name: 'DomaÄ‡a kafa',
+  name: 'Domaća kafa',
   basePriceMinor: 19000,
   currency: 'RSD',
   isActive: true,
@@ -63,7 +63,7 @@ beforeEach(() => {
       {
         id: 'i1',
         productId: 'p-kafa',
-        productName: 'DomaÄ‡a kafa',
+        productName: 'Domaća kafa',
         quantity: 1,
         unitPriceMinor: 19000,
         lineTotalMinor: 19000,
@@ -138,6 +138,35 @@ describe('OrdersPage under a locked licence', () => {
     });
     expect(tiles()[0].disabled).toBe(false);
     expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
+  });
+
+  it('keeps a gateway lock on when the refresh says nothing about it, or is throttled', async () => {
+    useLicenceLockStore.getState().report({
+      isAxiosError: true,
+      response: { status: 423, data: { error: 'Locked' } },
+    });
+    await mount();
+
+    // An answer with no hardLock (an older gateway, an error body) must not count as unlocked.
+    gateway.post.mockResolvedValueOnce({});
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(true);
+
+    // 429: the refresh is throttled, nothing was re-evaluated.
+    gateway.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 429, data: {} } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(true);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).not.toBeNull();
+
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: false } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(false);
   });
 
   it('does not let the cloud lifting hide a gateway lock that is still on', async () => {
