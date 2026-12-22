@@ -93,10 +93,17 @@ export interface OutboxWorkerConfig {
   /** Unknown 200 answers a body-contract event may collect before it is quarantined. */
   unknownStatusQuarantineAfter?: number;
   /**
-   * Called once when the cloud answered `snapshotRequired: true` for a row (the caller fetches
+   * Runs for a row the cloud answered with `snapshotRequired: true` (the caller fetches
    * GET /sync/orders/:orderId/snapshot, aggregateId is the order). There is no snapshot fetch
-   * in the gateway yet (snapshot-worker.ts is the SQLite backup), so this is the hook for it.
-   * A throwing hook is logged and never undoes the delivery.
+   * in the gateway yet (snapshot-worker.ts is the SQLite backup), so this is the hook for it,
+   * and NOTHING WIRES IT IN THIS PR (main.ts is untouched; the KDS board branch does).
+   *
+   * The request is persisted in table outbox_snapshot_requests in the same transaction that
+   * settles the row, then the hook runs from the stored request and the request is marked done
+   * when it returns. A throwing hook is logged, never undoes the delivery, and leaves the
+   * request pending: it runs again on the first poll after a restart and then every minute.
+   * With no hook configured the requests just wait in the table. The hook may therefore run
+   * more than once for one request (crash after it returned, before done_at): make it idempotent.
    */
   onSnapshotRequired?: (ctx: SyncAnswerContext) => void | Promise<void>;
   /** Called once per parsed answer, e.g. to write kds_bump_log.sync_result. Same error rule. */
@@ -313,6 +320,20 @@ class DeliveryError extends Error {
   }
 }
 
+interface SnapshotRequestRow {
+  event_id: string;
+  order_id: string;
+  event_type: string;
+  aggregate_type: string;
+  payload: string;
+  status: string;
+  reason: string | null;
+  outcome: string;
+}
+
+/** Pending snapshot requests are replayed on the first poll and then at most this often. */
+const SNAPSHOT_REPLAY_EVERY_MS = 60_000;
+
 /** Upper bound on poll rounds per pollOnce, so one call cannot monopolise the worker. */
 const MAX_DRAIN_ROUNDS = 25;
 
@@ -330,7 +351,7 @@ const DEFAULTS = {
 export class OutboxWorker {
   private db: Database.Database;
   private logger: Logger;
-  private cfg: Required<Omit<OutboxWorkerConfig, 'bodyContractEventTypes'>>;
+  private cfg: Required<Omit<OutboxWorkerConfig, 'bodyContractEventTypes' | 'onSnapshotRequired'>>;
   private bodyContractTypes: ReadonlySet<string>;
   private fetchFn: FetchLike;
   private running = false;
@@ -338,6 +359,8 @@ export class OutboxWorker {
   private polling = false;
   /** So the "not paired" error below is loud but logged once per process, not once per row. */
   private warnedMissingCredential = false;
+  private snapshotHook: ((ctx: SyncAnswerContext) => void | Promise<void>) | undefined;
+  private nextSnapshotReplayAt = 0;
 
   constructor(
     db: Database.Database,
@@ -369,10 +392,27 @@ export class OutboxWorker {
         1,
         config.unknownStatusQuarantineAfter ?? DEFAULTS.unknownStatusQuarantineAfter
       ),
-      onSnapshotRequired: config.onSnapshotRequired ?? (() => undefined),
       onSyncAnswer: config.onSyncAnswer ?? (() => undefined),
     };
+    this.snapshotHook = config.onSnapshotRequired;
     this.bodyContractTypes = new Set(config.bodyContractEventTypes ?? KDS_SYNC_EVENT_TYPES);
+    // Created here, not in schema.sql: schema.sql only runs on a SCHEMA_VERSION bump, and this
+    // branch must not take a version number another branch (the KDS board, v29) already holds.
+    // IF NOT EXISTS makes it idempotent on every start, old databases included.
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS outbox_snapshot_requests (
+         event_id TEXT PRIMARY KEY,
+         order_id TEXT NOT NULL,
+         event_type TEXT NOT NULL,
+         aggregate_type TEXT NOT NULL,
+         payload TEXT NOT NULL,
+         status TEXT NOT NULL,
+         reason TEXT,
+         outcome TEXT NOT NULL,
+         requested_at TEXT NOT NULL,
+         done_at TEXT
+       )`
+    );
   }
 
   start(): void {
@@ -415,6 +455,12 @@ export class OutboxWorker {
     this.polling = true;
     const attempted = new Set<string>();
     try {
+      // First poll after a start, then at most once a minute: pending snapshot requests whose
+      // hook failed or never ran (a crash after processed_at) are run again.
+      if (this.snapshotHook && Date.now() >= this.nextSnapshotReplayAt) {
+        this.nextSnapshotReplayAt = Date.now() + SNAPSHOT_REPLAY_EVERY_MS;
+        await this.replaySnapshotRequests();
+      }
       for (let round = 0; round < MAX_DRAIN_ROUNDS; round++) {
         const settled = await this.processBatch(attempted);
         if (settled === 0) break;
@@ -589,13 +635,20 @@ export class OutboxWorker {
 
       // 2xx (including a replayed/already-applied 200 "duplicate" ack) => delivered.
       // Conditional on processed_at IS NULL so a row already marked delivered by a
-      // previous (e.g. concurrent) attempt is never double-processed.
-      const result = this.db
-        .prepare(
-          `UPDATE outbox SET processed_at = ?, last_error = NULL, ${CLEAR_EMPLOYEE_ASSERTION_SQL}
-           WHERE id = ? AND processed_at IS NULL`
-        )
-        .run(nowIso, message.id);
+      // previous (e.g. concurrent) attempt is never double-processed. A snapshot request the
+      // answer carries is stored in the same transaction, so no crash can lose it.
+      const result = this.db.transaction(() => {
+        const r = this.db
+          .prepare(
+            `UPDATE outbox SET processed_at = ?, last_error = NULL, ${CLEAR_EMPLOYEE_ASSERTION_SQL}
+             WHERE id = ? AND processed_at IS NULL`
+          )
+          .run(nowIso, message.id);
+        if (r.changes > 0 && answer?.snapshotRequired) {
+          this.saveSnapshotRequest(message, answer, 'delivered', nowIso);
+        }
+        return r;
+      })();
 
       if (result.changes > 0) {
         this.logger.info({ messageId: message.id }, 'Outbox message delivered');
@@ -696,7 +749,7 @@ export class OutboxWorker {
     reason: string,
     nowIso: string
   ): Promise<DeliveryOutcome> {
-    this.deadLetter(message, `${QUARANTINE_PREFIX}${reason}`, nowIso);
+    this.deadLetter(message, `${QUARANTINE_PREFIX}${reason}`, nowIso, answer);
     await this.notify(message, payload, answer, 'rejected');
     return 'dead-lettered';
   }
@@ -711,7 +764,8 @@ export class OutboxWorker {
     this.deadLetter(
       message,
       `Rejected by the cloud: ${answer.reason ?? 'no reason given'}`,
-      nowIso
+      nowIso,
+      answer
     );
     await this.notify(message, payload, answer, 'rejected');
     return 'dead-lettered';
@@ -736,12 +790,99 @@ export class OutboxWorker {
     };
     try {
       await this.cfg.onSyncAnswer(ctx);
-      if (answer.snapshotRequired && outcome !== 'held-licence') {
-        await this.cfg.onSnapshotRequired(ctx);
-      }
     } catch (error) {
       this.logger.error({ err: error, messageId: message.id }, 'Sync answer hook failed');
     }
+    // After the answer hook, so a hook that throws never skips the snapshot.
+    if (answer.snapshotRequired && outcome !== 'held-licence') {
+      await this.runSnapshotRequest(message.id);
+    }
+  }
+
+  /**
+   * The snapshot request is written down BEFORE anyone is told (same transaction as the
+   * settled row), then the hook runs from the stored request and marks it done. A crash or a
+   * failing hook leaves it pending; replaySnapshotRequests runs it again at the next poll
+   * window or start. Without a configured hook requests simply wait in the table.
+   */
+  private saveSnapshotRequest(
+    message: OutboxRow,
+    answer: SyncAnswer,
+    outcome: SyncAnswerContext['outcome'],
+    nowIso: string
+  ): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO outbox_snapshot_requests
+           (event_id, order_id, event_type, aggregate_type, payload, status, reason, outcome, requested_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        message.id,
+        message.aggregate_id,
+        message.event_type,
+        message.aggregate_type,
+        message.payload,
+        answer.status,
+        answer.reason ?? null,
+        outcome,
+        nowIso
+      );
+  }
+
+  private async runSnapshotRequest(eventId: string): Promise<void> {
+    const hook = this.snapshotHook;
+    if (!hook) return;
+    try {
+      const req = this.db
+        .prepare('SELECT * FROM outbox_snapshot_requests WHERE event_id = ? AND done_at IS NULL')
+        .get(eventId) as SnapshotRequestRow | undefined;
+      if (!req) return;
+      let payload: unknown = null;
+      try {
+        payload = JSON.parse(req.payload);
+      } catch {
+        // the hook gets null; the request is about the order id
+      }
+      await hook({
+        eventId: req.event_id,
+        eventType: req.event_type,
+        aggregateType: req.aggregate_type,
+        aggregateId: req.order_id,
+        payload,
+        status: req.status,
+        reason: req.reason ?? undefined,
+        snapshotRequired: true,
+        outcome: req.outcome as SyncAnswerContext['outcome'],
+      });
+      this.db
+        .prepare(
+          'UPDATE outbox_snapshot_requests SET done_at = ? WHERE event_id = ? AND done_at IS NULL'
+        )
+        .run(new Date().toISOString(), eventId);
+    } catch (error) {
+      this.logger.error(
+        { err: error, eventId },
+        'Snapshot request hook failed; the request stays pending and is retried'
+      );
+    }
+  }
+
+  /** Runs every pending snapshot request again, oldest first (start, and after a failed hook). */
+  async replaySnapshotRequests(): Promise<void> {
+    if (!this.snapshotHook) return;
+    let ids: Array<{ event_id: string }>;
+    try {
+      ids = this.db
+        .prepare(
+          'SELECT event_id FROM outbox_snapshot_requests WHERE done_at IS NULL ORDER BY requested_at, rowid'
+        )
+        .all() as Array<{ event_id: string }>;
+    } catch (error) {
+      this.logger.error({ err: error }, 'Failed to read pending snapshot requests');
+      return;
+    }
+    for (const { event_id } of ids) await this.runSnapshotRequest(event_id);
   }
 
   private recordFailure(
@@ -808,13 +949,24 @@ export class OutboxWorker {
     return capped / 2 + (capped / 2) * this.cfg.random();
   }
 
-  private deadLetter(message: OutboxRow, reason: string, nowIso: string): void {
-    this.db
-      .prepare(
-        `UPDATE outbox SET last_error = ?, dead_lettered_at = ?, ${CLEAR_EMPLOYEE_ASSERTION_SQL}
-         WHERE id = ? AND processed_at IS NULL`
-      )
-      .run(reason, nowIso, message.id);
+  private deadLetter(
+    message: OutboxRow,
+    reason: string,
+    nowIso: string,
+    /** The cloud's answer, when it asked for a snapshot: stored in the same transaction. */
+    answer?: SyncAnswer
+  ): void {
+    this.db.transaction(() => {
+      const r = this.db
+        .prepare(
+          `UPDATE outbox SET last_error = ?, dead_lettered_at = ?, ${CLEAR_EMPLOYEE_ASSERTION_SQL}
+           WHERE id = ? AND processed_at IS NULL`
+        )
+        .run(reason, nowIso, message.id);
+      if (r.changes > 0 && answer?.snapshotRequired) {
+        this.saveSnapshotRequest(message, answer, 'rejected', nowIso);
+      }
+    })();
     this.logger.error(
       { messageId: message.id, eventType: message.event_type },
       `Outbox message dead-lettered: ${reason}`
