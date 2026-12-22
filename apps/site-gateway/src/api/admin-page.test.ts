@@ -213,6 +213,14 @@ describe('the served page', () => {
     expect(js).not.toMatch(/setCloudMsg\('Unesite/);
   });
 
+  it('shows the allow-list warning only when the status carries one', async () => {
+    const html = await get('/admin');
+    expect(html).toMatch(/id="cloud-lock-warning"[^>]*\shidden/);
+    const js = await get('/admin/app.js');
+    expect(js).toContain('s.hardLockAllowlistWarning');
+    expect(js).toMatch(/lockWarn\.hidden = !s\.hardLockAllowlistWarning/);
+  });
+
   it('serves a script that parses', async () => {
     const js = await get('/admin/app.js');
     expect(() => new Function(js)).not.toThrow();
