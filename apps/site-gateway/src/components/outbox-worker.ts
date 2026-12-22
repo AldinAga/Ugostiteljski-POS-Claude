@@ -2,6 +2,12 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from './outbox-bearer.js';
 import { inFlightWork } from '../core/in-flight.js';
+import {
+  HELD_PREFIX,
+  KDS_SYNC_EVENT_TYPES,
+  QUARANTINE_PREFIX,
+  earlierBlocksSql,
+} from './outbox-lanes.js';
 
 /**
  * Real transactional-outbox delivery worker.
@@ -84,6 +90,8 @@ export interface OutboxWorkerConfig {
   bodyContractEventTypes?: Iterable<string>;
   /** How long a licence-held event waits before it is sent again (jittered to 50-100%). */
   licenceHoldMs?: number;
+  /** Unknown 200 answers a body-contract event may collect before it is quarantined. */
+  unknownStatusQuarantineAfter?: number;
   /**
    * Called once when the cloud answered `snapshotRequired: true` for a row (the caller fetches
    * GET /sync/orders/:orderId/snapshot, aggregateId is the order). There is no snapshot fetch
@@ -97,11 +105,7 @@ export interface OutboxWorkerConfig {
 
 export type FetchLike = typeof fetch;
 
-/** The event types of the KDS offline sync contract (#314). */
-export const KDS_SYNC_EVENT_TYPES: readonly string[] = [
-  'kds.item.bumped.offline',
-  'order.status_changed.offline',
-];
+export { KDS_SYNC_EVENT_TYPES };
 
 export interface SyncAnswerContext {
   eventId: string;
@@ -148,14 +152,75 @@ export function parseSyncAnswer(text: string): SyncAnswer | null {
   }
 }
 
-/** The contract answers a lapsed licence as rejected/licence_blocked; `licence` is accepted too. */
+/**
+ * Why the cloud refuses while the licence is not valid. `licence_blocked` is the contract's
+ * form (and the new 402 body code, #341); the other two are the LicenceGuard's older 402 codes.
+ * Accepted in a 200 body's `reason` and in a 402 body's `code` or `reason`.
+ */
+const LICENCE_REASONS = new Set([
+  'licence_blocked',
+  'subscription_expired',
+  'no_entitlement',
+  'licence',
+]);
+
+/** A 200 answer that only says "not while the licence is invalid": hold, never reject. */
 function isLicenceHold(answer: SyncAnswer): boolean {
-  return (
-    answer.status === 'licence' ||
-    (answer.status === 'rejected' &&
-      (answer.reason === 'licence_blocked' || answer.reason === 'licence'))
-  );
+  if (answer.status === 'licence') return true;
+  if (DELIVERED_STATUSES.has(answer.status)) return false;
+  return answer.reason !== undefined && LICENCE_REASONS.has(answer.reason);
 }
+
+/**
+ * HOLD for an HTTP error answer of a KDS event: LicenceGuard's 402 with a licence code (old
+ * body {statusCode, message, code} or new {code:'licence_blocked', reason}), or 423 Locked.
+ * Without this the 402 envelope would count as a cloud refusal and dead-letter the event after
+ * three tries, which is exactly the loss a hold exists to prevent.
+ */
+function licenceHoldFromHttp(httpStatus: number, body: string): SyncAnswer | null {
+  if (httpStatus !== 402 && httpStatus !== 423) return null;
+  let candidates: unknown[] = [];
+  try {
+    const parsed = JSON.parse(body) as { code?: unknown; reason?: unknown } | null;
+    if (parsed && typeof parsed === 'object') candidates = [parsed.code, parsed.reason];
+  } catch {
+    // not JSON: only the status can speak
+  }
+  const known = candidates.find(
+    (c): c is string => typeof c === 'string' && LICENCE_REASONS.has(c)
+  );
+  if (httpStatus === 402 && !known) return null; // some other 402: today's classification
+  return { status: 'rejected', reason: known ?? 'licence_blocked', snapshotRequired: false };
+}
+
+/** Largest response body the worker reads; the rest is dropped (a runaway proxy page, say). */
+const MAX_BODY_BYTES = 16 * 1024;
+
+async function readBoundedText(response: Response): Promise<string> {
+  try {
+    if (!response.body) return (await response.text()).slice(0, MAX_BODY_BYTES);
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (total < MAX_BODY_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.length;
+    }
+    await reader.cancel().catch(() => undefined);
+    // A multibyte character cut at the limit decodes to U+FFFD, never throws.
+    return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, MAX_BODY_BYTES));
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * `rejected` reasons that say "not yet" rather than "never": the order or its base revision
+ * has not reached the cloud, like a 404. Retried with ordinary backoff, never lost.
+ */
+const RETRYABLE_REJECTION_REASONS = new Set(['order_not_found', 'stale_base_revision']);
 
 interface OutboxRow {
   id: string;
@@ -259,6 +324,7 @@ const DEFAULTS = {
   retryMaxMs: 300000,
   requestTimeoutMs: 10000,
   licenceHoldMs: 60000,
+  unknownStatusQuarantineAfter: 10,
 };
 
 export class OutboxWorker {
@@ -299,6 +365,10 @@ export class OutboxWorker {
       requestTimeoutMs: config.requestTimeoutMs ?? DEFAULTS.requestTimeoutMs,
       random: config.random ?? Math.random,
       licenceHoldMs: config.licenceHoldMs ?? DEFAULTS.licenceHoldMs,
+      unknownStatusQuarantineAfter: Math.max(
+        1,
+        config.unknownStatusQuarantineAfter ?? DEFAULTS.unknownStatusQuarantineAfter
+      ),
       onSnapshotRequired: config.onSnapshotRequired ?? (() => undefined),
       onSyncAnswer: config.onSyncAnswer ?? (() => undefined),
     };
@@ -367,12 +437,7 @@ export class OutboxWorker {
             AND o.dead_lettered_at IS NULL
             AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?)
             AND NOT EXISTS (
-              SELECT 1 FROM outbox earlier
-              WHERE earlier.aggregate_type = o.aggregate_type
-                AND earlier.aggregate_id = o.aggregate_id
-                AND earlier.processed_at IS NULL
-                AND earlier.dead_lettered_at IS NULL
-                AND earlier.rowid < o.rowid
+              SELECT 1 FROM outbox earlier WHERE ${earlierBlocksSql('o', 'earlier')}
             )
           ORDER BY o.rowid ASC
           LIMIT ?
@@ -473,7 +538,11 @@ export class OutboxWorker {
       }
 
       if (!response.ok) {
-        const text = await response.text().catch(() => '');
+        const text = await readBoundedText(response);
+        if (this.bodyContractTypes.has(message.event_type)) {
+          const hold = licenceHoldFromHttp(response.status, text);
+          if (hold) return this.holdForLicence(message, payload, hold);
+        }
         throw new DeliveryError(
           `Cloud sync endpoint returned ${response.status}: ${text}`,
           response.status,
@@ -483,7 +552,7 @@ export class OutboxWorker {
 
       let answer: SyncAnswer | null = null;
       if (this.bodyContractTypes.has(message.event_type)) {
-        const text = await response.text().catch(() => '');
+        const text = await readBoundedText(response);
         answer = parseSyncAnswer(text);
         if (
           !answer ||
@@ -494,16 +563,28 @@ export class OutboxWorker {
           )
         ) {
           // Never read an unknown or missing verdict as success: keep the row, say why.
-          // Status 200 classifies as retryable, so the row backs off and is tried again.
-          throw new DeliveryError(
-            `Cloud answered 200 without a recognised sync status: ${boundText(text)}`,
-            200,
-            text
-          );
+          return this.recordUnknownAnswer(message, text);
         }
         if (isLicenceHold(answer)) return this.holdForLicence(message, payload, answer);
-        if (answer.status === 'rejected')
+        if (answer.status === 'rejected') {
+          if (!answer.reason) {
+            return this.quarantine(
+              message,
+              payload,
+              answer,
+              'the cloud rejected the event without saying why',
+              nowIso
+            );
+          }
+          if (RETRYABLE_REJECTION_REASONS.has(answer.reason)) {
+            return this.recordFailure(
+              message,
+              `Cloud rejected the event for now (${answer.reason}); will be sent again`,
+              'retryable'
+            );
+          }
           return this.rejectPermanently(message, payload, answer, nowIso);
+        }
       }
 
       // 2xx (including a replayed/already-applied 200 "duplicate" ack) => delivered.
@@ -537,8 +618,13 @@ export class OutboxWorker {
   /**
    * The cloud refused only because the licence is not valid right now. Not delivered, not
    * failed, not dead-lettered: the row stays queued with a visible reason and is sent again
-   * after licenceHoldMs, when the licence may have been renewed. Rows behind it for the same
-   * aggregate wait (the FIFO query); other aggregates are unaffected.
+   * after licenceHoldMs, when the licence may have been renewed. Only later rows of the same
+   * KDS lane wait (outbox-lanes.ts); payments of the order and other aggregates are unaffected.
+   *
+   * A hold is not a failure: retry_count and rejection_count stay untouched, so a long expiry
+   * never trips the stuck alarm or inflates the backoff that applies once the licence is back.
+   * The hold itself is the `Held: ` prefix of last_error plus next_attempt_at, which survive a
+   * restart; outbox-status reports such rows as `held`, separately from stuck.
    */
   private async holdForLicence(
     message: OutboxRow,
@@ -549,11 +635,11 @@ export class OutboxWorker {
     const nextAttemptAt = new Date(Date.now() + wait).toISOString();
     this.db
       .prepare(
-        `UPDATE outbox SET retry_count = retry_count + 1, last_error = ?, next_attempt_at = ?
+        `UPDATE outbox SET last_error = ?, next_attempt_at = ?
          WHERE id = ? AND processed_at IS NULL`
       )
       .run(
-        `Held: the cloud refused while the licence is not valid (${answer.reason ?? answer.status}); will be sent again`,
+        `${HELD_PREFIX}the cloud refused while the licence is not valid (${answer.reason ?? answer.status}); will be sent again`,
         nextAttemptAt,
         message.id
       );
@@ -563,6 +649,56 @@ export class OutboxWorker {
     );
     await this.notify(message, payload, answer, 'held-licence');
     return 'retry';
+  }
+
+  /**
+   * An answer the contract does not define. Retried with backoff (a proxy page or a newer cloud
+   * may heal), but each one counts as a refusal; at unknownStatusQuarantineAfter the row is
+   * quarantined: dead-lettered with a `Quarantine: ` reason so the admin page shows it, instead
+   * of being retried forever. Only this row leaves the queue; its lane followers move on.
+   */
+  private recordUnknownAnswer(message: OutboxRow, text: string): DeliveryOutcome {
+    const nextRejections = message.rejection_count + 1;
+    if (nextRejections >= this.cfg.unknownStatusQuarantineAfter) {
+      this.db
+        .prepare(
+          `UPDATE outbox
+           SET retry_count = ?, rejection_count = ?, last_error = ?, dead_lettered_at = ?,
+               ${CLEAR_EMPLOYEE_ASSERTION_SQL}
+           WHERE id = ? AND processed_at IS NULL`
+        )
+        .run(
+          message.retry_count + 1,
+          nextRejections,
+          `${QUARANTINE_PREFIX}Unknown status from the cloud after ${nextRejections} answers: ${boundText(text)}`,
+          new Date().toISOString(),
+          message.id
+        );
+      this.logger.error(
+        { messageId: message.id, eventType: message.event_type },
+        'Outbox message quarantined: the cloud keeps answering with an unknown status'
+      );
+      return 'dead-lettered';
+    }
+    return this.recordFailure(
+      message,
+      `Cloud answered 200 without a recognised sync status: ${boundText(text)}`,
+      'retryable',
+      1
+    );
+  }
+
+  /** Dead-letter with an alarm: the reason starts with `Quarantine: ` (outbox-status counts it). */
+  private async quarantine(
+    message: OutboxRow,
+    payload: unknown,
+    answer: SyncAnswer,
+    reason: string,
+    nowIso: string
+  ): Promise<DeliveryOutcome> {
+    this.deadLetter(message, `${QUARANTINE_PREFIX}${reason}`, nowIso);
+    await this.notify(message, payload, answer, 'rejected');
+    return 'dead-lettered';
   }
 
   /** A final "no" about the event itself: terminal, reason kept, never sent again, never deleted. */
@@ -611,10 +747,13 @@ export class OutboxWorker {
   private recordFailure(
     message: OutboxRow,
     errorMessage: string,
-    failureClass: DeliveryFailureClass
+    failureClass: DeliveryFailureClass,
+    /** Refusals to count although the class is retryable (unknown 200 answers). */
+    extraRejections = 0
   ): DeliveryOutcome {
     const nextRetryCount = message.retry_count + 1;
-    const nextRejectionCount = message.rejection_count + (failureClass === 'rejected' ? 1 : 0);
+    const nextRejectionCount =
+      message.rejection_count + (failureClass === 'rejected' ? 1 : extraRejections);
 
     if (failureClass === 'rejected' && nextRejectionCount >= this.cfg.deadLetterAfterRejections) {
       this.db
