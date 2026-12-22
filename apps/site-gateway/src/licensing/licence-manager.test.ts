@@ -333,12 +333,20 @@ describe('fiscalization under a hard lock', () => {
 
   // The owner's decision: a bill already open can still be paid and closed under a lock. These are
   // the real routes, sent the way the till sends them, with no X-Action header to lean on.
-  it.each([
-    ['taking a payment', '/orders/o-1/payments', '/orders/:id/payments'],
-    ['closing the bill', '/api/backend/orders/o-1/close', '/api/backend/orders/:id/close'],
-  ])('%s on an open bill stays allowed', async (_name, url, pattern) => {
-    const { status } = await lockedAnswer('POST', url, { routePattern: pattern });
+  // The till pays through the gateway (POST /orders/:id/payments); cloud-api's POST /orders/:id/close
+  // is never called by it, so it is not on the route table and stays locked (hard-lock.ts).
+  it('taking a payment on an open bill stays allowed', async () => {
+    const { status } = await lockedAnswer('POST', '/orders/o-1/payments', {
+      routePattern: '/orders/:id/payments',
+    });
     expect(status).toBe(0);
+  });
+
+  it('closing a bill through the cloud route is not on the route table and stays locked', async () => {
+    const { status } = await lockedAnswer('POST', '/api/backend/orders/o-1/close', {
+      routePattern: '/api/backend/orders/:id/close',
+    });
+    expect(status).toBe(423);
   });
 
   it('a locked gateway keeps sending an accepted document, says so, and refuses a new one with 423', async () => {
