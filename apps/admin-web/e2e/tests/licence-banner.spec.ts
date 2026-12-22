@@ -84,8 +84,8 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: 'EXPIRED',
-    status: { ...base, state: 'EXPIRED', currentPeriodEnd: fromNow(-20) },
-    text: 'Licenca je istekla. Rad je ograničen.',
+    status: { ...base, state: 'EXPIRED', reason: 'expired', currentPeriodEnd: fromNow(-20) },
+    text: 'Licenca je istekla. Pregled radi, izmene su zaključane.',
     role: 'alert',
     tone: /bg-red-100/,
     dismissible: false,
@@ -95,10 +95,11 @@ const SCENARIOS: Scenario[] = [
     status: {
       ...base,
       state: 'EXPIRED',
+      reason: 'expired',
       currentPeriodEnd: fromNow(-90),
       graceUntil: fromNow(-60),
     },
-    text: 'Licenca je istekla. Rad je ograničen.',
+    text: 'Licenca je istekla. Pregled radi, izmene su zaključane.',
     role: 'alert',
     tone: /bg-red-100/,
     dismissible: false,
