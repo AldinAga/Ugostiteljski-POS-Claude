@@ -30,6 +30,8 @@ const READABLE_AFTER_EXPIRY: Record<string, string> = {
     'the till closes an existing bill that was paid in full (the claim refuses an unpaid one; service refuses draft and force-close)',
   'POST /payments':
     'the till takes the money for an existing bill, sent or not (service refuses draft: a new bill is new work)',
+  'GET /guest/orders/:id/status': 'the guest keeps seeing the status of the order they placed',
+  'GET /guest/requests': 'the guest keeps seeing the requests they already made',
   'GET /areas': 'the till draws the room/zone map to find the open bills',
   'GET /areas/:id': 'the till opens one area of the map',
   'GET /locations': 'the till names its location (receipts, shift)',

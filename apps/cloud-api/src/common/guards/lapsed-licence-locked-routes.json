@@ -52,8 +52,6 @@
     "GET /employees/:id/roles",
     "GET /fiscal/storno-approval-threshold",
     "GET /guest-requests",
-    "GET /guest/orders/:id/status",
-    "GET /guest/requests",
     "GET /inventory/movements",
     "GET /inventory/products",
     "GET /inventory/products/:id",
