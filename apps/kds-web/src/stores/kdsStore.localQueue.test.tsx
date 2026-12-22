@@ -111,6 +111,96 @@ describe('bump kroz lokalni red gateway-a', () => {
     expect(statusOf('i1')).toBe('preparing');
   });
 
+  it('202: before, at and after the answer the tap stands, with no rollback', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    let answer!: (v: BumpResponse) => void;
+    bump.mockReturnValue(new Promise<BumpResponse>((resolve) => (answer = resolve)));
+    const pending = useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+
+    // In flight: optimistic status, one pending entry, nothing queued yet.
+    let st = useKDSStore.getState();
+    expect(statusOf('i1')).toBe('preparing');
+    expect(st.bumpingIds).toEqual(['i1']);
+    expect(st.pendingBumps).toEqual({ i1: { to: 'preparing', from: 'sent' } });
+    expect(st.queuedBumps).toEqual({});
+
+    answer(queued);
+    await pending;
+    st = useKDSStore.getState();
+    expect(statusOf('i1')).toBe('preparing');
+    expect(st.bumpingIds).toEqual([]);
+    expect(st.pendingBumps).toEqual({});
+    expect(st.queuedBumps).toEqual({ i1: { to: 'preparing', at: expect.any(Number) } });
+
+    // Two older snapshots in a row: the queued status holds through both.
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    expect(statusOf('i1')).toBe('preparing');
+    expect(Object.keys(useKDSStore.getState().queuedBumps)).toEqual(['i1']);
+  });
+
+  it('202: a held status says it waits for the cloud, it is not shown as confirmed', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockResolvedValue(queued);
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    renderStation();
+
+    act(() => useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')]))));
+    const row = screen.getByText('Jelo i1').closest('[data-status]');
+    expect(row).toHaveAttribute('data-status', 'preparing');
+    expect(row).toHaveTextContent('čeka oblak');
+  });
+
+  it("202: the gateway's own unconfirmed status does not release the hold", async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockResolvedValue(queued);
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+
+    // The gateway's board: its local status, still waiting for the cloud.
+    useKDSStore
+      .getState()
+      .setBoard(board(order('o1', [item('i1', 'preparing', { pendingSync: true })])));
+    expect(Object.keys(useKDSStore.getState().queuedBumps)).toEqual(['i1']);
+    // Then the cloud's older snapshot (proxy WS): the item must not jump back.
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    expect(statusOf('i1')).toBe('preparing');
+  });
+
+  it('202: a board with pendingSync and an older status does not undo the tap', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockResolvedValue(queued);
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+
+    useKDSStore
+      .getState()
+      .setBoard(board(order('o1', [item('i1', 'sent', { pendingSync: true })])));
+    expect(statusOf('i1')).toBe('preparing');
+  });
+
+  it('202 then the cloud refuses (syncFailed): the hold goes, the board and its mark show', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockResolvedValue(queued);
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    renderStation();
+
+    act(() =>
+      useKDSStore
+        .getState()
+        .setBoard(
+          board(
+            order('o1', [
+              item('i1', 'sent', { syncFailed: true, syncFailedReason: 'item_cancelled' }),
+            ])
+          )
+        )
+    );
+    expect(useKDSStore.getState().queuedBumps).toEqual({});
+    const row = screen.getByText('Jelo i1').closest('[data-status]');
+    expect(row).toHaveAttribute('data-status', 'sent');
+    expect(row).toHaveTextContent('Oblak je odbio: stavka je otkazana');
+    expect(row).not.toHaveTextContent('čeka oblak');
+  });
+
   it('202: lets go once the board shows the same or a further status', async () => {
     useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
     bump.mockResolvedValue(queued);

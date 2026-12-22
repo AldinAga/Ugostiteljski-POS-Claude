@@ -245,9 +245,8 @@ export const OrderCard = memo(
             ) : (
               <span className={styles.orderNumber}>#{order.orderNumber}</span>
             )}
-            <span className={styles.table}>
-              {order.tableName ?? `Sto ${order.guestCount ?? '?'}`}
-            </span>
+            {/* Only the table the board names: the guest count is no table number. */}
+            {order.tableName && <span className={styles.table}>{order.tableName}</span>}
           </div>
           <div className={styles.headerRight}>
             {urgent && <span className={styles.urgentBadge}>URGENTNO</span>}

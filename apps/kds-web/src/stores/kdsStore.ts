@@ -246,27 +246,37 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // A bump the gateway queued holds the same way until the board catches up. It goes first, so
     // a later failed bump rolls back to the queued status, never below what the gateway accepted.
     const now = Date.now();
-    const liveIds = new Set(board.orders.flatMap((o) => o.items.map((i) => i.id)));
+    const boardItems = board.orders.flatMap((o) => [...o.items, ...(o.readyItems ?? [])]);
     const queuedBumps = Object.fromEntries(
       Object.entries(prev.queuedBumps).filter(
-        ([id, q]) => liveIds.has(id) && now - q.at < QUEUED_BUMP_HOLD_MS
+        ([id, q]) => boardItems.some((i) => i.id === id) && now - q.at < QUEUED_BUMP_HOLD_MS
       )
     );
+    // Released when the cloud refused it (the board's status and mark win), or when the board shows
+    // the target or further as confirmed. A status the gateway itself still marks pendingSync is
+    // not the cloud's: the cloud's next older snapshot would make the item jump back.
+    for (const i of boardItems) {
+      const queued = queuedBumps[i.id];
+      if (
+        queued &&
+        (i.syncFailed || (!i.pendingSync && STATUS_RANK[i.status] >= STATUS_RANK[queued.to]))
+      )
+        delete queuedBumps[i.id];
+    }
     const orders = board.orders.map((o) => ({
       ...o,
       items: o.items.map((i) => {
-        let status = i.status;
+        let item = i;
         const queued = queuedBumps[i.id];
-        if (queued) {
-          if (STATUS_RANK[status] >= STATUS_RANK[queued.to]) delete queuedBumps[i.id];
-          else status = queued.to;
-        }
+        // Held over an older status: say it still waits for the cloud, never show it as confirmed.
+        if (queued && STATUS_RANK[i.status] < STATUS_RANK[queued.to])
+          item = { ...i, status: queued.to, pendingSync: true };
         const pending = pendingBumps[i.id];
         if (pending) {
-          pendingBumps[i.id] = { ...pending, from: status };
-          status = pending.to;
+          pendingBumps[i.id] = { ...pending, from: item.status };
+          item = { ...item, status: pending.to };
         }
-        return status === i.status ? i : { ...i, status };
+        return item;
       }),
     }));
     const sorted = sortOrders(orders);
