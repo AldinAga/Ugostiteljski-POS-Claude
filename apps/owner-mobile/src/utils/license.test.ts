@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest';
+import { THEME_CONFIG } from '../constants';
+import { contrastRatio } from './contrast';
+import {
+  buildLicenseView,
+  daysLeft,
+  toneColorKey,
+  warningLevel,
+  type BannerTone,
+  type LicenseStatus,
+} from './license';
+
+const NOW = new Date('2026-12-20T10:00:00Z');
+const base: LicenseStatus = {
+  state: 'VALID',
+  currentPeriodEnd: '2027-06-01T00:00:00Z',
+  graceUntil: null,
+  modules: ['orders'],
+  limits: { locations: 3 },
+  usage: { locations: 2 },
+};
+// exactly `n` whole days after NOW
+const endIn = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString();
+const view = (over: Partial<LicenseStatus>) => buildLicenseView({ ...base, ...over }, NOW);
+
+describe('daysLeft', () => {
+  it('rounds up and is 0 once passed', () => {
+    expect(daysLeft(endIn(14), NOW)).toBe(14);
+    expect(daysLeft(new Date(NOW.getTime() + 3 * 3_600_000).toISOString(), NOW)).toBe(1);
+    expect(daysLeft(NOW.toISOString(), NOW)).toBe(0);
+    expect(daysLeft(new Date(NOW.getTime() - 1000).toISOString(), NOW)).toBe(0);
+  });
+  it('is null for missing or garbage dates', () => {
+    expect(daysLeft(null, NOW)).toBeNull();
+    expect(daysLeft('nope', NOW)).toBeNull();
+  });
+});
+
+describe('warningLevel edges', () => {
+  it.each([
+    [15, 'none'],
+    [14, 'd14'],
+    [8, 'd14'],
+    [7, 'd7'],
+    [2, 'd7'],
+    [1, 'd1'],
+    [0, 'expired'],
+    [-1, 'expired'],
+  ] as const)('%i days -> %s', (days, level) => {
+    expect(warningLevel(days)).toBe(level);
+  });
+});
+
+describe('banner per threshold', () => {
+  it('has a different tone and title at 14, 7 and 1 day', () => {
+    const b = [14, 7, 1].map((d) => view({ currentPeriodEnd: endIn(d) }).banner);
+    expect(b.map((x) => x?.tone)).toEqual(['notice', 'urgent', 'critical']);
+    expect(b[0]?.title).toBe('Licenca ističe za 14 dana');
+    expect(b[1]?.title).toBe('Licenca ističe za 7 dana');
+    expect(b[2]?.title).toBe('Licenca ističe sutra');
+    expect(view({ currentPeriodEnd: endIn(15) }).banner).toBeNull();
+  });
+});
+
+describe('expired licence', () => {
+  it('VALID with a past date stays what the server said (the phone clock is not the source of truth)', () => {
+    const v = view({ currentPeriodEnd: endIn(-1) });
+    expect(v.active).toBe(true);
+    expect(v.statusLabel).toBe('Licenca je aktivna');
+    expect(v.banner).toBeNull();
+    expect(v.modules).toEqual(['orders']);
+  });
+
+  it('server EXPIRED wins over a future date', () => {
+    const v = view({ state: 'EXPIRED' });
+    expect(v.active).toBe(false);
+    expect(v.banner?.tone).toBe('expired');
+    expect(v.modules).toEqual([]);
+  });
+
+  it('GRACE says so and shows the grace date, not "active"', () => {
+    const v = view({ state: 'GRACE', graceUntil: '2027-01-07T12:00:00Z' });
+    expect(v.active).toBe(false);
+    expect(v.statusLabel).toBe('Prelazni rok');
+    expect(v.banner?.message).toContain('do 07.01.2027.');
+  });
+
+  it('NONE is stated as no licence', () => {
+    const v = view({ state: 'NONE', currentPeriodEnd: null, modules: [], limits: {} });
+    expect(v.statusLabel).toBe('Nema licence');
+    expect(v.active).toBe(false);
+  });
+});
+
+describe('unknown or malformed server state', () => {
+  const unknown = (over: object) => buildLicenseView(over as LicenseStatus, NOW);
+  it.each([{ state: 'SUSPENDED' }, {}, { state: '' }, { state: 'valid' }, { state: null }])(
+    'never reads as active: %j',
+    (body) => {
+      const v = unknown({ ...body, currentPeriodEnd: endIn(30), modules: ['orders'] });
+      expect(v.known).toBe(false);
+      expect(v.active).toBe(false);
+      expect(v.statusLabel).toBe('Stanje licence trenutno nije poznato');
+      expect(v.banner).toBeNull();
+      expect(v.modules).toEqual([]);
+    }
+  );
+  it('a body without modules or limits does not throw', () => {
+    const v = unknown({ state: 'VALID' });
+    expect(v.modules).toEqual([]);
+    expect(v.limits).toEqual([]);
+    expect(v.active).toBe(true);
+  });
+});
+
+describe('modules and limits', () => {
+  it('shows an unknown module key raw, next to a known one, without dropping it', () => {
+    expect(view({ modules: ['orders', 'xyz_future'] }).modules).toEqual(['orders', 'xyz_future']);
+  });
+
+  it('known limit keys get Serbian names, unknown keys stay raw, null is unlimited', () => {
+    const v = view({
+      limits: { locations: 3, devices: null, seats_x: 9 },
+      usage: { locations: 2 },
+    });
+    expect(v.limits).toEqual([
+      { key: 'locations', label: 'Lokacije', text: '2 od 3' },
+      { key: 'devices', label: 'Uređaji', text: 'bez ograničenja' },
+      { key: 'seats_x', label: 'seats_x', text: 'najviše 9' },
+    ]);
+  });
+
+  it('unknown expiry is stated, not invented', () => {
+    const v = view({ currentPeriodEnd: null });
+    expect(v.expiryText).toBe('Datum isteka nije poznat');
+    expect(v.banner).toBeNull();
+  });
+});
+
+describe('contrast in both themes', () => {
+  const tones: BannerTone[] = ['notice', 'urgent', 'critical', 'expired'];
+  for (const mode of ['light', 'dark'] as const) {
+    it(`${mode}: banner colours and text are AA on surface and background`, () => {
+      const c = THEME_CONFIG[mode].colors;
+      for (const bg of [c.surface, c.background]) {
+        for (const tone of tones) {
+          expect(contrastRatio(c[toneColorKey(tone)], bg)).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(contrastRatio(c.text, bg)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.textSecondary, bg)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
+});
+
+describe('unknown and lapsed states say nothing untrue', () => {
+  it('an unknown state shows no expiry line, no limits section', () => {
+    const v = view({
+      state: 'SUSPENDED' as never,
+      currentPeriodEnd: endIn(30),
+      limits: { locations: 3 },
+    });
+    expect(v.statusLabel).toBe('Stanje licence trenutno nije poznato');
+    expect(v.expiryText).toBe('');
+    expect(v.limits).toEqual([]);
+    expect(v.showLimits).toBe(false);
+  });
+
+  it('EXPIRED with a future date never says "Važi do"', () => {
+    const v = view({ state: 'EXPIRED', currentPeriodEnd: endIn(30) });
+    expect(v.expiryText).toBe('');
+    expect(v.showLimits).toBe(false);
+  });
+
+  it('EXPIRED and GRACE with a past date say "Istekla", NONE says nothing', () => {
+    expect(view({ state: 'EXPIRED', currentPeriodEnd: endIn(-3) }).expiryText).toMatch(/^Istekla /);
+    expect(view({ state: 'GRACE', currentPeriodEnd: endIn(-3) }).expiryText).toMatch(/^Istekla /);
+    expect(view({ state: 'NONE', currentPeriodEnd: null }).expiryText).toBe('');
+  });
+
+  it('a VALID licence still shows its date and limits', () => {
+    const v = view({ state: 'VALID', currentPeriodEnd: endIn(30), limits: { locations: 3 } });
+    expect(v.expiryText).toMatch(/^Važi do /);
+    expect(v.showLimits).toBe(true);
+  });
+});
