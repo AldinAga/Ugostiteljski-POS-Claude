@@ -234,6 +234,45 @@ describe('retry with idempotency keys', () => {
     expect(ids.every((i: unknown) => /^[0-9a-f-]{36}$/.test(String(i)))).toBe(true);
   });
 
+  it.each([false, true])(
+    'a 409 on the order (e.g. bill already paid) drops the saved attempt (reload: %s), so the next tap opens a fresh order',
+    async (reload) => {
+      const conflict = Object.assign(new Error('409'), {
+        response: { status: 409, data: { message: 'Račun je plaćen' } },
+      });
+      post
+        .mockResolvedValueOnce({ id: 'o1' }) // create
+        .mockResolvedValueOnce({}) // item
+        .mockRejectedValueOnce(conflict); // send: the order is dead
+      await useCartStore.getState().submitOrder();
+      expect(useCartStore.getState().items).toHaveLength(1); // the cart is kept
+      expect(sessionStorage.getItem('guest-order-attempt')).toBeNull();
+      const createKeyBefore = keyOf(post.mock.calls[0]);
+
+      let store = useCartStore;
+      if (reload) {
+        vi.resetModules();
+        store = (await import('./cart')).useCartStore;
+      }
+      post.mockReset();
+      post.mockResolvedValue({ id: 'o2' });
+      await store.getState().submitOrder();
+
+      const create = post.mock.calls.find((c) => c[0] === '/orders')!;
+      expect(create).toBeDefined(); // not o1 again
+      expect(keyOf(create)).not.toBe(createKeyBefore);
+      expect(post.mock.calls.some((c) => String(c[0]).includes('/orders/o1/'))).toBe(false);
+      expect(store.getState().lastOrderId).toBe('o2');
+    }
+  );
+
+  it('a 5xx keeps the attempt, only a 409 drops it', async () => {
+    const boom = Object.assign(new Error('500'), { response: { status: 500, data: {} } });
+    post.mockResolvedValueOnce({ id: 'o1' }).mockResolvedValueOnce({}).mockRejectedValueOnce(boom);
+    await useCartStore.getState().submitOrder();
+    expect(sessionStorage.getItem('guest-order-attempt')).not.toBeNull();
+  });
+
   it('a double tap sends one request chain', async () => {
     post.mockResolvedValue({ id: 'o1' });
     const first = useCartStore.getState().submitOrder();
