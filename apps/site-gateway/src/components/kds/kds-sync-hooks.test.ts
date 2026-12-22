@@ -131,7 +131,7 @@ describe('KDS sync hooks wired to the outbox worker', () => {
         .orders.flatMap((o) => [...o.items, ...o.readyItems])
         .find((i) => i.id === id)!;
 
-    it('is syncFailed with the cloud\'s reason, and no longer pending', async () => {
+    it("is syncFailed with the cloud's reason, and no longer pending", async () => {
       bump('order-2', 'a');
       await run({ 'order-2': { status: 'rejected', reason: 'item_cancelled' } });
       expect(boardItem('order-2-a')).toMatchObject({

@@ -302,7 +302,9 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
           (answer) => {
             learnStation(answer, station);
             learnTables(kds, answer);
-            selector.report(answer.status < 500);
+            // 401/403: the cloud is there but does not accept this terminal, so the screen's own
+            // cloud board would fail too. Not a good probe, and never marks the cloud healthy.
+            selector.report(answer.status < 500 && answer.status !== 401 && answer.status !== 403);
           },
           () => selector.report(false)
         );

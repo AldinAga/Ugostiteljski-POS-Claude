@@ -27,7 +27,8 @@ const LAN_HOST = '192.168.1.50:3100';
 const ORIGIN = `http://${LAN_HOST}`;
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
 
-type CloudMode = 'ok' | 'down' | 'unavailable' | 'expired' | 'forbidden' | 'revoked' | 'slow';
+type CloudMode =
+  'ok' | 'down' | 'unavailable' | 'expired' | 'forbidden' | 'revoked' | 'denied' | 'slow';
 
 interface Cloud {
   url: string;
@@ -75,6 +76,9 @@ async function startCloud(): Promise<Cloud> {
         return void res
           .writeHead(403)
           .end(JSON.stringify({ statusCode: 403, message: 'Missing required permission' }));
+      }
+      if (cloud.mode === 'denied' && req.method === 'GET') {
+        return void res.writeHead(403).end(JSON.stringify({ statusCode: 403, message: 'denied' }));
       }
       if (cloud.mode === 'revoked' && req.method === 'GET') {
         return void res.writeHead(401).end(JSON.stringify({ statusCode: 401, message: 'revoked' }));
@@ -385,6 +389,31 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(back.headers['x-kds-source']).toBe('cloud');
     });
 
+    it('a 401 or 403 from the probe is not a good answer: the screen stays local until three real ones', async () => {
+      cloud.mode = 'down';
+      await get('/api/backend/kds/board');
+      await get('/api/backend/kds/board');
+      expect(selector.source()).toBe('local');
+
+      // GET -> 401 / 403: the cloud is reachable but does not accept the terminal
+      // Three of each in a row: three good probes would be enough to flip if either counted.
+      for (const mode of ['denied', 'denied', 'denied', 'revoked', 'revoked', 'revoked'] as const) {
+        cloud.mode = mode;
+        tick += 11_000;
+        await get('/api/backend/kds/board');
+        await settle();
+      }
+      expect(selector.source()).toBe('local');
+
+      cloud.mode = 'ok';
+      for (let i = 0; i < 3; i += 1) {
+        tick += 11_000;
+        await get('/api/backend/kds/board');
+        await settle();
+      }
+      expect(selector.source()).toBe('cloud');
+    });
+
     it('hysteresis: one failure between good answers never makes the screen switch', async () => {
       cloud.mode = 'down';
       await get('/api/backend/kds/board');
@@ -526,7 +555,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(res.statusCode).toBe(504);
       expect(res.statusCode).not.toBe(403);
       expect(res.json()).toMatchObject({ code: 'KDS_BUMP_RESULT_UNKNOWN', refreshBoard: true });
-      expect(res.json().message).toMatch(/OsveĹľite tablu/);
+      expect(res.json().message).toMatch(/Osvežite tablu/);
       expect(outbox()).toHaveLength(0); // not queued: it is the cloud's item
 
       // Within the longer window the same slow answer is simply the cloud's answer.
@@ -811,7 +840,11 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       pendingSync: false,
     });
     const hooks = () =>
-      createKdsSyncHooks({ db, logger, cloudOrders: { snapshot: async () => ({ items: [] }) } as any });
+      createKdsSyncHooks({
+        db,
+        logger,
+        cloudOrders: { snapshot: async () => ({ items: [] }) } as any,
+      });
     /** The cloud answers the item's latest bump through the real hook, as the worker would. */
     const answer = (itemId: string, outcome: 'rejected' | 'delivered') => {
       const row = db
@@ -886,6 +919,21 @@ describe('local KDS routes (through the real cloud proxy)', () => {
     });
   });
 
+  describe('the bump timeout', () => {
+    it('defaults to 8 s, below the 10 s kds-web waits for the gateway', async () => {
+      const spy = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        // An item this gateway has no row for is forwarded to the cloud as the terminal.
+        const res = await bump('item-unknown', { orderId: 'order-x', toStatus: 'preparing' });
+        expect(res.headers['x-kds-source']).toBe('cloud');
+        expect(spy.mock.calls.map((c) => c[0])).toContain(8000);
+        expect(spy.mock.calls.map((c) => c[0])).not.toContain(10_000);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
   describe('table names on the local board', () => {
     const BOARD = '/api/backend/kds/board?stationId=grill';
     const sendTableOrder = () => {
@@ -933,7 +981,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(orders.find((o) => o.orderId === 'order-1')?.tableName).toBeNull();
     });
 
-    it('stays null for a table the cloud has never named, and never borrows another tenant\'s name', async () => {
+    it("stays null for a table the cloud has never named, and never borrows another tenant's name", async () => {
       sendTableOrder();
       cloud.board = { orders: [cloudOrder('Tudji sto')] };
       await get(BOARD, otherTenant); // tenant-b's screen: same table id, another business
