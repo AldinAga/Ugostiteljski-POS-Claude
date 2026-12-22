@@ -184,3 +184,23 @@ describe('unknown and lapsed states say nothing untrue', () => {
     expect(v.showLimits).toBe(true);
   });
 });
+
+describe('followups from the PR 205 review', () => {
+  it('an unknown state with a past date never says "Istekla"', () => {
+    const v = view({ state: 'SUSPENDED' as never, currentPeriodEnd: endIn(-3) });
+    expect(v.expiryText).toBe('');
+  });
+
+  it('VALID with a past date does not print a past "Važi do"', () => {
+    const v = view({ state: 'VALID', currentPeriodEnd: endIn(-3) });
+    expect(v.expiryText).toBe('Server javlja da licenca važi');
+    expect(v.expiryText).not.toMatch(/\d{2}\.\d{2}\.\d{4}/);
+    expect(v.active).toBe(true);
+  });
+
+  it.each(['orders', 42, { a: 1 }, null])('modules %j (not an array) does not throw', (modules) => {
+    const v = view({ modules: modules as never });
+    expect(v.modules).toEqual([]);
+    expect(v.active).toBe(true);
+  });
+});

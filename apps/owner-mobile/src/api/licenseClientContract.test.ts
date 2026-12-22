@@ -65,3 +65,19 @@ describe('the status poll lifts the lock through the client', () => {
     setLicenceLock(null);
   });
 });
+
+describe('the status poll does not lift the lock without proof', () => {
+  it.each([
+    ['an empty object', {}],
+    ['SUSPENDED', { state: 'SUSPENDED' }],
+    ['lowercase valid', { state: 'valid' }],
+    ['NONE', { state: 'NONE' }],
+  ])('%s keeps the lock', async (_name, body) => {
+    const { setLicenceLock, getLicenceLock } = await import('../licence/licenceLock');
+    setLicenceLock('subscription_expired');
+    reply(200, body);
+    await licenseApi.status();
+    expect(getLicenceLock()).toBe('subscription_expired');
+    setLicenceLock(null);
+  });
+});

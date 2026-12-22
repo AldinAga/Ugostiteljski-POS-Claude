@@ -88,3 +88,24 @@ describe('LicenseScreen', () => {
     expect(t).not.toContain('Ograničenja');
   });
 });
+
+describe('LicenseScreen, unknown state', () => {
+  it('has no "Aktivni moduli" heading and no empty-modules line', () => {
+    show({ state: 'WEIRD', currentPeriodEnd: day(30), modules: ['orders'], limits: {} });
+    const t = texts(LicenseScreen() as El);
+    expect(t).not.toContain('Aktivni moduli');
+    expect(t).not.toContain('Nema aktivnih modula.');
+  });
+
+  it('a known state with no modules says so (control for the test above)', () => {
+    show({ state: 'VALID', currentPeriodEnd: day(60), modules: [], limits: {} });
+    const t = texts(LicenseScreen() as El);
+    expect(t).toContain('Aktivni moduli');
+    expect(t).toContain('Nema aktivnih modula.');
+  });
+
+  it('modules sent as a string do not crash the screen', () => {
+    show({ state: 'VALID', currentPeriodEnd: day(60), modules: 'orders', limits: {} });
+    expect(() => LicenseScreen()).not.toThrow();
+  });
+});

@@ -133,7 +133,11 @@ function expiryTextFor(
   days: number | null
 ): string {
   if (!known) return '';
-  if (s.state === 'VALID') return end ? `Važi do ${end}` : 'Datum isteka nije poznat';
+  if (s.state === 'VALID') {
+    if (!end) return 'Datum isteka nije poznat';
+    // The server says valid but the date is past (phone clock, lag): do not print a past "valid until".
+    return days !== null && days <= 0 ? 'Server javlja da licenca važi' : `Važi do ${end}`;
+  }
   // EXPIRED, NONE, GRACE: never "Važi do"; a date is shown only when it really is in the past.
   return end && days !== null && days <= 0 ? `Istekla ${end}` : '';
 }
@@ -160,7 +164,8 @@ export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
     active,
     expiryText: expiryTextFor(s, known, end, days),
     banner,
-    modules: lapsed || !known ? [] : (s.modules ?? []),
+    // Array.isArray: the wire is not trusted, a string would crash the screen's map().
+    modules: lapsed || !known || !Array.isArray(s.modules) ? [] : s.modules,
     showLimits: known && !lapsed,
     // A lapsed or unknown licence carries no limits; "no limits defined" would read as unlimited.
     limits:

@@ -86,6 +86,17 @@ describe('licence offline cache', () => {
   });
 });
 
+describe('empty answer over an existing cache', () => {
+  it.each([null, ''])('a %j body keeps the old summary but flags it as not fresh', async (body) => {
+    get.mockResolvedValueOnce(SUMMARY);
+    await run(ownerA);
+    get.mockResolvedValueOnce(body);
+    const s = await run(ownerA);
+    expect(s.data).toEqual(SUMMARY);
+    expect(s.offline).toBe(true);
+  });
+});
+
 describe('empty answers', () => {
   it.each([null, ''])('a %j body is an error and is never cached', async (body) => {
     get.mockResolvedValueOnce(body);
