@@ -63,8 +63,12 @@ export function AdvanceDialog({
   const resuming = !!initial && !attempted;
 
   const amountMinor = parseAmountMinor(amountText);
-  const close = () =>
-    onClose(outcome?.kind === 'unknown' ? { key: advanceKey, amountText, paymentType } : null);
+  // The key is kept while the advance is unresolved: an unknown outcome, or a resumed draft the
+  // cashier has not sent yet (closing that one with "Odustani" must not throw the key away, the
+  // earlier request may have been issued). Only a definitive answer, or a fresh dialog nothing was
+  // sent from, releases it.
+  const unresolved = outcome ? outcome.kind === 'unknown' : resuming;
+  const close = () => onClose(unresolved ? { key: advanceKey, amountText, paymentType } : null);
 
   async function handleIssue() {
     if (amountMinor === null || (attempted && outcome?.kind !== 'unknown')) return;
