@@ -4,7 +4,8 @@ import { runMigrations } from '../../database/migrate.js';
 import { LocalOrderService } from '../orders/local-order.service.js';
 import { OutboxWorker } from '../outbox-worker.js';
 import { createKdsSyncHooks } from './kds-sync-hooks.js';
-import { LocalKdsService, type KdsScope } from './local-kds.service.js';
+import { CloudOrderRefusedError, CloudUnreachableError } from '../orders/cloud-order-client.js';
+import { KDS_BUMP_EVENT_TYPE, LocalKdsService, type KdsScope } from './local-kds.service.js';
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
 const SCOPE: KdsScope = { tenantId: 'tenant-a', locationId: 'loc-a', deviceId: 'kds-1' };
@@ -75,7 +76,7 @@ describe('KDS sync hooks wired to the outbox worker', () => {
       reply(answers[JSON.parse(init.body).aggregateId])
     );
     const hooks = createKdsSyncHooks({ db, logger, cloudOrders: { snapshot } as any });
-    await new OutboxWorker(
+    const worker = new OutboxWorker(
       db,
       logger,
       {
@@ -85,8 +86,21 @@ describe('KDS sync hooks wired to the outbox worker', () => {
         onSnapshotRequired: hooks.onSnapshotRequired,
       },
       fetchMock as any
-    ).pollOnce();
+    );
+    await worker.pollOnce();
+    // The snapshot hook runs in its own pass and the poll does not wait for it.
+    await worker.replaySnapshotRequests();
+    return worker;
   }
+  const requests = () =>
+    db
+      .prepare(`SELECT event_id, done_at, attempts, last_error FROM outbox_snapshot_requests`)
+      .all() as Array<{
+      event_id: string;
+      done_at: string | null;
+      attempts: number;
+      last_error: string | null;
+    }>;
 
   it('writes sync_result for delivered, rejected and held, and keeps pending only for held', async () => {
     bump('order-1', 'a');
@@ -131,7 +145,7 @@ describe('KDS sync hooks wired to the outbox worker', () => {
       'order-2': { status: 'rejected', reason: 'licence_blocked', snapshotRequired: true },
     });
     expect(snapshot).toHaveBeenCalledTimes(1);
-    expect(snapshot).toHaveBeenCalledWith('order-1');
+    expect(snapshot).toHaveBeenCalledWith('order-1', expect.objectContaining({ timeoutMs: 4000 }));
     expect(item('order-1-a').status).toBe('ready');
     expect(item('order-1-b').status).toBe('queued');
     expect(item('order-2-a').status).toBe('preparing'); // held: no fetch, no change
@@ -169,13 +183,70 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     expect(item('order-1-a').status).toBe(expected);
   });
 
-  it('records a failed fetch as a failure, leaves the rows alone, and keeps the delivery', async () => {
+  it('records a refused fetch as a failure, leaves the rows alone, keeps the delivery and ends the request', async () => {
     bump('order-1', 'a');
-    snapshot.mockRejectedValue(new Error('Cloud unreachable: timeout'));
+    snapshot.mockRejectedValue(new CloudOrderRefusedError(404, 'order_not_found', 'No such order'));
     await run({ 'order-1': { status: 'accepted', snapshotRequired: true } });
     expect(outboxRow(eventId('order-1-a')).processed_at).not.toBeNull();
-    expect(syncResult('order-1-a')).toContain('snapshot_failed:Cloud unreachable: timeout');
+    expect(syncResult('order-1-a')).toContain('snapshot_failed:No such order');
     expect(syncResult('order-1-a')).not.toContain('snapshot_applied');
     expect(item('order-1-a').status).toBe('preparing');
+    expect(requests().map((r) => r.done_at === null)).toEqual([false]); // will not change: done
+  });
+
+  it('keeps the request pending when the cloud cannot be reached, then finishes it on the retry', async () => {
+    bump('order-1', 'a');
+    snapshot.mockRejectedValue(new CloudUnreachableError('timeout'));
+    const worker = await run({ 'order-1': { status: 'accepted', snapshotRequired: true } });
+    expect(requests()).toMatchObject([{ done_at: null, attempts: 1 }]);
+    expect(syncResult('order-1-a')).toContain('snapshot_failed:');
+
+    snapshot.mockResolvedValue({ items: [{ id: 'order-1-a', status: 'ready' }] });
+    (worker as any).nextSnapshotReplayAt = 0; // skip the one-minute wait after a failed pass
+    await worker.replaySnapshotRequests();
+    expect(requests().map((r) => r.done_at === null)).toEqual([false]);
+    expect(item('order-1-a').status).toBe('ready');
+    // Replaced, not stacked: the failure marker is gone, one applied marker remains.
+    expect(syncResult('order-1-a')).toBe('delivered:accepted | snapshot_applied:1');
+  });
+
+  it('is idempotent: a second run for the same request changes nothing and stacks no marker', async () => {
+    bump('order-1', 'a');
+    snapshot.mockResolvedValue({ items: [{ id: 'order-1-a', status: 'ready' }] });
+    await run({ 'order-1': { status: 'accepted', snapshotRequired: true } });
+    const before = {
+      row: db.prepare(`SELECT * FROM local_kds_items WHERE item_id = 'order-1-a'`).get(),
+      result: syncResult('order-1-a'),
+    };
+    const hooks = createKdsSyncHooks({ db, logger, cloudOrders: { snapshot } as any });
+    const ctx = {
+      eventId: eventId('order-1-a'),
+      eventType: KDS_BUMP_EVENT_TYPE,
+      aggregateType: 'order',
+      aggregateId: 'order-1',
+      payload: null,
+      status: '200',
+      snapshotRequired: true,
+      outcome: 'delivered' as const,
+    };
+    await hooks.onSnapshotRequired(ctx);
+    await hooks.onSnapshotRequired(ctx);
+    expect(db.prepare(`SELECT * FROM local_kds_items WHERE item_id = 'order-1-a'`).get()).toEqual(
+      before.row
+    );
+    expect(syncResult('order-1-a')!.match(/snapshot_/g)).toHaveLength(1);
+    expect(before.result).toContain('snapshot_applied:1');
+  });
+
+  it('a retryable rejection stores a request but leaves the bump unanswered and the item pending', async () => {
+    bump('order-1', 'a');
+    snapshot.mockResolvedValue({ items: [{ id: 'order-1-a', status: 'ready' }] });
+    await run({
+      'order-1': { status: 'rejected', reason: 'order_not_found', snapshotRequired: true },
+    });
+    expect(requests()).toHaveLength(1);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(syncResult('order-1-a')).toBeNull(); // onSyncAnswer is not called for it
+    expect(item('order-1-a')).toEqual({ status: 'preparing', p: 1 }); // snapshot skips pending rows
   });
 });
