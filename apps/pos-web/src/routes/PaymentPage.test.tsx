@@ -785,6 +785,81 @@ describe('PaymentPage — several payments on one bill', () => {
     expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(1);
   });
 
+  // Leaving the screen while the till waits on the gateway's 503 LockStateUnknown must end the
+  // wait and must not schedule the 8 s auto-continue (reset() + navigate would pull the cashier
+  // out of wherever they went).
+  describe('leaving the screen during fiscal issuance', () => {
+    const unknown503 = () =>
+      Object.assign(new Error('503'), {
+        isAxiosError: true,
+        response: { status: 503, data: { error: 'LockStateUnknown', retryAfter: 5 } },
+      });
+    const fiscalCalls = () => gateway.post.mock.calls.filter((c) => c[0] === '/fiscal/invoices');
+
+    async function closeBillWithCard() {
+      await renderPage();
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('aborts the retry wait and sends nothing more after unmount', async () => {
+      vi.useFakeTimers();
+      const original = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') throw unknown503();
+        return original(url, body);
+      });
+      await closeBillWithCard();
+
+      expect(fiscalCalls()).toHaveLength(1);
+      expect(host.textContent).toContain('Pokušavam ponovo 1/3');
+      expect(button('Otkaži')).toBeTruthy();
+      const signal = (fiscalCalls()[0][2] as { signal: AbortSignal }).signal;
+      expect(signal.aborted).toBe(false);
+
+      await act(async () => root.unmount());
+      expect(signal.aborted).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(fiscalCalls()).toHaveLength(1);
+      // The aborted attempt ended as a failed call, so no auto-continue was scheduled either.
+      expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+    });
+
+    it('does not auto-continue after a screen that was left while the receipt was in flight', async () => {
+      vi.useFakeTimers();
+      let finish!: () => void;
+      const original = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        }
+        return original(url, body);
+      });
+      await closeBillWithCard();
+      expect(fiscalCalls()).toHaveLength(1);
+
+      await act(async () => root.unmount());
+      await act(async () => {
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // 8 s is the auto-continue delay; well past it, reset() must not have run.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+    });
+  });
+
   // Final review C1 defence: the fiscal receipt is built from the cart's item lines and the
   // gateway's total. If they disagree (a removed item still in the gateway total), taking the
   // money or issuing the receipt would be wrong either way, so neither is offered.
