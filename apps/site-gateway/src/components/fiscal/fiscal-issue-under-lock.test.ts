@@ -481,12 +481,37 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     }
   );
 
-  it('failed read, the lock row wins over a recent last_unlocked row', async () => {
+  it('failed read, a lock row NEWER than last_unlocked wins: final 423', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
-    storeLock(db, '2026-12-21T09:00:00.000Z');
-    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(1));
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(30));
+    storeLock(db, minutesAgo(5));
     await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
     db.close();
+  });
+
+  it('failed read, a lock row OLDER than last_unlocked is a leftover: unknown (503), not a final 423', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeLock(db, minutesAgo(30));
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(1));
+    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
+  it('"from the future" limit is 60 s: 59 s ahead of the clock is fine, 61 s is unknown', async () => {
+    const ok = setup(hangs, fixedClock);
+    storeKey(ok.db, 'hard_lock_last_unlocked_at', at(-59_000));
+    expect((await ok.service.issue(sale('brand-new'))).status).toBe('succeeded');
+    ok.db.close();
+
+    const bad = setup(hangs, fixedClock);
+    storeKey(bad.db, 'hard_lock_last_unlocked_at', at(-61_000));
+    await expect(bad.service.issue(sale('brand-new'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
+    bad.db.close();
   });
 
   it('refuses an order the cloud reported cancelled (stale_at), even if it was paid', async () => {
