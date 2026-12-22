@@ -122,7 +122,7 @@ export function LicenseScreen() {
                   style={[styles.heading, { color: theme.colors.text }]}
                   accessibilityRole="header"
                 >
-                  Aktivni moduli
+                  {view.unconfirmed ? 'Aktivni moduli (nepotvrđeno)' : 'Aktivni moduli'}
                 </Text>
                 {view.modules.length === 0 ? (
                   <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
@@ -137,7 +137,7 @@ export function LicenseScreen() {
                         { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
                       ]}
                       accessible
-                      accessibilityLabel={`Modul ${m}, aktivan`}
+                      accessibilityLabel={`Modul ${m}, aktivan${view.unconfirmed ? ' (nepotvrđeno)' : ''}`}
                     >
                       <Text style={[styles.body, { color: theme.colors.text }]}>{m}</Text>
                     </View>

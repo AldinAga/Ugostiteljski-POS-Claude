@@ -140,6 +140,8 @@ export interface LicenseView {
   /** False for a state we do not understand: the screen then shows no modules. */
   known: boolean;
   active: boolean;
+  /** True when the answer is cached or clock-doubtful: the screen marks the modules as unconfirmed. */
+  unconfirmed: boolean;
   expiryText: string;
   banner: LicenseBanner | null;
   /** Raw module keys, nothing hidden or renamed. Empty when the licence is not active. */
@@ -213,6 +215,7 @@ export function buildLicenseView(
                 ? 'Prelazni rok'
                 : 'Licenca je aktivna',
     active,
+    unconfirmed,
     expiryText: expiryTextFor(s, known, end, days, unconfirmed),
     banner,
     // Array.isArray: the wire is not trusted, a string would crash the screen's map().

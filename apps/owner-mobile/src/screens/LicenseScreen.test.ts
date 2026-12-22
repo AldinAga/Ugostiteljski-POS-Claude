@@ -109,3 +109,38 @@ describe('LicenseScreen, unknown state', () => {
     expect(() => LicenseScreen()).not.toThrow();
   });
 });
+
+describe('LicenseScreen, unconfirmed state keeps cached modules but says so', () => {
+  const labels = (tree: El) =>
+    walk(tree)
+      .flatMap((e) =>
+        typeof e.props.accessibilityLabel === 'string' ? [e.props.accessibilityLabel] : []
+      )
+      .join('|');
+
+  it('a cache older than 7 days shows the modules marked as unconfirmed, heading and a11y label', () => {
+    resource.mockReturnValue({
+      data: { state: 'VALID', currentPeriodEnd: day(60), modules: ['orders'], limits: {} },
+      loading: false,
+      refreshing: false,
+      error: null,
+      offline: true,
+      lastUpdatedAt: NOW - 8 * 86_400_000,
+      reload: vi.fn(),
+      refresh: vi.fn(),
+    });
+    const tree = LicenseScreen() as El;
+    expect(texts(tree)).toContain('Aktivni moduli (nepotvrđeno)');
+    expect(texts(tree)).toContain('orders');
+    expect(labels(tree)).toContain('Modul orders, aktivan (nepotvrđeno)');
+  });
+
+  it('a confirmed online answer has no unconfirmed mark anywhere', () => {
+    show({ state: 'VALID', currentPeriodEnd: day(60), modules: ['orders'], limits: {} });
+    const tree = LicenseScreen() as El;
+    expect(texts(tree)).toContain('Aktivni moduli');
+    expect(texts(tree)).not.toContain('nepotvrđeno');
+    expect(labels(tree)).toContain('Modul orders, aktivan');
+    expect(labels(tree)).not.toContain('nepotvrđeno');
+  });
+});
