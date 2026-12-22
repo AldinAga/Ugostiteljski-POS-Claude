@@ -129,7 +129,7 @@ describe('a clock that was set ahead and then corrected', () => {
     expect(await g.hardLock.forceRefresh()).toMatchObject({ isLocked: false });
   });
 
-  it('the lock text names the recovery that exists and does not promise the internet helps', async () => {
+  it('the lock text says a new licence needs an internet connection to be fetched', async () => {
     const g = await activated();
     const t0 = nowMs;
     nowMs = t0 + 20 * DAY;
@@ -137,7 +137,8 @@ describe('a clock that was set ahead and then corrected', () => {
     nowMs = t0 + DAY;
     const state = await g.hardLock.forceRefresh();
     expect(state.reasonCode).toBe('CLOCK_TAMPER_SUSPECTED');
-    expect(state.reason).not.toMatch(/internet/i);
+    // The till can only get the new licence from Centralni admin, so it has to be online.
+    expect(state.reason).toMatch(/internet/i);
     expect(state.reason).toMatch(/novu licencu/);
     expect(state.reason).toMatch(/podršci/);
   });
