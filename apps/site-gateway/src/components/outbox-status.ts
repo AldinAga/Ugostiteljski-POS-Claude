@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from './outbox-bearer.js';
+import { HELD_PREFIX, QUARANTINE_PREFIX, earlierBlocksSql } from './outbox-lanes.js';
 
 /**
  * Shared outbox-lag query logic.
@@ -33,6 +34,17 @@ export interface OutboxStatus {
    * its order. An alert for a person, never an automatic drop.
    */
   stuck: number;
+  /**
+   * Rows waiting out a licence hold (last_error starts with `Held: `): not failing, not stuck,
+   * and not counted in `retrying`. They go out by themselves once the licence is valid again.
+   */
+  held: number;
+  /**
+   * Dead-lettered rows whose reason starts with `Quarantine: ` (an unknown or blank cloud
+   * answer): the cloud said something the gateway cannot act on, so a person must look.
+   * Also counted in `failed`.
+   */
+  quarantined: number;
   /** created_at of the oldest still-pending row, or null if nothing is pending. */
   oldestPendingCreatedAt: string | null;
   /** Age in seconds of the oldest still-pending row (0 if none pending) -- the sync-lag signal. */
@@ -70,10 +82,27 @@ export function parseSqliteUtcMs(value: string): number {
 /**
  * True while any event is not yet accepted by the cloud, dead-lettered ones included: they are
  * still money the cloud does not have. Re-linking a gateway to another restaurant must not
- * happen while this is true.
+ * happen while this is true. A snapshot request the cloud asked for and nobody has fulfilled yet
+ * (outbox_snapshot_requests, created by OutboxWorker) is unfinished work for the old restaurant
+ * too: its order id means nothing to another tenant.
  */
 export function hasUnsyncedEvents(db: Database.Database): boolean {
-  return db.prepare('SELECT 1 FROM outbox WHERE processed_at IS NULL LIMIT 1').get() !== undefined;
+  if (db.prepare('SELECT 1 FROM outbox WHERE processed_at IS NULL LIMIT 1').get() !== undefined) {
+    return true;
+  }
+  // The table is created by the worker's constructor, so a database the worker never opened
+  // (some tests, a gateway that has not started its workers yet) simply has none.
+  const hasTable =
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox_snapshot_requests'"
+      )
+      .get() !== undefined;
+  return (
+    hasTable &&
+    db.prepare('SELECT 1 FROM outbox_snapshot_requests WHERE done_at IS NULL LIMIT 1').get() !==
+      undefined
+  );
 }
 
 export function getOutboxStatus(db: Database.Database): OutboxStatus {
@@ -91,9 +120,23 @@ export function getOutboxStatus(db: Database.Database): OutboxStatus {
   const retrying = db
     .prepare(
       `SELECT COUNT(*) as count FROM outbox
-       WHERE processed_at IS NULL AND dead_lettered_at IS NULL AND retry_count >= ?`
+       WHERE processed_at IS NULL AND dead_lettered_at IS NULL AND retry_count >= ?
+         AND (last_error IS NULL OR last_error NOT LIKE '${HELD_PREFIX}%')`
     )
     .get(RETRYING_THRESHOLD) as { count: number };
+  const held = db
+    .prepare(
+      `SELECT COUNT(*) as count FROM outbox
+       WHERE processed_at IS NULL AND dead_lettered_at IS NULL AND last_error LIKE '${HELD_PREFIX}%'`
+    )
+    .get() as { count: number };
+  const quarantined = db
+    .prepare(
+      `SELECT COUNT(*) as count FROM outbox
+       WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL
+         AND last_error LIKE '${QUARANTINE_PREFIX}%'`
+    )
+    .get() as { count: number };
   const oldest = db
     .prepare(
       'SELECT created_at FROM outbox WHERE processed_at IS NULL ORDER BY created_at ASC LIMIT 1'
@@ -111,6 +154,8 @@ export function getOutboxStatus(db: Database.Database): OutboxStatus {
     failed: failed.count,
     retrying: retrying.count,
     stuck: listStuckOutboxHeads(db).length,
+    held: held.count,
+    quarantined: quarantined.count,
     oldestPendingCreatedAt,
     oldestPendingAgeSeconds,
   };
@@ -144,22 +189,16 @@ export function listStuckOutboxHeads(db: Database.Database, now = Date.now()): S
               o.retry_count AS retryCount, o.last_error AS lastError,
               o.last_attempt_at AS lastAttemptAt,
               (SELECT COUNT(*) FROM outbox later
-                WHERE later.aggregate_type = o.aggregate_type
-                  AND later.aggregate_id = o.aggregate_id
-                  AND later.processed_at IS NULL
+                WHERE later.processed_at IS NULL
                   AND later.dead_lettered_at IS NULL
-                  AND later.rowid > o.rowid) AS blockedCount
+                  AND ${earlierBlocksSql('later', 'o')}) AS blockedCount
          FROM outbox o
         WHERE o.processed_at IS NULL
           AND o.dead_lettered_at IS NULL
           AND o.retry_count > 0
+          AND (o.last_error IS NULL OR o.last_error NOT LIKE '${HELD_PREFIX}%')
           AND NOT EXISTS (
-            SELECT 1 FROM outbox earlier
-             WHERE earlier.aggregate_type = o.aggregate_type
-               AND earlier.aggregate_id = o.aggregate_id
-               AND earlier.processed_at IS NULL
-               AND earlier.dead_lettered_at IS NULL
-               AND earlier.rowid < o.rowid)
+            SELECT 1 FROM outbox earlier WHERE ${earlierBlocksSql('o', 'earlier')})
         ORDER BY o.rowid ASC`
     )
     .all() as Array<Omit<StuckOutboxHead, 'ageSeconds'>>;
@@ -197,6 +236,33 @@ export function skipOutboxEvent(db: Database.Database, id: string): boolean {
   );
 }
 
+/** One row waiting out a licence hold, as the operator sees it — never the payload. */
+export interface HeldOutboxEvent {
+  id: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  createdAt: string;
+  nextAttemptAt: string | null;
+  lastError: string | null;
+}
+
+/** Rows the worker holds back because the cloud refuses while the licence is invalid. */
+export function listHeldOutbox(db: Database.Database, limit = 100): HeldOutboxEvent[] {
+  return db
+    .prepare(
+      `SELECT id, event_type AS eventType, aggregate_type AS aggregateType,
+              aggregate_id AS aggregateId, created_at AS createdAt,
+              next_attempt_at AS nextAttemptAt, last_error AS lastError
+         FROM outbox
+        WHERE processed_at IS NULL AND dead_lettered_at IS NULL
+          AND last_error LIKE '${HELD_PREFIX}%'
+        ORDER BY rowid ASC
+        LIMIT ?`
+    )
+    .all(limit) as HeldOutboxEvent[];
+}
+
 /** One dead-lettered row as the operator sees it — metadata and reason, never the payload. */
 export interface FailedOutboxEvent {
   id: string;
@@ -207,10 +273,12 @@ export interface FailedOutboxEvent {
   deadLetteredAt: string;
   rejectionCount: number;
   lastError: string | null;
+  /** Dead-lettered with a `Quarantine: ` reason: an unknown or blank cloud answer. */
+  quarantined: boolean;
 }
 
 export function listFailedOutbox(db: Database.Database, limit = 100): FailedOutboxEvent[] {
-  return db
+  const rows = db
     .prepare(
       `SELECT id, event_type AS eventType, aggregate_type AS aggregateType,
               aggregate_id AS aggregateId, created_at AS createdAt,
@@ -221,7 +289,11 @@ export function listFailedOutbox(db: Database.Database, limit = 100): FailedOutb
         ORDER BY rowid ASC
         LIMIT ?`
     )
-    .all(limit) as FailedOutboxEvent[];
+    .all(limit) as Array<Omit<FailedOutboxEvent, 'quarantined'>>;
+  return rows.map((r) => ({
+    ...r,
+    quarantined: r.lastError?.startsWith(QUARANTINE_PREFIX) ?? false,
+  }));
 }
 
 /**

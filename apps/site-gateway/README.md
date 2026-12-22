@@ -256,7 +256,7 @@ payload.
 - `POST /api/device` — register/update device `{ id, siteId, name }`
 - `GET /api/config/:key` — read a local config value
 - `PUT /api/config/:key` — write a local config value
-- `GET /api/outbox/status` — pending + failed outbox message counts
+- `GET /api/outbox/status` — pending, failed, retrying, stuck, held (waiting for the licence) and quarantined outbox counts, plus the age of the oldest pending row
 - `GET /api/inbox/status` — unprocessed inbox message count
 
 ## WebSocket (`/ws`)
@@ -279,7 +279,12 @@ Tables: `outbox`, `inbox`, `device`, `local_config`, `schema_version`.
 
 ## Background Workers (skeletons)
 
-- **OutboxWorker** — polls the `outbox` table, marks messages processed, increments `retry_count` on failure (max 5). Delivery logic to be implemented in later phases.
+- **OutboxWorker** — polls the `outbox` table and delivers rows to the cloud (`src/components/outbox-worker.ts` documents the rules: retry with backoff, dead letter, per-order ordering).
+  - KDS events (`kds.item.bumped.offline`, `order.status_changed.offline`) are answered in the response body. A licence refusal (HTTP 402 `subscription_expired` / `licence_blocked` / `no_entitlement`, HTTP 423, or a 200 with such a reason) HOLDS the event: it stays queued with `last_error` starting `Held: `, is sent again after `licenceHoldMs`, and counts as neither a failure nor a refusal. Held rows are listed under "Čeka licencu" on the admin page and as `held` in `GET /api/outbox/failed` (rows) and `GET /api/outbox/status` (`held`, count), not as stuck. A held bump sorts behind every other due row, so hundreds of them cannot keep a payment from being sent. Payments and an item void are not held back by a held bump; a bump that is finally sent for an item voided in the meantime is expected to be refused by the cloud with the contract's permanent reason `item_cancelled` (the cloud side is not part of this branch) and then dead-letters with that reason.
+  - Only a well-formed JSON object with an unknown `status` counts as the cloud's answer: it is retried and, after `unknownStatusQuarantineAfter` (10) of them, quarantined (dead-lettered with a `Quarantine: ` reason, `status.quarantined`, marked "KARANTIN" on the admin page). An empty, cut or non-JSON 200 (captive portal, broken connection) is retried with ordinary backoff and never counted. `rejected` without a reason is quarantined at once.
+  - `snapshotRequired` answers are stored in `outbox_snapshot_requests` (without any employee assertion or token, with the tenant id) and handed to the snapshot hook in a separate pass that never delays delivery: at most `snapshotReplayPerPass` (10) per pass, each call cut off after `snapshotHookTimeoutMs` (5 s). A failed or timed-out call leaves the request pending with `attempts` and `last_error`. No hook is wired in this PR, so those requests wait in the table; `hasUnsyncedEvents` counts a pending request as unsynced work.
+  - `occurredAtFor` (`outbox-occurred-at.ts`) has no caller here; the KDS board branch uses it.
+  - **Re-pairing with a held row.** `hasUnsyncedEvents` refuses to link the gateway to a different restaurant while any outbox row is not delivered, held rows included (a cancelled subscription keeps its kitchen events queued). The way out is to renew the licence of the old restaurant: the held rows, and the rows queued behind them, then go out on their own and the guard lifts. There is no honest discard: `processed_at` means "the cloud accepted this", and writing it by hand would report a kitchen event as delivered that the cloud never saw (and the follower rows behind it stay queued anyway). The operator page "skip" (and `POST /api/outbox/skip`) only dead-letters a row, and a dead-lettered row is still undelivered, so it keeps blocking re-pairing as well. Until the licence returns, re-pairing to a different restaurant stays blocked. If the old subscription is gone for good, that is a product decision (an explicit, audited "abandon these events" action), not a SQL one-liner; contact the maintainers rather than editing the database.
 - **InboxProcessor** — polls the `inbox` table with in-memory deduplication, marks messages processed. Apply logic to be implemented in later phases.
 - **DeviceManager** — creates/reads the local device identity row.
 
