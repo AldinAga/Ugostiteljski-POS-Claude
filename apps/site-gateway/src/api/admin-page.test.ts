@@ -218,6 +218,19 @@ describe('the served page', () => {
     expect(() => new Function(js)).not.toThrow();
   });
 
+  it('shows unfinished snapshot requests next to the held list, and the script reads them from /api/outbox/failed', async () => {
+    const html = await get('/admin');
+    expect(html).toContain('id="snapshot-wrap"');
+    expect(html).toContain('id="snapshot-list"');
+    expect(html.indexOf('id="held-wrap"')).toBeLessThan(html.indexOf('id="snapshot-wrap"'));
+    expect(html).toContain('kasa se ne može povezati sa drugim restoranom');
+
+    const js = await get('/admin/app.js');
+    expect(js).toContain('data.snapshotRequests');
+    expect(js).toContain("$('snapshot-wrap').hidden = !(snapshots.count > 0)");
+    expect(() => new Function(js)).not.toThrow();
+  });
+
   it('ships the same status function to the browser and uses it', async () => {
     const js = await get('/admin/app.js');
     expect(js).toContain('function describeCloudStatus');

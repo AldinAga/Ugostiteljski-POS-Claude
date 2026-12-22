@@ -95,19 +95,62 @@ export function hasUnsyncedEvents(db: Database.Database): boolean {
   if (db.prepare('SELECT 1 FROM outbox WHERE processed_at IS NULL LIMIT 1').get() !== undefined) {
     return true;
   }
-  // The table is created by the worker's constructor, so a database the worker never opened
-  // (some tests, a gateway that has not started its workers yet) simply has none.
-  const hasTable =
+  return (
+    hasSnapshotTable(db) &&
+    db.prepare('SELECT 1 FROM outbox_snapshot_requests WHERE done_at IS NULL LIMIT 1').get() !==
+      undefined
+  );
+}
+
+/**
+ * The table is created by the worker's constructor, so a database the worker never opened
+ * (some tests, a gateway that has not started its workers yet) simply has none.
+ */
+function hasSnapshotTable(db: Database.Database): boolean {
+  return (
     db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox_snapshot_requests'"
       )
-      .get() !== undefined;
-  return (
-    hasTable &&
-    db.prepare('SELECT 1 FROM outbox_snapshot_requests WHERE done_at IS NULL LIMIT 1').get() !==
-      undefined
+      .get() !== undefined
   );
+}
+
+/** A snapshot request the cloud asked for and nobody has fulfilled yet — ids only, no payload. */
+export interface PendingSnapshotRequest {
+  eventId: string;
+  orderId: string;
+  eventType: string;
+  requestedAt: string;
+  /** Hook calls that failed so far. */
+  attempts: number;
+}
+
+/**
+ * Unfinished snapshot requests (done_at IS NULL): they block re-pairing exactly like an
+ * undelivered outbox row (hasUnsyncedEvents), so the operator must be able to see them.
+ * `count` is the real total, `requests` is capped at `limit`, oldest first. The stored
+ * payload and last_error are not exposed: the order id is all anyone needs to act.
+ */
+export function listPendingSnapshotRequests(
+  db: Database.Database,
+  limit = 100
+): { count: number; requests: PendingSnapshotRequest[] } {
+  if (!hasSnapshotTable(db)) return { count: 0, requests: [] };
+  const { count } = db
+    .prepare('SELECT COUNT(*) AS count FROM outbox_snapshot_requests WHERE done_at IS NULL')
+    .get() as { count: number };
+  const requests = db
+    .prepare(
+      `SELECT event_id AS eventId, order_id AS orderId, event_type AS eventType,
+              requested_at AS requestedAt, attempts
+         FROM outbox_snapshot_requests
+        WHERE done_at IS NULL
+        ORDER BY requested_at ASC, rowid ASC
+        LIMIT ?`
+    )
+    .all(limit) as PendingSnapshotRequest[];
+  return { count, requests };
 }
 
 export function getOutboxStatus(db: Database.Database): OutboxStatus {
