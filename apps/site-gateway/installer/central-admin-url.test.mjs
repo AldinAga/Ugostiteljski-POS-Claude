@@ -59,7 +59,27 @@ const CASES = [
     'https://backstage.ald1n.com',
     true,
   ],
-  ['https://quality.ald1n.com', 'https://quality.ald1n.com', 'https://quality.ald1n.com', true],
+  // A test word inside a longer word is no test environment (an unanchored regex would refuse these).
+  ...['qatar', 'squat', 'demonstrator', 'devon', 'attestation', 'preproduction', 'sandboxes'].map(
+    (word) => [
+      `https://${word}.ald1n.com`,
+      `https://${word}.ald1n.com`,
+      `https://${word}.ald1n.com`,
+      true,
+    ]
+  ),
+  // Under co.rs, org.rs and the other Serbian second-level suffixes the registered domain has three
+  // labels: demo.co.rs is a name somebody registered, not a test environment of co.rs.
+  ['https://admin.demo.co.rs', 'https://admin.demo.co.rs', 'https://admin.demo.co.rs', true],
+  ['https://demo.co.rs', 'https://demo.co.rs', 'https://demo.co.rs', true],
+  ['https://admin.test.org.rs', 'https://admin.test.org.rs', 'https://admin.test.org.rs', true],
+  ['https://admin.qa.gov.rs', 'https://admin.qa.gov.rs', 'https://admin.qa.gov.rs', true],
+  // A test word below the registered domain is still refused, with or without the second level.
+  ['https://demo.cafe.co.rs', null, 'https://demo.cafe.co.rs', false],
+  ['https://admin-qa.cafe.org.rs', null, 'https://admin-qa.cafe.org.rs', false],
+  ['https://uat.kafe.ac.rs', null, 'https://uat.kafe.ac.rs', false],
+  ['https://demo.cafe.rs', null, 'https://demo.cafe.rs', false],
+  ['https://admin.demo.rs', 'https://admin.demo.rs', 'https://admin.demo.rs', true],
   // Only admin.ald1n.com is free of the warning: every other host, ald1n.com subdomains
   // included (pos.ald1n.com is the restaurants' admin-web), needs the confirmation.
   ['https://pos.ald1n.com', 'https://pos.ald1n.com', 'https://pos.ald1n.com', true],

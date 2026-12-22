@@ -8,6 +8,7 @@ import { WS_MESSAGE_TYPES } from '@/utils/constants';
 import { logger } from '@/utils/logger';
 import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
+import { cloudFailureMessage, isConnectionOutage } from '@/utils/deviceRejected';
 import { BoardResponse } from '@/types/kds';
 import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 
@@ -17,7 +18,7 @@ import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLoc
 const WS_URL = proxiedWsUrl();
 
 /** Polling cadence used while the WebSocket is down (fallback safety net kicks in fast). */
-const FALLBACK_POLL_INTERVAL_MS = 3000;
+export const FALLBACK_POLL_INTERVAL_MS = 3000;
 
 /**
  * Sinkronizuje KDS board za trenutnu stanicu.
@@ -66,6 +67,7 @@ export function useBoardSync(): void {
       if (seq !== snapshotSeqRef.current) return;
       setBoardRef.current(board);
       setReadRefused(false);
+      useKDSStore.getState().setReadFailed(false);
     } catch (err) {
       const store = useKDSStore.getState();
       // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
@@ -77,6 +79,7 @@ export function useBoardSync(): void {
         setReadRefused(true);
         // The cloud answers: an earlier outage message is no longer true.
         setErrorRef.current(null);
+        store.setReadFailed(false);
         // The chip is hidden while only the lock explains things, but isConnected stays honest: a dead
         // WS is a dead feed, so once a real error returns the chip says "Bez veze", not "Povezano".
         if (!store.wsConnected) store.setConnected(false);
@@ -85,7 +88,14 @@ export function useBoardSync(): void {
       logger.warn('Učitavanje board-a nije uspjelo', err);
       // A real outage after a lock: the error below brings the chip and the alarm back, poll goes fast.
       setReadRefused(false);
-      setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
+      store.setReadFailed(true);
+      // Same wording as Expo: a lost link says so, any other failure keeps the generic retry text.
+      setErrorRef.current(
+        cloudFailureMessage(err) ??
+          (isConnectionOutage(err)
+            ? 'Nema veze sa serverom.'
+            : 'Nije moguće učitati narudžbe. Pokušavamo ponovno…')
+      );
       // With the WS down the poll is the only feed. Its earlier success left isConnected true, so
       // without this the header would say "Povezano" over a board that can no longer refresh.
       // With the WS delivering, a failed safety-net poll says nothing about freshness.

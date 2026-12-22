@@ -31,6 +31,7 @@ describe('Station offline', () => {
       isConnected: false,
       lastUpdatedAt: null,
       licenceLocked: null,
+      readFailed: false,
       cachedAt: null,
     } as never);
     useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
@@ -62,6 +63,22 @@ describe('Station offline', () => {
     // Station also renders the sr-only new-order announcer (role=status), so target the stale notice by text.
     expect(screen.getByText(/zastarjeli/)).toHaveTextContent(/zastarjeli.*10:15:30/);
     expect(screen.getByText('#1')).toBeInTheDocument();
+  });
+
+  it('raises no connection-loss alarm when the WS is down but the poll keeps answering', () => {
+    vi.useFakeTimers();
+    useKDSStore.setState({
+      wsConnected: false,
+      isConnected: true,
+      lastUpdatedAt: Date.now(),
+      readFailed: false,
+    } as never);
+    renderStation();
+    act(() => void vi.advanceTimersByTime(CONNECTION_LOSS_THRESHOLD_MS + 1000));
+    expect(screen.queryByText(/Veza sa serverom je prekinuta/)).not.toBeInTheDocument();
+    act(() => useKDSStore.setState({ readFailed: true } as never));
+    act(() => void vi.advanceTimersByTime(CONNECTION_LOSS_THRESHOLD_MS + 1000));
+    expect(screen.getByText(/Veza sa serverom je prekinuta/)).toBeInTheDocument();
   });
 
   it('labels a saved snapshot with its time and ages its tickets from the snapshot', () => {
@@ -131,15 +148,30 @@ describe('Station offline', () => {
       isConnected: false,
       licenceLocked: 'expired',
       error: null,
+      readFailed: false,
     } as never);
     renderStation();
     expect(screen.queryByText('Bez veze')).toBeNull();
-    act(() => useKDSStore.setState({ error: 'Nije moguće učitati narudžbe.' } as never));
+    act(() =>
+      useKDSStore.setState({ error: 'Nije moguće učitati narudžbe.', readFailed: true } as never)
+    );
     expect(screen.getByText('Bez veze')).toBeInTheDocument();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(CONNECTION_LOSS_THRESHOLD_MS + 1000);
     });
     expect(screen.getByText(/Provjerite mrežu/)).toBeInTheDocument();
+  });
+
+  it('the lock-only state does not hang on the shared error text', () => {
+    useKDSStore.setState({
+      isConnected: false,
+      licenceLocked: 'expired',
+      readFailed: false,
+    } as never);
+    renderStation();
+    // After mount: setStation clears the error on entry.
+    act(() => useKDSStore.setState({ error: 'tekst iz drugog izvora' } as never));
+    expect(screen.queryByText('Bez veze')).toBeNull();
   });
 
   it('shows no stale notice while connected', () => {

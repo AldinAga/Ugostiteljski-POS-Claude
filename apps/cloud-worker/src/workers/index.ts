@@ -8,6 +8,7 @@ import {
   createWorker,
   getDeadLetterQueue,
 } from '../queue/index.js';
+import { registerSchedule } from '../queue/schedules.js';
 import { OutboxPublisherWorker } from './OutboxPublisherWorker.js';
 import { SyncWorker } from './SyncWorker.js';
 import { ParentFeedWorker, type ParentFeedPayload } from './ParentFeedWorker.js';
@@ -90,7 +91,12 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   // Processors + workers
   const outboxWorker = createWorker(QUEUE_NAMES.OUTBOX_PUBLISHER, new OutboxPublisherWorker());
   const syncWorker = createWorker(QUEUE_NAMES.SYNC, new SyncWorker());
-  const parentFeedWorker = createWorker(QUEUE_NAMES.PARENT_FEED, new ParentFeedWorker());
+  // Workers of queues with schedules are created stopped and started after registerSchedule()
+  // below, so none pulls a job while stale repeat entries are still being cleaned; each refuses
+  // repeat keys outside its own ids (see dropIfStaleRepeat).
+  const parentFeedWorker = createWorker(QUEUE_NAMES.PARENT_FEED, new ParentFeedWorker(), {
+    schedulerIds: new Set(['parent-feed-poll', 'parent-licence-sweep']),
+  });
   // The scheduler is what makes notification_deliveries.status='delivered'
   // reachable: a successful send enqueues a DELAYED job on this queue, and the
   // receipts worker re-enqueues another one while receipts are still pending.
@@ -106,9 +112,12 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   const analyticsWorker = createWorker(QUEUE_NAMES.ANALYTICS, new AnalyticsWorker());
   const crashReportPruneWorker = createWorker(
     QUEUE_NAMES.CRASH_REPORT_PRUNE,
-    new CrashReportPruneWorker()
+    new CrashReportPruneWorker(),
+    { schedulerIds: new Set(['crash-report-prune-daily']) }
   );
-  const dailySummaryWorker = createWorker(QUEUE_NAMES.DAILY_SUMMARY, new DailySummaryWorker());
+  const dailySummaryWorker = createWorker(QUEUE_NAMES.DAILY_SUMMARY, new DailySummaryWorker(), {
+    schedulerIds: new Set(['owner-daily-summary']),
+  });
 
   const workers = [
     outboxWorker,
@@ -121,14 +130,11 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
     dailySummaryWorker,
   ];
 
-  // Register (or re-affirm) the daily prune schedule. BullMQ repeatable jobs
-  // are keyed by {queue, job name, repeat options} — calling add() again
-  // with the SAME repeat options on every process start is idempotent, not
-  // a growing pile of duplicate schedules (verified against BullMQ's own
-  // repeat-key documentation: an add() that resolves to an existing
-  // repeatable job's key is a no-op). A fixed `jobId` is added on top purely
-  // for a readable job/lock name in the dashboard and DLQ; it plays no part
-  // in BullMQ's own de-duplication of the repeat itself.
+  // Register (or re-affirm) the daily prune schedule as a BullMQ Job Scheduler.
+  // A scheduler is keyed by its id, so upserting it on every process start
+  // updates the one scheduler instead of piling up duplicates. registerSchedule()
+  // also removes legacy `repeat` entries left by the old add({ repeat }) form,
+  // which BullMQ 6 can no longer read (see queue/schedules.ts).
   //
   // NOTE ON THE ioredis keyPrefix HAZARD (PLAN.md B3): this queue is created
   // with createQueue(), the SAME shared helper every other queue in this
@@ -155,9 +161,11 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
     metadata: createJobMetadata(),
   };
   try {
-    await crashReportPruneQueue.add(JOB_TYPES.CRASH_REPORT_PRUNE, pruneJobData, {
-      repeat: { pattern: '0 3 * * *' }, // daily at 03:00 server time
-      jobId: 'crash-report-prune-daily',
+    await registerSchedule(crashReportPruneQueue, {
+      id: 'crash-report-prune-daily',
+      pattern: '0 3 * * *', // daily at 03:00 server time
+      name: JOB_TYPES.CRASH_REPORT_PRUNE,
+      data: pruneJobData,
     });
   } catch (error) {
     logger.error({ error }, 'Failed to register the daily crash_reports prune schedule');
@@ -173,9 +181,11 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
     metadata: createJobMetadata(),
   };
   try {
-    await dailySummaryQueue.add(JOB_TYPES.DAILY_SUMMARY, dailySummaryJob, {
-      repeat: { pattern: '*/15 * * * *' },
-      jobId: 'owner-daily-summary',
+    await registerSchedule(dailySummaryQueue, {
+      id: 'owner-daily-summary',
+      pattern: '*/15 * * * *',
+      name: JOB_TYPES.DAILY_SUMMARY,
+      data: dailySummaryJob,
     });
   } catch (error) {
     logger.error({ error }, 'Failed to register the owner daily-summary schedule');
@@ -191,15 +201,26 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   ];
   for (const [type, jobId, payload, pattern] of parentLinkJobs) {
     try {
-      await parentFeedQueue.add(
-        type,
-        { type, payload, metadata: createJobMetadata() } as JobData<ParentFeedPayload>,
-        { repeat: { pattern }, jobId, removeOnComplete: true, removeOnFail: 100 }
-      );
+      await registerSchedule(parentFeedQueue, {
+        id: jobId,
+        pattern,
+        name: type,
+        data: { type, payload, metadata: createJobMetadata() } as JobData<ParentFeedPayload>,
+        opts: { removeOnComplete: true, removeOnFail: 100 },
+      });
     } catch (error) {
       logger.error({ error }, 'Failed to register the parent link schedule: ' + jobId);
       throw error;
     }
+  }
+
+  // Schedules are registered and stale entries removed: now the guarded workers may pull jobs.
+  // run() resolves only when the worker closes, so it is not awaited; a failure surfaces on the
+  // worker's own 'error' event.
+  for (const guarded of [parentFeedWorker, crashReportPruneWorker, dailySummaryWorker]) {
+    void guarded.run().catch((error: unknown) => {
+      logger.error({ error }, 'Guarded worker stopped with an error');
+    });
   }
 
   return { queues, workers, byName, deadLetterQueue };

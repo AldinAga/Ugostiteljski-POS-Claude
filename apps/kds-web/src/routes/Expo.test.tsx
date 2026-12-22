@@ -107,6 +107,13 @@ describe('Expo', () => {
     expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
   });
 
+  it('does not claim "no orders" when the last read was empty and the link then failed', () => {
+    setSync({ orders: [], lastUpdatedAt: 1, error: 'Nema veze sa serverom.' });
+    renderExpo();
+    expect(screen.getByText('Narudžbe trenutno nisu dostupne')).toBeInTheDocument();
+    expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+  });
+
   it('shows the empty state', () => {
     renderExpo();
     expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();
@@ -116,7 +123,7 @@ describe('Expo', () => {
   it('shows loading before the first response', () => {
     setSync({ loading: true, lastUpdatedAt: null });
     renderExpo();
-    expect(screen.getByRole('status')).toHaveTextContent('Učitavanje…');
+    expect(screen.getByText('Učitavanje…')).toHaveAttribute('role', 'status');
   });
 
   it('keeps orders and shows the error banner when a poll fails', () => {
@@ -134,13 +141,13 @@ describe('Expo', () => {
       lastUpdatedAt: new Date('2026-12-13T10:15:30').getTime(),
     });
     renderExpo();
-    expect(screen.getByRole('status')).toHaveTextContent(/zastarjeli.*10:15:30/);
+    expect(screen.getByText(/zastarjeli.*10:15:30/)).toBeInTheDocument();
   });
 
   it('shows no stale notice while polls succeed', () => {
     setSync({ orders: [order('A')] });
     renderExpo();
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/zastarjeli/)).toBeNull();
   });
 
   it('asks for a location when none is set', () => {

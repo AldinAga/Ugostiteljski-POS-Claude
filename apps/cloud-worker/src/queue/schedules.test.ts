@@ -1,0 +1,254 @@
+import { createHash } from 'node:crypto';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  dropIfStaleRepeat,
+  registerSchedule,
+  removeLegacyRepeatables,
+  type ScheduleQueue,
+  type ScheduleSpec,
+} from './schedules.js';
+
+interface Entry {
+  key: string;
+  /** Present only for schedulers: BullMQ writes the iteration count for them alone. */
+  iterationCount?: number;
+}
+
+type FakeQueue = ScheduleQueue & {
+  removed: string[];
+  upserts: Array<{ id: string; repeat: unknown; template: unknown }>;
+};
+
+// A small double standing in for the Queue methods the module uses; the cast is the price of not
+// constructing a real Queue (which opens a Redis connection). Both lists read the one entry
+// array, as BullMQ does with its shared repeat set.
+function fakeQueue(entries: Entry[]): FakeQueue {
+  const removed: string[] = [];
+  const upserts: Array<{ id: string; repeat: unknown; template: unknown }> = [];
+  return {
+    removed,
+    upserts,
+    getRepeatableJobs: vi.fn(async () => entries.map((e) => ({ key: e.key }))),
+    getJobSchedulers: vi.fn(async () =>
+      entries.map((e) => ({ key: e.key, iterationCount: e.iterationCount }))
+    ),
+    removeRepeatableByKey: vi.fn(async (key: string) => {
+      removed.push(key);
+      return true;
+    }),
+    upsertJobScheduler: vi.fn(async (id: string, repeat: unknown, template: unknown) => {
+      upserts.push({ id, repeat, template });
+      return {};
+    }),
+  } as unknown as FakeQueue;
+}
+
+const spec: ScheduleSpec = {
+  id: 'crash-report-prune-daily',
+  pattern: '0 3 * * *',
+  name: 'crash-report:prune',
+  data: { type: 'crash-report:prune' },
+  opts: { removeOnComplete: true, removeOnFail: 100 },
+};
+
+// Real BullMQ 5 legacy forms: the concatenated key (name:id:endDate:tz:pattern, so a name that
+// holds a colon adds more) and the md5 hash newer 5.x versions store instead.
+const concatKey = 'crash-report:prune:crash-report-prune-daily:::0 3 * * *';
+const hashKey = createHash('md5').update(concatKey).digest('hex');
+
+describe('removeLegacyRepeatables', () => {
+  it('removes legacy repeats of both key shapes and keeps schedulers, whatever their id looks like', async () => {
+    const queue = fakeQueue([
+      { key: concatKey },
+      { key: hashKey },
+      { key: 'crash-report-prune-daily', iterationCount: 4 },
+      { key: 'a:b:c:d:e:f-id-with-colons', iterationCount: 0 },
+    ]);
+
+    const count = await removeLegacyRepeatables(queue);
+
+    expect(count).toBe(2);
+    expect(queue.removed).toEqual([concatKey, hashKey]);
+  });
+
+  it('does nothing when only schedulers are left (the second start)', async () => {
+    const queue = fakeQueue([
+      { key: 'crash-report-prune-daily', iterationCount: 1 },
+      { key: 'owner-daily-summary', iterationCount: 0 },
+    ]);
+
+    expect(await removeLegacyRepeatables(queue)).toBe(0);
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it('lets a failed removal propagate instead of carrying on with a repeat BullMQ 6 cannot read', async () => {
+    const queue = fakeQueue([{ key: concatKey }]);
+    vi.mocked(queue.removeRepeatableByKey).mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(removeLegacyRepeatables(queue)).rejects.toThrow('redis down');
+  });
+});
+
+describe('dropIfStaleRepeat', () => {
+  const known = new Set(['crash-report-prune-daily']);
+
+  function guardQueue(delayed: unknown[] = []) {
+    return {
+      removeJobScheduler: vi.fn(async () => true),
+      removeRepeatableByKey: vi.fn(async () => true),
+      getDelayed: vi.fn(async () => delayed),
+    } as unknown as Parameters<typeof dropIfStaleRepeat>[0] & {
+      removeJobScheduler: ReturnType<typeof vi.fn>;
+      removeRepeatableByKey: ReturnType<typeof vi.fn>;
+      getDelayed: ReturnType<typeof vi.fn>;
+    };
+  }
+
+  it('lets a job with no repeat key through without touching Redis', async () => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, {}, known)).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it('lets a job from a registered id through, even when another entry shares its job name', async () => {
+    const queue = guardQueue();
+
+    expect(
+      await dropIfStaleRepeat(queue, { repeatJobKey: 'crash-report-prune-daily' }, known)
+    ).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an md5 legacy key, which BullMQ turns into a scheduler on pick-up', hashKey],
+    ['a concatenated legacy key', concatKey],
+  ])('removes the chain both ways and refuses to run %s', async (_label, key) => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: key }, known)).toBe(true);
+    expect(queue.removeJobScheduler).toHaveBeenCalledWith(key);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(key);
+  });
+
+  it('never deletes a free-form scheduler name it does not know: another deploy owns it', async () => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: 'billing-sweep' }, known)).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it('removes the delayed jobs of stale chains, including an orphan with no key, and keeps ours', async () => {
+    const remove = () => vi.fn(async () => undefined);
+    const orphan = { repeatJobKey: '', opts: { repeat: { every: 1 } }, remove: remove() };
+    // Job.remove() throws on the delayed job of a live legacy md5 chain (BullMQ sees a scheduler
+    // job), so the double throws too: the sweep must remove that chain by its key instead.
+    const otherChainKey = 'b'.repeat(32);
+    const staleKeyed = {
+      repeatJobKey: otherChainKey,
+      opts: {},
+      remove: vi.fn(async () => {
+        throw new Error('belongs to a job scheduler and cannot be removed directly');
+      }),
+    };
+    const ours = { repeatJobKey: 'crash-report-prune-daily', opts: {}, remove: remove() };
+    const foreign = { repeatJobKey: 'billing-sweep', opts: {}, remove: remove() };
+    const plain = { repeatJobKey: '', opts: {}, remove: remove() };
+    const queue = guardQueue([orphan, staleKeyed, ours, foreign, plain]);
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: hashKey }, known)).toBe(true);
+
+    expect(orphan.remove).toHaveBeenCalled();
+    expect(staleKeyed.remove).not.toHaveBeenCalled();
+    expect(queue.removeJobScheduler).toHaveBeenCalledWith(otherChainKey);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(otherChainKey);
+    expect(ours.remove).not.toHaveBeenCalled();
+    expect(foreign.remove).not.toHaveBeenCalled();
+    expect(plain.remove).not.toHaveBeenCalled();
+    expect(queue.removeJobScheduler).not.toHaveBeenCalledWith('crash-report-prune-daily');
+    expect(queue.removeJobScheduler).not.toHaveBeenCalledWith('billing-sweep');
+  });
+
+  it('ignores an orphan another worker holds (locked) but surfaces any other failure', async () => {
+    const locked = {
+      repeatJobKey: '',
+      opts: { repeat: {} },
+      remove: vi.fn(async () => {
+        throw new Error('Job is locked by another worker');
+      }),
+    };
+    expect(await dropIfStaleRepeat(guardQueue([locked]), { repeatJobKey: hashKey }, known)).toBe(
+      true
+    );
+
+    const broken = {
+      repeatJobKey: '',
+      opts: { repeat: {} },
+      remove: vi.fn(async () => {
+        throw new Error('redis down');
+      }),
+    };
+    await expect(
+      dropIfStaleRepeat(guardQueue([broken]), { repeatJobKey: hashKey }, known)
+    ).rejects.toThrow('redis down');
+  });
+
+  it('refuses to run an orphan job that has repeat options but no key, and sweeps its chain', async () => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, { opts: { repeat: { every: 1 } } }, known)).toBe(true);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.getDelayed).toHaveBeenCalled();
+  });
+
+  it('lets a failed removal propagate, so the caller can fail closed', async () => {
+    const queue = guardQueue();
+    queue.removeJobScheduler.mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(dropIfStaleRepeat(queue, { repeatJobKey: hashKey }, known)).rejects.toThrow(
+      'redis down'
+    );
+  });
+});
+
+describe('registerSchedule', () => {
+  it('clears legacy repeats first, then upserts the scheduler with the literal pattern', async () => {
+    const queue = fakeQueue([{ key: concatKey }]);
+    const order: string[] = [];
+    vi.mocked(queue.removeRepeatableByKey).mockImplementation(async () => {
+      order.push('remove');
+      return true;
+    });
+    vi.mocked(queue.upsertJobScheduler).mockImplementation(async () => {
+      order.push('upsert');
+      return {} as never;
+    });
+
+    await registerSchedule(queue, spec);
+
+    expect(order).toEqual(['remove', 'upsert']);
+    expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
+      'crash-report-prune-daily',
+      { pattern: '0 3 * * *' },
+      { name: 'crash-report:prune', data: { type: 'crash-report:prune' }, opts: spec.opts }
+    );
+  });
+
+  it('does not upsert when the cleanup failed', async () => {
+    const queue = fakeQueue([{ key: concatKey }]);
+    vi.mocked(queue.removeRepeatableByKey).mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(registerSchedule(queue, spec)).rejects.toThrow('redis down');
+    expect(queue.upsertJobScheduler).not.toHaveBeenCalled();
+  });
+
+  it('lets a failed upsert propagate, so startup crash-loops instead of running unscheduled', async () => {
+    const queue = fakeQueue([]);
+    vi.mocked(queue.upsertJobScheduler).mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(registerSchedule(queue, spec)).rejects.toThrow('redis down');
+  });
+});
