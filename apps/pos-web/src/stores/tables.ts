@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { extractErrorMessage } from '@/utils/errors';
+import { licenceLockOf } from '@/utils/licenceLock';
+import { cacheFloorPlan, cachedFloorPlan } from '@/utils/venueCache';
 
 export interface Area {
   id: string;
@@ -65,13 +67,23 @@ export const useTablesStore = create<TablesState>((set, get) => ({
         )
       );
 
+      const tables = tablesByArea.flat();
+      cacheFloorPlan(activeAreas, tables);
       set({
         areas: activeAreas,
-        tables: tablesByArea.flat(),
+        tables,
         isLoading: false,
         loaded: true,
       });
     } catch (err) {
+      // A locked licence refuses these reads (402) while a bill may still be open on a table, so
+      // the cashier needs the plan to reach it. The cached plan's table STATUS is as old as its
+      // last good load: the order screen looks the bill up on the gateway, not from this status.
+      const cached = licenceLockOf(err) ? cachedFloorPlan<Area, VenueTable>() : null;
+      if (cached) {
+        set({ areas: cached.areas, tables: cached.tables, isLoading: false, loaded: true });
+        return;
+      }
       set({
         isLoading: false,
         error: extractErrorMessage(err, 'Neuspešno učitavanje stolova.'),

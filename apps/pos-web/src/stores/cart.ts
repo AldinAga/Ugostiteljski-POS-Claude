@@ -4,6 +4,9 @@ import { gatewayClient } from '@/api/gatewayClient';
 import { getActiveTenantId } from '@/utils/tenant';
 import { extractErrorMessage } from '@/utils/errors';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { licenceLockMessage, licenceLockOf } from '@/utils/licenceLock';
+import { cacheLocationId, cachedLocationId } from '@/utils/venueCache';
+import { useLicenceLockStore } from './licenceLock';
 import { publishCustomerDisplaySnapshot } from '@/utils/customerDisplayChannel';
 import type { SelectedModifier } from '@/utils/modifierSelection';
 import type { Product } from './catalog';
@@ -299,9 +302,17 @@ export const useCartStore = create<CartState>((set, get) => {
         if (!first) {
           throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se menadžeru.');
         }
+        cacheLocationId(first.id);
         set({ locationId: first.id, isResolvingLocation: false });
         return first.id;
       } catch (err) {
+        // A locked licence refuses GET /locations (402) although the terminal's location has not
+        // changed; the last one it saw keeps the table screen and the open bills reachable.
+        const cachedId = licenceLockOf(err) ? cachedLocationId() : null;
+        if (cachedId) {
+          set({ locationId: cachedId, isResolvingLocation: false });
+          return cachedId;
+        }
         const message = extractErrorMessage(err, 'Neuspešno učitavanje lokacije.');
         set({ isResolvingLocation: false, error: message });
         throw err instanceof Error ? err : new Error(message);
@@ -397,6 +408,14 @@ export const useCartStore = create<CartState>((set, get) => {
           }
           if (generation === cartGeneration) tableLookupPending = false;
         } catch (err) {
+          // A locked licence refuses the cloud half of the lookup (402). The gateway already
+          // answered above, and a lock lets nothing open a new bill, so there is no second bill
+          // to guard against: the cart stays as it is and the lock banner explains the rest.
+          if (licenceLockOf(err)) {
+            setIfCurrent(generation, { isLoadingOrder: false });
+            if (generation === cartGeneration) tableLookupPending = false;
+            return;
+          }
           // tableLookupPending deliberately stays true: until the lookup succeeds, ensureOrder
           // retries it rather than opening a second bill for a table that already has one.
           setIfCurrent(generation, {
@@ -546,6 +565,13 @@ export const useCartStore = create<CartState>((set, get) => {
       options?: { modifiers?: SelectedModifier[]; note?: string }
     ) => {
       const generation = cartGeneration;
+      // A locked licence takes no new items (the gateway would answer 423 anyway). Refusing here
+      // keeps the request, and the order ensureOrder would open for it, from being made at all.
+      const lock = useLicenceLockStore.getState().lock;
+      if (lock) {
+        setIfCurrent(generation, { error: licenceLockMessage(lock) });
+        return false;
+      }
       setIfCurrent(generation, { isAddingItem: true, error: null });
       try {
         const { orderId } = await get().ensureOrder(employeeId);

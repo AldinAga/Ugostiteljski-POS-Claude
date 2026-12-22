@@ -6,6 +6,7 @@ import {
   FloorPlan,
   GuestRequestIcon,
   GuestRequestsPanel,
+  LicenceLockBanner,
   Logo,
   TableQrModal,
   ThemeToggle,
@@ -15,6 +16,7 @@ import { DemoChip } from '@/components/DemoChip';
 import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
 import { useNow } from '@/hooks';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { useGuestRequestsStore, type GuestRequestType } from '@/stores/guestRequests';
 import type { VenueTable } from '@/stores';
 import { tablesNotice } from './tablesNotice';
@@ -164,7 +166,9 @@ export function TablesPage() {
     // An occupied table already has a bill: load it rather than start a second one. Not
     // awaited -- the order screen opens at once and fills in, and any product tapped before
     // the lookup lands waits for it inside the cart store (ensureOrder).
-    if (table.status === 'occupied') void resumeTableOrder();
+    // While the licence is locked the plan may be a cached one whose status is out of date, so
+    // every table is looked up on the gateway: a bill opened since is found, an empty one stays empty.
+    if (table.status === 'occupied' || useLicenceLockStore.getState().lock) void resumeTableOrder();
     navigate('/orders');
   }
 
@@ -241,6 +245,8 @@ export function TablesPage() {
           Dodirnite sto da prikažete i odštampate njegov QR kod za samostalno naručivanje.
         </div>
       )}
+
+      <LicenceLockBanner />
 
       {notice?.kind === 'error' && (
         <div className="banner banner--error" role="alert">
