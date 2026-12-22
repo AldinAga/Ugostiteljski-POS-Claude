@@ -121,6 +121,55 @@ describe('retry with idempotency keys', () => {
     expect(created).toBe(1);
   });
 
+  it('a reload after a lost send response still retries with the same keys and the same order', async () => {
+    // The send is applied on the server but its response is lost; the guest reloads the page.
+    // The cart survives in sessionStorage, so the attempt has to survive with it -- otherwise
+    // the next tap gets new keys and the server opens a second order.
+    post
+      .mockResolvedValueOnce({ id: 'o1' }) // create
+      .mockResolvedValueOnce({}) // item
+      .mockRejectedValueOnce(timeout()); // send: outcome unknown
+    await useCartStore.getState().submitOrder();
+    const createKey = keyOf(post.mock.calls[0]);
+    const sendKey = keyOf(post.mock.calls[2]);
+
+    vi.resetModules(); // the reload: module state is gone, sessionStorage stays
+    post.mockReset();
+    post.mockResolvedValue({});
+    const fresh = await import('./cart');
+    await fresh.useCartStore.getState().submitOrder();
+
+    expect(post.mock.calls.filter((c) => c[0] === '/orders')).toHaveLength(0); // no second order
+    expect(post.mock.calls.filter((c) => String(c[0]).endsWith('/items'))).toHaveLength(0);
+    const send = post.mock.calls.find((c) => String(c[0]).endsWith('/send-to-kitchen'))!;
+    expect(send[0]).toBe('/orders/o1/send-to-kitchen');
+    expect(keyOf(send)).toBe(sendKey);
+    expect(createKey).toBeTruthy();
+    expect(fresh.useCartStore.getState().lastOrderId).toBe('o1');
+  });
+
+  it('a reload does not carry an attempt over to a changed cart or another table', async () => {
+    post
+      .mockResolvedValueOnce({ id: 'o1' })
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(timeout());
+    await useCartStore.getState().submitOrder();
+
+    vi.resetModules();
+    post.mockReset();
+    post.mockResolvedValue({ id: 'o2' });
+    const fresh = await import('./cart');
+    fresh.useCartStore.getState().addProduct(product); // quantity changes -> new signature
+    await fresh.useCartStore.getState().submitOrder();
+    expect(post.mock.calls.filter((c) => c[0] === '/orders')).toHaveLength(1);
+    expect(post.mock.calls[0][0]).toBe('/orders');
+
+    vi.resetModules();
+    useSessionStore.setState({ session: session('B') });
+    const other = await import('./cart');
+    expect(other.useCartStore.getState().items).toHaveLength(0);
+  });
+
   it('a double tap sends one request chain', async () => {
     post.mockResolvedValue({ id: 'o1' });
     const first = useCartStore.getState().submitOrder();
