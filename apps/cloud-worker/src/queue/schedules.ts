@@ -31,7 +31,12 @@ export type StaleRepeatQueue = Pick<
   'removeJobScheduler' | 'removeRepeatableByKey' | 'getDelayed'
 >;
 
-/** The two legacy key forms BullMQ 5 writes: the md5 hash, or name:id:endDate:tz:pattern. */
+/**
+ * The two legacy key forms BullMQ 5 writes: the md5 hash, or name:id:endDate:tz:pattern. A
+ * heuristic on the key shape only: BullMQ itself also probes the scheduler metadata for keys with
+ * four or more colons (worker.js), which this does not. It is safe because every caller checks the
+ * ids this process registers first, so one of our own ids never reaches it.
+ */
 function looksLegacy(key: string): boolean {
   return /^[0-9a-f]{32}$/.test(key) || key.split(':').length >= 5;
 }
@@ -53,8 +58,22 @@ async function removeStaleDelayed(
 ): Promise<void> {
   for (const delayed of await queue.getDelayed()) {
     const key = delayed.repeatJobKey;
-    const stale = key ? !knownIds.has(key) && looksLegacy(key) : Boolean(delayed.opts?.repeat);
-    if (stale) await delayed.remove();
+    if (key) {
+      // The delayed job of a live legacy md5 chain is recognised by BullMQ as a scheduler job, and
+      // Job.remove() throws on those. Removing the chain by its key removes that job with it.
+      if (!knownIds.has(key) && looksLegacy(key)) {
+        await queue.removeJobScheduler(key);
+        await queue.removeRepeatableByKey(key);
+      }
+    } else if (delayed.opts?.repeat) {
+      // An orphan has no repeat-set entry, so it can only be removed as a job. Best effort: another
+      // worker may hold it at this instant, and it is then removed on a later pick-up.
+      try {
+        await delayed.remove();
+      } catch (error) {
+        if (!/locked/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      }
+    }
   }
 }
 

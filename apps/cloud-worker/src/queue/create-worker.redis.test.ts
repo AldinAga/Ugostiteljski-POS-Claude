@@ -88,6 +88,14 @@ describe('createWorker with schedulerIds against a real Redis', () => {
       (entry) => entry.key !== OURS && entry.key !== FOREIGN
     );
     expect(legacy).toHaveLength(1);
+    // A SECOND live md5 chain of another name, as parent-feed has two (poll and licence sweep):
+    // when the worker picks one, the other sits in the delayed set and is a "scheduler job" to
+    // BullMQ, so removing it as a plain job throws.
+    // Long interval so its next job is still DELAYED (not yet promoted) when the other is picked.
+    await q.add('tack', data(5), { repeat: { every: 60_000 } });
+    expect(
+      (await q.getRepeatableJobs()).filter((entry) => entry.key !== OURS && entry.key !== FOREIGN)
+    ).toHaveLength(2);
     await q.add('tock', data(4), { repeat: { every: 300 } });
     const orphanKey = (await q.getRepeatableJobs()).find((entry) => entry.name === 'tock')!.key;
     // Orphan: the repeat-set entry disappears while its delayed job stays.
@@ -115,6 +123,8 @@ describe('createWorker with schedulerIds against a real Redis', () => {
     await new Promise((resolve) => setTimeout(resolve, 2500));
 
     expect(new Set(ran)).toEqual(new Set([2, 3]));
+    // Sweeping the other live chain must not make any job fail (it used to throw).
+    expect(await q.getFailedCount()).toBe(0);
     expect((await q.getRepeatableJobs()).map((entry) => entry.key).sort()).toEqual(
       [OURS, FOREIGN].sort()
     );

@@ -144,7 +144,16 @@ describe('dropIfStaleRepeat', () => {
   it('removes the delayed jobs of stale chains, including an orphan with no key, and keeps ours', async () => {
     const remove = () => vi.fn(async () => undefined);
     const orphan = { repeatJobKey: '', opts: { repeat: { every: 1 } }, remove: remove() };
-    const staleKeyed = { repeatJobKey: hashKey, opts: {}, remove: remove() };
+    // Job.remove() throws on the delayed job of a live legacy md5 chain (BullMQ sees a scheduler
+    // job), so the double throws too: the sweep must remove that chain by its key instead.
+    const otherChainKey = 'b'.repeat(32);
+    const staleKeyed = {
+      repeatJobKey: otherChainKey,
+      opts: {},
+      remove: vi.fn(async () => {
+        throw new Error('belongs to a job scheduler and cannot be removed directly');
+      }),
+    };
     const ours = { repeatJobKey: 'crash-report-prune-daily', opts: {}, remove: remove() };
     const foreign = { repeatJobKey: 'billing-sweep', opts: {}, remove: remove() };
     const plain = { repeatJobKey: '', opts: {}, remove: remove() };
@@ -153,10 +162,38 @@ describe('dropIfStaleRepeat', () => {
     expect(await dropIfStaleRepeat(queue, { repeatJobKey: hashKey }, known)).toBe(true);
 
     expect(orphan.remove).toHaveBeenCalled();
-    expect(staleKeyed.remove).toHaveBeenCalled();
+    expect(staleKeyed.remove).not.toHaveBeenCalled();
+    expect(queue.removeJobScheduler).toHaveBeenCalledWith(otherChainKey);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(otherChainKey);
     expect(ours.remove).not.toHaveBeenCalled();
     expect(foreign.remove).not.toHaveBeenCalled();
     expect(plain.remove).not.toHaveBeenCalled();
+    expect(queue.removeJobScheduler).not.toHaveBeenCalledWith('crash-report-prune-daily');
+    expect(queue.removeJobScheduler).not.toHaveBeenCalledWith('billing-sweep');
+  });
+
+  it('ignores an orphan another worker holds (locked) but surfaces any other failure', async () => {
+    const locked = {
+      repeatJobKey: '',
+      opts: { repeat: {} },
+      remove: vi.fn(async () => {
+        throw new Error('Job is locked by another worker');
+      }),
+    };
+    expect(await dropIfStaleRepeat(guardQueue([locked]), { repeatJobKey: hashKey }, known)).toBe(
+      true
+    );
+
+    const broken = {
+      repeatJobKey: '',
+      opts: { repeat: {} },
+      remove: vi.fn(async () => {
+        throw new Error('redis down');
+      }),
+    };
+    await expect(
+      dropIfStaleRepeat(guardQueue([broken]), { repeatJobKey: hashKey }, known)
+    ).rejects.toThrow('redis down');
   });
 
   it('refuses to run an orphan job that has repeat options but no key, and sweeps its chain', async () => {
