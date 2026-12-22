@@ -22,7 +22,7 @@ import { useLicenceLockStore } from '@/stores/licenceLock';
 const PRODUCT: Product = {
   id: 'p-kafa',
   categoryId: 'cat-1',
-  name: 'Domaća kafa',
+  name: 'DomaÄ‡a kafa',
   basePriceMinor: 19000,
   currency: 'RSD',
   isActive: true,
@@ -63,7 +63,7 @@ beforeEach(() => {
       {
         id: 'i1',
         productId: 'p-kafa',
-        productName: 'Domaća kafa',
+        productName: 'DomaÄ‡a kafa',
         quantity: 1,
         unitPriceMinor: 19000,
         lineTotalMinor: 19000,
@@ -124,15 +124,15 @@ describe('OrdersPage under a locked licence', () => {
 
     // The cloud being fine does not unlock the gateway: still locked while the gateway says so.
     cloud.get.mockResolvedValue({ state: 'VALID', reason: null });
-    gateway.post.mockResolvedValueOnce({ isLocked: true });
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: true } });
     await act(async () => {
       button('Proveri ponovo')?.click();
     });
-    expect(gateway.post).toHaveBeenCalledWith('/api/hard-lock/refresh');
+    expect(gateway.post).toHaveBeenCalledWith('/api/entitlement/refresh');
     expect(cloud.get).not.toHaveBeenCalledWith('/licence/status');
     expect(tiles()[0].disabled).toBe(true);
 
-    gateway.post.mockResolvedValueOnce({ isLocked: false });
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: false } });
     await act(async () => {
       button('Proveri ponovo')?.click();
     });
@@ -150,7 +150,7 @@ describe('OrdersPage under a locked licence', () => {
     await mount();
 
     cloud.get.mockResolvedValue({ state: 'VALID', reason: null });
-    gateway.post.mockResolvedValue({ isLocked: true });
+    gateway.post.mockResolvedValue({ hardLock: { isLocked: true } });
     await act(async () => {
       button('Proveri ponovo')?.click();
     });

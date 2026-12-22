@@ -11,7 +11,7 @@ import { TouchButton } from './TouchButton';
  *
  * The re-check asks each side that refused. A cloud 402 asks GET /licence/status, which cloud-api
  * answers even when locked, and only VALID or GRACE clears it. A gateway 423 asks the gateway to
- * evaluate again (POST /api/hard-lock/refresh) and only `isLocked: false` clears it. Any other
+ * evaluate again (POST /api/entitlement/refresh) and only `hardLock.isLocked: false` clears it. Any other
  * answer, or none, leaves that lock in place.
  */
 export function LicenceLockBanner() {
@@ -26,10 +26,13 @@ export function LicenceLockBanner() {
     // Each side that refused is asked on its own; one lifting does not lift the other.
     if (gateway) {
       try {
-        // The gateway's hard lock is its own verdict on its own licence copy. Ask it to evaluate
-        // again (allowed while locked).
-        const state = await gatewayClient.post<{ isLocked?: boolean }>('/api/hard-lock/refresh');
-        if (state.isLocked === false) clear('gateway');
+        // The gateway's hard lock is its own verdict on its own licence copy. Ask it to fetch the
+        // licence again and evaluate (exempt from the lock, so reachable while it is on; throttled,
+        // so a 429 just leaves the lock in place).
+        const state = await gatewayClient.post<{ hardLock?: { isLocked?: boolean } }>(
+          '/api/entitlement/refresh'
+        );
+        if (state.hardLock?.isLocked === false) clear('gateway');
       } catch {
         // Still refused or unreachable: the lock stays and the banner keeps saying so.
       }
