@@ -66,6 +66,22 @@ describe('Station offline', () => {
     expect(screen.getByText('#1')).toBeInTheDocument();
   });
 
+  it('raises no connection-loss alarm when the WS is down but the poll keeps answering', () => {
+    vi.useFakeTimers();
+    useKDSStore.setState({
+      wsConnected: false,
+      isConnected: true,
+      lastUpdatedAt: Date.now(),
+      readFailed: false,
+    } as never);
+    renderStation();
+    act(() => void vi.advanceTimersByTime(CONNECTION_LOSS_THRESHOLD_MS + 1000));
+    expect(screen.queryByText(/Veza sa serverom je prekinuta/)).not.toBeInTheDocument();
+    act(() => useKDSStore.setState({ readFailed: true } as never));
+    act(() => void vi.advanceTimersByTime(CONNECTION_LOSS_THRESHOLD_MS + 1000));
+    expect(screen.getByText(/Veza sa serverom je prekinuta/)).toBeInTheDocument();
+  });
+
   it('labels a saved snapshot with its time and ages its tickets from the snapshot', () => {
     const savedAt = new Date('2026-12-13T09:41:00').getTime();
     vi.spyOn(Date, 'now').mockReturnValue(savedAt + 60_000);

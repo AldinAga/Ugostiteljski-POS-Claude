@@ -91,7 +91,12 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   // Processors + workers
   const outboxWorker = createWorker(QUEUE_NAMES.OUTBOX_PUBLISHER, new OutboxPublisherWorker());
   const syncWorker = createWorker(QUEUE_NAMES.SYNC, new SyncWorker());
-  const parentFeedWorker = createWorker(QUEUE_NAMES.PARENT_FEED, new ParentFeedWorker());
+  // Workers of queues with schedules are created stopped and started after registerSchedule()
+  // below, so none pulls a job while stale repeat entries are still being cleaned; each refuses
+  // repeat keys outside its own ids (see dropIfStaleRepeat).
+  const parentFeedWorker = createWorker(QUEUE_NAMES.PARENT_FEED, new ParentFeedWorker(), {
+    schedulerIds: new Set(['parent-feed-poll', 'parent-licence-sweep']),
+  });
   // The scheduler is what makes notification_deliveries.status='delivered'
   // reachable: a successful send enqueues a DELAYED job on this queue, and the
   // receipts worker re-enqueues another one while receipts are still pending.
@@ -107,9 +112,12 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   const analyticsWorker = createWorker(QUEUE_NAMES.ANALYTICS, new AnalyticsWorker());
   const crashReportPruneWorker = createWorker(
     QUEUE_NAMES.CRASH_REPORT_PRUNE,
-    new CrashReportPruneWorker()
+    new CrashReportPruneWorker(),
+    { schedulerIds: new Set(['crash-report-prune-daily']) }
   );
-  const dailySummaryWorker = createWorker(QUEUE_NAMES.DAILY_SUMMARY, new DailySummaryWorker());
+  const dailySummaryWorker = createWorker(QUEUE_NAMES.DAILY_SUMMARY, new DailySummaryWorker(), {
+    schedulerIds: new Set(['owner-daily-summary']),
+  });
 
   const workers = [
     outboxWorker,
@@ -204,6 +212,15 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
       logger.error({ error }, 'Failed to register the parent link schedule: ' + jobId);
       throw error;
     }
+  }
+
+  // Schedules are registered and stale entries removed: now the guarded workers may pull jobs.
+  // run() resolves only when the worker closes, so it is not awaited; a failure surfaces on the
+  // worker's own 'error' event.
+  for (const guarded of [parentFeedWorker, crashReportPruneWorker, dailySummaryWorker]) {
+    void guarded.run().catch((error: unknown) => {
+      logger.error({ error }, 'Guarded worker stopped with an error');
+    });
   }
 
   return { queues, workers, byName, deadLetterQueue };

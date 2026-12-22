@@ -30,9 +30,11 @@ function setSync(over: Record<string, unknown>) {
   sync.value = { orders: [], error: null, loading: false, lastUpdatedAt: 1, ...over };
 }
 
-/** Status notices other than the always-mounted licence banner. */
+/** Visible status notices: not the always-mounted licence banner, not the sr-only ready announcer. */
 const notices = () =>
-  screen.queryAllByRole('status').filter((el) => el.dataset.testid !== 'licence-banner');
+  screen
+    .queryAllByRole('status')
+    .filter((el) => el.dataset.testid !== 'licence-banner' && el.textContent !== '');
 
 function renderExpo() {
   return render(

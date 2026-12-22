@@ -58,6 +58,15 @@ njegovim stavkama, ili je dovoljan jedan fiskalni račun za ceo sto sa više na�
 potreban račun po gostu: kako se računa deo jedne stavke (trećina pice), da li bakšiš ulazi u promet,
 i da li se storno radi po računu gosta ili za ceo sto?
 
+## Pitanja za računovođu o licencnom zaključavanju (pitanja 7 i 8; šalje ih samo vlasnik)
+
+7. Ako je promet naplaćen u trenutku kad fiskalni uređaj (PFR) nije dostupan, sme li se račun
+   fiskalizovati naknadno, i u kom roku?
+8. Sme li zaključavanje licence našeg softvera da bude razlog da promet ostane bez fiskalnog
+   računa? Naše polazište je da ne sme: već prihvaćen promet mora dobiti račun, pa zaključan
+   gateway i dalje izdaje fiskalni račun za porudžbinu otvorenu pre zaključavanja, a nove
+   dokumente (avans, nova porudžbina, storno) ne izdaje.
+
 ## Otvoreno
 
 - Odgovor računovođe (pitanje 6): jedan račun ili račun po gostu, delimična stavka, bakšiš.

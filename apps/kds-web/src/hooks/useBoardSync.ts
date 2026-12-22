@@ -8,6 +8,7 @@ import { WS_MESSAGE_TYPES } from '@/utils/constants';
 import { logger } from '@/utils/logger';
 import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
+import { cloudFailureMessage, isConnectionOutage } from '@/utils/deviceRejected';
 import { BoardResponse } from '@/types/kds';
 import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 
@@ -90,7 +91,13 @@ export function useBoardSync(): { readRefused: boolean } {
       // A real outage after a lock: the error below brings the chip and the alarm back, poll goes fast.
       setReadRefused(false);
       store.setReadFailed(true);
-      setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
+      // Same wording as Expo: a lost link says so, any other failure keeps the generic retry text.
+      setErrorRef.current(
+        cloudFailureMessage(err) ??
+          (isConnectionOutage(err)
+            ? 'Nema veze sa serverom.'
+            : 'Nije moguće učitati narudžbe. Pokušavamo ponovno…')
+      );
       // With the WS down the poll is the only feed. Its earlier success left isConnected true, so
       // without this the header would say "Povezano" over a board that can no longer refresh.
       // With the WS delivering, a failed safety-net poll says nothing about freshness.

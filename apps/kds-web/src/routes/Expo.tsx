@@ -12,6 +12,7 @@ import { cacheTimeLabel } from '@/utils/boardCache';
 import { ConnectionLossBanner } from '@/components/ConnectionLossBanner';
 import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { LicenceBanner } from '@/components/LicenceBanner';
+import { ExpoReadyAnnouncer } from '@/components/ExpoReadyAnnouncer';
 import { BackToTop } from '@/components/BackToTop';
 // The top bar is deliberately the same markup and look as the station board's.
 import station from './Station.module.css';
@@ -60,6 +61,7 @@ export function Expo() {
     <div className={station.page}>
       <ConnectionLossBanner lost={connectionLost} />
       <LicenceBanner now={now} boardLoaded={connected} />
+      <ExpoReadyAnnouncer orders={orders} loaded={lastUpdatedAt !== null} />
       <header className={station.topBar}>
         <div className={station.topLeft}>
           {/* Always shown: a gateway wall screen has no browser back button. */}

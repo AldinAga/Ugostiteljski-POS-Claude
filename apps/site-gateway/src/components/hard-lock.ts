@@ -255,6 +255,11 @@ function isExemptRoute(method: string, path: string | null): boolean {
 const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
   { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
   { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
+  // A bill accepted before the lock still needs its fiscal receipt. The middleware cannot read the
+  // body, so FiscalizationService.issue decides: only a Normal sale of an order that was paid and
+  // created before lockedAt passes; everything else it refuses with 423. Without that check this
+  // line would be a hole, so it must never be listed anywhere else than together with the service.
+  { method: 'POST', path: /^\/fiscal\/invoices$/, action: 'close_order' },
   { method: 'POST', path: /^\/api\/backend\/employees\/verify-pin$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/login$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/logout$/, action: 'logout' },
