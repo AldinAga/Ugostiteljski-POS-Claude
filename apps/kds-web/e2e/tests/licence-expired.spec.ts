@@ -247,7 +247,7 @@ test('suspendovana licenca (status EXPIRED + reason suspended): tabla se sakrije
   await expect(banner(page)).toHaveText(BLOCKED_TEXT);
   await expect(page.getByText('Sto 4')).toBeHidden();
   await expect(page.getByText(/pregledati/)).toBeHidden();
-  if (info.project.name === '1280x800') {
+  if (info.project.name === '1920x1080') {
     await page.screenshot({ path: join(SHOTS, 'licenca-blokirana-status.png') });
   }
 });
