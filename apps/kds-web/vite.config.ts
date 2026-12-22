@@ -66,6 +66,15 @@ export default defineConfig(({ mode }) => {
                     handler: 'NetworkOnly',
                   },
                   {
+                    // Orders never enter Cache Storage: a read the cloud still answers 200 under a
+                    // licence block would be stored again after clearBoardCaches() and served as
+                    // live on an offline restart (e2e/tests/licence-sw.spec.ts). The labelled
+                    // localStorage snapshot (utils/boardCache.ts) is the offline copy.
+                    urlPattern: ({ url }) =>
+                      /^\/api\/backend\/kds\/(?:board|expo)\/?$/.test(url.pathname),
+                    handler: 'NetworkOnly',
+                  },
+                  {
                     urlPattern: /^https?:\/\/.*\/api\/.*/i,
                     handler: 'NetworkFirst',
                     options: {
