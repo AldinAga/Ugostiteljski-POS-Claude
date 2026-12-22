@@ -15,6 +15,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { licenceRefusal } from '../licence/licence-refusal';
+import type { RequestLicence } from '../licence/licence-state.service';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
@@ -187,10 +188,11 @@ export class OrderController {
     // NONE reaches here only as the parent's cancelled 'none' on the till set: also a lock.
     const lapsed = request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE';
     if (lapsed && !OrderController.LAPSED_FINISH_TARGETS.has(body.status)) {
-      throw OrderController.lapsedRefusal();
+      throw OrderController.lapsedRefusal(request.licence);
     }
     return this.orderService.changeStatus(id, body.status, {
       lapsedFinish: lapsed,
+      licence: request.licence,
       tenantId: request.tenantId,
       // The authenticated employee, never body.employeeId: that is the caller's claim and an
       // unknown id would fail the history FK as a 500.
@@ -208,8 +210,8 @@ export class OrderController {
   ]);
 
   /** Same body LicenceGuard answers with for a genuine expiry (one factory: licence-refusal.ts). */
-  static lapsedRefusal() {
-    return licenceRefusal({ state: 'EXPIRED', reason: 'expired' });
+  static lapsedRefusal(licence?: Pick<RequestLicence, 'state' | 'reason'>) {
+    return licenceRefusal(licence ?? { state: 'EXPIRED', reason: 'expired' });
   }
 
   private static principal(request: any): string | undefined {
@@ -305,6 +307,7 @@ export class OrderController {
       employeeId: OrderController.principal(request),
       expectedRevision: body.expectedRevision,
       lapsedFinish: request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE',
+      licence: request.licence,
     });
   }
 

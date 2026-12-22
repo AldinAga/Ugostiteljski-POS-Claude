@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/PageHeader';
 import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
+import { LicenceExtras } from '@/components/licence/LicenceExtras';
 import { getSupportContact } from '@/lib/env';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
@@ -41,7 +42,7 @@ export default function SubscriptionPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
-        title="Pretplata i moduli"
+        title="Licenca"
         description="Stanje licence, iskorišćenost i moduli koje vaš lokal koristi."
       />
       <PermissionGate
@@ -111,7 +112,12 @@ function LicenceSection() {
     );
   }
   if (!q.data) return <Unavailable />;
-  return <LicenceCard status={q.data} />;
+  return (
+    <>
+      <LicenceCard status={q.data} />
+      <LicenceExtras status={q.data} refreshedAtMs={q.dataUpdatedAt} />
+    </>
+  );
 }
 
 function LicenceCard({ status }: { status: LicenceStatus }) {

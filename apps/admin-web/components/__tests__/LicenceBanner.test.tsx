@@ -45,9 +45,7 @@ describe('LicenceBanner', () => {
     expect(screen.getByRole('status').textContent).toContain(
       'Licenca je istekla, radite u prelaznom roku do 03.01.2027.'
     );
-    expect(screen.getByRole('link', { name: 'Pretplata i moduli' }).getAttribute('href')).toBe(
-      '/pretplata'
-    );
+    expect(screen.getByRole('link', { name: 'Licenca' }).getAttribute('href')).toBe('/pretplata');
   });
 
   it('EXPIRED: alert', () => {
@@ -161,7 +159,7 @@ describe('dismissal', () => {
     query.mockReturnValue(data(over));
     render(<LicenceBanner />);
     expect(closeBtn()).toBeNull();
-    expect(screen.getByRole('link', { name: 'Pretplata i moduli' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Licenca' })).toBeTruthy();
   });
 });
 

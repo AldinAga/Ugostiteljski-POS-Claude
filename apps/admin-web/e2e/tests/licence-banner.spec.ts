@@ -129,7 +129,7 @@ const MODULES = [
 
 /** The strip under the fixed header (a div; the card on the page uses a p). */
 const headerBanner = (page: Page): Locator =>
-  page.locator('div[role="status"], div[role="alert"]').filter({ hasText: 'Pretplata i moduli' });
+  page.locator('div[role="status"], div[role="alert"]').filter({ hasText: 'Licenca' });
 
 async function shot(page: Page, testInfo: TestInfo, name: string, theme: Theme, width: number) {
   const file = `${name.replace(/[^\p{L}\p{N}]+/gu, '-')}-${theme}-${width}.png`;
@@ -169,7 +169,7 @@ for (const width of [1440, 375]) {
           await expect(banner.getByText(s.text, { exact: true })).toBeVisible();
           await expect(banner).toHaveAttribute('role', s.role!);
           await expect(banner).toHaveClass(s.tone!);
-          await expect(banner.getByRole('link', { name: 'Pretplata i moduli' })).toHaveAttribute(
+          await expect(banner.getByRole('link', { name: 'Licenca' })).toHaveAttribute(
             'href',
             '/pretplata'
           );

@@ -68,7 +68,7 @@ export default function LicenceBanner() {
           href="/pretplata"
           className="inline-flex min-h-10 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
-          Pretplata i moduli
+          Licenca
         </Link>
       </div>
       {banner.dismissible && (
