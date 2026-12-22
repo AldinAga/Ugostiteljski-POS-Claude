@@ -83,7 +83,7 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { HttpStornoThresholdClient } from './components/fiscal/storno-threshold-client.js';
 import { StornoThresholdPuller } from './components/fiscal/storno-threshold-puller.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
-import { fiscalLockState } from './components/fiscal/fiscal-lock-wiring.js';
+import { fiscalServiceOptions } from './components/fiscal/fiscal-lock-wiring.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
 import { PairingRequestStore } from './components/pairing-requests.js';
@@ -232,11 +232,11 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       'Zaštita od mock profila ISKLJUČENA (FISCAL_PRODUCTION nije 1): mock fiskalni profil može da izdaje MOCK- račune. Na produkcionom serveru ovo mora biti uključeno.'
     );
   }
-  const fiscalService = new FiscalizationService(db, logger, {
-    production: fiscalProduction,
-    lockState: fiscalLockState(hardLockManager),
-    lockStateRequired: true,
-  });
+  const fiscalService = new FiscalizationService(
+    db,
+    logger,
+    fiscalServiceOptions(hardLockManager, fiscalProduction)
+  );
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
   });

@@ -46,6 +46,9 @@ import { FiscalLocationState, FiscalModeUnconfirmedError } from './fiscal-locati
 const MODE_HOLD_DELAY_MS = 60_000;
 import { inFlightWork } from '../../core/in-flight.js';
 
+/** local_config key the hard lock stores its start time under (a test pins it to hard-lock.ts). */
+const HARD_LOCK_LOCKED_AT_KEY = 'hard_lock_locked_at';
+
 // Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
 export type { FiscalDocumentStatus, IssueItemInput, IssuePaymentInput, PersistedRequestInput };
 
@@ -251,8 +254,6 @@ export class FiscalizationService {
   private readonly lockState?: () => Promise<FiscalLockState>;
   private readonly lockStateTimeoutMs: number;
   private readonly lockStateRequired: boolean;
-  /** The last lock state actually read by issue(); used when a later read fails or times out. */
-  private lastLockState?: FiscalLockState;
   private readonly lockNoteTimeoutMs: number;
   private drain: { locked: boolean; reasonCode?: string; unknown?: boolean } = { locked: false };
   private lockNote: Promise<void> | null = null;
@@ -451,7 +452,8 @@ export class FiscalizationService {
                 COALESCE((SELECT SUM(p.amount_minor) FROM local_payments p
                            WHERE p.local_order_id = o.id AND p.status = 'captured'), 0) AS paidMinor
            FROM local_orders o
-          WHERE o.id = ? AND o.tenant_id = ? AND o.location_id = ?`
+          WHERE o.id = ? AND o.tenant_id = ? AND o.location_id = ?
+            AND o.stale_at IS NULL`
       )
       .get(input.orderId, input.tenantId, input.locationId) as
       { createdAt: string; totalMinor: number; paidMinor: number } | undefined;
@@ -479,10 +481,34 @@ export class FiscalizationService {
   }
 
   /**
+   * What the hard lock stored in local_config when it last saw a lock (hard_lock_locked_at, written
+   * on the first evaluation that finds the till locked, deleted when it unlocks; the 30 s timer in
+   * main.ts keeps evaluating). It survives a restart, unlike anything held in memory here. A row
+   * means locked, dated by it; no row means no lock was ever evaluated. A row that cannot be read
+   * or is not a time refuses: the state is unknown and a wrong "unlocked" would issue anything.
+   */
+  private persistedLockState(): FiscalLockState {
+    let value: string | undefined;
+    try {
+      value = (
+        this.db
+          .prepare(`SELECT value FROM local_config WHERE key = ?`)
+          .get(HARD_LOCK_LOCKED_AT_KEY) as { value: string } | undefined
+      )?.value;
+    } catch {
+      throw new FiscalLockedError(undefined, 'the hard-lock state could not be read');
+    }
+    if (value === undefined) return { isLocked: false };
+    if (Number.isNaN(Date.parse(value))) {
+      throw new FiscalLockedError(undefined, 'the stored lock start time is not a date');
+    }
+    return { isLocked: true, lockedAt: value };
+  }
+
+  /**
    * Reads the lock state for issue(), bounded in time. The hard lock may wait on the cloud, and a
-   * till must not hang on a receipt. When the read fails or times out, the last state actually
-   * read decides: a gateway last seen locked stays locked here (with the lockedAt it had), and one
-   * never seen locked is not blocked on a state nobody could read.
+   * till must not hang on a receipt. When the read fails or times out, the state the hard lock
+   * persisted decides (see persistedLockState).
    */
   private async readLockState(): Promise<FiscalLockState> {
     let timer: NodeJS.Timeout | undefined;
@@ -494,12 +520,10 @@ export class FiscalizationService {
       timer.unref?.();
     });
     try {
-      const state = await Promise.race([this.lockState!(), timeout]);
-      this.lastLockState = state;
-      return state;
+      return await Promise.race([this.lockState!(), timeout]);
     } catch (error) {
       this.logger.warn({ err: error }, 'Reading the hard-lock state for an issue failed');
-      return this.lastLockState ?? { isLocked: false };
+      return this.persistedLockState();
     } finally {
       clearTimeout(timer);
     }

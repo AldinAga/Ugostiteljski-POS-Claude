@@ -8,9 +8,9 @@ import { runMigrations } from '../../database/migrate.js';
 import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import { makeKeyPair } from '../../test-support/employee-assertion.js';
 import { installHardLock } from '../hard-lock.js';
-import { fiscalLockState } from './fiscal-lock-wiring.js';
+import { fiscalLockState, fiscalServiceOptions } from './fiscal-lock-wiring.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
-import { FiscalizationService } from './fiscalization.service.js';
+import { FiscalizationService, FiscalLockedError } from './fiscalization.service.js';
 import { FiscalProviderError, type FiscalizationProvider } from './types.js';
 
 /**
@@ -241,6 +241,58 @@ describe('the hard lock wired to fiscalization', () => {
   });
 });
 
+describe('the service as main.ts builds it (fiscalServiceOptions)', () => {
+  const neverAnswers = {
+    getHardLockState: () => new Promise<any>(() => {}),
+  };
+  function build(options: Record<string, unknown>) {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const service = new FiscalizationService(db, makeLogger(), {
+      provider: okProvider,
+      lockStateTimeoutMs: 20,
+      ...options,
+    });
+    service.upsertProfile({
+      id: 'p-1',
+      tenant_id: 't',
+      location_id: 'l',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'optional',
+    });
+    return { db, service };
+  }
+
+  it('a lock state that does not answer, with a lock stored by the hard lock, refuses an invented order', async () => {
+    const { db, service } = build(fiscalServiceOptions(neverAnswers, false));
+    db.prepare(
+      `INSERT INTO local_config (key, value, updated_at) VALUES ('hard_lock_locked_at', '2026-12-21T09:00:00.000Z', datetime('now'))`
+    ).run();
+    await expect(service.issue(saleInput('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('the same service without the lock wired in refuses too (lockStateRequired)', async () => {
+    const { db, service } = build({
+      ...fiscalServiceOptions(neverAnswers, false),
+      lockState: undefined,
+    });
+    await expect(service.issue(saleInput('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('the stored lock key is the one the hard lock writes', async () => {
+    const { HARD_LOCK_LOCKED_AT_KEY } = await import('../hard-lock.js');
+    expect(HARD_LOCK_LOCKED_AT_KEY).toBe('hard_lock_locked_at');
+  });
+});
+
 describe('main.ts wires the lock the way these tests assume', () => {
   const main = readFileSync(fileURLToPath(new URL('../../main.ts', import.meta.url)), 'utf8');
 
@@ -256,8 +308,7 @@ describe('main.ts wires the lock the way these tests assume', () => {
   });
 
   it.each([
-    'lockState: fiscalLockState(hardLockManager)',
-    'lockStateRequired: true',
+    'fiscalServiceOptions(hardLockManager, fiscalProduction)',
     'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService)',
   ])('contains %s', (line) => {
     expect(main).toContain(line);

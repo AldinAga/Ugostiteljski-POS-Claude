@@ -13,3 +13,17 @@ interface LockManagerLike {
 export function fiscalLockState(manager: LockManagerLike): () => Promise<FiscalLockState> {
   return () => manager.getHardLockState();
 }
+
+/**
+ * The options main.ts builds FiscalizationService with. The door in hard-lock.ts lets
+ * POST /fiscal/invoices through only because the service then checks the lock, so the lock is
+ * always wired in and a service without it refuses. A test builds the service from this function
+ * and proves the behaviour, so dropping either option is caught by what the service does.
+ */
+export function fiscalServiceOptions(manager: LockManagerLike, production: boolean) {
+  return {
+    production,
+    lockState: fiscalLockState(manager),
+    lockStateRequired: true,
+  };
+}

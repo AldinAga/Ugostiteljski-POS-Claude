@@ -348,22 +348,59 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
-  it('a lock state that never answers: a gateway last seen locked stays locked', async () => {
-    let answer: Promise<FiscalLockState> = Promise.resolve(locked);
-    const { db, service } = setup(() => answer, { lockStateTimeoutMs: 20 });
+  // When the state cannot be read, the hard lock's own stored row decides (it survives a restart):
+  // a stored lock time applies the locked rules, no row means no lock was ever evaluated.
+  const storeLock = (db: Database.Database, value: string) =>
+    db
+      .prepare(
+        `INSERT INTO local_config (key, value, updated_at) VALUES ('hard_lock_locked_at', ?, datetime('now'))`
+      )
+      .run(value);
+  const hangs = () => new Promise<FiscalLockState>(() => {});
+
+  it('a lock state that never answers, with a stored lock: the locked rules apply, dated by the row', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeLock(db, '2026-12-21T09:00:00.000Z');
     seedOrder(db, 'o-1');
     seedOrder(db, 'o-new', { createdAt: '2026-12-21 09:30:00' });
     expect((await service.issue(sale('o-1'))).status).toBe('succeeded');
-    answer = new Promise(() => {}); // the read hangs from now on
     await expect(service.issue(sale('o-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
     db.close();
   });
 
-  it('a lock state that never answers and was never read locked does not hang the till', async () => {
-    const { db, service } = setup(() => new Promise<FiscalLockState>(() => {}), {
-      lockStateTimeoutMs: 20,
-    });
+  it('a lock state that never answers and no lock stored does not hang the till', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
     expect((await service.issue(sale('brand-new'))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it('a stored lock time that is not a date refuses (unknown is not "unlocked")', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeLock(db, 'garbage');
+    seedOrder(db, 'o-1');
+    await expect(service.issue(sale('o-1'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('refuses an order the cloud reported cancelled (stale_at), even if it was paid', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-stale');
+    db.prepare(`UPDATE local_orders SET stale_at = datetime('now') WHERE id = 'o-stale'`).run();
+    await expect(service.issue(sale('o-stale'))).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
+  // POST /orders/:id/adopt stays open under a lock, so a QR bill adopted during it gets the
+  // adoption time as created_at (the column default), which is after lockedAt.
+  it('refuses a bill adopted from the cloud after the lock began', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-adopted', { createdAt: '2026-12-21 09:45:00' });
+    db.prepare(
+      `UPDATE local_orders SET adopted_at = '2026-12-21 09:45:00' WHERE id = 'o-adopted'`
+    ).run();
+    await expect(service.issue(sale('o-adopted'))).rejects.toBeInstanceOf(FiscalLockedError);
     db.close();
   });
 
