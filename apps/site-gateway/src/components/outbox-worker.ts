@@ -48,6 +48,8 @@ import {
  * rowid is exact insertion order; created_at is the wall clock, which an NTP correction can
  * step backwards, and is only for display. Other aggregates are unaffected. A dead-lettered
  * row does not block its aggregate — its followers would otherwise wait forever on a person.
+ * The KDS events (KDS_SYNC_EVENT_TYPES) form their own lane inside the aggregate, see
+ * outbox-lanes.ts: a held bump never blocks a payment of the same order.
  *
  * STUCK HEADS. The flip side of FIFO: a head retried forever (a cloud 500 that never heals, a
  * 404 whose prerequisite was dead-lettered) holds every later event of its order, payments
