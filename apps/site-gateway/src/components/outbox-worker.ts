@@ -76,9 +76,86 @@ export interface OutboxWorkerConfig {
   requestTimeoutMs?: number;
   /** Jitter source in [0, 1). A seam for tests; Math.random in production. */
   random?: () => number;
+  /**
+   * Event types whose 200 answer carries the body contract {status, reason, snapshotRequired}
+   * (docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md). Every other event
+   * type keeps "any 2xx is delivered" and its body is never read. Default: the KDS events.
+   */
+  bodyContractEventTypes?: Iterable<string>;
+  /** How long a licence-held event waits before it is sent again (jittered to 50-100%). */
+  licenceHoldMs?: number;
+  /**
+   * Called once when the cloud answered `snapshotRequired: true` for a row (the caller fetches
+   * GET /sync/orders/:orderId/snapshot, aggregateId is the order). There is no snapshot fetch
+   * in the gateway yet (snapshot-worker.ts is the SQLite backup), so this is the hook for it.
+   * A throwing hook is logged and never undoes the delivery.
+   */
+  onSnapshotRequired?: (ctx: SyncAnswerContext) => void | Promise<void>;
+  /** Called once per parsed answer, e.g. to write kds_bump_log.sync_result. Same error rule. */
+  onSyncAnswer?: (ctx: SyncAnswerContext) => void | Promise<void>;
 }
 
 export type FetchLike = typeof fetch;
+
+/** The event types of the KDS offline sync contract (#314). */
+export const KDS_SYNC_EVENT_TYPES: readonly string[] = [
+  'kds.item.bumped.offline',
+  'order.status_changed.offline',
+];
+
+export interface SyncAnswerContext {
+  eventId: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  payload: unknown;
+  status: string;
+  reason?: string;
+  snapshotRequired: boolean;
+  /** What the worker did with the row. */
+  outcome: 'delivered' | 'held-licence' | 'rejected';
+}
+
+interface SyncAnswer {
+  status: string;
+  reason?: string;
+  snapshotRequired: boolean;
+}
+
+/** Statuses the contract defines as "the cloud is done with this event, nothing to resend". */
+const DELIVERED_STATUSES = new Set(['accepted', 'duplicate', 'already_applied', 'ignored']);
+
+const MAX_ERROR_BODY_CHARS = 200;
+
+/** Bounded, single-line copy of cloud text for last_error (cloud bodies carry no secrets). */
+function boundText(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f]+/g, ' ').slice(0, MAX_ERROR_BODY_CHARS);
+}
+
+/** Null when the body is not the contract's JSON object with a string `status`. */
+export function parseSyncAnswer(text: string): SyncAnswer | null {
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.status !== 'string') return null;
+    return {
+      status: parsed.status,
+      reason: typeof parsed.reason === 'string' ? boundText(parsed.reason) : undefined,
+      snapshotRequired: parsed.snapshotRequired === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The contract answers a lapsed licence as rejected/licence_blocked; `licence` is accepted too. */
+function isLicenceHold(answer: SyncAnswer): boolean {
+  return (
+    answer.status === 'licence' ||
+    (answer.status === 'rejected' &&
+      (answer.reason === 'licence_blocked' || answer.reason === 'licence'))
+  );
+}
 
 interface OutboxRow {
   id: string;
@@ -181,12 +258,14 @@ const DEFAULTS = {
   retryBaseMs: 2000,
   retryMaxMs: 300000,
   requestTimeoutMs: 10000,
+  licenceHoldMs: 60000,
 };
 
 export class OutboxWorker {
   private db: Database.Database;
   private logger: Logger;
-  private cfg: Required<OutboxWorkerConfig>;
+  private cfg: Required<Omit<OutboxWorkerConfig, 'bodyContractEventTypes'>>;
+  private bodyContractTypes: ReadonlySet<string>;
   private fetchFn: FetchLike;
   private running = false;
   private intervalId: NodeJS.Timeout | null = null;
@@ -219,7 +298,11 @@ export class OutboxWorker {
       retryMaxMs: config.retryMaxMs ?? DEFAULTS.retryMaxMs,
       requestTimeoutMs: config.requestTimeoutMs ?? DEFAULTS.requestTimeoutMs,
       random: config.random ?? Math.random,
+      licenceHoldMs: config.licenceHoldMs ?? DEFAULTS.licenceHoldMs,
+      onSnapshotRequired: config.onSnapshotRequired ?? (() => undefined),
+      onSyncAnswer: config.onSyncAnswer ?? (() => undefined),
     };
+    this.bodyContractTypes = new Set(config.bodyContractEventTypes ?? KDS_SYNC_EVENT_TYPES);
   }
 
   start(): void {
@@ -398,6 +481,31 @@ export class OutboxWorker {
         );
       }
 
+      let answer: SyncAnswer | null = null;
+      if (this.bodyContractTypes.has(message.event_type)) {
+        const text = await response.text().catch(() => '');
+        answer = parseSyncAnswer(text);
+        if (
+          !answer ||
+          !(
+            DELIVERED_STATUSES.has(answer.status) ||
+            answer.status === 'rejected' ||
+            isLicenceHold(answer)
+          )
+        ) {
+          // Never read an unknown or missing verdict as success: keep the row, say why.
+          // Status 200 classifies as retryable, so the row backs off and is tried again.
+          throw new DeliveryError(
+            `Cloud answered 200 without a recognised sync status: ${boundText(text)}`,
+            200,
+            text
+          );
+        }
+        if (isLicenceHold(answer)) return this.holdForLicence(message, payload, answer);
+        if (answer.status === 'rejected')
+          return this.rejectPermanently(message, payload, answer, nowIso);
+      }
+
       // 2xx (including a replayed/already-applied 200 "duplicate" ack) => delivered.
       // Conditional on processed_at IS NULL so a row already marked delivered by a
       // previous (e.g. concurrent) attempt is never double-processed.
@@ -416,12 +524,87 @@ export class OutboxWorker {
           'Outbox message already marked delivered (race-safe no-op)'
         );
       }
+      if (answer) await this.notify(message, payload, answer, 'delivered');
       return 'delivered';
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       const httpStatus = error instanceof DeliveryError ? error.httpStatus : null;
       const body = error instanceof DeliveryError ? error.body : undefined;
       return this.recordFailure(message, errorMessage, classifyDeliveryFailure(httpStatus, body));
+    }
+  }
+
+  /**
+   * The cloud refused only because the licence is not valid right now. Not delivered, not
+   * failed, not dead-lettered: the row stays queued with a visible reason and is sent again
+   * after licenceHoldMs, when the licence may have been renewed. Rows behind it for the same
+   * aggregate wait (the FIFO query); other aggregates are unaffected.
+   */
+  private async holdForLicence(
+    message: OutboxRow,
+    payload: unknown,
+    answer: SyncAnswer
+  ): Promise<DeliveryOutcome> {
+    const wait = (this.cfg.licenceHoldMs / 2) * (1 + this.cfg.random());
+    const nextAttemptAt = new Date(Date.now() + wait).toISOString();
+    this.db
+      .prepare(
+        `UPDATE outbox SET retry_count = retry_count + 1, last_error = ?, next_attempt_at = ?
+         WHERE id = ? AND processed_at IS NULL`
+      )
+      .run(
+        `Held: the cloud refused while the licence is not valid (${answer.reason ?? answer.status}); will be sent again`,
+        nextAttemptAt,
+        message.id
+      );
+    this.logger.warn(
+      { messageId: message.id, eventType: message.event_type, nextAttemptAt },
+      'Outbox message held by the cloud licence check; stays queued'
+    );
+    await this.notify(message, payload, answer, 'held-licence');
+    return 'retry';
+  }
+
+  /** A final "no" about the event itself: terminal, reason kept, never sent again, never deleted. */
+  private async rejectPermanently(
+    message: OutboxRow,
+    payload: unknown,
+    answer: SyncAnswer,
+    nowIso: string
+  ): Promise<DeliveryOutcome> {
+    this.deadLetter(
+      message,
+      `Rejected by the cloud: ${answer.reason ?? 'no reason given'}`,
+      nowIso
+    );
+    await this.notify(message, payload, answer, 'rejected');
+    return 'dead-lettered';
+  }
+
+  private async notify(
+    message: OutboxRow,
+    payload: unknown,
+    answer: SyncAnswer,
+    outcome: SyncAnswerContext['outcome']
+  ): Promise<void> {
+    const ctx: SyncAnswerContext = {
+      eventId: message.id,
+      eventType: message.event_type,
+      aggregateType: message.aggregate_type,
+      aggregateId: message.aggregate_id,
+      payload,
+      status: answer.status,
+      reason: answer.reason,
+      snapshotRequired: answer.snapshotRequired,
+      outcome,
+    };
+    try {
+      await this.cfg.onSyncAnswer(ctx);
+      if (answer.snapshotRequired && outcome !== 'held-licence') {
+        await this.cfg.onSnapshotRequired(ctx);
+      }
+    } catch (error) {
+      this.logger.error({ err: error, messageId: message.id }, 'Sync answer hook failed');
     }
   }
 
