@@ -2,8 +2,8 @@
 export const BOARD_CACHE_PREFIX = 'kds_board_cache:';
 
 /**
- * The service worker's Cache Storage for /api/ answers (vite.config.ts imports this name). It holds
- * the last 200 board read, which the SW serves when the network fails, so it goes with the board.
+ * The service worker's Cache Storage for /api/ answers (vite.config.ts imports this name). Board and
+ * expo reads are NetworkOnly now, but a cache an older SW filled may still hold one, so it goes too.
  */
 export const KDS_API_CACHE_NAME = 'kds-session-api-v2';
 
