@@ -146,7 +146,10 @@ describe('LocalKdsService', () => {
     it('dates the event with the trusted clock when the wall clock is more than 5 minutes ahead', () => {
       const ahead = (ms: number) =>
         new LocalKdsService(db, logger, { now, localNow: () => new Date(clock + ms) });
-      ahead(10 * 60_000).bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
+      ahead(10 * 60_000).bump(SCOPE, 'order-1-grill', {
+        orderId: 'order-1',
+        toStatus: 'preparing',
+      });
       // 4 minutes ahead is inside the cloud's tolerance: the wall clock is kept.
       ahead(4 * 60_000).bump(SCOPE, 'order-1-bar', { orderId: 'order-1', toStatus: 'preparing' });
       const at = (item: string) =>

@@ -63,9 +63,9 @@ describe('KDS sync hooks wired to the outbox worker', () => {
         .get(itemId) as { r: string | null }
     ).r;
   const item = (itemId: string) =>
-    db.prepare(`SELECT status, pending_sync AS p FROM local_kds_items WHERE item_id = ?`).get(
-      itemId
-    ) as { status: string; p: number };
+    db
+      .prepare(`SELECT status, pending_sync AS p FROM local_kds_items WHERE item_id = ?`)
+      .get(itemId) as { status: string; p: number };
   const outboxRow = (id: string) =>
     db.prepare(`SELECT processed_at, dead_lettered_at FROM outbox WHERE id = ?`).get(id) as any;
 
@@ -136,6 +136,21 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     expect(item('order-1-b').status).toBe('queued');
     expect(item('order-2-a').status).toBe('preparing'); // held: no fetch, no change
     expect(syncResult('order-1-a')).toBe('delivered:superseded | snapshot_applied:1');
+  });
+
+  it('never moves a row backwards and never over a change the cloud has not answered', async () => {
+    bump('order-1', 'a');
+    bump('order-1', 'a', 'ready'); // local ready, both answered below
+    db.prepare(`UPDATE local_kds_items SET pending_sync = 1 WHERE item_id = 'order-1-b'`).run();
+    snapshot.mockResolvedValue({
+      items: [
+        { id: 'order-1-a', status: 'preparing' }, // behind local
+        { id: 'order-1-b', status: 'ready' }, // ahead, but local has an unanswered change
+      ],
+    });
+    await run({ 'order-1': { status: 'accepted', snapshotRequired: true } });
+    expect(item('order-1-a').status).toBe('ready');
+    expect(item('order-1-b')).toEqual({ status: 'queued', p: 1 });
   });
 
   it('records a failed fetch as a failure, leaves the rows alone, and keeps the delivery', async () => {

@@ -148,7 +148,10 @@ export function createKdsSyncHooks(deps: {
         try {
           appendResult(ctx.eventId, `snapshot_failed:${reason}`);
         } catch (recordErr) {
-          logger.error({ err: recordErr, eventId: ctx.eventId }, 'Could not record snapshot failure');
+          logger.error(
+            { err: recordErr, eventId: ctx.eventId },
+            'Could not record snapshot failure'
+          );
         }
       }
     },
