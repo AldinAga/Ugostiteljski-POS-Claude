@@ -4,10 +4,13 @@ import { licenseApi } from '../api/licenseApi';
 import { getLicenceLock, subscribeLicenceLock } from './licenceLock';
 import { startLicenceStatusPoll } from './licenceStatusPoll';
 
-/** Mount once under the signed-in navigator, and only when config.features.license is on. */
-export function useLicenceStatusPoll(enabled: boolean): void {
+/**
+ * Mount once under the signed-in navigator. Deliberately not behind the licence-screen flag: the
+ * lock banner shows with the flag off too, and must lift after a renewal. The poll itself only
+ * runs while a lock is active (see licenceStatusPoll.ts).
+ */
+export function useLicenceStatusPoll(): void {
   useEffect(() => {
-    if (!enabled) return;
     return startLicenceStatusPoll({
       poll: () => licenseApi.status(),
       isLocked: () => getLicenceLock() !== null,
@@ -18,5 +21,5 @@ export function useLicenceStatusPoll(enabled: boolean): void {
         return () => sub.remove();
       },
     });
-  }, [enabled]);
+  }, []);
 }

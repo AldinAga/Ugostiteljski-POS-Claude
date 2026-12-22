@@ -33,7 +33,7 @@ screen only waits for the flag `EXPO_PUBLIC_FEATURE_LICENSE=true` (default off).
 
 While a licence lock (402) is active, the app asks this route once when it returns to the
 foreground and every 10 minutes, and lifts the banner on a VALID or GRACE answer. It does not poll
-when no lock is active.
+when no lock is active. The poll does not depend on the licence-screen flag `EXPO_PUBLIC_FEATURE_LICENSE`: it runs only while a lock is active, flag on or off. Only the licence screen stays behind the flag.
 
 If the call fails or the body is empty, owner-mobile shows "Podaci o licenci nisu dostupni." and no
 numbers, and caches nothing.

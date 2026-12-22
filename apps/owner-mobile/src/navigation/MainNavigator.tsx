@@ -25,7 +25,7 @@ const Stack = createNativeStackNavigator<MainStackParamList>();
  */
 export function MainNavigator() {
   const { theme } = useTheme();
-  useLicenceStatusPoll(config.features.license);
+  useLicenceStatusPoll();
 
   return (
     <LocationScopeProvider>
