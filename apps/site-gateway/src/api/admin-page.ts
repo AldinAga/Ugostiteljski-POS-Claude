@@ -168,6 +168,7 @@ ${BACK_TO_TOP_CSS}</style>
       <span id="cloud-badge" class="badge">–</span>
     </div>
     <p id="cloud-msg" class="msg lead" role="status"></p>
+    <p id="cloud-lock-warning" class="msg err" role="status" hidden></p>
     <div id="cloud-linked" hidden>
       <ul id="cloud-facts"></ul>
       <details id="cloud-details" style="margin-top:.75rem">
@@ -484,6 +485,9 @@ ${CLOUD_STATUS_JS}
       if (res.status === 401) { setBadge('Pogrešan token'); cloudForm.hidden = true; return; }
       if (!res.ok) { setBadge('Nedostupno'); return; }
       const s = await res.json();
+      const lockWarn = $('cloud-lock-warning');
+      lockWarn.textContent = s.hardLockAllowlistWarning || '';
+      lockWarn.hidden = !s.hardLockAllowlistWarning;
       const byHand = s.linked && s.source === 'env' && s.canLink;
       $('cloud-linked').hidden = !s.linked;
       $('cloud-env').hidden = !byHand;
