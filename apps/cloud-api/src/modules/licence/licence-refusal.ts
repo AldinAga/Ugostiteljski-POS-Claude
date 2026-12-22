@@ -26,7 +26,7 @@ export function licenceRefusal(licence: Pick<RequestLicence, 'state' | 'reason'>
       statusCode: HttpStatus.PAYMENT_REQUIRED,
       message: blocked ? 'Licenca je blokirana.' : 'Licenca je istekla.',
       code: blocked ? 'licence_blocked' : 'subscription_expired',
-      reason: licence.reason ?? 'suspended',
+      reason: licence.reason ?? 'unknown',
     },
     HttpStatus.PAYMENT_REQUIRED
   );
