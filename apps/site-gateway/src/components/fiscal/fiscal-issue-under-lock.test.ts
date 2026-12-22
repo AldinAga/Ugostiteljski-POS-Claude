@@ -489,6 +489,22 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
+  it('failed read, locked_at EQUAL to last_unlocked is a real lock (the normal state): 423, an earlier bill still issues', async () => {
+    // hard-lock.ts writes locked_at = earliest(last_unlocked, expiry), so equal is what a real lock
+    // looks like. Reading equal as "leftover" would turn it into a 503 and an accepted bill could
+    // not be fiscalized.
+    const X = '2026-12-21T09:00:00.000Z';
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeLock(db, X);
+    storeKey(db, 'hard_lock_last_unlocked_at', X);
+    seedOrder(db, 'o-1');
+    seedOrder(db, 'o-new', { createdAt: '2026-12-21 09:30:00' });
+    expect((await service.issue(sale('o-1'))).status).toBe('succeeded');
+    await expect(service.issue(sale('o-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
   it('failed read, a lock row OLDER than last_unlocked is a leftover: unknown (503), not a final 423', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
     storeLock(db, minutesAgo(30));
@@ -500,11 +516,13 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
-  it('"from the future" limit is 60 s: 59 s ahead of the clock is fine, 61 s is unknown', async () => {
-    const ok = setup(hangs, fixedClock);
-    storeKey(ok.db, 'hard_lock_last_unlocked_at', at(-59_000));
-    expect((await ok.service.issue(sale('brand-new'))).status).toBe('succeeded');
-    ok.db.close();
+  it('"from the future" limit is 60 s, inclusive: 59 s and exactly 60 s ahead are fine, 61 s is unknown', async () => {
+    for (const ahead of [59_000, 60_000]) {
+      const ok = setup(hangs, fixedClock);
+      storeKey(ok.db, 'hard_lock_last_unlocked_at', at(-ahead));
+      expect((await ok.service.issue(sale('brand-new'))).status).toBe('succeeded');
+      ok.db.close();
+    }
 
     const bad = setup(hangs, fixedClock);
     storeKey(bad.db, 'hard_lock_last_unlocked_at', at(-61_000));
