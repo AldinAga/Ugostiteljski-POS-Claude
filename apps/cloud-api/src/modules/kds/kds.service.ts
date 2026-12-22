@@ -702,7 +702,11 @@ export class KdsService {
     tenantId: string,
     scope: ItemScope = {},
     /** quiet: no push/email side effects (expired licence: finish the work, notify nobody). */
-    opts: { quiet?: boolean } = {}
+    opts: {
+      quiet?: boolean;
+      /** Apply the state but emit no order:ready (an event the kitchen already saw locally). */
+      suppressOrderReady?: boolean;
+    } = {}
   ) {
     const toStatus = data.toStatus;
     // Populated inside the transaction only when a real transition happens,
@@ -911,7 +915,7 @@ export class KdsService {
         /* best-effort — REST response above already succeeded */
       });
     }
-    if (orderReady) {
+    if (orderReady && !opts.suppressOrderReady) {
       this.notifyOrderReady(orderReady).catch(() => {
         /* best-effort — REST response above already succeeded */
       });

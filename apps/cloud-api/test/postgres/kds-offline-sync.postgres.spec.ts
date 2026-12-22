@@ -75,6 +75,7 @@ describe('kds.item.bumped.offline (Postgres)', () => {
         unitPriceMinor: 1000,
         lineTotalMinor: 1000,
         status: 'sent',
+        sentAt: new Date(),
       })
       .returning();
     const [ticket] = await db
@@ -181,6 +182,57 @@ describe('kds.item.bumped.offline (Postgres)', () => {
       .from(schema.syncInboxEvents)
       .where(eq(schema.syncInboxEvents.eventId, e.eventId));
     expect(inbox).toHaveLength(0);
+  });
+
+  it.each([
+    ['sent long ago', new Date(Date.now() - 30 * 60_000)],
+    ['never sent', null],
+  ])(
+    'a line %s that still has no ticket is answered for good (rejected no_kitchen_ticket), not 503 forever',
+    async (_n, sentAt) => {
+      const s = await seed();
+      await db
+        .delete(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.sourceOrderItemId, s.itemId));
+      await db.update(schema.orderItems).set({ sentAt }).where(eq(schema.orderItems.id, s.itemId));
+      const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+      expect(res).toMatchObject({
+        status: 'rejected',
+        reason: 'no_kitchen_ticket',
+        snapshotRequired: true,
+      });
+    }
+  );
+
+  describe('notifications (contract §6, licence)', () => {
+    const bumpOpts = async (licence: any, over: Record<string, unknown>) => {
+      const kds = new KdsService(db);
+      const spy = jest.spyOn(kds, 'bumpItem');
+      const svc = new KdsOfflineSyncService(db, kds, { getForTenant: async () => licence } as any);
+      const s = await seed();
+      const bus = new SyncService(db, null as any, null as any, null as any, null as any, svc);
+      const res = await bus.ingestEvent(s.tenantId, DEV1, event(s, over), s.locationId);
+      expect(res.status).toBe('accepted');
+      return spy.mock.calls[0][4];
+    };
+    const valid = { state: 'VALID', modules: new Set(), limits: {} };
+
+    it('a fresh event keeps notifications on', async () => {
+      expect(await bumpOpts(valid, {})).toMatchObject({ quiet: false, suppressOrderReady: false });
+    });
+
+    it('an event older than 120 s at receipt applies silently: no SLA alarm, no order:ready', async () => {
+      const old = new Date(Date.now() - 5 * 60_000).toISOString();
+      expect(await bumpOpts(valid, { occurredAt: old })).toMatchObject({
+        quiet: true,
+        suppressOrderReady: true,
+      });
+    });
+
+    it('under a genuine expiry the bump is quiet (nobody is notified)', async () => {
+      const expired = { state: 'EXPIRED', reason: 'expired', modules: new Set(), limits: {} };
+      expect(await bumpOpts(expired, {})).toMatchObject({ quiet: true, suppressOrderReady: false });
+    });
   });
 
   it('a PAID/closed order still takes the bump (design V3: it stays on the board while cooking)', async () => {
@@ -382,6 +434,11 @@ describe('kds.item.bumped.offline (Postgres)', () => {
     );
     expect(res).toMatchObject({ status: 'accepted', reason: 'clock_skew' });
     expect(await itemStatus(s.itemId)).toBe('preparing');
+    const audit = await db
+      .select({ action: schema.auditLogs.action })
+      .from(schema.auditLogs)
+      .where(eq(schema.auditLogs.tenantId, s.tenantId));
+    expect(audit.map((a: any) => a.action)).toContain('kds.offline_event_adjusted');
   });
 
   describe('licence (contract r3, point 7)', () => {
