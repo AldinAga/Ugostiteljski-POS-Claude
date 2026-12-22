@@ -376,6 +376,10 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       // A replaced gateway answers its terminals itself and never forwards its dead credential.
       linkRevoked: () => getLinkState(config.dataDir, db) === 'revoked',
       // The kitchen board and bump are answered here first (offline kitchen, local KDS plan).
+      // serveLocalWhilePending is left off ON PURPOSE: with it on, the gateway's own board (which
+      // only knows orders sent from here) would replace the cloud's while changes are unsynced,
+      // and a QR or other-device ticket would vanish from the screen. Instead the cloud's board is
+      // overlaid with the local bumps it has not heard yet (api/kds-local-routes.ts).
       localKds: {
         service: new LocalKdsService(db, logger, {
           now: () => trustedClock.getTrustedNow(),
