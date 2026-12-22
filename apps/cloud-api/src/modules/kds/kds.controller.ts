@@ -12,6 +12,7 @@ import {
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { KdsService } from './kds.service';
 import {
   BoardQueryDto,
@@ -88,6 +89,7 @@ export class KdsController {
   // ---------------------------------------------------------------------------
 
   @Get('stations')
+  @AllowLapsedLicence()
   @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Lista kuhinjskih stanica za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista stanica' })
@@ -124,6 +126,7 @@ export class KdsController {
   // ---------------------------------------------------------------------------
 
   @Get('board')
+  @AllowLapsedLicence()
   @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'KDS board za stanicu' })
   @ApiResponse({ status: 200, description: 'Board sa aktivnim narudžbama' })
@@ -133,10 +136,12 @@ export class KdsController {
       stationId: query.stationId,
       businessDate: query.businessDate,
       tenantId: this.tenantOf(request),
+      readOnly: request.licence?.state === 'EXPIRED',
     });
   }
 
   @Get('expo')
+  @AllowLapsedLicence()
   @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Expo — agregirano stanje svih stanica po narudžbini (FAZA 3 §52-56)' })
   @ApiResponse({
@@ -153,6 +158,7 @@ export class KdsController {
   }
 
   @Get('items')
+  @AllowLapsedLicence()
   @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Lista stavki na stanici' })
   @ApiResponse({ status: 200, description: 'Lista stavki' })
@@ -164,12 +170,22 @@ export class KdsController {
     });
   }
 
+  // Allowed after a genuine licence expiry: it only moves a ticket item that is already in the
+  // kitchen forward (queued -> preparing -> ready, never on a closed order), adds no content.
+  // recall (undoing a finish) stays locked.
   @Patch('items/:itemId/bump')
+  @AllowLapsedLicence()
   @RequirePermission('kds.bump_ticket')
   @ApiOperation({ summary: 'Bump stavke (sent → preparing → ready)' })
   @ApiResponse({ status: 200, description: 'Stavka je bump-ovana' })
   bumpItem(@Param('itemId') itemId: string, @Body() body: BumpItemDto, @Req() request: any) {
     const scope = this.scopeOf(request);
+    if (request.licence?.state === 'EXPIRED') {
+      // Finishing work after an expiry notifies nobody (no push/email from a lapsed restaurant).
+      return this.kdsService.bumpItem(itemId, body, this.tenantOf(request), scope ?? {}, {
+        quiet: true,
+      });
+    }
     return scope
       ? this.kdsService.bumpItem(itemId, body, this.tenantOf(request), scope)
       : this.kdsService.bumpItem(itemId, body, this.tenantOf(request));
