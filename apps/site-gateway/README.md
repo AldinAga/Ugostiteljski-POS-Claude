@@ -157,8 +157,9 @@ puts `POST /v1/heartbeat` and `GET /v1/license` behind one guard, `InstallationA
 (`installation-api.controller.ts`), so a revoked installation gets the same `403 installation_revoked`
 on both, and the two calls add to one count, in whatever order they run. The other `/v1` routes the
 gateway uses are not behind it: `POST /v1/installations/activate` (single-use code, throttled per IP)
-and `GET /v1/keys` (public, throttled) carry no installation signature, and a failed key fetch never
-touches the count. Any other answer from the parent that carries a refusal code (a 401, a 429 whose
+and `GET /v1/keys` (only a per-address throttle, 60 requests a minute by default, then
+`429 rate_limited`) carry no installation signature. A failed key fetch (a 429 included) is caught where the keys are walked, logged as a warning
+and retried with the next hourly sync, so it never touches the count, and a successful one does not reset it. Any other answer from the parent that carries a refusal code (a 401, a 429 whose
 JSON body has a string `code`), a 304 or a normal 200 resets the count. A 429 or any other 4xx without a
 string `code`, and every 5xx or network error, is "parent unavailable": it neither adds to nor resets
 the count. A pause of more than 45 minutes (`REVOCATION_MAX_GAP_MS`, nine
