@@ -63,13 +63,16 @@ export function Expo() {
             {gateway ? '← Nazad' : '←'}
           </Link>
           <h1 className={station.stationTitle}>Expo</h1>
-          <span
-            className={`${station.status} ${
-              connected ? station.statusOnline : station.statusOffline
-            }`}
-          >
-            {connected ? 'Povezano' : 'Bez veze'}
-          </span>
+          {/* Refused read: the server answers, the banner explains; "Bez veze" would be false. */}
+          {!refused && (
+            <span
+              className={`${station.status} ${
+                connected ? station.statusOnline : station.statusOffline
+              }`}
+            >
+              {connected ? 'Povezano' : 'Bez veze'}
+            </span>
+          )}
         </div>
         <div className={station.topRight}>
           <button
@@ -118,7 +121,9 @@ export function Expo() {
           )}
         </div>
       ) : loading && lastUpdatedAt === null ? (
-        <div className={station.empty}>Učitavanje…</div>
+        <div className={station.empty} role="status">
+          Učitavanje…
+        </div>
       ) : sorted.length === 0 &&
         lastUpdatedAt === null &&
         cachedAt == null &&

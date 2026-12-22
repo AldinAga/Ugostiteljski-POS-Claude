@@ -91,6 +91,13 @@ describe('Station offline', () => {
     expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
   });
 
+  it('under the licence lock the status chip says neither Povezano nor Bez veze', () => {
+    useKDSStore.setState({ isConnected: false, licenceLocked: 'expired', cachedAt: null } as never);
+    renderStation();
+    expect(screen.queryByText('Bez veze')).toBeNull();
+    expect(screen.queryByText('Povezano')).toBeNull();
+  });
+
   it('under the licence lock a dead WS does not tell the kitchen to check the network', async () => {
     vi.useFakeTimers();
     try {

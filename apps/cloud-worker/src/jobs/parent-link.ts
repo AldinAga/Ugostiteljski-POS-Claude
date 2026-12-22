@@ -47,7 +47,8 @@ export async function runParentLinkTask(
   // A sweep that answered 200 but could not check some restaurants must stay visible in the
   // queue, not look like a finished run.
   if (typeof result.failed === 'number' && result.failed > 0) {
-    throw new Error(`parent link ${task} completed with ${result.failed} failed`);
+    const status = typeof result.lastStatus === 'number' ? `, HTTP ${result.lastStatus}` : '';
+    throw new Error(`parent link ${task} completed with ${result.failed} failed${status}`);
   }
   return result;
 }

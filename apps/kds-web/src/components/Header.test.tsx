@@ -51,6 +51,22 @@ describe('Header behind the gateway', () => {
     expect(useSettingsStore.getState().kitchenStationId).toBe('st-1');
   });
 
+  it('Odveži ekran also drops the saved boards, and only those', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    localStorage.setItem('kds_board_cache:t-1:l1:s1', '{}');
+    localStorage.setItem('till_other', 'keep');
+    api.post.mockResolvedValue({ allowed: true });
+    renderHeader();
+    fireEvent.click(screen.getByRole('button', { name: 'Odveži ekran' }));
+    enterPin('2222');
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    expect(localStorage.getItem('kds_board_cache:t-1:l1:s1')).toBeNull();
+    expect(localStorage.getItem('till_other')).toBe('keep');
+    localStorage.removeItem('till_other');
+    vi.unstubAllGlobals();
+  });
+
   it('forgets the station once the PIN is allowed', async () => {
     api.post.mockResolvedValue({ allowed: true });
     renderHeader();
