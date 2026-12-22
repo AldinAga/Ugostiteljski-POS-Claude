@@ -10,6 +10,7 @@ import {
 import { Inject } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { licenceRefusal } from '../licence/licence-refusal';
+import type { RequestLicence } from '../licence/licence-state.service';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
@@ -207,6 +208,8 @@ export class PaymentService {
      * was already sent to the kitchen, but not for a new one (draft/open would start new work).
      */
     lapsedFinish?: boolean;
+    /** The licence behind lapsedFinish, so the 402 names the real reason (expired vs blocked). */
+    licence?: Pick<RequestLicence, 'state' | 'reason'>;
   }) {
     // Idempotency short-circuit: a redelivered/retried capture with the same
     // client id must resolve to exactly one payment — but ONLY if that
@@ -275,7 +278,7 @@ export class PaymentService {
       data.lapsedFinish &&
       !['open', 'sent', 'in_progress', 'ready', 'served'].includes(order.status)
     ) {
-      throw licenceRefusal({ state: 'EXPIRED', reason: 'expired' });
+      throw licenceRefusal(data.licence ?? { state: 'EXPIRED', reason: 'expired' });
     }
     if (data.paymentMethodId) {
       // paymentMethodId comes from the body: verify the owner before writing it.
