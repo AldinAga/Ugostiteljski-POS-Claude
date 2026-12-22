@@ -17,7 +17,8 @@
  * authenticated `kds` terminal. A request that DOES carry an employee session (a bearer token or
  * a session cookie) is judged by the cloud against that employee's permissions, which the gateway
  * cannot evaluate, so it is never answered here: it goes to the cloud, and without the cloud it is
- * refused (403), never allowed on the strength of the terminal.
+ * refused (503 not sent, 504 result unknown), never allowed on the strength of the terminal. A 403
+ * leaves here only when it is the cloud's own authorisation answer.
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -84,6 +85,9 @@ function localScope(request: FastifyRequest): KdsScope | null {
   if (!device || !device.locationId) return null;
   return { tenantId: device.tenantId, locationId: device.locationId, deviceId: device.id };
 }
+
+/** What identifies one kitchen screen: its failure run and its cached board are keyed by this. */
+const screenKey = (kds: KdsScope): string => [kds.tenantId, kds.locationId, kds.deviceId].join('|');
 
 function refuse(reply: FastifyReply, status: number, code: string, message: string) {
   return reply.status(status).send({ statusCode: status, code, message });
@@ -155,7 +159,7 @@ function overlayPendingBumps(
 export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRouteDeps): void {
   const selectors = new Map<string, KdsSourceSelector>();
   const selectorOf = (kds: KdsScope): KdsSourceSelector => {
-    const key = [kds.tenantId, kds.locationId, kds.deviceId].join('|');
+    const key = screenKey(kds);
     let selector = selectors.get(key);
     if (!selector) {
       selector = deps.selectorFor ? deps.selectorFor(key) : new KdsSourceSelector();
@@ -273,7 +277,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       return serveLocal(request, reply, kds, station, null);
     }
 
-    const cacheKey = [kds.tenantId, kds.locationId, kds.deviceId, request.url].join('|');
+    const cacheKey = `${screenKey(kds)}|${request.url}`;
     // One failed request is not an outage (the selector needs two in a row): the last good answer
     // for this screen is shown while it is fresh, else a 503 the screen retries on its next poll.
     // The second failure flips the selector and the local board answers.
@@ -300,6 +304,13 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
     if (answer.status >= 500) return degraded();
     selector.report(true);
+    // The cloud no longer accepts this terminal (revoked, session gone): its stale board must not
+    // keep being shown on the next failure. Every query of this screen, not just this one.
+    if (answer.status === 401 || answer.status === 403) {
+      for (const key of lastGoodBoard.keys()) {
+        if (key.startsWith(`${screenKey(kds)}|`)) lastGoodBoard.delete(key);
+      }
+    }
     if (answer.status === 402 && /"code"\s*:\s*"subscription_expired"/.test(answer.body)) {
       return serveLocal(request, reply, kds, station, 'expired');
     }
@@ -347,21 +358,30 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     });
     if (!verdict.allow) return reply.status(verdict.status).send(verdict.body);
 
-    const viaCloud = async (failure: { status: number; code: string; message: string }) => {
+    // A 403 leaves here ONLY as the cloud's own authorisation answer. Everything else that goes
+    // wrong on the way is a 5xx: a bump that was never sent (no forwarder: 503, safe to retry), or
+    // one that was sent and got no answer in time (504: the cloud may well have applied it, and the
+    // terminal must look at the board instead of guessing).
+    const viaCloud = async (notSent: { code: string; message: string }) => {
+      if (!deps.forwardCloudBump) return refuse(reply, 503, notSent.code, notSent.message);
+      let answer: CloudBoardAnswer;
       try {
-        if (!deps.forwardCloudBump) throw new Error('no cloud forwarder');
-        const answer = await deps.forwardCloudBump(request, itemId, request.body);
-        if (answer.contentType) reply.header('content-type', answer.contentType);
-        return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
-      } catch {
-        // Never a success that did not happen, and never an answer on the cloud's behalf.
-        return refuse(reply, failure.status, failure.code, failure.message);
+        answer = await deps.forwardCloudBump(request, itemId, request.body);
+      } catch (err) {
+        request.log.warn?.({ err, itemId }, 'Forwarded KDS bump got no answer from the cloud');
+        return reply.status(504).send({
+          statusCode: 504,
+          code: 'KDS_BUMP_RESULT_UNKNOWN',
+          message: 'Nije poznato da li je promena primljena. Osvežite tablu pa proverite stavku.',
+          refreshBoard: true,
+        });
       }
+      if (answer.contentType) reply.header('content-type', answer.contentType);
+      return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
     };
 
     if (carriesEmployeeSession(request)) {
       return viaCloud({
-        status: 403,
         code: 'KDS_EMPLOYEE_SESSION_UNVERIFIABLE',
         message: 'Prava zaposlenog se ne mogu proveriti bez veze sa oblakom.',
       });
@@ -371,7 +391,6 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     // honest refusal, not a 404 that would say the item does not exist.
     if (!known && deps.forwardCloudBump) {
       return viaCloud({
-        status: 503,
         code: 'KDS_CLOUD_UNREACHABLE',
         message: 'Stavka nije u lokalnoj tabli, a oblak ne odgovara. Pokušajte ponovo.',
       });

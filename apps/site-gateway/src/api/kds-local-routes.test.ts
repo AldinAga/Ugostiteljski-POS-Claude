@@ -26,7 +26,7 @@ const LAN_HOST = '192.168.1.50:3100';
 const ORIGIN = `http://${LAN_HOST}`;
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
 
-type CloudMode = 'ok' | 'down' | 'unavailable' | 'expired' | 'forbidden';
+type CloudMode = 'ok' | 'down' | 'unavailable' | 'expired' | 'forbidden' | 'revoked' | 'slow';
 
 interface Cloud {
   url: string;
@@ -75,6 +75,13 @@ async function startCloud(): Promise<Cloud> {
           .writeHead(403)
           .end(JSON.stringify({ statusCode: 403, message: 'Missing required permission' }));
       }
+      if (cloud.mode === 'revoked' && req.method === 'GET') {
+        return void res.writeHead(401).end(JSON.stringify({ statusCode: 401, message: 'revoked' }));
+      }
+      if (cloud.mode === 'slow' && req.method === 'PATCH') {
+        // The cloud APPLIES the bump (it is in `seen`), but answers after the gateway gave up.
+        return void setTimeout(() => res.end(JSON.stringify({ from: 'cloud-bump' })), 400);
+      }
       if (req.method === 'PATCH') return void res.end(JSON.stringify({ from: 'cloud-bump' }));
       const asked = new URL(req.url ?? '', 'http://x').searchParams.get('stationId');
       res.end(
@@ -121,6 +128,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       serveLocalWhilePending?: boolean;
       now?: () => number;
       staleBoardMs?: number;
+      cloudBumpTimeoutMs?: number;
       selectorFor?: LocalKdsRouteDeps['selectorFor'];
     } = {}
   ) {
@@ -272,6 +280,36 @@ describe('local KDS routes (through the real cloud proxy)', () => {
         expect(second.headers['x-kds-source']).toBe('local');
       });
 
+      it('a 401 from the cloud deletes the cached boards of that screen: a revoked terminal is not served a stale one', async () => {
+        await get('/api/backend/kds/board?stationId=grill'); // cached
+        await get('/api/backend/kds/board'); // another query of the same screen, cached too
+        cloud.mode = 'revoked';
+        clock += 1_000;
+        const revoked = await get('/api/backend/kds/board?stationId=grill');
+        expect(revoked.statusCode).toBe(401); // the cloud's answer, passed on
+
+        cloud.mode = 'down';
+        clock += 1_000;
+        const res = await get('/api/backend/kds/board?stationId=grill');
+        expect(res.statusCode).toBe(503); // nothing stale to show
+        expect(res.headers['x-kds-source']).toBeUndefined();
+        // The screen's OTHER cached query went with it (the key is the screen, not the URL).
+        selector.report(true); // a clean run again, so this is a first failure, not the second
+        const other = await get('/api/backend/kds/board');
+        expect(other.statusCode).toBe(503);
+      });
+
+      it('another screen keeps its cached board when this one is refused', async () => {
+        const screenB = pair(db, 'kds-3', 'kds');
+        await get('/api/backend/kds/board?stationId=grill', screenB); // B cached
+        await get('/api/backend/kds/board?stationId=grill'); // A cached
+        cloud.mode = 'revoked';
+        await get('/api/backend/kds/board?stationId=grill'); // A refused
+        cloud.mode = 'down';
+        const b = await get('/api/backend/kds/board?stationId=grill', screenB);
+        expect(b.headers['x-kds-source']).toBe('cloud-stale');
+      });
+
       it('does not show a board older than the window, nor one that belongs to another screen or query', async () => {
         await get('/api/backend/kds/board?stationId=grill');
         cloud.mode = 'down';
@@ -419,7 +457,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
 
       cloud.mode = 'down';
       const down = await bump('item-1', undefined, otherTenant);
-      expect(down.statusCode).toBe(503);
+      expect(down.statusCode).toBe(504); // sent, no answer: result unknown, never a 403
       expect(outbox()).toHaveLength(0);
     });
 
@@ -470,12 +508,32 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(res.statusCode).toBe(403);
     });
 
-    it('with the cloud down it is an honest 503, never a success and never a fake 404', async () => {
+    it('with the cloud down it is an honest 504 result-unknown, never a success, a fake 404 or a 403', async () => {
       cloud.mode = 'down';
       const res = await bump('cloud-item', { orderId: 'cloud-order', toStatus: 'ready' });
-      expect(res.statusCode).toBe(503);
-      expect(res.json()).toMatchObject({ code: 'KDS_CLOUD_UNREACHABLE' });
+      expect(res.statusCode).toBe(504);
+      expect(res.json()).toMatchObject({ code: 'KDS_BUMP_RESULT_UNKNOWN', refreshBoard: true });
       expect(outbox()).toHaveLength(0);
+    });
+
+    it('a SLOW cloud that applies the bump after the gateway gave up is never reported as 403/503', async () => {
+      await app.close();
+      await build({ cloudBumpTimeoutMs: 100 });
+      cloud.mode = 'slow';
+      const res = await bump('cloud-item', { orderId: 'cloud-order', toStatus: 'ready' });
+      expect(cloudPatches()).toHaveLength(1); // the cloud did get it (and applies it)
+      expect(res.statusCode).toBe(504);
+      expect(res.statusCode).not.toBe(403);
+      expect(res.json()).toMatchObject({ code: 'KDS_BUMP_RESULT_UNKNOWN', refreshBoard: true });
+      expect(res.json().message).toMatch(/Osvežite tablu/);
+      expect(outbox()).toHaveLength(0); // not queued: it is the cloud's item
+
+      // Within the longer window the same slow answer is simply the cloud's answer.
+      await app.close();
+      await build({ cloudBumpTimeoutMs: 2000 });
+      const ok = await bump('cloud-item', { orderId: 'cloud-order', toStatus: 'ready' });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json()).toEqual({ from: 'cloud-bump' });
     });
 
     it('a known item is still answered here and never forwarded', async () => {
@@ -534,12 +592,12 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       ['a session cookie', session],
       ['a bearer token', bearer],
     ])(
-      'with the cloud down, %s is refused (403), not allowed on the terminal alone',
+      'with the cloud down, %s is not allowed on the terminal alone: 504 result unknown, not a 403',
       async (_n, headers) => {
         cloud.mode = 'down';
         const res = await bump('item-1', undefined, screen, headers);
-        expect(res.statusCode).toBe(403);
-        expect(res.json()).toMatchObject({ code: 'KDS_EMPLOYEE_SESSION_UNVERIFIABLE' });
+        expect(res.statusCode).toBe(504);
+        expect(res.json()).toMatchObject({ code: 'KDS_BUMP_RESULT_UNKNOWN', refreshBoard: true });
         expect(outbox()).toHaveLength(0);
         expect(db.prepare(`SELECT status FROM local_kds_items`).all()).toEqual([
           { status: 'queued' },

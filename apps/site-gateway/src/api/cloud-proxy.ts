@@ -63,6 +63,12 @@ export interface CloudProxyOptions {
   localKds?: Omit<LocalKdsRouteDeps, 'fetchCloudBoard' | 'forwardCloudBump'> & {
     /** How long the cloud may take to answer a board request before the local one is served. */
     cloudBoardTimeoutMs?: number;
+    /**
+     * How long a forwarded bump may take. Longer than the board's: the cloud may well apply a bump
+     * slowly, and a gateway that gives up first can only say "result unknown" for a bump that did
+     * happen. The timeout is never reported as a refusal.
+     */
+    cloudBumpTimeoutMs?: number;
   };
 }
 
@@ -274,11 +280,16 @@ export async function registerCloudProxy(
     // Static routes next to the wildcard below: the router prefers them, so only these two kitchen
     // calls are answered here and every other `/api/backend/*` call is still forwarded.
     if (options.localKds) {
-      const { cloudBoardTimeoutMs = 2500, ...kdsDeps } = options.localKds;
+      const {
+        cloudBoardTimeoutMs = 2500,
+        cloudBumpTimeoutMs = 10_000,
+        ...kdsDeps
+      } = options.localKds;
       const callCloud = async (
         request: FastifyRequest,
         path: string,
-        init: { method: string; body?: string }
+        init: { method: string; body?: string },
+        timeoutMs: number
       ) => {
         const forwarded: Record<string, string> = { accept: 'application/json' };
         if (init.body !== undefined) forwarded['content-type'] = 'application/json';
@@ -290,7 +301,7 @@ export async function registerCloudProxy(
         const response = await fetch(`${cloudApiUrl}${path}`, {
           ...init,
           headers: { ...forwarded, ...identityHeaders(request) },
-          signal: AbortSignal.timeout(cloudBoardTimeoutMs),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         return {
           status: response.status,
@@ -304,13 +315,20 @@ export async function registerCloudProxy(
           const query = request.url.includes('?')
             ? request.url.slice(request.url.indexOf('?'))
             : '';
-          return callCloud(request, `/api/v1/kds/board${query}`, { method: 'GET' });
+          return callCloud(
+            request,
+            `/api/v1/kds/board${query}`,
+            { method: 'GET' },
+            cloudBoardTimeoutMs
+          );
         },
         forwardCloudBump: (request, itemId, body) =>
-          callCloud(request, `/api/v1/kds/items/${encodeURIComponent(itemId)}/bump`, {
-            method: 'PATCH',
-            body: JSON.stringify(body ?? {}),
-          }),
+          callCloud(
+            request,
+            `/api/v1/kds/items/${encodeURIComponent(itemId)}/bump`,
+            { method: 'PATCH', body: JSON.stringify(body ?? {}) },
+            cloudBumpTimeoutMs
+          ),
       });
     }
 
