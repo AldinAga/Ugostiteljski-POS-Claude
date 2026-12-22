@@ -689,6 +689,8 @@ export interface ConfigureDependencies {
   exec?: Exec;
   waitForLive?: (url: string, timeoutMs: number) => Promise<boolean>;
   pointCurrentAt?: typeof pointCurrentAt;
+  /** The Windows-only root check; a test on another OS passes its own so main() can run there. */
+  rootProblem?: (root: string) => string | null;
   /** existsSync for the WinSW wrapper check; injected so tests stay hermetic. */
   fileExists?: (file: string) => boolean;
   /** Delay between "is the old service gone" polls; tests pass an instant one. */
@@ -774,7 +776,7 @@ export async function main(
   const root = optionValue(argv, '--root');
   if (!root) throw new Error('Nedostaje --root.');
   // Before the log folder is created: a bad root must not leave anything behind.
-  const badRoot = rootProblem(root);
+  const badRoot = (dependencies.rootProblem ?? rootProblem)(root);
   if (badRoot) {
     process.stderr.write(`${badRoot}\n`);
     return 1;

@@ -498,6 +498,49 @@ describe('rootProblem', () => {
   });
 });
 
+// main() on every OS (CI is Linux): the root check is swapped for one that accepts a temp folder,
+// and the run is stopped by a failing exec, so only the wiring in front of the first machine
+// change is exercised: the wizard's address reaches prepareInstallEnv and a refusal stops main().
+describe('main: the Centralni Admin address from --central-admin-url', () => {
+  async function run(buildEnv: 'production' | 'staging', typed: string) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-addr-'));
+    const root = path.join(dir, 'Gateway');
+    await fs.mkdir(path.join(root, 'installs', '1.4.0'), { recursive: true });
+    await fs.writeFile(
+      path.join(root, 'installs', '1.4.0', 'installer-defaults.json'),
+      JSON.stringify({ BUILD_ENV: buildEnv })
+    );
+    const calls: string[] = [];
+    const code = await main(
+      ['--app', 'C:\\app', '--root', root, '--version', '1.4.0', '--central-admin-url', typed],
+      {
+        rootProblem: () => null,
+        fileExists: () => true,
+        exec: async (file) => {
+          calls.push(file);
+          return { exitCode: 1, stdout: '', stderr: '' };
+        },
+      }
+    );
+    const err = await fs.readFile(path.join(root, 'logs', 'install-last-error.txt'), 'utf8');
+    await fs.rm(dir, { recursive: true, force: true });
+    return { code, calls, err };
+  }
+
+  it('a refused address ends main() with 1 before any machine change', async () => {
+    const r = await run('production', 'https://nas.local');
+    expect(r.code).toBe(1);
+    expect(r.calls).toEqual([]);
+    expect(r.err).toContain('Adresa Centralnog Admina');
+  });
+
+  it('control: an accepted address goes on to the machine steps', async () => {
+    const r = await run('production', 'https://admin.ald1n.com');
+    expect(r.calls.length).toBeGreaterThan(0);
+    expect(r.err).not.toContain('Adresa Centralnog Admina');
+  });
+});
+
 // main() drives real Windows-style paths; the installer itself only ever runs on Windows. The
 // platform-independent address logic (checkCentralAdminUrl, prepareInstallEnv, mergeEnv overrides) is covered on every OS
 // in installer/central-admin-url.test.mjs; only the end-to-end CLI wiring is Windows-only here.
