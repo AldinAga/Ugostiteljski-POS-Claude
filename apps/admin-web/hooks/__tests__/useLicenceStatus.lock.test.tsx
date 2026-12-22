@@ -1,11 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
-const get = vi.fn();
-vi.mock('@/api/client', () => ({ apiClient: { get: (...a: unknown[]) => get(...a) } }));
-import { useLicenceStatus } from '../useLicenceStatus';
+import { LOCKED_REFETCH_MS, useLicenceStatus } from '../useLicenceStatus';
 import { isLicenceLocked, notifyLicenceRefused, setLicenceLocked } from '@/lib/licenceLock';
 import {
   acceptSession,
@@ -14,54 +12,130 @@ import {
   notifyUnauthorized,
 } from '@/utils/sessionAuth';
 
-const wrap = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    {children}
-  </QueryClientProvider>
-);
+// Real api client, stubbed fetch: the 402 -> lock rule lives in the client.
+const fetchMock = vi.fn();
+const ok = (state: string) => ({ ok: true, status: 200, json: async () => ({ state }) });
+const fail = (status: number, code?: string) => ({
+  ok: false,
+  status,
+  json: async () => ({ code }),
+});
+const mkClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const wrapWith =
+  (c: QueryClient) =>
+  ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={c}>{children}</QueryClientProvider>
+  );
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock);
+});
 afterEach(() => {
   setLicenceLocked(false);
-  get.mockReset();
+  fetchMock.mockReset();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-const fetchOnce = async () => {
-  const r = renderHook(() => useLicenceStatus(), { wrapper: wrap });
-  await waitFor(() => expect(r.result.current.isSuccess || r.result.current.isError).toBe(true), {
+const settled = async (r: { result: { current: { isSuccess: boolean; isError: boolean } } }) =>
+  waitFor(() => expect(r.result.current.isSuccess || r.result.current.isError).toBe(true), {
     timeout: 6000,
   });
+const fetchOnce = async () => {
+  const r = renderHook(() => useLicenceStatus(), { wrapper: wrapWith(mkClient()) });
+  await settled(r);
   return r;
 };
 
 describe('useLicenceStatus feeds the write lock', () => {
   it('EXPIRED locks', async () => {
-    get.mockResolvedValue({ state: 'EXPIRED' });
+    fetchMock.mockResolvedValue(ok('EXPIRED'));
     await fetchOnce();
     expect(isLicenceLocked()).toBe(true);
   });
   it.each(['VALID', 'GRACE', 'NONE'])('%s after EXPIRED unlocks', async (state) => {
     setLicenceLocked(true);
-    get.mockResolvedValue({ state });
+    fetchMock.mockResolvedValue(ok(state));
     await fetchOnce();
     expect(isLicenceLocked()).toBe(false);
   });
-  it.each([401, 403, 404, 500, 402])(
-    'a failed fetch (%s) never locks and clears a stale lock',
+  it.each([403, 404, 500])(
+    'a failed fetch (%s) keeps a known lock',
     async (status) => {
-      get.mockRejectedValue(
-        Object.assign(new Error('x'), { status, code: 'subscription_expired' })
-      );
       setLicenceLocked(true);
+      fetchMock.mockResolvedValue(fail(status));
+      await fetchOnce();
+      expect(isLicenceLocked()).toBe(true);
+    },
+    15000
+  );
+  it.each([403, 404, 500, 401])(
+    'a failed fetch (%s) never locks by itself',
+    async (status) => {
+      fetchMock.mockResolvedValue(fail(status));
       await fetchOnce();
       expect(isLicenceLocked()).toBe(false);
     },
     15000
   );
+  it.each(['subscription_expired', 'no_entitlement', 'unknown_code', undefined])(
+    'a 402 with code %s locks',
+    async (code) => {
+      fetchMock.mockResolvedValue(fail(402, code));
+      await fetchOnce();
+      expect(isLicenceLocked()).toBe(true);
+    },
+    15000
+  );
   it('a refused write refetches the status', async () => {
-    get.mockResolvedValue({ state: 'EXPIRED' });
+    fetchMock.mockResolvedValue(ok('EXPIRED'));
     await fetchOnce();
-    get.mockResolvedValue({ state: 'VALID' });
+    fetchMock.mockResolvedValue(ok('VALID'));
     notifyLicenceRefused();
     await waitFor(() => expect(isLicenceLocked()).toBe(false));
+  });
+  it('unmounting one of two instances keeps refusal refetch for the other', async () => {
+    const c = mkClient();
+    fetchMock.mockResolvedValue(ok('EXPIRED'));
+    const a = renderHook(() => useLicenceStatus(), { wrapper: wrapWith(c) });
+    const b = renderHook(() => useLicenceStatus(), { wrapper: wrapWith(c) });
+    await settled(b);
+    a.unmount();
+    const calls = fetchMock.mock.calls.length;
+    fetchMock.mockResolvedValue(ok('VALID'));
+    notifyLicenceRefused();
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(isLicenceLocked()).toBe(false));
+  });
+});
+
+describe('renewal is picked up while locked', () => {
+  it('polls every minute while locked and stops after unlock', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fetchMock.mockResolvedValue(ok('EXPIRED'));
+    const r = renderHook(() => useLicenceStatus(), { wrapper: wrapWith(mkClient()) });
+    await settled(r);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockResolvedValue(ok('VALID'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCKED_REFETCH_MS + 100);
+    });
+    await waitFor(() => expect(isLicenceLocked()).toBe(false));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCKED_REFETCH_MS * 3);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+  it('does not poll when not locked', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fetchMock.mockResolvedValue(ok('VALID'));
+    const r = renderHook(() => useLicenceStatus(), { wrapper: wrapWith(mkClient()) });
+    await settled(r);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCKED_REFETCH_MS * 3);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

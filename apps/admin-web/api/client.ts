@@ -1,5 +1,5 @@
 import { licenceErrorMessage } from '@/lib/licence';
-import { assertWritable, notifyLicenceRefused } from '@/lib/licenceLock';
+import { assertWritable, notifyLicenceRefused, setLicenceLocked } from '@/lib/licenceLock';
 import {
   bootstrapSession,
   COOKIE_CAPABLE_HEADER,
@@ -8,6 +8,25 @@ import {
   notifyUnauthorized,
   PROXIED_API_BASE,
 } from '@/utils/sessionAuth';
+
+/** Error for a non-ok response. Any 402 from the server means the licence is locked: lock and refetch status. */
+function httpError(status: number, error: { code?: unknown; message?: string; tenants?: unknown }) {
+  if (status === 402) {
+    setLicenceLocked(true);
+    notifyLicenceRefused();
+  }
+  // The machine-readable `code` (when the server sends one) rides along so a screen can show
+  // its own wording instead of the raw message.
+  return Object.assign(
+    new Error(licenceErrorMessage(status, error.code) || error.message || `HTTP ${status}`),
+    {
+      code: typeof error.code === 'string' ? error.code : undefined,
+      status,
+      // 409 tenant_choice_required lists the restaurants a login can continue in.
+      tenants: Array.isArray(error.tenants) ? error.tenants : undefined,
+    }
+  );
+}
 
 class ApiClient {
   private baseUrl: string;
@@ -41,22 +60,7 @@ class ApiClient {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
-      if (response.status === 402 && error.code === 'subscription_expired') notifyLicenceRefused();
-      // The machine-readable `code` (when the server sends one) rides along so a screen can show
-      // its own wording instead of the raw message.
-      throw Object.assign(
-        new Error(
-          licenceErrorMessage(response.status, error.code) ||
-            error.message ||
-            `HTTP ${response.status}`
-        ),
-        {
-          code: typeof error.code === 'string' ? error.code : undefined,
-          status: response.status,
-          // 409 tenant_choice_required lists the restaurants a login can continue in.
-          tenants: Array.isArray(error.tenants) ? error.tenants : undefined,
-        }
-      );
+      throw httpError(response.status, error);
     }
 
     if (response.status === 204) {
@@ -110,11 +114,7 @@ class ApiClient {
     if (response.status === 401) notifyUnauthorized();
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
-      throw new Error(
-        licenceErrorMessage(response.status, error.code) ||
-          error.message ||
-          `HTTP ${response.status}`
-      );
+      throw httpError(response.status, error);
     }
     return response.json();
   }

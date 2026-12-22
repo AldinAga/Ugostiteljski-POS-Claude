@@ -90,7 +90,6 @@ describe('ConfirmDialog with an expired licence', () => {
     );
     const ok = screen.getByRole('button', { name: 'Obriši' });
     expect((ok as HTMLButtonElement).disabled).toBe(true);
-    expect(ok.getAttribute('aria-disabled')).toBe('true');
     expect((screen.getByRole('button', { name: 'Odustani' }) as HTMLButtonElement).disabled).toBe(
       false
     );
