@@ -575,7 +575,12 @@ function main() {
   const installerDir = dirname(fileURLToPath(import.meta.url));
   const gatewayDir = resolve(installerDir, '..');
   const repoRoot = resolve(gatewayDir, '../..');
-  const outDir = join(installerDir, 'out');
+  // A checkout deep in a long path (a git worktree) pushes the staged node_modules past the 259
+  // character limit the stage check enforces; UGPOS_BUILD_OUT_DIR moves stage, ws and the Setup.exe
+  // to a short folder.
+  const outDir = process.env.UGPOS_BUILD_OUT_DIR?.trim()
+    ? resolve(process.env.UGPOS_BUILD_OUT_DIR.trim())
+    : join(installerDir, 'out');
   const stageDir = join(outDir, 'stage');
   const appDir = join(stageDir, 'app');
   const versions = JSON.parse(readFileSync(join(installerDir, 'versions.json'), 'utf8'));
@@ -614,6 +619,17 @@ function main() {
       encoding: 'utf8',
     }).stdout.trim();
     if (!pnpmVersion) throw new Error('pnpm --version printed nothing; is pnpm installed?');
+    // The lockfile points at files in the checkout: patchedDependencies under patches/ and the
+    // @platform tarballs under vendor/. The frozen install opens them, so the scratch workspace
+    // needs the same folders, and a changed file must rebuild it.
+    const sideDirs = ['patches', 'vendor'].filter((dir) => existsSync(join(repoRoot, dir)));
+    const listFiles = (dir) =>
+      readdirSync(join(repoRoot, dir), { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .flatMap((entry) =>
+          entry.isDirectory() ? listFiles(join(dir, entry.name)) : [join(dir, entry.name)]
+        );
+    const patchFiles = sideDirs.flatMap(listFiles);
     const key = workspaceCacheKey(
       [
         'pnpm-lock.yaml',
@@ -621,6 +637,7 @@ function main() {
         'package.json',
         join('apps', 'site-gateway', 'package.json'),
         join('packages', 'config', 'package.json'),
+        ...patchFiles,
       ].map((file) => join(repoRoot, file)),
       [`pnpm ${pnpmVersion}`]
     );
@@ -630,6 +647,8 @@ function main() {
       mkdirSync(join(wsDir, 'packages', 'config'), { recursive: true });
       for (const file of ['pnpm-lock.yaml', '.npmrc', 'package.json'])
         cpSync(join(repoRoot, file), join(wsDir, file));
+      for (const dir of sideDirs)
+        cpSync(join(repoRoot, dir), join(wsDir, dir), { recursive: true });
       writeFileSync(
         join(wsDir, 'pnpm-workspace.yaml'),
         'packages:\n  - "apps/*"\n  - "packages/*"\n'

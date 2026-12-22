@@ -123,6 +123,8 @@ describe('hard lock: bypass attempts', () => {
     vi.restoreAllMocks();
   });
 
+  // POST /fiscal/invoices is not here: it passes the door on purpose and FiscalizationService.issue
+  // decides (see the test below and fiscal-issue-under-lock.test.ts).
   const lockedWrites = [
     ['/fiscal/invoices/doc-1/refund'],
     ['/fiscal/invoices/doc-1/copy'],
@@ -427,22 +429,10 @@ describe('hard lock: fiscal issue while locked', () => {
     vi.restoreAllMocks();
   });
 
-  // The route trusts orderId, totals, items and payments from the body and never reads
-  // local_orders, so a locked gateway must not issue a fiscal document at all until a check that
-  // the bill exists and was open before the lock is in place (that check ships with the fiscal
-  // change, not here).
-  it('POST /fiscal/invoices with an invented order is refused while locked', async () => {
-    const res = await app.inject({
-      method: 'POST',
-      url: '/fiscal/invoices',
-      payload: { orderId: 'made-up', totalAmountMinor: 100, items: [], payments: [] },
-    });
-    expect(res.statusCode).toBe(423);
-    expect(reached).toEqual([]);
-  });
-
+  // POST /fiscal/invoices is not in this table: the door cannot read the body, so it passes and
+  // FiscalizationService.issue refuses an invented or post-lock order (fiscal-issue-under-lock.test.ts
+  // and the end-to-end test in licence-manager.test.ts).
   it.each([
-    ['POST', '/fiscal/invoices'],
     ['POST', '/fiscal/invoices/x/refund'],
     ['POST', '/fiscal/invoices/x/copy'],
     ['POST', '/fiscal/invoices/profiles'],
@@ -470,14 +460,12 @@ describe('hard lock: fiscal issue while locked', () => {
     expect(res.statusCode).not.toBe(423);
   });
 
-  it('create_fiscal is not a default action, and close_order does not open the issue', async () => {
+  it('create_fiscal is not a default action and opens nothing by itself', async () => {
     const lock = new HardLockManager({} as Config, {} as any, silent);
     expect(lock.isActionAllowed('create_fiscal')).toBe(false);
     const reached2: string[] = [];
-    const app2 = await lockedGateway(
-      { ENTITLEMENT_HARD_LOCK_ACTIONS: 'close_order,create_fiscal' },
-      reached2
-    );
+    // Without close_order the exact-route entry for POST /fiscal/invoices is shut, whatever else is listed.
+    const app2 = await lockedGateway({ ENTITLEMENT_HARD_LOCK_ACTIONS: 'create_fiscal' }, reached2);
     expect((await app2.inject({ method: 'POST', url: '/fiscal/invoices' })).statusCode).toBe(423);
     expect(reached2).toEqual([]);
     await app2.close();
@@ -504,13 +492,33 @@ describe('hard lock: allow-list by route', () => {
       ['POST', '/orders/o-1/payments/p-1/void'],
       ['POST', '/api/backend/orders'],
       ['PATCH', '/api/backend/orders/o-1/status'],
-      ['POST', '/fiscal/invoices'],
     ] as const) {
       const res = await app.inject({ method, url });
       expect(res.statusCode, `${method} ${url}`).toBe(423);
     }
     expect(reached).toEqual([]);
     await app.close();
+  });
+
+  it('POST /fiscal/invoices passes the door only while close_order is configured', async () => {
+    const open = await lockedGateway({}, []);
+    // 200 here means the handler ran; what it then does is FiscalizationService.issue's decision.
+    expect((await open.inject({ method: 'POST', url: '/fiscal/invoices' })).statusCode).toBe(200);
+    // The header cannot widen it, and refund / copy next to it stay shut.
+    expect(
+      (
+        await open.inject({
+          method: 'POST',
+          url: '/fiscal/invoices/doc-1/refund',
+          headers: { 'x-action': 'close_order' },
+        })
+      ).statusCode
+    ).toBe(423);
+    await open.close();
+
+    const closed = await lockedGateway({ ENTITLEMENT_HARD_LOCK_ACTIONS: 'print_receipt' }, []);
+    expect((await closed.inject({ method: 'POST', url: '/fiscal/invoices' })).statusCode).toBe(423);
+    await closed.close();
   });
 
   it('a mapped route follows the configured list: dropping close_order locks the payment', async () => {

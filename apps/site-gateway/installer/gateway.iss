@@ -896,8 +896,8 @@ begin
 
   Problem := CheckCentralAdmin(Address, Normalized, Foreign);
   if (Problem = '') and Foreign and (ExpandConstant('{param:AllowOtherCentralAdmin|}') <> '1') then
-    Problem := ForeignCentralAdminMessage(Normalized) +
-      #13#10 + 'Za tiho pokretanje dodajte /AllowOtherCentralAdmin=1.';
+    Problem := ForeignCentralAdminMessage(Normalized) + #13#10 +
+      'Za tiho pokretanje dodajte /AllowOtherCentralAdmin=1.';
   if Problem <> '' then
   begin
     Log('Central admin address refused: ' + Problem);
