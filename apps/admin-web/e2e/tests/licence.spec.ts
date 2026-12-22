@@ -156,7 +156,9 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       });
       await page.goto('/pretplata');
       const banner = headerBanner(page);
-      await expect(banner).toContainText('Licenca je istekla. Pregled radi, izmene su zaključane');
+      await expect(banner).toContainText(
+        'Licenca je istekla. Izmene su zaključane, a deo pregleda može biti nedostupan'
+      );
       await expect(banner).toHaveClass(/bg-red-100/);
       await expect(banner.getByRole('link', { name: 'Licenca' })).toHaveAttribute(
         'href',

@@ -106,6 +106,14 @@ export function stateExplanation(s: LicenceState, reason?: string | null): strin
   }
 }
 
+/** Lead-in for the date on the licence card; an expired date must not read "važi do". */
+export const periodEndLabel = (s: LicenceState) =>
+  s === 'GRACE'
+    ? 'Prelazni rok traje do: '
+    : s === 'EXPIRED'
+      ? 'Licenca je istekla: '
+      : 'Licenca važi do: ';
+
 /** Serbian plural: 1, 21, 31 ... dan (but 11 dana); everything else dana. */
 export const dayWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'dan' : 'dana');
 
@@ -135,7 +143,9 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
       level: 'expired',
       role: 'alert',
       dismissible: false,
-      text: blocked ? BLOCKED_TEXT : 'Licenca je istekla. Pregled radi, izmene su zaključane.',
+      text: blocked
+        ? BLOCKED_TEXT
+        : 'Licenca je istekla. Izmene su zaključane, a deo pregleda može biti nedostupan.',
     };
   }
   if (status.state === 'GRACE') {
@@ -160,7 +170,7 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
         level,
         role: 'status',
         dismissible: false,
-        text: 'Sutra ističe licenca. Obnovite je danas.',
+        text: 'Licenca ističe u roku od 24 sata. Obnovite je danas.',
       };
     }
     const until = formatDate(status.currentPeriodEnd);
@@ -179,7 +189,7 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
 export function licenceErrorMessage(status: number, code: unknown): string | undefined {
   if (status !== 402) return undefined;
   if (code === 'subscription_expired') {
-    return 'Licenca je istekla ili je suspendovana. Izmene nisu moguće dok se licenca ne obnovi. Pogledajte stranicu Licenca.';
+    return 'Licenca je istekla. Ova radnja nije dostupna dok se licenca ne obnovi. Pogledajte stranicu Licenca.';
   }
   // licence_blocked, no_entitlement, no code, or a code we do not know: a block, never the server text.
   return BLOCKED_TEXT;

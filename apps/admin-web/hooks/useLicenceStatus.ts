@@ -7,6 +7,7 @@ import {
   addLicenceRefusedHandler,
   isLicenceLocked,
   setLicenceLockLevel,
+  lockLevelForStatus,
 } from '@/lib/licenceLock';
 import type { LicenceStatus } from '@/types/licence';
 
@@ -37,13 +38,7 @@ export function useLicenceStatus(enabled = true) {
       const status = await apiClient.get<LicenceStatus>('/licence/status');
       // Only VALID and GRACE release the lock. A real expiry (reason 'expired') keeps reading;
       // NONE and every other EXPIRED reason (or none) is a full block, as the server's 402 says.
-      setLicenceLockLevel(
-        status.state === 'VALID' || status.state === 'GRACE'
-          ? 'none'
-          : status.state === 'EXPIRED' && status.reason === 'expired'
-            ? 'writes'
-            : 'full'
-      );
+      setLicenceLockLevel(lockLevelForStatus(status));
       return status;
     },
     enabled,
