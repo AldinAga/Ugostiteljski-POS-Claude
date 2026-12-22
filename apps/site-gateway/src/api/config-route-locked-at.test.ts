@@ -94,6 +94,25 @@ describe('PUT /api/config/:key and the hard lock time', () => {
     expect(lockedAtRow()).toBeUndefined();
   });
 
+  // The revocation-verdict counter is the licence manager's own record; wiping it through the
+  // open API would reset the "three answers" streak.
+  it('refuses to write licence_revocation_verdicts and leaves the stored counter alone', async () => {
+    const stored = '{"count":2,"first":"2026-01-01T00:00:00.000Z"}';
+    db.prepare(`INSERT INTO local_config (key, value) VALUES (?, ?)`).run(
+      'licence_revocation_verdicts',
+      stored
+    );
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/config/licence_revocation_verdicts',
+      payload: { value: null },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(
+      db.prepare(`SELECT value FROM local_config WHERE key = 'licence_revocation_verdicts'`).get()
+    ).toEqual({ value: stored });
+  });
+
   it('negative control: any other key is still written', async () => {
     const res = await app.inject({
       method: 'PUT',

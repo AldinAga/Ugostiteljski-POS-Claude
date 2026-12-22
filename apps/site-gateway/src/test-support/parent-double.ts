@@ -121,6 +121,12 @@ export class ParentDouble {
     if (inst) inst.status = 'revoked';
   }
 
+  /** Undoes revoke(): the parent knows the installation again. */
+  reinstate(installationId: string): void {
+    const inst = this.installations.get(installationId);
+    if (inst) inst.status = 'active';
+  }
+
   /** Issues a new licence revision for the (single) installation with the given term changes. */
   reissue(changes: Partial<LicenceTerms> = {}): LicenseEnvelope {
     this.terms = { ...this.terms, ...changes };

@@ -16,18 +16,30 @@ imena nemaju javni sertifikat: HTTP-01 ne može da izda džoker-sertifikat (to t
 nema poznat API), a za pojedinačno ime bi staging morao da bude dostupan sa interneta. Staging ostaje na
 http-u u LAN-u. Produkcijska imena dobijaju po jedan sertifikat preko HTTP-01.
 
-| Poddomen              | Usluga                                              | Javno?                        | Upstream (NAS)         |
-| --------------------- | --------------------------------------------------- | ----------------------------- | ---------------------- |
-| `pos.ald1n.com`       | cloud-api: `/api/v1`, `/updates`, `/ws`, `/uploads` | da, jedino ovo je obavezno    | 127.0.0.1:23000 (prod) |
-| `admin.ald1n.com`     | admin-web (Upravljanje lokalom)                     | opciono, tek posle odeljka 6  | 127.0.0.1:23001        |
-| `kasa.ald1n.com`      | pos-web (samo demo i probe, vidi ispod)             | ne u produkciji               | 127.0.0.1:28081        |
-| `kuhinja.ald1n.com`   | kds-web (samo demo i probe, vidi ispod)             | ne u produkciji               | 127.0.0.1:28082        |
-| `meni.ald1n.com`      | guest-web (QR meni)                                 | da, kad se QR kodovi štampaju | 127.0.0.1:23005        |
-| `vlasnik.ald1n.com`   | owner-mobile web                                    | opciono                       | 127.0.0.1:23006        |
-| `centralni.ald1n.com` | Centralni admin (web + API)                         | API da (https), web ne        | 3100 / 4100            |
-| `hotel.ald1n.com`     | Hotelski sistem                                     | odluka vlasnika               | 4200 / 4201            |
+| Poddomen            | Usluga                                               | Javno?                        | Upstream (NAS)         |
+| ------------------- | ---------------------------------------------------- | ----------------------------- | ---------------------- |
+| `pos.ald1n.com`     | cloud-api: `/api/v1`, `/updates`, `/ws`, `/uploads`  | da, jedino ovo je obavezno    | 127.0.0.1:23000 (prod) |
+| `pos.ald1n.com`     | admin-web (Upravljanje lokalom): sve van API putanja | opciono, tek posle odeljka 6  | 127.0.0.1:23001        |
+| `kasa.ald1n.com`    | pos-web (samo demo i probe, vidi ispod)              | ne u produkciji               | 127.0.0.1:28081        |
+| `kuhinja.ald1n.com` | kds-web (samo demo i probe, vidi ispod)              | ne u produkciji               | 127.0.0.1:28082        |
+| `meni.ald1n.com`    | guest-web (QR meni)                                  | da, kad se QR kodovi štampaju | 127.0.0.1:23005        |
+| `vlasnik.ald1n.com` | owner-mobile web                                     | opciono                       | 127.0.0.1:23006        |
+| `admin.ald1n.com`   | Centralni Admin (web + API)                          | API da (https), web ne        | 3100 / 4100            |
+| `hotel.ald1n.com`   | Hotelski sistem                                      | odluka vlasnika               | 4200 / 4201            |
 
 Gateway u restoranu ne dobija javni poddomen: on zove `pos.ald1n.com` prema napolje.
+
+Odluka vlasnika (2026-12-21): Centralni Admin je `https://admin.ald1n.com`, a admin-web (Upravljanje
+lokalom) je na `https://pos.ald1n.com`. Do tada je ovaj dokument vodio `admin.ald1n.com` kao adresu
+admin-web-a. Ime „admin“ pripada samo Centralnom Adminu.
+
+Na `pos.ald1n.com` Caddy šalje `/api/v1`, `/updates`, `/ws` i `/uploads` cloud-api-ju (23000), a sve ostalo
+admin-web-u (23001). To je predlog. `infrastructure/https/Caddyfile` NIJE menjan ovom izmenom: ima samo
+cloud-api putanje, pa rutiranje za `pos.ald1n.com` (admin-web) i `admin.ald1n.com` (Centralni Admin)
+sledi, tek kad se reši odeljak 6. Za produkcijski build gatewaya to znači
+`UGPOS_ADMIN_WEB_URL=https://pos.ald1n.com` (dugme „Otvori Upravljanje lokalom“) i
+`UGPOS_CENTRAL_ADMIN_URL=https://admin.ald1n.com`; Setup.exe u koraku „Centralni Admin“ nudi drugu kao
+podrazumevanu vrednost.
 
 Kasa i kuhinja u restoranu ne dolaze sa NAS-a. Gateway ih služi na `/kasa/` i `/kuhinja/`
 (`infrastructure/nas/build.sh:84-97`, build sa `VITE_SERVED_BY_GATEWAY=1`), a uređaji u lokalu mu
@@ -39,11 +51,11 @@ licencu, otkucaje i ključeve (`/v1/installations/activate`, `/v1/license`, `/v1
 `apps/site-gateway/src/licensing/licence-client.ts`). Gateway odbija `http://` adresu osim ka
 localhost-u (`apps/site-gateway/src/config/index.ts:37-40`), a cloud-api isto
 (`apps/cloud-api/src/modules/parent-link/parent-link.config.ts:45-50`). Bez javnog https-a na
-`centralni.ald1n.com` licenca ne stiže i gateway ostaje zaključan. Caddy tu propušta samo ove četiri
+`admin.ald1n.com` licenca ne stiže i gateway ostaje zaključan. Caddy tu propušta samo ove četiri
 putanje; web aplikacija Centralnog admina ostaje u LAN-u ili iza VPN-a.
 
 Poddomeni označeni kao opcioni se ne otvaraju dok se ne reši odeljak 6 (CORS, bundle-ovi, demo podaci).
-Prva faza je `pos.ald1n.com`, `centralni.ald1n.com` (samo gateway putanje) i, kad zatreba,
+Prva faza je `pos.ald1n.com`, `admin.ald1n.com` (samo gateway putanje) i, kad zatreba,
 `meni.ald1n.com`.
 
 ## 2. Reverse proxy i TLS
@@ -246,7 +258,7 @@ kuće nije produkcija. Prvi plaćeni klijent treba da sačeka UPS, backup van ku
 
 1. Statična ili dinamička javna IP? Ako dinamička, statična od ISP-a ili DDNS?
 2. Koji poddomeni idu u prvu fazu: samo `pos` ili i `meni`?
-3. Da li se admin-web (`admin.ald1n.com`) otvara javno, ili ostaje LAN/VPN?
+3. Admin-web (Upravljanje lokalom) je na `pos.ald1n.com`; otvara li se javno, ili ostaje LAN/VPN?
 4. Gde idu backup-i van kuće (B2, Hetzner, drugo) i ko drži ključ za šifrovanje?
 5. Ima li NAS UPS? Ima li DS920+ dva diska u RAID-u?
 6. Hotelski sistem: javno ili samo LAN/VPN? (Centralni admin API mora biti javan preko https-a za
@@ -257,7 +269,7 @@ kuće nije produkcija. Prvi plaćeni klijent treba da sačeka UPS, backup van ku
 10. Pi-hole: ostaje na NAS-u ili se seli na drugu mašinu?
 
 Na vlasniku, posle ispravke plana: provera statične IP adrese i CGNAT-a kod provajdera; DNS A zapisi `pos` i
-`centralni` pod `ald1n.com`; na ruteru 80 -> NAS:18080 i 443 -> NAS:18443; DSM zaštitni zid, 2FA i
+`admin` pod `ald1n.com`; na ruteru 80 -> NAS:18080 i 443 -> NAS:18443; DSM zaštitni zid, 2FA i
 WireGuard; UPS; nalog za backup van kuće (B2 ili Hetzner, EU); USB disk; UptimeRobot.
 
 ## 9. Redosled (svaki korak traži potvrdu vlasnika)
@@ -270,5 +282,5 @@ WireGuard; UPS; nalog za backup van kuće (B2 ili Hetzner, EU); USB disk; Uptime
 4. NAS: `claude-https` (Caddy) sa `ACME_CA` na Let's Encrypt staging. Upstream je produkcijski stack,
    nikad 13000. Sertifikat se izda tek kad DNS i ruter budu spremni; zatim se prebaci na pravi CA.
 5. Ruter: spolja 80 -> NAS:18080, 443 -> NAS:18443 (radi vlasnik).
-6. DNS: A zapisi `pos` i `centralni` u unlimited.rs panelu (radi vlasnik). Tek posle koraka 3 i 4.
+6. DNS: A zapisi `pos` i `admin` u unlimited.rs panelu (radi vlasnik). Tek posle koraka 3 i 4.
 7. Prvi probni restore iz odeljka 5 (van NAS-a), pa tek onda prvi pravi tenant.

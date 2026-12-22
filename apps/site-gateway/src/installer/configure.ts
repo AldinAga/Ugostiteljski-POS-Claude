@@ -3,6 +3,7 @@
  * firewall, ACL, `.env`). Inno Setup only copies files and runs this with the bundled node.exe:
  *
  *   node configure.js --app <app> --root <root> --version <v> [--upgrade]
+ *                     [--central-admin-url <url>]
  *   node configure.js --uninstall --app <app> --root <root>
  *
  * Every command, exit code and stderr goes to `{root}\logs\install.log`. On any failure one
@@ -26,6 +27,11 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pointCurrentAt } from '../update/update-installer.js';
+import {
+  checkCentralAdminUrl,
+  ENV_ASSIGNMENT,
+  parseInstallerDefaults,
+} from './central-admin-url.js';
 import { FIREWALL_RULE_NAME, GATEWAY_PORT, LOCAL_SERVICE_SID, SERVICE_NAME } from './constants.js';
 
 // The pure builders below produce Windows paths whatever OS the tests run on.
@@ -58,7 +64,7 @@ export interface EnvPaths {
 // value with `=`, quotes or `#` is never re-serialized. (`\s` also swallows a Notepad BOM.)
 // shortcut: a continuation line of a multi-line quoted value that itself starts with `KEY=` would
 // be read as an assignment; upgrade to a real dotenv tokenizer if multi-line values appear.
-const ASSIGNMENT = /^\s*(?:export\s+)?([\w.-]+)\s*=/;
+const ASSIGNMENT = ENV_ASSIGNMENT;
 
 /** Serializes a value so dotenv reads it back unchanged (it cuts unquoted values at `#`). */
 function envLiteral(key: string, value: string): string {
@@ -66,6 +72,31 @@ function envLiteral(key: string, value: string): string {
   if (/^[^\s'"`#](?:[^#]*\S)?$/.test(value)) return value;
   if (!value.includes("'")) return `'${value}'`;
   throw new Error(`${key}: a value with both # or spaces and a ' cannot be written safely`);
+}
+
+/**
+ * Everything configure.js can decide before it touches the machine, from the text of
+ * installer-defaults.json and the address from the wizard (`--central-admin-url`, undefined when
+ * none was typed). The build environment comes only from the defaults file, never from a flag.
+ * Pure, so it is tested on every OS; the rules themselves live in central-admin-url.js.
+ */
+export function prepareInstallEnv(
+  defaultsText: string,
+  typedUrl: string | undefined,
+  existingEnv: string,
+  paths: EnvPaths
+): { ok: true; envText: string } | { ok: false; problem: string } {
+  const { buildEnv, env } = parseInstallerDefaults(defaultsText);
+  const typed = typedUrl?.trim();
+  let centralAdminUrl: string | undefined;
+  if (typed) {
+    const checked = checkCentralAdminUrl(typed, buildEnv);
+    if (!checked.ok) {
+      return { ok: false, problem: `Adresa Centralnog Admina ${checked.problem}: „${typed}”.` };
+    }
+    centralAdminUrl = checked.url;
+  }
+  return { ok: true, envText: mergeEnv(existingEnv, env, paths, { centralAdminUrl }) };
 }
 
 /** The root keyset may arrive as JSON (the output of /v1/keys); the gateway accepts base64 of it. */
@@ -84,10 +115,17 @@ function keysetAsBase64(value: string): string {
 
 /**
  * Merges the installer's keys into the owner's `.env` text. Installer-owned keys are rewritten in
- * place (first occurrence; later duplicates dropped, since dotenv would let the last one win);
- * set-if-absent keys never override the owner; every other line is kept verbatim and in order.
+ * place (first occurrence; later duplicates dropped, since util.parseEnv lets the last one win);
+ * set-if-absent keys never override the owner (an empty `KEY=` counts as absent); every other
+ * line is kept verbatim and in order. `overrides.centralAdminUrl` is the address the owner
+ * confirmed in the wizard: it replaces whatever `.env` holds.
  */
-export function mergeEnv(existingText: string, defaults: EnvDefaults, paths: EnvPaths): string {
+export function mergeEnv(
+  existingText: string,
+  defaults: EnvDefaults,
+  paths: EnvPaths,
+  overrides: { centralAdminUrl?: string } = {}
+): string {
   for (const key of Object.keys(defaults)) {
     if (key === 'CENTRAL_ADMIN_ALLOW_INSECURE') {
       throw new Error(
@@ -115,6 +153,10 @@ export function mergeEnv(existingText: string, defaults: EnvDefaults, paths: Env
     if (value === undefined) continue;
     ifAbsent[key] = key === 'CENTRAL_ADMIN_ROOT_KEYSET' ? keysetAsBase64(value) : value;
   }
+  if (overrides.centralAdminUrl) {
+    delete ifAbsent.CENTRAL_ADMIN_URL;
+    always.CENTRAL_ADMIN_URL = overrides.centralAdminUrl;
+  }
 
   const eol = existingText.includes('\r\n') ? '\r\n' : '\n';
   const lines = existingText === '' ? [] : existingText.split(/\r?\n/);
@@ -123,7 +165,21 @@ export function mergeEnv(existingText: string, defaults: EnvDefaults, paths: Env
   const seen = new Set<string>();
   const out: string[] = [];
   for (const line of lines) {
-    const key = ASSIGNMENT.exec(line)?.[1];
+    const assignment = ASSIGNMENT.exec(line);
+    const key = assignment?.[1];
+    if (
+      key !== undefined &&
+      key in ifAbsent &&
+      /^\s*(?:''|"")?\s*(?:#.*)?$/.test(line.slice(assignment![0].length))
+    ) {
+      // `KEY=` with nothing after it is "absent" for EVERY installer-defaulted key (a blank
+      // CENTRAL_ADMIN_URL or CENTRAL_ADMIN_ROOT_KEYSET would keep the gateway locked; a blank
+      // LOG_LEVEL becomes "info", which is what an empty one means anyway). Keys the build has no
+      // default for are left alone.
+      if (!seen.has(key)) out.push(`${key}=${envLiteral(key, ifAbsent[key]!)}`);
+      seen.add(key);
+      continue;
+    }
     if (key !== undefined && key in always) {
       if (!seen.has(key)) out.push(`${key}=${envLiteral(key, always[key]!)}`);
       seen.add(key);
@@ -633,6 +689,8 @@ export interface ConfigureDependencies {
   exec?: Exec;
   waitForLive?: (url: string, timeoutMs: number) => Promise<boolean>;
   pointCurrentAt?: typeof pointCurrentAt;
+  /** The Windows-only root check; a test on another OS passes its own so main() can run there. */
+  rootProblem?: (root: string) => string | null;
   /** existsSync for the WinSW wrapper check; injected so tests stay hermetic. */
   fileExists?: (file: string) => boolean;
   /** Delay between "is the old service gone" polls; tests pass an instant one. */
@@ -718,7 +776,7 @@ export async function main(
   const root = optionValue(argv, '--root');
   if (!root) throw new Error('Nedostaje --root.');
   // Before the log folder is created: a bad root must not leave anything behind.
-  const badRoot = rootProblem(root);
+  const badRoot = (dependencies.rootProblem ?? rootProblem)(root);
   if (badRoot) {
     process.stderr.write(`${badRoot}\n`);
     return 1;
@@ -757,6 +815,7 @@ export async function main(
         version: { type: 'string' },
         upgrade: { type: 'boolean' },
         uninstall: { type: 'boolean' },
+        'central-admin-url': { type: 'string' },
       },
       strict: true,
     });
@@ -781,12 +840,19 @@ export async function main(
     if (!existsSync(installDir)) return fail(`Nedostaje folder verzije: ${installDir}.`);
 
     // Everything that can be checked without changing the machine is checked first.
-    const defaults = JSON.parse(
-      readFileSync(path.join(installDir, 'installer-defaults.json'), 'utf8')
-    ) as EnvDefaults;
+    // The wizard always passes the address the owner confirmed (prefilled from .env on an upgrade),
+    // so it replaces the .env value; a refused address stops here, before the machine changes.
+    // Whether this is a production Setup is read from the defaults file the build wrote.
     const envPath = path.join(root, '.env');
     const existing = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
-    const envText = mergeEnv(existing, defaults, { root, version });
+    const prepared = prepareInstallEnv(
+      readFileSync(path.join(installDir, 'installer-defaults.json'), 'utf8'),
+      values['central-admin-url'],
+      existing,
+      { root, version }
+    );
+    if (!prepared.ok) return fail(prepared.problem);
+    const envText = prepared.envText;
     const upgrade = values.upgrade === true;
 
     // The ACL goes first so the secrets written below are never world-readable.
