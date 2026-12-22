@@ -16,6 +16,14 @@ describe('HttpParentLinkClient: trust boundary', () => {
   it.each([
     ['unparseable graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z', graceUntil: 'y' }],
     ['missing graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z' }],
+    [
+      'graceUntil without a zone',
+      { currentPeriodEnd: '2026-12-01T00:00:00Z', graceUntil: '2026-12-08T00:00:00' },
+    ],
+    [
+      'impossible calendar date',
+      { currentPeriodEnd: '2026-12-01T00:00:00Z', graceUntil: '2027-02-31T00:00:00Z' },
+    ],
     ['year-only graceUntil', { currentPeriodEnd: '2026-12-01T00:00:00Z', graceUntil: '1' }],
     ['numeric currentPeriodEnd', { currentPeriodEnd: '0', graceUntil: '2026-12-08T00:00:00Z' }],
     [

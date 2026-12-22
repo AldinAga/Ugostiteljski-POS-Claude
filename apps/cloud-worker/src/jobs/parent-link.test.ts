@@ -49,6 +49,18 @@ describe('runParentLinkTask', () => {
     await expect(
       runParentLinkTask({ apiUrl: 'http://x', token: 't' }, 'sweep', fetchImpl as any)
     ).rejects.toThrow(/1 failed/);
+    const withStatus = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ configured: true, refreshed: 4, failed: 1, lastStatus: 403 }),
+          {
+            status: 200,
+          }
+        )
+    );
+    await expect(
+      runParentLinkTask({ apiUrl: 'http://x', token: 't' }, 'sweep', withStatus as any)
+    ).rejects.toThrow(/HTTP 403/);
   });
 
   it('throws on a non-2xx answer so a parent outage (503) is a failed, retried job', async () => {
