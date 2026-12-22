@@ -12,6 +12,7 @@ import {
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { PaymentService, paymentIdForIdempotencyKey } from './payment.service';
 import {
@@ -56,6 +57,7 @@ export class PaymentController {
 
   // Payments
   @Post()
+  @AllowLapsedLicence()
   @RequirePermission('payments.create')
   @Idempotent('payment.capture')
   @ApiOperation({ summary: 'Evidentiraj plaćanje (capture)' })
@@ -72,6 +74,8 @@ export class PaymentController {
       ...data,
       tenantId: request.tenantId,
       enforceRemaining: true,
+      // After a genuine expiry only an order already sent to the kitchen may be paid (finishing).
+      lapsedFinish: request.licence?.state === 'EXPIRED',
       // The key (required by the interceptor) fixes the payment id: see paymentIdForIdempotencyKey.
       id: key ? paymentIdForIdempotencyKey(request.tenantId, String(key)) : undefined,
     });

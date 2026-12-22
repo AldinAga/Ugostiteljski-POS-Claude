@@ -176,7 +176,7 @@ describe('@AllowLapsedLicence (guard chain)', () => {
       storedRow = row({ status });
       const res = await call(app, 'GET', '/t/read', auth());
       expect(res.status).toBe(402);
-      expect(res.body).toMatchObject({ code: 'subscription_expired' });
+      expect(res.body).toMatchObject({ code: 'licence_blocked', reason: status });
     }
   );
 

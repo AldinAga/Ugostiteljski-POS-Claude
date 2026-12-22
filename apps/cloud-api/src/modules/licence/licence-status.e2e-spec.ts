@@ -191,12 +191,31 @@ describe('GET /licence/status (guard chain)', () => {
     });
   });
 
-  it('keeps "suspended" as EXPIRED: the four-state contract the till, kitchen and owner UIs read', async () => {
-    storedRow = row({ status: 'suspended' });
-    const res = await httpCall(app, '/licence/status', auth());
-    expect(res.status).toBe(200);
-    expect(res.body.state).toBe('EXPIRED');
-    expect((await httpCall(app, '/orders', auth())).status).toBe(402);
+  it.each(['suspended', 'revoked', 'cancelled'])(
+    'keeps %s as state EXPIRED (four-state contract) and says why: reason, and no dates',
+    async (status) => {
+      storedRow = row({ status });
+      const res = await httpCall(app, '/licence/status', auth());
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        state: 'EXPIRED',
+        reason: status,
+        currentPeriodEnd: null,
+        graceUntil: null,
+      });
+      expect((await httpCall(app, '/orders', auth())).status).toBe(402);
+    }
+  );
+
+  it('a genuine expiry reports reason "expired" and keeps its dates; a valid tenant has no reason', async () => {
+    storedRow = row({ status: 'expired' });
+    const expired = await httpCall(app, '/licence/status', auth());
+    expect(expired.body.reason).toBe('expired');
+    expect(expired.body.graceUntil).not.toBeNull();
+    storedRow = row();
+    expect((await httpCall(app, '/licence/status', auth())).body.reason).toBeNull();
+    storedRow = undefined;
+    expect((await httpCall(app, '/licence/status', auth())).body.reason).toBeNull();
   });
 
   it('lets a kitchen screen (gateway credential, no employee) read it, with PermissionGuard in the chain', async () => {

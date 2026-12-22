@@ -149,6 +149,34 @@ describe('Payment capture idempotency under concurrency (Postgres)', () => {
     expect(await payments(b)).toBe(1);
   });
 
+  describe('after a genuine licence expiry (lapsedFinish)', () => {
+    const body = (s: Awaited<ReturnType<typeof seed>>) => ({
+      id: crypto.randomUUID(),
+      tenantId: s.tenantId,
+      locationId: s.locationId,
+      orderId: s.orderId,
+      methodType: 'cash',
+      amountMinor: 3000,
+      enforceRemaining: true,
+      lapsedFinish: true,
+    });
+
+    it('a bill never sent to the kitchen cannot be paid (402), nothing is written', async () => {
+      const s = await seed();
+      await expect(new PaymentService(db).capturePayment(body(s))).rejects.toMatchObject({
+        status: 402,
+      });
+      expect(await payments(s)).toBe(0);
+    });
+
+    it('a bill already sent can still be paid', async () => {
+      const s = await seed();
+      await db.update(schema.orders).set({ status: 'sent' }).where(eq(schema.orders.id, s.orderId));
+      await new PaymentService(db).capturePayment(body(s));
+      expect(await payments(s)).toBe(1);
+    });
+  });
+
   describe('replay must be the SAME payment', () => {
     const base = (s: Awaited<ReturnType<typeof seed>>, id: string) => ({
       id,

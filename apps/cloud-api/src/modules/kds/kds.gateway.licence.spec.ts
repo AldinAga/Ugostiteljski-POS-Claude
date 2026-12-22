@@ -23,7 +23,6 @@ describe('KdsGateway board access by licence', () => {
       {} as any,
       noop as any,
       rbac as any,
-      undefined,
       licenceState as any
     );
     const sent: string[] = [];

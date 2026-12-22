@@ -4,12 +4,21 @@ import * as schema from '../../database/schema';
 
 export type LicenceStateName = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
+/**
+ * Why a licence is EXPIRED. Only 'expired' is a genuine end of the paid period; the other three
+ * are the parent's decision to block the restaurant. Clients and later read-after-expiry rules key
+ * on this, never on the state name alone (suspended is also "EXPIRED" to the UIs).
+ */
+export type LicenceReason = 'expired' | 'suspended' | 'revoked' | 'cancelled';
+
 /** What guards downstream of LicenceGuard read from `request.licence`. */
 export interface RequestLicence {
   state: LicenceStateName;
   modules: ReadonlySet<string>;
   limits: Record<string, number | null>;
-  /** true only for a genuine expiry; see resolveLicence. Never true for NONE/VALID/GRACE. */
+  /** Set exactly when state is EXPIRED. */
+  reason?: LicenceReason;
+  /** true only for a genuine expiry (reason 'expired'); see resolveLicence. */
   lapsedReadable?: boolean;
 }
 
@@ -35,24 +44,25 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
   if (!row || !row.status || row.status === 'none') return EMPTY;
 
   // The lapsed states keep their name but carry no modules, so nothing can be entitled by accident.
-  // lapsedReadable is true ONLY for a genuine expiry (the owner's rule: after expiry the kitchen
-  // and till keep seeing what is open). A suspension, revocation, cancellation, an unknown status
-  // or an active row we cannot bound in time are locked completely: not their expiry to read.
-  const lock: RequestLicence = {
+  const lock = (reason: LicenceReason): RequestLicence => ({
     state: 'EXPIRED',
     modules: new Set(),
     limits: {},
-    lapsedReadable: false,
-  };
-  if (row.status === 'expired') return { ...lock, lapsedReadable: true };
-  if (row.status !== 'active') return lock;
+    reason,
+    // Only a genuine expiry may be read after the fact (the owner's rule); a block is locked completely.
+    lapsedReadable: reason === 'expired',
+  });
+  if (row.status === 'expired') return lock('expired');
+  if (row.status === 'revoked') return lock('revoked');
+  if (row.status === 'cancelled') return lock('cancelled');
+  // 'suspended' and any status we do not know: a block, never an expiry (fail closed, no read).
+  if (row.status !== 'active') return lock('suspended');
 
   const nowMs = now.getTime();
   // The parent always sends grace_until for an active licence; without it we cannot bound the
-  // licence in time, and an unbounded 'active' would never lock. Fail closed, and not readable
-  // either: we do not know that it expired.
-  if (!row.graceUntil) return lock;
-  if (nowMs > row.graceUntil.getTime()) return { ...lock, lapsedReadable: true };
+  // licence in time, and an unbounded 'active' would never lock. Fail closed.
+  if (!row.graceUntil) return lock('suspended');
+  if (nowMs > row.graceUntil.getTime()) return lock('expired');
 
   let state: LicenceStateName = 'VALID';
   if (row.currentPeriodEnd && nowMs > row.currentPeriodEnd.getTime()) {

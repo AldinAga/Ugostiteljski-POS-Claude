@@ -4,8 +4,6 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
-  HttpException,
-  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -16,6 +14,7 @@ import {
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { licenceRefusal } from '../licence/licence-refusal';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
@@ -203,16 +202,9 @@ export class OrderController {
     'closed',
   ]);
 
-  /** Same body LicenceGuard answers with for an expired licence. */
+  /** Same body LicenceGuard answers with for a genuine expiry (one factory: licence-refusal.ts). */
   static lapsedRefusal() {
-    return new HttpException(
-      {
-        statusCode: HttpStatus.PAYMENT_REQUIRED,
-        message: 'Licenca je istekla ili suspendovana.',
-        code: 'subscription_expired',
-      },
-      HttpStatus.PAYMENT_REQUIRED
-    );
+    return licenceRefusal({ state: 'EXPIRED', reason: 'expired' });
   }
 
   private static principal(request: any): string | undefined {
@@ -295,14 +287,18 @@ export class OrderController {
   }
 
   @Post(':id/close')
+  @AllowLapsedLicence()
   @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Zatvori narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je zatvorena' })
   async close(@Param('id') id: string, @Body() body: CloseOrderDto, @Req() request: any) {
+    // After a genuine expiry an existing bill is still closed (by being paid in full); the service
+    // refuses a bill that was never sent, and closing without full payment is never possible there.
     return this.orderService.closeOrder(id, {
       tenantId: request.tenantId,
       employeeId: OrderController.principal(request),
       expectedRevision: body.expectedRevision,
+      lapsedFinish: request.licence?.state === 'EXPIRED',
     });
   }
 

@@ -4,9 +4,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
 } from '@nestjs/common';
+import { licenceRefusal } from '../licence/licence-refusal';
 import { Inject, Optional } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
@@ -863,17 +862,10 @@ export class OrderService {
       if (fromStatus === toStatus) return this.getOrderDetail(orderId, tx, tenantId);
 
       if (lapsedFinish && (forceClose || !OrderService.LAPSED_FINISHABLE.has(fromStatus))) {
-        // forceClose would close an unpaid bill with no payment possible afterwards (payments are
-        // locked after expiry), so after an expiry only a fully paid bill may be closed.
+        // forceClose would close an unpaid bill without any money: after an expiry a bill is closed
+        // only by being paid in full (the claim in closeOrderIfFullyPaid).
         // draft/open were never sent to the kitchen: finishing them would start new work.
-        throw new HttpException(
-          {
-            statusCode: HttpStatus.PAYMENT_REQUIRED,
-            message: 'Licenca je istekla ili suspendovana.',
-            code: 'subscription_expired',
-          },
-          HttpStatus.PAYMENT_REQUIRED
-        );
+        throw licenceRefusal({ state: 'EXPIRED', reason: 'expired' });
       }
       const allowed = OrderService.ALLOWED_TRANSITIONS[fromStatus];
       if (!allowed || !allowed.has(toStatus)) {
@@ -1429,14 +1421,17 @@ export class OrderService {
       employeeId?: string;
       expectedRevision?: number;
       forceClose?: { reason: string };
+      /** Set while the licence is genuinely expired: see changeStatus. */
+      lapsedFinish?: boolean;
     }
   ) {
-    const { tenantId, employeeId, expectedRevision, forceClose } = opts;
+    const { tenantId, employeeId, expectedRevision, forceClose, lapsedFinish } = opts;
     return this.changeStatus(orderId, 'closed', {
       tenantId,
       employeeId,
       expectedRevision,
       forceClose,
+      lapsedFinish,
     });
   }
 

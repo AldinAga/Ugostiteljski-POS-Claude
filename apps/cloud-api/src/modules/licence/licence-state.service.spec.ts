@@ -64,12 +64,29 @@ describe('resolveLicence', () => {
     expect(resolveLicence(row({ graceUntil: null }), NOW).state).toBe('EXPIRED');
   });
 
-  it.each(['expired', 'suspended'])(
-    "status '%s' -> EXPIRED even if dates are in the future",
-    (s) => {
-      expect(resolveLicence(row({ status: s }), NOW).state).toBe('EXPIRED');
-    }
-  );
+  it.each([
+    ['expired', 'expired'],
+    ['suspended', 'suspended'],
+    ['revoked', 'revoked'],
+    ['cancelled', 'cancelled'],
+    ['something-new', 'suspended'],
+  ])("status '%s' -> EXPIRED with reason '%s' even if dates are in the future", (s, reason) => {
+    const l = resolveLicence(row({ status: s }), NOW);
+    expect(l.state).toBe('EXPIRED');
+    expect(l.reason).toBe(reason);
+  });
+
+  it('only a lapsed grace window is an "expired" reason; active without grace_until is a block', () => {
+    expect(
+      resolveLicence(row({ currentPeriodEnd: iso(-30 * HOUR), graceUntil: iso(-HOUR) }), NOW).reason
+    ).toBe('expired');
+    expect(resolveLicence(row({ graceUntil: null }), NOW).reason).toBe('suspended');
+  });
+
+  it('VALID, GRACE and NONE carry no reason', () => {
+    expect(resolveLicence(row(), NOW).reason).toBeUndefined();
+    expect(resolveLicence(undefined, NOW).reason).toBeUndefined();
+  });
 
   describe('lapsedReadable: only a genuine expiry may be read after the licence lapsed', () => {
     it("status 'expired' and an active row past grace_until are readable", () => {

@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
 import { LicenceStateService } from './licence-state.service';
+import { licenceRefusal } from './licence-refusal';
 import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
 
 /**
@@ -56,37 +57,20 @@ export class LicenceGuard implements CanActivate {
 
     const licence = await this.licenceState.getForTenant(tenantId);
 
-    if (licence.state === 'NONE') {
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.PAYMENT_REQUIRED,
-          message: 'Nema aktivne licence. Pretplata je obavezna.',
-          code: 'no_entitlement',
-        },
-        HttpStatus.PAYMENT_REQUIRED
-      );
-    }
+    if (licence.state === 'NONE') throw licenceRefusal(licence);
     if (licence.state === 'EXPIRED') {
       // Read/finish routes carry @AllowLapsedLicence: the kitchen and the till keep seeing (and
       // finishing) what was opened while the licence was valid. NONE never gets here: a
       // restaurant that never had a licence has nothing to finish.
       // Handler only: a marker on a class would open every route of the controller.
       const lapsedOk = this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler());
-      // A suspended or revoked licence is also "EXPIRED" to the UIs but is not an expiry.
+      // Suspended, revoked and cancelled are also "EXPIRED" to the UIs but are blocks, not an expiry.
       if (lapsedOk && licence.lapsedReadable === true) {
         request.licence = licence;
         return true;
       }
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.PAYMENT_REQUIRED,
-          message: 'Licenca je istekla ili suspendovana.',
-          code: 'subscription_expired',
-        },
-        HttpStatus.PAYMENT_REQUIRED
-      );
+      throw licenceRefusal(licence);
     }
-
     request.licence = licence;
     return true;
   }

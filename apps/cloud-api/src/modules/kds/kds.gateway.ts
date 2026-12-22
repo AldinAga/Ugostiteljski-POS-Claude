@@ -180,21 +180,20 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly guestRequestEvents: GuestRequestsEventsService,
     private readonly rbacService: RbacService,
+    // The WS path does not pass through LicenceGuard, so it asks the same source itself.
+    private readonly licenceState: LicenceStateService,
     // Only a kitchen-screen socket needs it (to see a revocation); absent, such a socket is
     // refused every permission rather than trusted blindly.
-    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any,
-    // The WS path does not pass through LicenceGuard, so it asks the same source itself.
-    @Optional() private readonly licenceState?: LicenceStateService
+    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any
   ) {}
 
   /**
    * What a socket of this tenant may be shown: the REST board is behind LicenceGuard, the
    * WebSocket is not, so the same rule is applied here. A genuine expiry keeps the board readable
    * but without the SLA claim (a write that also sends push/email); suspended, revoked and
-   * never-licensed tenants get nothing. Without the service (unit wiring) behaviour is unchanged.
+   * never-licensed tenants get nothing. The service is required (not @Optional): a missing wiring must fail at start-up, never open the board.
    */
   private async boardAccess(tenantId: string): Promise<'full' | 'readonly' | 'denied'> {
-    if (!this.licenceState) return 'full';
     const licence = await this.licenceState.getForTenant(tenantId);
     if (licence.state === 'VALID' || licence.state === 'GRACE') return 'full';
     if (licence.state === 'EXPIRED' && licence.lapsedReadable === true) return 'readonly';

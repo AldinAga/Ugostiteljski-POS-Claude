@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { licenceRefusal } from '../licence/licence-refusal';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
@@ -201,6 +202,11 @@ export class PaymentService {
      * already taken at the till, so recording it beats losing it.
      */
     enforceRemaining?: boolean;
+    /**
+     * Set while the licence is genuinely expired: the till may still take the money for a bill that
+     * was already sent to the kitchen, but not for a new one (draft/open would start new work).
+     */
+    lapsedFinish?: boolean;
   }) {
     // Idempotency short-circuit: a redelivered/retried capture with the same
     // client id must resolve to exactly one payment — but ONLY if that
@@ -263,6 +269,9 @@ export class PaymentService {
     // plaćanja za lokaciju drugog tenanta).
     await this.assertLocationBelongsToTenant(this.db, data.locationId, data.tenantId);
     const order = await this.ensureOrder(data.orderId, data.tenantId);
+    if (data.lapsedFinish && !['sent', 'in_progress', 'ready', 'served'].includes(order.status)) {
+      throw licenceRefusal({ state: 'EXPIRED', reason: 'expired' });
+    }
     if (data.paymentMethodId) {
       // paymentMethodId comes from the body: verify the owner before writing it.
       const [method] = await this.db
