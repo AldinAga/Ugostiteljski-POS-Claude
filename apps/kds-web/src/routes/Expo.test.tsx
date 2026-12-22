@@ -90,37 +90,44 @@ describe('Expo', () => {
     expect(screen.getByText('Sto A')).toBeInTheDocument();
   });
 
-  it('a blocked licence shows no orders and no "no orders" claim, only the block message', () => {
-    // A lock raised elsewhere (a Station bump) while this screen still holds orders.
-    useKDSStore.setState({ licenceLocked: 'blocked' });
-    setSync({ orders: [order('A')], cachedAt: Date.now() });
-    renderExpo();
-    expect(screen.queryByText('Sto A')).toBeNull();
-    expect(screen.queryByText(/Poslednje stanje/)).toBeNull();
-    expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
-    // Only the banner speaks: no second message under it.
-    expect(screen.queryByText('Narudžbe trenutno nisu dostupne')).toBeNull();
-    expect(screen.getByTestId('licence-banner')).toHaveTextContent(
-      'Licenca je blokirana. Obratite se podršci.'
-    );
+  it.each([
+    ['blocked', 'Licenca je blokirana. Obratite se podršci.'],
+    ['none', 'Nema aktivne licence. Obratite se podršci.'],
+  ] as const)(
+    'a %s lock shows no orders and no "no orders" claim, only its message',
+    (lock, message) => {
+      // A lock raised elsewhere (a Station bump) while this screen still holds orders.
+      useKDSStore.setState({ licenceLocked: lock });
+      setSync({ orders: [order('A')], cachedAt: Date.now() });
+      renderExpo();
+      expect(screen.queryByText('Sto A')).toBeNull();
+      expect(screen.queryByText(/Poslednje stanje/)).toBeNull();
+      expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+      // Only the banner speaks: no second message under it.
+      expect(screen.queryByText('Narudžbe trenutno nisu dostupne')).toBeNull();
+      expect(screen.getByTestId('licence-banner')).toHaveTextContent(message);
 
-    // Control: the same orders under a real expiry stay on screen.
-    act(() => useKDSStore.setState({ licenceLocked: 'expired' }));
-    expect(screen.getByText('Sto A')).toBeInTheDocument();
-  });
+      // Control: the same orders under a real expiry stay on screen.
+      act(() => useKDSStore.setState({ licenceLocked: 'expired' }));
+      expect(screen.getByText('Sto A')).toBeInTheDocument();
+    }
+  );
 
-  it('a blocked licence does not announce orders to a screen reader either', () => {
-    useKDSStore.setState({ licenceLocked: 'blocked' });
-    setSync({ orders: [order('A')] });
-    const { rerender } = renderExpo();
-    setSync({ orders: [order('A', { allReady: true })] });
-    rerender(
-      <MemoryRouter>
-        <Expo />
-      </MemoryRouter>
-    );
-    expect(screen.queryByText(/Spremno za izdavanje/)).toBeNull();
-  });
+  it.each(['blocked', 'none'] as const)(
+    'a %s lock does not announce orders to a screen reader either',
+    (lock) => {
+      useKDSStore.setState({ licenceLocked: lock });
+      setSync({ orders: [order('A')] });
+      const { rerender } = renderExpo();
+      setSync({ orders: [order('A', { allReady: true })] });
+      rerender(
+        <MemoryRouter>
+          <Expo />
+        </MemoryRouter>
+      );
+      expect(screen.queryByText(/Spremno za izdavanje/)).toBeNull();
+    }
+  );
 
   it('a plain outage still says "Bez veze"', () => {
     setSync({ orders: [order('A')], error: 'Nema veze sa serverom.' });

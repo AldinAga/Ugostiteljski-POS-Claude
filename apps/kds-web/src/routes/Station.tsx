@@ -14,6 +14,7 @@ import { LicenceBanner } from '@/components/LicenceBanner';
 import { BackToTop } from '@/components/BackToTop';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
+import { isHardLock } from '@/utils/licenceLock';
 import styles from './Station.module.css';
 
 export function Station() {
@@ -74,8 +75,8 @@ export function Station() {
   const linkUp = wsConnected || (lastUpdatedAt !== null && !readFailed);
   const connectionLost = useConnectionLossAlert(ready && !lockOnly, linkUp);
 
-  // A blocked licence shows no board at all (owner's decision): only the banner's message.
-  const blocked = licenceLocked === 'blocked';
+  // A blocked licence or none at all shows no board (owner's decision): only the banner's message.
+  const blocked = isHardLock(licenceLocked);
   const liveOrders =
     ready && !blocked
       ? orders.map((o) => {

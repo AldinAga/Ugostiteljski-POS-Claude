@@ -10,6 +10,7 @@ import { ExpoCard } from '@/components/ExpoCard';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
+import { isHardLock } from '@/utils/licenceLock';
 import { ConnectionLossBanner } from '@/components/ConnectionLossBanner';
 import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { LicenceBanner } from '@/components/LicenceBanner';
@@ -40,8 +41,8 @@ export function Expo() {
     outage,
   } = useExpoSync(locationId || null);
   const { isFullscreen, toggleFullscreen } = useFullscreen();
-  // A blocked licence shows no orders at all (owner's decision), whichever screen raised it.
-  const blocked = useKDSStore((s) => s.licenceLocked === 'blocked');
+  // A blocked licence or none at all shows no orders (owner's decision), whichever screen raised it.
+  const blocked = useKDSStore((s) => isHardLock(s.licenceLocked));
   const orders = blocked ? NO_ORDERS : syncedOrders;
 
   const [now, setNow] = useState(() => Date.now());

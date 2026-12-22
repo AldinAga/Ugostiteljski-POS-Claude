@@ -89,9 +89,9 @@ describe('useExpoSync under the licence lock (402)', () => {
     const { result } = renderHook(() => useExpoSync('loc-1'));
     await act(async () => Promise.resolve());
 
-    get.mockRejectedValue(refused('no_entitlement'));
+    get.mockRejectedValue(refused());
     await tick();
-    expect(useKDSStore.getState().licenceLocked).toBe('none');
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
     expect(result.current.error).toBeNull();
     expect(result.current.refused).toBe(true);
     expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
@@ -149,56 +149,85 @@ describe('useExpoSync under the licence lock (402)', () => {
     expect(result.current.cachedAt).toBeNull();
   });
 
-  it('a blocked licence does not bring back the saved snapshot', async () => {
-    useAuthStore.setState({ user: { tenantId: 't1' } as never });
-    get.mockResolvedValueOnce(feed('A'));
-    const first = renderHook(() => useExpoSync('loc-1'));
-    await act(async () => Promise.resolve());
-    first.unmount();
+  const hardLocks = [
+    ['licence_blocked', 'blocked'],
+    ['no_entitlement', 'none'],
+  ] as const;
 
-    get.mockRejectedValue(refused('licence_blocked'));
-    const { result } = renderHook(() => useExpoSync('loc-1'));
-    await act(async () => Promise.resolve());
-    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
-    expect(result.current.orders).toEqual([]);
-    expect(result.current.cachedAt).toBeNull();
-  });
+  it.each(hardLocks)(
+    'a 402 %s (lock %s) does not bring back the saved snapshot',
+    async (code, lock) => {
+      useAuthStore.setState({ user: { tenantId: 't1' } as never });
+      get.mockResolvedValueOnce(feed('A'));
+      const first = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      first.unmount();
 
-  it('a blocked licence hides the orders it had, stays hidden on a served poll, and returns once lifted', async () => {
-    useAuthStore.setState({ user: { tenantId: 't1' } as never });
-    get.mockResolvedValueOnce(feed('A'));
-    const { result } = renderHook(() => useExpoSync('loc-1'));
-    await act(async () => Promise.resolve());
-    expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+      get.mockRejectedValue(refused(code));
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe(lock);
+      expect(result.current.orders).toEqual([]);
+      expect(result.current.cachedAt).toBeNull();
+    }
+  );
 
-    get.mockRejectedValue(refused('licence_blocked'));
-    await tick();
-    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
-    expect(result.current.orders).toEqual([]);
-    expect(result.current.lastUpdatedAt).toBeNull();
-    expect(localStorage.length).toBe(0);
+  it.each(hardLocks.map(([, lock]) => lock))(
+    'under a %s lock an outage brings back no snapshot, even one written past the store',
+    async (lock) => {
+      useAuthStore.setState({ user: { tenantId: 't1' } as never });
+      get.mockResolvedValueOnce(feed('A'));
+      const first = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      first.unmount();
 
-    // The cloud serves a read while the lock still says blocked: nothing shown, nothing saved.
-    get.mockResolvedValue(feed('B'));
-    await act(async () => {
-      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
-      await Promise.resolve();
-    });
-    expect(result.current.orders).toEqual([]);
-    expect(localStorage.length).toBe(0);
+      useKDSStore.setState({ licenceLocked: lock });
+      get.mockRejectedValue(new Error('Network Error'));
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(result.current.orders).toEqual([]);
+      expect(result.current.cachedAt).toBeNull();
+    }
+  );
 
-    // The status lifted the lock: read at once, no poll interval passes.
-    const calls = get.mock.calls.length;
-    await act(async () => {
-      useKDSStore.getState().setLicenceLocked(null);
-      await Promise.resolve();
-    });
-    expect(get).toHaveBeenCalledTimes(calls + 1);
-    expect(result.current.orders.map((o) => o.orderId)).toEqual(['B']);
-  });
+  it.each(hardLocks)(
+    'a 402 %s (lock %s) hides the orders it had, stays hidden on a served poll, and returns once lifted',
+    async (code, lock) => {
+      useAuthStore.setState({ user: { tenantId: 't1' } as never });
+      get.mockResolvedValueOnce(feed('A'));
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+
+      get.mockRejectedValue(refused(code));
+      await tick();
+      expect(useKDSStore.getState().licenceLocked).toBe(lock);
+      expect(result.current.orders).toEqual([]);
+      expect(result.current.lastUpdatedAt).toBeNull();
+      expect(localStorage.length).toBe(0);
+
+      // The cloud serves a read while the lock still says blocked: nothing shown, nothing saved.
+      get.mockResolvedValue(feed('B'));
+      await act(async () => {
+        vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+        await Promise.resolve();
+      });
+      expect(result.current.orders).toEqual([]);
+      expect(localStorage.length).toBe(0);
+
+      // The status lifted the lock: read at once, no poll interval passes.
+      const calls = get.mock.calls.length;
+      await act(async () => {
+        useKDSStore.getState().setLicenceLocked(null);
+        await Promise.resolve();
+      });
+      expect(get).toHaveBeenCalledTimes(calls + 1);
+      expect(result.current.orders.map((o) => o.orderId)).toEqual(['B']);
+    }
+  );
 
   it.each([
-    ['without a code', { response: { status: 402, data: {} } }, null],
+    ['without a code', { response: { status: 402, data: {} } }, 'blocked'],
     ['with an unknown code', refused('module_not_enabled'), 'blocked'],
   ])('a 402 %s brings back no saved snapshot', async (_, err, lock) => {
     useAuthStore.setState({ user: { tenantId: 't1' } as never });

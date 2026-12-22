@@ -9,11 +9,7 @@ import {
   DEVICE_PENDING_MESSAGE,
 } from '@/utils/deviceRejected';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
-import {
-  isUnexplainedRefusal,
-  licenceLockOf,
-  LICENCE_LOCK_POLL_INTERVAL_MS,
-} from '@/utils/licenceLock';
+import { isHardLock, licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 import { logger } from '@/utils/logger';
 import { ExpoOrder } from '@/types/kds';
 
@@ -51,7 +47,7 @@ export function useExpoSync(locationId: string | null) {
     try {
       const res = await expoApi.get(lid);
       if (currentLocation.current !== lid) return;
-      if (useKDSStore.getState().licenceLocked === 'blocked') {
+      if (isHardLock(useKDSStore.getState().licenceLocked)) {
         // Served anyway: the cloud answers, so no lock poll and no error; but nothing is shown or
         // saved until the status re-read this asks for lifts the lock.
         setRefused(false);
@@ -72,10 +68,10 @@ export function useExpoSync(locationId: string | null) {
     } catch (err) {
       if (currentLocation.current !== lid) return;
       const lock = licenceLockOf(err);
-      // Locked first: a blocked licence has already dropped the saved copy read below.
+      // Locked first: a hard lock has already dropped the saved copy read below.
       if (lock) useKDSStore.getState().lockLicence(lock);
-      // Not after a 402 we cannot explain: that screen promises nothing, a snapshot included.
-      if (!loadedLive.current && !isUnexplainedRefusal(err)) {
+      // A hard lock (from this read or an earlier one) shows no snapshot either.
+      if (!loadedLive.current && !isHardLock(useKDSStore.getState().licenceLocked)) {
         const cached = loadBoardCache<ExpoOrder[]>(boardCacheKey(lid, 'expo'));
         if (cached && Array.isArray(cached.data)) {
           setOrders(cached.data);
@@ -133,9 +129,9 @@ export function useExpoSync(locationId: string | null) {
     };
   }, [locationId, fetchExpo]);
 
-  // A blocked licence (from this screen's read or a Station bump) takes the orders off the screen.
+  // A hard lock (from this screen's read or a Station bump) takes the orders off the screen.
   // Lifting it reads at once instead of waiting out the slow lock poll.
-  const blocked = useKDSStore((s) => s.licenceLocked === 'blocked');
+  const blocked = useKDSStore((s) => isHardLock(s.licenceLocked));
   const wasBlocked = useRef(blocked);
   useEffect(() => {
     const lifted = wasBlocked.current && !blocked;

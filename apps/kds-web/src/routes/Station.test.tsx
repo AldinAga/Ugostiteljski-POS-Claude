@@ -140,7 +140,10 @@ describe('Station offline', () => {
     expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
   });
 
-  it('a blocked licence shows no tickets, counts or snapshot label, only the block message', () => {
+  it.each([
+    ['blocked', 'Licenca je blokirana. Obratite se podršci.'],
+    ['none', 'Nema aktivne licence. Obratite se podršci.'],
+  ])('a %s lock shows no tickets, counts or snapshot label, only its message', (lock, message) => {
     // Set directly, past the store actions that already empty the board: the screen itself must hide it.
     useKDSStore.setState({
       orders: [
@@ -157,7 +160,7 @@ describe('Station offline', () => {
       isConnected: false,
       lastUpdatedAt: Date.now(),
       cachedAt: Date.now(),
-      licenceLocked: 'blocked',
+      licenceLocked: lock,
     } as never);
     renderStation();
     expect(screen.queryByText('#1')).toBeNull();
@@ -167,9 +170,7 @@ describe('Station offline', () => {
     // Only the banner speaks: no second message under it.
     expect(screen.queryByText('Narudžbe trenutno nisu dostupne')).toBeNull();
     expect(screen.queryByText(/Narudžbe:/)).toBeNull();
-    expect(screen.getByTestId('licence-banner')).toHaveTextContent(
-      'Licenca je blokirana. Obratite se podršci.'
-    );
+    expect(screen.getByTestId('licence-banner')).toHaveTextContent(message);
 
     // Control: the same board under a real expiry stays on screen.
     act(() => useKDSStore.setState({ licenceLocked: 'expired' } as never));

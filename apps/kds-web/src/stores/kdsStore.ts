@@ -3,7 +3,7 @@ import { BoardOrder, BoardResponse, BumpTarget, ItemStatus } from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
 import { useAuthStore } from '@/stores/authStore';
-import { licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
+import { isHardLock, licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
 import { clearBoardCaches } from '@/utils/clearBoardCaches';
 
@@ -90,12 +90,13 @@ function sortOrders(orders: BoardOrder[]): BoardOrder[] {
 }
 
 /**
- * The lock as state. A blocked licence (suspended/revoked/cancelled) may not read at all (owner's
- * decision): the board leaves the screen and every saved copy is dropped, so a restart brings
- * nothing back. lastUpdatedAt goes too, or the board after a lift would count as all-new and beep.
+ * The lock as state. A blocked licence (suspended/revoked/cancelled) or none at all (never licensed,
+ * cancelled subscription) may not read at all (owner's decision): the board leaves the screen and
+ * every saved copy is dropped, so a restart brings nothing back. lastUpdatedAt goes too, or the
+ * board after a lift would count as all-new and beep.
  */
 function lockState(lock: LicenceLock | null): Partial<KDSState> {
-  if (lock !== 'blocked') return { licenceLocked: lock };
+  if (!isHardLock(lock)) return { licenceLocked: lock };
   clearBoardCaches();
   return { licenceLocked: lock, orders: [], cachedAt: null, lastUpdatedAt: null };
 }
@@ -173,6 +174,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   restoreCachedBoard: () => {
     const s = get();
+    // A hard lock shows no board, a saved one included.
+    if (isHardLock(s.licenceLocked)) return;
     const cached = loadBoardCache<BoardResponse>(boardCacheKey(s.locationId, s.stationId));
     if (!cached || !Array.isArray(cached.data.orders)) return;
     set({
@@ -184,9 +187,9 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setBoard: (board) => {
     const prev = get();
-    // Blocked: a board the cloud (or the WS) still sends is neither shown nor saved. The read that
+    // Hard lock: a board the cloud (or the WS) still sends is neither shown nor saved. The read that
     // carried it asks for a status re-read; once that lifts the lock the next poll shows it.
-    if (prev.licenceLocked === 'blocked') return;
+    if (isHardLock(prev.licenceLocked)) return;
     // A snapshot older than an unconfirmed bump must not undo the cook's tap: keep the optimistic
     // status, but remember what the server said so a failed bump rolls back to that, not to a
     // status captured before the snapshot.

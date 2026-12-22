@@ -48,26 +48,24 @@ const responseOf = (err: unknown) =>
     ?.response;
 
 /**
+ * A lock under which nothing may be read: no board on screen, no saved copy, no snapshot after a
+ * restart. Only a real expiry ('expired') keeps reading.
+ */
+export const isHardLock = (lock: LicenceLock | null | undefined): boolean =>
+  lock === 'blocked' || lock === 'none';
+
+/**
  * The lock a 402 names, or null for any other failure. LicenceGuard is the only source of 402 in
- * cloud-api and the gateway passes its body through, so a code this screen does not know is a
- * licence lock it cannot explain: blocked, nothing promised, no fast retry. A 402 without a code
- * (nothing sends one today) is no lock.
+ * cloud-api and the gateway passes its body through, so a code this screen does not know, or no
+ * code at all, is a licence lock it cannot explain: blocked, nothing promised, no fast retry.
  */
 export function licenceLockOf(err: unknown): LicenceLock | null {
   const response = responseOf(err);
-  const code = response?.data?.code;
-  if (response?.status !== LICENCE_LOCK_STATUS || typeof code !== 'string') return null;
+  if (response?.status !== LICENCE_LOCK_STATUS) return null;
+  const code = response.data?.code;
   if (code === 'subscription_expired') return expiryOrBlock(response.data?.reason);
   if (code === 'no_entitlement') return 'none';
   return 'blocked';
-}
-
-/**
- * A 402 without a code. The cloud refuses for a reason this screen cannot explain, so it promises
- * nothing and brings back no saved board.
- */
-export function isUnexplainedRefusal(err: unknown): boolean {
-  return responseOf(err)?.status === LICENCE_LOCK_STATUS && licenceLockOf(err) === null;
 }
 
 /**

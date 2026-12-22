@@ -69,7 +69,7 @@ describe('LicenceBanner', () => {
     await waitFor(() => expect(bannerText()).toBe(NONE));
   });
 
-  it.each<LicenceLock>(['blocked'])(
+  it.each<LicenceLock>(['blocked', 'none'])(
     'EXPIRED from the status does not turn a %s 402 into a promise',
     async (lock) => {
       status.mockResolvedValue({ state: 'EXPIRED' });

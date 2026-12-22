@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { licenceApi } from '@/api/endpoints';
 import { useKDSStore } from '@/stores/kdsStore';
 import {
+  isHardLock,
   licenceLockFromStatus,
   LICENCE_RECHECK_MIN_INTERVAL_MS,
   LICENCE_STATUS_POLL_INTERVAL_MS,
@@ -35,12 +36,9 @@ export function useLicenceStatus(now: number): void {
       const lock = licenceLockFromStatus(state, reason);
       if (lock === undefined) return;
       // A cloud older than #341 has no `reason` key and reports a block as EXPIRED/NONE, so there a
-      // 402 that said "blocked" is more precise. With the key (even null) the status is authoritative.
-      if (
-        lock !== null &&
-        reason === undefined &&
-        useKDSStore.getState().licenceLocked === 'blocked'
-      )
+      // 402 that said "blocked" or "none" is more precise. With the key (even null) the status is
+      // authoritative.
+      if (lock !== null && reason === undefined && isHardLock(useKDSStore.getState().licenceLocked))
         return;
       setLicenceLocked(lock);
     } catch {

@@ -10,11 +10,7 @@ import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
 import { cloudFailureMessage, isConnectionOutage } from '@/utils/deviceRejected';
 import { BoardResponse } from '@/types/kds';
-import {
-  isUnexplainedRefusal,
-  licenceLockOf,
-  LICENCE_LOCK_POLL_INTERVAL_MS,
-} from '@/utils/licenceLock';
+import { isHardLock, licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
 // apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
@@ -76,12 +72,10 @@ export function useBoardSync(): { readRefused: boolean } {
     } catch (err) {
       const store = useKDSStore.getState();
       const lock = licenceLockOf(err);
-      // Locked first, so a blocked licence does not bring back the saved board.
+      // Locked first, so a hard lock does not bring back the saved board (restoreCachedBoard refuses).
       if (lock) store.lockLicence(lock);
       // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
-      // Not after a 402 we cannot explain: that screen promises nothing, a snapshot included.
-      if (store.orders.length === 0 && store.lastUpdatedAt === null && !isUnexplainedRefusal(err))
-        store.restoreCachedBoard();
+      if (store.orders.length === 0 && store.lastUpdatedAt === null) store.restoreCachedBoard();
       if (lock) {
         // Not an outage: the cloud refuses reads, so stop the 3 s retry loop. What is on screen stays
         // under an expiry; a block has already emptied it (kdsStore lockState).
@@ -156,7 +150,7 @@ export function useBoardSync(): { readRefused: boolean } {
 
   // A lifted block left an empty board: read now, not after the slow lock poll, which would leave
   // "no orders" (and an armed loss alarm) on screen for up to a minute.
-  const blocked = useKDSStore((s) => s.licenceLocked === 'blocked');
+  const blocked = useKDSStore((s) => isHardLock(s.licenceLocked));
   const wasBlocked = useRef(blocked);
   useEffect(() => {
     if (wasBlocked.current && !blocked && active) void fetchBoard();
