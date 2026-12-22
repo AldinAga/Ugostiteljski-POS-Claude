@@ -114,6 +114,8 @@ export interface BoardSyncInfo {
   /** When the gateway last got this station's board from the cloud (ISO); null = never. */
   lastSyncedAt?: string | null;
   pendingSyncCount?: number;
+  /** Gateway only: its local copy was never filled from the cloud, so an empty board proves nothing. */
+  mirrorEmpty?: boolean;
   licenceLock?: 'expired' | null;
 }
 

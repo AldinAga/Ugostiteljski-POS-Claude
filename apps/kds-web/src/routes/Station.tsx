@@ -31,6 +31,7 @@ export function Station() {
   const readFailed = useKDSStore((s) => s.readFailed);
   const lastUpdatedAt = useKDSStore((s) => s.lastUpdatedAt);
   const cachedAt = useKDSStore((s) => s.cachedAt);
+  const mirrorEmpty = useKDSStore((s) => s.mirrorEmpty);
   const licenceLocked = useKDSStore((s) => s.licenceLocked);
   const bumpOutcomeUnknownAt = useKDSStore((s) => s.bumpOutcomeUnknownAt);
   // When the server's elapsed times were taken: the live sync, or the saved snapshot after a restart.
@@ -198,8 +199,14 @@ export function Station() {
         </div>
       ) : liveOrders.length === 0 ? (
         <div className={styles.empty}>
-          <h2>Nema aktivnih narudžbi</h2>
-          <p>Nove narudžbe za ovu stanicu će se pojaviti ovdje.</p>
+          {mirrorEmpty ? (
+            <h2>Lokalna kopija još nije popunjena. Sačekaj vezu sa oblakom.</h2>
+          ) : (
+            <>
+              <h2>Nema aktivnih narudžbi</h2>
+              <p>Nove narudžbe za ovu stanicu će se pojaviti ovdje.</p>
+            </>
+          )}
         </div>
       ) : (
         <div className={styles.board} data-no-select="true" ref={boardRef}>
