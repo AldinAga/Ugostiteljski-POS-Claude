@@ -25,6 +25,118 @@ export type ScheduleQueue = Pick<
   'getRepeatableJobs' | 'getJobSchedulers' | 'removeRepeatableByKey' | 'upsertJobScheduler'
 >;
 
+/** What the stale-repeat guard needs from a Queue. */
+export type StaleRepeatQueue = Pick<
+  AnyQueue,
+  'removeJobScheduler' | 'removeRepeatableByKey' | 'getDelayed'
+>;
+
+/**
+ * The two legacy key forms BullMQ 5 writes: the md5 hash, or name:id:endDate:tz:pattern. A
+ * heuristic on the key shape only: BullMQ itself also probes the scheduler metadata for keys with
+ * four or more colons (worker.js), which this does not. It is safe because every caller checks the
+ * ids this process registers first, so one of our own ids never reaches it.
+ */
+function looksLegacy(key: string): boolean {
+  return /^[0-9a-f]{32}$/.test(key) || key.split(':').length >= 5;
+}
+
+interface RepeatJobLike {
+  repeatJobKey?: string;
+  opts?: { repeat?: unknown };
+}
+
+/**
+ * BullMQ's "... because it is locked by another worker" error, matched on its text because it has
+ * no error class or code to test. The phrase is deliberately the whole clause: a bare "locked" would
+ * also swallow "blocked" or "unlocked" from an unrelated failure. If a BullMQ release rewords it,
+ * the sweep starts throwing for an orphan another worker holds: loud, not silent. The test pins the
+ * wording of the installed version.
+ */
+export function isLockedError(error: unknown): boolean {
+  return /is locked by another worker/i.test(
+    error instanceof Error ? error.message : String(error)
+  );
+}
+
+/**
+ * Remove one stale chain by its repeat key: its repeat-set entry, and the scheduler record BullMQ
+ * makes out of an md5 key once a worker has picked it up. Measured on BullMQ 5.81.3: for an md5 key
+ * this also removes the chain's delayed job, in either call order; for a name:id:endDate:tz:pattern
+ * key it removes only the entry and leaves the delayed job behind, in either order. The caller
+ * therefore removes the delayed job itself afterwards (see removeStaleDelayed).
+ */
+async function removeChain(queue: StaleRepeatQueue, key: string): Promise<void> {
+  await queue.removeRepeatableByKey(key);
+  await queue.removeJobScheduler(key);
+}
+
+/**
+ * Remove the delayed jobs of stale chains. A delayed job is stale when it has repeat options and
+ * either no key (an orphan: its repeat-set entry is gone, and when it comes due BullMQ creates the
+ * next job with an empty key), or a legacy-looking key we do not register.
+ *
+ * A keyed one has its chain removed FIRST and the job second. Job.remove() on the delayed job of a
+ * live md5 chain throws ("belongs to a job scheduler"), because the key is still in the repeat set;
+ * once the entry is gone it is a plain job, and for a concat-form chain it is the only way to remove
+ * the job that removeChain leaves behind (nothing else deletes it). For a concat key Job.remove()
+ * passes even before the chain is removed: BullMQ's isJobSchedulerJob compares the job id
+ * repeat:<md5 of the key>:<ms> with repeat:<the key itself>:<ms>, which never match. Removing a job
+ * that removeChain already deleted is a no-op.
+ * Best effort: another worker may hold the job at this instant ("locked"); it is then dropped by the
+ * guard when it comes due, since its key is not registered.
+ */
+async function removeStaleDelayed(
+  queue: StaleRepeatQueue,
+  knownIds: ReadonlySet<string>
+): Promise<void> {
+  for (const delayed of await queue.getDelayed()) {
+    const key = delayed.repeatJobKey;
+    const stale = key ? !knownIds.has(key) && looksLegacy(key) : Boolean(delayed.opts?.repeat);
+    if (!stale) continue;
+    if (key) await removeChain(queue, key);
+    try {
+      await delayed.remove();
+    } catch (error) {
+      if (!isLockedError(error)) throw error;
+    }
+  }
+}
+
+/**
+ * Stop a stale repeat chain the moment a worker picks one of its jobs up. Returns true when the
+ * job belongs to a repeat key this process does not register and must NOT be run.
+ *
+ * Cleaning at start is not enough. BullMQ 5 re-schedules a legacy repeat job as soon as a worker
+ * takes it, before the processor runs, and for a legacy key without colons (the md5 form) it even
+ * turns the entry into a job scheduler named by the hash. So one pick-up after the start-up
+ * cleanup (an old container still draining during a rolling deploy) re-creates the key and the
+ * next delayed job, and the chain keeps itself alive next to our scheduler: every tick runs
+ * twice. By the time the processor runs the stale entry can look exactly like a scheduler, so the
+ * only reliable test is the id: only the ids in `knownIds` (the ones registerSchedule creates)
+ * may run. Anything else is removed both ways (as a scheduler and as a legacy key), which also
+ * removes the next job that pick-up just scheduled. A job with no repeat key passes untouched.
+ */
+export async function dropIfStaleRepeat(
+  queue: StaleRepeatQueue,
+  job: RepeatJobLike,
+  knownIds: ReadonlySet<string>
+): Promise<boolean> {
+  const key = job.repeatJobKey;
+  if (key) {
+    if (knownIds.has(key)) return false;
+    // A free-form name is a scheduler from a newer or older deploy sharing this queue during a
+    // rolling deploy or rollback. It is a real job: run it, never delete its schedule.
+    if (!looksLegacy(key)) return false;
+    await removeChain(queue, key);
+  } else if (!job.opts?.repeat) {
+    return false;
+  }
+  // No key but repeat options is an orphan: the previous pick-up lost its repeat-set entry.
+  await removeStaleDelayed(queue, knownIds);
+  return true;
+}
+
 export interface ScheduleSpec {
   /** Stable id of the scheduler. */
   id: string;

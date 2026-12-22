@@ -157,8 +157,9 @@ puts `POST /v1/heartbeat` and `GET /v1/license` behind one guard, `InstallationA
 (`installation-api.controller.ts`), so a revoked installation gets the same `403 installation_revoked`
 on both, and the two calls add to one count, in whatever order they run. The other `/v1` routes the
 gateway uses are not behind it: `POST /v1/installations/activate` (single-use code, throttled per IP)
-and `GET /v1/keys` (public, throttled) carry no installation signature, and a failed key fetch never
-touches the count. Any other answer from the parent that carries a refusal code (a 401, a 429 whose
+and `GET /v1/keys` (only a per-address throttle, 60 requests a minute by default, then
+`429 rate_limited`) carry no installation signature. A failed key fetch (a 429 included) is caught where the keys are walked, logged as a warning
+and retried with the next hourly sync, so it never touches the count, and a successful one does not reset it. Any other answer from the parent that carries a refusal code (a 401, a 429 whose
 JSON body has a string `code`), a 304 or a normal 200 resets the count. A 429 or any other 4xx without a
 string `code`, and every 5xx or network error, is "parent unavailable": it neither adds to nor resets
 the count. A pause of more than 45 minutes (`REVOCATION_MAX_GAP_MS`, nine
@@ -462,6 +463,17 @@ tests of `configure.js` (`src/installer/configure.test.ts`, "CLI") run only on W
 in `installer/gateway.iss` is not run by any test. A Windows run (the CLI tests, plus the sandbox
 check below) covers them before a release.
 
+##### What the static silent check does not prove
+
+`installer/gateway-silent.test.mjs` reads `gateway.iss` as text (CI has no Windows job) and fails when a
+dialog call leaves the shape the silent path relies on: a plain `MsgBox` outside `not WizardSilent` /
+`not UninstallSilent`, a refused address that no longer ends in `SuppressibleMsgBox` and `Result := False`,
+a configure failure without `ExitProcess(4)`. It does not prove that Inno Setup skips the wizard pages in
+a `/VERYSILENT` run (`CurPageChanged` still calls `OpenBrowserApp` for the link page), that
+`InitializeSetup` returning `False` gives exit code 1, that `/SUPPRESSMSGBOXES` silences every box, or
+that the service stays untouched. Only the Windows Sandbox run (checklist below, steps 2 to 4) shows
+that; the test never replaces it.
+
 Windows Sandbox checklist for the Pascal parts (production Setup.exe, built with
 `UGPOS_BUILD_ENV=production`; run the commands in an elevated PowerShell in the folder with the
 installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
@@ -550,7 +562,8 @@ Open the details link in the SmartScreen window and click "Ipak pokreni". To sig
 example `signtool sign /fd sha256 /a $f`). The build then passes it to ISCC as
 the `ugpos` sign tool, and both Setup.exe and `unins000.exe` are signed.
 Authenticode needs an X.509 code-signing certificate; the Ed25519 key that signs
-updates (ADR-0021) cannot be used for it.
+updates (ADR-0021) cannot be used for it. Options, the exact command and the checks after signing:
+`docs/deploy/podpisivanje-setup-exe.md`.
 
 ### Update bundle
 

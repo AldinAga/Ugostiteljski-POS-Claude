@@ -26,16 +26,10 @@ Expo SDK upgrade, before the owner app's first store release; that upgrade must 
 [`../owner-mobile/expo-upgrade-plan.md`](../owner-mobile/expo-upgrade-plan.md)). Relayed by the orchestrator
 session as the owner's decision; not confirmed by the owner in this session.
 
-CVE-2026-133245 (parse5 7.3.0, GHSA-wp8c-jm64-5g84, high, denial of service in the HTML parser) is added the
-same day for the same reason: the "Audit development dependencies" step (`--audit-level=high`) went red on it.
-It is a development dependency only: `parse5` comes in through `jsdom` 24.1.3 (admin-web, guest-web, pos-web)
-and 25.0.1 (kds-web) and `vitest`, the test environment that parses our own test HTML. It does not run in any
-built app or on the server. Why not fix it now: parse5 8 is ESM-only and `jsdom` before 27.4 loads it with
-`require()`; the first jsdom that depends on parse5 8 is 27.4, which needs Node 20.19 or newer, so the fix is a
-jsdom major move in four apps (not run; read from the package manifests). Deadline: the jsdom upgrade
-together with the Node 20.19 pin, before production; it is tracked in
-[`../deps/major-plan.md`](../deps/major-plan.md) next to the jsdom 31 note. Same source of the decision as above:
-relayed by the orchestrator session, not confirmed by the owner in this session.
+CVE-2026-133245 (parse5 7.3.0, GHSA-wp8c-jm64-5g84, high, test tooling only) was on this list from 2026-12-22
+and is removed by the `jsdom` 29.1.1 move (admin-web, guest-web, kds-web, pos-web), which brings parse5 8.1.1.
+`pnpm audit --audit-level=high` and `pnpm audit --prod` both exit 0 with the id taken off `ignoreCves`.
+`jsdom` 29 needs Node 20.19 or newer, so the root `engines.node` is now `>=20.19.0`.
 
 CVE-2026-137058 (cron-parser 4.9.0, GHSA-r9w7-75q6-r884, moderate, CVSS 5.3) is added 2026-12-22. The
 advisory was published 2026-12-21 and turned the production audit red on master `63b294a1`, with no change
@@ -75,19 +69,17 @@ owner in this session.
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-22: 4 advisories. Three are in production dependencies: two only through the Expo build
-toolchain (glob, plist) and one in the worker queue library (cron-parser, through bullmq); one is a
-development dependency (parse5, test tooling). Measured with the allowlist
-emptied on master `947d935c` for plist and parse5; glob counted on 2026-12-20; it was 77 on 2026-12-09, 61 of
+Total on 2026-12-22: 3 advisories, all in production dependencies: two only through the Expo build
+toolchain (glob, plist) and one in the worker queue library (cron-parser, through bullmq). Measured with the
+allowlist emptied on master `947d935c` for plist; glob counted on 2026-12-20; it was 77 on 2026-12-09, 61 of
 them in production dependencies. Rows are removed as the upgrades in
 [`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
 
-| Package     | Severity | CVE             | GHSA                | Affected       | Fixed in | Prod | Title                                                                                                |
-| ----------- | -------- | --------------- | ------------------- | -------------- | -------- | ---- | ---------------------------------------------------------------------------------------------------- |
-| glob        | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5       | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces             |
-| plist       | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1         | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                                  |
-| parse5      | high     | CVE-2026-133245 | GHSA-wp8c-jm64-5g84 | >=7.0.0 <8.1.1 | >=8.1.1  | no   | parse5: denial of service through incorrect handling of HTML input (test tooling only)               |
-| cron-parser | moderate | CVE-2026-137058 | GHSA-r9w7-75q6-r884 | <=5.10.0       | >=5.10.1 | yes  | cron-parser: unbounded cron field expansion causes heap exhaustion in `CronExpressionParser.parse()` |
+| Package     | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                                                                |
+| ----------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ---------------------------------------------------------------------------------------------------- |
+| glob        | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5 | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces             |
+| plist       | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1   | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                                  |
+| cron-parser | moderate | CVE-2026-137058 | GHSA-r9w7-75q6-r884 | <=5.10.0 | >=5.10.1 | yes  | cron-parser: unbounded cron field expansion causes heap exhaustion in `CronExpressionParser.parse()` |
 
 ## Plan to zero: what blocks each package and by when
 

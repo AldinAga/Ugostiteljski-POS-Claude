@@ -650,7 +650,7 @@ export default function ConnectRestaurantPage() {
                 {formatCode(issued.code)}
               </p>
               {expired ? (
-                <p className="text-sm font-medium text-red-600 dark:text-red-400">
+                <p role="status" className="text-sm font-medium text-red-600 dark:text-red-400">
                   Kod je istekao.
                 </p>
               ) : (
