@@ -1,6 +1,6 @@
 /**
  * Licenca: traka stanja u zaglavlju (LicenceBanner) i stranica /pretplata (SubscriptionPage), iza
- * NEXT_PUBLIC_LICENCE_STATUS_ENABLED koji playwright.config.ts uključuje samo za E2E. Prava
+ * (uvek uključeni). Prava
  * stranica i pravi apiClient; GET /modules i GET /licence/status odgovara fixture (backend.ts).
  * Svaki scenario u svetloj i tamnoj temi, sa snimkom ekrana (prilog testa; sa E2E_SNAPSHOT_DIR i
  * na disk). Snimci se ne commituju.
@@ -152,11 +152,11 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     }, testInfo) => {
       backend.licenceAnswer = () => ({
         status: 200,
-        body: status('EXPIRED', { currentPeriodEnd: inDays(-20) }),
+        body: status('EXPIRED', { reason: 'expired', currentPeriodEnd: inDays(-20) }),
       });
       await page.goto('/pretplata');
       const banner = headerBanner(page);
-      await expect(banner).toContainText('Licenca je istekla. Rad je ograničen');
+      await expect(banner).toContainText('Licenca je istekla. Pregled radi, izmene su zaključane');
       await expect(banner).toHaveClass(/bg-red-100/);
       await expect(banner.getByRole('link', { name: 'Pretplata i moduli' })).toHaveAttribute(
         'href',
@@ -232,7 +232,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       }, testInfo) => {
         backend.licenceAnswer = () => ({
           status: 200,
-          body: status('EXPIRED', { currentPeriodEnd: inDays(-20) }),
+          body: status('EXPIRED', { reason: 'expired', currentPeriodEnd: inDays(-20) }),
         });
         await page.goto('/pretplata');
         await expect(headerBanner(page)).toBeVisible();

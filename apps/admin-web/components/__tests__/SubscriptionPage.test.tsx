@@ -1,12 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
-const flag = { on: true };
-vi.mock('@/lib/licenceStatusFlag', () => ({
-  get LICENCE_STATUS_ENABLED() {
-    return flag.on;
-  },
-}));
 const modulesQuery = vi.fn();
 const licenceQuery = vi.fn();
 vi.mock('@/hooks/useModules', () => ({ useModules: () => modulesQuery() }));
@@ -47,7 +41,6 @@ const licence = (over: object = {}) => ({
 const ok = (data: unknown) => ({ isLoading: false, isError: false, data });
 
 beforeEach(() => {
-  flag.on = true;
   perms = ['tenancy.modules.manage'];
   modulesQuery.mockReturnValue(ok({ data: [mod({ key: 'a', name: 'Zalihe' })] }));
   licenceQuery.mockReturnValue(ok(licence()));
@@ -84,14 +77,6 @@ describe('SubscriptionPage', () => {
     expect(
       screen.getByRole('progressbar', { name: 'Lokacije' }).getAttribute('aria-valuenow')
     ).toBe('5');
-  });
-
-  it('flag off: honest message, no numbers, modules still listed', () => {
-    flag.on = false;
-    render(<SubscriptionPage />);
-    expect(screen.getByText(/Podaci o limitima i isteku trenutno nisu dostupni/)).toBeTruthy();
-    expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(screen.getByText('Zalihe')).toBeTruthy();
   });
 
   it('endpoint 404: same honest message', () => {

@@ -12,6 +12,8 @@ import {
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { PaymentService, paymentIdForIdempotencyKey } from './payment.service';
 import {
@@ -47,6 +49,8 @@ export class PaymentController {
   }
 
   @Get('methods')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj načine plaćanja' })
   @ApiResponse({ status: 200, description: 'Lista načina plaćanja' })
@@ -56,6 +60,8 @@ export class PaymentController {
 
   // Payments
   @Post()
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.create')
   @Idempotent('payment.capture')
   @ApiOperation({ summary: 'Evidentiraj plaćanje (capture)' })
@@ -72,12 +78,17 @@ export class PaymentController {
       ...data,
       tenantId: request.tenantId,
       enforceRemaining: true,
+      // After a genuine expiry only an order already sent to the kitchen may be paid (finishing).
+      // EXPIRED, or NONE (the parent's cancelled 'none' on the till set): both finish, never start.
+      lapsedFinish: request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE',
       // The key (required by the interceptor) fixes the payment id: see paymentIdForIdempotencyKey.
       id: key ? paymentIdForIdempotencyKey(request.tenantId, String(key)) : undefined,
     });
   }
 
   @Get()
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj plaćanja (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista plaćanja' })
@@ -107,6 +118,10 @@ export class PaymentController {
   // Cash sessions
   @RequireModule('cash')
   @Post('cash-sessions')
+  // Opening the till shift is needed to take cash for a bill that is already open; it starts no
+  // new order (the owner's "pay what is open, nothing else").
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('cash_shifts.open')
   @ApiOperation({ summary: 'Otvori kasu (cash session)' })
   @ApiResponse({ status: 201, description: 'Kasa je otvorena' })
@@ -119,6 +134,8 @@ export class PaymentController {
 
   @RequireModule('cash')
   @Get('cash-sessions')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kasa' })
@@ -143,6 +160,9 @@ export class PaymentController {
 
   @RequireModule('cash')
   @Post('cash-sessions/:id/close')
+  // A shift opened to settle open bills must be closable (and reconcilable) under the same lock.
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('cash_shifts.close')
   @Idempotent('cash_shift.close')
   @ApiOperation({ summary: 'Zatvori kasu' })
@@ -161,6 +181,8 @@ export class PaymentController {
 
   @RequireModule('cash')
   @Post('cash-sessions/:id/reconcile')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('cash_shifts.approve_difference')
   @ApiOperation({ summary: 'Usagladi kasu' })
   @ApiResponse({ status: 200, description: 'Kasa je usaglašena' })
@@ -196,6 +218,8 @@ export class PaymentController {
 
   @RequireModule('cash')
   @Get('cash-sessions/:id/movements')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kretanja kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kretanja' })
@@ -223,6 +247,8 @@ export class PaymentController {
   // Statična pod-ruta kase; mora ostati iznad `@Get(':id')` (vidi napomenu tamo).
   @RequireModule('cash')
   @Get('cash-sessions/:id/summary')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Presek smene: očekivana gotovina, gotovina i kartica odvojeno' })
   @ApiResponse({ status: 200, description: 'Zbirovi smene u minor jedinicama' })
@@ -273,6 +299,8 @@ export class PaymentController {
   // Parametrizovana ruta MORA biti posle svih statičkih ruta
   // (cash-sessions, discounts), inače bi :id presreo njihove GET pozive.
   @Get(':id')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Detalj plaćanja sa alokacijama' })
   @ApiResponse({ status: 200, description: 'Detalj plaćanja' })

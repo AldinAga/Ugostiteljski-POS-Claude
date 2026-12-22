@@ -119,10 +119,10 @@ describe('bannerFor', () => {
     expect(b!.text).toBe('Licenca je istekla, radite u prelaznom roku do 03.01.2027.');
   });
   it('EXPIRED is a danger alert', () => {
-    expect(bannerFor(status({ state: 'EXPIRED' }), NOW)).toMatchObject({
+    expect(bannerFor(status({ state: 'EXPIRED', reason: 'expired' }), NOW)).toMatchObject({
       tone: 'danger',
       role: 'alert',
-      text: 'Licenca je istekla. Rad je ograničen.',
+      text: 'Licenca je istekla. Pregled radi, izmene su zaključane.',
     });
   });
   it('VALID warns only within 14 days', () => {

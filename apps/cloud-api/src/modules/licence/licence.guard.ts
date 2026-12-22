@@ -7,7 +7,10 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
+import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
+import { ALLOW_BLOCKED_LICENCE_KEY } from '../../common/guards/blocked-licence.decorator';
 import { LicenceStateService } from './licence-state.service';
+import { licenceRefusal } from './licence-refusal';
 import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
 
 /**
@@ -56,30 +59,35 @@ export class LicenceGuard implements CanActivate {
     const licence = await this.licenceState.getForTenant(tenantId);
 
     if (licence.state === 'NONE') {
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.PAYMENT_REQUIRED,
-          message: 'Nema aktivne licence. Pretplata je obavezna.',
-          code: 'no_entitlement',
-        },
-        HttpStatus.PAYMENT_REQUIRED
-      );
+      // A cancelled subscription arrives as the parent's 'none': it is a block like a suspension,
+      // so the till set may still settle open bills. A tenant with no row at all (never licensed)
+      // has nothing open and stays locked.
+      const blockedOk =
+        licence.parentNone === true &&
+        this.reflector.get<boolean>(ALLOW_BLOCKED_LICENCE_KEY, context.getHandler()) === true;
+      if (!blockedOk) throw licenceRefusal(licence);
+      request.licence = licence;
+      return true;
     }
     if (licence.state === 'EXPIRED') {
-      // A genuine expiry keeps its code; a block by the parent (suspended/revoked/cancelled) gets its own,
-      // so clients never promise a read-only view to a restaurant that is blocked.
-      const blocked = licence.reason !== 'expired';
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.PAYMENT_REQUIRED,
-          message: blocked ? 'Licenca je blokirana.' : 'Licenca je istekla.',
-          code: blocked ? 'licence_blocked' : 'subscription_expired',
-          reason: licence.reason ?? 'unknown',
-        },
-        HttpStatus.PAYMENT_REQUIRED
+      // Read/finish routes carry @AllowLapsedLicence: the kitchen and the till keep seeing (and
+      // finishing) what was opened while the licence was valid. NONE never gets here: a
+      // restaurant that never had a licence has nothing to finish.
+      // Handler only: a marker on a class would open every route of the controller.
+      const lapsedOk = this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler());
+      // Suspended, revoked and cancelled are also "EXPIRED" to the UIs but are blocks, not an expiry:
+      // only the owner-approved till set (@AllowBlockedLicence: see and pay an open bill) opens
+      // for them.
+      const blockedOk = this.reflector.get<boolean>(
+        ALLOW_BLOCKED_LICENCE_KEY,
+        context.getHandler()
       );
+      if (blockedOk || (lapsedOk && licence.lapsedReadable === true)) {
+        request.licence = licence;
+        return true;
+      }
+      throw licenceRefusal(licence);
     }
-
     request.licence = licence;
     return true;
   }
