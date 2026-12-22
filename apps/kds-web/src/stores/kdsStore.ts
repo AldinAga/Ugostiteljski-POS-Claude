@@ -3,7 +3,7 @@ import { BoardOrder, BoardResponse, BumpResponse, BumpTarget, ItemStatus } from 
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
 import { useAuthStore } from '@/stores/authStore';
-import { isHardLock, licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
+import { isGatewayLock, isHardLock, licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
 import { clearBoardCaches, onBoardCachesCleared } from '@/utils/clearBoardCaches';
 
@@ -44,6 +44,11 @@ interface KDSState {
    * (ili pad sesije): pod pravim istekom čitanje i bump i dalje prolaze, pa uspeh nije dokaz obnove.
    */
   licenceLocked: LicenceLock | null;
+  /**
+   * Lock je došao od site gateway-a (423): to je njegova presuda (npr. sumnja na vraćen sat), pa ga
+   * oblačni /licence/status ne skida. Skida ga čitanje table koje gateway opet služi (useBoardSync).
+   */
+  licenceLockFromGateway: boolean;
   /** Raste kad 402 ili uspeh pod lockom traži da useLicenceStatus odmah ponovo pročita status. */
   licenceRecheckSeq: number;
   /** Raste sa svakim 402 lock-om: status pročitan pre njega je zastareo i ne sme da ga skine. */
@@ -67,9 +72,9 @@ interface KDSState {
   setConnected: (connected: boolean) => void;
   setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
-  setLicenceLocked: (lock: LicenceLock | null) => void;
-  /** 402 od LicenceGuard-a: postavi lock i zatraži ponovno čitanje statusa. */
-  lockLicence: (lock: LicenceLock) => void;
+  setLicenceLocked: (lock: LicenceLock | null, fromGateway?: boolean) => void;
+  /** 402 od LicenceGuard-a (ili 423 gateway-a): postavi lock i zatraži ponovno čitanje statusa. */
+  lockLicence: (lock: LicenceLock, fromGateway?: boolean) => void;
   /** Uspešan rad dok je lock aktivan: zatraži ponovno čitanje statusa (možda je obnovljena). */
   recheckLicenceIfLocked: () => void;
   setReadFailed: (failed: boolean) => void;
@@ -115,12 +120,19 @@ function noopStatus(status: unknown): BumpTarget | null {
  * every saved copy is dropped, so a restart brings nothing back. lastUpdatedAt goes too, or the
  * board after a lift would count as all-new and beep.
  */
-function lockState(lock: LicenceLock | null): Partial<KDSState> {
-  if (!isHardLock(lock)) return { licenceLocked: lock };
+function lockState(lock: LicenceLock | null, fromGateway = false): Partial<KDSState> {
+  const licenceLockFromGateway = lock !== null && fromGateway;
+  if (!isHardLock(lock)) return { licenceLocked: lock, licenceLockFromGateway };
   // Also drops the gateway's queue (onBoardCachesCleared below): after a lift it would lay old
   // statuses over the new board.
   clearBoardCaches();
-  return { licenceLocked: lock, orders: [], cachedAt: null, lastUpdatedAt: null };
+  return {
+    licenceLocked: lock,
+    licenceLockFromGateway,
+    orders: [],
+    cachedAt: null,
+    lastUpdatedAt: null,
+  };
 }
 
 /** How long the "result unknown" notice stays (504 KDS_BUMP_RESULT_UNKNOWN). */
@@ -153,6 +165,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   queuedBumps: {},
   error: null,
   licenceLocked: null,
+  licenceLockFromGateway: false,
   licenceRecheckSeq: 0,
   licenceLockSeq: 0,
   readFailed: false,
@@ -193,11 +206,11 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setError: (error) => set({ error }),
 
-  setLicenceLocked: (lock) => set(lockState(lock)),
+  setLicenceLocked: (lock, fromGateway) => set(lockState(lock, fromGateway)),
 
-  lockLicence: (lock) =>
+  lockLicence: (lock, fromGateway) =>
     set((s) => ({
-      ...lockState(lock),
+      ...lockState(lock, fromGateway),
       licenceRecheckSeq: s.licenceRecheckSeq + 1,
       licenceLockSeq: s.licenceLockSeq + 1,
     })),
@@ -334,7 +347,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       }
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       const lock = licenceLockOf(err);
-      if (lock) get().lockLicence(lock);
+      if (lock) get().lockLicence(lock, isGatewayLock(err));
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
       set((s) => {
         const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
@@ -406,7 +419,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     } catch (err) {
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });
       const lock = licenceLockOf(err);
-      if (lock) get().lockLicence(lock);
+      if (lock) get().lockLicence(lock, isGatewayLock(err));
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }

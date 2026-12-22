@@ -10,7 +10,12 @@ import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
 import { cloudFailureMessage, isConnectionOutage } from '@/utils/deviceRejected';
 import { BoardResponse } from '@/types/kds';
-import { isHardLock, licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import {
+  isGatewayLock,
+  isHardLock,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
 // apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
@@ -65,6 +70,11 @@ export function useBoardSync(): { readRefused: boolean } {
     try {
       const board = await boardApi.get(lid, sid);
       if (seq !== snapshotSeqRef.current) return;
+      // A gateway lock is the gateway's verdict, so only its own served board lifts it, to the lock
+      // that board reports (a plain expiry keeps 'expired'). First, or a hard lock drops the board.
+      if (useKDSStore.getState().licenceLockFromGateway) {
+        useKDSStore.getState().setLicenceLocked(board.licenceLock ?? null, true);
+      }
       setBoardRef.current(board);
       setReadRefused(false);
       useKDSStore.getState().setReadFailed(false);
@@ -73,7 +83,7 @@ export function useBoardSync(): { readRefused: boolean } {
       const store = useKDSStore.getState();
       const lock = licenceLockOf(err);
       // Locked first, so a hard lock does not bring back the saved board (restoreCachedBoard refuses).
-      if (lock) store.lockLicence(lock);
+      if (lock) store.lockLicence(lock, isGatewayLock(err));
       // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
       if (store.orders.length === 0 && store.lastUpdatedAt === null) store.restoreCachedBoard();
       if (lock) {

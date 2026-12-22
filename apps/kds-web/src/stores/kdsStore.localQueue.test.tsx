@@ -497,6 +497,9 @@ describe('oblak je odbio bump (syncFailed)', () => {
     const row = screen.getByText('Oblak je odbio: stavka je otkazana').closest('[data-recallable]');
     expect(row).toHaveTextContent('Jelo r1');
     expect(row).toHaveAttribute('data-sync-failed', 'true');
+    // Amber, not the green ready-lane styling.
+    expect(row!.className).toMatch(/item_sync_failed/);
+    expect(row!.className).not.toMatch(/item_ready_lane/);
   });
 
   it('a waiting mark and a failure are never shown together; no field, no mark', () => {

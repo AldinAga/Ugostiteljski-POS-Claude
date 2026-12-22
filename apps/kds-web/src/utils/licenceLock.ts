@@ -56,6 +56,10 @@ const responseOf = (err: unknown) =>
     } | null
   )?.response;
 
+/** The refusal came from the site gateway's own lock (423), not the cloud's LicenceGuard. */
+export const isGatewayLock = (err: unknown): boolean =>
+  responseOf(err)?.status === GATEWAY_LOCK_STATUS;
+
 /**
  * A gateway 423. The local KDS routes (`code: KDS_LICENCE_LOCKED`) have already judged the licence:
  * every such answer is a block. The generic hard-lock middleware (`error: 'Locked'`) also refuses

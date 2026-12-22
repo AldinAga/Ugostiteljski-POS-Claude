@@ -274,6 +274,7 @@ describe('KDS under an expired licence', () => {
     bump.mockRejectedValue(gatewayLocked);
     await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
     expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
     expect(useKDSStore.getState().orders).toEqual([]);
   });
 
@@ -286,6 +287,42 @@ describe('KDS under an expired licence', () => {
     expect(st.error).toBeNull();
     expect(st.readFailed).toBe(false);
     await waitFor(() => expect(lastDelay()).toBe(LICENCE_LOCK_POLL_INTERVAL_MS));
+  });
+
+  it.each([
+    [undefined, null, 1],
+    ['expired', 'expired', 1],
+  ])(
+    'a gateway lock is lifted by the board the gateway serves again (licenceLock %s -> %s)',
+    async (reported, after, shown) => {
+      get.mockRejectedValueOnce(gatewayLocked);
+      const { rerender } = renderHook(() => useBoardSync());
+      await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('blocked'));
+      expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+
+      get.mockResolvedValue({ ...board([received]), licenceLock: reported });
+      // The slow lock poll fires.
+      await act(async () => {
+        useIntervalMock.mock.calls.at(-1)![0]();
+      });
+      rerender();
+      expect(useKDSStore.getState().licenceLocked).toBe(after);
+      expect(useKDSStore.getState().orders).toHaveLength(shown);
+    }
+  );
+
+  it("a cloud lock is not lifted by a served board (that is the status read's job)", async () => {
+    get.mockRejectedValueOnce({ response: { status: 402, data: { code: 'licence_blocked' } } });
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('blocked'));
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
+
+    get.mockResolvedValue(board([received]));
+    await act(async () => {
+      useIntervalMock.mock.calls.at(-1)![0]();
+    });
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().orders).toEqual([]);
   });
 
   it.each([

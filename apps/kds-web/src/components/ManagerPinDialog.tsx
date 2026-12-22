@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { managerPinApi } from '@/api/endpoints';
 import { cloudFailureMessage, PIN_CLOUD_UNREACHABLE_MESSAGE } from '@/utils/deviceRejected';
-import { licenceLockOf, licenceLockMessage } from '@/utils/licenceLock';
+import { isGatewayLock, licenceLockOf, licenceLockMessage } from '@/utils/licenceLock';
 import { useKDSStore } from '@/stores/kdsStore';
 import styles from './ManagerPinDialog.module.css';
 
@@ -83,7 +83,7 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
       const locked = response?.status === 429;
       const message = data?.message ?? data?.error?.message;
       const licenceLock = licenceLockOf(err);
-      if (licenceLock) useKDSStore.getState().lockLicence(licenceLock);
+      if (licenceLock) useKDSStore.getState().lockLicence(licenceLock, isGatewayLock(err));
       setError(
         licenceLock
           ? licenceLockMessage(licenceLock, false)
