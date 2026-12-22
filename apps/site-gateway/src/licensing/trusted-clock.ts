@@ -99,6 +99,16 @@ export class TrustedClock {
     return candidates.reduce((a, b) => (b.ms > a.ms ? b : a)).v;
   }
 
+  /**
+   * The floor alone, in ms, or null before anything was ever trusted. Never mixed with the wall
+   * clock: pass this (not getTrustedNow) as the `floorMs` of clampOccurredAt, otherwise every
+   * earlier event time would be lifted to the wall clock.
+   */
+  getFloorMs(): number | null {
+    const floor = this.getLastTrustedTime();
+    return floor ? Date.parse(floor) : null;
+  }
+
   /** max(local clock, trusted floor). */
   getTrustedNow(): Date {
     const local = this.now().getTime();

@@ -65,6 +65,22 @@ describe('TrustedClock', () => {
   });
   afterEach(() => db.close());
 
+  it('getFloorMs is the floor alone: null before any trust, and blind to the wall clock', () => {
+    let wall = new Date('2030-01-01T00:00:00Z');
+    const clock = new TrustedClock(db, { now: () => wall });
+    expect(clock.getFloorMs()).toBeNull();
+
+    const seen = new Date('2026-06-01T10:00:00Z');
+    clock.observeTrustedTime(seen);
+    expect(clock.getFloorMs()).toBe(seen.getTime());
+
+    // Wall clock far ahead or far behind: the floor does not move, unlike getTrustedNow.
+    expect(clock.getTrustedNow().getTime()).toBe(wall.getTime());
+    wall = new Date('2020-01-01T00:00:00Z');
+    expect(clock.getFloorMs()).toBe(seen.getTime());
+    expect(clock.getTrustedNow().getTime()).toBe(seen.getTime());
+  });
+
   it('raises the floor, so a clock set back reads at least the observed cloud time', () => {
     const clock = new TrustedClock(db);
     const future = new Date(Date.now() + 3 * 60 * 60 * 1000);
