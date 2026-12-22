@@ -5,6 +5,8 @@ import { OutboxWorker } from './outbox-worker.js';
 import { syncAck } from '../test-support/sync-ack.js';
 import {
   getOutboxStatus,
+  hasUnsyncedEvents,
+  listHeldOutbox,
   listFailedOutbox,
   listStuckOutboxHeads,
   requeueFailedOutbox,
@@ -138,23 +140,102 @@ describe('OutboxWorker KDS licence hold, lanes and quarantine', () => {
       }
       expect(row(db, 'a1').dead_lettered_at).not.toBeNull();
     });
+  });
 
-    it("a non-KDS event keeps today's behaviour on a 402 licence envelope", async () => {
-      insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
-      const fetchMock = cloud({
-        p1: () =>
+  describe('payments (non-KDS): a licence 402 / 423 is a HOLD, never a dead letter', () => {
+    const paymentHold: Array<[string, () => Response]> = [
+      [
+        '402 code subscription_expired',
+        () =>
           http(402, {
             statusCode: 402,
             message: 'Licenca je istekla',
             code: 'subscription_expired',
           }),
+      ],
+      [
+        '402 code licence_blocked',
+        () => http(402, { statusCode: 402, message: 'x', code: 'licence_blocked' }),
+      ],
+      [
+        '402 reason licence_blocked (#341 shape)',
+        () => http(402, { code: 'other', reason: 'licence_blocked' }),
+      ],
+      [
+        '402 code no_entitlement',
+        () => http(402, { statusCode: 402, message: 'x', code: 'no_entitlement' }),
+      ],
+      ['423 with an envelope', () => http(423, { statusCode: 423, message: 'Locked' })],
+      ['423 with a plain body', () => http(423, 'Locked')],
+      ['423 with no body', () => http(423, '')],
+    ];
+
+    it.each(paymentHold)(
+      '%s: five rounds keep it queued, then it is delivered',
+      async (_n, make) => {
+        insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
+        let licenceBack = false;
+        const fetchMock = vi.fn(async (_url: string, init: any) =>
+          licenceBack ? syncAck(init) : make()
+        );
+        const w = worker(fetchMock);
+        for (let i = 0; i < 5; i++) {
+          await w.pollOnce();
+          makeDue(db, 'p1');
+        }
+        const r = row(db, 'p1');
+        expect(fetchMock).toHaveBeenCalledTimes(5);
+        expect(r.processed_at).toBeNull();
+        expect(r.dead_lettered_at).toBeNull();
+        expect(r.retry_count).toBe(0);
+        expect(r.rejection_count).toBe(0);
+        expect(r.unknown_answer_count).toBe(0);
+        expect(r.last_error).toMatch(/^Held: /);
+        expect(getOutboxStatus(db).held).toBe(1);
+        expect(hasUnsyncedEvents(db)).toBe(true);
+
+        licenceBack = true;
+        await w.pollOnce();
+        expect(row(db, 'p1').processed_at).not.toBeNull();
+        expect(hasUnsyncedEvents(db)).toBe(false);
+      }
+    );
+
+    it('a 402 with an unknown code still dead-letters a payment after 3 (unchanged)', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
+      const fetchMock = cloud({
+        p1: () => http(402, { statusCode: 402, message: 'x', code: 'something_else' }),
       });
       const w = worker(fetchMock);
       for (let i = 0; i < 3; i++) {
         await w.pollOnce();
         makeDue(db, 'p1');
       }
-      expect(row(db, 'p1').dead_lettered_at).not.toBeNull();
+      const r = row(db, 'p1');
+      expect(r.dead_lettered_at).not.toBeNull();
+      expect(r.rejection_count).toBe(3);
+      expect(r.last_error).not.toMatch(/^Held: /);
+    });
+
+    it('a held payment does not block another order, but blocks later rows of its own order', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
+      insert(db, 'p1b', 'order-1', PAYMENT, { orderId: 'order-1' });
+      insert(db, 'p2', 'order-2', PAYMENT, { orderId: 'order-2' });
+      const fetchMock = cloud({
+        p1: () => http(402, { statusCode: 402, message: 'x', code: 'subscription_expired' }),
+      });
+      await worker(fetchMock).pollOnce();
+
+      expect(sentIds(fetchMock)).toEqual(['p1', 'p2']);
+      expect(row(db, 'p2').processed_at).not.toBeNull();
+      expect(row(db, 'p1b').processed_at).toBeNull();
+      expect(row(db, 'p1b').last_attempt_at).toBeNull();
+    });
+
+    it('lists the held payment for the admin page', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT, { orderId: 'order-1' });
+      await worker(cloud({ p1: () => http(423, '') })).pollOnce();
+      expect(listHeldOutbox(db).map((h) => h.id)).toEqual(['p1']);
     });
   });
 
