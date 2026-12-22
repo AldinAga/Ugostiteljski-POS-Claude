@@ -904,6 +904,31 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual([ORDER_ID]);
     });
 
+    it('a receipt that succeeds clears an earlier warning for the same sale', async () => {
+      useUnfiscalizedStore.setState({ sales: [{ orderId: ORDER_ID, message: 'stara' }] });
+      await closeBillWithCard(); // the default gateway answer is a succeeded document
+      expect(useUnfiscalizedStore.getState().sales).toEqual([]);
+    });
+
+    it('the warning names the table, amount and location', async () => {
+      vi.useFakeTimers();
+      useUnfiscalizedStore.setState({ sales: [] });
+      fiscalAnswers(() => {
+        throw unknown503();
+      });
+      await closeBillWithCard();
+      await act(async () => root.unmount());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(useUnfiscalizedStore.getState().sales[0]).toMatchObject({
+        orderId: ORDER_ID,
+        totalMinor: 10000,
+        currency: 'RSD',
+        locationId: LOCATION_ID,
+      });
+    });
+
     it('a receipt that succeeds after the screen was left leaves no warning', async () => {
       vi.useFakeTimers();
       useUnfiscalizedStore.setState({ sales: [] });

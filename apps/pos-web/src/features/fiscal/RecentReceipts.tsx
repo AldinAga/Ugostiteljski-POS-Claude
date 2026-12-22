@@ -6,6 +6,7 @@ import {
   type FiscalComplianceMode,
   type FiscalDocumentListItem,
 } from '@/services/fiscal';
+import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
 import { AdvanceDialog, type AdvanceDraft } from './AdvanceDialog';
@@ -89,6 +90,18 @@ export function RecentReceipts({
     try {
       const list = await listRecentFiscalDocuments();
       setDocuments({ state: 'ready', documents: list });
+      // A sale the till warned about (UnfiscalizedSaleBanner) that now has its receipt: the
+      // warning would only invite a second, manual one.
+      for (const sale of useUnfiscalizedStore.getState().sales) {
+        const issued = list.some(
+          (d) =>
+            d.order_id === sale.orderId &&
+            d.status === 'succeeded' &&
+            d.invoice_type !== 'Advance' &&
+            d.transaction_type === 'Sale'
+        );
+        if (issued) useUnfiscalizedStore.getState().dismiss(sale.orderId);
+      }
       return list;
     } catch {
       setDocuments({ state: 'unavailable' });
@@ -123,10 +136,19 @@ export function RecentReceipts({
     if (changed) void load();
   }
 
+  // After a reload the location arrives late (first null): read the stored draft once it is known.
+  useEffect(() => {
+    if (locationId) setAdvanceDraft(readAdvanceDraft(locationId));
+  }, [locationId]);
+
+  function keepAdvanceDraft(draft: AdvanceDraft | null) {
+    writeAdvanceDraft(locationId, draft);
+    setAdvanceDraft(draft);
+  }
+
   function closeAdvance(unresolved: AdvanceDraft | null) {
     setActive(null);
     setAdvanceDraft(unresolved);
-    writeAdvanceDraft(locationId, unresolved);
     void load();
   }
 
@@ -239,7 +261,14 @@ export function RecentReceipts({
   return (
     <section className="fiscal-recent" aria-label="Nedavni računi">
       {canAdvance && (
-        <TouchButton variant="primary" size="md" onClick={() => setActive({ kind: 'advance' })}>
+        // Without a location there is nowhere to keep the advance key (and the request would go out
+        // without one): wait for it, which is a moment after a reload.
+        <TouchButton
+          variant="primary"
+          size="md"
+          disabled={!locationId}
+          onClick={() => setActive({ kind: 'advance' })}
+        >
           Novi avans
         </TouchButton>
       )}
@@ -280,6 +309,7 @@ export function RecentReceipts({
           locationId={locationId}
           employeeId={employeeId}
           initial={advanceDraft ?? undefined}
+          onDraft={keepAdvanceDraft}
           onClose={closeAdvance}
         />
       )}

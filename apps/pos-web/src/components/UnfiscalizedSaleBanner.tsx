@@ -1,5 +1,20 @@
 import { Link, useLocation } from 'react-router-dom';
-import { useUnfiscalizedStore } from '@/stores/unfiscalized';
+import { useUnfiscalizedStore, type UnfiscalizedSale } from '@/stores/unfiscalized';
+import { formatMinor } from '@/utils/money';
+
+/** "Sto 7, 1.200,00 RSD, 14:32": whatever of it is known, so the cashier can find the sale. */
+function describe(sale: UnfiscalizedSale): string {
+  const parts: string[] = [];
+  if (sale.tableLabel) parts.push(sale.tableLabel);
+  if (typeof sale.totalMinor === 'number' && sale.currency) {
+    parts.push(formatMinor(sale.totalMinor, sale.currency));
+  }
+  const at = sale.at ? new Date(sale.at) : null;
+  if (at && !Number.isNaN(at.getTime())) {
+    parts.push(at.toLocaleTimeString('sr-RS', { hour: '2-digit', minute: '2-digit' }));
+  }
+  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+}
 
 /**
  * Warns about a paid sale that has no confirmed fiscal receipt after the payment screen was left.
@@ -16,7 +31,7 @@ export function UnfiscalizedSaleBanner() {
       {sales.map((sale) => (
         <div key={sale.orderId}>
           <span>
-            Plaćena prodaja nema potvrđen fiskalni račun. {sale.message}{' '}
+            Plaćena prodaja{describe(sale)} nema potvrđen fiskalni račun. {sale.message}{' '}
             <Link to="/fiscal">Proverite „Nedavni računi“</Link> pre nego što je ponovite.
           </span>{' '}
           <button type="button" onClick={() => dismiss(sale.orderId)}>

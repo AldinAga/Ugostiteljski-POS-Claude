@@ -5,7 +5,7 @@ import { DemoChip } from '@/components/DemoChip';
 import { config } from '@/utils/config';
 import { getActiveTenantId } from '@/utils/tenant';
 import { formatMinor } from '@/utils/money';
-import { useAuthStore, useCartStore } from '@/stores';
+import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import {
   issueFiscalInvoice,
@@ -228,13 +228,24 @@ export function PaymentPage() {
     // A wait the cashier cancelled is not an answer: the receipt is still missing, so the screen
     // keeps its retry (also in 'optional' mode, where it would otherwise move on by itself).
     const hold = outcome.blocked || cancelledByCashier;
+    // A receipt that finally exists ends any earlier warning for this sale (also one raised by a
+    // previous visit to this screen): a stale banner would invite a second, manual receipt.
+    if (outcome.kind === 'success') useUnfiscalizedStore.getState().dismiss(orderId as string);
     if (unmounted.current) {
       // The screen is gone (browser back): its retry button is gone too. Leave a warning where the
       // cashier will see it instead of a paid sale quietly without a receipt.
       if (outcome.kind !== 'success') {
-        useUnfiscalizedStore
-          .getState()
-          .add({ orderId: orderId as string, message: outcome.message });
+        const tableId = useCartStore.getState().tableId;
+        const table = useTablesStore.getState().tables.find((t) => t.id === tableId);
+        useUnfiscalizedStore.getState().add({
+          orderId: orderId as string,
+          message: outcome.message,
+          totalMinor: summary.totalMinor,
+          currency,
+          tableLabel: table ? (table.name ?? `Sto ${table.number}`) : undefined,
+          locationId: locationIdArg,
+          at: new Date().toISOString(),
+        });
       }
       return hold;
     }
