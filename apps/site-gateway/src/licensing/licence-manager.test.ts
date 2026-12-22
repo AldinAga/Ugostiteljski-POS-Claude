@@ -34,6 +34,7 @@ import { LicenceClient } from './licence-client.js';
 import {
   LicenceManager,
   REVOCATION_CONFIRM_COUNT,
+  REVOCATION_CONFIRM_SPAN_MS,
   REVOCATION_MAX_GAP_MS,
   loadRootKeySet,
   parseRootKeySet,
@@ -308,13 +309,28 @@ describe('revoked installation (Review Focus 5)', () => {
 
   const MIN = 60 * 1000;
 
-  it('exactly two verdicts never lock, however far apart they are', async () => {
+  // This one is held by the gap rule: a 90-minute pause ends the streak, so the second answer is a
+  // new first. The count is not what stops it.
+  it('two verdicts far apart never lock: the pause ends the streak', async () => {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
     await g.licence.heartbeat();
     nowMs += 90 * MIN;
     await g.licence.heartbeat();
     expect(g.store.getRecord().revokedAt).toBeNull();
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 1 });
+  });
+
+  // REVOCATION_CONFIRM_COUNT cannot be tested on its own: with the gap bound, a streak of two spans
+  // at most one gap, and no streak of two can be "more than an hour" long. So the count is implied
+  // by the other two rules (kept as a plain safety net), and this pins the numbers that make it
+  // so. Lowering the count to 2 changes no behaviour; breaking these two inequalities does.
+  it('the count rule is implied by gap and span: two verdicts cannot span an hour, three can', () => {
+    expect(REVOCATION_MAX_GAP_MS).toBeLessThanOrEqual(REVOCATION_CONFIRM_SPAN_MS);
+    expect(2 * REVOCATION_MAX_GAP_MS).toBeGreaterThan(REVOCATION_CONFIRM_SPAN_MS);
+    // A change detector, not a guard: it only notices the constant being edited. The gap and span
+    // rules above are what keep a short streak from locking.
+    expect(REVOCATION_CONFIRM_COUNT).toBe(3);
   });
 
   it('the third verdict locks once the first is more than an hour old, each following the last within the gap bound', async () => {
@@ -405,6 +421,23 @@ describe('revoked installation (Review Focus 5)', () => {
     expect(g.store.getRecord().revokedAt).toBeNull(); // 2 verdicts since the reset, not 4
   });
 
+  // The real parent (Admin Panel, apps/admin-api) runs one InstallationAuthGuard in front of every
+  // /v1 installation route, so a revoked installation gets the same 403 installation_revoked on
+  // POST /v1/heartbeat and on GET /v1/license. The gateway alternates the two calls, and the count
+  // must survive that: each call adds a verdict, neither one resets the other's.
+  it('heartbeat and licence fetch answer alike for a revoked installation: alternating calls still lock', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 31 * MIN;
+    await g.licence.refreshLicence();
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 2 });
+    expect(g.store.getRecord().revokedAt).toBeNull();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    expect(g.store.getRecord().revokedAt).not.toBeNull();
+  });
+
   it('a different refusal from the parent clears the count', async () => {
     let refuse = false;
     const g = gateway({
@@ -430,6 +463,34 @@ describe('revoked installation (Review Focus 5)', () => {
     nowMs += 90 * MIN;
     await g.licence.heartbeat();
     expect(g.store.getRecord().revokedAt).toBeNull();
+  });
+
+  // licence-client.ts turns a 4xx into a refusal (which resets the count) only when the body has a
+  // string `code`; anything else, a 429 without one or a 5xx, is "parent unavailable" and leaves it.
+  it.each([
+    ['429 with a string code', 429, { code: 'too_many_requests', message: 'slow down' }, null],
+    ['429 without a code', 429, { message: 'slow down' }, { count: 2 }],
+    ['503 without a code', 503, { message: 'maintenance' }, { count: 2 }],
+  ])('%s: the count after it', async (_name, status, body, expected) => {
+    let answer = false;
+    const g = gateway({
+      fetchImpl: (async (input: any, init: any) =>
+        answer
+          ? new Response(JSON.stringify(body), {
+              status,
+              headers: { 'content-type': 'application/json' },
+            })
+          : double.fetch(input, init)) as typeof fetch,
+    });
+    expect(await g.licence.activate(double.issueActivationCode())).toMatchObject({ ok: true });
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.heartbeat();
+    nowMs += 31 * MIN;
+    await g.licence.heartbeat();
+    answer = true;
+    await g.licence.heartbeat();
+    if (expected) expect(g.store.getRevocationVerdicts()).toMatchObject(expected);
+    else expect(g.store.getRevocationVerdicts()).toBeNull();
   });
 
   it('a database error on the counter neither crashes nor unlocks early; the count goes on in memory', async () => {

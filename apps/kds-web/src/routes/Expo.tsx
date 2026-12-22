@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useExpoSync } from '@/hooks/useExpoSync';
@@ -9,7 +9,10 @@ import { ExpoCard } from '@/components/ExpoCard';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
+import { ConnectionLossBanner } from '@/components/ConnectionLossBanner';
+import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { LicenceBanner } from '@/components/LicenceBanner';
+import { BackToTop } from '@/components/BackToTop';
 // The top bar is deliberately the same markup and look as the station board's.
 import station from './Station.module.css';
 import styles from './Expo.module.css';
@@ -23,12 +26,13 @@ export function Expo() {
   const gateway = servedByGateway();
   const locationId = useSettingsStore((s) => s.locationId);
   const fullscreenOnStart = useSettingsStore((s) => s.fullscreen);
-  const { orders, error, loading, lastUpdatedAt, refused, cachedAt } = useExpoSync(
+  const { orders, error, loading, lastUpdatedAt, refused, cachedAt, outage } = useExpoSync(
     locationId || null
   );
   const { isFullscreen, toggleFullscreen } = useFullscreen();
 
   const [now, setNow] = useState(() => Date.now());
+  const gridRef = useRef<HTMLDivElement>(null);
   useInterval(() => setNow(Date.now()), 1000);
 
   useEffect(() => {
@@ -48,9 +52,13 @@ export function Expo() {
 
   // A failed poll keeps the last orders on screen, so "connected" means the last poll worked.
   const connected = !error && !refused && lastUpdatedAt !== null;
+  // Only a lost link alarms. A licence lock (cloud answering), a codeless 401, a 500 or a pending
+  // screen show their own text; "check the network" and a reload would not help.
+  const connectionLost = useConnectionLossAlert(!!locationId, !outage);
 
   return (
     <div className={station.page}>
+      <ConnectionLossBanner lost={connectionLost} />
       <LicenceBanner now={now} />
       <header className={station.topBar}>
         <div className={station.topLeft}>
@@ -125,10 +133,8 @@ export function Expo() {
           Učitavanje…
         </div>
       ) : sorted.length === 0 &&
-        lastUpdatedAt === null &&
-        cachedAt == null &&
-        (error || refused) ? (
-        // Nothing was ever loaded and the read fails: "no orders" would be a claim we cannot make.
+        (error || (lastUpdatedAt === null && cachedAt == null && refused)) ? (
+        // The read fails (or was never allowed): an empty last read is stale, "no orders" would be a claim we cannot make.
         <div className={station.empty}>
           <h2>Narudžbe trenutno nisu dostupne</h2>
         </div>
@@ -137,10 +143,11 @@ export function Expo() {
           <h2>Nema narudžbi u pripremi</h2>
         </div>
       ) : (
-        <div className={styles.grid} data-no-select="true">
+        <div className={styles.grid} data-no-select="true" ref={gridRef}>
           {sorted.map((order) => (
             <ExpoCard key={order.orderId} order={order} now={now} />
           ))}
+          <BackToTop target={gridRef} />
         </div>
       )}
     </div>

@@ -1,0 +1,35 @@
+.btn {
+  position: fixed;
+  right: max(var(--spacing-md), env(safe-area-inset-right));
+  bottom: max(var(--spacing-md), env(safe-area-inset-bottom));
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--touch-target-min);
+  min-height: var(--touch-target-min);
+  border: 2px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-bg-highlight);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  animation: backToTopIn 0.2s ease-out;
+}
+
+.btn:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+@keyframes backToTopIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    animation: none;
+  }
+}

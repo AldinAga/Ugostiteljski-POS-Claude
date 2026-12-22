@@ -149,3 +149,65 @@ describe('useExpoSync under the licence lock (402)', () => {
     expect(result.current.cachedAt).toBeNull();
   });
 });
+
+describe('useExpoSync outage vs other failures', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    useKDSStore.setState({ licenceLocked: null });
+    useAuthStore.setState({ user: null });
+  });
+  const http = (status: number, data: unknown = {}) => ({ response: { status, data } });
+
+  it.each([
+    ['network error (no response)', new Error('Network Error'), true],
+    ['proxy 503 without a code', http(503, 'Service Unavailable'), true],
+    ['proxy 502', http(502), true],
+    ['500', http(500), false],
+    ['codeless 401', http(401), false],
+    ['TERMINAL_PENDING 503', http(503, { error: { code: 'TERMINAL_PENDING' } }), false],
+  ])('%s: outage=%s', async (_n, err, outage) => {
+    get.mockRejectedValue(err);
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(result.current.error).not.toBeNull();
+    expect(result.current.outage).toBe(outage);
+  });
+
+  it('a 500 is not worded as a lost connection', async () => {
+    get.mockRejectedValue(http(500));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(result.current.error).not.toMatch(/Nema veze/);
+  });
+
+  it('a lock after an outage clears the error and the outage (the lock then explains the screen)', async () => {
+    get.mockRejectedValueOnce(new Error('Network Error'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(result.current.outage).toBe(true);
+    get.mockRejectedValue({
+      response: { status: 402, data: { statusCode: 402, code: 'subscription_expired' } },
+    });
+    await tick();
+    expect(result.current.refused).toBe(true);
+    expect(result.current.error).toBeNull();
+    expect(result.current.outage).toBe(false);
+  });
+
+  it('a real failure after a refusal is no longer reported as refused', async () => {
+    get.mockRejectedValueOnce({
+      response: { status: 402, data: { statusCode: 402, code: 'subscription_expired' } },
+    });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(result.current.refused).toBe(true);
+    get.mockRejectedValue(new Error('Network Error'));
+    await act(async () => {
+      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    });
+    expect(result.current.error).not.toBeNull();
+    expect(result.current.refused).toBe(false);
+    expect(result.current.outage).toBe(true);
+  });
+});

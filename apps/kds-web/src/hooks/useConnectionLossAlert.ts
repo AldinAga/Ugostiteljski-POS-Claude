@@ -11,8 +11,10 @@ export const CONNECTION_LOSS_THRESHOLD_MS = 10_000;
  * it returns. Beeps once on the transition, only when the sound switch is on (default off).
  * The "Podaci su zastarjeli" notice already covers the immediate drop; this is the escalation.
  */
-export function useConnectionLossAlert(active: boolean): boolean {
-  const wsConnected = useKDSStore((s) => s.wsConnected);
+export function useConnectionLossAlert(active: boolean, connected?: boolean): boolean {
+  const storeConnected = useKDSStore((s) => s.wsConnected);
+  // Expo has no socket: it passes whether its last poll worked.
+  const wsConnected = connected ?? storeConnected;
   const [lost, setLost] = useState(false);
 
   useEffect(() => {

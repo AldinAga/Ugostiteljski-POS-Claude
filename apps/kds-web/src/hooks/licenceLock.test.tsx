@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useBoardSync } from './useBoardSync';
+import { useBoardSync, FALLBACK_POLL_INTERVAL_MS } from './useBoardSync';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useAuthStore } from '@/stores/authStore';
 import { boardApi } from '@/api/endpoints';
@@ -66,7 +66,9 @@ describe('KDS under an expired licence', () => {
       orders: [received],
       lastUpdatedAt: 1,
       isConnected: true,
+      wsConnected: false,
       licenceLocked: null,
+      readFailed: false,
       cachedAt: null,
       bumpingIds: [],
       pendingBumps: {},
@@ -105,11 +107,13 @@ describe('KDS under an expired licence', () => {
     get.mockRejectedValue(new Error('Network Error'));
     await act(async () => useIntervalMock.mock.calls.at(-1)![0]());
     await waitFor(() => expect(useKDSStore.getState().error).not.toBeNull());
-    await waitFor(() => expect(lastDelay()).not.toBe(LICENCE_LOCK_POLL_INTERVAL_MS));
+    expect(useKDSStore.getState().readFailed).toBe(true);
+    await waitFor(() => expect(lastDelay()).toBe(FALLBACK_POLL_INTERVAL_MS));
 
     get.mockRejectedValue(expired());
     await act(async () => useIntervalMock.mock.calls.at(-1)![0]());
     await waitFor(() => expect(useKDSStore.getState().error).toBeNull());
+    expect(useKDSStore.getState().readFailed).toBe(false);
   });
 
   it('no_entitlement locks as "not activated"', async () => {
@@ -123,7 +127,7 @@ describe('KDS under an expired licence', () => {
     renderHook(() => useBoardSync());
     await waitFor(() => expect(useKDSStore.getState().error).not.toBeNull());
     expect(useKDSStore.getState().licenceLocked).toBeNull();
-    expect(lastDelay()).not.toBe(LICENCE_LOCK_POLL_INTERVAL_MS);
+    expect(lastDelay()).toBe(FALLBACK_POLL_INTERVAL_MS);
   });
 
   it('a refused bump does not throttle a board that still loads', async () => {
@@ -133,7 +137,7 @@ describe('KDS under an expired licence', () => {
     bump.mockRejectedValue(expired());
     await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
     await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
-    expect(lastDelay()).not.toBe(LICENCE_LOCK_POLL_INTERVAL_MS);
+    expect(lastDelay()).toBe(FALLBACK_POLL_INTERVAL_MS);
   });
 
   it('a refused bump marks the lock and rolls the item back', async () => {
