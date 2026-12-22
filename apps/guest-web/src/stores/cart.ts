@@ -63,6 +63,8 @@ interface Attempt {
   sig: string;
   createKey: string;
   sendKey: string;
+  /** One durable id per cart line: add-item is deduped by it on the server, so a lost response is safe to retry. */
+  itemIds: string[];
   orderId: string | null;
   added: number;
 }
@@ -172,6 +174,7 @@ export const useCartStore = create<CartState>((set, get) => ({
         sig,
         createKey: newIdempotencyKey(),
         sendKey: newIdempotencyKey(),
+        itemIds: items.map(() => newIdempotencyKey()),
         orderId: null,
         added: 0,
       };
@@ -197,8 +200,10 @@ export const useCartStore = create<CartState>((set, get) => ({
       }
       const orderId = a.orderId;
 
-      for (const item of items.slice(a.added)) {
+      const firstLine = a.added; // a.added grows inside the loop
+      for (const [index, item] of items.slice(firstLine).entries()) {
         await apiClient.post(`/orders/${orderId}/items`, {
+          id: a.itemIds[firstLine + index],
           productId: item.productId,
           productName: item.productName,
           quantity: item.quantity,

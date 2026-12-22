@@ -148,7 +148,7 @@ describe('retry with idempotency keys', () => {
     expect(fresh.useCartStore.getState().lastOrderId).toBe('o1');
   });
 
-  it('a reload does not carry an attempt over to a changed cart or another table', async () => {
+  it('a reload does not carry an attempt over to a changed cart', async () => {
     post
       .mockResolvedValueOnce({ id: 'o1' })
       .mockResolvedValueOnce({})
@@ -163,11 +163,71 @@ describe('retry with idempotency keys', () => {
     await fresh.useCartStore.getState().submitOrder();
     expect(post.mock.calls.filter((c) => c[0] === '/orders')).toHaveLength(1);
     expect(post.mock.calls[0][0]).toBe('/orders');
+  });
 
+  it('an attempt saved for table A is never resumed at table B, even with an identical cart', async () => {
+    post
+      .mockResolvedValueOnce({ id: 'o1' })
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(timeout());
+    await useCartStore.getState().submitOrder();
+    const createKeyA = keyOf(post.mock.calls[0]);
+    expect(sessionStorage.getItem('guest-order-attempt')).not.toBeNull();
+
+    // Reload, now seated at table B with the very same cart contents (same signature).
     vi.resetModules();
+    post.mockReset();
+    post.mockResolvedValue({ id: 'o2' });
     useSessionStore.setState({ session: session('B') });
-    const other = await import('./cart');
-    expect(other.useCartStore.getState().items).toHaveLength(0);
+    const fresh = await import('./cart');
+    fresh.useCartStore.getState().addProduct(product);
+    await fresh.useCartStore.getState().submitOrder();
+
+    const create = post.mock.calls.find((c) => c[0] === '/orders')!;
+    expect(create).toBeDefined(); // a new order, not table A's o1
+    expect(keyOf(create)).not.toBe(createKeyA);
+    expect(post.mock.calls.some((c) => String(c[0]).includes('/orders/o1/'))).toBe(false);
+  });
+
+  it('a lost add-item response is retried with the same item id, so the server keeps one line', async () => {
+    // Fake server: add-item is deduped by the client item id (OrderService.addItem). The first
+    // response is lost after the server applied it; the guest then reloads and taps again.
+    const lines = new Map<string, number>();
+    let lose = true;
+    post.mockImplementation(async (url: string, body: { id?: string; quantity?: number }) => {
+      if (url === '/orders') return { id: 'o1' };
+      if (url.endsWith('/items')) {
+        const id = body.id ?? `anon-${lines.size}`; // no id: the server cannot tell a retry
+        if (!lines.has(id)) lines.set(id, body.quantity ?? 0);
+        if (lose) {
+          lose = false;
+          throw timeout();
+        }
+      }
+      return {};
+    });
+    await useCartStore.getState().submitOrder();
+    vi.resetModules();
+    const fresh = await import('./cart');
+    await fresh.useCartStore.getState().submitOrder();
+    expect(lines.size).toBe(1);
+    expect(fresh.useCartStore.getState().lastOrderId).toBe('o1');
+  });
+
+  it('gives every cart line its own item id, kept across retries', async () => {
+    useCartStore.getState().addProduct({ id: 'p2', name: 'Kafa', basePriceMinor: 200 } as never);
+    post
+      .mockResolvedValueOnce({ id: 'o1' })
+      .mockResolvedValueOnce({}) // item 1
+      .mockRejectedValueOnce(timeout()); // item 2 lost
+    await useCartStore.getState().submitOrder();
+    post.mockResolvedValue({});
+    await useCartStore.getState().submitOrder();
+    const ids = post.mock.calls.filter((c) => String(c[0]).endsWith('/items')).map((c) => c[1].id);
+    expect(ids).toHaveLength(3); // item 1 once, item 2 twice (the retry)
+    expect(ids[1]).toBe(ids[2]);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids.every((i: unknown) => /^[0-9a-f-]{36}$/.test(String(i)))).toBe(true);
   });
 
   it('a double tap sends one request chain', async () => {

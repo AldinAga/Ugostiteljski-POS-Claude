@@ -47,6 +47,7 @@ export interface StoredAttempt {
   sig: string;
   createKey: string;
   sendKey: string;
+  itemIds: string[];
   orderId: string | null;
   added: number;
 }
@@ -79,6 +80,7 @@ export function loadAttempt(source: string | null): StoredAttempt | null {
       typeof a.sendKey !== 'string'
     )
       return null;
+    if (!Array.isArray(a.itemIds) || a.itemIds.some((id) => typeof id !== 'string')) return null;
     if (typeof a.added !== 'number' || (a.orderId !== null && typeof a.orderId !== 'string'))
       return null;
     return a;
