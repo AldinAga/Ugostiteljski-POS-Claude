@@ -1794,6 +1794,22 @@ describe('OrderService', () => {
       }
     );
 
+    it('lapsedFinish: forceClose of an unpaid bill is refused (402), nothing is written', async () => {
+      const tx = makeTx();
+      tx.orderRow.status = 'sent';
+      db = makeDb(tx);
+      service = new OrderService(db);
+      const err: any = await service
+        .changeStatus('order-1', 'closed', {
+          tenantId: 't1',
+          lapsedFinish: true,
+          forceClose: { reason: 'gost otišao' },
+        })
+        .catch((e) => e);
+      expect(err.getStatus()).toBe(402);
+      expect(tx.update).not.toHaveBeenCalled();
+    });
+
     it('lapsedFinish: an order already in the kitchen can still be finished (sent → served)', async () => {
       const tx = makeTx();
       tx.orderRow.status = 'sent';

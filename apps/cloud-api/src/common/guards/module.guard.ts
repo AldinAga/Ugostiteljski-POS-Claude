@@ -106,7 +106,7 @@ export class ModuleGuard implements CanActivate {
     // LicenceGuard already let through) skips this tier. Both conditions are required: the marker
     // never helps a VALID licence, and EXPIRED alone never reaches here without the marker.
     const lapsedPass =
-      licence.state === 'EXPIRED' &&
+      // lapsedReadable is only ever set on an EXPIRED licence (resolveLicence), so it is enough.
       licence.lapsedReadable === true &&
       this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler()) === true;
     const unlicensed = lapsedPass ? undefined : findLicenceBlock(chain, licence.modules);

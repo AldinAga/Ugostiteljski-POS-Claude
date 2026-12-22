@@ -448,6 +448,25 @@ describe('KdsService', () => {
       expect(result).toMatchObject({ id: 'order-1' });
     });
 
+    it('lost race (item voided/bumped meanwhile): the claim matches no row -> 409, nothing else is written', async () => {
+      const tx = makeTx('queued');
+      // The conditional UPDATE (… WHERE id = ? AND status = <the status validated>) matches nothing.
+      tx.update = jest.fn(() => ({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+        })),
+      }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1')
+      ).rejects.toBeInstanceOf(ConflictException);
+      // Only the claim was attempted: the mirror, the ticket status and the history stay untouched.
+      expect(tx.update).toHaveBeenCalledTimes(1);
+      expect(tx.insert).not.toHaveBeenCalled();
+    });
+
     it('odbija nedozvoljen prelazak (ready → preparing)', async () => {
       const tx = makeTx('ready');
       db = makeDb();

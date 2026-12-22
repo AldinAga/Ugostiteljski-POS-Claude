@@ -43,10 +43,11 @@ interface Marked {
   classMarked: boolean;
 }
 
-function markedRoutes(): { marked: Marked[]; scanned: number } {
+function markedRoutes(): { marked: Marked[]; all: string[]; scanned: number } {
   const dir = path.resolve(__dirname, '../../modules');
   const files = controllerFiles(dir);
   const marked: Marked[] = [];
+  const all: string[] = [];
   for (const file of files) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const exported = require(file) as Record<string, unknown>;
@@ -63,26 +64,50 @@ function markedRoutes(): { marked: Marked[]; scanned: number } {
         if (name === 'constructor' || typeof fn !== 'function') continue;
         const sub = Reflect.getMetadata(PATH_METADATA, fn);
         if (sub === undefined) continue;
-        if (Reflect.getMetadata(ALLOW_LAPSED_LICENCE_KEY, fn) !== true && !classMarked) continue;
+        const isMarked = Reflect.getMetadata(ALLOW_LAPSED_LICENCE_KEY, fn) === true || classMarked;
         const method = Reflect.getMetadata(METHOD_METADATA, fn) as number;
         const verb = RequestMethod[method];
-        const join = ['', base, String(sub)]
-          .map((p) => p.replace(/^\/+|\/+$/g, ''))
-          .filter(Boolean);
-        marked.push({
-          id: `${verb} /${join.join('/')}`,
-          method,
-          permission: (Reflect.getMetadata(PERMISSION_KEY, fn) as string | undefined) ?? classPerm,
-          classMarked,
-        });
+        const subs = Array.isArray(sub) ? sub : [sub];
+        for (const s of subs) {
+          const join = ['', base, String(s)]
+            .map((p) => p.replace(/^\/+|\/+$/g, ''))
+            .filter(Boolean);
+          const id = `${verb} /${join.join('/')}`;
+          all.push(id);
+          if (!isMarked) continue;
+          marked.push({
+            id,
+            method,
+            permission:
+              (Reflect.getMetadata(PERMISSION_KEY, fn) as string | undefined) ?? classPerm,
+            classMarked,
+          });
+        }
       }
     }
   }
-  return { marked, scanned: files.length };
+  return { marked, all, scanned: files.length };
 }
 
+// Every route that is NOT readable after expiry, recorded once so that a new route cannot appear
+// without somebody deciding. Regenerate with UPDATE_LAPSED_DECISIONS=1 and review the diff: a new
+// line means "locked after expiry" is now the recorded decision for it.
+const DECISIONS_FILE = path.resolve(__dirname, 'lapsed-licence-locked-routes.json');
+
 describe('@AllowLapsedLicence: the routes that stay readable after the licence expires', () => {
-  const { marked, scanned } = markedRoutes();
+  const { marked, all, scanned } = markedRoutes();
+
+  it('every route has an explicit decision: readable (listed above) or recorded as locked', () => {
+    const readable = new Set(Object.keys(READABLE_AFTER_EXPIRY));
+    const locked = [...new Set(all.filter((id) => !readable.has(id)))].sort();
+    if (process.env.UPDATE_LAPSED_DECISIONS === '1') {
+      fs.writeFileSync(DECISIONS_FILE, JSON.stringify(locked, null, 2) + '\n');
+    }
+    const recorded = JSON.parse(fs.readFileSync(DECISIONS_FILE, 'utf8')) as string[];
+    // A new route fails here until its decision is recorded; a removed one fails until it is dropped.
+    expect(locked).toEqual(recorded);
+    expect(locked.length).toBeGreaterThanOrEqual(150);
+  });
 
   it('scanned the controllers (guards against an empty scan)', () => {
     expect(scanned).toBeGreaterThanOrEqual(30);

@@ -862,7 +862,9 @@ export class OrderService {
       const fromStatus = order.status as string;
       if (fromStatus === toStatus) return this.getOrderDetail(orderId, tx, tenantId);
 
-      if (lapsedFinish && !OrderService.LAPSED_FINISHABLE.has(fromStatus)) {
+      if (lapsedFinish && (forceClose || !OrderService.LAPSED_FINISHABLE.has(fromStatus))) {
+        // forceClose would close an unpaid bill with no payment possible afterwards (payments are
+        // locked after expiry), so after an expiry only a fully paid bill may be closed.
         // draft/open were never sent to the kitchen: finishing them would start new work.
         throw new HttpException(
           {

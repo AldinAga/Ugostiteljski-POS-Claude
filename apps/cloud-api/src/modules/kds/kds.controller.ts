@@ -180,6 +180,12 @@ export class KdsController {
   @ApiResponse({ status: 200, description: 'Stavka je bump-ovana' })
   bumpItem(@Param('itemId') itemId: string, @Body() body: BumpItemDto, @Req() request: any) {
     const scope = this.scopeOf(request);
+    if (request.licence?.state === 'EXPIRED') {
+      // Finishing work after an expiry notifies nobody (no push/email from a lapsed restaurant).
+      return this.kdsService.bumpItem(itemId, body, this.tenantOf(request), scope ?? {}, {
+        quiet: true,
+      });
+    }
     return scope
       ? this.kdsService.bumpItem(itemId, body, this.tenantOf(request), scope)
       : this.kdsService.bumpItem(itemId, body, this.tenantOf(request));
