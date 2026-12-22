@@ -237,6 +237,13 @@ export const useCartStore = create<CartState>((set, get) => ({
         set({ isSubmitting: false, error: t('unavailable.order') });
         return;
       }
+      // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
+      // after a reload would keep the guest on it with an unchanged cart, so the next tap starts
+      // a fresh order; the cart stays.
+      if ((err as { response?: { status?: number } } | null)?.response?.status === 409) {
+        attempt = null;
+        persistAttempt();
+      }
       const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
