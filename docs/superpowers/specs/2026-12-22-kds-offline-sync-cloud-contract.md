@@ -38,8 +38,15 @@ snapshot.
   `baseRevision` revizija STAVKE (tačka 4). Dva različita `eventId` sa istim ključem su jedan bump:
   drugi dobija `accepted already_applied`. `tenantId` i `deviceId` dolaze iz kredencijala
   gatewaya, nikad iz tela.
-- Nema `localSeq`: envelope ga ne nosi. Redosled daje FIFO po agregatu (stavci): gateway šalje
-  događaje iste stavke redom i čeka odgovor pre sledećeg. Različite stavke idu paralelno.
+- Nema `localSeq`: envelope ga ne nosi. Redosled daje FIFO po agregatu. **`aggregate_id` u outboxu
+  je `orderId`, onaj isti id narudžbe koji oblak zna** (UUID oblačne narudžbe, ne lokalni
+  `clientOrderId`), pa je FIFO po narudžbi: gateway šalje događaje iste narudžbe redom i čeka
+  odgovor pre sledećeg. Različite narudžbe idu paralelno.
+- Telo (`payload`) nosi tačno pet polja: `orderId`, `orderItemId`, `toStatus`, `occurredAt`,
+  `baseRevision`. Envelope DTO ima slobodan `payload` objekat (globalni `forbidNonWhitelisted` ga ne
+  proverava), pa strogost daje sam handler: nepoznata polja se ignorišu, a nedostajuće ili
+  neispravno polje (id nije UUID, `toStatus` nepoznat, `occurredAt` nije ISO UTC) daje
+  `rejected`, `invalid_payload`.
 - Oblak ne koristi `occurredAt` za redosled, nego za SLA i prikaz (tačka 6).
 
 ## 4. Revizija stavke
@@ -58,17 +65,20 @@ Služi za ključ iz tačke 3 i za odluku da li gateway treba snapshot.
 Primenjuje se isto što i živi `bumpItem`, u jednoj transakciji, sa uslovnim UPDATE-om nad stavkom
 (`WHERE id = ? AND status = <pročitano>`, prazan rezultat znači izgubljena trka).
 
-| Situacija u oblaku                                         | Odgovor                                              |
-| ---------------------------------------------------------- | ---------------------------------------------------- |
-| Stavka već u ciljnom statusu                               | `accepted`, `already_applied`                        |
-| Stavka je dalje od cilja                                   | `accepted`, `superseded` (stanje ide samo napred)    |
-| Stavka je otkazana ili stornirana (`cancelled`, `voided`)  | `rejected`, `item_cancelled`                         |
-| Narudžba je plaćena ili zatvorena, a stavka nije otkazana  | **primenjuje se**, kao običan bump                   |
-| Nedozvoljen prelaz (unazad, nepoznat)                      | `ignored` (200), audit `kds.offline_event_ignored`   |
-| Stavka ili narudžba ne postoje ili su tuđi tenant/lokacija | `rejected`, `not_found` (ne otkriva tuđe)            |
-| Suspendovana, opozvana ili otkazana licenca, ili `NONE`    | `rejected`, `licence_blocked` (ostaje u redu)        |
-| Pravi istek licence                                        | primenjuje se, kao `bump` posle isteka (#302)        |
-| Oblak privremeno ne radi                                   | HTTP 5xx ili timeout, ponavlja se sa istim `eventId` |
+| Situacija u oblaku                                        | Odgovor                                              |
+| --------------------------------------------------------- | ---------------------------------------------------- |
+| Stavka već u ciljnom statusu                              | `accepted`, `already_applied`                        |
+| Stavka je dalje od cilja                                  | `accepted`, `superseded` (stanje ide samo napred)    |
+| Stavka je otkazana ili stornirana (`cancelled`, `voided`) | `rejected`, `item_cancelled`                         |
+| Narudžba je plaćena ili zatvorena, a stavka nije otkazana | **primenjuje se**, kao običan bump                   |
+| Nedozvoljen prelaz (unazad, nepoznat)                     | `ignored` (200), audit `kds.offline_event_ignored`   |
+| Narudžba ne postoji ili je tuđi tenant/lokacija           | `rejected`, `order_not_found` (ne otkriva tuđe)      |
+| Stavka ne pripada toj narudžbi ili ne postoji             | `rejected`, `order_not_found` (isti odgovor)         |
+| Plaćena/zatvorena narudžba                                | nikad `order_closed`: primenjuje se (V3, dole)       |
+| `baseRevision` zastareo, a prelaz je i dalje dozvoljen    | `accepted`; `stale_base_revision` je samo napomena   |
+| Suspendovana, opozvana ili otkazana licenca, ili `NONE`   | `rejected`, `licence_blocked` (ostaje u redu)        |
+| Pravi istek licence                                       | primenjuje se, kao `bump` posle isteka (#302)        |
+| Oblak privremeno ne radi                                  | HTTP 5xx ili timeout, ponavlja se sa istim `eventId` |
 
 Preskok `queued` → `ready` je dozvoljen, jer ga dozvoljava i oblačna mapa prelaza. Gateway koristi
 istu mapu.
@@ -79,6 +89,17 @@ stavka otkazana ili kad su sve stavke spremne ili otkazane (granica 12 h). Danas
 `closeOrderIfFullyPaid` zatvara narudžbu pri punoj naplati, pa tabla i Expo skidaju narudžbu, a
 `bump` vraća 400. To je zasebna izmena u kodu (isti PR kao ovaj ugovor ili neposredno pre njega) i
 ovaj ugovor je ne zaobilazi: bump zatvorene narudžbe mora biti dozvoljen.
+
+### Oblik stavke u snapshotu (`GET /sync/orders/:orderId/snapshot`)
+
+Postojeći `OrderSnapshot` (order-adoption.service.ts) ostaje: `id`, `status`, `locationId`,
+`tableId`, `areaId`, `currency`, `businessDate`, `totalMinor`, `paidMinor`, `adoptedByDeviceId`,
+`version`, `payments[]` i `items[]`. Stavka nosi `id`, `productId`, `productName`, `quantity`,
+`unitPriceMinor`, `lineTotalMinor`, `status`, `note`, `modifiers[]`. Ovaj ugovor dodaje stavci
+`revision` (tačka 4). `items[].status` su oblačne vrednosti stavke; `CloudOrderSnapshot` ih
+preslikava u lokalne (`localStatusFor`): `queued` i `preparing` ostaju, `ready` i `served` su
+spremno, `cancelled` i `voided` su otkazano. Snapshot se čita bez zaključavanja licencom
+(device-credential ruta) i vraća 404 za tuđu narudžbu.
 
 ## 6. Vreme i alarmi
 
