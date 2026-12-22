@@ -107,6 +107,13 @@ describe('Expo', () => {
     expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
   });
 
+  it('does not claim "no orders" when the last read was empty and the link then failed', () => {
+    setSync({ orders: [], lastUpdatedAt: 1, error: 'Nema veze sa serverom.' });
+    renderExpo();
+    expect(screen.getByText('Narudžbe trenutno nisu dostupne')).toBeInTheDocument();
+    expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+  });
+
   it('shows the empty state', () => {
     renderExpo();
     expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();

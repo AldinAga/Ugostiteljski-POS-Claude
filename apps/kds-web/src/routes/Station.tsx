@@ -9,6 +9,7 @@ import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { OrderCard } from '@/components/OrderCard';
 import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
+import { ConnectionLossBanner } from '@/components/ConnectionLossBanner';
 import { LicenceBanner } from '@/components/LicenceBanner';
 import { BackToTop } from '@/components/BackToTop';
 import { staleLabel } from '@/utils/staleLabel';
@@ -26,6 +27,7 @@ export function Station() {
   const orders = useKDSStore((s) => s.orders);
   const isConnected = useKDSStore((s) => s.isConnected);
   const error = useKDSStore((s) => s.error);
+  const readFailed = useKDSStore((s) => s.readFailed);
   const lastUpdatedAt = useKDSStore((s) => s.lastUpdatedAt);
   const cachedAt = useKDSStore((s) => s.cachedAt);
   const licenceLocked = useKDSStore((s) => s.licenceLocked);
@@ -62,8 +64,9 @@ export function Station() {
 
   // Under the licence lock the cloud is reachable and refusing (the WS ticket too): "check the
   // network" and its beep would send the kitchen after the wrong problem.
-  // A real failure (error set) overrides the lock: then the outage is true again.
-  const lockOnly = !!licenceLocked && !error;
+  // A real failed read (readFailed, set by useBoardSync, not the shared error text) overrides the
+  // lock: then the outage is true again.
+  const lockOnly = !!licenceLocked && !readFailed;
   const connectionLost = useConnectionLossAlert(ready && !lockOnly);
 
   const liveOrders = ready
@@ -85,15 +88,7 @@ export function Station() {
   return (
     <div className={styles.page}>
       <NewOrderAnnouncer />
-      {/* Always mounted so the text is announced when it appears. */}
-      <div role="alert" className={connectionLost ? styles.errorText : undefined}>
-        {connectionLost ? 'Veza sa serverom je prekinuta. Provjerite mrežu.' : ''}
-        {connectionLost && (
-          <button type="button" onClick={() => window.location.reload()}>
-            Pokušaj ponovo
-          </button>
-        )}
-      </div>
+      <ConnectionLossBanner lost={connectionLost} />
       <LicenceBanner now={now} />
       <header className={styles.topBar}>
         <div className={styles.topLeft}>

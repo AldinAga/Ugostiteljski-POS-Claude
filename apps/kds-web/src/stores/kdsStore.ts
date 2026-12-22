@@ -36,6 +36,8 @@ interface KDSState {
    * kad status kaže VALID/GRACE ili kad jedan upis (bump/recall) uspe, ne uspešnim čitanjem.
    */
   licenceLocked: LicenceLock | null;
+  /** Zadnje čitanje je pravi neuspeh (ne 402): vraća čip i alarm i pod licencnim lockom. */
+  readFailed: boolean;
   /** Board na ekranu je sačuvani snimak (vreme snimka), ne živo stanje. */
   cachedAt: number | null;
 
@@ -50,6 +52,7 @@ interface KDSState {
   setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
   setLicenceLocked: (lock: LicenceLock | null) => void;
+  setReadFailed: (failed: boolean) => void;
   /** Prazan board, živo čitanje odbijeno: prikaži poslednji sačuvani snimak ako ga ima. */
   restoreCachedBoard: () => void;
   /** Zamijeni cijeli board (poll / ws board:sync). */
@@ -95,6 +98,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   pendingBumps: {},
   error: null,
   licenceLocked: null,
+  readFailed: false,
   cachedAt: null,
 
   setStation: (station) =>
@@ -104,6 +108,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       stationCode: station.code ?? null,
       locationId: station.locationId,
       error: null,
+      readFailed: false,
     }),
 
   clearStation: () =>
@@ -119,6 +124,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       bumpingIds: [],
       pendingBumps: {},
       cachedAt: null,
+      readFailed: false,
     }),
 
   setConnected: (connected) => set({ isConnected: connected }),
@@ -128,6 +134,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   setError: (error) => set({ error }),
 
   setLicenceLocked: (lock) => set({ licenceLocked: lock }),
+
+  setReadFailed: (failed) => set({ readFailed: failed }),
 
   restoreCachedBoard: () => {
     const s = get();
