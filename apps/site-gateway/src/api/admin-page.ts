@@ -127,9 +127,9 @@ const PAGE_HTML = `<!doctype html>
   .stat span { font-size: .78rem; color: var(--text-2); }
   .stat.alert b { color: var(--err); }
   /* Event rows stack label, reason and action: as a row, the label shrank to one word per line. */
-  #failed-list li, #stuck-list li { flex-direction: column; gap: .2rem; }
-  #failed-list li > span, #stuck-list li > span { overflow-wrap: anywhere; }
-  #failed-list li code, #stuck-list li code { font: .78rem var(--mono); color: var(--text-2); overflow-wrap: anywhere; }
+  #failed-list li, #stuck-list li, #held-list li { flex-direction: column; gap: .2rem; }
+  #failed-list li > span, #stuck-list li > span, #held-list li > span { overflow-wrap: anywhere; }
+  #failed-list li code, #stuck-list li code, #held-list li code { font: .78rem var(--mono); color: var(--text-2); overflow-wrap: anywhere; }
   .badge { font-size: .78rem; font-weight: 700; padding: .25rem .6rem; border-radius: 999px; background: var(--border); color: var(--text-2); white-space: nowrap; }
   .badge.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
   .badge.err { background: color-mix(in srgb, var(--err) 16%, transparent); color: var(--err); }
@@ -168,6 +168,7 @@ ${BACK_TO_TOP_CSS}</style>
       <span id="cloud-badge" class="badge">–</span>
     </div>
     <p id="cloud-msg" class="msg lead" role="status"></p>
+    <p id="cloud-lock-warning" class="msg err" role="status" hidden></p>
     <div id="cloud-linked" hidden>
       <ul id="cloud-facts"></ul>
       <details id="cloud-details" style="margin-top:.75rem">
@@ -227,8 +228,15 @@ ${BACK_TO_TOP_CSS}</style>
       <div class="stat"><b id="stat-pending">–</b><span>Na čekanju</span></div>
       <div class="stat" id="stat-stuck-box"><b id="stat-stuck">–</b><span>Zaglavljeno</span></div>
       <div class="stat" id="stat-failed-box"><b id="stat-failed">–</b><span>Odbijeno</span></div>
+      <div class="stat" id="stat-held-box"><b id="stat-held">–</b><span>Čeka licencu</span></div>
+      <div class="stat" id="stat-quarantined-box"><b id="stat-quarantined">–</b><span>U karantinu</span></div>
     </div>
     <p class="hint" style="margin:0 0 .75rem">Događaji na čekanju se šalju sami čim veza proradi, redom po porudžbini.</p>
+    <div id="held-wrap" hidden>
+      <h3 style="margin:.25rem 0 .5rem;font-size:.95rem">Čeka licencu</h3>
+      <p class="hint" style="margin:0 0 .5rem">Oblak odbija ove događaje dok licenca nije važeća. Ne gube se i ne računaju se kao greška: šalju se sami čim se licenca obnovi. Uplate iste porudžbine nisu zaustavljene.</p>
+      <ul id="held-list"></ul>
+    </div>
     <div id="stuck-wrap" hidden>
       <h3 style="margin:.25rem 0 .5rem;font-size:.95rem">Zaglavljeno</h3>
       <p class="hint" style="margin:0 0 .5rem">Ovaj događaj se ponavlja bez uspeha i zadržava sve kasnije događaje iste porudžbine (i uplate). Preskakanje ga premešta među odbijene — ne briše ga; kasnije ga možete poslati ponovo.</p>
@@ -297,11 +305,14 @@ ${CLOUD_STATUS_JS}
     'order.payment_recorded.offline': 'Uplata',
     'order.payment_voided.offline': 'Storno uplate',
     'order.item_voided.offline': 'Storno stavke',
+    'kds.item.bumped.offline': 'Kuhinja: stavka gotova',
+    'order.status_changed.offline': 'Promena statusa porudžbine',
     'fiscal.document.created': 'Fiskalni račun',
     'fiscal.document.failed': 'Fiskalni račun nije izdat',
   };
   const failedList = $('failed-list');
   const stuckList = $('stuck-list');
+  const heldList = $('held-list');
 
   function label(ev) {
     const when = new Date(ev.createdAt.replace(' ', 'T') +
@@ -344,6 +355,21 @@ ${CLOUD_STATUS_JS}
       $('stat-failed').textContent = String(data.status.failed);
       $('stat-stuck-box').classList.toggle('alert', data.status.stuck > 0);
       $('stat-failed-box').classList.toggle('alert', data.status.failed > 0);
+      $('stat-held').textContent = String(data.status.held);
+      $('stat-quarantined').textContent = String(data.status.quarantined);
+      $('stat-quarantined-box').classList.toggle('alert', data.status.quarantined > 0);
+
+      heldList.innerHTML = '';
+      for (const ev of data.held || []) {
+        const li = document.createElement('li');
+        const title = document.createElement('span');
+        title.textContent = label(ev);
+        const reason = document.createElement('code');
+        reason.textContent = ev.lastError || '';
+        li.append(title, reason);
+        heldList.append(li);
+      }
+      $('held-wrap').hidden = !(data.held && data.held.length > 0);
 
       stuckList.innerHTML = '';
       for (const ev of data.stuck || []) {
@@ -368,7 +394,7 @@ ${CLOUD_STATUS_JS}
       for (const ev of data.failed || []) {
         const li = document.createElement('li');
         const title = document.createElement('span');
-        title.textContent = label(ev);
+        title.textContent = (ev.quarantined ? 'KARANTIN · ' : '') + label(ev);
         const reason = document.createElement('code');
         reason.textContent = ev.lastError || '';
         li.append(title, reason);
@@ -459,6 +485,9 @@ ${CLOUD_STATUS_JS}
       if (res.status === 401) { setBadge('Pogrešan token'); cloudForm.hidden = true; return; }
       if (!res.ok) { setBadge('Nedostupno'); return; }
       const s = await res.json();
+      const lockWarn = $('cloud-lock-warning');
+      lockWarn.textContent = s.hardLockAllowlistWarning || '';
+      lockWarn.hidden = !s.hardLockAllowlistWarning;
       const byHand = s.linked && s.source === 'env' && s.canLink;
       $('cloud-linked').hidden = !s.linked;
       $('cloud-env').hidden = !byHand;

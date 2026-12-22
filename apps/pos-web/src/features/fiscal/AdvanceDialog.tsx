@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { TouchButton } from '@/components';
 import { issueAdvance, type FiscalComplianceMode, type PaymentType } from '@/services/fiscal';
 import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
@@ -54,20 +54,30 @@ export function AdvanceDialog({
   const [confirming, setConfirming] = useState(false);
   const [outcome, setOutcome] = useState<FiscalUiOutcome | null>(null);
   const [attempted, setAttempted] = useState(false);
+  // cancellable only while waiting between tries; a request already sent is never cut off.
+  const [retry, setRetry] = useState<{ text: string; cancellable: boolean } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   // The key outlives the dialog while the outcome is unknown (the parent keeps it), so a retry --
   // also after closing and reopening -- cannot become a second advance.
   const [advanceKey] = useState(() => initial?.key ?? crypto.randomUUID());
   const resuming = !!initial && !attempted;
 
   const amountMinor = parseAmountMinor(amountText);
-  const close = () =>
-    onClose(outcome?.kind === 'unknown' ? { key: advanceKey, amountText, paymentType } : null);
+  // The key is kept while the advance is unresolved: an unknown outcome, or a resumed draft the
+  // cashier has not sent yet (closing that one with "Odustani" must not throw the key away, the
+  // earlier request may have been issued). Only a definitive answer, or a fresh dialog nothing was
+  // sent from, releases it.
+  const unresolved = outcome ? outcome.kind === 'unknown' : resuming;
+  const close = () => onClose(unresolved ? { key: advanceKey, amountText, paymentType } : null);
 
   async function handleIssue() {
     if (amountMinor === null || (attempted && outcome?.kind !== 'unknown')) return;
     if (!employeeId) return;
     await issue.run(async () => {
       setAttempted(true);
+      setRetry(null);
+      const controller = new AbortController();
+      abortRef.current = controller;
       try {
         const { document } = await issueAdvance({
           advanceKey,
@@ -77,16 +87,31 @@ export function AdvanceDialog({
           paymentType,
           taxLabel: config.fiscal.defaultTaxLabel,
           cashier: employeeId,
+          options: {
+            signal: controller.signal,
+            onRetry: (n, max) =>
+              setRetry({ text: `Pokušavam ponovo ${n}/${max}`, cancellable: true }),
+            onResend: () => setRetry((r) => (r ? { ...r, cancellable: false } : r)),
+          },
         });
         setOutcome(resolveFiscalUiOutcome(mode, document, 'advance'));
       } catch (error) {
+        // A cancelled wait is an unknown outcome like any failed call: the same key can be sent again.
         setOutcome(outcomeFromError(error, mode, 'advance'));
+      } finally {
+        abortRef.current = null;
+        setRetry(null);
       }
     });
   }
 
+  const cancelWait = () => abortRef.current?.abort();
+
   return (
-    <DialogShell label="Novi avans" onEscape={issue.busy ? undefined : close}>
+    <DialogShell
+      label="Novi avans"
+      onEscape={issue.busy ? (retry?.cancellable ? cancelWait : undefined) : close}
+    >
       <div className="modal-card item-dialog">
         <div className="item-dialog-head">
           <h2 className="modal-title">Novi avans</h2>
@@ -134,13 +159,19 @@ export function AdvanceDialog({
               račun.
             </p>
           )}
-          {issue.busy && <p role="status">Fiskalizacija avansa…</p>}
+          {issue.busy && <p role="status">Fiskalizacija avansa…{retry ? ` ${retry.text}` : ''}</p>}
           {outcome && <OutcomeNotice outcome={outcome} />}
         </div>
         <div className="modal-actions item-dialog-actions">
-          <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={close}>
-            {attempted ? 'Zatvori' : 'Odustani'}
-          </TouchButton>
+          {issue.busy && retry?.cancellable ? (
+            <TouchButton variant="secondary" size="lg" onClick={cancelWait}>
+              Otkaži
+            </TouchButton>
+          ) : (
+            <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={close}>
+              {attempted ? 'Zatvori' : 'Odustani'}
+            </TouchButton>
+          )}
           {!attempted && !confirming && !resuming && (
             <TouchButton
               variant="primary"

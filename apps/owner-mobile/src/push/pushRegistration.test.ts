@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PushDeps, pushStatusLabel, registerPush, unregisterPush } from './pushRegistration';
+import {
+  PushDeps,
+  pushStatusLabel,
+  registerPush,
+  registerPushIfEnabled,
+  unregisterPush,
+} from './pushRegistration';
 
 function deps(over: Partial<PushDeps> = {}): PushDeps & { store: Map<string, string> } {
   const store = new Map<string, string>();
@@ -38,7 +44,7 @@ describe('registerPush', () => {
 
   it('uses the permission result AFTER asking (the old hook used the pre-request status)', async () => {
     const d = deps({ getPermission: vi.fn(async () => 'undetermined' as const) });
-    await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
+    await expect(registerPush(d, { ask: true })).resolves.toEqual({ state: 'registered' });
     expect(d.requestPermission).toHaveBeenCalled();
   });
 
@@ -65,7 +71,7 @@ describe('registerPush', () => {
       getPermission: vi.fn(async () => 'undetermined' as const),
       requestPermission: vi.fn(async () => 'denied' as const),
     });
-    await expect(registerPush(d)).resolves.toEqual({ state: 'denied' });
+    await expect(registerPush(d, { ask: true })).resolves.toEqual({ state: 'denied' });
     expect(d.postToken).not.toHaveBeenCalled();
   });
 
@@ -89,6 +95,76 @@ describe('registerPush', () => {
       state: 'error',
       reason: 'nalog nema dozvolu za obaveštenja',
     });
+  });
+});
+
+describe('permission is asked only on request', () => {
+  it('without ask: never shows the OS dialog, never posts, reports permission_needed', async () => {
+    const d = deps({ getPermission: vi.fn(async () => 'undetermined' as const) });
+    await expect(registerPush(d)).resolves.toEqual({ state: 'permission_needed' });
+    expect(d.requestPermission).not.toHaveBeenCalled();
+    expect(d.getExpoToken).not.toHaveBeenCalled();
+    expect(d.postToken).not.toHaveBeenCalled();
+  });
+
+  it('without ask and permission permanently denied: denied, no dialog', async () => {
+    const d = deps({ getPermission: vi.fn(async () => 'denied' as const) });
+    await expect(registerPush(d)).resolves.toEqual({ state: 'denied' });
+    expect(d.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it('without ask but already granted: registers silently', async () => {
+    const d = deps();
+    await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
+    expect(d.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it('permission_needed has an honest Serbian label', () => {
+    expect(pushStatusLabel({ state: 'permission_needed' })).toBe('Čeka vašu dozvolu');
+  });
+});
+
+describe('feature flag', () => {
+  it('OFF: builds no deps, asks nothing, posts nothing', async () => {
+    const d = deps({ getPermission: vi.fn(async () => 'undetermined' as const) });
+    const make = vi.fn(() => d);
+    await expect(registerPushIfEnabled(false, make, { ask: true })).resolves.toBeNull();
+    expect(make).not.toHaveBeenCalled();
+    expect(d.requestPermission).not.toHaveBeenCalled();
+    expect(d.postToken).not.toHaveBeenCalled();
+  });
+
+  it('ON: registers', async () => {
+    const d = deps();
+    await expect(registerPushIfEnabled(true, () => d)).resolves.toEqual({ state: 'registered' });
+    expect(d.postToken).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('registerPush server failures', () => {
+  it('5xx: Serbian reason, stored id untouched, nothing deleted', async () => {
+    const d = deps({
+      postToken: vi.fn(async () => {
+        throw httpErr(503, 'Service Unavailable');
+      }),
+    });
+    d.store.set('id', 'old-1');
+    const r = await registerPush(d);
+    expect(r).toEqual({
+      state: 'error',
+      reason: 'server trenutno nije dostupan, pokušajte kasnije',
+    });
+    expect(d.store.get('id')).toBe('old-1');
+    expect(d.deleteToken).not.toHaveBeenCalled();
+  });
+
+  it('same token registered twice: second run keeps the same id and deletes nothing', async () => {
+    const d = deps();
+    await registerPush(d);
+    await registerPush(d);
+    expect(d.postToken).toHaveBeenCalledTimes(2);
+    expect(d.deleteToken).not.toHaveBeenCalled();
+    expect(d.store.get('id')).toBe('tok-1');
   });
 });
 
