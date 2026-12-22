@@ -15,6 +15,7 @@ import {
   skipOutboxEvent,
 } from '../components/outbox-status.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
+import { PROTECTED_CONFIG_KEYS } from '../licensing/licence-store.js';
 import type { PairingRequestStore } from '../components/pairing-requests.js';
 import { requireEmployee, type EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 
@@ -254,7 +255,11 @@ export function registerApiRoutes(
       const { key } = request.params as { key: string };
       const { value } = request.body as { value: unknown };
 
-      // The hard lock owns this row: writing it while unlocked would plant a lockedAt for later.
+      // Keys the gateway itself maintains (e.g. the revocation-verdict counter) are not for tills.
+      if (PROTECTED_CONFIG_KEYS.includes(key)) {
+        return reply.status(403).send({ error: 'This config key is managed by the gateway' });
+      }
+      // The hard lock owns these rows: writing one while unlocked would plant a lockedAt for later.
       if (isHardLockOwnedKey(key)) {
         return reply.status(403).send({ error: 'This key is managed by the gateway' });
       }
