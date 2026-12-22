@@ -79,7 +79,14 @@ describe('registerSchedule against a real Redis', () => {
       repeat: { pattern: '0 3 * * *' },
       jobId: 'crash-report-prune-daily',
     });
-    expect(await queue.getRepeatableCount()).toBe(1);
+    // add() stores the md5 form. Seed the older concatenated form by hand too (an entry in the
+    // repeat set with no metadata hash), since a Redis that predates the md5 keys can hold it.
+    await connection?.zadd(
+      `bull:${QUEUE_NAME}:repeat`,
+      Date.now() + 86_400_000,
+      `${JOB_NAME}:old-concat-id:::0 4 * * *`
+    );
+    expect(await queue.getRepeatableJobs()).toHaveLength(2);
     expect(await queue.getDelayedCount()).toBe(1);
 
     const spec = {
@@ -92,7 +99,7 @@ describe('registerSchedule against a real Redis', () => {
     await registerSchedule(queue, spec);
 
     // Exactly one entry in the shared repeat set, and it is the scheduler, not a legacy repeat.
-    expect(await queue.getRepeatableCount()).toBe(1);
+    expect(await queue.getRepeatableJobs()).toHaveLength(1);
     const schedulers = await queue.getJobSchedulers();
     expect(schedulers).toHaveLength(1);
     expect(schedulers[0]).toMatchObject({
