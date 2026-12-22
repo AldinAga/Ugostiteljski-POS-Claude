@@ -396,6 +396,14 @@ In `mergeEnv`, an empty value (`KEY=`) counts as absent for every key the build 
 (`CLOUD_API_URL`, `CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_ROOT_KEYSET`, the two public keys, `LOG_LEVEL`),
 so a blank `LOG_LEVEL=` becomes `info`; keys without a default are left alone.
 
+A production Setup refuses test-environment names: any label `stg` or `staging`, and a subdomain
+label (left of the registered domain) that has `stg`, `dev`, `test` or `staging` as a whole hyphen-
+separated part (`admin-stg.ald1n.com`, `stg-admin.ald1n.com`, `test.ald1n.com`); the registered domain
+itself (`test-kafe.rs`) stays valid. A port other than the https default (`:8443`) is not refused but
+is treated like a host outside `ald1n.com`: the wizard asks, a silent run needs `/AllowOtherCentralAdmin=1`.
+When `.env` holds `CENTRAL_ADMIN_URL` more than once, the last non-empty one counts (that is what
+`util.parseEnv`, the gateway's loader, keeps).
+
 A host is accepted only if it is made of letters, digits, dots and hyphens (an IDN is stored as
 punycode, `xn--...`, and shown that way in the warning); `%22`, `%27`, `%24` and the like are refused.
 
@@ -415,18 +423,20 @@ installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
 1. BOM: `(Get-Content .\gateway.iss -Encoding Byte -TotalCount 3) -join ' '` in `installer\` prints
    `239 187 191`. Open the wizard and check that Serbian letters (č, š, ž) display correctly.
 2. Silent, host outside ald1n.com, no switch: install once so the service exists, then run
-   `& $S /VERYSILENT /CentralAdminUrl=https://admin.example.rs; $LASTEXITCODE`. Expect exit code 1,
+   `& $S /VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://admin.example.rs; $LASTEXITCODE`. Expect exit code 1
+   with no dialog (without `/SUPPRESSMSGBOXES` the refusal box waits for a click),
    the service still `Running` (`sc.exe query UgostiteljskiPOS-Gateway`), and no new folder under
    `C:\ProgramData\UgostiteljskiPOS\Gateway\installs\`. The Setup log (`/LOG=setup.log`) has
    "Central admin address refused".
-3. Same command with `/AllowOtherCentralAdmin=1` added: exit code 0, and `.env` has
+3. Same command with `/AllowOtherCentralAdmin=1` added: exit code 0 with no confirmation dialog (the
+   wizard's Yes/No box is skipped in a silent run; `NextButtonClick` runs there too), and `.env` has
    `CENTRAL_ADMIN_URL=https://admin.example.rs`.
    3a. Silent upgrade with a foreign host already in `.env`: with `CENTRAL_ADMIN_URL = https://admin.example.rs`
-   (spaces around `=` on purpose) in `.env`, run `& $S /VERYSILENT; $LASTEXITCODE`. Expect exit code 1
+   (spaces around `=` on purpose) in `.env`, run `& $S /VERYSILENT /SUPPRESSMSGBOXES; $LASTEXITCODE`. Expect exit code 1
    (the foreign host needs `/AllowOtherCentralAdmin=1`) and `.env` unchanged; with the switch added it
    exits 0 and `.env` still has that address, not the built-in one.
-4. Silent, refused address (`/CentralAdminUrl=https://nas.local.` and `http://admin.ald1n.com`): exit
-   code 1 and the service untouched.
+4. Silent, refused address (`/CentralAdminUrl=https://nas.local.` and `http://admin.ald1n.com`, with
+   `/VERYSILENT /SUPPRESSMSGBOXES`): exit code 1 and the service untouched.
 5. Wizard: run `& $S /CentralAdminUrl=https://admin.other.example`. On the "Centralni Admin" step press
    Next. The message "Adresa nije admin.ald1n.com. Nastavi samo ako je to namerno." appears with the
    address below it; "No" stays on the step, "Yes" continues.
@@ -435,13 +445,19 @@ installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
 
 Manual check on a clean Windows Sandbox with a production Setup.exe: the step shows
 `https://admin.ald1n.com`; `http://admin.ald1n.com`, `https://admin.stg.ald1n.com`,
-`https://nas.local.`, `https://192.168.1.199`, an address with a path and one with `user@` are refused
+`https://admin-stg.ald1n.com`, `https://nas.local.`, `https://192.168.1.199`, an address with a path and one with `user@` are refused
 with a message; `https://admin.example.rs` asks for confirmation; after install `.env` has the typed
 value; running Setup again shows the `.env` value (also when it is in double quotes), and changing it
 changes `.env`; with `CENTRAL_ADMIN_URL=https://x.stg.ald1n.com` in `.env` the upgrade stops at the
-step; `/VERYSILENT /CentralAdminUrl=https://nas.local.` exits 1 before the service is touched;
-`/VERYSILENT /CentralAdminUrl=https://admin.example.rs` exits 1 and the same with
-`/AllowOtherCentralAdmin=1` installs.
+step; `/VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://nas.local.` exits 1 before the service is
+touched; `/VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://admin.example.rs` exits 1 and the same
+with `/AllowOtherCentralAdmin=1` installs.
+
+Silent runs always need `/SUPPRESSMSGBOXES`: Inno Setup shows the `MsgBox` dialogs of a script even
+under `/VERYSILENT`, and only `SuppressibleMsgBox` obeys the switch. Every box a silent Setup or
+silent uninstall can reach is a `SuppressibleMsgBox` with the default answer OK (refuse, exit code 1 or
+4); the Yes/No and wizard-button boxes are never reached silently. This was read from the Inno Setup
+documentation (command line, `NextButtonClick`, `SuppressibleMsgBox`), not run.
 
 Without one of the two required values the build refuses to start. Missing
 optional values are listed in the first build step ("inputs and toolchain

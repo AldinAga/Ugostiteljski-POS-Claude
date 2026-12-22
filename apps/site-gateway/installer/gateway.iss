@@ -736,7 +736,8 @@ begin
     ConfigureFailureText := ReadInstallerError(Fallback) + #13#10 +
       'Dnevnik instalacije: ' + InstallLogPath;
     Log(ConfigureFailureText);
-    MsgBox(ConfigureFailureText, mbError, MB_OK);
+    // MsgBox is never suppressed, not even by /SUPPRESSMSGBOXES: a silent run would wait for a click.
+    SuppressibleMsgBox(ConfigureFailureText, mbError, MB_OK, IDOK);
     // Measured in Windows Sandbox (2026-12-08): RaiseException here only logged "CurStepChanged raised
     // an exception" and Setup ended with exit code 0 and no service. Leave explicitly, after bringing
     // the previous service back, so /VERYSILENT callers see a non-zero code (4 = fatal error during install).
@@ -807,7 +808,10 @@ var
   Foreign: Boolean;
 begin
   Result := True;
-  if CurPageID = CentralAdminPage.ID then
+  // NextButtonClick also runs in a silent install (Setup simulates the clicks). The address was
+  // already decided in InitializeSetup from /CentralAdminUrl and /AllowOtherCentralAdmin, so no
+  // dialog may be asked here; configure.js validates it once more.
+  if (CurPageID = CentralAdminPage.ID) and not WizardSilent then
   begin
     UrlProblem := CheckCentralAdmin(CentralAdminPage.Values[0], Normalized, Foreign);
     if UrlProblem <> '' then
@@ -830,11 +834,12 @@ begin
       RunPreflight;
     if PreflightHasErrors then
     begin
-      MsgBox(
+      SuppressibleMsgBox(
         'Instalacija ne može da se nastavi dok sve obavezne provere ne prođu.' +
         '' + #13#10 + 'Dnevnik instalacije: ' + SetupLogPath,
         mbError,
-        MB_OK
+        MB_OK,
+        IDOK
       );
       Result := False;
     end;
@@ -1076,7 +1081,7 @@ begin
 
     if not RunUninstallConfigure(FailureText) then
     begin
-      MsgBox(FailureText, mbError, MB_OK);
+      SuppressibleMsgBox(FailureText, mbError, MB_OK, IDOK);
       ExitProcess(1);
     end;
   end
@@ -1090,7 +1095,7 @@ begin
       FailureText :=
         'Veza „current“ nije mogla da se ukloni. Instalirane verzije nisu obrisane.' +
         '' + #13#10 + 'Dnevnik: ' + InstallLogPath;
-      MsgBox(FailureText, mbError, MB_OK);
+      SuppressibleMsgBox(FailureText, mbError, MB_OK, IDOK);
       ExitProcess(1);
     end;
 
@@ -1099,7 +1104,7 @@ begin
       FailureText :=
         'Instalirane verzije gateway-a nisu mogle da se obrišu.' +
         '' + #13#10 + 'Dnevnik: ' + InstallLogPath;
-      MsgBox(FailureText, mbError, MB_OK);
+      SuppressibleMsgBox(FailureText, mbError, MB_OK, IDOK);
       ExitProcess(1);
     end;
 
@@ -1109,7 +1114,7 @@ begin
       FailureText :=
         'Podaci lokala nisu mogli u potpunosti da se obrišu.' +
         '' + #13#10 + 'Dnevnik: ' + InstallLogPath;
-      MsgBox(FailureText, mbError, MB_OK);
+      SuppressibleMsgBox(FailureText, mbError, MB_OK, IDOK);
       ExitProcess(1);
     end;
   end;
