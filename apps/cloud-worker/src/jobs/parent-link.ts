@@ -43,5 +43,11 @@ export async function runParentLinkTask(
   if (!res.ok) {
     throw new Error(`parent link ${task} failed: HTTP ${res.status}`);
   }
-  return (await res.json()) as ParentLinkResult;
+  const result = (await res.json()) as ParentLinkResult;
+  // A sweep that answered 200 but could not check some restaurants must stay visible in the
+  // queue, not look like a finished run.
+  if (typeof result.failed === 'number' && result.failed > 0) {
+    throw new Error(`parent link ${task} completed with ${result.failed} failed`);
+  }
+  return result;
 }
