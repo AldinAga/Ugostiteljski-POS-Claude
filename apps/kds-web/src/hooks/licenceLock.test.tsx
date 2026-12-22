@@ -142,6 +142,7 @@ describe('KDS under an expired licence', () => {
     localStorage.clear();
     useAuthStore.setState({ user: null });
     useKDSStore.setState({
+      stationMounts: 0,
       stationId: 's1',
       locationId: 'l1',
       orders: [received],
@@ -271,11 +272,47 @@ describe('KDS under an expired licence', () => {
   };
 
   it('a bump refused by the gateway with 423 blocks and empties the board', async () => {
+    useKDSStore.setState({ stationMounts: 1 });
     bump.mockRejectedValue(gatewayLocked);
     await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
     expect(useKDSStore.getState().licenceLocked).toBe('blocked');
     expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
     expect(useKDSStore.getState().orders).toEqual([]);
+  });
+
+  it("a bump 423 landing after useBoardSync unmounted locks as the cloud's and /licence/status lifts it", async () => {
+    let refuse!: (e: unknown) => void;
+    bump.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    get.mockResolvedValue(board([received]));
+    const { unmount } = renderHook(() => useBoardSync());
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    const p = useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    unmount();
+    refuse(gatewayLocked);
+    await act(async () => p);
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
+  });
+
+  it('a recall 423 while the station is mounted is the gateway lock', async () => {
+    useKDSStore.setState({ stationMounts: 1 });
+    recall.mockRejectedValue(gatewayLocked);
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+  });
+
+  it("a recall 423 landing after useBoardSync unmounted locks as the cloud's", async () => {
+    let refuse!: (e: unknown) => void;
+    recall.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    get.mockResolvedValue(board([received]));
+    const { unmount } = renderHook(() => useBoardSync());
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    const p = useKDSStore.getState().recallItem('o1', 'i1');
+    unmount();
+    refuse(gatewayLocked);
+    await act(async () => p);
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
   });
 
   it('a board read refused by the gateway with 423 is a block, not an outage', async () => {
