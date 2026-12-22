@@ -228,6 +228,83 @@ describe('ParentSyncService: the parent answers "I cannot tell" ({status:"error"
     expect(licenceWrites.map((w) => w.subscriptionId)).toEqual(['s-2', 's-3']);
   });
 
+  it('a 403 about one restaurant is per-restaurant: counted, the restaurants behind it are still refreshed', async () => {
+    const { service, sweepRows, parent, licenceWrites } = buildUnknown();
+    (parent.checkLicence as jest.Mock).mockRejectedValueOnce(new ParentRequestError('no', 403));
+    sweepRows.push(
+      { tenantId: 'c-1', subscriptionId: 's-1' },
+      { tenantId: 'c-2', subscriptionId: 's-2' }
+    );
+    expect(await service.refreshAllLicences()).toEqual({
+      configured: true,
+      refreshed: 1,
+      failed: 1,
+    });
+    expect(licenceWrites.map((w) => w.subscriptionId)).toEqual(['s-2']);
+  });
+
+  it.each(['suspended', 'expired'] as const)(
+    'a %s verdict with an unparseable date is still applied, without the date',
+    async (status) => {
+      const { service, parent, licenceWrites } = buildUnknown();
+      (parent.checkLicence as jest.Mock).mockResolvedValueOnce({
+        status,
+        modules: [],
+        limits: {},
+        currentPeriodEnd: 'garbage',
+        graceUntil: 'garbage',
+      });
+      await service.refreshLicence('c-9', 's-9');
+      expect(licenceWrites).toHaveLength(1);
+      expect(licenceWrites[0]).toMatchObject({
+        status,
+        currentPeriodEnd: null,
+        graceUntil: null,
+      });
+    }
+  );
+
+  it.each([401, 429])(
+    'a sweep answered %i aborts as an outage instead of reporting failed=N',
+    async (status) => {
+      const { service, sweepRows, licenceWrites, parent } = buildUnknown();
+      (parent.checkLicence as jest.Mock).mockRejectedValue(new ParentRequestError('nope', status));
+      sweepRows.push(
+        { tenantId: 'c-1', subscriptionId: 's-1' },
+        { tenantId: 'c-2', subscriptionId: 's-2' }
+      );
+      await expect(service.refreshAllLicences()).rejects.toBeInstanceOf(ParentUnavailableError);
+      expect(parent.checkLicence).toHaveBeenCalledTimes(1);
+      expect(licenceWrites).toHaveLength(0);
+    }
+  );
+
+  it('a sweep where every restaurant is refused (403) is an outage, not "200, N failed"', async () => {
+    const { service, sweepRows, parent } = buildUnknown();
+    (parent.checkLicence as jest.Mock).mockRejectedValue(new ParentRequestError('no', 403));
+    sweepRows.push(
+      { tenantId: 'c-1', subscriptionId: 's-1' },
+      { tenantId: 'c-2', subscriptionId: 's-2' }
+    );
+    await expect(service.refreshAllLicences()).rejects.toBeInstanceOf(ParentUnavailableError);
+    // Every restaurant was still asked: one refusal does not end the sweep, only the result does.
+    expect(parent.checkLicence).toHaveBeenCalledTimes(2);
+  });
+
+  it('a 404 about one restaurant is per-restaurant: counted, sweep goes on', async () => {
+    const { service, sweepRows, parent } = buildUnknown();
+    (parent.checkLicence as jest.Mock).mockRejectedValueOnce(new ParentRequestError('nf', 404));
+    sweepRows.push(
+      { tenantId: 'c-1', subscriptionId: 's-1' },
+      { tenantId: 'c-2', subscriptionId: 's-2' }
+    );
+    expect(await service.refreshAllLicences()).toEqual({
+      configured: true,
+      refreshed: 1,
+      failed: 1,
+    });
+  });
+
   it('refreshLicence itself still throws and writes nothing', async () => {
     const { service, licenceWrites } = buildUnknown();
     await expect(service.refreshLicence('c-1', 's-1')).rejects.toBeInstanceOf(

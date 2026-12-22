@@ -118,7 +118,9 @@ export function Expo() {
           )}
         </div>
       ) : loading && lastUpdatedAt === null ? (
-        <div className={station.empty}>Učitavanje…</div>
+        <div className={station.empty} role="status">
+          Učitavanje…
+        </div>
       ) : sorted.length === 0 &&
         lastUpdatedAt === null &&
         cachedAt == null &&

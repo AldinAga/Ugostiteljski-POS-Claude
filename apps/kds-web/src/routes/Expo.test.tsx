@@ -109,7 +109,7 @@ describe('Expo', () => {
   it('shows loading before the first response', () => {
     setSync({ loading: true, lastUpdatedAt: null });
     renderExpo();
-    expect(screen.getByText('Učitavanje…')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Učitavanje…');
   });
 
   it('keeps orders and shows the error banner when a poll fails', () => {
