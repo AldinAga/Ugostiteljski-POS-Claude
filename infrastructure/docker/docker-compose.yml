@@ -136,6 +136,8 @@ services:
       PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?PROXY_IDENTITY_POS_WEB must be set in .env}
       PROXY_IDENTITY_POS_WEB_ORIGIN: ${PROXY_IDENTITY_POS_WEB_ORIGIN:-http://localhost:8081}
       PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?PROXY_IDENTITY_KDS_WEB must be set in .env}
+      # Compose-internal upstream; the image default is the public https://api-pos.ald1n.com.
+      CLOUD_API_ORIGIN: ${KDS_WEB_CLOUD_API_ORIGIN:-http://cloud-api:3000}
       PROXY_IDENTITY_KDS_WEB_ORIGIN: ${PROXY_IDENTITY_KDS_WEB_ORIGIN:-http://localhost:8082}
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?PROXY_IDENTITY_ADMIN_WEB must be set in .env}
       PROXY_IDENTITY_ADMIN_WEB_ORIGIN: ${PROXY_IDENTITY_ADMIN_WEB_ORIGIN:-http://localhost:3001}

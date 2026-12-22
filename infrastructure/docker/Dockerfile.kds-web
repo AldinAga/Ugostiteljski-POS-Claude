@@ -93,9 +93,12 @@ FROM nginx:1.27-alpine AS production
 RUN rm -rf /usr/share/nginx/html/* && \
     rm -f /etc/nginx/conf.d/default.conf
 
-COPY infrastructure/docker/nginx-spa.conf /etc/nginx/templates/default.conf.template
-RUN sed -i 's/${PROXY_IDENTITY}/${PROXY_IDENTITY_KDS_WEB}/g' /etc/nginx/templates/default.conf.template
-ENV NGINX_ENVSUBST_FILTER="^PROXY_IDENTITY_KDS_WEB$"
+# Template, not a static conf: envsubst fills PROXY_IDENTITY_KDS_WEB and CLOUD_API_ORIGIN at
+# container start. The identity is never baked into the image; the entrypoint below refuses to
+# start without it. The filter keeps nginx's own $variables untouched.
+COPY infrastructure/docker/nginx-kds.conf.template /etc/nginx/templates/default.conf.template
+ENV NGINX_ENVSUBST_FILTER="^(PROXY_IDENTITY_KDS_WEB|CLOUD_API_ORIGIN)$" \
+    CLOUD_API_ORIGIN=https://api-pos.ald1n.com
 COPY --from=build /app/apps/kds-web/dist /usr/share/nginx/html
 
 # nginx master process must stay root to bind port 80; worker processes
