@@ -3,6 +3,7 @@ import { queueConfig, workerSettings } from '../config/index.js';
 import { logger } from '../config/logger.js';
 import { redis } from './redis.js';
 import { JobProcessor } from './processor.js';
+import { dropIfLegacyRepeat } from './schedules.js';
 import type { JobData, JobMetadata, JobResult } from '../types/jobs.js';
 
 export { redis, connectRedis, disconnectRedis, checkRedisHealth } from './redis.js';
@@ -45,10 +46,28 @@ export function createWorker<TPayload, TResult>(
     processor: processor.constructor.name,
   });
 
+  // Same prefix and connection as the worker, only to ask the repeat set about a picked-up job
+  // (see dropIfLegacyRepeat). Closed with the worker.
+  const guardQueue = new Queue(queueName, { connection: redis, prefix: queueConfig.prefix });
+
   const worker = new Worker<JobData<TPayload>, JobResult<TResult>>(
     queueName,
     async (job: Job<JobData<TPayload>>) => {
       const startTime = Date.now();
+
+      if (await dropIfLegacyRepeat(guardQueue, job)) {
+        workerLogger.warn(
+          { job_name: job.name, repeat_key: job.repeatJobKey },
+          'Dropped a legacy repeat job and its chain; the scheduler runs this job instead'
+        );
+        return {
+          success: true,
+          skipped: 'legacy repeat job, replaced by a job scheduler',
+          processed_at: new Date().toISOString(),
+          duration_ms: Date.now() - startTime,
+        };
+      }
+
       const { type, payload, metadata } = job.data;
 
       // Update metadata for this attempt
@@ -165,6 +184,10 @@ export function createWorker<TPayload, TResult>(
 
   worker.on('error', (error) => {
     workerLogger.error({ error }, 'Worker error');
+  });
+
+  worker.on('closed', () => {
+    void guardQueue.close();
   });
 
   worker.on('stalled', (jobId) => {

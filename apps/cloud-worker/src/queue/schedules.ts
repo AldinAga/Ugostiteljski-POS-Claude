@@ -25,6 +25,33 @@ export type ScheduleQueue = Pick<
   'getRepeatableJobs' | 'getJobSchedulers' | 'removeRepeatableByKey' | 'upsertJobScheduler'
 >;
 
+/** What the legacy guard needs from a Queue. */
+export type LegacyGuardQueue = Pick<AnyQueue, 'getJobScheduler' | 'removeRepeatableByKey'>;
+
+/**
+ * Stop a legacy repeat chain the moment a worker picks one of its jobs up. Returns true when the
+ * job was a legacy repeat and must NOT be run.
+ *
+ * Cleaning at start is not enough. BullMQ 5 re-schedules a legacy repeat job as soon as a worker
+ * takes it (before the processor runs), so one pick-up after the start-up cleanup (an old
+ * container still draining during a rolling deploy, or a worker that begins pulling before
+ * registerSchedule() has run) re-creates the key and the next delayed job, and the chain then
+ * keeps itself alive next to the scheduler: every tick runs twice. Removing the key here also
+ * removes the next job that pick-up just scheduled. A job whose key belongs to a scheduler
+ * (it has an iteration count) passes untouched, and so does a job with no repeat key.
+ */
+export async function dropIfLegacyRepeat(
+  queue: LegacyGuardQueue,
+  job: { repeatJobKey?: string }
+): Promise<boolean> {
+  const key = job.repeatJobKey;
+  if (!key) return false;
+  const scheduler = await queue.getJobScheduler(key);
+  if (scheduler?.iterationCount !== undefined) return false;
+  await queue.removeRepeatableByKey(key);
+  return true;
+}
+
 export interface ScheduleSpec {
   /** Stable id of the scheduler. */
   id: string;

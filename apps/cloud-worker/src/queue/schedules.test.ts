@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vitest';
 import {
+  dropIfLegacyRepeat,
   registerSchedule,
   removeLegacyRepeatables,
   type ScheduleQueue,
@@ -85,6 +86,54 @@ describe('removeLegacyRepeatables', () => {
     vi.mocked(queue.removeRepeatableByKey).mockRejectedValueOnce(new Error('redis down'));
 
     await expect(removeLegacyRepeatables(queue)).rejects.toThrow('redis down');
+  });
+});
+
+describe('dropIfLegacyRepeat', () => {
+  function guardQueue(scheduler: { iterationCount?: number } | undefined) {
+    return {
+      getJobScheduler: vi.fn(async () => scheduler),
+      removeRepeatableByKey: vi.fn(async () => true),
+    } as unknown as Parameters<typeof dropIfLegacyRepeat>[0] & {
+      getJobScheduler: ReturnType<typeof vi.fn>;
+      removeRepeatableByKey: ReturnType<typeof vi.fn>;
+    };
+  }
+
+  it('lets a job with no repeat key through without touching Redis', async () => {
+    const queue = guardQueue(undefined);
+
+    expect(await dropIfLegacyRepeat(queue, {})).toBe(false);
+    expect(queue.getJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it('lets a scheduler job through, including one whose iteration count is 0', async () => {
+    for (const iterationCount of [0, 7]) {
+      const queue = guardQueue({ iterationCount });
+
+      expect(await dropIfLegacyRepeat(queue, { repeatJobKey: 'owner-daily-summary' })).toBe(false);
+      expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    ['a legacy entry with a metadata hash but no iteration count', {}],
+    ['a legacy entry whose hash is already gone', undefined],
+  ])('removes the chain and refuses to run %s', async (_label, scheduler) => {
+    const queue = guardQueue(scheduler);
+
+    expect(await dropIfLegacyRepeat(queue, { repeatJobKey: hashKey })).toBe(true);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(hashKey);
+  });
+
+  it('lets a failed removal propagate, so the job fails and is retried instead of running twice', async () => {
+    const queue = guardQueue({});
+    queue.removeRepeatableByKey.mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(dropIfLegacyRepeat(queue, { repeatJobKey: hashKey })).rejects.toThrow(
+      'redis down'
+    );
   });
 });
 
