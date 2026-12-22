@@ -82,10 +82,27 @@ export function parseSqliteUtcMs(value: string): number {
 /**
  * True while any event is not yet accepted by the cloud, dead-lettered ones included: they are
  * still money the cloud does not have. Re-linking a gateway to another restaurant must not
- * happen while this is true.
+ * happen while this is true. A snapshot request the cloud asked for and nobody has fulfilled yet
+ * (outbox_snapshot_requests, created by OutboxWorker) is unfinished work for the old restaurant
+ * too: its order id means nothing to another tenant.
  */
 export function hasUnsyncedEvents(db: Database.Database): boolean {
-  return db.prepare('SELECT 1 FROM outbox WHERE processed_at IS NULL LIMIT 1').get() !== undefined;
+  if (db.prepare('SELECT 1 FROM outbox WHERE processed_at IS NULL LIMIT 1').get() !== undefined) {
+    return true;
+  }
+  // The table is created by the worker's constructor, so a database the worker never opened
+  // (some tests, a gateway that has not started its workers yet) simply has none.
+  const hasTable =
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox_snapshot_requests'"
+      )
+      .get() !== undefined;
+  return (
+    hasTable &&
+    db.prepare('SELECT 1 FROM outbox_snapshot_requests WHERE done_at IS NULL LIMIT 1').get() !==
+      undefined
+  );
 }
 
 export function getOutboxStatus(db: Database.Database): OutboxStatus {
@@ -217,6 +234,33 @@ export function skipOutboxEvent(db: Database.Database, id: string): boolean {
       )
       .run(new Date().toISOString(), id).changes > 0
   );
+}
+
+/** One row waiting out a licence hold, as the operator sees it — never the payload. */
+export interface HeldOutboxEvent {
+  id: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  createdAt: string;
+  nextAttemptAt: string | null;
+  lastError: string | null;
+}
+
+/** Rows the worker holds back because the cloud refuses while the licence is invalid. */
+export function listHeldOutbox(db: Database.Database, limit = 100): HeldOutboxEvent[] {
+  return db
+    .prepare(
+      `SELECT id, event_type AS eventType, aggregate_type AS aggregateType,
+              aggregate_id AS aggregateId, created_at AS createdAt,
+              next_attempt_at AS nextAttemptAt, last_error AS lastError
+         FROM outbox
+        WHERE processed_at IS NULL AND dead_lettered_at IS NULL
+          AND last_error LIKE '${HELD_PREFIX}%'
+        ORDER BY rowid ASC
+        LIMIT ?`
+    )
+    .all(limit) as HeldOutboxEvent[];
 }
 
 /** One dead-lettered row as the operator sees it — metadata and reason, never the payload. */
