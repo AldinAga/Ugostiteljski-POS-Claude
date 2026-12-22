@@ -241,7 +241,7 @@ describe('kds.item.bumped.offline (Postgres)', () => {
     expect(extra.status).toBe('accepted');
   });
 
-  it('occurredAt more than 5 minutes ahead is ignored, audited, and not applied', async () => {
+  it('occurredAt more than 5 minutes ahead still applies the bump (clock_skew), not dropped', async () => {
     const s = await seed();
     const future = new Date(Date.now() + 10 * 60_000).toISOString();
     const res = await sync.ingestEvent(
@@ -250,17 +250,46 @@ describe('kds.item.bumped.offline (Postgres)', () => {
       event(s, { occurredAt: future }),
       s.locationId
     );
-    expect(res).toMatchObject({
-      status: 'ignored',
-      reason: 'occurred_in_future',
-      snapshotRequired: true,
+    expect(res).toMatchObject({ status: 'accepted', reason: 'clock_skew' });
+    expect(await itemStatus(s.itemId)).toBe('preparing');
+  });
+
+  describe('licence (contract r3, point 7)', () => {
+    const withLicence = (licence: any) => {
+      const svc = new KdsOfflineSyncService(db, new KdsService(db), {
+        getForTenant: async () => licence,
+      } as any);
+      return new SyncService(db, null as any, null as any, null as any, null as any, svc);
+    };
+
+    it.each([
+      ['suspended', { state: 'EXPIRED', reason: 'suspended' }, 'licence_blocked'],
+      ['no licence', { state: 'NONE' }, 'no_entitlement'],
+    ])('%s: 402, event held, nothing applied or recorded', async (_n, licence, code) => {
+      const s = await seed();
+      const e = event(s);
+      await expect(
+        withLicence(licence).ingestEvent(s.tenantId, DEV1, e, s.locationId)
+      ).rejects.toMatchObject({ status: 402, response: expect.objectContaining({ code }) });
+      expect(await itemStatus(s.itemId)).toBe('queued');
+      const inbox = await db
+        .select()
+        .from(schema.syncInboxEvents)
+        .where(eq(schema.syncInboxEvents.eventId, e.eventId));
+      expect(inbox).toHaveLength(0);
     });
-    expect(await itemStatus(s.itemId)).toBe('queued');
-    const audit = await db
-      .select({ action: schema.auditLogs.action })
-      .from(schema.auditLogs)
-      .where(eq(schema.auditLogs.tenantId, s.tenantId));
-    expect(audit.map((a: any) => a.action)).toContain('kds.offline_event_ignored');
+
+    it('a genuine expiry still applies the bump', async () => {
+      const s = await seed();
+      const res = await withLicence({ state: 'EXPIRED', reason: 'expired' }).ingestEvent(
+        s.tenantId,
+        DEV1,
+        event(s),
+        s.locationId
+      );
+      expect(res.status).toBe('accepted');
+      expect(await itemStatus(s.itemId)).toBe('preparing');
+    });
   });
 
   it('a device bound to no location is refused (422), nothing moves', async () => {

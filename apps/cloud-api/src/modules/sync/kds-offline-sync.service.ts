@@ -1,7 +1,16 @@
-import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { KdsService } from '../kds/kds.service';
+import { LicenceStateService } from '../licence/licence-state.service';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
@@ -34,7 +43,9 @@ export class KdsOfflineSyncService {
 
   constructor(
     @Inject('DRIZZLE_DB') private readonly db: any,
-    private readonly kds: KdsService
+    private readonly kds: KdsService,
+    // Optional only so hand-built specs compile; the module always provides it.
+    @Optional() private readonly licence?: LicenceStateService
   ) {}
 
   async applyBump(
@@ -65,8 +76,32 @@ export class KdsOfflineSyncService {
       return bad('invalid_payload');
     }
 
-    if (Date.parse(occurredAt) > now.getTime() + FUTURE_TOLERANCE_MS) {
-      return { status: 'ignored', reason: 'occurred_in_future', snapshotRequired: true };
+    // A wrong gateway clock must not lose a real bump: the state is applied, only the time is
+    // not trusted (contract r3, point 6). The reason tells the gateway it was adjusted.
+    const skewed = Date.parse(occurredAt) > now.getTime() + FUTURE_TOLERANCE_MS;
+
+    // A held event (blocked licence, no licence) answers HTTP 402 and writes nothing, so the
+    // gateway keeps it queued and resends it when the licence is back (contract r3, point 7).
+    // A genuine expiry still applies, as PATCH /kds/items/:id/bump does after #302.
+    if (this.licence) {
+      const licence = await this.licence.getForTenant(tenantId);
+      if (licence.state === 'NONE') {
+        throw new HttpException(
+          { statusCode: 402, message: 'Nema aktivne licence.', code: 'no_entitlement' },
+          HttpStatus.PAYMENT_REQUIRED
+        );
+      }
+      if (licence.state === 'EXPIRED' && licence.reason !== 'expired') {
+        throw new HttpException(
+          {
+            statusCode: 402,
+            message: 'Licenca je blokirana.',
+            code: 'licence_blocked',
+            reason: licence.reason ?? 'unknown',
+          },
+          HttpStatus.PAYMENT_REQUIRED
+        );
+      }
     }
 
     const notFound: KdsBumpOutcome = {
@@ -110,7 +145,7 @@ export class KdsOfflineSyncService {
       await this.kds.bumpItem(orderItemId, { orderId, toStatus }, tenantId, {
         locationId: deviceLocationId,
       });
-      return { status: 'accepted' };
+      return skewed ? { status: 'accepted', reason: 'clock_skew' } : { status: 'accepted' };
     } catch (err) {
       if (!(err instanceof BadRequestException)) throw err;
       // Lost a race, or the order is closed/cancelled: re-read to say what is true now.

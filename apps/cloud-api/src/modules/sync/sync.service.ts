@@ -75,7 +75,7 @@ export interface SyncIngestResult {
   /**
    * `rejected`: the event can never be applied (malformed, or it names a payment
    * of another order). It is recorded in audit_logs and acknowledged with 2xx so
-   * the gateway stops retrying — but the answer says what happened instead of
+   * the gateway stops retrying â€” but the answer says what happened instead of
    * reporting an application that did not take place.
    */
   status: 'accepted' | 'duplicate' | 'rejected' | 'ignored';
@@ -90,7 +90,7 @@ export interface SyncIngestResult {
 type ApplyOutcome = { rejected?: string; kds?: KdsBumpOutcome };
 
 /** Shape of the payload sent for `order.created.offline` events (see Site Gateway's
- * LocalOrderService — apps/site-gateway/src/components/orders/local-order.service.ts). */
+ * LocalOrderService â€” apps/site-gateway/src/components/orders/local-order.service.ts). */
 interface OrderCreatedOfflinePayload {
   clientOrderId: string;
   locationId: string;
@@ -115,7 +115,7 @@ interface OrderItemAddedOfflinePayload {
   unitPriceMinor: number;
   kitchenStation?: string | null;
   employeeId?: string | null;
-  /** Since v12 of the Site Gateway (POS modifiers): informational numbers — addItem re-prices
+  /** Since v12 of the Site Gateway (POS modifiers): informational numbers â€” addItem re-prices
    * every modifier from the catalog (priceSource 'catalog'). */
   modifiers?: Array<{
     modifierId: string;
@@ -128,7 +128,7 @@ interface OrderItemAddedOfflinePayload {
 
 /** Shape of the payload sent for `order.sent_to_kitchen.offline` events (see Site Gateway's
  * LocalOrderService.sendToKitchen). `itemIds` is the exact set of local items that were
- * 'pending' at the moment the offline send-to-kitchen action happened — not "all pending",
+ * 'pending' at the moment the offline send-to-kitchen action happened â€” not "all pending",
  * because by the time this event applies on the cloud side more items may have been added
  * (and synced) since. */
 interface OrderSentToKitchenOfflinePayload {
@@ -139,7 +139,7 @@ interface OrderSentToKitchenOfflinePayload {
 
 /** Shape of the payload sent for `order.payment_recorded.offline` events (see Site Gateway's
  * LocalOrderService.recordPayment). `methodType` is 'cash' or 'card' (card = an external,
- * standalone terminal slip; `reference` carries its approval code) — both pass through as-is. */
+ * standalone terminal slip; `reference` carries its approval code) â€” both pass through as-is. */
 interface OrderPaymentRecordedOfflinePayload {
   clientOrderId: string;
   clientPaymentId: string;
@@ -180,13 +180,13 @@ interface OrderItemVoidedOfflinePayload extends OfflineVoidActor {
 
 /**
  * Cloud-side inbox for the Site Gateway's transactional-outbox worker
- * (Phase 0 §22 inbox/dedup, §24 Gateway -> Cloud sync).
+ * (Phase 0 Â§22 inbox/dedup, Â§24 Gateway -> Cloud sync).
  *
  * Idempotency shape mirrors IdempotencyService (apps/cloud-api/src/common/idempotency)
  * but is adapted for event sync rather than HTTP request/response caching: there is no
  * response body to replay, just an at-least-once event stream that must collapse to
  * exactly-once application. The unique (tenant_id, event_id) constraint on
- * sync_inbox_events is the actual dedup boundary — `onConflictDoNothing` makes a
+ * sync_inbox_events is the actual dedup boundary â€” `onConflictDoNothing` makes a
  * redelivery a true no-op at the database level, race-safe under concurrent retries.
  */
 @Injectable()
@@ -208,12 +208,12 @@ export class SyncService {
    * @param authenticatedTenantId tenant of the AUTHENTICATED device that delivered this
    *   event (set by SyncDeviceAuthGuard from the `devices` row the `X-Device-ID` /
    *   `X-Device-Credential` pair resolved to). This is the only source of tenancy for
-   *   an ingested event — it is never taken from the request body or the `x-tenant-id`
+   *   an ingested event â€” it is never taken from the request body or the `x-tenant-id`
    *   header, both of which are caller-controlled and used to be all that stood between
    *   an anonymous POST and a real order + cash payment in another business's books.
    * @param authenticatedDeviceId id of that same authenticated device
    *   (SyncDeviceAuthGuard's `request.deviceId`). It is the actor on every audit row
-   *   this event writes. The body's `gatewayId` is the gateway's own claim — it is
+   *   this event writes. The body's `gatewayId` is the gateway's own claim â€” it is
    *   neither checked nor trusted, so it is kept only as metadata.
    */
   async ingestEvent(
@@ -249,11 +249,11 @@ export class SyncService {
     const effectiveTenantId = authenticatedTenantId;
 
     // Business-effect application runs before the inbox dedup insert, and unconditionally on
-    // every delivery (including replays) — for event types handled here, the effect itself is
+    // every delivery (including replays) â€” for event types handled here, the effect itself is
     // idempotent on a durable id carried in the event (e.g. order.created.offline is keyed on
     // the Gateway-issued client order UUID, see OrderService.create), so re-applying it on a
     // retry is always safe. This also means a transient failure here (e.g. a DB blip) surfaces
-    // as a 5xx and the Gateway's outbox worker retries with backoff — the inbox row below is
+    // as a 5xx and the Gateway's outbox worker retries with backoff â€” the inbox row below is
     // only recorded once the effect has actually landed, so a retry always re-attempts a
     // failed effect instead of getting silently swallowed by dedup.
     const outcome = await this.applyEvent(
@@ -289,7 +289,7 @@ export class SyncService {
     const inserted = await this.insertInboxRow(this.db, effectiveTenantId, dto);
 
     if (!inserted) {
-      // Row already existed for (tenantId, eventId) — this is a replayed delivery
+      // Row already existed for (tenantId, eventId) â€” this is a replayed delivery
       // (e.g. the Gateway retried after a timeout even though the cloud had already
       // committed it). Acknowledge as duplicate so the Gateway can safely mark its
       // outbox row delivered without double-applying anything.
@@ -339,7 +339,11 @@ export class SyncService {
       case 'kds.item.bumped.offline':
         return this.applyKdsBump(tenantId, deviceId, dto, deviceLocationId);
       default:
-        break;
+        // Never ack what nothing applied: an unknown type answered `accepted` made the gateway
+        // mark it delivered and the effect was silently lost (e.g. kds.* before its handler, or
+        // order.status_changed.offline, which this phase does not have). `rejected` leaves the
+        // outbox and lands in the gateway's rejected log plus an audit row, so it is seen.
+        return { rejected: 'unsupported_event_type' };
     }
     return {};
   }
@@ -523,10 +527,10 @@ export class SyncService {
 
   /**
    * Creates the real `orders` row for an order that was created locally on the Site Gateway
-   * while WAN was unavailable (Phase 2 offline slice — see
+   * while WAN was unavailable (Phase 2 offline slice â€” see
    * docs/superpowers/specs/2026-08-18-offline-order-creation.md). Delegates entirely to
    * OrderService.create so this stays the single source of truth for order-creation business
-   * logic (reference integrity, order_number generation, status history) — idempotent on
+   * logic (reference integrity, order_number generation, status history) â€” idempotent on
    * `clientOrderId`, which becomes the real order's id.
    */
   private async applyOrderCreatedOffline(
@@ -582,13 +586,13 @@ export class SyncService {
 
   /**
    * Adds a line item to an order that was created locally on the Site Gateway (Phase 2 offline
-   * slice 2 — see docs/superpowers/specs/2026-08-18-offline-order-creation.md). Delegates
+   * slice 2 â€” see docs/superpowers/specs/2026-08-18-offline-order-creation.md). Delegates
    * entirely to OrderService.addItem, which is itself idempotent on `clientItemId` (see
-   * AddOrderItemInput.id's doc comment) — a redelivery of this event is a clean no-op.
+   * AddOrderItemInput.id's doc comment) â€” a redelivery of this event is a clean no-op.
    *
    * Ordering safety: this event's payload references an order by `clientOrderId`, which must
    * already exist as a real `orders` row (created by an earlier `order.created.offline` event)
-   * for OrderService.addItem to succeed — it calls `ensureOrder` internally and throws
+   * for OrderService.addItem to succeed â€” it calls `ensureOrder` internally and throws
    * NotFoundException if the order isn't there yet. That exception is deliberately NOT caught
    * here: it propagates up through `ingestEvent` as a thrown error, so (a) the inbox dedup row
    * is never recorded for this delivery, and (b) the Gateway's outbox worker sees a 404, which
@@ -629,7 +633,7 @@ export class SyncService {
           tenantId,
           employeeId: payload.employeeId ?? undefined,
           // No expectedRevision: there is no meaningful cloud-side revision to optimistically
-          // lock against when applying an offline-queued event — see the class doc.
+          // lock against when applying an offline-queued event â€” see the class doc.
           expectedRevision: undefined,
           // The price in the payload came from the till via the gateway; it is re-derived from
           // the catalog exactly as a cloud-direct add-item would be (see priceFromCatalog for
@@ -653,13 +657,13 @@ export class SyncService {
   /**
    * Sends the (offline-time-)pending items of a locally-created order to the kitchen (Phase 2
    * offline slice 2). Delegates entirely to OrderService.sendItemsToKitchen, which throws
-   * NotFoundException the same way addItem does if `clientOrderId` doesn't exist yet — same
+   * NotFoundException the same way addItem does if `clientOrderId` doesn't exist yet â€” same
    * ordering-safety reasoning as applyOrderItemAddedOffline's doc comment applies here
    * verbatim, and is not repeated.
    *
    * Idempotency on redelivery: OrderService.sendItemsToKitchen now only creates production
    * tickets for items whose status was still 'pending' at the moment it runs (see the
-   * `newlySentIds` guard added to that method) — a repeat delivery of the same `itemIds` (all
+   * `newlySentIds` guard added to that method) â€” a repeat delivery of the same `itemIds` (all
    * already 'sent' from the first successful application) creates zero new tickets, so this
    * event is safe to re-apply exactly like the other two offline event types.
    */
@@ -685,10 +689,10 @@ export class SyncService {
 
   /**
    * Records a cash payment that was captured locally on the Site Gateway while WAN was
-   * unavailable (Phase 2 offline slice 3 — see docs/superpowers/specs/2026-08-18-offline-order-
+   * unavailable (Phase 2 offline slice 3 â€” see docs/superpowers/specs/2026-08-18-offline-order-
    * creation.md "Offline payment capture"). Delegates entirely to PaymentService.capturePayment,
    * which is itself idempotent on `clientPaymentId` (mirrors OrderService.create's own `id`
-   * pattern) — a redelivery of this event is a clean no-op instead of double-capturing the
+   * pattern) â€” a redelivery of this event is a clean no-op instead of double-capturing the
    * payment or double-crediting the order's `paidMinor`.
    *
    * `methodType` is 'cash' or 'card' (card = a standalone terminal slip, `reference` carries its
@@ -697,7 +701,7 @@ export class SyncService {
    * than refuse money that was already taken.
    *
    * Ordering safety: same reasoning as applyOrderItemAddedOffline's doc comment (not repeated
-   * in full here) — `orderId` must already exist as a real `orders` row (from an earlier
+   * in full here) â€” `orderId` must already exist as a real `orders` row (from an earlier
    * `order.created.offline` event) for `ensureOrder` inside `capturePayment` to succeed. A
    * NotFoundException is deliberately not caught here, so the event is retried by the Gateway's
    * outbox worker until the order it depends on has landed, instead of being lost or silently
@@ -738,7 +742,7 @@ export class SyncService {
       await this.paymentService.capturePayment({
         id: clientPaymentId,
         // Always the resolved effectiveTenantId this event's inbox dedup row is recorded
-        // under (see ingestEvent) — never payload.tenantId, which is caller-controlled and
+        // under (see ingestEvent) â€” never payload.tenantId, which is caller-controlled and
         // would let a forged/misrouted event capture a real payment under a different
         // tenant than the one the sync pipeline's own audit trail says it came from.
         tenantId,
@@ -773,7 +777,7 @@ export class SyncService {
    * already-voided payment is a no-op) and tenant-scoped on the resolved `tenantId`, never
    * payload.tenantId. It runs with the `sync` option: the gateway is authoritative for its own
    * void, so an order the cloud already closed (the captures overtook the void in the outbox)
-   * is reversed rather than refused — see voidPayment's doc comment.
+   * is reversed rather than refused â€” see voidPayment's doc comment.
    *
    * Two outcomes are split on whether a retry could ever help:
    *  - NotFound while the ORDER is not on the cloud yet, and transient errors, are rethrown, so
@@ -1048,12 +1052,20 @@ export class SyncService {
           eventType: dto.eventType,
           aggregateId: dto.aggregateId,
           reason,
-          // The gateway's self-declared id, unverified — kept for correlation only.
+          // The gateway's self-declared id, unverified â€” kept for correlation only.
           claimedGatewayId: dto.gatewayId ?? null,
           payload: auditPayload(dto),
         },
       });
-      if (!kind) return { status: 'rejected', eventId: dto.eventId };
+      // The other plain rejections keep their body (the reason is in the audit row); an unknown
+      // type also tells the gateway why, so its rejected log is readable.
+      if (!kind) {
+        return {
+          status: 'rejected',
+          eventId: dto.eventId,
+          ...(reason === 'unsupported_event_type' ? { reason } : {}),
+        };
+      }
       return {
         status: kind.status,
         eventId: dto.eventId,
