@@ -162,14 +162,23 @@ licence does not state), and `grace_until` alone dates such a lock when no last-
 exists. A database with no stored last-unlocked time (a fresh install) gives no `lockedAt`:
 a consumer must read a missing `lockedAt` while locked as "unknown" and refuse.
 
-The stored last-unlocked time cannot run ahead of the real elapsed time by more than a minute,
-however far the wall clock is set forward: the gateway keeps one anchor (wall time and its own
-monotonic time) and moves it only while the wall clock is within a minute of anchor plus
+A single jump of the wall clock, of any size, cannot push the stored last-unlocked time more
+than a minute ahead of the real elapsed time: the gateway keeps one anchor (wall time and its
+own monotonic time) and moves it only while the wall clock is within a minute of anchor plus
 elapsed monotonic time. A larger jump leaves the anchor where it was, so every later tick
-stays one minute ahead of the real elapsed time, not one more minute per tick. The anchor is
-per process: a clock set forward while the gateway is down is not caught on the next start.
-A monotonic clock that lags the wall clock (a machine that slept) keeps the value older, which
-is the safe side, until the process restarts.
+stays one minute ahead of the real elapsed time, not one more minute per tick. Repeated steps
+that are each within a minute do move the anchor, so a clock nudged forward by almost a minute
+on every tick drifts the value ahead by that much per tick; only a jump is capped, not a
+slow creep.
+
+The anchor is per process, with two consequences. A clock set forward while the gateway is
+down is not caught on the next start, because the first value after a start is the trusted
+clock. And a step forward of more than a minute that is legitimate (the clock corrected after
+booting with a wrong time, set by hand) cannot be told from a jump while offline, so the
+value stays behind the real time until the process restarts: `lockedAt` is then earlier than
+the real lock, which is the safe side, and so is a monotonic clock that lags the wall clock (a
+machine that slept). Seeding the anchor from the stored time at start was considered and
+rejected: after any downtime it would hold the value behind for the whole run.
 
 Known limit: a wall clock set backwards. `lockedAt` is dated by the trusted clock, while
 `local_orders.created_at` is the SQLite local clock, so after a rollback a bill can carry a
