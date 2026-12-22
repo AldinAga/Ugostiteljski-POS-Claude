@@ -4,6 +4,9 @@ import { gatewayClient } from '@/api/gatewayClient';
 import { getActiveTenantId } from '@/utils/tenant';
 import { extractErrorMessage } from '@/utils/errors';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { licenceLockMessage, licenceLockOf } from '@/utils/licenceLock';
+import { cacheLocationId, cachedLocationId } from '@/utils/venueCache';
+import { useLicenceLockStore } from './licenceLock';
 import { publishCustomerDisplaySnapshot } from '@/utils/customerDisplayChannel';
 import type { SelectedModifier } from '@/utils/modifierSelection';
 import type { Product } from './catalog';
@@ -168,6 +171,8 @@ let tableLookup: Promise<void> | null = null;
 const OPEN_ORDER_STATUSES = new Set(['open', 'sent', 'in_progress', 'ready', 'served']);
 
 const TABLE_LOOKUP_ERROR = 'Neuspešno učitavanje otvorenog računa za sto. Pokušajte ponovo.';
+const LOCKED_LOOKUP_NOTICE =
+  'Račun ovog stola se ne može proveriti dok je licenca zaključana. Ako je sto zauzet, račun koji je gost otvorio preko QR menija se ne vidi.';
 const QR_ORDER_OFFLINE_ERROR = 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.';
 
 /** An open bill at the table as cloud-api lists it (GET /orders by table). */
@@ -299,9 +304,17 @@ export const useCartStore = create<CartState>((set, get) => {
         if (!first) {
           throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se menadžeru.');
         }
+        cacheLocationId(first.id);
         set({ locationId: first.id, isResolvingLocation: false });
         return first.id;
       } catch (err) {
+        // A locked licence refuses GET /locations (402) although the terminal's location has not
+        // changed; the last one it saw keeps the table screen and the open bills reachable.
+        const cachedId = licenceLockOf(err) ? cachedLocationId() : null;
+        if (cachedId) {
+          set({ locationId: cachedId, isResolvingLocation: false });
+          return cachedId;
+        }
         const message = extractErrorMessage(err, 'Neuspešno učitavanje lokacije.');
         set({ isResolvingLocation: false, error: message });
         throw err instanceof Error ? err : new Error(message);
@@ -397,6 +410,15 @@ export const useCartStore = create<CartState>((set, get) => {
           }
           if (generation === cartGeneration) tableLookupPending = false;
         } catch (err) {
+          // A locked licence refuses the cloud half of the lookup (402). The lookup is NOT done:
+          // tableLookupPending stays true, so once the licence is renewed the first item retries
+          // it and finds a QR bill that only the cloud knows, instead of opening a second bill.
+          // The cashier is told, because an occupied table whose bill only the cloud holds would
+          // otherwise look empty.
+          if (licenceLockOf(err)) {
+            setIfCurrent(generation, { isLoadingOrder: false, error: LOCKED_LOOKUP_NOTICE });
+            return;
+          }
           // tableLookupPending deliberately stays true: until the lookup succeeds, ensureOrder
           // retries it rather than opening a second bill for a table that already has one.
           setIfCurrent(generation, {
@@ -546,6 +568,13 @@ export const useCartStore = create<CartState>((set, get) => {
       options?: { modifiers?: SelectedModifier[]; note?: string }
     ) => {
       const generation = cartGeneration;
+      // A locked licence takes no new items (the gateway would answer 423 anyway). Refusing here
+      // keeps the request, and the order ensureOrder would open for it, from being made at all.
+      const lock = useLicenceLockStore.getState().lock;
+      if (lock) {
+        setIfCurrent(generation, { error: licenceLockMessage(lock) });
+        return false;
+      }
       setIfCurrent(generation, { isAddingItem: true, error: null });
       try {
         const { orderId } = await get().ensureOrder(employeeId);
