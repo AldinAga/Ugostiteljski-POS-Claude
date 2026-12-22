@@ -43,6 +43,12 @@ beforeAll(async () => {
   } finally {
     probe.disconnect();
   }
+  // A job that has a Redis service sets REQUIRE_REDIS=1, so an unreachable Redis there fails the
+  // run instead of skipping it (a skipped test reports as success). Not tied to CI=true: the unit
+  // job sets that too and has no Redis.
+  if (!redisAvailable && process.env.REQUIRE_REDIS === '1') {
+    throw new Error(`REQUIRE_REDIS=1 but Redis is not reachable at ${REDIS_URL}`);
+  }
   if (redisAvailable) {
     connection = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
     queue = new Queue(QUEUE_NAME, { connection, defaultJobOptions: DEFAULT_JOB_OPTIONS });
