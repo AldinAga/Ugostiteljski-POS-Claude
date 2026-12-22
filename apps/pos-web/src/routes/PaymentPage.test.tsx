@@ -896,12 +896,22 @@ describe('PaymentPage — several payments on one bill', () => {
       });
       await closeBillWithCard();
       await act(async () => root.unmount());
-      expect(useUnfiscalizedStore.getState().sales).toHaveLength(0); // still trying
+      // Still trying: the trace already exists (written before the first request), unconfirmed.
+      expect(useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual([ORDER_ID]);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
       expect(fiscalCalls()).toHaveLength(4);
       expect(useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual([ORDER_ID]);
+    });
+
+    it('a reload in the middle of fiscalization still leaves a trace (written before the request)', async () => {
+      useUnfiscalizedStore.setState({ sales: [] });
+      fiscalAnswers(() => new Promise(() => {}) as never); // the request never answers
+      await closeBillWithCard();
+      const stored = JSON.parse(localStorage.getItem('pos.unfiscalized.sales') ?? '[]');
+      expect(stored.map((s: { orderId: string }) => s.orderId)).toEqual([ORDER_ID]);
+      expect(stored[0].tenantId).toBeDefined();
     });
 
     it('a receipt that succeeds clears an earlier warning for the same sale', async () => {

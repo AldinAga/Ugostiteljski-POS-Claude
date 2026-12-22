@@ -19,6 +19,7 @@ let host: HTMLDivElement;
 let root: Root;
 const onClose = vi.fn();
 const onDraft = vi.fn();
+const onRelease = vi.fn();
 
 function button(name: string): HTMLButtonElement {
   const match = [...document.body.querySelectorAll('button')].find(
@@ -43,6 +44,7 @@ async function startIssuing() {
         locationId="loc-1"
         employeeId="emp-1"
         onDraft={onDraft}
+        onRelease={onRelease}
         onClose={onClose}
       />
     );
@@ -129,6 +131,7 @@ describe('AdvanceDialog — the 503 LockStateUnknown wait', () => {
             employeeId="emp-1"
             initial={{ key: 'k-1', amountText: '5000', paymentType: 'Cash' }}
             onDraft={onDraft}
+            onRelease={onRelease}
             onClose={onClose}
           />
         );
@@ -137,13 +140,68 @@ describe('AdvanceDialog — the 503 LockStateUnknown wait', () => {
       expect(gateway.post.mock.calls[0][1].orderId).toBe('k-1');
       expect(document.body.querySelector('[data-outcome="unknown"]')).not.toBeNull();
       expect(document.body.textContent).not.toContain('Nije izdato');
-      expect(onDraft).not.toHaveBeenCalledWith(null);
+      expect(onRelease).not.toHaveBeenCalled();
     });
 
     it('on a fresh attempt is definitive: nothing was issued, the key is released', async () => {
       gateway.post.mockRejectedValue(refused());
       await startIssuing();
-      expect(onDraft).toHaveBeenLastCalledWith(null);
+      expect(onRelease).toHaveBeenCalledTimes(1);
+      expect(onRelease).toHaveBeenCalledWith(onDraft.mock.calls[0][0].key);
+    });
+
+    async function renderResumed() {
+      await act(async () => {
+        root.render(
+          <AdvanceDialog
+            mode="required"
+            currency="RSD"
+            locationId="loc-1"
+            employeeId="emp-1"
+            initial={{ key: 'k-1', amountText: '5000', paymentType: 'Cash' }}
+            onDraft={onDraft}
+            onRelease={onRelease}
+            onClose={onClose}
+          />
+        );
+      });
+    }
+
+    it('a draft the gateway keeps refusing is freed only by an explicit, confirmed discard', async () => {
+      gateway.post.mockRejectedValue(refused());
+      await renderResumed();
+      await click(button('Pokušaj ponovo'));
+      expect(onRelease).not.toHaveBeenCalled();
+
+      await click(button('Odbaci pokušaj'));
+      // The confirmation asks first; nothing is released yet, and "Nazad" backs out.
+      expect(document.body.textContent).toContain('Nedavni računi');
+      expect(onRelease).not.toHaveBeenCalled();
+      await click(button('Nazad'));
+      expect(onRelease).not.toHaveBeenCalled();
+      expect(button('Odbaci pokušaj')).toBeTruthy();
+
+      await click(button('Odbaci pokušaj'));
+      await click(button('Da, odbaci pokušaj'));
+      expect(onRelease).toHaveBeenCalledWith('k-1');
+      expect(onClose).toHaveBeenCalledWith(null);
+    });
+
+    it('a fresh dialog nothing was sent from offers no discard', async () => {
+      await act(async () => {
+        root.render(
+          <AdvanceDialog
+            mode="required"
+            currency="RSD"
+            locationId="loc-1"
+            employeeId="emp-1"
+            onDraft={onDraft}
+            onRelease={onRelease}
+            onClose={onClose}
+          />
+        );
+      });
+      expect(() => button('Odbaci pokušaj')).toThrow();
     });
   });
 

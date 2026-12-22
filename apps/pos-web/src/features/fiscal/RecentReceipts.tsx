@@ -11,7 +11,7 @@ import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
 import { AdvanceDialog, type AdvanceDraft } from './AdvanceDialog';
 import { CashOutAction } from './CashOutAction';
-import { readAdvanceDraft, writeAdvanceDraft } from './advanceDraftStorage';
+import { readAdvanceDraft, releaseAdvanceDraft, writeAdvanceDraft } from './advanceDraftStorage';
 import { CopyDialog } from './CopyDialog';
 import {
   FISCAL_PERMISSIONS,
@@ -141,14 +141,21 @@ export function RecentReceipts({
     if (locationId) setAdvanceDraft(readAdvanceDraft(locationId));
   }, [locationId]);
 
-  function keepAdvanceDraft(draft: AdvanceDraft | null) {
+  function keepAdvanceDraft(draft: AdvanceDraft) {
     writeAdvanceDraft(locationId, draft);
     setAdvanceDraft(draft);
   }
 
+  function releaseDraft(key: string) {
+    releaseAdvanceDraft(locationId, key);
+    setAdvanceDraft((current) => (current?.key === key ? null : current));
+  }
+
   function closeAdvance(unresolved: AdvanceDraft | null) {
     setActive(null);
-    setAdvanceDraft(unresolved);
+    // The stored draft is written and released by the dialog; closing only reflects an unresolved
+    // one (a null here must not wipe a draft another advance has stored meanwhile).
+    if (unresolved) setAdvanceDraft(unresolved);
     void load();
   }
 
@@ -310,6 +317,7 @@ export function RecentReceipts({
           employeeId={employeeId}
           initial={advanceDraft ?? undefined}
           onDraft={keepAdvanceDraft}
+          onRelease={releaseDraft}
           onClose={closeAdvance}
         />
       )}

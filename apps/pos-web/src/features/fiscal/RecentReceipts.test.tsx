@@ -593,6 +593,52 @@ describe('Advance dialog', () => {
       await mountWithLocation('loc-1');
       expect(useUnfiscalizedStore.getState().sales).toEqual([]);
     });
+
+    // Each row below is a document that must NOT clear the warning: it is not THE sale's receipt.
+    it.each<[string, Partial<FiscalDocumentListItem>]>([
+      ['another order', { order_id: 'order-1' }],
+      ['not issued (pending)', { status: 'pending' }],
+      ['not issued (failed)', { status: 'failed_terminal' }],
+      ['an advance', { invoice_type: 'Advance' }],
+      ['a refund', { transaction_type: 'Refund' }],
+    ])('a list that only shows %s keeps the warning', async (_name, override) => {
+      useUnfiscalizedStore.setState({ sales: [{ orderId: 'order-9', message: 'x' }] });
+      gateway.get.mockImplementation(async (url: string) =>
+        url === '/fiscal/profiles'
+          ? { profiles: [], effectiveComplianceMode: 'optional' }
+          : { documents: [doc({ order_id: 'order-9', ...override })] }
+      );
+      await mountWithLocation('loc-1');
+      expect(useUnfiscalizedStore.getState().sales).toHaveLength(1);
+    });
+
+    it('a late answer for advance A never deletes the draft of advance B', async () => {
+      let answerA: (v: unknown) => void = () => {};
+      gateway.post.mockImplementationOnce(() => new Promise((r) => (answerA = r)));
+      await mountWithLocation('loc-1');
+      await click('Novi avans');
+      await typeAmount('100');
+      await click('Dalje');
+      await click('Izdaj avans');
+      // B takes the slot while A is still in flight (another tab, or a reopened dialog).
+      const B = { key: 'k-B', amountText: '200', paymentType: 'Cash' };
+      localStorage.setItem('pos.fiscal.advanceDraft.loc-1', JSON.stringify(B));
+      await act(async () => {
+        answerA({ document: doc({ id: 'a1', invoice_type: 'Advance', order_id: 'whatever' }) });
+      });
+      expect(JSON.parse(localStorage.getItem('pos.fiscal.advanceDraft.loc-1')!).key).toBe('k-B');
+    });
+
+    it.each([
+      ['an amount that does not parse', { ...DRAFT, amountText: 'abc' }],
+      ['no key', { ...DRAFT, key: '' }],
+      ['an unknown payment type', { ...DRAFT, paymentType: 'Crypto' }],
+    ])('a stored draft with %s is discarded, not kept forever', async (_name, bad) => {
+      localStorage.setItem('pos.fiscal.advanceDraft.loc-1', JSON.stringify(bad));
+      await mountWithLocation('loc-1');
+      expect(host.textContent).not.toContain('nije potvrđen');
+      expect(localStorage.getItem('pos.fiscal.advanceDraft.loc-1')).toBeNull();
+    });
   });
 
   it('required mode + terminal advance keeps a blocked state with advance wording, never the sale text', async () => {

@@ -3,7 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { UnfiscalizedSaleBanner } from './UnfiscalizedSaleBanner';
+import { useAuthStore, useCartStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
+
+vi.mock('@/utils/tenant', () => ({ getActiveTenantId: () => 'tenant-1' }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,6 +26,8 @@ async function render(path = '/tables') {
 describe('UnfiscalizedSaleBanner', () => {
   beforeEach(() => {
     localStorage.clear();
+    useAuthStore.setState({ isAuthenticated: true } as never);
+    useCartStore.setState({ locationId: null } as never);
     useUnfiscalizedStore.setState({ sales: [] });
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -86,9 +91,35 @@ describe('UnfiscalizedSaleBanner', () => {
     expect(localStorage.getItem('pos.unfiscalized.sales')).toBeNull();
   });
 
-  it('stays off the guest-facing second screen', async () => {
+  it.each(['/customer-display', '/login', '/pairing', '/payment'])('stays off %s', async (path) => {
     useUnfiscalizedStore.getState().add({ orderId: 'o1', message: 'Račun nije izdat.' });
-    await render('/customer-display');
+    await render(path);
     expect(host.textContent).toBe('');
+  });
+
+  it('is not shown to a signed-out till', async () => {
+    useAuthStore.setState({ isAuthenticated: false } as never);
+    useUnfiscalizedStore.getState().add({ orderId: 'o1', message: 'Račun nije izdat.' });
+    await render();
+    expect(host.textContent).toBe('');
+  });
+
+  it('shows only the sales of the active tenant', async () => {
+    const { add } = useUnfiscalizedStore.getState();
+    add({ orderId: 'mine', message: 'Moja.', tenantId: 'tenant-1' });
+    add({ orderId: 'theirs', message: 'Tuđa.', tenantId: 'tenant-2' });
+    await render();
+    expect(host.textContent).toContain('Moja.');
+    expect(host.textContent).not.toContain('Tuđa.');
+  });
+
+  it('shows only the sales of the current location, when it is known', async () => {
+    const { add } = useUnfiscalizedStore.getState();
+    add({ orderId: 'a', message: 'Lokacija A.', locationId: 'loc-a' });
+    add({ orderId: 'b', message: 'Lokacija B.', locationId: 'loc-b' });
+    useCartStore.setState({ locationId: 'loc-a' } as never);
+    await render();
+    expect(host.textContent).toContain('Lokacija A.');
+    expect(host.textContent).not.toContain('Lokacija B.');
   });
 });

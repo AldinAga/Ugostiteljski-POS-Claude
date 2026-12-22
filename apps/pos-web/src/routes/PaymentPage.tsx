@@ -173,6 +173,24 @@ export function PaymentPage() {
     cashierId: string
   ): Promise<boolean> {
     const mode = complianceModeRef.current;
+    // The trace is written BEFORE anything is sent and removed only by a receipt: a reload (F5) or
+    // a sign-out in the middle of fiscalization would otherwise leave a paid sale without one and
+    // without any warning. The banner is hidden on this screen, which shows the state itself.
+    const flagUnfiscalized = (message: string) => {
+      const tableId = useCartStore.getState().tableId;
+      const table = useTablesStore.getState().tables.find((t) => t.id === tableId);
+      useUnfiscalizedStore.getState().add({
+        orderId: orderId as string,
+        message,
+        totalMinor: summary.totalMinor,
+        currency,
+        tableLabel: table ? (table.name ?? `Sto ${table.number}`) : undefined,
+        locationId: locationIdArg,
+        tenantId: getActiveTenantId(),
+        at: new Date().toISOString(),
+      });
+    };
+    flagUnfiscalized('Fiskalizacija je počela, ali nije potvrđena.');
     const mismatch = billMismatch(summary);
     if (mismatch) {
       // Never sign a receipt whose lines do not add up to its total. Blocking keeps the retry
@@ -231,24 +249,9 @@ export function PaymentPage() {
     // A receipt that finally exists ends any earlier warning for this sale (also one raised by a
     // previous visit to this screen): a stale banner would invite a second, manual receipt.
     if (outcome.kind === 'success') useUnfiscalizedStore.getState().dismiss(orderId as string);
-    if (unmounted.current) {
-      // The screen is gone (browser back): its retry button is gone too. Leave a warning where the
-      // cashier will see it instead of a paid sale quietly without a receipt.
-      if (outcome.kind !== 'success') {
-        const tableId = useCartStore.getState().tableId;
-        const table = useTablesStore.getState().tables.find((t) => t.id === tableId);
-        useUnfiscalizedStore.getState().add({
-          orderId: orderId as string,
-          message: outcome.message,
-          totalMinor: summary.totalMinor,
-          currency,
-          tableLabel: table ? (table.name ?? `Sto ${table.number}`) : undefined,
-          locationId: locationIdArg,
-          at: new Date().toISOString(),
-        });
-      }
-      return hold;
-    }
+    else flagUnfiscalized(outcome.message);
+    // The screen is gone (browser back): its retry button is gone too; the banner carries it.
+    if (unmounted.current) return hold;
     setFiscalResult({
       variant:
         outcome.kind === 'success' ? 'success' : outcome.kind === 'blocked' ? 'error' : 'warning',

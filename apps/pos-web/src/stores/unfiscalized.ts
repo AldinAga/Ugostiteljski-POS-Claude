@@ -9,6 +9,8 @@ export interface UnfiscalizedSale {
   currency?: string;
   tableLabel?: string;
   locationId?: string;
+  /** Whose sale it is: the warning shows only to the same tenant (a till can be signed in elsewhere). */
+  tenantId?: string;
   /** ISO time the problem was recorded. */
   at?: string;
 }

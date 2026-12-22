@@ -26,7 +26,7 @@ vi.mock('@/components/Footer', () => ({ Footer: () => null }));
 vi.mock('@/components/MigrationBanner', () => ({ MigrationBanner: () => null }));
 
 import { App } from './App';
-import { useAuthStore } from '@/stores';
+import { useAuthStore, usePairingStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -36,7 +36,11 @@ describe('App shell', () => {
   let root: Root;
 
   beforeEach(() => {
-    useAuthStore.setState({ checkAuth: vi.fn() } as never);
+    useAuthStore.setState({ checkAuth: vi.fn(), isAuthenticated: true, isLoading: false } as never);
+    // A paired, signed-in till on a normal screen: an unpaired one is sent to /pairing, where the
+    // warning is (deliberately) hidden.
+    usePairingStore.setState({ isPaired: true } as never);
+    window.history.pushState({}, '', '/tables');
     useUnfiscalizedStore.setState({
       sales: [{ orderId: 'o1', message: 'Račun nije izdat.' }],
     });
