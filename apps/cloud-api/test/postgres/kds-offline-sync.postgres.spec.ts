@@ -195,12 +195,21 @@ describe('kds.item.bumped.offline (Postgres)', () => {
         .delete(schema.productionTicketItems)
         .where(eq(schema.productionTicketItems.sourceOrderItemId, s.itemId));
       await db.update(schema.orderItems).set({ sentAt }).where(eq(schema.orderItems.id, s.itemId));
-      const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+      const e = event(s);
+      const res = await sync.ingestEvent(s.tenantId, DEV1, e, s.locationId);
       expect(res).toMatchObject({
         status: 'rejected',
         reason: 'no_kitchen_ticket',
         snapshotRequired: true,
       });
+      // Not recorded: a manual requeue of the same event is evaluated again, never a duplicate.
+      const inbox = await db
+        .select()
+        .from(schema.syncInboxEvents)
+        .where(eq(schema.syncInboxEvents.eventId, e.eventId));
+      expect(inbox).toHaveLength(0);
+      const again = await sync.ingestEvent(s.tenantId, DEV1, e, s.locationId);
+      expect(again.status).toBe('rejected');
     }
   );
 

@@ -1191,6 +1191,27 @@ describe('KdsService', () => {
       );
     });
 
+    it('suppressOrderReady: stanje se primenjuje, ali se order-ready NE emituje (zastareo offline događaj)', async () => {
+      const tx = makeOrderReadyTx({ otherStationStatus: 'ready' });
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      const emitSpy = jest.spyOn((service as any).events, 'emitOrderReady');
+
+      await service.bumpItem(
+        'item-1',
+        { orderId: 'order-1', toStatus: 'ready' },
+        't1',
+        {},
+        { suppressOrderReady: true }
+      );
+      await Promise.resolve();
+
+      expect(emitSpy).not.toHaveBeenCalled();
+      // The same bump without the flag does emit (the first test above), so this is not vacuous.
+      expect(tx.update).toHaveBeenCalled();
+    });
+
     it('ne emituje order-ready dok druga stanica nije ready', async () => {
       const tx = makeOrderReadyTx({ otherStationStatus: 'preparing' });
       db = makeDb();
