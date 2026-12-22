@@ -66,11 +66,15 @@ export class LicenceGuard implements CanActivate {
       );
     }
     if (licence.state === 'EXPIRED') {
+      // A genuine expiry keeps its code; a block by the parent (suspended/revoked/cancelled) gets its own,
+      // so clients never promise a read-only view to a restaurant that is blocked.
+      const blocked = licence.reason !== 'expired';
       throw new HttpException(
         {
           statusCode: HttpStatus.PAYMENT_REQUIRED,
-          message: 'Licenca je istekla ili suspendovana.',
-          code: 'subscription_expired',
+          message: blocked ? 'Licenca je blokirana.' : 'Licenca je istekla.',
+          code: blocked ? 'licence_blocked' : 'subscription_expired',
+          reason: licence.reason ?? 'suspended',
         },
         HttpStatus.PAYMENT_REQUIRED
       );

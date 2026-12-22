@@ -1,10 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, count, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
-import { LicenceStateName, resolveLicence } from './licence-state.service';
+import { LicenceReason, LicenceStateName, resolveLicence } from './licence-state.service';
 
 export interface LicenceStatus {
   state: LicenceStateName;
+  /** Why the state is EXPIRED; null otherwise. Dates below are only meaningful for 'expired'. */
+  reason: LicenceReason | null;
   currentPeriodEnd: string | null;
   graceUntil: string | null;
   modules: string[];
@@ -43,8 +45,19 @@ export class LicenceStatusService {
 
     return {
       state: licence.state,
-      currentPeriodEnd: row?.currentPeriodEnd ? row.currentPeriodEnd.toISOString() : null,
-      graceUntil: row?.graceUntil ? row.graceUntil.toISOString() : null,
+      reason: licence.reason ?? null,
+      currentPeriodEnd:
+        licence.reason !== 'expired' && licence.state === 'EXPIRED'
+          ? null
+          : row?.currentPeriodEnd
+            ? row.currentPeriodEnd.toISOString()
+            : null,
+      graceUntil:
+        licence.reason !== 'expired' && licence.state === 'EXPIRED'
+          ? null
+          : row?.graceUntil
+            ? row.graceUntil.toISOString()
+            : null,
       modules: [...licence.modules],
       limits: licence.limits,
       usage: { locations, devices, users },

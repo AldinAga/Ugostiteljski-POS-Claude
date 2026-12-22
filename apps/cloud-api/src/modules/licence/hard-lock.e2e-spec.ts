@@ -148,11 +148,25 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
     expect(res.body.code).toBe('subscription_expired');
   });
 
-  it('hard-locks a suspended tenant the same way', async () => {
-    storedRow = licenceRow({ status: 'suspended' });
+  it('a genuine expiry carries reason "expired"', async () => {
+    storedRow = licenceRow({ status: 'expired' });
+    expect((await call()).body.reason).toBe('expired');
+  });
+
+  it.each(['suspended', 'revoked', 'cancelled'])(
+    'a %s tenant is blocked: 402 licence_blocked with its own reason, never subscription_expired',
+    async (status) => {
+      storedRow = licenceRow({ status });
+      const res = await call();
+      expect(res.status).toBe(402);
+      expect(res.body).toMatchObject({ code: 'licence_blocked', reason: status });
+    }
+  );
+
+  it('an unknown parent status is a block (fail closed), not an expiry', async () => {
+    storedRow = licenceRow({ status: 'frozen' });
     const res = await call();
-    expect(res.status).toBe(402);
-    expect(res.body.code).toBe('subscription_expired');
+    expect(res.body).toMatchObject({ code: 'licence_blocked', reason: 'suspended' });
   });
 
   it('hard-locks when the stored state is older than grace_until and was never refreshed (Centralni admin unreachable)', async () => {
