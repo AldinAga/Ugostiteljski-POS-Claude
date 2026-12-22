@@ -170,6 +170,9 @@ describe('SyncService', () => {
   beforeEach(async () => {
     db = {
       insert: jest.fn(),
+      // The accepted path writes the inbox row (and, for clock_skew, its audit row) in one
+      // transaction; by default the transaction body runs against this same fake.
+      transaction: jest.fn(async (fn: any) => fn(db)),
       // The order / cash session the location scope looks up: at the device's own location.
       select: jest.fn(() => ({
         from: () => ({ where: () => ({ limit: async () => [{ locationId: defaultLocation }] }) }),
