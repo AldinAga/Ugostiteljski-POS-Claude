@@ -1,14 +1,22 @@
 # KDS bez interneta: lokalna tabla i red na site-gateway-u
 
-Datum: 2026-12-22. Status: predlog za pregled (chat 3 gateway, chat 9 cloud-api, chat 13 kds-web).
-Ovaj dokument ne menja kod. Tvrdnje o postojećem kodu su pročitane u grani `master` 157a45ea, osim gde je navedena
-druga grana. Ništa nije pokrenuto; ponašanje je zaključeno iz koda.
+Datum: 2026-12-22. Status: predlog za pregled (chat 3 gateway, chat 9 cloud-api, chat 13 kds-web), sa odlukama
+vlasnika V1 do V3 (odeljak 0). Ovaj dokument ne menja kod. Tvrdnje o postojećem kodu su pročitane u `master`
+(157a45ea, zatim spojen u ovu granu kao 38ed7fb6). Ništa nije pokrenuto; ponašanje je zaključeno iz koda.
+
+## 0. Odluke vlasnika (2026-12-22, preko orkestratora)
+
+| Odluka              | Sadržaj                                                                                                                                                                                                                                                                | Gde je u dizajnu |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| V1 licenca          | "Da, samo čitanje radi." Posle PRAVOG isteka licence kuhinja i kasa vide i završavaju postojeće narudžbe; bump stavki poslatih pre isteka je dozvoljen. Nove narudžbe i izmene na kasi ostaju zaključane. Suspendovana, opozvana ili otkazana licenca: sve zaključano. | 6, 2.6, 3.3      |
+| V2 broj narudžbe    | Kuhinja vidi oblačni broj kad ga gateway zna. Do tada `L-12 · čeka oblak`. Kad oblačni broj stigne, menja se u istom redu, bez pomeranja kartice.                                                                                                                      | 2.4, 5           |
+| V3 plaćena narudžba | Plaćena narudžba ne nestaje sa table dok sve njene stavke nisu spremne ili otkazane. Plaćena stavka ne sme nestati iz kuhinje, a naplata ne sme zadržati kuvanje. Danas oblak radi suprotno (4.4).                                                                     | 2.4, 3.3, 4.4, 8 |
 
 ## 1. Kontekst, ciljevi, neciljevi
 
 ### Kako je danas
 
-Nalaz `docs/kds-gateway-cloud-outage.md` (grana `kds-offline-gateway`, commit c848fa44, još nije u masteru):
+Nalaz `docs/kds-gateway-cloud-outage.md` (sada u masteru):
 `apps/site-gateway/src/api/cloud-proxy.ts` je čist reverse proxy. `/api/backend/*` ide na `/api/v1/*` oblaka,
 `/ws/kds` ide na `/ws/kds` oblaka. Gateway nema svoju KDS tablu, keš ni red za bump. Kad oblak ne odgovara, tabla
 ostaje na ekranu (keš u localStorage, 12 h), ali nova narudžba ne stiže, a bump pada i vraća stavku na stari status.
@@ -52,7 +60,7 @@ na gateway-u. Kuhinja je samo ne vidi.
 - Provera PIN-a menadžera bez interneta (`ManagerPinDialog` u `Header.tsx` zove `/employees/verify-manager-pin`,
   poruka `PIN_CLOUD_UNREACHABLE_MESSAGE` već postoji).
 - SLA obaveštenja vlasniku (`kds.ticket_critical`) dok je net pao. Lokalna tabla boji kartice, ali ne šalje alarm.
-- Obaveštenje kasi "narudžba spremna" (`order:ready`) dok je net pao. Kasa ga dobija posle oporavka ili nikako (vidi 4.3).
+- Obaveštenje kasi "narudžba spremna" (`order:ready`) dok je net pao. Posle oporavka se šalje samo ako je bump mlađi od 120 s (3.3, tačka 5).
 - Novac, fiskalizacija, cene. KDS ništa od toga ne računa ni ne menja.
 - Više gateway-a na istoj lokaciji.
 
@@ -70,7 +78,7 @@ na gateway-u. Kuhinja je samo ne vidi.
   `deviceType = 'kds'`; drugi tip dobija 403 `KDS_DEVICE_REQUIRED`.
 - Postojeći odgovori za mrtav ili nepovezan uređaj ostaju bajt-za-bajt isti (`DEVICE_UNAUTHORIZED` 401,
   `TERMINAL_NOT_LINKED` 503, `TERMINAL_PENDING` 503), jer ih `utils/deviceRejected.ts` čita po kodu.
-- Greške lokalnih KDS ruta imaju oblik oblaka: `{ "statusCode": 409, "code": "KDS_ORDER_FINISHED", "message": "<srpski tekst>" }`.
+- Greške lokalnih KDS ruta imaju oblik oblaka: `{ "statusCode": 409, "code": "KDS_ORDER_CANCELLED", "message": "<srpski tekst>" }`.
   `licenceLockOf` i `isDeviceRejectionBody` čitaju `data.code`, pa isti oblik ne traži izmenu klijenta.
 - Uspešan lokalni upis vraća 2xx tek posle COMMIT-a u SQLite. Neuspeh upisa je 500 `KDS_LOCAL_WRITE_FAILED`, nikad 2xx.
 
@@ -83,8 +91,8 @@ Gateway uvek gradi odgovor sam:
 3. Neuspeh bez odgovora, 502/503/504 ili timeout: gradi tablu iz ogledala + lokalnih narudžbi + lokalnog sloja i
    vraća `source: 'local'`. Posle takvog neuspeha gateway 15 s ne pita oblak za tablu, da bi poll od 3 s ostao brz.
 4. Odgovor oblaka 402 (`LicenceGuard`, kod `subscription_expired` ili `no_entitlement`): gateway pamti kod u
-   `local_config` (`kds_cloud_licence_lock` + vreme), gradi tablu kao u koraku 3 i vraća 200 sa `source: 'local'` i
-   `licenceLock: 'expired' | 'none'`. Tabla tako ostaje čitljiva pod lockom (vidi 6). Zapamćen kod se briše prvim
+   `local_config` (`kds_cloud_licence_lock` + vreme prvog 402), gradi tablu kao u koraku 3 i vraća 200 sa
+   `source: 'local'` i `licenceLock` (6). Tabla tako ostaje čitljiva pod lockom. Zapamćen kod se briše prvim
    odgovorom oblaka koji nije 402.
 5. Odgovor oblaka 401/403/404 sa kodom se prosleđuje nepromenjen (to nije ispad; kds-web već zna šta da radi).
 
@@ -104,15 +112,16 @@ Primenjuje se i na oblačni i na lokalni odgovor:
 
 Odgovor je `BoardResponse` iz `apps/kds-web/src/types/kds.ts`, sa ovim opcionim poljima:
 
-| Polje                       | Tip                           | Značenje                                                                                              |
-| --------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `source`                    | `'cloud' \| 'local'`          | Odakle je osnova table. Bez polja = stari gateway ili direktan oblak, tumači se kao `'cloud'`.        |
-| `lastSyncedAt`              | `string \| null` (ISO)        | Kad je gateway poslednji put dobio tablu ove stanice od oblaka. `null` = nikad.                       |
-| `pendingSyncCount`          | `number`                      | Neisporučeni `order.*` i `kds.*` događaji ove lokacije u outbox-u.                                    |
-| `licenceLock`               | `'expired' \| 'none' \| null` | Lock koji gateway zna (hard lock gateway-a ili zapamćen 402 oblaka). `null` = gateway ne zna za lock. |
-| `BoardOrder.localOnly`      | `boolean`                     | Oblak još nema ovu narudžbu. `orderNumber` je tada `L-<local_sequence>` (vidi pitanje V2).            |
-| `BoardOrder.cancelledItems` | `CancelledBoardItem[]`        | Stavke stornirane posle slanja u kuhinju, prikazuju se 10 min.                                        |
-| `BoardItem.pendingSync`     | `boolean`                     | Lokalna promena ove stavke još nije potvrđena u oblaku.                                               |
+| Polje                           | Tip                                        | Značenje                                                                                                      |
+| ------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `source`                        | `'cloud' \| 'local'`                       | Odakle je osnova table. Bez polja = stari gateway ili direktan oblak, tumači se kao `'cloud'`.                |
+| `lastSyncedAt`                  | `string \| null` (ISO)                     | Kad je gateway poslednji put dobio tablu ove stanice od oblaka. `null` = nikad.                               |
+| `pendingSyncCount`              | `number`                                   | Neisporučeni `order.*` i `kds.*` događaji ove lokacije u outbox-u.                                            |
+| `licenceLock`                   | `'expired' \| 'none' \| 'blocked' \| null` | Lock koji gateway zna (hard lock gateway-a ili zapamćen 402 oblaka), vidi 6. `null` = gateway ne zna za lock. |
+| `BoardOrder.localOnly`          | `boolean`                                  | Oblak još nema ovu narudžbu.                                                                                  |
+| `BoardOrder.orderNumberPending` | `boolean`                                  | `true` dok gateway ne zna oblačni broj; `orderNumber` je tada `L-<local_sequence>` (V2).                      |
+| `BoardOrder.cancelledItems`     | `CancelledBoardItem[]`                     | Stavke stornirane posle slanja u kuhinju, prikazuju se 10 min.                                                |
+| `BoardItem.pendingSync`         | `boolean`                                  | Lokalna promena ove stavke još nije potvrđena u oblaku.                                                       |
 
 `CancelledBoardItem` = `BoardItem` bez `slaState`, sa `status: 'cancelled'`, `cancelledAt: string`,
 `cancelledBy: 'local' | 'cloud'`, `lastKitchenStatus: 'sent' | 'preparing' | 'ready'`. Oblak danas ovo polje
@@ -120,9 +129,19 @@ ne šalje (pitanje C9-4).
 
 Lokalno izračunata polja: `elapsedSeconds` i `slaState` po satu gateway-a i pragovima stanice iz ogledala, istom
 formulom kao `KdsService.computeSlaState`. `readyItems` sadrži stavke koje su lokalno postale `ready` pre najviše
-300 s (`RECALL_WINDOW_SECONDS` u `kds.service.ts`). Filter narudžbi je isti kao u oblaku: narudžba je na tabli dok nije
-zatvorena, stornirana ni otkazana (`BOARD_ORDER_STATUSES = ['sent','in_progress']`). Za lokalne narudžbe "zatvorena"
-znači `closed_at IS NOT NULL` (vidi pitanje V3).
+300 s (`RECALL_WINDOW_SECONDS` u `kds.service.ts`).
+
+Filter narudžbi (V3): narudžba je na tabli dok ima bar jednu stavku u `sent` ili `preparing`, ili `ready` stavku u
+prozoru od 300 s, i nije stornirana ni otkazana. Naplata (`closed`, lokalno `closed_at IS NOT NULL`) je ne skida.
+Stornirana ili otkazana narudžba odlazi sa table, a njene stavke koje su bile u radu idu u `cancelledItems`. Oblak
+danas filtrira po statusu narudžbe (`BOARD_ORDER_STATUSES = ['sent','in_progress']`) i skida plaćenu narudžbu; predlog
+izmene je u 4.4.
+
+Broj narudžbe (V2): `orderNumber` je oblačni broj čim ga gateway zna (iz `boards` ogledala po `orderId`, posle
+primene `order.created.offline`). Do tada je `L-<local_sequence>` sa `orderNumberPending: true`. Kartica se
+identifikuje i sortira po `orderId` i vremenu slanja, nikad po broju, pa zamena broja ne pomera karticu. To važi
+samo ako oblak čuva stvarno vreme slanja (3.3, pravilo o `occurredAt`); sa vremenom sinhronizacije bi kartica
+skočila na kraj reda.
 
 Polja koja lokalno nisu poznata: `tableName` i `areaName` dolaze iz ogledala stolova (3.4); bez ogledala su `null`.
 `guestCount` i `note` dolaze iz `local_orders`. `variantName`, `seatNumber`, `course`, `displayOrder` su `null` za
@@ -160,16 +179,17 @@ gateway umesto njega koristi broj recall-ova te stavke (`kds_item_state.recall_c
 
 Odgovori:
 
-| Slučaj                                                             | Status | Telo                                                                                                             |
-| ------------------------------------------------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------- |
-| Novi bump primljen                                                 | 202    | `{ itemId, orderId, status, pendingSync: true, source: 'local', clientSeq, replayed: false, licenceLock: null }` |
-| Isti ključ ponovo (retry)                                          | 202    | isto telo kao prvi put, `replayed: true`, bez novog outbox reda                                                  |
-| Stavka već u cilju ili dalje (drugi ekran je pretekao)             | 200    | `{ ..., status: <trenutni>, replayed: false, noop: true }`, bez outbox reda                                      |
-| Prelaz unazad ili nepoznat                                         | 400    | `KDS_TRANSITION_NOT_ALLOWED`                                                                                     |
-| Stavka ili narudžba ne postoji, ili je drugog tenanta ili lokacije | 404    | `KDS_ITEM_NOT_FOUND`                                                                                             |
-| Narudžba zatvorena, stornirana ili otkazana; stavka stornirana     | 409    | `KDS_ORDER_FINISHED` ili `KDS_ITEM_CANCELLED`                                                                    |
-| Licencni lock (vidi 6)                                             | 402    | `{ statusCode: 402, code: 'subscription_expired' \| 'no_entitlement', message }`                                 |
-| Upis u SQLite pao                                                  | 500    | `KDS_LOCAL_WRITE_FAILED`                                                                                         |
+| Slučaj                                                                                 | Status | Telo                                                                                                             |
+| -------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------- |
+| Novi bump primljen                                                                     | 202    | `{ itemId, orderId, status, pendingSync: true, source: 'local', clientSeq, replayed: false, licenceLock: null }` |
+| Isti ključ ponovo (retry)                                                              | 202    | isto telo kao prvi put, `replayed: true`, bez novog outbox reda                                                  |
+| Stavka već u cilju ili dalje (drugi ekran je pretekao)                                 | 200    | `{ ..., status: <trenutni>, replayed: false, noop: true }`, bez outbox reda                                      |
+| Prelaz unazad ili nepoznat                                                             | 400    | `KDS_TRANSITION_NOT_ALLOWED`                                                                                     |
+| Stavka ili narudžba ne postoji, ili je drugog tenanta ili lokacije                     | 404    | `KDS_ITEM_NOT_FOUND`                                                                                             |
+| Narudžba stornirana ili otkazana; stavka stornirana (plaćena narudžba NIJE greška, V3) | 409    | `KDS_ORDER_CANCELLED` ili `KDS_ITEM_CANCELLED`                                                                   |
+| Licenca: pravi istek, stavka poslata pre isteka (V1)                                   | 202    | kao novi bump, `licenceLock: 'expired'`                                                                          |
+| Licenca: stavka poslata posle isteka, nema licence, ili blokirana                      | 402    | `{ statusCode: 402, code: 'subscription_expired' \| 'no_entitlement' \| 'licence_blocked', message }`            |
+| Upis u SQLite pao                                                                      | 500    | `KDS_LOCAL_WRITE_FAILED`                                                                                         |
 
 `expectedRevision` se prihvata i ignoriše: gateway nema reviziju narudžbe, a događaj ga ne prenosi, da oblak ne
 bi vratio 409 iz `bumpRevision`. `employeeId` je samo podatak; ovlašćenje je uređaj.
@@ -188,7 +208,7 @@ Do faze 3 gateway ovu rutu prosleđuje oblaku kao danas. Bez interneta kds-web p
 
 U fazi 3 gateway ima istu rutu, sa istim pravilom izvora kao 2.2. Ogledala tabli ne mogu da posluže kao osnova:
 `getBoard` vraća `ready` stavke samo 300 s, a `getExpo` računa iz ticketa koji su `ready` i duže. Zato
-`/sync/kds/boards` (3.3, tačka 6) vraća i rezultat `getExpo` za lokaciju, a gateway ga čuva kao `expo` ogledalo.
+`/sync/kds/boards` (3.3, tačka 8) vraća i rezultat `getExpo` za lokaciju, a gateway ga čuva kao `expo` ogledalo.
 
 Lokalni odgovor = `expo` ogledalo, izmenjeno lokalnim bump-ovima, plus narudžbe koje oblak još nema. Gateway nema
 tickete, pa za lokalne narudžbe "ticket" znači skup stavki jedne narudžbe poslatih na jednu stanicu istim
@@ -202,7 +222,7 @@ tickete, pa za lokalne narudžbe "ticket" znači skup stavki jedne narudžbe pos
 | `ExpoStation.readyAt`                  | iz ogledala; lokalni bump koji završi stanicu upisuje svoje `ready_at`    | najkasniji `ready_at` stavki kad je stanica cela `ready`, inače `null`                                                          |
 | `ExpoOrder.overallState`               | ponovo izvedeno ako se promenila neka stanica                             | izvedeno; nalepnice iz `OVERALL_STATE_LABELS`                                                                                   |
 | `ExpoOrder.allReady`, `allReadyAt`     | isto kao `getExpo`: `ready` ili `completed`; najkasniji `readyAt` stanica | isto                                                                                                                            |
-| `orderNumber`, `tableName`, `areaName` | iz ogledala                                                               | `L-<local_sequence>`, sto i zona iz `mirror` ogledala                                                                           |
+| `orderNumber`, `tableName`, `areaName` | iz ogledala                                                               | broj po pravilu V2 (2.4), sto i zona iz `mirror` ogledala                                                                       |
 
 `completed` se lokalno nikad ne proizvodi (ni oblak danas nema prelaz u `completed`). `cancelled` stanica znači da su
 sve njene stavke stornirane. Odgovor nosi `source`, `lastSyncedAt` i `licenceLock` na korenu, kao tabla.
@@ -294,32 +314,56 @@ ready), `recalledAt` i `reason`. Oblak deduplikuje po `eventId`; `dedupeKey` slu
 
 1. Dva handlera u `SyncService.applyEvent`: `kds.item_bumped.offline` i `kds.item_recalled.offline`. Oba prolaze kroz
    `assertEventInDeviceLocation` (payload `locationId` i lokacija narudžbe moraju biti lokacija uređaja).
-2. Bump handler ne sme samo da pozove `KdsService.bumpItem`, jer on danas baca 400 na zatvorenu narudžbu i na prelaz
-   unazad, a 400 u omotaču ide u dead-letter. Pravila:
-   - narudžba ne postoji → `NotFoundException` (404, outbox ponavlja; čeka `order.created.offline`);
-   - stavka narudžbe postoji, ticket stavka ne postoji, a `order_items.status` je još `pending` → 404 (čeka
-     `order.sent_to_kitchen.offline`);
-   - stavka nije rutirana ni na jednu stanicu (ticket stavka ne postoji, `order_items.status` nije `pending`) →
-     zabeleženo odbijanje `KDS_ITEM_NOT_ROUTED` (200 `rejected` preko `recordRejectedEvent`, bez dead-letter-a);
-   - narudžba `closed`/`voided`/`cancelled` → zabeleženo odbijanje `KDS_ORDER_FINISHED`;
-   - ticket stavka `cancelled` → zabeleženo odbijanje `KDS_ITEM_CANCELLED`;
-   - oblak je već u cilju ili dalje (`ready` za cilj `preparing`) → prihvaćeno, bez promene (no-op);
-   - inače primeni prelaz sa `startedAt`/`readyAt` = `bumpedAt` iz payload-a, ne trenutno vreme;
-   - nikad ne prosleđuje `expectedRevision`.
-3. Recall handler: primeni `ready → preparing` samo ako je ticket stavka u oblaku `ready`; inače zabeleženo
-   odbijanje `KDS_RECALL_NOT_READY`. Prozor od 300 s je proveren na gateway-u u trenutku recall-a. `recallItem` danas
-   ne proverava prozor (samo briše `readyAt`), pa ga handler ne sme dodati prema vremenu sinhronizacije.
-4. `applyOrderSentToKitchenOffline` treba da koristi `parseEventTime(dto.occurredAt)` za `sentAt`/`queuedAt`, da
-   vreme čekanja i statistika odgovaraju stvarnosti.
-5. Posledice sinhronizacije sa zakašnjenjem:
-   - `notifyOrderReady` (`order:ready` kasi) se ne šalje kad je `bumpedAt` stariji od 120 s;
-   - ticket napravljen iz offline događaja sa `sentAt` starijim od kritičnog praga dobija `slaAlertLevel` marker pri
-     kreiranju, da `claimAndRaiseCriticalCrossings` ne pošalje lažne alarme za već skuvanu hranu.
-6. Novi endpoint za ogledalo, sa `SyncDeviceAuthGuard`, lokacija iz uređaja, svaki upit filtriran po tenantu:
+2. Neispravan prelaz se ignoriše ili kompenzuje uz audit zapis. Nikad dead-letter, nikad poslovni izuzetak (rizik 1).
+   Handler zato ne sme samo da pozove `KdsService.bumpItem`: on danas baca 400 na zatvorenu narudžbu i na prelaz
+   unazad, a 400 u omotaču ide u dead-letter. Handler čita stanje u istoj transakciji i bira red iz tabele:
+
+   | Stanje u oblaku pri primeni                                         | Akcija                                                                      | Odgovor `/sync/events` | Audit `reason`        |
+   | ------------------------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------- | --------------------- |
+   | narudžba ili ticket stavka još ne postoji, `bumpedAt` mlađi od 24 h | čekaj: `NotFoundException` (ovo je redosled, ne odbijanje; outbox ponavlja) | 404                    | -                     |
+   | isto, `bumpedAt` stariji od 24 h                                    | ignoriši                                                                    | 200 `ignored`          | `KDS_TARGET_MISSING`  |
+   | stavka poslata, a nije rutirana ni na jednu stanicu                 | ignoriši                                                                    | 200 `ignored`          | `KDS_ITEM_NOT_ROUTED` |
+   | narudžba `voided` ili `cancelled`                                   | ignoriši; kuhinjski rad ostaje zabeležen                                    | 200 `ignored`          | `KDS_ORDER_CANCELLED` |
+   | ticket stavka `cancelled`                                           | ignoriši; kuhinjski rad ostaje zabeležen                                    | 200 `ignored`          | `KDS_ITEM_CANCELLED`  |
+   | oblak je već u cilju ili dalje (prelaz bi bio unazad ili isti)      | ignoriši (najdalje stanje pobeđuje)                                         | 200 `ignored`          | `KDS_SUPERSEDED`      |
+   | narudžba `closed` (plaćena), stavka aktivna                         | primeni (V3); status, iznos i plaćanja narudžbe se ne menjaju               | 200 `accepted`         | -                     |
+   | ostalo                                                              | primeni sa `startedAt`/`readyAt` = `bumpedAt`                               | 200 `accepted`         | -                     |
+   | `bumpedAt` više od 60 s u budućnosti po satu oblaka                 | primeni sa `bumpedAt` = sada                                                | 200 `accepted`         | `KDS_CLOCK_SKEW`      |
+
+   Jedino pravo odbijanje ostaje bezbednosno: lokacija događaja ili narudžbe nije lokacija uređaja →
+   `refuseEvent` 422 (`SYNC_EVENT_LOCATION_MISMATCH`), kao za sve `order.*` događaje. Neočekivana greška baze je 5xx i
+   outbox je ponavlja. `expectedRevision` se nikad ne prosleđuje.
+
+   Šta se audit-uje (svaki `ignored` red, i `KDS_CLOCK_SKEW`): u istoj transakciji red u `sync_inbox_events` (pa je
+   ponovna isporuka `duplicate`) i red u `audit_logs` sa `actorType: 'device'`, `actorId` = uređaj,
+   `action: 'kds.offline_event_ignored'`, `resourceType: 'order_item'`, `resourceId` = itemId, a u `metadata`:
+   `eventId`, `eventType`, `reason`, `cloudStatus` (status stavke i narudžbe u oblaku), `eventToStatus`, `bumpedAt`,
+   `dedupeKey`, `terminalId`, `employeeId`. "Kompenzacija" znači tačno ovo: zapis koji menadžer vidi (npr. kuhinja je
+   skuvala stavku otkazane narudžbe). Otpis robe i zalihe se ovde ne menjaju. Odgovor `ignored` je novi status pored
+   `accepted`/`duplicate`/`rejected`; outbox ga tretira kao isporuku (svaki 2xx).
+
+3. Recall handler, isti obrazac: primeni `ready → preparing` samo ako je ticket stavka u oblaku `ready`; inače
+   `ignored` sa `KDS_RECALL_NOT_READY`. Prozor od 300 s je proveren na gateway-u u trenutku recall-a. `recallItem`
+   danas ne proverava prozor (samo briše `readyAt`), pa ga handler ne sme dodati prema vremenu sinhronizacije.
+4. SLA po vremenu događaja, ne sinhronizacije (rizik 2):
+   - `applyOrderSentToKitchenOffline` koristi `parseEventTime(dto.occurredAt)` za `sentAt`/`queuedAt` ticketa;
+   - bump koristi `bumpedAt` za `startedAt`/`readyAt`, recall `recalledAt`;
+   - `elapsedSeconds`, `slaState` i statistika se računaju iz tih vremena.
+5. Nikad obaveštenje za zastareo događaj. Prag `KDS_STALE_EVENT_SECONDS = 120`:
+   - `notifyOrderReady` (`order:ready` kasi) se ne šalje kad je `bumpedAt` stariji od praga;
+   - `raiseTicketCriticalRecovered` se ne šalje za bump stariji od praga;
+   - ticket napravljen iz offline događaja čiji je `sentAt` stariji od praga dobija `slaAlertLevel` marker pri
+     kreiranju, pa ga `claimAndRaiseCriticalCrossings` nikad ne prijavi;
+   - preskočeno obaveštenje se ne gubi bez traga: `audit_logs` red `kds.offline_notification_suppressed`.
+6. V3 u oblaku (4.4): tabla i Expo ne skidaju plaćenu narudžbu, `bumpItem` i `recallItem` rade na `closed`
+   narudžbi. Stornirana i otkazana ostaju zaključane.
+7. V1 u oblaku (6): pod pravim istekom `PATCH /kds/items/:id/bump` i `.../recall` rade za stavke čiji je ticket
+   poslat pre isteka. Faza 2, osim ako je jeftino uz tačku 6.
+8. Novi endpoint za ogledalo, sa `SyncDeviceAuthGuard`, lokacija iz uređaja, svaki upit filtriran po tenantu:
    - `GET /api/v1/sync/kds/mirror` → `{ fetchedAt, stations: [{ id, code, name, isActive, displayOrder, slaWarningSeconds, slaCriticalSeconds }], tables: [{ id, name, number, areaId }], areas: [{ id, name }], productRouting: [{ productId, kitchenStation }] }`;
    - `GET /api/v1/sync/kds/boards` → `{ fetchedAt, boards: { [stationId]: BoardResponse }, expo: ExpoResponse }` za
      sve aktivne stanice lokacije, istom logikom kao `getBoard` i `getExpo`, bez pokretanja SLA alarma.
-7. Testovi u `sync.service.spec.ts` za svako pravilo iz tačke 2 i 3, plus test na pravom Postgresu (`test:postgres`)
+9. Testovi u `sync.service.spec.ts` za svaki red tabele iz tačke 2, za tačke 3 do 5 i za audit red, plus test na pravom Postgresu (`test:postgres`)
    da ponovljen `eventId` ne primenjuje prelaz dvaput.
 
 ### 3.4 Šta chat 3 (gateway) mora da isporuči
@@ -329,20 +373,21 @@ ready), `recalledAt` i `reason`. Oblak deduplikuje po `eventId`; `dedupeKey` slu
    - `kds_item_state` (tenant_id, location_id, order_id, item_id, station_id, status `sent|preparing|ready|cancelled`,
      sent_at, started_at, ready_at, cancelled_at, cancelled_by, recall_count, updated_at), PK (tenant_id, item_id);
    - `kds_bump_log` (id, tenant_id, location_id, device_id, order_id, item_id, kind `bump|recall`, from_status,
-     to_status, client_seq, employee_id, outbox_id, created_at, sync_result `accepted|duplicate|rejected|dead_lettered`,
+     to_status, client_seq, employee_id, outbox_id, created_at, sync_result `accepted|duplicate|ignored|dead_lettered`,
      sync_reason, synced_at), UNIQUE (tenant_id, device_id, item_id, to_status, client_seq);
    - kolona `sent_at` u `local_order_items`, postavljena u `sendToKitchen`.
 2. Puni ogledalo dok je oblak dostupan: `mirror` na startu i na 5 min, `boards` na 10 s.
 3. Rutiranje lokalnih stavki: `local_order_items.kitchen_station` ako postoji, inače `productRouting` iz ogledala,
    inače stavka nije na tabli (isto kao oblak za stavku bez stanice). Broj nerutiranih stavki ide na admin stranu.
 4. Rute iz 2.4 do 2.9, lokalni WS i lokalni ws-ticket.
-5. `OutboxWorker` posle 2xx upisuje `status` i razlog iz tela (`accepted`/`duplicate`/`rejected`) u
+5. `OutboxWorker` posle 2xx upisuje `status` i razlog iz tela (`accepted`/`duplicate`/`ignored`) u
    `kds_bump_log.sync_result`. Danas worker samo označava red isporučenim; ne čuva telo (proveriti u
    `outbox-worker.ts`).
 6. `LocalOrderService.markStale` dead-letter-uje neisporučene događaje sa `aggregate_type = 'order'` narudžbe koju
-   oblak javi kao završenu, sa razlogom `račun zatvoren u oblaku`. `kds_item` događaji te narudžbe nisu pokriveni:
-   markStale treba da dead-letter-uje i njih (preko `kds_bump_log.order_id`) i u istoj transakciji upiše
-   `cancelled_by = 'cloud'` u `kds_item_state`, da kartica ostane vidljiva 10 min.
+   oblak javi kao završenu, sa razlogom `račun zatvoren u oblaku`. `kds_item` događaji te narudžbe nisu pokriveni.
+   Za `voided`/`cancelled` markStale treba da dead-letter-uje i njih (preko `kds_bump_log.order_id`) i u istoj
+   transakciji upiše `cancelled_by = 'cloud'` u `kds_item_state`, da kartica ostane vidljiva 10 min. Za `closed`
+   (plaćeno) `kds_item` događaji ostaju u redu i stavke ostaju na tabli (V3, 4.4).
 7. Kad `order.created.offline`, `order.item_added.offline` ili `order.sent_to_kitchen.offline` neke narudžbe ode u
    dead-letter, njeni `kds_item` događaji bi dobijali 404 zauvek. Gateway ih u istoj transakciji dead-letter-uje sa
    razlogom `KDS_PREREQUISITE_DEAD_LETTERED`; operater ih vraća u red zajedno sa preduslovom.
@@ -382,8 +427,8 @@ Redosled: `sent (0) < preparing (1) < ready (2)`. `cancelled` je završno stanje
 | Dva ekrana iste stanice, oba preko gateway-a                                            | uslovni UPDATE u SQLite; drugi dobija 200 `noop` ili 400                                                                    | stavka na trenutnom statusu                           |
 | Bump lokalno, a oblak je u međuvremenu dobio bump sa sesije koja ne ide preko gateway-a | najdalje stanje; oblak dalje → no-op                                                                                        | posle oporavka tabla oblaka                           |
 | Storno stavke na kasi (preko gateway-a) dok kuhinja kuva                                | lokalno odmah `cancelled`; oblak dobija `order.item_voided.offline`                                                         | crvena traka "Stornirano" 10 min                      |
-| Storno ili otkaz u back-office-u dok je net pao, kuhinja već kuva                       | sync: `KDS_ITEM_CANCELLED` / `KDS_ORDER_FINISHED` zabeleženo; `markStale` za lokalne narudžbe                               | kartica "Otkazano u oblaku" 10 min, posle oporavka    |
-| Narudžba plaćena i zatvorena na kasi pre nego što je kuhinja završila                   | parity sa oblakom: zatvorena narudžba nestaje sa table (pitanje V3)                                                         | kartica nestaje                                       |
+| Storno ili otkaz u back-office-u dok je net pao, kuhinja već kuva                       | sync: `ignored` + audit `KDS_ITEM_CANCELLED` / `KDS_ORDER_CANCELLED`; `markStale` za lokalne narudžbe                       | kartica "Otkazano u oblaku" 10 min, posle oporavka    |
+| Narudžba plaćena i zatvorena na kasi pre nego što je kuhinja završila                   | V3: ostaje na tabli dok sve stavke nisu `ready` ili otkazane; bump se primenjuje i lokalno i u oblaku                       | kartica ostaje, bez zvuka "uklonjeno"                 |
 | Bump stigne u oblak pre `order.sent_to_kitchen.offline`                                 | moguće (poseban agregat `kds_item`); oblak vraća 404, outbox ponavlja dok slanje ne stigne                                  | ništa                                                 |
 | Recall posle ready koji je oblak već video sa drugog mesta                              | recall pobeđuje (izričita radnja), samo ako je u oblaku `ready`                                                             | stavka nazad u radu                                   |
 | Količina promenjena u oblaku dok je net pao                                             | oblak pobeđuje; lokalna tabla do oporavka pokazuje staru količinu                                                           | nova količina posle oporavka (bez isticanja u fazi 1) |
@@ -393,8 +438,51 @@ Redosled: `sent (0) < preparing (1) < ready (2)`. `cancelled` je završno stanje
 
 Za lokalne narudžbe: postojeća putanja `GET /orders/open` + `markStale`, i `boards` ogledalo. Za narudžbe nastale u
 oblaku: kad narudžba sa lokalnim stanjem `preparing`/`ready` nestane iz `boards`, gateway pita postojeći
-`GET /sync/orders/:orderId/snapshot`. `closed`/`voided`/`cancelled` → `cancelled_by = 'cloud'` samo za `voided` i
-`cancelled`; za `closed` kartica nestaje bez trake (plaćeno).
+`GET /sync/orders/:orderId/snapshot`. `voided`/`cancelled` → `cancelled_by = 'cloud'` i traka 10 min. `closed` ne
+znači otkaz (V3): stavke ostaju na lokalnoj tabli dok ih kuhinja ne završi.
+
+`markStale` danas tretira `closed` iz oblaka kao "završeno" i dead-letter-uje neisporučene događaje (`order-routes.ts`,
+`isFinishedInCloud`). Za KDS chat 3 mora da razdvoji: plaćen račun se više ne nudi kasi, ali njegovi `kds_item`
+događaji ostaju u redu i stavke ostaju na tabli. Dead-letter `kds_item` događaja važi samo za `voided`/`cancelled`.
+
+### 4.4 Plaćena narudžba ostaje u kuhinji (V3)
+
+Danas u oblaku, pročitano u kodu:
+
+- puna naplata zatvara narudžbu: `PaymentService` poziva `closeOrderIfFullyPaid`, status postaje `closed`;
+- `getBoard` i `getExpo` uzimaju samo narudžbe sa statusom iz `BOARD_ORDER_STATUSES = ['sent','in_progress']`, pa
+  plaćena narudžba odmah nestaje sa table i sa Expo-a, i kad stavke još nisu skuvane;
+- `bumpItem` i `recallItem` bacaju 400 za `closed`/`voided`/`cancelled`, pa kuvar ne može ni da je završi.
+
+To je suprotno odluci V3. Predlog izmene za chat 9:
+
+1. Tablu i Expo određuje stanje ticket stavki, ne status narudžbe. Narudžba je vidljiva ako ima ticket stavku u
+   `queued`/`preparing` ili `ready` u prozoru od 300 s, i status narudžbe NIJE `voided`/`cancelled`. `closed`,
+   `ready`, `served` je ne skidaju.
+2. Granica, da se ne vrate stare narudžbe: ticket `sentAt` u poslednjih 12 h (isto koliko kds-web čuva keš). Bez
+   granice bi se na tablu vratila svaka ranije plaćena narudžba čije stavke nikad nisu bump-ovane (rizik 6).
+3. `bumpItem`/`recallItem` dozvoljavaju `closed`; i dalje odbijaju `voided`/`cancelled`.
+4. Bump na plaćenoj narudžbi ne menja `orders.status`, iznose ni plaćanja. Menja ticket stavku, `order_items.status`,
+   istoriju i `orders.revision` (kao danas). Chat 9 proverava da `recordItemTransition` i `bumpRevision` ne diraju
+   zatvoren račun na drugi način (C9-7).
+5. Gateway primenjuje isto pravilo na lokalnu tablu (2.4), a sync handler primenjuje bump na `closed` (3.3).
+
+Test koji dokazuje V3, po slojevima:
+
+- Oblak (jest + `test:postgres`):
+  1. narudžba sa dve stavke poslatim u kuhinju, puna naplata → status `closed`;
+  2. `getBoard` i `getExpo` i dalje vraćaju narudžbu sa obe stavke;
+  3. bump obe na `ready` uspeva; `orders.status` ostaje `closed`, zbir plaćanja i `totalMinor` nepromenjeni;
+  4. posle 300 s (lažni sat) narudžba nestaje sa table;
+  5. storno narudžbe umesto naplate → nestaje odmah, bump vraća 400;
+  6. plaćena narudžba starija od 12 h sa `queued` stavkom se ne vraća;
+  7. mutacija: vratiti stari filter `BOARD_ORDER_STATUSES` → koraci 2 i 3 padaju.
+- Sync: `kds.item_bumped.offline` na `closed` narudžbi → `accepted`, prelaz primenjen.
+- Gateway (vitest, SQLite): lokalna narudžba sa `closed_at` i stavkama u `sent` ostaje na lokalnoj tabli; bump
+  prolazi; `markStale` sa `closed` iz oblaka ne dead-letter-uje `kds_item` događaje.
+- kds-web (vitest e2e po uzoru na `gatewayCloudOutage.e2e.test.tsx`): tabla sa narudžbom, pa ista tabla sa
+  `status: 'closed'` → kartica ostaje, nema `kds:board-changed` sa `removedCount > 0` (nema zvuka), bump radi.
+- Staging (faza 4): kasa naplati pre nego što kuhinja završi, sa netom i bez neta → kartica ostaje do `ready`.
 
 ## 5. Šta se menja u kds-web-u (chat 13, opis bez koda)
 
@@ -410,7 +498,15 @@ oblaku: kad narudžba sa lokalnim stanjem `preparing`/`ready` nestane iz `boards
   - nova mapa `queuedBumps` (itemId → cilj, vreme): `setBoard` drži lokalni cilj dok tabla ne pokaže isti ili dalji
     status, dok stavka ne nestane ili najviše 10 min. To pokriva prozor od oko 1 s u kome WS snimak oblaka još nema
     bump koji je u outbox-u;
-  - tekstovi za `KDS_ORDER_FINISHED`, `KDS_ITEM_CANCELLED`, `KDS_RECALL_WINDOW_CLOSED`, `KDS_LOCAL_WRITE_FAILED`.
+  - tekstovi za `KDS_ORDER_CANCELLED`, `KDS_ITEM_CANCELLED`, `KDS_RECALL_WINDOW_CLOSED`, `KDS_LOCAL_WRITE_FAILED`;
+  - `utils/licenceLock.ts`: novi kod `licence_blocked` → `LicenceLock` `'blocked'`, tekst "Licenca je blokirana
+    (suspendovana ili opozvana). Sve je zaključano. Obratite se podršci."; za `'expired'` tekst dobija rečenicu
+    "Postojeće narudžbe možete završiti." (V1). Dugmad za bump danas ne zavise od locka (`Station.tsx` koristi
+    `licenceLocked` samo za baner i stanje praznog ekrana), pa tu nema izmene;
+  - V2: kartica sa `orderNumberPending` prikazuje `L-12 · čeka oblak`. React ključ kartice ostaje `orderId`, pa
+    zamena broja menja tekst u istom redu. `sortOrders` ne gleda broj;
+  - V3: `setBoard` već broji uklonjene narudžbe po `orderId`; plaćena narudžba ostaje u odgovoru, pa nema zvuka
+    "uklonjeno". Nije potrebna izmena koda, samo test (4.4).
 - `hooks/useBoardSync.ts`: `source: 'local'` je živa tabla. Ne postavlja grešku, ne pali alarm prekida veze, poll ostaje
   na `autoRefreshInterval` dok WS radi. Opšti tekst "Nije moguće učitati narudžbe" postaje `cloudFailureMessage`,
   kao na Expo-u (sitnica iz nalaza o ispadu).
@@ -437,18 +533,30 @@ oblaku: kad narudžba sa lokalnim stanjem `preparing`/`ready` nestane iz `boards
   kds-web pod 402 oblaka zadržava samo ono što je već na ekranu; sa ovim dizajnom vidi i nove narudžbe sa kase, ako
   ih kasa uopšte može da napravi (`POST /orders` je pod hard lock-om gateway-a zaključan).
 - Danas gateway pod svojim lockom odgovara 423 `Locked` na svaki ne-GET zahtev van liste, pa i na proxy-jevan bump.
-  kds-web prepoznaje samo 402 sa kodom (`licenceLockOf`), pa 423 tretira kao običnu grešku. Lokalne KDS rute zato pod
-  lockom odgovaraju 402. Mapiranje `reasonCode` hard lock-a (vrednosti pročitane u `hard-lock.ts`):
-  `ENTITLEMENT_MISSING` → `no_entitlement`; `ENTITLEMENT_EXPIRED`, `ENTITLEMENT_SUSPENDED`, `INSTALLATION_REVOKED`,
-  `CLOCK_TAMPER_SUSPECTED` i svaka nova vrednost → `subscription_expired`. Za zapamćen 402 oblaka kod se prenosi kakav
-  je stigao.
-- Politika za fazu 1: bump i recall pod lockom su odbijeni (402). To je isto ponašanje kao kod oblaka danas
-  (`LicenceGuard` vraća 402 na `PATCH /kds/items/:id/bump`).
-- `/sync/events` je `@SkipAuth()`, pa ga `LicenceGuard` preskače. Bump primljen pre locka zato stiže u oblak i posle
-  isteka licence. To je namerno: radnja je prihvaćena dok je licenca važila.
-- Predlog za vlasnika (V1): dozvoliti bump i recall pod lockom za stavke poslate pre `lockedAt`. Nove narudžbe su
-  ionako zaključane (`POST /orders` nije na listi), pa je sve na tabli prihvaćeno pre locka, a hrana koja se kuva
-  treba da se završi. Ako vlasnik prihvati, isto pravilo treba i u oblaku.
+  kds-web prepoznaje samo 402 sa kodom (`licenceLockOf`), pa 423 tretira kao običnu grešku. Lokalne KDS rute zato
+  odgovaraju 402 sa kodom koji kds-web čita.
+- Politika (V1, odluka vlasnika). Samo PRAVI istek dozvoljava završavanje; sve ostalo zaključava i bump:
+
+  | Izvor               | Razlog                                                                                         | `licenceLock` | Čitanje   | Bump/recall                                                            |
+  | ------------------- | ---------------------------------------------------------------------------------------------- | ------------- | --------- | ---------------------------------------------------------------------- |
+  | hard lock gateway-a | `ENTITLEMENT_EXPIRED`                                                                          | `'expired'`   | da        | da, za stavke poslate pre `lockedAt`; inače 402 `subscription_expired` |
+  | hard lock gateway-a | `ENTITLEMENT_MISSING`                                                                          | `'none'`      | da        | 402 `no_entitlement`                                                   |
+  | hard lock gateway-a | `ENTITLEMENT_SUSPENDED`, `INSTALLATION_REVOKED`, `CLOCK_TAMPER_SUSPECTED`, svaka nova vrednost | `'blocked'`   | da (C3-3) | 402 `licence_blocked`                                                  |
+  | zapamćen 402 oblaka | `subscription_expired`                                                                         | `'expired'`   | da        | da, za stavke koje su na tabli pre prvog zapamćenog 402; inače 402     |
+  | zapamćen 402 oblaka | `no_entitlement`                                                                               | `'none'`      | da        | 402 `no_entitlement`                                                   |
+
+  Kod `reasonCode` vrednosti pročitane su u `hard-lock.ts`. Oblak danas ima samo `subscription_expired` i
+  `no_entitlement` i ne razlikuje suspendovanu ili otkazanu licencu od isteka (C9-5).
+
+- "Poslato pre `lockedAt`": `lockedAt` je donja granica početka locka (ugovor u `HardLockState`). Stavka se računa
+  kao poslata pre locka samo kad je `sent_at + 1 s < lockedAt`; bez `lockedAt` bump je odbijen. Za stavke iz oblaka
+  važi `sentAt` iz ogledala. Nove narudžbe ionako ne nastaju pod hard lock-om (`POST /orders` nije na listi), pa u
+  praksi to su sve stavke na tabli.
+- Kad važi stroži od dva locka, gateway prijavljuje stroži (`blocked` > `none` > `expired`).
+- `/sync/events` je `@SkipAuth()`, pa ga `LicenceGuard` preskače. Bump primljen pre locka, ili dozvoljen pod pravim
+  istekom, stiže u oblak i posle isteka. To je namerno: radnja je dozvoljena po ovoj politici.
+- Oblak treba da sledi isto pravilo za `PATCH /kds/items/:id/bump` i `.../recall` (3.3, tačka 7). Do tada kds-web koji
+  ide direktno u oblak (bez gateway-a) i dalje dobija 402 za bump pod istekom. Faza 2, osim ako je jeftino ranije.
 
 ## 7. Bezbednost, tenant izolacija, novac
 
@@ -467,15 +575,16 @@ oblaku: kad narudžba sa lokalnim stanjem `preparing`/`ready` nestane iz `boards
 
 ## 8. Faze i testovi
 
-| Faza | Ko          | Isporuka                                                                                                                            | Zavisi od  |
-| ---- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| 0    | svi         | pregled ovog dokumenta, zamrzavanje polja, kodova i payload-a                                                                       | -          |
-| 1    | chat 9      | handleri `kds.*.offline`, pravila 3.3, `occurredAt` za `sentAt`, gašenje zakasnelih alarma, `/sync/kds/mirror` i `/sync/kds/boards` | 0          |
-| 1    | chat 13     | kds-web čita opciona polja, `clientSeq`, `queuedBumps`, 202, UI oznake; radi i sa starim gateway-om                                 | 0          |
-| 2    | chat 3      | SQLite tabele, ogledalo, lokalni sloj, rute 2.4 do 2.7, outbox događaji, 402 pod lockom                                             | 1 (chat 9) |
-| 2    | chat 3      | lokalni `/ws/kds` i lokalni ws-ticket, prebacivanje režima                                                                          | 2          |
-| 3    | chat 3 + 13 | Expo lokalno, `cancelledItems` za otkaze iz oblaka                                                                                  | 2          |
-| 4    | chat 13     | vežba ispada na NAS stagingu sa pravim gateway-om i kasom                                                                           | 3          |
+| Faza | Ko          | Isporuka                                                                                                                                                                                         | Zavisi od  |
+| ---- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
+| 0    | svi         | pregled ovog dokumenta, zamrzavanje polja, kodova i payload-a                                                                                                                                    | -          |
+| 1    | chat 9      | V3 u oblaku (4.4) sa testom; handleri `kds.*.offline` po tabeli 3.3 (ignoriši + audit); `occurredAt`/`bumpedAt` za vremena; prag zastarelih obaveštenja; `/sync/kds/mirror` i `/sync/kds/boards` | 0          |
+| 1    | chat 13     | kds-web čita opciona polja, `clientSeq`, `queuedBumps`, 202, `licence_blocked`, V2 oznaka broja, V3 test, UI oznake; radi i sa starim gateway-om                                                 | 0          |
+| 2    | chat 3      | SQLite tabele, ogledalo, lokalni sloj, rute 2.4 do 2.7, outbox događaji, politika licence V1, V3 na lokalnoj tabli i u `markStale`, V2 zamena broja                                              | 1 (chat 9) |
+| 2    | chat 3      | lokalni `/ws/kds` i lokalni ws-ticket, prebacivanje režima                                                                                                                                       | 2          |
+| 2    | chat 9      | V1 u oblaku: bump/recall pod pravim istekom za stavke poslate pre isteka (ranije ako je jeftino)                                                                                                 | 1          |
+| 3    | chat 3 + 13 | Expo lokalno, `cancelledItems` za otkaze iz oblaka                                                                                                                                               | 2          |
+| 4    | chat 13     | vežba ispada na NAS stagingu sa pravim gateway-om i kasom                                                                                                                                        | 3          |
 
 Testovi koje svaka strana isporučuje:
 
@@ -486,20 +595,28 @@ Testovi koje svaka strana isporučuje:
   - dva ekrana, jedan uslovni UPDATE pobeđuje;
   - izolacija: obrisati `tenant_id` filter i dokazati da test pada; isto za `location_id`;
   - restart: zatvoriti i otvoriti isti DB fajl, red i ključevi ostaju;
-  - 402 pod hard lock-om;
+  - licenca po tabeli iz 6: `ENTITLEMENT_EXPIRED` + stavka pre `lockedAt` → 202; posle `lockedAt` → 402;
+    `ENTITLEMENT_SUSPENDED` → 402 `licence_blocked`; bez `lockedAt` → 402;
+  - V2: kad `boards` ogledalo donese oblačni broj, `orderNumber` se menja, `orderNumberPending` pada, redosled
+    kartica isti;
+  - V3: testovi iz 4.4;
   - statička ruta pobeđuje proxy wildcard;
   - lokalni WS sa 1008 i 1012;
   - histereza režima: bump dok net radi ne prebacuje u `local`; povratak u `proxy` tek posle 30 s i praznog KDS reda;
-  - zapamćen 402 oblaka: tabla vraća 200 sa `licenceLock`, bump vraća 402.
+  - zapamćen 402 oblaka: tabla vraća 200 sa `licenceLock`; `subscription_expired` pušta bump stavke koja je bila na
+    tabli pre prvog 402, `no_entitlement` vraća 402.
 
   Lažni oblak je HTTP server u testu koji se gasi i pali, po uzoru na `chaos-outbox-redelivery.test.ts`.
 
-- Chat 9 (jest): svako pravilo iz 3.3 kao poseban test; filter lokacije uklonjen → test pada; Postgres tier za
-  ponovljeni `eventId`.
+- Chat 9 (jest): svaki red tabele iz 3.3 kao poseban test, sa proverom audit reda i statusa `ignored`; nijedan
+  poslovni konflikt ne vraća 4xx; ticket iz offline događaja ima `sentAt` = `occurredAt`; nema `order:ready` ni SLA
+  alarma za događaj stariji od 120 s, a postoji `kds.offline_notification_suppressed`; filter lokacije uklonjen →
+  test pada; V3 testovi iz 4.4; Postgres tier za ponovljeni `eventId`.
 - Chat 13 (vitest): `kdsStore` (brojač preživi reload, retry nosi isti `clientSeq`, `queuedBumps` drži status pod
   starijim snimkom, 202 je uspeh, `licenceLock` iz odgovora postavlja ili ne briše lock, kodovi daju tačan tekst);
-  e2e po uzoru na `gatewayCloudOutage.e2e.test.tsx` (postoji na grani `kds-offline-gateway`, nije u masteru) sa
-  lažnim axios adapterom koji vraća `source: 'local'`.
+  e2e po uzoru na `gatewayCloudOutage.e2e.test.tsx` (sada u masteru) sa lažnim axios adapterom koji vraća
+  `source: 'local'`; V2: `L-12 · čeka oblak` pa oblačni broj u istom DOM čvoru; V3 test iz 4.4; `licence_blocked`
+  daje tačan tekst.
 - E2E bez živog oblaka: gateway sa `CLOUD_API_URL` na lažni oblak koji beleži `/sync/events`. Scenario:
   1. oblak gore, kasa šalje narudžbu, KDS je vidi;
   2. oblak dole, kasa šalje novu narudžbu, KDS je vidi za manje od 2 s sa oznakom "Lokalno";
@@ -509,32 +626,33 @@ Testovi koje svaka strana isporučuje:
      `order.sent_to_kitchen.offline` tim redom, a dva `kds.item_bumped.offline` tek posle slanja u kuhinju (raniji
      pokušaj dobija 404), svaki `eventId` tačno jednom;
   6. naplata te narudžbe stiže i dok lažni oblak na `kds.*` vraća 500;
-  7. WS prelazi na proxy tek posle 30 s dostupnosti i praznog KDS reda.
+  7. WS prelazi na proxy tek posle 30 s dostupnosti i praznog KDS reda;
+  8. kasa naplati narudžbu pre nego što kuhinja završi (sa netom i bez neta): kartica ostaje do `ready` (V3);
+  9. lažni oblak vrati da je narudžba otkazana: KDS događaj dobije `ignored`, gateway upiše `sync_result`, ništa u
+     dead-letter-u.
 
 ## 9. Rizici
 
-| Rizik                                                                                                        | Verovatnoća            | Uticaj                                                       | Ublažavanje                                                                                                                     |
-| ------------------------------------------------------------------------------------------------------------ | ---------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| Oblačni handler baci 400 na prelaz unazad ili zatvorenu narudžbu, pa outbox šalje KDS događaje u dead-letter | visoka bez pravila 3.3 | srednji: oblak ne zna stanje kuhinje, admin lista puna       | no-op i `recordRejectedEvent` umesto izuzetka; test po pravilu                                                                  |
-| Lažni SLA alarmi i zakasneli `order:ready` posle sinhronizacije                                              | visoka                 | srednji: vlasnik dobija alarm za hranu koja je odavno izneta | `occurredAt` za vremena, marker pri kreiranju, bez `order:ready` starijeg od 120 s                                              |
-| Stavka bez rute (ogledalo zastarelo, proizvod bez `kitchenStation`) se ne pojavi na lokalnoj tabli           | srednja                | visok: kuhinja ne skuva                                      | ogledalo na 5 min, brojač nerutiranih na admin strani, isto pravilo kao oblak                                                   |
-| Dva broja za istu narudžbu (`L-12` lokalno, oblačni broj posle sinhronizacije)                               | visoka                 | nizak do srednji: zabuna konobar-kuhinja                     | sto i zona u prvom planu na kartici, odluka V2                                                                                  |
-| Curenje između tenanta ili lokacija kroz nove SQLite upite                                                   | niska                  | visok                                                        | filter u svakom upitu, test sa obrisanim filterom, `tenant-isolation-reviewer` pre merge-a                                      |
-| Status stavke "skače nazad" kad WS snimak oblaka stigne pre isporuke bump-a                                  | srednja                | nizak: kuvar tapne ponovo, ključ ostaje isti                 | posle ispada WS ostaje lokalni dok se KDS red ne isprazni (histereza 2.9), `queuedBumps` u kds-web-u                            |
-| KDS događaj čeka zauvek (preduslov u dead-letter-u, stalni 5xx u novom handleru) ili zadrži naplatu          | srednja                | srednji: oblak i Expo kasne; uz agregat `order` i novac      | agregat `kds_item` (naplata nezavisna), dead-letter KDS događaja čiji je preduslov odbijen, stuck izveštaj u `outbox-status.ts` |
-| Politika licence: lokalni put dozvoli više od oblaka, ili kuhinja ne može da završi započeto                 | srednja                | srednji                                                      | faza 1 = 402 kao oblak; odluka V1 pre faze 2                                                                                    |
+| Rizik                                                                                                                       | Verovatnoća        | Uticaj                                                                      | Rešenje u dizajnu                                                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Neispravan prelaz posle sinhronizacije (unazad, otkazana narudžba, otkazana stavka, nepostojeća meta)                       | visoka             | srednji: oblak ne zna stanje kuhinje, dead-letter lista puna                | handler ignoriše ili kompenzuje uz audit `kds.offline_event_ignored`, odgovor 200 `ignored`, nikad dead-letter ni poslovni izuzetak; 404 samo dok meta nije stigla, najviše 24 h (3.3, tačka 2) |
+| Lažni SLA alarmi i zakasneli `order:ready` posle sinhronizacije                                                             | visoka             | srednji: vlasnik i kasa dobijaju obaveštenja za hranu koja je odavno izneta | vremena iz `occurredAt`/`bumpedAt`; nikad `order:ready`, SLA alarm ni "recovered" za događaj stariji od 120 s; marker pri kreiranju ticketa; audit preskočenog obaveštenja (3.3, tačke 4 i 5)   |
+| Stavka bez rute (ogledalo zastarelo, proizvod bez `kitchenStation`) se ne pojavi na lokalnoj tabli                          | srednja            | visok: kuhinja ne skuva                                                     | ogledalo na 5 min, brojač nerutiranih na admin strani, isto pravilo kao oblak                                                                                                                   |
+| Kartica skače: oblačni broj zameni `L-12`, ili WS snimak oblaka stigne pre isporuke bump-a                                  | srednja            | nizak: zabuna, kuvar tapne ponovo                                           | ključ i redosled po `orderId` i vremenu slanja iz `occurredAt` (V2); histereza WS režima; `queuedBumps` u kds-web-u                                                                             |
+| Curenje između tenanta ili lokacija kroz nove SQLite upite                                                                  | niska              | visok                                                                       | filter u svakom upitu, test sa obrisanim filterom, `tenant-isolation-reviewer` pre merge-a                                                                                                      |
+| Novi filter table u oblaku (V3) vrati stare plaćene narudžbe čije stavke nikad nisu bump-ovane                              | visoka bez granice | srednji: tabla puna starih kartica                                          | granica `sentAt` 12 h, test "stara plaćena narudžba se ne vraća" (4.4)                                                                                                                          |
+| KDS događaj čeka zauvek (preduslov u dead-letter-u, stalni 5xx u novom handleru) ili zadrži naplatu                         | srednja            | srednji: oblak i Expo kasne                                                 | agregat `kds_item` (naplata nezavisna), dead-letter KDS događaja čiji je preduslov odbijen, granica od 24 h u handleru, stuck izveštaj u `outbox-status.ts`                                     |
+| Pogrešno razvrstan lock: suspendovana ili opozvana licenca tretirana kao istek pusti bump, ili pravi istek zaključa kuvanje | srednja            | srednji                                                                     | tabela razloga u 6, nepoznat razlog = `blocked`, test po razlogu; oblak razlikuje razloge tek posle C9-5                                                                                        |
 
 ## 10. Otvorena pitanja
 
-Za vlasnika:
+V1, V2 i V3 su zatvoreni odlukom vlasnika (odeljak 0).
 
-- V1: Sme li kuhinja da bump-uje pod isteklom licencom stavke poslate pre isteka? Predlog: da, i u oblaku i lokalno.
-- V2: Koji broj kuhinja vidi za narudžbu koju oblak još nema: `L-<redni broj dana>`, samo sto, ili oba? Broj se
-  menja posle sinhronizacije.
-- V3: Danas narudžba plaćena pre nego što je kuhinja završila nestaje sa oblačne table (`BOARD_ORDER_STATUSES`
-  ne sadrži `closed`). Da li lokalna tabla treba da je zadrži dok kuhinja ne završi? Promena bi važila i za oblak.
-- V4: Bump uvek ide kroz gateway red, i kad net radi. Ostali ekrani (Expo, kasa) vide ga oko 1 do 2 s kasnije. Da li
-  je to prihvatljivo?
+Ostaje za vlasnika (orkestrator odlučuje da li da ih prosledi):
+
+- V1a: "Sve zaključano" za suspendovanu ili opozvanu licencu: da li to uključuje i čitanje table? Dizajn sada pušta
+  čitanje, jer hard lock gateway-a danas propušta svaki `GET`.
+- V4: Bump uvek ide kroz gateway red, i kad net radi. Ostali ekrani (Expo, kasa) ga vide oko 1 do 2 s kasnije.
 
 Za chat 3:
 
@@ -542,16 +660,24 @@ Za chat 3:
   instanci, ili treba poseban scope?
 - C3-2: Može li jedan handler na `/ws/kds` po konekciji da bira proxy ili lokalni soket, s obzirom na upozorenje o
   `@fastify/websocket` u `api/websocket.ts`?
-- C3-3: Da li je mapiranje `reasonCode` → kod iz 6 tačno? `CLOCK_TAMPER_SUSPECTED` i `INSTALLATION_REVOKED` nisu
-  istek licence, a kds-web za oba prikazuje "Licenca je istekla".
-- C3-4: Da li `OutboxWorker` može da sačuva telo 2xx odgovora (`rejected` + razlog) bez menjanja ponašanja za
+- C3-3: Da li je tabela razloga iz 6 tačna, posebno `CLOCK_TAMPER_SUSPECTED` → `blocked`? Da li postoje razlozi koji
+  nisu u `hard-lock.ts`?
+- C3-4: Da li `OutboxWorker` može da sačuva telo 2xx odgovora (`ignored` + razlog) bez menjanja ponašanja za
   postojeće `order.*` događaje?
+- C3-5: Razdvajanje `closed` od `voided`/`cancelled` u `markStale` i `GET /orders/open` (4.3): da li menja nešto za
+  kasu osim KDS događaja?
 
 Za chat 9:
 
 - C9-1: Da li `/sync/kds/boards` na 10 s po lokaciji opterećuje bazu više od današnjeg poll-a ekrana (2 do 3 s po
   ekranu kroz proxy)?
-- C9-2: Da li `recordRejectedEvent` sme da nosi mašinski kod (`KDS_ORDER_FINISHED`) u odgovoru, da ga gateway upiše?
+- C9-2: Novi status `ignored` u odgovoru `/sync/events`: proširenje `SyncIngestResult` ili postojeći `rejected` sa
+  mašinskim razlogom? Gateway treba samo 2xx i razlog.
 - C9-3: Recall iz oblaka ne proverava prozor od 300 s ni danas (prozor postoji samo u prikazu `readyItems`). Da li
-  to ostaje tako, ili oba puta treba da ga proveravaju?
+  to ostaje tako?
 - C9-4: Da li i oblačni `getBoard` treba da vraća `cancelledItems`, da trag storna postoji i kad net radi?
+- C9-5: Da li `tenant_licence_state` razlikuje suspendovanu ili otkazanu licencu od isteka? `LicenceGuard` danas šalje
+  samo `subscription_expired` i `no_entitlement`, pa V1 u oblaku ne može da razlikuje "pravi istek".
+- C9-6: Za V1 u oblaku treba trenutak isteka, da se uporedi sa `sentAt` ticketa. Da li ga `tenant_licence_state` čuva?
+- C9-7: Da li `recordItemTransition` ili `bumpRevision` menjaju još nešto na `closed` narudžbi (status, zatvaranje
+  smene, fiskalni tok)? V3 traži da bump plaćene narudžbe ne dira novac ni račun.
