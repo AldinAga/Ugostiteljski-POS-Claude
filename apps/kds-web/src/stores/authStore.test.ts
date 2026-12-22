@@ -17,6 +17,26 @@ describe('KDS auth store', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  it('sign-out and forced session clear remove saved boards, and only those', async () => {
+    const seed = () => {
+      localStorage.setItem('kds_board_cache:t1:l1:s1', '{}');
+      localStorage.setItem('kds_board_cache:t1:l1:expo', '{}');
+      localStorage.setItem('till_other', 'keep');
+    };
+    seed();
+    vi.spyOn(authApi, 'logout').mockResolvedValue(undefined as never);
+    await useAuthStore.getState().logout();
+    expect(localStorage.getItem('kds_board_cache:t1:l1:s1')).toBeNull();
+    expect(localStorage.getItem('kds_board_cache:t1:l1:expo')).toBeNull();
+    expect(localStorage.getItem('till_other')).toBe('keep');
+
+    seed();
+    useAuthStore.getState().clearSession();
+    expect(localStorage.getItem('kds_board_cache:t1:l1:s1')).toBeNull();
+    expect(localStorage.getItem('till_other')).toBe('keep');
+    localStorage.clear();
+  });
+
   it('waits for server logout before clearing UI state and removes session API caches', async () => {
     useAuthStore.setState({
       user: {
