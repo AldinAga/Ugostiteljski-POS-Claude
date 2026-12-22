@@ -2,7 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import {
   DeviceAuthService,
@@ -11,7 +11,8 @@ import {
   sha256Hex,
 } from '../core/device-auth.js';
 import { LocalOrderService } from '../components/orders/local-order.service.js';
-import { LocalKdsService } from '../components/kds/local-kds.service.js';
+import { KDS_BUMP_EVENT_TYPE, LocalKdsService } from '../components/kds/local-kds.service.js';
+import { createKdsSyncHooks } from '../components/kds/kds-sync-hooks.js';
 import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
 import { judgeKdsLicence } from '../components/kds/kds-licence-gate.js';
 import { registerCloudProxy } from './cloud-proxy.js';
@@ -26,7 +27,8 @@ const LAN_HOST = '192.168.1.50:3100';
 const ORIGIN = `http://${LAN_HOST}`;
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
 
-type CloudMode = 'ok' | 'down' | 'unavailable' | 'expired' | 'forbidden' | 'revoked' | 'slow';
+type CloudMode =
+  'ok' | 'down' | 'unavailable' | 'expired' | 'forbidden' | 'revoked' | 'denied' | 'slow';
 
 interface Cloud {
   url: string;
@@ -75,7 +77,10 @@ async function startCloud(): Promise<Cloud> {
           .writeHead(403)
           .end(JSON.stringify({ statusCode: 403, message: 'Missing required permission' }));
       }
-      if (cloud.mode === 'revoked' && req.method === 'GET') {
+      if (cloud.mode === 'denied') {
+        return void res.writeHead(403).end(JSON.stringify({ statusCode: 403, message: 'denied' }));
+      }
+      if (cloud.mode === 'revoked') {
         return void res.writeHead(401).end(JSON.stringify({ statusCode: 401, message: 'revoked' }));
       }
       if (cloud.mode === 'slow' && req.method === 'PATCH') {
@@ -384,6 +389,110 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(back.headers['x-kds-source']).toBe('cloud');
     });
 
+    describe.each([
+      ['denied', 403],
+      ['revoked', 401],
+    ] as const)(
+      'a probe the cloud answers with %s (%i): reachable, but it refuses this terminal',
+      (mode, status) => {
+        it('three of them end the local mode, and the screen is then given the cloud refusal, not the local board', async () => {
+          cloud.mode = 'down';
+          await get('/api/backend/kds/board');
+          await get('/api/backend/kds/board');
+          expect(selector.source()).toBe('local');
+
+          cloud.mode = mode;
+          for (let i = 0; i < 3; i += 1) {
+            tick += 11_000;
+            const local = await get('/api/backend/kds/board');
+            expect(local.headers['x-kds-source']).toBe('local'); // the probe never delays the poll
+            await settle();
+          }
+          expect(selector.source()).toBe('cloud');
+
+          const refused = await get('/api/backend/kds/board');
+          expect(refused.statusCode).toBe(status);
+          expect(refused.headers['x-kds-source']).toBe('cloud');
+          expect(refused.json().orders).toBeUndefined(); // no order, no table name
+        });
+
+        it('a bump from that terminal then goes to the cloud and is refused, not accepted locally', async () => {
+          cloud.mode = 'down';
+          await get('/api/backend/kds/board');
+          await get('/api/backend/kds/board');
+          cloud.mode = mode;
+          for (let i = 0; i < 3; i += 1) {
+            tick += 11_000;
+            await get('/api/backend/kds/board');
+            await settle();
+          }
+          await get('/api/backend/kds/board'); // the cloud's refusal reaches the screen
+
+          const res = await bump('item-1');
+          expect(res.statusCode).toBe(status);
+          expect(cloudPatches()).toHaveLength(1);
+          expect(outbox()).toHaveLength(0);
+          expect(db.prepare(`SELECT status FROM local_kds_items`).all()).toEqual([
+            { status: 'queued' },
+          ]);
+        });
+      }
+    );
+
+    it('a 5xx probe is a failure, and one 5xx among good probes restarts the count of three', async () => {
+      cloud.mode = 'down';
+      await get('/api/backend/kds/board');
+      await get('/api/backend/kds/board');
+      for (const mode of ['ok', 'ok', 'unavailable', 'ok', 'ok'] as const) {
+        cloud.mode = mode;
+        tick += 11_000;
+        await get('/api/backend/kds/board');
+        await settle();
+      }
+      expect(selector.source()).toBe('local'); // the 5xx reset the run: never three in a row
+    });
+
+    it('the probe also learns the table names of the cloud board it got', async () => {
+      const orders = new LocalOrderService(db, logger, {
+        now: () => new Date('2026-12-22T10:00:00.000Z'),
+      });
+      orders.createOrder({
+        id: 'order-t',
+        tenantId: 'tenant-a',
+        locationId: 'loc-a',
+        tableId: 'table-9',
+        businessDate: '2026-12-22',
+      });
+      orders.addItem('order-t', {
+        id: 'item-t',
+        productName: 'Gulas',
+        quantity: 1,
+        unitPriceMinor: 900,
+        kitchenStation: 'grill',
+      });
+      orders.sendToKitchen('order-t');
+      cloud.board = {
+        orders: [{ orderId: 'order-t', tableId: 'table-9', tableName: 'Terasa 4', items: [] }],
+      };
+
+      // Local mode without a single normal cloud answer, then ONE answered probe (the cloud is
+      // back but the selector has not switched yet): the name can only have come from the probe.
+      cloud.mode = 'down';
+      await get('/api/backend/kds/board');
+      await get('/api/backend/kds/board');
+      expect(selector.source()).toBe('local');
+      cloud.mode = 'ok';
+      tick += 11_000;
+      await get('/api/backend/kds/board');
+      await settle();
+      expect(selector.source()).toBe('local');
+
+      const board = await get('/api/backend/kds/board');
+      expect(board.headers['x-kds-source']).toBe('local');
+      const named = board.json().orders as Array<{ orderId: string; tableName: string | null }>;
+      expect(named.find((o) => o.orderId === 'order-t')?.tableName).toBe('Terasa 4');
+    });
+
     it('hysteresis: one failure between good answers never makes the screen switch', async () => {
       cloud.mode = 'down';
       await get('/api/backend/kds/board');
@@ -431,6 +540,8 @@ describe('local KDS routes (through the real cloud proxy)', () => {
         status: 'preparing',
         revision: 2,
         pendingSync: true,
+        syncFailed: false,
+        syncFailedReason: null,
         source: 'local',
         licenceLock: null,
       });
@@ -798,6 +909,183 @@ describe('local KDS routes (through the real cloud proxy)', () => {
         status: 'preparing',
         pendingSync: true,
       });
+    });
+  });
+
+  describe('a bump the cloud rejected, on the board served from the cloud', () => {
+    const cloudItem = (id: string, status: string) => ({
+      id,
+      productName: id,
+      status,
+      kitchenStation: 'grill',
+      pendingSync: false,
+    });
+    const hooks = () =>
+      createKdsSyncHooks({
+        db,
+        logger,
+        cloudOrders: { snapshot: async () => ({ items: [] }) } as any,
+      });
+    /** The cloud answers the item's latest bump through the real hook, as the worker would. */
+    const answer = (itemId: string, outcome: 'rejected' | 'delivered') => {
+      const row = db
+        .prepare(`SELECT id FROM kds_bump_log WHERE item_id = ? ORDER BY new_revision DESC LIMIT 1`)
+        .get(itemId) as { id: string };
+      // The worker dead-letters a refused row before it tells the hook (rejectPermanently).
+      if (outcome === 'rejected') {
+        db.prepare(`UPDATE outbox SET dead_lettered_at = datetime('now') WHERE id = ?`).run(row.id);
+      }
+      hooks().onSyncAnswer({
+        eventId: row.id,
+        eventType: KDS_BUMP_EVENT_TYPE,
+        aggregateType: 'order',
+        aggregateId: 'order-1',
+        payload: {},
+        status: outcome === 'rejected' ? 'rejected' : 'accepted',
+        reason: outcome === 'rejected' ? 'item_cancelled' : undefined,
+        snapshotRequired: false,
+        outcome,
+      });
+    };
+    const BOARD = '/api/backend/kds/board?stationId=grill';
+    const items = async (res?: Awaited<ReturnType<typeof get>>) => {
+      const order = (res ?? (await get(BOARD))).json().orders[0];
+      return [...order.items, ...(order.readyItems ?? [])] as any[];
+    };
+    beforeEach(() => {
+      cloud.board = {
+        orders: [{ orderId: 'order-1', items: [cloudItem('item-1', 'sent')], readyItems: [] }],
+      };
+    });
+
+    it('flags the item with the reason while the cloud still shows an older status', async () => {
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      const [item] = await items();
+      expect(item).toMatchObject({
+        id: 'item-1',
+        status: 'sent', // the cloud's own status is not rewritten
+        syncFailed: true,
+        syncFailedReason: 'item_cancelled',
+      });
+    });
+
+    it('leaves the item byte-identical when nothing failed, or the cloud has caught up', async () => {
+      expect(await items()).toEqual([cloudItem('item-1', 'sent')]);
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      cloud.board = {
+        orders: [{ orderId: 'order-1', items: [cloudItem('item-1', 'preparing')], readyItems: [] }],
+      };
+      expect(await items()).toEqual([cloudItem('item-1', 'preparing')]);
+    });
+
+    it('clears when a newer bump of the item exists', async () => {
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      await bump('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      expect((await items())[0].syncFailed).toBeUndefined(); // pending overlay, not a failure
+      answer('item-1', 'delivered');
+      expect((await items())[0].syncFailed).toBeUndefined();
+    });
+
+    it('a new tap of the rejected item answers syncFailed false in the same response, and on the board', async () => {
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      expect((await items())[0].syncFailed).toBe(true);
+
+      // The same status again is a new event once the cloud has answered the earlier one.
+      const res = await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      expect(res.statusCode).toBe(202);
+      expect(res.json()).toMatchObject({ syncFailed: false, syncFailedReason: null });
+      expect((await items())[0].syncFailed).toBeUndefined();
+      // The local board agrees.
+      cloud.mode = 'down';
+      await get(BOARD);
+      const local = await get(BOARD);
+      expect(local.headers['x-kds-source']).toBe('local');
+      expect((await items(local))[0]).toMatchObject({ syncFailed: false, syncFailedReason: null });
+    });
+
+    it('also shows on the last good board served after one failed request', async () => {
+      await get(BOARD);
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      cloud.mode = 'down';
+      const res = await get(BOARD);
+      expect(res.headers['x-kds-source']).toBe('cloud-stale');
+      expect((await items(res))[0]).toMatchObject({ syncFailed: true });
+    });
+  });
+
+  describe('the bump timeout', () => {
+    it('defaults to 8 s, below the 10 s kds-web waits for the gateway', async () => {
+      const spy = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        // An item this gateway has no row for is forwarded to the cloud as the terminal.
+        const res = await bump('item-unknown', { orderId: 'order-x', toStatus: 'preparing' });
+        expect(res.headers['x-kds-source']).toBe('cloud');
+        expect(spy.mock.calls.map((c) => c[0])).toContain(8000);
+        expect(spy.mock.calls.map((c) => c[0])).not.toContain(10_000);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  describe('table names on the local board', () => {
+    const BOARD = '/api/backend/kds/board?stationId=grill';
+    const sendTableOrder = () => {
+      const orders = new LocalOrderService(db, logger, {
+        now: () => new Date('2026-12-22T10:00:00.000Z'),
+      });
+      orders.createOrder({
+        id: 'order-t',
+        tenantId: 'tenant-a',
+        locationId: 'loc-a',
+        tableId: 'table-9',
+        businessDate: '2026-12-22',
+      });
+      orders.addItem('order-t', {
+        id: 'item-t',
+        productName: 'Gulas',
+        quantity: 1,
+        unitPriceMinor: 900,
+        kitchenStation: 'grill',
+      });
+      orders.sendToKitchen('order-t');
+    };
+    const cloudOrder = (tableName: string | null) => ({
+      orderId: 'order-t',
+      tableId: 'table-9',
+      tableName,
+      items: [],
+      readyItems: [],
+    });
+    const localBoard = async () => {
+      cloud.mode = 'down';
+      await get(BOARD);
+      const res = await get(BOARD);
+      expect(res.headers['x-kds-source']).toBe('local');
+      return res.json().orders as Array<{ orderId: string; tableName: string | null }>;
+    };
+
+    it('carries the name the cloud board gave that table, instead of null (kds-web would print "Sto <guests>")', async () => {
+      sendTableOrder();
+      cloud.board = { orders: [cloudOrder('Terasa 4')] };
+      await get(BOARD); // the cloud answers once: the table name is learned from it
+      const orders = await localBoard();
+      expect(orders.find((o) => o.orderId === 'order-t')?.tableName).toBe('Terasa 4');
+      // An order without a table has no name to borrow.
+      expect(orders.find((o) => o.orderId === 'order-1')?.tableName).toBeNull();
+    });
+
+    it("stays null for a table the cloud has never named, and never borrows another tenant's name", async () => {
+      sendTableOrder();
+      cloud.board = { orders: [cloudOrder('Tudji sto')] };
+      await get(BOARD, otherTenant); // tenant-b's screen: same table id, another business
+      const orders = await localBoard();
+      expect(orders.find((o) => o.orderId === 'order-t')?.tableName).toBeNull();
     });
   });
 
