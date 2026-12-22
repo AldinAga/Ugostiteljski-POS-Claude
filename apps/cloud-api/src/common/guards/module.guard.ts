@@ -12,6 +12,7 @@ import * as schema from '../../database/schema';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { MODULE_KEY } from './module.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from './lapsed-licence.decorator';
+import { SKIP_LICENCE_KEY } from '../../modules/licence/skip-licence.decorator';
 import { ALLOW_BLOCKED_LICENCE_KEY } from './blocked-licence.decorator';
 import { collectDependencyChain, findLicenceBlock, findOverrideBlock } from './module-access';
 
@@ -88,6 +89,14 @@ export class ModuleGuard implements CanActivate {
       context.getClass(),
     ]);
     if (skip) return true;
+
+    // @SkipLicence routes (GET /auth/me, GET /licence/status) answer in every licence state, so
+    // LicenceGuard never sets request.licence for them and a module check would fail closed (403).
+    const skipLicence = this.reflector.getAllAndOverride<boolean>(SKIP_LICENCE_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (skipLicence) return true;
 
     const request = context.switchToHttp().getRequest();
     const licence = request.licence as

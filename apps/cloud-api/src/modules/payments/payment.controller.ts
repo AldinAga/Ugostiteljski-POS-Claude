@@ -79,7 +79,8 @@ export class PaymentController {
       tenantId: request.tenantId,
       enforceRemaining: true,
       // After a genuine expiry only an order already sent to the kitchen may be paid (finishing).
-      lapsedFinish: request.licence?.state === 'EXPIRED',
+      // EXPIRED, or NONE (the parent's cancelled 'none' on the till set): both finish, never start.
+      lapsedFinish: request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE',
       // The key (required by the interceptor) fixes the payment id: see paymentIdForIdempotencyKey.
       id: key ? paymentIdForIdempotencyKey(request.tenantId, String(key)) : undefined,
     });
@@ -159,6 +160,9 @@ export class PaymentController {
 
   @RequireModule('cash')
   @Post('cash-sessions/:id/close')
+  // A shift opened to settle open bills must be closable (and reconcilable) under the same lock.
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('cash_shifts.close')
   @Idempotent('cash_shift.close')
   @ApiOperation({ summary: 'Zatvori kasu' })
@@ -177,6 +181,8 @@ export class PaymentController {
 
   @RequireModule('cash')
   @Post('cash-sessions/:id/reconcile')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('cash_shifts.approve_difference')
   @ApiOperation({ summary: 'Usagladi kasu' })
   @ApiResponse({ status: 200, description: 'Kasa je usaglašena' })

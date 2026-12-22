@@ -184,7 +184,8 @@ export class OrderController {
     // @AllowLapsedLicence) only FINISHES an order that is already in the kitchen: the target must
     // be a finishing status here, and the service checks the order's current status in the same
     // transaction. Sending something new to the kitchen stays locked (402).
-    const lapsed = request.licence?.state === 'EXPIRED';
+    // NONE reaches here only as the parent's cancelled 'none' on the till set: also a lock.
+    const lapsed = request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE';
     if (lapsed && !OrderController.LAPSED_FINISH_TARGETS.has(body.status)) {
       throw OrderController.lapsedRefusal();
     }
@@ -303,7 +304,7 @@ export class OrderController {
       tenantId: request.tenantId,
       employeeId: OrderController.principal(request),
       expectedRevision: body.expectedRevision,
-      lapsedFinish: request.licence?.state === 'EXPIRED',
+      lapsedFinish: request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE',
     });
   }
 

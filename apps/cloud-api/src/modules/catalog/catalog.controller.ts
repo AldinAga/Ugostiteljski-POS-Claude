@@ -30,6 +30,7 @@ import {
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { CatalogService } from './catalog.service';
 import { tenantOf } from '../../common/tenant/tenant-of';
@@ -87,6 +88,7 @@ export class CatalogController {
 
   @Get('tax-profiles')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('catalog.view')
   @ApiOperation({ summary: 'List tax profiles for the authenticated tenant' })
   @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
@@ -105,6 +107,7 @@ export class CatalogController {
 
   @Get('categories')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('catalog.view')
   // The QR menu (guest-web catalog store) renders from this list.
   @GuestAllowed()
@@ -189,6 +192,7 @@ export class CatalogController {
 
   @Get('products')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('catalog.view')
   // The QR menu (guest-web catalog store) renders from this list.
   @GuestAllowed()
@@ -243,6 +247,7 @@ export class CatalogController {
 
   @Get('products/:id')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('catalog.view')
   @ApiOperation({ summary: 'Get product with variants and modifier groups' })
   @ApiParam({ name: 'id' })
@@ -326,6 +331,7 @@ export class CatalogController {
 
   @Get('modifier-groups')
   @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('catalog.view')
   @ApiOperation({ summary: 'List all modifier groups (with modifiers) of the tenant' })
   @ApiResponse({ status: 200, description: 'Modifier groups with their modifiers' })

@@ -46,6 +46,8 @@ const READABLE_AFTER_EXPIRY: Record<string, string> = {
   'GET /payments/methods': 'the till offers the payment methods to settle an existing bill',
   'POST /payments/cash-sessions':
     'the till opens its shift so cash for an already open bill can be taken (starts no new order)',
+  'POST /payments/cash-sessions/:id/close': 'the till closes the shift it opened to settle bills',
+  'POST /payments/cash-sessions/:id/reconcile': 'the manager reconciles that shift',
   'GET /payments/cash-sessions': 'the till finds its open cash session to take cash',
   'GET /payments/cash-sessions/:id/movements': 'the till reads its cash session movements',
   'GET /payments/cash-sessions/:id/summary': 'the till reads its cash session summary',
@@ -66,6 +68,8 @@ const FINISHING_WRITES = [
   'POST /orders/:id/close',
   'POST /payments',
   'POST /payments/cash-sessions',
+  'POST /payments/cash-sessions/:id/close',
+  'POST /payments/cash-sessions/:id/reconcile',
 ];
 
 function controllerFiles(dir: string): string[] {
@@ -91,6 +95,11 @@ interface Marked {
 const BLOCKED_STILL_WORKS = [
   'GET /areas',
   'GET /areas/:id',
+  'GET /catalog/categories',
+  'GET /catalog/modifier-groups',
+  'GET /catalog/products',
+  'GET /catalog/products/:id',
+  'GET /catalog/tax-profiles',
   'GET /locations',
   'GET /locations/:id',
   'GET /orders',
@@ -107,6 +116,8 @@ const BLOCKED_STILL_WORKS = [
   'POST /orders/:id/close',
   'POST /payments',
   'POST /payments/cash-sessions',
+  'POST /payments/cash-sessions/:id/close',
+  'POST /payments/cash-sessions/:id/reconcile',
 ];
 
 function markedRoutes(): {
@@ -194,7 +205,6 @@ describe('@AllowLapsedLicence: the routes that stay readable after the licence e
       (id) =>
         id.startsWith('GET /kds') ||
         id.startsWith('PATCH /kds') ||
-        id.startsWith('GET /catalog') ||
         id === 'PATCH /orders/:id/status' ||
         id === 'POST /auth/ws-ticket' ||
         id === 'POST /orders' ||
