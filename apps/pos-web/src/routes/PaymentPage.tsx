@@ -176,18 +176,22 @@ export function PaymentPage() {
     // The trace is written BEFORE anything is sent and removed only by a receipt: a reload (F5) or
     // a sign-out in the middle of fiscalization would otherwise leave a paid sale without one and
     // without any warning. The banner is hidden on this screen, which shows the state itself.
+    // Table and time are taken ONCE, here: the second call comes after an await, by which time the
+    // cashier may have gone back and picked another table, and the cart then names that one.
+    const tableId = useCartStore.getState().tableId;
+    const table = useTablesStore.getState().tables.find((t) => t.id === tableId);
+    const tableLabel = table ? (table.name ?? `Sto ${table.number}`) : undefined;
+    const at = new Date().toISOString();
     const flagUnfiscalized = (message: string) => {
-      const tableId = useCartStore.getState().tableId;
-      const table = useTablesStore.getState().tables.find((t) => t.id === tableId);
       useUnfiscalizedStore.getState().add({
         orderId: orderId as string,
         message,
         totalMinor: summary.totalMinor,
         currency,
-        tableLabel: table ? (table.name ?? `Sto ${table.number}`) : undefined,
+        tableLabel,
         locationId: locationIdArg,
         tenantId: getActiveTenantId(),
-        at: new Date().toISOString(),
+        at,
       });
     };
     flagUnfiscalized('Fiskalizacija je počela, ali nije potvrđena.');

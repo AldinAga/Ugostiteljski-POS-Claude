@@ -13,7 +13,7 @@ vi.mock('@/api/client', () => ({ apiClient: cloud }));
 vi.mock('@/services/print', () => ({ printReceipt }));
 
 import { PaymentPage } from './PaymentPage';
-import { useAuthStore, useCartStore } from '@/stores';
+import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import { __resetCashSessionCacheForTests } from '@/features/payment/useOpenCashSession';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
@@ -923,11 +923,26 @@ describe('PaymentPage — several payments on one bill', () => {
     it('the warning names the table, amount and location', async () => {
       vi.useFakeTimers();
       useUnfiscalizedStore.setState({ sales: [] });
+      const venueTable = (id: string, number: number) =>
+        ({
+          id,
+          areaId: 'a1',
+          number,
+          name: null,
+          capacity: 4,
+          status: 'occupied',
+          position: {},
+        }) as never;
+      useTablesStore.setState({ tables: [venueTable('t7', 7), venueTable('t8', 8)] });
+      useCartStore.setState({ tableId: 't7' });
       fiscalAnswers(() => {
         throw unknown503();
       });
       await closeBillWithCard();
       await act(async () => root.unmount());
+      // The cashier went back and opened another table while the receipt was still being retried:
+      // the warning must still name the table that was PAID, not the one now in the cart.
+      useCartStore.setState({ tableId: 't8' });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
@@ -936,6 +951,7 @@ describe('PaymentPage — several payments on one bill', () => {
         totalMinor: 10000,
         currency: 'RSD',
         locationId: LOCATION_ID,
+        tableLabel: 'Sto 7',
       });
     });
 
