@@ -22,7 +22,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   get.mockReset();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  localStorage.clear();
+});
 
 describe('useExpoSync', () => {
   it('keeps the last good orders and their timestamp while polls fail, then recovers', async () => {
@@ -102,6 +105,24 @@ describe('useExpoSync under the licence lock (402)', () => {
       vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
       await Promise.resolve();
     });
+    expect(get).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it('a real outage after the lock brings the chip and the 3 s poll back', async () => {
+    get.mockRejectedValue(refused());
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(result.current.refused).toBe(true);
+
+    get.mockRejectedValue(new Error('Network Error'));
+    await act(async () => {
+      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    });
+    expect(result.current.refused).toBe(false);
+    expect(result.current.error).not.toBeNull();
+    const calls = get.mock.calls.length;
+    await tick();
     expect(get).toHaveBeenCalledTimes(calls + 1);
   });
 
