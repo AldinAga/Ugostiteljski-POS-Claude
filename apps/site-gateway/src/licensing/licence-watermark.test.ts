@@ -107,7 +107,74 @@ describe('clock set back after the licence expired', () => {
   });
 });
 
+describe('a clock that was set ahead and then corrected', () => {
+  it('is unlocked by a newer licence revision (issued_at above maxIssuedAt)', async () => {
+    const g = await activated();
+    const t0 = nowMs;
+
+    // Clock set 20 days ahead: the watermark follows it.
+    nowMs = t0 + 20 * DAY;
+    expect(g.licence.evaluate().state).toBe('VALID');
+    expect(g.store.getMemory().highestNow).toBe(new Date(t0 + 20 * DAY).toISOString());
+
+    // Corrected a day after activation: locked by the watermark, as it should be.
+    nowMs = t0 + DAY;
+    expect(g.licence.evaluate()).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+
+    // Centralni admin issues a newer revision; the kit lowers the watermark for it, so must we.
+    double.reissue();
+    await g.licence.refreshLicence();
+    expect(g.licence.evaluate().state).toBe('VALID');
+    expect(g.store.getMemory().highestNow).toBe(new Date(t0 + DAY).toISOString());
+    expect(await g.hardLock.forceRefresh()).toMatchObject({ isLocked: false });
+  });
+
+  it('the lock text names the recovery that exists and does not promise the internet helps', async () => {
+    const g = await activated();
+    const t0 = nowMs;
+    nowMs = t0 + 20 * DAY;
+    g.licence.evaluate();
+    nowMs = t0 + DAY;
+    const state = await g.hardLock.forceRefresh();
+    expect(state.reasonCode).toBe('CLOCK_TAMPER_SUSPECTED');
+    expect(state.reason).not.toMatch(/internet/i);
+    expect(state.reason).toMatch(/novu licencu/);
+    expect(state.reason).toMatch(/podršci/);
+  });
+
+  it('is not unlocked by re-applying the licence it already holds', async () => {
+    const g = await activated();
+    const t0 = nowMs;
+    nowMs = t0 + 20 * DAY;
+    g.licence.evaluate();
+    nowMs = t0 + DAY;
+    await g.licence.applyEnvelope(g.store.getEnvelope());
+    expect(g.licence.evaluate()).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+    expect(g.store.getMemory().highestNow).toBe(new Date(t0 + 20 * DAY).toISOString());
+  });
+});
+
 describe('mergeMemory and highestNow', () => {
+  it('takes the incoming watermark when the incoming memory has a newer licence, and only then', () => {
+    const at = (maxIssuedAt: string | null, highestNow: string | null) => ({
+      highestRevision: 1,
+      maxIssuedAt,
+      lastServerTime: null,
+      highestNow,
+    });
+    const old = '2026-10-01T00:00:00.000Z';
+    const newer = '2026-10-02T00:00:00.000Z';
+    const high = '2026-12-01T00:00:00.000Z';
+    const low = '2026-10-05T00:00:00.000Z';
+    // Newer licence on the incoming side: its (lower) watermark replaces the stored one.
+    expect(mergeMemory(at(old, high), at(newer, low)).highestNow).toBe(low);
+    // Newer licence already stored, stale writer with the old licence: the stored one stays.
+    expect(mergeMemory(at(newer, low), at(old, high)).highestNow).toBe(low);
+    // Same licence: max, either way round.
+    expect(mergeMemory(at(old, high), at(old, low)).highestNow).toBe(high);
+    expect(mergeMemory(at(old, low), at(old, high)).highestNow).toBe(high);
+  });
+
   const base = { highestRevision: 1, maxIssuedAt: null, lastServerTime: null };
 
   it('keeps the later watermark whichever side carries it, and never lowers it', () => {
@@ -222,5 +289,71 @@ describe('expired trusted key set (expired_keyset)', () => {
     // The licence itself is untouched: nothing was dropped or marked revoked.
     expect(restarted.store.getEnvelope()).toEqual(g.store.getEnvelope());
     expect(restarted.licence.evaluate().revoked).toBe(false);
+  });
+
+  const expiredRoot = () => ({
+    ...double.rootKeySet(),
+    expires_at: new Date(nowMs - DAY).toISOString(),
+  });
+
+  it('a newer licence arriving under an expired set fetches the keys and is applied', async () => {
+    await activated();
+    const restarted = gateway(expiredRoot());
+    double.rotateKey();
+    double.reissue();
+    await restarted.licence.refreshLicence();
+    expect(restarted.store.getEnvelope()!.payload.revision).toBe(2);
+    expect(restarted.licence.evaluate().state).toBe('VALID');
+  });
+
+  it('the next tick fetches the keys at once, not at the hourly sync', async () => {
+    await activated();
+    const restarted = gateway(expiredRoot());
+    double.rotateKey();
+    (restarted.licence as any).lastKeySyncAt = nowMs; // the hourly sync is not due
+    restarted.licence.start();
+    try {
+      await vi.waitFor(() => {
+        expect(double.calls.some((c) => c.path === '/v1/keys')).toBe(true);
+        expect(restarted.licence.evaluate().state).toBe('VALID');
+      });
+    } finally {
+      restarted.licence.stop();
+    }
+  });
+});
+
+describe('key chain walk', () => {
+  it('does not stop at a set that has expired by now: root, B (expired), C all chain', async () => {
+    await activated();
+    const restarted = gateway();
+    double.rotateKey({ expiresAt: new Date(nowMs + 60 * 60 * 1000) }); // B
+    nowMs += 2 * 60 * 60 * 1000; // B's own end has passed
+    double.rotateKey(); // C, no end
+    double.reissue(); // signed by C
+    await restarted.licence.refreshLicence();
+    expect(restarted.store.getEnvelope()!.payload.revision).toBe(2);
+    expect(restarted.store.getKeySet()!.issued_at).toBe(
+      double.latestKeySetEnvelope().payload.issued_at
+    );
+    expect(restarted.licence.evaluate().state).toBe('VALID');
+  });
+});
+
+describe('the refresh tick', () => {
+  it('still sends the heartbeat when the local evaluation fails (SQLITE_BUSY)', async () => {
+    const g = await activated();
+    double.calls.length = 0;
+    vi.spyOn(g.licence as any, 'runEvaluation').mockImplementation(() => {
+      throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+    });
+    g.licence.start();
+    try {
+      await vi.waitFor(() => {
+        expect(double.calls.some((c) => c.path === '/v1/heartbeat')).toBe(true);
+      });
+    } finally {
+      g.licence.stop();
+    }
   });
 });

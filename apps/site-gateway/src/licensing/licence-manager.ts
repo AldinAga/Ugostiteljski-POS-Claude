@@ -655,8 +655,10 @@ export class LicenceManager {
         const sets = await this.client.keySetsSince(trusted.issued_at);
         let progressed = false;
         for (const set of sets) {
-          // `now`: a set that is already past its own end is refused as expired_keyset (kit 0.8+).
-          const acceptance = acceptKeySet(set, trusted, this.now());
+          // No `now` on purpose, like the kit's own walkKeyChain: a set already past its own end
+          // is still a link, and refusing it would stop the walk before the newer set behind it.
+          // An expired trusted set is caught by evaluateLicense, not here.
+          const acceptance = acceptKeySet(set, trusted);
           if (acceptance.ok) {
             trusted = acceptance.keySet;
             accepted.push(set);
@@ -871,9 +873,15 @@ export class LicenceManager {
         // Key rotations are picked up hourly even when no licence needs them yet, so a gateway
         // that is offline across a rotation does not depend on one unknown_key to catch up.
         // An expired trusted set is not left waiting for the hourly sync.
-        const { evaluation } = this.runEvaluation();
-        const keysExpired =
-          evaluation?.state === 'INVALID' && evaluation.reason === 'expired_keyset';
+        // A database error here (SQLITE_BUSY) must not cost the heartbeat: log it, go on, and the
+        // next tick looks again.
+        let keysExpired = false;
+        try {
+          const { evaluation } = this.runEvaluation();
+          keysExpired = evaluation?.state === 'INVALID' && evaluation.reason === 'expired_keyset';
+        } catch (err) {
+          this.logger.warn({ err }, 'Local licence evaluation failed before the refresh; retrying');
+        }
         if (keysExpired || this.now().getTime() - this.lastKeySyncAt >= this.licenceIntervalMs) {
           this.lastKeySyncAt = this.now().getTime();
           await this.syncKeys();

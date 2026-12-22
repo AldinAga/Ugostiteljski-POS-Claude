@@ -105,11 +105,24 @@ function laterOf(a: string | null, b: string | null): string | null {
  * none; it reads as null and is written back as null.
  */
 export function mergeMemory(a: VerifierMemory, b: VerifierMemory): VerifierMemory {
+  // The one exception to "only forward": the kit ends the watermark when a NEWER licence (issued_at
+  // above maxIssuedAt) is accepted and starts a new one from that licence's own clock reading. A
+  // max here would keep a watermark a clock set ahead raised, and lock the till for good (until
+  // real time caught up) even after the clock was corrected and a new licence arrived. The side
+  // with the later maxIssuedAt owns the watermark; with the same maxIssuedAt it is a max.
+  const issuedA = a.maxIssuedAt === null ? -Infinity : Date.parse(a.maxIssuedAt);
+  const issuedB = b.maxIssuedAt === null ? -Infinity : Date.parse(b.maxIssuedAt);
+  const highestNow =
+    issuedB > issuedA
+      ? (b.highestNow ?? null)
+      : issuedA > issuedB
+        ? (a.highestNow ?? null)
+        : laterOf(a.highestNow ?? null, b.highestNow ?? null);
   return {
     highestRevision: Math.max(a.highestRevision, b.highestRevision),
     maxIssuedAt: laterOf(a.maxIssuedAt, b.maxIssuedAt),
     lastServerTime: laterOf(a.lastServerTime, b.lastServerTime),
-    highestNow: laterOf(a.highestNow ?? null, b.highestNow ?? null),
+    highestNow,
   };
 }
 
