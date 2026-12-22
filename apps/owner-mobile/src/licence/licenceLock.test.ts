@@ -147,6 +147,37 @@ describe(
     it('an unknown 402 code fails safe (full lock)', () => {
       expect(licenceLockCode(httpErr(402, { code: 'something_new' }))).toBe('licence_blocked');
     });
+    // Bodies exactly as LicenceGuard + ErrorFilter send them (cloud-api hard-lock.e2e-spec.ts, docs/licence-402-contract-for-clients.md).
+    const serverBody = (code: string, reason?: string) =>
+      httpErr(402, {
+        statusCode: 402,
+        message: 'x',
+        error: 'Payment Required',
+        code,
+        ...(reason === undefined ? {} : { reason }),
+        correlationId: 'c',
+        timestamp: 't',
+        path: '/orders',
+      });
+    it.each([
+      ['subscription_expired', 'expired', 'subscription_expired'],
+      ['licence_blocked', 'suspended', 'licence_blocked'],
+      ['licence_blocked', 'revoked', 'licence_blocked'],
+      ['licence_blocked', 'cancelled', 'licence_blocked'],
+      ['licence_blocked', 'unknown', 'licence_blocked'],
+      ['licence_blocked', 'expired', 'licence_blocked'],
+      ['licence_blocked', undefined, 'licence_blocked'],
+      ['licence_something_new', undefined, 'licence_blocked'],
+      ['licence_something_new', 'expired', 'licence_blocked'],
+      ['subscription_expired', undefined, 'licence_unconfirmed'],
+      ['no_entitlement', undefined, 'no_entitlement'],
+    ])('server body code %s reason %s locks as %s', (code, reason, lock) => {
+      expect(licenceLockCode(serverBody(code, reason))).toBe(lock);
+    });
+    it('every full lock refuses reading as well as changes', () => {
+      expect(licenceLockMode('licence_blocked')).toBe('full');
+      expect(licenceLockMode('licence_unconfirmed')).not.toBe('full');
+    });
     it('a bare 402 never weakens a known suspension', async () => {
       const { handleResponseError } = await import('../api/client');
       setLicenceLock('licence_blocked');

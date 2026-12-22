@@ -2,10 +2,11 @@
  * Licence hard-lock state, kept outside React so the axios interceptor (which has no hooks) and
  * the screens read the same value.
  *
- * Wire shape (apps/cloud-api/src/modules/licence/licence.guard.ts): LicenceGuard refuses every
- * non-@SkipAuth route with HTTP 402 and body
- *   { statusCode: 402, message: 'Licenca je istekla ili suspendovana.', code: 'subscription_expired' }
- *   { statusCode: 402, message: 'Nema aktivne licence. Pretplata je obavezna.', code: 'no_entitlement' }
+ * Wire shape (apps/cloud-api/src/modules/licence/licence.guard.ts, docs/licence-402-contract-for-clients.md):
+ * LicenceGuard refuses every non-@SkipAuth route with HTTP 402 and a flat body
+ *   { statusCode: 402, message, code: 'subscription_expired', reason: 'expired' }
+ *   { statusCode: 402, message, code: 'licence_blocked', reason: 'suspended' | 'revoked' | 'cancelled' | 'unknown' }
+ *   { statusCode: 402, message, code: 'no_entitlement' }   (no reason)
  * Reads and writes are locked alike, so what stays readable is the on-device snapshot cache.
  * Only 402 counts: a 403 carrying the code is not part of the wire contract and is not guessed at.
  */
@@ -14,8 +15,8 @@
  * Lock codes, each carrying a mode:
  *  - subscription_expired: the server said reason 'expired'. Changes locked, loaded reports stay readable.
  *  - no_entitlement: no licence activated. Same mode as above.
- *  - licence_unconfirmed: the server refused but gave no reason (the backend answers
- *    subscription_expired for suspended and revoked too). Changes locked, cache shown, cause not claimed.
+ *  - licence_unconfirmed: the server refused but gave no reason (old servers answered
+ *    subscription_expired without reason for suspended too). Changes locked, cache shown, cause not claimed.
  *  - licence_blocked: reason suspended / revoked / cancelled or any value we do not know. Everything locked.
  * The decision never looks at the phone clock or at dates.
  */
