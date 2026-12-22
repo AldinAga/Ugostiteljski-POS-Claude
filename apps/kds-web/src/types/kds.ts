@@ -58,6 +58,8 @@ export interface BoardItem {
   syncFailedReason?: string | null;
   /** Site gateway only: item revision, informational; never sent back. */
   revision?: number;
+  /** Site gateway, local source only: the item comes from the mirror and cannot be bumped offline. */
+  mirrored?: boolean;
 }
 
 export interface BoardItemModifier {
