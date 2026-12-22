@@ -14,12 +14,13 @@ const LOCK_BY_CODE = new Map<string, LicenceLock>([
 ]);
 
 /**
- * What the screen says while locked. It only states the lock: whether received orders stay is
- * shown by the board itself (it keeps what it last loaded), never promised here.
+/**
+ * What the screen says while locked. Expired: the board is still readable, new orders are not.
+ * Nothing is promised about bump/status: the cloud decides per action and a refusal rolls back.
  */
 export const LICENCE_LOCK_MESSAGES: Record<LicenceLock, string> = {
-  expired: 'Licenca je istekla. Nove narudžbe i izmene su zaključane. Obratite se podršci.',
-  none: 'Licenca nije aktivirana. Nove narudžbe i izmene su zaključane. Obratite se podršci.',
+  expired: 'Licenca je istekla: pregled radi, nove narudžbe ne. Obratite se podršci.',
+  none: 'Licenca nije aktivirana: pregled radi, nove narudžbe ne. Obratite se podršci.',
 };
 
 /** While a board read is refused it is re-tried this slowly, so a renewal is picked up without a retry storm. */

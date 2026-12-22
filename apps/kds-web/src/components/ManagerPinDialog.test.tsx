@@ -114,7 +114,7 @@ describe('ManagerPinDialog', () => {
 
     enter('1234');
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Licenca je istekla.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Licenca je istekla:');
     expect(useKDSStore.getState().licenceLocked).toBe('expired');
   });
 

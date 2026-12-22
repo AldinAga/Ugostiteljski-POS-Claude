@@ -14,7 +14,7 @@ const json = (status: number, body: unknown) => ({
   contentType: 'application/json',
   body: JSON.stringify(body),
 });
-const LOCK_TEXT = 'Licenca je istekla. Nove narudžbe i izmene su zaključane. Obratite se podršci.';
+const LOCK_TEXT = 'Licenca je istekla: pregled radi, nove narudžbe ne. Obratite se podršci.';
 const EXPIRED_402 = {
   statusCode: 402,
   message: 'Subscription expired',
@@ -116,6 +116,20 @@ test('istekla licenca (status EXPIRED): narudžba ostaje, baner je role=alert', 
   if (info.project.name === '1920x1080') {
     await page.screenshot({ path: join(SHOTS, 'licenca-istekla-status.png') });
   }
+});
+
+test('istekla licenca (status EXPIRED, board 200): bump 402 vraća stavku i baner ostaje', async ({
+  page,
+}) => {
+  await mockExpiredKitchen(page, { statusExpired: true });
+  await page.goto('/kuhinja/');
+  await page.getByRole('link', { name: /Kuhinja/ }).click();
+  await expect(page.getByText('Sto 4')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
+  // Rollback: the refused bump leaves the item in "sent"; the lock text stays.
+  await expect(page.getByRole('button', { name: 'Start stavku Gulaš' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: LOCK_TEXT })).toBeVisible();
 });
 
 test('istekla licenca (402): akcija odbijena, jasna poruka, narudžba ostaje', async ({

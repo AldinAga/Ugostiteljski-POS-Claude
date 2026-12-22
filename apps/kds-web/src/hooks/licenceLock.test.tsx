@@ -153,11 +153,20 @@ describe('KDS under an expired licence', () => {
     expect(useKDSStore.getState().licenceLocked).toBe('expired');
   });
 
-  it('a successful bump lifts the lock (the cloud accepted a write)', async () => {
+  it('a successful bump does NOT lift the lock (an expired licence still lets bump through)', async () => {
     useKDSStore.setState({ licenceLocked: 'expired' });
     bump.mockResolvedValue({});
     await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
-    expect(useKDSStore.getState().licenceLocked).toBeNull();
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+  });
+
+  it('a bump refused with 402 rolls the item back and shows the lock', async () => {
+    bump.mockRejectedValue(expired());
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    const st = useKDSStore.getState();
+    expect(st.licenceLocked).toBe('expired');
+    expect(st.orders[0]!.items[0]!.status).toBe('preparing');
+    expect(st.bumpingIds).toEqual([]);
   });
 
   it('a refused recall shows the lock instead of failing silently', async () => {
@@ -172,11 +181,11 @@ describe('KDS under an expired licence', () => {
     expect(useKDSStore.getState().licenceLocked).toBeNull();
   });
 
-  it('a successful recall lifts the lock', async () => {
+  it('a successful recall does not lift the lock', async () => {
     useKDSStore.setState({ licenceLocked: 'expired' });
     recall.mockResolvedValue({});
     await useKDSStore.getState().recallItem('o1', 'i1');
-    expect(useKDSStore.getState().licenceLocked).toBeNull();
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
   });
 });
 

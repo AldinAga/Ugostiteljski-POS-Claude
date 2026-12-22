@@ -247,8 +247,9 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       return;
     }
 
-    // The cloud accepted a write, so whatever locked the screen is over.
-    set((s) => ({ ...finishBump(s, itemId), licenceLocked: null }));
+    // An accepted bump does not lift the lock: an expired licence still lets finishing work through.
+    // GET /licence/status (useLicenceStatus) is the only thing that lifts it.
+    set((s) => finishBump(s, itemId));
   },
 
   recallItem: async (orderId, itemId, reason) => {
@@ -258,7 +259,6 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     set((s) => ({ bumpingIds: [...s.bumpingIds, itemId] }));
     try {
       await boardApi.recall(itemId, { orderId, reason });
-      set({ licenceLocked: null });
       // No optimistic local mutation — the item lives in `readyItems`, and
       // the next board:sync/poll (triggered server-side by the recall's own
       // board-changed event) will move it back into `items`. Trying to

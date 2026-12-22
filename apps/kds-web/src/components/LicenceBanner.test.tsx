@@ -30,7 +30,7 @@ describe('LicenceBanner', () => {
     render(<LicenceBanner now={NOW} />);
     await waitFor(() =>
       expect(alertText()).toBe(
-        'Licenca je istekla. Nove narudžbe i izmene su zaključane. Obratite se podršci.'
+        'Licenca je istekla: pregled radi, nove narudžbe ne. Obratite se podršci.'
       )
     );
     expect(screen.getByRole('alert')).toHaveClass(stationCss.warningText!);
@@ -42,7 +42,7 @@ describe('LicenceBanner', () => {
     render(<LicenceBanner now={NOW} />);
     await waitFor(() =>
       expect(alertText()).toBe(
-        'Licenca nije aktivirana. Nove narudžbe i izmene su zaključane. Obratite se podršci.'
+        'Licenca nije aktivirana: pregled radi, nove narudžbe ne. Obratite se podršci.'
       )
     );
   });
@@ -51,7 +51,7 @@ describe('LicenceBanner', () => {
     status.mockReturnValue(new Promise(() => {}));
     useKDSStore.setState({ licenceLocked: 'none' });
     render(<LicenceBanner now={NOW} />);
-    expect(alertText()).toContain('Licenca nije aktivirana.');
+    expect(alertText()).toContain('Licenca nije aktivirana');
   });
 
   it.each(['VALID', 'GRACE'])('%s lifts an existing lock (licence renewed)', async (state) => {
