@@ -19,6 +19,8 @@
  *  - licence_blocked: reason suspended / revoked / cancelled or any value we do not know. Everything locked.
  * The decision never looks at the phone clock or at dates.
  */
+import { REASON_TEXTS, normalizeReason, type LicenceReason } from './reasonTexts';
+
 export type LicenceLockCode =
   'subscription_expired' | 'no_entitlement' | 'licence_unconfirmed' | 'licence_blocked';
 export type LicenceLockMode = 'read_only' | 'unconfirmed' | 'full';
@@ -62,7 +64,18 @@ export function licenceLockCode(err: unknown): LicenceLockCode | null {
 
 const BODY_TAIL = ' Obratite se podršci ili agenciji koja vam održava sistem.';
 
-export function licenceLockMessage(code: LicenceLockCode): { title: string; body: string } {
+/** Reason as the server sent it on a 402 body, normalised; unknown when absent or new. */
+export function licenceLockReason(err: unknown): LicenceReason {
+  return normalizeReason(
+    (err as { response?: { data?: { reason?: unknown } } } | null)?.response?.data?.reason
+  );
+}
+
+export function licenceLockMessage(
+  code: LicenceLockCode,
+  reason?: LicenceReason
+): { title: string; body: string } {
+  if (reason && code !== 'no_entitlement') return REASON_TEXTS[reason];
   switch (code) {
     case 'no_entitlement':
       return {
@@ -96,22 +109,29 @@ export function licenceLockMessage(code: LicenceLockCode): { title: string; body
 }
 
 let current: LicenceLockCode | null = null;
+let currentReason: LicenceReason = 'unknown';
 const listeners = new Set<() => void>();
 
 export function getLicenceLock(): LicenceLockCode | null {
   return current;
 }
 
-export function setLicenceLock(code: LicenceLockCode | null): void {
-  if (current === code) return;
+export function getLicenceReason(): LicenceReason {
+  return currentReason;
+}
+
+export function setLicenceLock(code: LicenceLockCode | null, reason?: LicenceReason): void {
+  const r = reason ?? (code === 'subscription_expired' ? 'expired' : 'unknown');
+  if (current === code && currentReason === r) return;
   current = code;
+  currentReason = r;
   listeners.forEach((l) => l());
 }
 
 /** Sets a lock but never weakens a stricter one already shown (a bare 402 must not undo a known suspension). */
-export function raiseLicenceLock(code: LicenceLockCode): void {
+export function raiseLicenceLock(code: LicenceLockCode, reason?: LicenceReason): void {
   if (current && SEVERITY[MODES[current]] > SEVERITY[MODES[code]]) return;
-  setLicenceLock(code);
+  setLicenceLock(code, reason);
 }
 
 export function subscribeLicenceLock(listener: () => void): () => void {

@@ -28,7 +28,10 @@ vi.mock('../stores/ThemeContext', () => ({
 }));
 vi.mock('../licence/useLicenceLock', async () => {
   const lock = await import('../licence/licenceLock');
-  return { useLicenceLock: () => lock.getLicenceLock() };
+  return {
+    useLicenceLock: () => lock.getLicenceLock(),
+    useLicenceReason: () => lock.getLicenceReason(),
+  };
 });
 
 type El = ReactElement<{ children?: unknown; [k: string]: unknown }>;

@@ -12,10 +12,12 @@ import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
 import {
   licenceLockCode,
+  licenceLockReason,
   lockFromReason,
   raiseLicenceLock,
   setLicenceLock,
 } from '../licence/licenceLock';
+import { normalizeReason } from '../licence/reasonTexts';
 import { sessionEpoch } from '../utils/sessionEpoch';
 
 // Web storage polyfill - use a safe approach that works in all environments
@@ -53,7 +55,8 @@ export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure
   const lock = licenceLockCode(error);
   // A refusal to a request sent before the last sign-out belongs to the old session.
   const sent = err?.config?.sessionEpoch;
-  if (lock && (sent === undefined || sent === sessionEpoch())) raiseLicenceLock(lock);
+  if (lock && (sent === undefined || sent === sessionEpoch()))
+    raiseLicenceLock(lock, licenceLockReason(error));
   if (status === 401) {
     setLicenceLock(null);
     onAuthFailure?.();
@@ -89,7 +92,8 @@ export function handleResponseSuccess(response: {
     if (state === 'VALID' || state === 'GRACE') setLicenceLock(null);
     // The backend sends EXPIRED for suspended and revoked too, so only the server's reason can
     // say which one this is. No reason means unconfirmed. Dates and the phone clock are never evidence.
-    else if (state === 'EXPIRED') raiseLicenceLock(lockFromReason(body?.reason));
+    else if (state === 'EXPIRED')
+      raiseLicenceLock(lockFromReason(body?.reason), normalizeReason(body?.reason));
     return;
   }
   if (url.startsWith('/auth')) return;
