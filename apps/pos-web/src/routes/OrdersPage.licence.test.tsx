@@ -140,6 +140,28 @@ describe('OrdersPage under a locked licence', () => {
     expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
   });
 
+  it('does not let the cloud lifting hide a gateway lock that is still on', async () => {
+    const refused = (status: number, data: unknown) => ({
+      isAxiosError: true,
+      response: { status, data },
+    });
+    useLicenceLockStore.getState().report(refused(423, { error: 'Locked' }));
+    useLicenceLockStore.getState().report(refused(402, { code: 'licence_blocked' }));
+    await mount();
+
+    cloud.get.mockResolvedValue({ state: 'VALID', reason: null });
+    gateway.post.mockResolvedValue({ isLocked: true });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+
+    // The cloud side lifted, the gateway's did not: still closed, and the gateway's own say stays.
+    expect(useLicenceLockStore.getState().cloud).toBeNull();
+    expect(useLicenceLockStore.getState().gateway).not.toBeNull();
+    expect(tiles()[0].disabled).toBe(true);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).not.toBeNull();
+  });
+
   it('opens the tiles again once "Proveri ponovo" finds the licence usable', async () => {
     useLicenceLockStore.getState().report({
       isAxiosError: true,

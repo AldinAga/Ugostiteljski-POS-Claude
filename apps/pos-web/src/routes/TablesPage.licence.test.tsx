@@ -8,6 +8,8 @@ const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 
 vi.mock('@/api/client', () => ({ apiClient: cloud }));
 vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
+// The floor-plan cache is per restaurant, so it needs one.
+vi.mock('@/utils/tenant', () => ({ getActiveTenantId: () => 'tenant-1' }));
 
 import { TablesPage } from './TablesPage';
 import { useCartStore, useTablesStore } from '@/stores';
@@ -152,7 +154,89 @@ describe('TablesPage under a locked licence', () => {
     expect(gateway.get).toHaveBeenCalledWith('/orders/open', { params: { tableId: 't-free' } });
     expect(useCartStore.getState().tableId).toBe('t-free');
     expect(useCartStore.getState().orderId).toBeNull();
-    expect(useCartStore.getState().error).toBeNull();
+    // The cloud half could not be checked, and the cashier is told instead of seeing it look empty.
+    expect(useCartStore.getState().error).toContain('ne može proveriti');
+  });
+
+  it('stops trusting the cached plan only after the live one is read, even once the lock is lifted', async () => {
+    // A good load first, so there is a plan to fall back on.
+    await renderPage();
+    await act(async () => root.unmount());
+    host.remove();
+
+    // A new page: the cloud refuses (402), the cached plan is shown, the lock is recorded.
+    const refusal = {
+      isAxiosError: true,
+      response: { status: 402, data: { code: 'licence_blocked' } },
+    };
+    let cloudLocked = true;
+    cloud.get.mockImplementation(async (url: string) => {
+      if (url === '/locations') return [{ id: 'loc-1' }];
+      if (cloudLocked && (url === '/areas' || url === '/tables')) throw refusal;
+      if (url === '/licence/status') return { state: 'VALID', reason: null };
+      if (url === '/areas')
+        return [
+          {
+            id: 'area-1',
+            locationId: 'loc-1',
+            name: 'Sala',
+            code: 'S',
+            displayOrder: 0,
+            isActive: true,
+          },
+        ];
+      // Live: the table that was reserved is now simply busy.
+      if (url === '/tables')
+        return [table('t-free', 1, 'available'), table('t-res', 3, 'occupied')];
+      throw new Error(`unexpected GET ${url}`);
+    });
+    useTablesStore.setState({ areas: [], tables: [], loaded: false, fromCache: false });
+    useCartStore.setState({ locationId: null });
+    useLicenceLockStore.getState().report(refusal);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await renderPage();
+
+    expect(useTablesStore.getState().fromCache).toBe(true);
+    expect(tableButton('Sto 3').disabled).toBe(false); // cached "reserved" still opens
+
+    // The lock is lifted by the banner's re-check; the plan on screen is still the cached one,
+    // so it must still not be trusted, and the live plan must be read.
+    cloudLocked = false;
+    await act(async () => {
+      [...host.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Proveri ponovo'))
+        ?.click();
+    });
+    await flush();
+    await flush();
+
+    expect(useLicenceLockStore.getState().lock).toBeNull();
+    expect(useTablesStore.getState().fromCache).toBe(false);
+    expect(useTablesStore.getState().tables.find((t) => t.id === 't-res')?.status).toBe('occupied');
+  });
+
+  it('keeps opening any table while only the cached plan is on screen, lock or not', async () => {
+    await renderPage(); // caches the plan
+    await act(async () => root.unmount());
+    host.remove();
+
+    useTablesStore.setState({ areas: [], tables: [], loaded: false, fromCache: false });
+    useCartStore.setState({ locationId: null });
+    cloud.get.mockImplementation(async (url: string) => {
+      if (url === '/locations') return [{ id: 'loc-1' }];
+      throw { isAxiosError: true, response: { status: 402, data: { code: 'licence_blocked' } } };
+    });
+    useLicenceLockStore.getState().clear();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await renderPage();
+
+    // The lock store is empty (a bare reload), yet the plan is the cached one: statuses untrusted.
+    expect(useTablesStore.getState().fromCache).toBe(true);
+    expect(tableButton('Sto 3').disabled).toBe(false);
   });
 
   it('keeps a reserved table closed while nothing is locked', async () => {

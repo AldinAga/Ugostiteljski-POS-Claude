@@ -138,7 +138,6 @@ describe('cart under a locked licence', () => {
     gatewayGetMock.mockResolvedValueOnce({ order: null, orders: [] });
     getMock.mockRejectedValueOnce(locked());
     await useCartStore.getState().resumeTableOrder();
-    expect(useCartStore.getState().error).toBeNull();
 
     // Renewed: the till adds an item. The lookup must run again before any bill is opened.
     gatewayGetMock.mockResolvedValueOnce({ order: null, orders: [] });
@@ -156,7 +155,7 @@ describe('cart under a locked licence', () => {
     expect(useCartStore.getState().orderId).toBe('qr-1');
   });
 
-  it('leaves an empty table empty, with no error, when the cloud lookup is the part that is locked', async () => {
+  it('says so when the table cannot be checked, instead of looking empty', async () => {
     useCartStore.setState({ locationId: 'loc-1', tableId: 'table-9', tableLabel: 'Sto 9' });
     gatewayGetMock.mockResolvedValueOnce({ order: null, orders: [] });
     getMock.mockRejectedValueOnce(locked());
@@ -165,7 +164,7 @@ describe('cart under a locked licence', () => {
 
     const state = useCartStore.getState();
     expect(state.orderId).toBeNull();
-    expect(state.error).toBeNull();
+    expect(state.error).toContain('ne može proveriti');
     expect(state.isLoadingOrder).toBe(false);
   });
 });

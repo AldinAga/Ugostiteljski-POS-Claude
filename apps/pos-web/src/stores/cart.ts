@@ -171,6 +171,8 @@ let tableLookup: Promise<void> | null = null;
 const OPEN_ORDER_STATUSES = new Set(['open', 'sent', 'in_progress', 'ready', 'served']);
 
 const TABLE_LOOKUP_ERROR = 'Neuspešno učitavanje otvorenog računa za sto. Pokušajte ponovo.';
+const LOCKED_LOOKUP_NOTICE =
+  'Račun ovog stola se ne može proveriti dok je licenca zaključana. Ako je sto zauzet, račun koji je gost otvorio preko QR menija se ne vidi.';
 const QR_ORDER_OFFLINE_ERROR = 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.';
 
 /** An open bill at the table as cloud-api lists it (GET /orders by table). */
@@ -408,12 +410,13 @@ export const useCartStore = create<CartState>((set, get) => {
           }
           if (generation === cartGeneration) tableLookupPending = false;
         } catch (err) {
-          // A locked licence refuses the cloud half of the lookup (402). Nothing is wrong with the
-          // table, so no error is shown (the lock banner explains), but the lookup is NOT done:
+          // A locked licence refuses the cloud half of the lookup (402). The lookup is NOT done:
           // tableLookupPending stays true, so once the licence is renewed the first item retries
           // it and finds a QR bill that only the cloud knows, instead of opening a second bill.
+          // The cashier is told, because an occupied table whose bill only the cloud holds would
+          // otherwise look empty.
           if (licenceLockOf(err)) {
-            setIfCurrent(generation, { isLoadingOrder: false });
+            setIfCurrent(generation, { isLoadingOrder: false, error: LOCKED_LOOKUP_NOTICE });
             return;
           }
           // tableLookupPending deliberately stays true: until the lookup succeeds, ensureOrder

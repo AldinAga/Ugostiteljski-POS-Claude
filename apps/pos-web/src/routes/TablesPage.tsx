@@ -56,8 +56,11 @@ export function TablesPage() {
   const selectTable = useCartStore((state) => state.selectTable);
   const resumeTableOrder = useCartStore((state) => state.resumeTableOrder);
   const locationError = useCartStore((state) => state.error);
-  const licenceLocked = useLicenceLockStore((state) => state.lock !== null);
-  const { areas, tables, isLoading, error, loaded, fetchTables } = useTablesStore();
+  const lockActive = useLicenceLockStore((state) => state.lock !== null);
+  const { areas, tables, isLoading, error, loaded, fromCache, fetchTables } = useTablesStore();
+  // The statuses on screen cannot be trusted while the licence is locked or while the plan is
+  // the cached one: the lock can lift (banner re-check) long before the live plan is read again.
+  const licenceLocked = lockActive || fromCache;
 
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
   // QR mode repurposes the same floor plan for a different action: tapping a table opens its
@@ -99,6 +102,16 @@ export function TablesPage() {
       cancelled = true;
     };
   }, [resolveLocationId, fetchTables]);
+
+  // The lock lifted while the cached plan is still on screen: read the live plan so statuses are
+  // real again. If the cloud still refuses, the fetch falls back to the cache and the page stays
+  // untrusting.
+  useEffect(() => {
+    if (lockActive || !fromCache) return;
+    resolveLocationId()
+      .then((locationId) => fetchTables(locationId))
+      .catch(() => {});
+  }, [lockActive, fromCache, resolveLocationId, fetchTables]);
 
   useEffect(() => {
     if (!selectedAreaId && areas.length > 0) {

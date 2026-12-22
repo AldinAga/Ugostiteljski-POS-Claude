@@ -47,7 +47,14 @@ function serve(areas: unknown, tables: unknown) {
 beforeEach(() => {
   getMock.mockReset();
   window.localStorage.clear();
-  useTablesStore.setState({ areas: [], tables: [], isLoading: false, error: null, loaded: false });
+  useTablesStore.setState({
+    areas: [],
+    tables: [],
+    isLoading: false,
+    error: null,
+    loaded: false,
+    fromCache: false,
+  });
 });
 
 describe('table screen under a locked licence', () => {
@@ -66,6 +73,13 @@ describe('table screen under a locked licence', () => {
     expect(state.error).toBeNull();
     expect(state.tables.map((t) => t.id)).toEqual(['t1']);
     expect(state.areas.map((a) => a.id)).toEqual(['a1']);
+    expect(state.fromCache).toBe(true);
+
+    // The cloud answers again: the live plan replaces it and is trusted.
+    serve([area], [{ ...table, status: 'available' }]);
+    await useTablesStore.getState().fetchTables('loc-1');
+    expect(useTablesStore.getState().fromCache).toBe(false);
+    expect(useTablesStore.getState().tables[0].status).toBe('available');
   });
 
   it("reports the lock in the cashier's words when there is no plan to fall back on", async () => {
