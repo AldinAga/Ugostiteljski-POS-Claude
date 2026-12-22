@@ -120,6 +120,31 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     expect(item('order-1-b').p).toBe(1); // still unanswered for good
   });
 
+  it('keeps an item pending while an earlier bump of it is still held, however later ones are answered', () => {
+    bump('order-1', 'a'); // e1: preparing
+    const e1 = eventId('order-1-a');
+    bump('order-1', 'a', 'ready'); // e2: ready
+    const e2 = eventId('order-1-a');
+    const hooks = createKdsSyncHooks({ db, logger, cloudOrders: { snapshot } as any });
+    const ctx = (id: string, outcome: 'held-licence' | 'delivered') => ({
+      eventId: id,
+      eventType: KDS_BUMP_EVENT_TYPE,
+      aggregateType: 'order',
+      aggregateId: 'order-1',
+      payload: null,
+      status: '200',
+      snapshotRequired: false,
+      outcome,
+      reason: outcome === 'delivered' ? undefined : 'licence_blocked',
+    });
+    hooks.onSyncAnswer(ctx(e1, 'held-licence'));
+    hooks.onSyncAnswer(ctx(e2, 'delivered'));
+    expect(item('order-1-a').p).toBe(1); // e1 is still waiting in the queue
+
+    hooks.onSyncAnswer(ctx(e1, 'delivered')); // the licence is back and e1 is answered
+    expect(item('order-1-a').p).toBe(0);
+  });
+
   it('a failing sync_result update does not undo the delivery and does not stop the snapshot', async () => {
     bump('order-1', 'a');
     db.exec(`CREATE TRIGGER no_log_update BEFORE UPDATE ON kds_bump_log

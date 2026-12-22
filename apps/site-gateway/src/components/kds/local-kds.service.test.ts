@@ -207,6 +207,58 @@ describe('LocalKdsService', () => {
       expect(kdsOutbox()).toHaveLength(1);
     });
 
+    describe('ready again after the cloud answered (a recall happened only in the cloud)', () => {
+      const ready = () =>
+        kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      const answer = (result: string) =>
+        db
+          .prepare(`UPDATE kds_bump_log SET sync_result = ? WHERE item_id = 'order-1-grill'`)
+          .run(result);
+      const bases = () => kdsOutbox().map((r) => JSON.parse(r.payload).baseRevision as number);
+
+      it('a delivered ready followed by ready is a NEW event with the next base revision', () => {
+        expect(ready().kind).toBe('accepted');
+        answer('delivered:accepted'); // the cloud then recalls it; the local row still says ready
+        const again = ready();
+        expect(again).toMatchObject({ kind: 'accepted', status: 'ready', revision: 3 });
+        expect(bases()).toEqual([1, 2]);
+        expect(itemRow('order-1-grill')).toMatchObject({ status: 'ready', pending_sync: 1 });
+      });
+
+      it('a double tap before the answer stays one row, and a held answer is not an answer', () => {
+        ready();
+        expect(ready().kind).toBe('noop'); // unanswered
+        answer('held:licence_blocked');
+        expect(ready().kind).toBe('noop'); // held = still waiting in the queue
+        expect(kdsOutbox()).toHaveLength(1);
+
+        answer('delivered:accepted');
+        expect(ready().kind).toBe('accepted');
+        expect(ready().kind).toBe('noop'); // the re-sent bump is itself unanswered now
+        expect(kdsOutbox()).toHaveLength(2);
+      });
+
+      it('every round gets its own key, so a second recall can be ready-ed again too', () => {
+        ready();
+        answer('delivered:accepted');
+        ready();
+        answer('delivered:accepted');
+        expect(ready().kind).toBe('accepted');
+        expect(bases()).toEqual([1, 2, 3]);
+      });
+
+      it('never goes backwards: preparing on a ready item stays a no-op even after an answer', () => {
+        ready();
+        answer('delivered:accepted');
+        const back = kds.bump(SCOPE, 'order-1-grill', {
+          orderId: 'order-1',
+          toStatus: 'preparing',
+        });
+        expect(back.kind).toBe('noop');
+        expect(kdsOutbox()).toHaveLength(1);
+      });
+    });
+
     it('the claim is guarded by the REVISION: a stale base revision changes nothing', () => {
       kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
       // The cloud's snapshot moved the item's revision on without changing its status.

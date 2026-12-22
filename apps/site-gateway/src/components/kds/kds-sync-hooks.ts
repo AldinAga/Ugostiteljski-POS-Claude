@@ -108,7 +108,8 @@ export function createKdsSyncHooks(deps: {
           );
           if (outcome === 'held') return;
           // The cloud is done with this bump (applied or refused): the item is no longer "pending"
-          // unless another of its bumps is still waiting for an answer.
+          // unless another of its bumps is still waiting for an answer. "Waiting" is a NULL result
+          // or a `held:` one (a licence hold: the row is still in the queue and will be sent again).
           db.prepare(
             `UPDATE local_kds_items SET pending_sync = 0
              WHERE pending_sync = 1
@@ -116,7 +117,8 @@ export function createKdsSyncHooks(deps: {
                AND NOT EXISTS (
                  SELECT 1 FROM kds_bump_log b
                  WHERE b.tenant_id = local_kds_items.tenant_id
-                   AND b.item_id = local_kds_items.item_id AND b.sync_result IS NULL
+                   AND b.item_id = local_kds_items.item_id
+                   AND (b.sync_result IS NULL OR b.sync_result LIKE 'held:%')
                )`
           ).run(ctx.eventId);
         })();

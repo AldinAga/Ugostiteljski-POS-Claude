@@ -142,6 +142,44 @@ export class LocalKdsService {
     );
   }
 
+  /** A bump of this item to this status that the cloud has not answered (or only held). */
+  private hasUnansweredBump(scope: KdsScope, itemId: string, toStatus: KdsBumpTarget): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM kds_bump_log
+           WHERE tenant_id = ? AND item_id = ? AND to_status = ?
+             AND (sync_result IS NULL OR sync_result LIKE 'held:%')
+           LIMIT 1`
+        )
+        .get(scope.tenantId, itemId, toStatus) !== undefined
+    );
+  }
+
+  /** Items whose local state is ahead of what the cloud has acknowledged. */
+  pendingItems(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>
+  ): Array<{ itemId: string; status: KdsItemStatus; revision: number; readyAt: string | null }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT item_id, status, local_revision, ready_at FROM local_kds_items
+           WHERE tenant_id = ? AND location_id = ? AND pending_sync = 1`
+        )
+        .all(scope.tenantId, scope.locationId) as Array<{
+        item_id: string;
+        status: KdsItemStatus;
+        local_revision: number;
+        ready_at: string | null;
+      }>
+    ).map((r) => ({
+      itemId: r.item_id,
+      status: r.status,
+      revision: r.local_revision,
+      readyAt: r.ready_at,
+    }));
+  }
+
   /** Local changes the cloud has not acknowledged yet (the overlay the board has to show). */
   pendingSyncCount(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): number {
     return (
@@ -228,7 +266,15 @@ export class LocalKdsService {
 
       const current = { itemId, orderId: row.local_order_id };
       // Same or further along is not an error: a double tap and the second screen both end here.
-      if (RANK[row.status] >= RANK[input.toStatus]) {
+      // One exception: the SAME status again, once the cloud has answered the earlier bump. The
+      // cloud can move an item backwards on its own (recall, which is never synced offline), and
+      // the local row would still say `ready`; a screen showing the item as preparing and tapping
+      // ready would otherwise get a noop and the cloud would stay at preparing. So it is a new
+      // event with the next revision. While an earlier bump to this status is still unanswered
+      // the tap is the double tap it looks like.
+      const reassert =
+        row.status === input.toStatus && !this.hasUnansweredBump(scope, itemId, input.toStatus);
+      if (RANK[row.status] >= RANK[input.toStatus] && !reassert) {
         return { kind: 'noop', ...current, status: row.status, revision: row.local_revision };
       }
 
