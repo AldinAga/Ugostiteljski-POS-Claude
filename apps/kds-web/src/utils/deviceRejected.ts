@@ -1,3 +1,4 @@
+import { clearBoardCaches } from '@/utils/clearBoardCaches';
 import { clearDeviceCredential } from '@/utils/deviceCredential';
 import { appPath } from '@/utils/gatewayMode';
 
@@ -122,6 +123,7 @@ export function takePairingNotice(): string | null {
  */
 export function handleDeviceRejection(data?: unknown): void {
   clearDeviceCredential();
+  clearBoardCaches();
   try {
     sessionStorage.setItem(NOTICE_KEY, deviceRejectionMessage(data) ?? REPAIR_NOTICE);
   } catch {

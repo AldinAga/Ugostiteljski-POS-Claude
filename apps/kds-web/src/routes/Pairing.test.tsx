@@ -93,6 +93,15 @@ beforeEach(() => {
   useAuthStore.setState({ isAuthenticated: false, isLoading: false });
 });
 
+it('unpair drops the saved boards, and only those', () => {
+  localStorage.setItem('kds_board_cache:t-1:l1:s1', '{}');
+  localStorage.setItem('till_other', 'keep');
+  usePairingStore.getState().unpair();
+  expect(localStorage.getItem('kds_board_cache:t-1:l1:s1')).toBeNull();
+  expect(localStorage.getItem('till_other')).toBe('keep');
+  localStorage.removeItem('till_other');
+});
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();

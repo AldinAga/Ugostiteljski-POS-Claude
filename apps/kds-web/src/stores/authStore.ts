@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { authApi, type LoginRequest } from '@/api/endpoints';
-import { clearBoardCaches } from '@/utils/boardCache';
+import { clearBoardCaches } from '@/utils/clearBoardCaches';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { hasUsablePairing } from '@/stores/pairingStore';
 import {

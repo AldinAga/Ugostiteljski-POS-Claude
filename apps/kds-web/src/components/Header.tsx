@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthProvider';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { clearBoardCaches } from '@/utils/clearBoardCaches';
 import { clearDeviceCredential } from '@/utils/deviceCredential';
 import { appPath, servedByGateway } from '@/utils/gatewayMode';
 import { useRestaurantBrand } from '@/hooks/useRestaurantBrand';
@@ -39,6 +40,7 @@ export function Header() {
     // Unlink: this screen forgets who it is. A full navigation, so nothing built on the old
     // credential (the board, the socket) survives.
     clearDeviceCredential();
+    clearBoardCaches();
     useSettingsStore.getState().set({ kitchenStationId: null, locationId: '' });
     window.location.assign(appPath('/login'));
   };
