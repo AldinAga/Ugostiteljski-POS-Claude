@@ -43,7 +43,12 @@ const CASES = [
   ['https://test.ald1n.com', null, 'https://test.ald1n.com', false],
   ['https://x.test-kafe.rs', 'https://x.test-kafe.rs', 'https://x.test-kafe.rs', true],
   ['https://test-kafe.rs', 'https://test-kafe.rs', 'https://test-kafe.rs', true],
-  ['https://developer.ald1n.com', 'https://developer.ald1n.com', 'https://developer.ald1n.com', false],
+  [
+    'https://developer.ald1n.com',
+    'https://developer.ald1n.com',
+    'https://developer.ald1n.com',
+    false,
+  ],
   ['  https://admin.ald1n.com  ', 'https://admin.ald1n.com', 'https://admin.ald1n.com', false],
   ['https://ald1n.com', 'https://ald1n.com', 'https://ald1n.com', false],
   // Trust lies in the pinned key, not the domain: any public https host is allowed, with a warning.
