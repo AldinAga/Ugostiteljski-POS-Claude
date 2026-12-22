@@ -390,6 +390,7 @@ interface SnapshotRequestRow {
   status: string;
   reason: string | null;
   outcome: string;
+  requested_at: string;
 }
 
 /** After a pass with a failed hook call, the next pass waits this long (clean passes chain at once). */
@@ -1031,16 +1032,23 @@ export class OutboxWorker {
         this.db
           .prepare(
             `UPDATE outbox_snapshot_requests SET attempts = attempts + 1, last_error = ?
-             WHERE event_id = ? AND done_at IS NULL`
+             WHERE event_id = ? AND done_at IS NULL AND requested_at = ?`
           )
-          .run(boundText(error instanceof Error ? error.message : 'Unknown error'), eventId);
+          .run(
+            boundText(error instanceof Error ? error.message : 'Unknown error'),
+            eventId,
+            req.requested_at
+          );
         throw error;
       }
+      // requested_at is the guard: a request re-armed (upserted by saveSnapshotRequest) while the
+      // hook ran is a NEW request that this run did not fulfil, so it must stay pending.
       this.db
         .prepare(
-          'UPDATE outbox_snapshot_requests SET done_at = ?, last_error = NULL WHERE event_id = ? AND done_at IS NULL'
+          `UPDATE outbox_snapshot_requests SET done_at = ?, last_error = NULL
+           WHERE event_id = ? AND done_at IS NULL AND requested_at = ?`
         )
-        .run(new Date().toISOString(), eventId);
+        .run(new Date().toISOString(), eventId, req.requested_at);
       return true;
     } catch (error) {
       this.logger.error(

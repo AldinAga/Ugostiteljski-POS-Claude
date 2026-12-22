@@ -28,6 +28,27 @@ function answer(body: unknown) {
   return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 });
 }
 
+/**
+ * A 200 whose body delivers `received` and only then breaks, like a connection cut
+ * mid-response. The error comes on the NEXT pull: erroring in start() would discard the
+ * queued chunk and the reader would never see `received` at all.
+ */
+const cutAfter =
+  (received: string, status = 200) =>
+  () => {
+    let sent = false;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent) return controller.error(new Error('terminated'));
+          sent = true;
+          controller.enqueue(new TextEncoder().encode(received));
+        },
+      }),
+      { status }
+    );
+  };
+
 function row(db: Database.Database, id: string) {
   return db.prepare('SELECT * FROM outbox WHERE id = ?').get(id) as any;
 }
@@ -174,17 +195,7 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
   );
 
   describe('finding 3: a network fault is never counted as the cloud refusing the event', () => {
-    /** A body that breaks after its first chunk, like a connection cut mid-response. */
-    const cutBody = () =>
-      new Response(
-        new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode('{"status":"acc'));
-            controller.error(new Error('terminated'));
-          },
-        }),
-        { status: 200 }
-      );
+    const cutBody = cutAfter('{"status":"acc');
 
     it.each([
       [
@@ -194,6 +205,16 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
       ['an empty body', () => answer('')],
       ['truncated JSON that ends cleanly', () => answer('{"status":"acc')],
       ['a connection cut in the middle of the body', cutBody],
+      // What arrived parses as a complete JSON answer, but the stream still broke: the bytes of
+      // a broken connection are never an answer, not an unknown status and not an acceptance.
+      [
+        'a connection cut right after a complete unknown-status object',
+        cutAfter('{"status":"mystery"}'),
+      ],
+      [
+        'a connection cut right after a complete accepted answer',
+        cutAfter('{"status":"accepted"}'),
+      ],
       ['a JSON object without a status', () => answer({ ok: true })],
     ])('%s: retried 15 times, never dead-lettered, no refusal counted', async (_n, make) => {
       insert(db, 'a1', 'order-1');
@@ -209,6 +230,31 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
       expect(r.processed_at).toBeNull();
       expect(r.rejection_count).toBe(0);
       expect(r.retry_count).toBe(15);
+    });
+
+    it('a body longer than the 16 KB read bound, cut inside a multibyte character, is a fault: not delivered, no refusal, no throw', async () => {
+      insert(db, 'a1', 'order-1');
+      let prefix = '{"status":"accepted","note":"';
+      // An odd number of bytes before the bound puts it inside a two-byte character.
+      if ((16 * 1024 - Buffer.byteLength(prefix)) % 2 === 0) prefix += 'x';
+      const big = prefix + 'š'.repeat(10_000) + '"}';
+      expect(Buffer.byteLength(big)).toBeGreaterThan(16 * 1024 + 2);
+      // As a whole this is a valid accepted answer; only the bound makes it unreadable.
+      expect(JSON.parse(big).status).toBe('accepted');
+
+      const w = worker(cloud({ a1: () => answer(big) }), { unknownStatusQuarantineAfter: 2 });
+      for (let i = 0; i < 4; i++) {
+        await w.pollOnce();
+        db.prepare(
+          "UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z' WHERE id = 'a1'"
+        ).run();
+      }
+      const r = row(db, 'a1');
+      expect(r.processed_at).toBeNull();
+      expect(r.dead_lettered_at).toBeNull();
+      expect(r.rejection_count).toBe(0);
+      expect(r.retry_count).toBe(4);
+      expect(r.last_error).toContain('without a recognised sync status');
     });
 
     it('a well-formed JSON object with an unknown status still quarantines at the threshold', async () => {
@@ -229,16 +275,8 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
 
     it('a cut body in the error path of a KDS event is retried too, not read as an empty envelope', async () => {
       insert(db, 'a1', 'order-1');
-      const cut = () =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new TextEncoder().encode('{"statusCode":4'));
-              controller.error(new Error('terminated'));
-            },
-          }),
-          { status: 400 }
-        );
+      // The whole refusal envelope arrived, then the connection broke: still a fault.
+      const cut = cutAfter('{"statusCode":400,"message":"x","error":"Bad Request"}', 400);
       const w = worker(cloud({ a1: cut }));
       for (let i = 0; i < 5; i++) {
         await w.pollOnce();
@@ -392,16 +430,7 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
 
     it('a connection cut inside the 200 body of a payment is retried, not delivered', async () => {
       insert(db, 'p1', 'order-1', PAYMENT);
-      const cut = () =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new TextEncoder().encode('{"status":"accepted","eventId":"p1"}'));
-              controller.error(new Error('terminated'));
-            },
-          }),
-          { status: 200 }
-        );
+      const cut = cutAfter('{"status":"accepted","eventId":"p1"}');
       await worker(cloud({ p1: cut })).pollOnce();
       expect(row(db, 'p1').processed_at).toBeNull();
       expect(row(db, 'p1').retry_count).toBe(1);
