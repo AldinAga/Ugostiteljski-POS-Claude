@@ -81,7 +81,9 @@ describe('StockCountScreen', () => {
         countedQuantity: '4.000000',
       },
     ]);
-    expect(((await screen.findByLabelText('Izbrojano: Kafa')) as HTMLInputElement).value).toBe('4');
+    // The input renders before the counted lines arrive; wait for the value, not the field.
+    const input = (await screen.findByLabelText('Izbrojano: Kafa')) as HTMLInputElement;
+    await vi.waitFor(() => expect(input.value).toBe('4'));
     expect(await screen.findByText('-1')).toBeTruthy();
     expect(screen.getAllByText('neprebrojano')).toHaveLength(1);
   });

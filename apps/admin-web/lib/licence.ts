@@ -164,3 +164,20 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
   }
   return null;
 }
+
+/** Serbian text for a 402 from the licence guard; undefined for anything else (keep the server text). */
+export function licenceErrorMessage(status: number, code: unknown): string | undefined {
+  if (status !== 402) return undefined;
+  if (code === 'subscription_expired') {
+    return 'Licenca je istekla ili je suspendovana. Izmene nisu moguće dok se licenca ne obnovi. Pogledajte stranicu Pretplata.';
+  }
+  if (code === 'no_entitlement') return 'Nema aktivne licence. Pretplata je obavezna.';
+  return undefined;
+}
+
+/** mailto:/tel:/https: link for the configured support contact; null when unset or not recognisable. */
+export function supportHref(raw: string): string | null {
+  const v = raw.trim();
+  if (/^(https:|mailto:|tel:)/i.test(v)) return v;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? `mailto:${v}` : null;
+}
