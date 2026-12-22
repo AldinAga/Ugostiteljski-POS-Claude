@@ -60,6 +60,30 @@ describe('KdsGateway board access by licence', () => {
     expect(sent).toEqual([]);
   });
 
+  it.each([
+    ['suspended / revoked', { state: 'EXPIRED', lapsedReadable: false, modules: new Set() }],
+    ['never licensed', { state: 'NONE', modules: new Set() }],
+  ])('%s: a freshly connected screen gets no snapshot', async (_n, licence) => {
+    const { gateway, kdsService, sent } = build(licence);
+    const socket = [...(gateway as any).clients.keys()][0];
+    const state = (gateway as any).clients.get(socket);
+    await (gateway as any).sendSnapshot(socket, state);
+    expect(kdsService.getBoard).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+  });
+
+  it('genuine expiry: a freshly connected screen gets the board, read-only', async () => {
+    const { gateway, kdsService, sent } = build({
+      state: 'EXPIRED',
+      lapsedReadable: true,
+      modules: new Set(),
+    });
+    const socket = [...(gateway as any).clients.keys()][0];
+    await (gateway as any).sendSnapshot(socket, (gateway as any).clients.get(socket));
+    expect(kdsService.getBoard).toHaveBeenCalledWith(expect.objectContaining({ readOnly: true }));
+    expect(sent).toHaveLength(1);
+  });
+
   it('a valid licence is unchanged: full board, SLA claim allowed', async () => {
     const { gateway, kdsService } = build({ state: 'VALID', modules: new Set(['production']) });
     await gateway.broadcastBoardChanged(event);

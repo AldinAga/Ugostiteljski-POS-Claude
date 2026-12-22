@@ -43,6 +43,22 @@ describe('OrderController.changeStatus under an expired licence', () => {
     }
   );
 
+  it('close tells the service it is a lapsed finish only under EXPIRED', async () => {
+    for (const [state, expected] of [
+      ['EXPIRED', true],
+      ['VALID', false],
+      ['GRACE', false],
+    ] as const) {
+      const orders = { closeOrder: jest.fn(async () => ({})) };
+      const controller = new OrderController(orders as any, {} as any);
+      await controller.close('o1', {} as any, req(state));
+      expect(orders.closeOrder).toHaveBeenCalledWith(
+        'o1',
+        expect.objectContaining({ tenantId: 't1', lapsedFinish: expected })
+      );
+    }
+  });
+
   it('does not restrict anything while the licence is valid', async () => {
     const { controller, orders } = make();
     await controller.changeStatus('o1', { status: 'sent' } as any, req('VALID'));
