@@ -377,7 +377,10 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       linkRevoked: () => getLinkState(config.dataDir, db) === 'revoked',
       // The kitchen board and bump are answered here first (offline kitchen, local KDS plan).
       localKds: {
-        service: new LocalKdsService(db, logger, { now: () => trustedClock.getTrustedNow() }),
+        service: new LocalKdsService(db, logger, {
+          now: () => trustedClock.getTrustedNow(),
+          floorMs: () => trustedClock.getFloorMs(),
+        }),
         getLicenceState: () => hardLockManager.getHardLockState(),
       },
     });

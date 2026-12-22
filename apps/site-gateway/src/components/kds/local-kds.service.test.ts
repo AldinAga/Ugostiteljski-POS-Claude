@@ -143,23 +143,38 @@ describe('LocalKdsService', () => {
       });
     });
 
-    it('dates the event with the trusted clock when the wall clock is more than 5 minutes ahead', () => {
-      const ahead = (ms: number) =>
-        new LocalKdsService(db, logger, { now, localNow: () => new Date(clock + ms) });
-      ahead(10 * 60_000).bump(SCOPE, 'order-1-grill', {
-        orderId: 'order-1',
-        toStatus: 'preparing',
-      });
-      // 4 minutes ahead is inside the cloud's tolerance: the wall clock is kept.
-      ahead(4 * 60_000).bump(SCOPE, 'order-1-bar', { orderId: 'order-1', toStatus: 'preparing' });
+    describe('occurredAt is clampOccurredAt(now, wall clock, trusted floor)', () => {
       const at = (item: string) =>
         JSON.parse(kdsOutbox().find((r) => r.payload.includes(item))!.payload).occurredAt;
-      expect(at('order-1-grill')).toBe('2026-12-22T10:00:00.000Z');
-      expect(at('order-1-bar')).toBe('2026-12-22T10:04:00.000Z');
-      const logged = db
-        .prepare(`SELECT occurred_at FROM kds_bump_log WHERE item_id = 'order-1-grill'`)
-        .get();
-      expect(logged).toEqual({ occurred_at: '2026-12-22T10:00:00.000Z' });
+      const bumpWith = (item: string, options: ConstructorParameters<typeof LocalKdsService>[2]) =>
+        new LocalKdsService(db, logger, { now, ...options }).bump(SCOPE, item, {
+          orderId: 'order-1',
+          toStatus: 'preparing',
+        });
+
+      it('never dates a bump before the trusted floor', () => {
+        // The service's own clock is 1 h behind the floor (a till set back): the floor wins.
+        bumpWith('order-1-grill', { floorMs: () => T0 + 3600_000 });
+        expect(at('order-1-grill')).toBe('2026-12-22T11:00:00.000Z');
+        const logged = db
+          .prepare(`SELECT occurred_at FROM kds_bump_log WHERE item_id = 'order-1-grill'`)
+          .get();
+        expect(logged).toEqual({ occurred_at: '2026-12-22T11:00:00.000Z' });
+      });
+
+      it('keeps the time when it is above the floor, or when there is no floor yet', () => {
+        bumpWith('order-1-grill', { floorMs: () => T0 - 60_000 });
+        bumpWith('order-1-bar', { floorMs: () => null });
+        expect(at('order-1-grill')).toBe('2026-12-22T10:00:00.000Z');
+        expect(at('order-1-bar')).toBe('2026-12-22T10:00:00.000Z');
+      });
+
+      it('caps a time more than 5 minutes ahead of the wall clock at wall clock + 5 minutes', () => {
+        bumpWith('order-1-grill', { localNow: () => new Date(T0 - 10 * 60_000) });
+        bumpWith('order-1-bar', { localNow: () => new Date(T0 - 4 * 60_000) });
+        expect(at('order-1-grill')).toBe('2026-12-22T09:55:00.000Z');
+        expect(at('order-1-bar')).toBe('2026-12-22T10:00:00.000Z'); // 4 min ahead: inside the tolerance
+      });
     });
 
     it('is idempotent: the same bump twice is one change and one outbox row', () => {

@@ -23,7 +23,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
-import { occurredAtFor } from '../outbox-occurred-at.js';
+import { clampOccurredAt } from '../../licensing/trusted-clock.js';
 
 export type KdsItemStatus = 'queued' | 'preparing' | 'ready' | 'cancelled';
 export type KdsBumpTarget = 'preparing' | 'ready';
@@ -82,8 +82,13 @@ interface KdsItemRow {
 export interface LocalKdsServiceOptions {
   /** The trusted clock (`getTrustedNow`), so a set-back wall clock cannot date a bump early. */
   now?: () => Date;
-  /** The raw wall clock; a seam so a test can run it ahead of `now`. Default: new Date(). */
+  /** The raw wall clock (clampOccurredAt's `nowWallMs`); a seam for tests. Default: new Date(). */
   localNow?: () => Date;
+  /**
+   * The trusted floor alone (`TrustedClock.getFloorMs`), never the trusted "now": the lower bound
+   * of an event's occurredAt. Absent or null = no lower bound.
+   */
+  floorMs?: () => number | null;
 }
 
 /** Written inside the caller's transaction (LocalOrderService.sendToKitchen): one row per item. */
@@ -114,6 +119,7 @@ class StaleBumpKey extends Error {}
 export class LocalKdsService {
   private readonly now: () => Date;
   private readonly localNow: () => Date;
+  private readonly floorMs: (() => number | null) | undefined;
 
   constructor(
     private readonly db: Database.Database,
@@ -122,6 +128,7 @@ export class LocalKdsService {
   ) {
     this.now = options.now ?? (() => new Date());
     this.localNow = options.localNow ?? (() => new Date());
+    this.floorMs = options.floorMs;
   }
 
   /** True when this terminal's tenant and location have a kitchen row for the item. */
@@ -200,9 +207,15 @@ export class LocalKdsService {
 
   bump(scope: KdsScope, itemId: string, input: BumpInput): BumpResult {
     const nowIso = this.now().toISOString();
-    // The cloud drops an event stamped more than 5 minutes ahead; occurredAtFor sends the trusted
-    // time instead when the wall clock is that far ahead (ISO UTC either way).
-    const occurredAt = occurredAtFor(this.localNow(), this.now());
+    // The cloud drops an event stamped more than 5 minutes ahead of it. clampOccurredAt keeps the
+    // time within wall clock + 5 min and never earlier than the trusted floor (ISO UTC out).
+    const occurredAt = new Date(
+      clampOccurredAt(
+        this.now().getTime(),
+        this.localNow().getTime(),
+        this.floorMs ? this.floorMs() : null
+      )
+    ).toISOString();
 
     const run = this.db.transaction((): BumpResult => {
       const row = this.readItem(scope, itemId);
