@@ -165,7 +165,7 @@ describe('retry with idempotency keys', () => {
     expect(post.mock.calls[0][0]).toBe('/orders');
   });
 
-  it('an attempt saved for table A is never resumed at table B, even with an identical cart', async () => {
+  it('an attempt saved for table A is never resumed at table B, even with a byte-identical cart', async () => {
     post
       .mockResolvedValueOnce({ id: 'o1' })
       .mockResolvedValueOnce({})
@@ -174,13 +174,17 @@ describe('retry with idempotency keys', () => {
     const createKeyA = keyOf(post.mock.calls[0]);
     expect(sessionStorage.getItem('guest-order-attempt')).not.toBeNull();
 
-    // Reload, now seated at table B with the very same cart contents (same signature).
+    // Hand the very same cart (same line ids, so the same signature) to table B. Only the
+    // attempt's own table check can now tell the two apart; a different signature would
+    // discard it first and prove nothing about that check.
+    const cart = JSON.parse(sessionStorage.getItem('guest-cart')!);
+    sessionStorage.setItem('guest-cart', JSON.stringify({ ...cart, source: 'ten:B' }));
     vi.resetModules();
     post.mockReset();
     post.mockResolvedValue({ id: 'o2' });
     useSessionStore.setState({ session: session('B') });
     const fresh = await import('./cart');
-    fresh.useCartStore.getState().addProduct(product);
+    expect(fresh.useCartStore.getState().items).toHaveLength(1); // B really got the cart
     await fresh.useCartStore.getState().submitOrder();
 
     const create = post.mock.calls.find((c) => c[0] === '/orders')!;

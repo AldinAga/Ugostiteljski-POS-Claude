@@ -21,12 +21,12 @@ describe('add-item with a client item id', () => {
 
   it('accepts a UUID id and keeps it', async () => {
     const out = (await pipe.transform({ ...body, id: ID }, meta)) as AddOrderItemDto;
-    expect(out.id).toBe(ID);
+    expect((out as { id?: string }).id).toBe(ID);
   });
 
   it('still accepts a body without an id (pos-web)', async () => {
     const out = (await pipe.transform(body, meta)) as AddOrderItemDto;
-    expect(out.id).toBeUndefined();
+    expect((out as { id?: string }).id).toBeUndefined();
   });
 
   it('rejects an id that is not a UUID', async () => {
