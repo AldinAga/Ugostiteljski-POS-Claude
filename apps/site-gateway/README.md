@@ -456,8 +456,8 @@ installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
 
 Manual check on a clean Windows Sandbox with a production Setup.exe: the step shows
 `https://admin.ald1n.com`; `http://admin.ald1n.com`, `https://admin.stg.ald1n.com`,
-`https://admin-stg.ald1n.com`, `https://nas.local.`, `https://192.168.1.199`, an address with a path and one with `user@` are refused
-with a message; `https://admin.example.rs` asks for confirmation; after install `.env` has the typed
+`https://admin-stg.ald1n.com`, `https://stg-admin.ald1n.com`, `https://admin-dev.ald1n.com`, `https://nas.local.`, `https://192.168.1.199`, an address with a path and one with `user@` are refused
+with a message; `https://admin.example.rs` and `https://admin.ald1n.com:8443` (any port other than the default) ask for confirmation, and a silent run needs `/AllowOtherCentralAdmin=1` for them; after install `.env` has the typed
 value; running Setup again shows the `.env` value (also when it is in double quotes), and changing it
 changes `.env`; with `CENTRAL_ADMIN_URL=https://x.stg.ald1n.com` in `.env` the upgrade stops at the
 step; `/VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://nas.local.` exits 1 before the service is
