@@ -27,7 +27,10 @@ export interface KdsSyncHooks {
   onSnapshotRequired(ctx: SyncAnswerContext): Promise<void>;
 }
 
-/** The cloud's item status mapped onto the local one; null = nothing to apply. */
+/**
+ * The cloud's item status mapped onto the local one; null = nothing to apply. The snapshot's item
+ * status names (preparing, ready/served, cancelled/voided) are not yet pinned: pinuje #314.
+ */
 function localStatusFor(cloudStatus: string): 'preparing' | 'ready' | 'cancelled' | null {
   switch (cloudStatus) {
     case 'preparing':

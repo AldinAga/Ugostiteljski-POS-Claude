@@ -153,6 +153,22 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     expect(item('order-1-b')).toEqual({ status: 'queued', p: 1 });
   });
 
+  // Pins TODAY's mapping of the snapshot's item status names (contract pending in #314); an
+  // unknown name must move nothing.
+  it.each([
+    ['preparing', 'preparing'],
+    ['ready', 'ready'],
+    ['served', 'ready'],
+    ['cancelled', 'cancelled'],
+    ['voided', 'cancelled'],
+    ['some_future_status', 'preparing'], // unknown: the local row (preparing after the bump) stays
+  ])('snapshot item status %s leaves the local row at %s', async (cloudStatus, expected) => {
+    bump('order-1', 'a'); // local preparing, unanswered until the run below
+    snapshot.mockResolvedValue({ items: [{ id: 'order-1-a', status: cloudStatus }] });
+    await run({ 'order-1': { status: 'accepted', snapshotRequired: true } });
+    expect(item('order-1-a').status).toBe(expected);
+  });
+
   it('records a failed fetch as a failure, leaves the rows alone, and keeps the delivery', async () => {
     bump('order-1', 'a');
     snapshot.mockRejectedValue(new Error('Cloud unreachable: timeout'));
