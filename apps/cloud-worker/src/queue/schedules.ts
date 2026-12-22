@@ -47,10 +47,44 @@ interface RepeatJobLike {
 }
 
 /**
- * Remove the delayed jobs of stale chains. removeRepeatableByKey cannot reach a delayed job whose
- * repeat-set entry is already gone (an orphan), and when such an orphan comes due BullMQ creates
- * the next job with an empty repeat key. A delayed job is stale when it has repeat options and
- * either no key, or a legacy-looking key we do not register.
+ * BullMQ's "... because it is locked by another worker" error, matched on its text because it has
+ * no error class or code to test. The phrase is deliberately the whole clause: a bare "locked" would
+ * also swallow "blocked" or "unlocked" from an unrelated failure. If a BullMQ release rewords it,
+ * the sweep starts throwing for an orphan another worker holds: loud, not silent. The test pins the
+ * wording of the installed version.
+ */
+export function isLockedError(error: unknown): boolean {
+  return /is locked by another worker/i.test(
+    error instanceof Error ? error.message : String(error)
+  );
+}
+
+/**
+ * Remove one stale chain by its repeat key: its repeat-set entry, and the scheduler record BullMQ
+ * makes out of an md5 key once a worker has picked it up. Measured on BullMQ 5.81.3: for an md5 key
+ * this also removes the chain's delayed job, in either call order; for a name:id:endDate:tz:pattern
+ * key it removes only the entry and leaves the delayed job behind, in either order. The caller
+ * therefore removes the delayed job itself afterwards (see removeStaleDelayed).
+ */
+async function removeChain(queue: StaleRepeatQueue, key: string): Promise<void> {
+  await queue.removeRepeatableByKey(key);
+  await queue.removeJobScheduler(key);
+}
+
+/**
+ * Remove the delayed jobs of stale chains. A delayed job is stale when it has repeat options and
+ * either no key (an orphan: its repeat-set entry is gone, and when it comes due BullMQ creates the
+ * next job with an empty key), or a legacy-looking key we do not register.
+ *
+ * A keyed one has its chain removed FIRST and the job second. Job.remove() on the delayed job of a
+ * live md5 chain throws ("belongs to a job scheduler"), because the key is still in the repeat set;
+ * once the entry is gone it is a plain job, and for a concat-form chain it is the only way to remove
+ * the job that removeChain leaves behind (nothing else deletes it). For a concat key Job.remove()
+ * passes even before the chain is removed: BullMQ's isJobSchedulerJob compares the job id
+ * repeat:<md5 of the key>:<ms> with repeat:<the key itself>:<ms>, which never match. Removing a job
+ * that removeChain already deleted is a no-op.
+ * Best effort: another worker may hold the job at this instant ("locked"); it is then dropped by the
+ * guard when it comes due, since its key is not registered.
  */
 async function removeStaleDelayed(
   queue: StaleRepeatQueue,
@@ -58,21 +92,13 @@ async function removeStaleDelayed(
 ): Promise<void> {
   for (const delayed of await queue.getDelayed()) {
     const key = delayed.repeatJobKey;
-    if (key) {
-      // The delayed job of a live legacy md5 chain is recognised by BullMQ as a scheduler job, and
-      // Job.remove() throws on those. Removing the chain by its key removes that job with it.
-      if (!knownIds.has(key) && looksLegacy(key)) {
-        await queue.removeJobScheduler(key);
-        await queue.removeRepeatableByKey(key);
-      }
-    } else if (delayed.opts?.repeat) {
-      // An orphan has no repeat-set entry, so it can only be removed as a job. Best effort: another
-      // worker may hold it at this instant, and it is then removed on a later pick-up.
-      try {
-        await delayed.remove();
-      } catch (error) {
-        if (!/locked/i.test(error instanceof Error ? error.message : String(error))) throw error;
-      }
+    const stale = key ? !knownIds.has(key) && looksLegacy(key) : Boolean(delayed.opts?.repeat);
+    if (!stale) continue;
+    if (key) await removeChain(queue, key);
+    try {
+      await delayed.remove();
+    } catch (error) {
+      if (!isLockedError(error)) throw error;
     }
   }
 }
@@ -102,8 +128,7 @@ export async function dropIfStaleRepeat(
     // A free-form name is a scheduler from a newer or older deploy sharing this queue during a
     // rolling deploy or rollback. It is a real job: run it, never delete its schedule.
     if (!looksLegacy(key)) return false;
-    await queue.removeJobScheduler(key);
-    await queue.removeRepeatableByKey(key);
+    await removeChain(queue, key);
   } else if (!job.opts?.repeat) {
     return false;
   }

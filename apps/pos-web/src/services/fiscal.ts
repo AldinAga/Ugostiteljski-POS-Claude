@@ -296,8 +296,37 @@ interface IssueFiscalInvoiceResponse {
  * callers are responsible for treating fiscal issuance as fire-and-handle.
  */
 export async function issueFiscalInvoice(input: IssueFiscalInvoiceInput): Promise<FiscalDocument> {
-  const response = await gatewayClient.post<IssueFiscalInvoiceResponse>('/fiscal/invoices', input);
-  return response.document;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(
+        '/fiscal/invoices',
+        input
+      );
+      return response.document;
+    } catch (error) {
+      const wait = lockStateUnknownRetryMs(error);
+      // 423 (a real hard lock) and every other failure are final here; only the gateway saying
+      // "I could not read the lock state right now" (a restart with a slow cloud check) is retried.
+      if (wait === null || attempt >= LOCK_UNKNOWN_MAX_RETRIES) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
+/** The gateway writes nothing on this 503, so asking again cannot duplicate a document. */
+const LOCK_UNKNOWN_MAX_RETRIES = 3;
+
+function lockStateUnknownRetryMs(error: unknown): number | null {
+  const response = (
+    error as {
+      response?: { status?: number; data?: { error?: unknown; retryAfter?: unknown } };
+    } | null
+  )?.response;
+  if (response?.status !== 503 || response.data?.error !== 'LockStateUnknown') return null;
+  const seconds = response.data.retryAfter;
+  // The gateway asks for 5 s; clamp so a bad value can neither spin nor stall the counter.
+  const clamped = typeof seconds === 'number' && Number.isFinite(seconds) ? seconds : 5;
+  return Math.min(Math.max(clamped, 1), 10) * 1000;
 }
 
 /**
