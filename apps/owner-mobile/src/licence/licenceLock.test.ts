@@ -103,7 +103,7 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
       config: { url: '/licence/status', method: 'get' },
       data: { state },
     });
-    for (const state of ['EXPIRED', 'NONE']) {
+    for (const state of ['EXPIRED', 'NONE', 'SOMETHING_NEW']) {
       setLicenceLock('subscription_expired');
       handleResponseSuccess(status(state));
       expect(getLicenceLock()).toBe('subscription_expired');
@@ -117,6 +117,15 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
     setLicenceLock('subscription_expired');
     handleResponseSuccess({ config: { url: '/licence/status', method: 'get' }, data: null });
     expect(getLicenceLock()).toBe('subscription_expired');
+  });
+  it('a /licence/status VALID answer stamped before sign-out does not lift the new lock', async () => {
+    const { handleResponseSuccess, stampSessionEpoch } = await import('../api/client');
+    const { clearSessionData } = await import('../utils/sessionReset');
+    const sent = stampSessionEpoch({ url: '/licence/status', method: 'get' });
+    await clearSessionData();
+    setLicenceLock('no_entitlement');
+    handleResponseSuccess({ config: sent, data: { state: 'VALID' } });
+    expect(getLicenceLock()).toBe('no_entitlement');
   });
   it('a late success from a request sent before sign-out does not clear the new lock', async () => {
     const { handleResponseSuccess, stampSessionEpoch } = await import('../api/client');

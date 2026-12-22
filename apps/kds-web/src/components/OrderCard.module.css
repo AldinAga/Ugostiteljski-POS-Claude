@@ -101,6 +101,10 @@
 
 .headerRight {
   margin-left: auto;
+  /* One row: the table name (left) wraps instead, so "Dugo čeka" never drops below the clock. */
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .table {

@@ -233,7 +233,7 @@ end;
 // The only validation of the Centralni Admin address: the bundled node.exe runs
 // check-central-admin-url.js, the same code the build and configure.js use. Setup keeps no rules
 // of its own. Returns '' when the address is acceptable (Normalized is the form that will be
-// stored; Foreign is True when the host is not on ald1n.com), otherwise the Serbian reason.
+// stored; Foreign is True when the host is not admin.ald1n.com), otherwise the Serbian reason.
 function CheckCentralAdmin(const Value: String; var Normalized: String; var Foreign: Boolean): String;
 var
   BaseDir, OutputPath, Params, Line, Rest: String;
@@ -871,7 +871,7 @@ end;
 
 // A silent run has no wizard page to refuse or confirm the address, so it is decided here, before
 // the service is stopped or a file is copied (PrepareToInstall and the copy come later). A host
-// outside ald1n.com is accepted only with /AllowOtherCentralAdmin=1.
+// other than admin.ald1n.com (including other ald1n.com subdomains) is accepted only with /AllowOtherCentralAdmin=1.
 function InitializeSetup: Boolean;
 var
   Address, Normalized, Problem: String;
