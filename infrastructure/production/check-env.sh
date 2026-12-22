@@ -28,7 +28,8 @@ for n in $required; do
   [ -n "$(val "$n")" ] || fail "$n is required and is empty or unset"
 done
 
-# Zabranjeno u produkciji: svaka neprazna vrednost.
+# Zabranjeno u produkciji: svaka neprazna vrednost. Odluka: i CENTRAL_ADMIN_ALLOW_INSECURE=0 se odbija
+# (aplikacija priznaje samo '1', ali prisustvo staging zastave u produkciji je znak pogresnog fajla; prazno prolazi).
 for n in DEMO_ADMIN_TOKEN DEMO_MAIL_ALLOWLIST CENTRAL_ADMIN_ALLOW_INSECURE; do
   [ -z "$(val "$n")" ] || fail "$n must not be set in production"
 done

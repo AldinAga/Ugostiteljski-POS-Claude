@@ -10,7 +10,7 @@
 #   docker compose --env-file /volume1/docker/pos-prod/prod.env -f <repo>/infrastructure/production/docker-compose.yml up -d --remove-orphans
 #
 # Slike pravi README.md (docker build iz git archive, bez buildx), tag je sha commita:
-#   pos-api-prod, pos-worker-prod, pos-admin-prod, pos-kds-prod, pos-guest-prod, pos-owner-prod, pos-pos-prod.
+#   pos-api-prod, pos-worker-prod, pos-admin-prod, pos-kds-prod, pos-guest-prod, pos-owner-prod.
 # Podmreza 172.30.100.0/24 mora biti slobodna na NAS-u (docker network ls, pa inspect).
 #
 # Dve mreze:
@@ -26,9 +26,10 @@
 #   meni.ald1n.com     -> http://172.30.100.15:80     guest-web
 #   vlasnik.ald1n.com  -> http://172.30.100.16:80     owner-mobile-web
 #   api-pos.ald1n.com  -> http://172.30.100.12:3000   cloud-api (PUBLIC_BASE_URL)
-#   pos-web (172.30.100.17) u tunel NE ide: kasa je lokalna, bez javnog imena.
+#   .11 je rezervisana za drugi cloudflared i ne dodeljuje se nicemu drugom.
 #
-# U ovom fajlu nema ni site-gateway-a: on radi u restoranu, ne na NAS-u.
+# U ovom fajlu nema ni site-gateway-a ni pos-web-a: kasa je lokalna i ide preko gatewaya u restoranu.
+# Servis na mrezi edge bi bio dostizan iz tunela, pa pos-web ovde namerno ne postoji.
 ##############################################################################
 name: pos-prod
 
@@ -45,6 +46,9 @@ x-node: &node
   pull_policy: never
   restart: unless-stopped
   init: true
+  # Node procesi rade kao ugpos i slusaju port 3000/8081; ne trebaju nijednu capability (kao u Admin Panelu).
+  # Nije probano. Za nginx (spa) i postgres se ne primenjuje: entrypoint im menja vlasnika i veze port 80.
+  cap_drop: [ALL]
 
 x-spa: &spa
   <<: [*hardening, *logging]
@@ -89,12 +93,14 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?postavi u prod.env}
       # redis-cli cita ovu promenljivu, pa healthcheck ne nosi lozinku u argv.
       REDISCLI_AUTH: ${REDIS_PASSWORD:?postavi u prod.env}
-    # noreviction umesto staging-ovog allkeys-lru: BullMQ drzi redove u Redisu i eviction bi tiho brisao poslove.
-    # Preporuka BullMQ dokumentacije, nije proveravano na ovoj instalaciji.
+    # noeviction umesto staging-ovog allkeys-lru: BullMQ drzi redove u Redisu i eviction bi tiho brisao poslove.
+    # BullMQ sam upozorava na drugu politiku: bullmq@5.81.3 dist/cjs/classes/redis-connection.js:501-502
+    # ("Eviction policy is ... It should be noeviction"). Bez --maxmemory noeviction nista ne stiti, pa je
+    # granica 512mb: kad se napuni, upisi se odbijaju (glasna greska) umesto da proces pojede RAM NAS-a.
     command:
       - sh
       - -c
-      - exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+      - exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -143,18 +149,17 @@ services:
       PIN_LOOKUP_KEY: ${PIN_LOOKUP_KEY:?postavi u prod.env}
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
       # Broj proxy skokova ciji se X-Forwarded-For veruje (cita se samo TRUST_PROXY_HOPS; TRUST_PROXY ne postoji u kodu).
-      # NEPOTVRDJENO za lanac Cloudflare -> cloudflared -> cloud-api/nginx. Sta znamo iz koda: nginx-spa.conf ne postavlja
-      # X-Forwarded-For (prosledjuje primljeno), a Cloudflare dopisuje adresu posetioca. Za putanju cloudflared -> cloud-api
-      # a verovatno i nginx -> cloud-api to znaci 1, ali da li cloudflared i Next rewrite admin-web-a dopisuju jos jedan skok
-      # nije izmereno. Previsok broj dozvoljava klijentu da sam odredi request.ip; prenizak je bezbedan (svi liče na isti
-      # unutrasnji izvor). Zato je podrazumevano 0 dok se ne izmeri (izmeriti: logovati request.ip za poznatog klijenta).
-      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
+      # OBAVEZNO u prod.env, bez tihe nule i bez pogadjanja: vrednost se mora izmeriti na stagingu iza tunela
+      # (prod.env.example objasnjava opcije). 0 znaci da svi klijenti dele jedan IP u throttle-u, a previsok broj
+      # dozvoljava klijentu da sam odredi request.ip.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:?izmeri broj skokova iza tunela i postavi u prod.env (vidi prod.env.example)}
       CORS_ORIGINS: https://pos.ald1n.com,https://kuhinja.ald1n.com,https://meni.ald1n.com,https://vlasnik.ald1n.com
       PROXY_IDENTITY_ENFORCEMENT_ENABLED: 'true'
-      PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?postavi u prod.env}
-      # OTVORENO PITANJE: kasa je lokalna, pa nema javnog izvora. Ako je identitet postavljen, aplikacija trazi
-      # izvor (URL); stavi tacan lokalni izvor kase iz prod.env. Odluka vlasnika, nije potvrdjeno.
-      PROXY_IDENTITY_POS_WEB_ORIGIN: ${PROXY_IDENTITY_POS_WEB_ORIGIN:?postavi u prod.env (otvoreno pitanje, vidi README)}
+      # Kasa je lokalna i ovde nema pos-web servisa. Prazno je dozvoljeno: config.schema.ts trazi izvor samo kad je identitet
+      # postavljen, a proxy-identity.service.ts ne prepoznaje aplikaciju bez identiteta; terminal preko gatewaya se
+      # identifikuje po sopstvenom tipu (gatewayTerminal), ne po ovom zaglavlju. Ako se postave, oba idu zajedno.
+      PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:-}
+      PROXY_IDENTITY_POS_WEB_ORIGIN: ${PROXY_IDENTITY_POS_WEB_ORIGIN:-}
       PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?postavi u prod.env}
       PROXY_IDENTITY_KDS_WEB_ORIGIN: https://kuhinja.ald1n.com
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?postavi u prod.env}
@@ -281,23 +286,11 @@ services:
     networks:
       edge: { ipv4_address: 172.30.100.16 }
 
-  # Kasa je LOKALNA. Servis je u stacku, ali NE sme u Cloudflare tunel: nema pravila za 172.30.100.17
-  # i nema javnog imena. Dostupan je samo kontejnerima na mrezi edge.
-  pos-web:
-    <<: *spa
-    image: pos-pos-prod:${IMAGE_TAG:?postavi u prod.env}
-    depends_on:
-      cloud-api: { condition: service_healthy }
-    environment:
-      PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?postavi u prod.env}
-    networks:
-      edge: { ipv4_address: 172.30.100.17 }
-
   # Tunel. Adresa .10 je cloudflared; .11 je rezervisana (drugi cloudflared ako zatreba) i ne koristi se.
   cloudflared:
     <<: [*hardening, *logging]
-    # Verzija zadata zadatkom (2026.12.2). Digest nije upisan: procitaj ga na Docker Hub-u pri deployu i dodaj @sha256.
-    image: cloudflare/cloudflared:2026.12.2
+    # Isti digest kao u Admin Panelu (procitan 2026-12-20 po tamosnjem komentaru). PROVERITI PRI DEPLOYU da je aktuelan.
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
     pull_policy: if_not_present
     restart: unless-stopped
     command: ['tunnel', '--no-autoupdate', '--metrics', '127.0.0.1:2000', 'run']
@@ -317,6 +310,8 @@ networks:
     ipam:
       config:
         - subnet: 172.30.100.0/24
+          # Dinamicke adrese samo iz gornje polovine, da ne sudare sa fiksnim (kao u Admin Panelu).
+          ip_range: 172.30.100.128/25
   data:
     internal: true
 
