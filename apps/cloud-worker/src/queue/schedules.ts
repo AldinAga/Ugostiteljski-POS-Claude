@@ -47,12 +47,16 @@ interface RepeatJobLike {
 }
 
 /**
- * BullMQ's "Job is locked by another worker" error, matched on its text because it has no error
- * class or code to test. If a BullMQ release rewords it, the sweep starts throwing for an orphan
- * another worker holds: loud, not silent. The test pins the wording of the installed version.
+ * BullMQ's "... because it is locked by another worker" error, matched on its text because it has
+ * no error class or code to test. The phrase is deliberately the whole clause: a bare "locked" would
+ * also swallow "blocked" or "unlocked" from an unrelated failure. If a BullMQ release rewords it,
+ * the sweep starts throwing for an orphan another worker holds: loud, not silent. The test pins the
+ * wording of the installed version.
  */
 export function isLockedError(error: unknown): boolean {
-  return /locked/i.test(error instanceof Error ? error.message : String(error));
+  return /is locked by another worker/i.test(
+    error instanceof Error ? error.message : String(error)
+  );
 }
 
 /**
@@ -75,7 +79,10 @@ async function removeChain(queue: StaleRepeatQueue, key: string): Promise<void> 
  * A keyed one has its chain removed FIRST and the job second. Job.remove() on the delayed job of a
  * live md5 chain throws ("belongs to a job scheduler"), because the key is still in the repeat set;
  * once the entry is gone it is a plain job, and for a concat-form chain it is the only way to remove
- * the job that removeChain leaves behind. Removing a job that removeChain already deleted is a no-op.
+ * the job that removeChain leaves behind (nothing else deletes it). For a concat key Job.remove()
+ * passes even before the chain is removed: BullMQ's isJobSchedulerJob compares the job id
+ * repeat:<md5 of the key>:<ms> with repeat:<the key itself>:<ms>, which never match. Removing a job
+ * that removeChain already deleted is a no-op.
  * Best effort: another worker may hold the job at this instant ("locked"); it is then dropped by the
  * guard when it comes due, since its key is not registered.
  */

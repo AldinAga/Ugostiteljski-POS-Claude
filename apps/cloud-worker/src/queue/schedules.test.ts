@@ -222,6 +222,27 @@ describe('dropIfStaleRepeat', () => {
     ).rejects.toThrow('redis down');
   });
 
+  it('treats a keyed stale job held by another worker as done, but surfaces an unrelated failure', async () => {
+    const queue = guardQueue();
+    const heldByOther = keyedDelayed(queue, concatKey);
+    heldByOther.remove.mockRejectedValueOnce(
+      new Error('Job x could not be removed because it is locked by another worker')
+    );
+    queue.getDelayed.mockResolvedValue([heldByOther]);
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: hashKey }, known)).toBe(true);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(concatKey);
+
+    const blocked = guardQueue();
+    const unrelated = keyedDelayed(blocked, concatKey);
+    unrelated.remove.mockRejectedValueOnce(new Error('connection blocked by firewall'));
+    blocked.getDelayed.mockResolvedValue([unrelated]);
+
+    await expect(dropIfStaleRepeat(blocked, { repeatJobKey: hashKey }, known)).rejects.toThrow(
+      'blocked by firewall'
+    );
+  });
+
   it('refuses to run an orphan job that has repeat options but no key, and sweeps its chain', async () => {
     const queue = guardQueue();
 
@@ -256,7 +277,11 @@ describe('isLockedError', () => {
       isLockedError(new Error('belongs to a job scheduler and cannot be removed directly'))
     ).toBe(false);
     expect(isLockedError(new Error('redis down'))).toBe(false);
-    expect(isLockedError('Job is LOCKED')).toBe(true);
+    // Only the whole clause counts: these merely contain the letters "locked".
+    expect(isLockedError(new Error('connection blocked by firewall'))).toBe(false);
+    expect(isLockedError(new Error('account unlocked'))).toBe(false);
+    expect(isLockedError('Job is LOCKED')).toBe(false);
+    expect(isLockedError('Job is locked by another worker')).toBe(true);
   });
 });
 
