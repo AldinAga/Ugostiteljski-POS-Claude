@@ -13,7 +13,6 @@ import {
 } from '../core/device-auth.js';
 import { LocalOrderService } from '../components/orders/local-order.service.js';
 import { LocalKdsService } from '../components/kds/local-kds.service.js';
-import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
 import { HardLockManager, hardLockAllowlist, installHardLock } from '../components/hard-lock.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore } from '../licensing/licence-store.js';
@@ -107,7 +106,6 @@ describe('local KDS under a real licence expiry', () => {
       localKds: {
         service: new LocalKdsService(db, logger, { now }),
         getLicenceState: () => lock.getHardLockState(),
-        selector: new KdsSourceSelector(),
       },
     });
     await app.ready();

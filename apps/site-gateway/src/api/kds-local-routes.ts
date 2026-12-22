@@ -48,7 +48,12 @@ export interface LocalKdsRouteDeps {
     itemId: string,
     body: unknown
   ) => Promise<CloudBoardAnswer>;
-  selector?: KdsSourceSelector;
+  /**
+   * One selector per kitchen screen (key: tenant|location|device): the failure run that drives the
+   * hysteresis is that screen's own, so one screen failing twice does not push another to the
+   * local board, and a good answer to one does not reset another's run. A seam for tests.
+   */
+  selectorFor?: (screenKey: string) => KdsSourceSelector;
   /**
    * How long the last good cloud board may be shown after ONE failed request, before the 503 with
    * a retry hint. The second failure in a row switches to the local board (the selector's rule).
@@ -148,7 +153,16 @@ function overlayPendingBumps(
 }
 
 export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRouteDeps): void {
-  const selector = deps.selector ?? new KdsSourceSelector();
+  const selectors = new Map<string, KdsSourceSelector>();
+  const selectorOf = (kds: KdsScope): KdsSourceSelector => {
+    const key = [kds.tenantId, kds.locationId, kds.deviceId].join('|');
+    let selector = selectors.get(key);
+    if (!selector) {
+      selector = deps.selectorFor ? deps.selectorFor(key) : new KdsSourceSelector();
+      selectors.set(key, selector);
+    }
+    return selector;
+  };
   const now = deps.now ?? (() => Date.now());
   const staleBoardMs = deps.staleBoardMs ?? DEFAULT_STALE_BOARD_MS;
 
@@ -237,6 +251,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
 
     const verdict = judgeKdsLicence(await deps.getLicenceState(), { kind: 'read' });
     if (!verdict.allow) return reply.status(verdict.status).send(verdict.body);
+    const selector = selectorOf(kds);
     // A real expiry: the cloud would answer 402, the kitchen keeps its board.
     if (verdict.licenceLock === 'expired')
       return serveLocal(request, reply, kds, station, 'expired');

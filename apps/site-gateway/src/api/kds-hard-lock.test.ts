@@ -12,7 +12,6 @@ import {
 } from '../core/device-auth.js';
 import { LocalOrderService } from '../components/orders/local-order.service.js';
 import { LocalKdsService } from '../components/kds/local-kds.service.js';
-import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
 import { HardLockManager, installHardLock } from '../components/hard-lock.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 import type { Config } from '../config/index.js';
@@ -111,7 +110,6 @@ describe('local KDS under the installed hard lock', () => {
           now: () => new Date('2026-12-22T10:00:00.000Z'),
         }),
         getLicenceState: () => lock.getHardLockState(),
-        selector: new KdsSourceSelector(),
       },
     });
     await app.ready();

@@ -15,6 +15,7 @@ import { LocalKdsService } from '../components/kds/local-kds.service.js';
 import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
 import { judgeKdsLicence } from '../components/kds/kds-licence-gate.js';
 import { registerCloudProxy } from './cloud-proxy.js';
+import type { LocalKdsRouteDeps } from './kds-local-routes.js';
 
 /**
  * A REAL proxy and a REAL SQLite file-less database in front of a fake cloud that records what it
@@ -116,7 +117,12 @@ describe('local KDS routes (through the real cloud proxy)', () => {
   let otherTenant: Record<string, string>;
 
   async function build(
-    extra: { serveLocalWhilePending?: boolean; now?: () => number; staleBoardMs?: number } = {}
+    extra: {
+      serveLocalWhilePending?: boolean;
+      now?: () => number;
+      staleBoardMs?: number;
+      selectorFor?: LocalKdsRouteDeps['selectorFor'];
+    } = {}
   ) {
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
@@ -124,7 +130,14 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       cloudApiUrl: cloud.url,
       deviceId: 'gateway-1',
       deviceCredential: 'gateway-secret',
-      localKds: { service: kds, getLicenceState: async () => licence, selector, ...extra },
+      localKds: {
+        service: kds,
+        getLicenceState: async () => licence,
+        // One selector for every screen here (the older tests are single-screen); the per-screen
+        // behaviour has its own tests below, which build the app without this seam.
+        selectorFor: () => selector,
+        ...extra,
+      },
     });
     await app.ready();
   }
@@ -281,6 +294,38 @@ describe('local KDS routes (through the real cloud proxy)', () => {
         const res = await get('/api/backend/kds/board?stationId=grill');
         expect(res.headers['x-kds-source']).toBe('cloud-stale');
         expect(selector.source()).toBe('cloud');
+      });
+    });
+
+    describe('the failure run is per screen', () => {
+      let screenB: Record<string, string>;
+      beforeEach(async () => {
+        screenB = pair(db, 'kds-2', 'kds');
+        await app.close();
+        await build({ selectorFor: undefined }); // the real thing: one selector per screen
+      });
+
+      it('screen A failing twice does not push screen B to the local board', async () => {
+        cloud.mode = 'down';
+        await get('/api/backend/kds/board');
+        const a = await get('/api/backend/kds/board');
+        expect(a.headers['x-kds-source']).toBe('local'); // A's second failure in a row
+
+        const b = await get('/api/backend/kds/board', screenB);
+        expect(b.statusCode).toBe(503); // B's FIRST failure: a retry hint, not the local board
+        expect(b.headers['x-kds-source']).toBeUndefined();
+        const b2 = await get('/api/backend/kds/board', screenB);
+        expect(b2.headers['x-kds-source']).toBe('local'); // its own second one
+      });
+
+      it("a good answer to screen A does not reset screen B's run", async () => {
+        cloud.mode = 'down';
+        expect((await get('/api/backend/kds/board', screenB)).statusCode).toBe(503); // B: 1 failure
+        cloud.mode = 'ok';
+        expect((await get('/api/backend/kds/board')).headers['x-kds-source']).toBe('cloud'); // A ok
+        cloud.mode = 'down';
+        const b = await get('/api/backend/kds/board', screenB);
+        expect(b.headers['x-kds-source']).toBe('local'); // B's run was 1, A's success did not reset it
       });
     });
 
