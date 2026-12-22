@@ -37,6 +37,8 @@ async function mockExpiredKitchen(
     /** Held bump: answered only once this resolves, so the optimistic state can be seen. */
     bumpGate?: Promise<void>;
     bumpCode?: string;
+    /** Board reads left unanswered: only the client's own rollback can move the item back. */
+    boardFrozen?: { on: boolean };
   }
 ) {
   await page.addInitScript(() => {
@@ -76,6 +78,7 @@ async function mockExpiredKitchen(
       return route.fulfill(json(200, { state: opts.statusExpired ? 'EXPIRED' : 'VALID' }));
     }
     if (url.includes('/kds/board')) {
+      if (opts.boardFrozen?.on) return new Promise<void>(() => {});
       if (opts.boardRefused?.on) return route.fulfill(json(402, EXPIRED_402));
       const item = {
         id: 'it-1',
@@ -142,10 +145,13 @@ test('istekla licenca (status EXPIRED, board 200): bump 402 prvo pomeri stavku, 
 }) => {
   let release!: () => void;
   const bumpGate = new Promise<void>((r) => (release = r));
-  await mockExpiredKitchen(page, { statusExpired: true, bumpGate });
+  const boardFrozen = { on: false };
+  await mockExpiredKitchen(page, { statusExpired: true, bumpGate, boardFrozen });
   await page.goto('/kuhinja/');
   await page.getByRole('link', { name: /Kuhinja/ }).click();
   await expect(page.getByText('Sto 4')).toBeVisible();
+  // No later poll may restore "sent": the rollback seen below is the client's own.
+  boardFrozen.on = true;
 
   await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
   // Optimistic: while the bump is in flight the item has moved on.
