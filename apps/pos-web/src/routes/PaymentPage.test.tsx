@@ -14,6 +14,7 @@ vi.mock('@/services/print', () => ({ printReceipt }));
 
 import { PaymentPage } from './PaymentPage';
 import { useAuthStore, useCartStore } from '@/stores';
+import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import { __resetCashSessionCacheForTests } from '@/features/payment/useOpenCashSession';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
 
@@ -873,6 +874,54 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(document.activeElement).toBe(button('Pokušaj ponovo (fiskalizacija)'));
     });
 
+    it('in optional mode a cancelled wait still offers the retry and does not move on by itself', async () => {
+      vi.useFakeTimers();
+      fiscalAnswers(() => {
+        throw unknown503();
+      });
+      await closeBillWithCard(); // compliance mode is 'optional' here
+      await click(button('Otkaži'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(button('Pokušaj ponovo (fiskalizacija)')).toBeTruthy();
+      expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+    });
+
+    it('a sale whose receipt fails after the screen was left leaves a warning behind', async () => {
+      vi.useFakeTimers();
+      useUnfiscalizedStore.setState({ sales: [] });
+      fiscalAnswers(() => {
+        throw unknown503();
+      });
+      await closeBillWithCard();
+      await act(async () => root.unmount());
+      expect(useUnfiscalizedStore.getState().sales).toHaveLength(0); // still trying
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(fiscalCalls()).toHaveLength(4);
+      expect(useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual([ORDER_ID]);
+    });
+
+    it('a receipt that succeeds after the screen was left leaves no warning', async () => {
+      vi.useFakeTimers();
+      useUnfiscalizedStore.setState({ sales: [] });
+      fiscalAnswers(
+        () => {
+          throw unknown503();
+        },
+        () => ok()
+      );
+      await closeBillWithCard();
+      await act(async () => root.unmount());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(fiscalCalls()).toHaveLength(2);
+      expect(useUnfiscalizedStore.getState().sales).toEqual([]);
+    });
+
     it('offers no Otkaži once the next request is on its way, but keeps the progress text', async () => {
       vi.useFakeTimers();
       fiscalAnswers(
@@ -912,6 +961,9 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(host.textContent).toContain('Pokušavam ponovo 1/3');
       expect(button('Otkaži')).toBeTruthy();
       expect(host.querySelector('.banner--error')).toBeNull();
+      // While a manual try runs, "continue without a receipt" is off: the request on its way may
+      // still issue it, and a supervisor skip now invites a second receipt by hand.
+      expect(button('Nastavi bez fiskalizacije (supervizor)').disabled).toBe(true);
 
       await click(button('Otkaži'));
       expect(fiscalCalls()).toHaveLength(2);

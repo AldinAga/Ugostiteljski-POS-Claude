@@ -2,8 +2,10 @@ import { create } from 'zustand';
 import { BoardOrder, BoardResponse, BumpResponse, BumpTarget, ItemStatus } from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
-import { licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
+import { useAuthStore } from '@/stores/authStore';
+import { isHardLock, licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
+import { clearBoardCaches } from '@/utils/clearBoardCaches';
 
 interface KDSState {
   /** ID trenutne kuhinjske stanice. */
@@ -38,10 +40,14 @@ interface KDSState {
   /** Prekid komunikacije → prikaži u UI. */
   error: string | null;
   /**
-   * Licenca istekla/nije aktivirana: iz 402 (LicenceGuard) ili iz /licence/status. Skida se samo
-   * kad status kaže VALID/GRACE ili kad jedan upis (bump/recall) uspe, ne uspešnim čitanjem.
+   * Licencni lock: iz 402 (LicenceGuard) ili iz /licence/status. Skida ga samo status VALID/GRACE
+   * (ili pad sesije): pod pravim istekom čitanje i bump i dalje prolaze, pa uspeh nije dokaz obnove.
    */
   licenceLocked: LicenceLock | null;
+  /** Raste kad 402 ili uspeh pod lockom traži da useLicenceStatus odmah ponovo pročita status. */
+  licenceRecheckSeq: number;
+  /** Raste sa svakim 402 lock-om: status pročitan pre njega je zastareo i ne sme da ga skine. */
+  licenceLockSeq: number;
   /** Zadnje čitanje je pravi neuspeh (ne 402): vraća čip i alarm i pod licencnim lockom. */
   readFailed: boolean;
   /** Board na ekranu je sačuvani snimak (vreme snimka), ne živo stanje. */
@@ -58,6 +64,10 @@ interface KDSState {
   setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
   setLicenceLocked: (lock: LicenceLock | null) => void;
+  /** 402 od LicenceGuard-a: postavi lock i zatraži ponovno čitanje statusa. */
+  lockLicence: (lock: LicenceLock) => void;
+  /** Uspešan rad dok je lock aktivan: zatraži ponovno čitanje statusa (možda je obnovljena). */
+  recheckLicenceIfLocked: () => void;
   setReadFailed: (failed: boolean) => void;
   /** Prazan board, živo čitanje odbijeno: prikaži poslednji sačuvani snimak ako ga ima. */
   restoreCachedBoard: () => void;
@@ -95,6 +105,18 @@ function noopStatus(status: unknown): BumpTarget | null {
   return status === 'preparing' || status === 'ready' ? status : null;
 }
 
+/**
+ * The lock as state. A blocked licence (suspended/revoked/cancelled) or none at all (never licensed,
+ * cancelled subscription) may not read at all (owner's decision): the board leaves the screen and
+ * every saved copy is dropped, so a restart brings nothing back. lastUpdatedAt goes too, or the
+ * board after a lift would count as all-new and beep.
+ */
+function lockState(lock: LicenceLock | null): Partial<KDSState> {
+  if (!isHardLock(lock)) return { licenceLocked: lock };
+  clearBoardCaches();
+  return { licenceLocked: lock, orders: [], cachedAt: null, lastUpdatedAt: null };
+}
+
 function finishBump(s: KDSState, itemId: string) {
   const pendingBumps = { ...s.pendingBumps };
   delete pendingBumps[itemId];
@@ -115,6 +137,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   queuedBumps: {},
   error: null,
   licenceLocked: null,
+  licenceRecheckSeq: 0,
+  licenceLockSeq: 0,
   readFailed: false,
   cachedAt: null,
 
@@ -151,12 +175,25 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setError: (error) => set({ error }),
 
-  setLicenceLocked: (lock) => set({ licenceLocked: lock }),
+  setLicenceLocked: (lock) => set(lockState(lock)),
+
+  lockLicence: (lock) =>
+    set((s) => ({
+      ...lockState(lock),
+      licenceRecheckSeq: s.licenceRecheckSeq + 1,
+      licenceLockSeq: s.licenceLockSeq + 1,
+    })),
+
+  recheckLicenceIfLocked: () => {
+    if (get().licenceLocked) set((s) => ({ licenceRecheckSeq: s.licenceRecheckSeq + 1 }));
+  },
 
   setReadFailed: (failed) => set({ readFailed: failed }),
 
   restoreCachedBoard: () => {
     const s = get();
+    // A hard lock shows no board, a saved one included.
+    if (isHardLock(s.licenceLocked)) return;
     const cached = loadBoardCache<BoardResponse>(boardCacheKey(s.locationId, s.stationId));
     if (!cached || !Array.isArray(cached.data.orders)) return;
     set({
@@ -168,6 +205,9 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setBoard: (board) => {
     const prev = get();
+    // Hard lock: a board the cloud (or the WS) still sends is neither shown nor saved. The read that
+    // carried it asks for a status re-read; once that lifts the lock the next poll shows it.
+    if (isHardLock(prev.licenceLocked)) return;
     // A snapshot older than an unconfirmed bump must not undo the cook's tap: keep the optimistic
     // status, but remember what the server said so a failed bump rolls back to that, not to a
     // status captured before the snapshot.
@@ -265,7 +305,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     } catch (err) {
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       const lock = licenceLockOf(err);
-      if (lock) set({ licenceLocked: lock });
+      if (lock) get().lockLicence(lock);
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
       set((s) => {
         const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
@@ -312,8 +352,10 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       return;
     }
 
-    // The cloud accepted a write, so whatever locked the screen is over.
-    set((s) => ({ ...finishBump(s, itemId), licenceLocked: null }));
+    // An accepted bump does not lift the lock: an expired licence still lets finishing work through.
+    // It only asks for an early status re-read, which lifts the lock if the licence was renewed.
+    set((s) => finishBump(s, itemId));
+    get().recheckLicenceIfLocked();
   },
 
   recallItem: async (orderId, itemId, reason) => {
@@ -323,18 +365,27 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     set((s) => ({ bumpingIds: [...s.bumpingIds, itemId] }));
     try {
       await boardApi.recall(itemId, { orderId, reason });
-      set({ licenceLocked: null });
       // No optimistic local mutation — the item lives in `readyItems`, and
       // the next board:sync/poll (triggered server-side by the recall's own
       // board-changed event) will move it back into `items`. Trying to
       // hand-roll that move here would duplicate getBoard's derivation logic
       // on the client for a case (recall) that isn't on the hot path.
+      get().recheckLicenceIfLocked();
     } catch (err) {
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });
       const lock = licenceLockOf(err);
-      if (lock) set({ licenceLocked: lock });
+      if (lock) get().lockLicence(lock);
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }
   },
 }));
+
+// A lock belongs to the restaurant whose session saw it: a sign-out, a dropped session or another
+// tenant must not inherit it. Subscribed from here because authStore must not import this store
+// (boardCache -> authStore would close a cycle). Unpair is a full page load, which clears memory.
+useAuthStore.subscribe((s, prev) => {
+  const sessionEnded = prev.isAuthenticated && !s.isAuthenticated;
+  const tenantChanged = (s.user?.tenantId ?? null) !== (prev.user?.tenantId ?? null);
+  if (sessionEnded || tenantChanged) useKDSStore.getState().setLicenceLocked(null);
+});

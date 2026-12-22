@@ -114,7 +114,10 @@ describe('ManagerPinDialog', () => {
 
     enter('1234');
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Licenca je istekla.');
+    // A dialog cannot know whether the board is served: no promise of reading.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^Licenca je istekla\. Obratite se podršci\.$/
+    );
     expect(useKDSStore.getState().licenceLocked).toBe('expired');
   });
 

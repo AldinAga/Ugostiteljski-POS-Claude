@@ -1,3 +1,5 @@
+import type Database from 'better-sqlite3';
+
 /** The event types of the KDS offline sync contract (#314). They form their own FIFO lane. */
 export const KDS_SYNC_EVENT_TYPES: readonly string[] = [
   'kds.item.bumped.offline',
@@ -8,6 +10,22 @@ export const KDS_SYNC_EVENT_TYPES: readonly string[] = [
 export const HELD_PREFIX = 'Held: ';
 /** last_error prefix of a dead-lettered row the operator must look at (unknown/blank cloud answer). */
 export const QUARANTINE_PREFIX = 'Quarantine: ';
+
+/**
+ * Adds outbox.unknown_answer_count (unknown 200 answers of the cloud, counted apart from the
+ * 4xx refusals in rejection_count). Created here, not in schema.sql: schema.sql only runs on a
+ * SCHEMA_VERSION bump, and this change must not take a version number another branch holds.
+ * Idempotent, so the worker calls it on every start and requeueFailedOutbox before it resets
+ * the counter; old databases gain the column with 0.
+ */
+export function ensureUnknownAnswerColumn(db: Database.Database): void {
+  const have = (db.prepare('PRAGMA table_info(outbox)').all() as Array<{ name: string }>).some(
+    (c) => c.name === 'unknown_answer_count'
+  );
+  if (!have) {
+    db.exec('ALTER TABLE outbox ADD COLUMN unknown_answer_count INTEGER NOT NULL DEFAULT 0');
+  }
+}
 
 const KDS_IN = KDS_SYNC_EVENT_TYPES.map((t) => `'${t}'`).join(', ');
 

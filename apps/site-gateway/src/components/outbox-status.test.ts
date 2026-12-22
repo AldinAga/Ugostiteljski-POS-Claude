@@ -5,6 +5,7 @@ import {
   getOutboxStatus,
   listFailedOutbox,
   listHeldOutbox,
+  listPendingSnapshotRequests,
   listStuckOutboxHeads,
 } from './outbox-status.js';
 
@@ -130,5 +131,44 @@ describe('outbox status with the KDS lane', () => {
     db.prepare("UPDATE outbox SET processed_at = '2026-12-22T09:00:00.000Z' WHERE id = 'b2'").run();
     expect(listHeldOutbox(db)).toEqual([]);
     expect(getOutboxStatus(db).held).toBe(0);
+  });
+
+  describe('pending snapshot requests', () => {
+    const seed = (id: string, order: string, doneAt: string | null, at = '2026-12-22T08:00:00Z') =>
+      db
+        .prepare(
+          `INSERT INTO outbox_snapshot_requests
+             (event_id, order_id, event_type, aggregate_type, payload, status, outcome,
+              requested_at, done_at)
+           VALUES (?, ?, ?, 'order', '{"secret":"x"}', 'accepted', 'delivered', ?, ?)`
+        )
+        .run(id, order, BUMP, at, doneAt);
+
+    it('is empty (not an error) on a database the worker never opened', () => {
+      expect(listPendingSnapshotRequests(db)).toEqual({ count: 0, requests: [] });
+    });
+
+    it('lists only undone requests, oldest first, with the real count beyond the limit and no payload', () => {
+      db.exec(
+        `CREATE TABLE outbox_snapshot_requests (
+           event_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, event_type TEXT NOT NULL,
+           aggregate_type TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL,
+           reason TEXT, outcome TEXT NOT NULL, requested_at TEXT NOT NULL, done_at TEXT,
+           tenant_id TEXT, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT)`
+      );
+      seed('r2', 'order-2', null, '2026-12-22T09:00:00Z');
+      seed('r1', 'order-1', null, '2026-12-22T08:00:00Z');
+      seed('r3', 'order-3', null, '2026-12-22T10:00:00Z');
+      seed('done', 'order-done', '2026-12-22T11:00:00Z');
+
+      const all = listPendingSnapshotRequests(db);
+      expect(all.count).toBe(3);
+      expect(all.requests.map((r) => r.orderId)).toEqual(['order-1', 'order-2', 'order-3']);
+      expect(JSON.stringify(all)).not.toContain('secret');
+
+      const capped = listPendingSnapshotRequests(db, 2);
+      expect(capped.count).toBe(3);
+      expect(capped.requests).toHaveLength(2);
+    });
   });
 });

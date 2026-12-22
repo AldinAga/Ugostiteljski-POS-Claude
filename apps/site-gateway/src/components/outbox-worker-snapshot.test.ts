@@ -201,19 +201,30 @@ describe('OutboxWorker snapshot requests are persisted, not just called', () => 
       }
     );
 
-    it('the failure record and the request are one transaction: no request when the failure cannot be recorded', async () => {
+    it('the failure record and the request are one transaction: the "rejected for now" write is rolled back when the request cannot be stored', async () => {
       insert(db, 'a1', 'order-1');
+      // Every value ever written to last_error, in order. The generic failure path overwrites
+      // the final value either way, so only a log of the writes shows whether the first one
+      // (the failure record) was rolled back with the request that could not be stored.
+      db.exec(
+        `CREATE TABLE last_error_log (msg TEXT);
+         CREATE TRIGGER log_last_error AFTER UPDATE OF last_error ON outbox
+         BEGIN INSERT INTO last_error_log VALUES (NEW.last_error); END`
+      );
       const w = worker(
         answering({ status: 'rejected', reason: 'order_not_found', snapshotRequired: true })
       );
       db.exec('DROP TABLE outbox_snapshot_requests');
       await w.pollOnce();
-      // The storing threw, the whole failure write rolled back, then the generic failure path
-      // recorded the row without a request: the row is never left half-written.
+
+      const written = (db.prepare('SELECT msg FROM last_error_log').all() as Array<{ msg: string }>)
+        .map((r) => r.msg)
+        .join('\n');
+      expect(written).not.toContain('Cloud rejected the event for now');
+      expect(written).toContain('outbox_snapshot_requests'); // the real cause is what got recorded
       const r = row(db, 'a1');
       expect(r.processed_at).toBeNull();
       expect(r.retry_count).toBe(1);
-      expect(r.last_error).not.toContain('Cloud rejected the event for now');
     });
   });
 
@@ -351,6 +362,70 @@ describe('OutboxWorker snapshot requests are persisted, not just called', () => 
       await w.replaySnapshotRequests();
       expect(onSnapshotRequired).toHaveBeenCalledTimes(2);
       expect(requests(db)[0].done_at).not.toBeNull();
+    });
+  });
+
+  describe('a request re-armed while its hook runs', () => {
+    it('stays pending: done_at is set only for the request the run actually read', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        insert(db, 'a1', 'order-1');
+        const asksAgain = () =>
+          answering({ status: 'rejected', reason: 'item_cancelled', snapshotRequired: true });
+        const storing = worker(asksAgain()); // no hook: only stores the request
+        await storing.pollOnce();
+        const first = requests(db)[0];
+        expect(first.done_at).toBeNull();
+
+        let calls = 0;
+        const onSnapshotRequired = vi.fn(async () => {
+          if (++calls > 1) return;
+          // While the hook runs, the operator requeues the row and the cloud asks again.
+          db.prepare(
+            'UPDATE outbox SET dead_lettered_at = NULL, rejection_count = 0, next_attempt_at = NULL WHERE id = ?'
+          ).run('a1');
+          vi.setSystemTime(Date.now() + 5000);
+          await storing.pollOnce();
+        });
+        const w = worker(vi.fn(), { onSnapshotRequired });
+        await w.replaySnapshotRequests();
+
+        const [rearmed] = requests(db);
+        expect(rearmed.requested_at).not.toBe(first.requested_at); // really a new request
+        expect(rearmed.done_at).toBeNull();
+        expect(hasUnsyncedEvents(db)).toBe(true);
+
+        await w.replaySnapshotRequests();
+        expect(calls).toBe(2); // the new request ran on its own
+        expect(requests(db)[0].done_at).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a failure of the old run does not touch the re-armed request either', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        insert(db, 'a1', 'order-1');
+        const asksAgain = () =>
+          answering({ status: 'rejected', reason: 'item_cancelled', snapshotRequired: true });
+        const storing = worker(asksAgain());
+        await storing.pollOnce();
+
+        const onSnapshotRequired = vi.fn(async () => {
+          db.prepare(
+            'UPDATE outbox SET dead_lettered_at = NULL, rejection_count = 0, next_attempt_at = NULL WHERE id = ?'
+          ).run('a1');
+          vi.setSystemTime(Date.now() + 5000);
+          await storing.pollOnce();
+          throw new Error('late failure of the old run');
+        });
+        await worker(vi.fn(), { onSnapshotRequired }).replaySnapshotRequests();
+
+        expect(requests(db)[0]).toMatchObject({ done_at: null, attempts: 0, last_error: null });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

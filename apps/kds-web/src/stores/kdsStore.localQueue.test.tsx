@@ -9,7 +9,7 @@ import type { BoardItem, BoardOrder, BoardResponse, ItemStatus } from '@/types/k
 // KDS bez neta (docs/kds-offline-gateway-design.md 2.4, 2.6, 5): the site gateway queues every
 // bump locally (202), answers a repeated one with 200 noop, and serves a board with optional
 // fields. Everything here must also keep working against today's cloud, which sends none of them.
-vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn() }));
+vi.mock('@/hooks/useBoardSync', () => ({ useBoardSync: vi.fn(() => ({ readRefused: false })) }));
 vi.mock('@/api/endpoints', () => ({
   boardApi: { bump: vi.fn(), recall: vi.fn(), get: vi.fn() },
 }));
@@ -79,6 +79,8 @@ beforeEach(() => {
     queuedBumps: {},
     lastUpdatedAt: null,
     licenceLocked: null,
+    licenceRecheckSeq: 0,
+    licenceLockSeq: 0,
     isConnected: true,
   } as never);
   useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
@@ -210,7 +212,9 @@ describe('bump kroz lokalni red gateway-a', () => {
     await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
     expect(statusOf('i1')).toBe('preparing');
     expect(useKDSStore.getState().queuedBumps).toEqual({});
-    expect(useKDSStore.getState().licenceLocked).toBeNull();
+    // Since #312 an accepted bump only asks for a status re-read; it does not lift the lock itself.
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    expect(useKDSStore.getState().licenceRecheckSeq).toBe(1);
   });
 
   it('clearStation drops queued bumps', async () => {
