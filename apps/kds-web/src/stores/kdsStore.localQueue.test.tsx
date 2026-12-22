@@ -201,6 +201,23 @@ describe('bump kroz lokalni red gateway-a', () => {
     expect(row).not.toHaveTextContent('čeka oblak');
   });
 
+  it('202 to ready, then a recall on this screen: the recalled status shows, not the old hold', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'preparing')])));
+    bump.mockResolvedValue({ ...queued, status: 'ready' });
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+
+    const ready = { ...item('i1', 'preparing', { pendingSync: true }), status: 'ready' as const };
+    useKDSStore
+      .getState()
+      .setBoard(board(order('o1', [], { readyItems: [{ ...ready, readyAt: null }] })));
+    vi.mocked(boardApi.recall).mockResolvedValue(undefined as never);
+    await useKDSStore.getState().recallItem('o1', 'i1');
+
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'preparing')])));
+    expect(statusOf('i1')).toBe('preparing');
+    expect(useKDSStore.getState().queuedBumps).toEqual({});
+  });
+
   it('202: lets go once the board shows the same or a further status', async () => {
     useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
     bump.mockResolvedValue(queued);

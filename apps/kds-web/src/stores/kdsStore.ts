@@ -33,8 +33,9 @@ interface KDSState {
   pendingBumps: Record<string, { to: BumpTarget; from: ItemStatus }>;
   /**
    * Bump koji je gateway primio u lokalni red (202): oblak ga još nema, pa stariji snimak table ne
-   * sme da vrati stavku nazad. Drži se dok tabla ne pokaže isti ili dalji status, dok stavka ne
-   * nestane iz `items` ili najviše QUEUED_BUMP_HOLD_MS.
+   * sme da vrati stavku nazad. Drži se dok tabla ne pokaže isti ili dalji status bez `pendingSync`,
+   * dok tabla ne javi `syncFailed`, dok stavka ne nestane iz `items` i `readyItems`, do uspešnog
+   * recall-a ili najviše QUEUED_BUMP_HOLD_MS.
    */
   queuedBumps: Record<string, { to: BumpTarget; at: number }>;
   /** Prekid komunikacije → prikaži u UI. */
@@ -425,6 +426,12 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       // board-changed event) will move it back into `items`. Trying to
       // hand-roll that move here would duplicate getBoard's derivation logic
       // on the client for a case (recall) that isn't on the hot path.
+      // The recall replaces a queued bump of this item: its hold must not lay 'ready' back over it.
+      set((s) => {
+        const queuedBumps = { ...s.queuedBumps };
+        delete queuedBumps[itemId];
+        return { queuedBumps };
+      });
       get().recheckLicenceIfLocked();
     } catch (err) {
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });

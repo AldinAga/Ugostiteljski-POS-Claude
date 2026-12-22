@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 
 const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
@@ -18,6 +18,9 @@ beforeEach(() => {
   api.post.mockReset();
   api.get.mockReset();
 });
+
+// Only the performance.now spy; api's own mocks are reset above.
+afterEach(() => vi.restoreAllMocks());
 
 function open(onAllowed = vi.fn(), onCancel = vi.fn()) {
   render(<ManagerPinDialog title="Promeni stanicu" onAllowed={onAllowed} onCancel={onCancel} />);
@@ -173,7 +176,6 @@ describe('ManagerPinDialog', () => {
       await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
       rerender({ now: Date.now() });
       expect(useKDSStore.getState().licenceLocked).toBe(lock);
-      vi.restoreAllMocks();
     }
   );
 
