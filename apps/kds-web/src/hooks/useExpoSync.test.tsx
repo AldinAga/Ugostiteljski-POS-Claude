@@ -164,6 +164,45 @@ describe('useExpoSync under the licence lock (402)', () => {
     expect(result.current.cachedAt).toBeNull();
   });
 
+  it('a blocked licence hides the orders it had, stays hidden on a served poll, and returns once lifted', async () => {
+    useAuthStore.setState({ user: { tenantId: 't1' } as never });
+    get.mockResolvedValueOnce(feed('A'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+
+    get.mockRejectedValue(refused('licence_blocked'));
+    await tick();
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(result.current.orders).toEqual([]);
+    expect(result.current.lastUpdatedAt).toBeNull();
+    expect(localStorage.length).toBe(0);
+
+    // The cloud serves a read while the lock still says blocked: nothing shown, nothing saved.
+    get.mockResolvedValue(feed('B'));
+    await act(async () => {
+      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    });
+    expect(result.current.orders).toEqual([]);
+    expect(localStorage.length).toBe(0);
+
+    // The status lifted the lock: the next poll loads normally.
+    act(() => useKDSStore.getState().setLicenceLocked(null));
+    await tick();
+    expect(result.current.orders.map((o) => o.orderId)).toEqual(['B']);
+  });
+
+  it('a real expiry keeps the orders on screen', async () => {
+    get.mockResolvedValueOnce(feed('A'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    get.mockRejectedValue(refused());
+    await tick();
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+  });
+
   it('a successful poll under the lock asks for a status re-read, without lifting the lock', async () => {
     useKDSStore.setState({ licenceLocked: 'expired', licenceRecheckSeq: 0 });
     get.mockResolvedValue(feed('A'));

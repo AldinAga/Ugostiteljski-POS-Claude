@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ExpoOrder } from '@/types/kds';
 
@@ -8,6 +8,7 @@ vi.mock('@/hooks/useExpoSync', () => ({ useExpoSync: () => sync.value }));
 
 import { Expo } from './Expo';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useKDSStore } from '@/stores/kdsStore';
 
 function order(id: string, over: Partial<ExpoOrder> = {}): ExpoOrder {
   return {
@@ -46,6 +47,7 @@ function renderExpo() {
 
 beforeEach(() => {
   useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
+  useKDSStore.setState({ licenceLocked: null });
   setSync({});
 });
 
@@ -86,6 +88,36 @@ describe('Expo', () => {
     expect(screen.queryByText('Bez veze')).toBeNull();
     expect(screen.queryByText('Povezano')).toBeNull();
     expect(screen.getByText('Sto A')).toBeInTheDocument();
+  });
+
+  it('a blocked licence shows no orders and no "no orders" claim, only the block message', () => {
+    // A lock raised elsewhere (a Station bump) while this screen still holds orders.
+    useKDSStore.setState({ licenceLocked: 'blocked' });
+    setSync({ orders: [order('A')], cachedAt: Date.now() });
+    renderExpo();
+    expect(screen.queryByText('Sto A')).toBeNull();
+    expect(screen.queryByText(/Poslednje stanje/)).toBeNull();
+    expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+    expect(screen.getByTestId('licence-banner')).toHaveTextContent(
+      'Licenca je blokirana. Obratite se podršci.'
+    );
+
+    // Control: the same orders under a real expiry stay on screen.
+    act(() => useKDSStore.setState({ licenceLocked: 'expired' }));
+    expect(screen.getByText('Sto A')).toBeInTheDocument();
+  });
+
+  it('a blocked licence does not announce orders to a screen reader either', () => {
+    useKDSStore.setState({ licenceLocked: 'blocked' });
+    setSync({ orders: [order('A')] });
+    const { rerender } = renderExpo();
+    setSync({ orders: [order('A', { allReady: true })] });
+    rerender(
+      <MemoryRouter>
+        <Expo />
+      </MemoryRouter>
+    );
+    expect(screen.queryByText(/Spremno za izdavanje/)).toBeNull();
   });
 
   it('a plain outage still says "Bez veze"', () => {

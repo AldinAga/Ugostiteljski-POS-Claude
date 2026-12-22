@@ -47,6 +47,15 @@ export function useExpoSync(locationId: string | null) {
     try {
       const res = await expoApi.get(lid);
       if (currentLocation.current !== lid) return;
+      if (useKDSStore.getState().licenceLocked === 'blocked') {
+        // Served anyway: the cloud answers, so no lock poll and no error; but nothing is shown or
+        // saved until the status re-read this asks for lifts the lock.
+        setRefused(false);
+        setOutage(false);
+        setError(null);
+        useKDSStore.getState().recheckLicenceIfLocked();
+        return;
+      }
       loadedLive.current = true;
       setOrders(res.orders);
       setError(null);
@@ -59,9 +68,9 @@ export function useExpoSync(locationId: string | null) {
     } catch (err) {
       if (currentLocation.current !== lid) return;
       const lock = licenceLockOf(err);
+      // Locked first: a blocked licence has already dropped the saved copy read below.
       if (lock) useKDSStore.getState().lockLicence(lock);
-      // A blocked licence may not read at all (owner's decision), the saved copy included.
-      if (!loadedLive.current && useKDSStore.getState().licenceLocked !== 'blocked') {
+      if (!loadedLive.current) {
         const cached = loadBoardCache<ExpoOrder[]>(boardCacheKey(lid, 'expo'));
         if (cached && Array.isArray(cached.data)) {
           setOrders(cached.data);
@@ -118,6 +127,17 @@ export function useExpoSync(locationId: string | null) {
       currentLocation.current = null;
     };
   }, [locationId, fetchExpo]);
+
+  // A blocked licence (from this screen's read or a Station bump) takes the orders off the screen.
+  // The next served poll after the lock lifts is a fresh first load, not a change to announce.
+  const blocked = useKDSStore((s) => s.licenceLocked === 'blocked');
+  useEffect(() => {
+    if (!blocked) return;
+    loadedLive.current = false;
+    setOrders([]);
+    setCachedAt(null);
+    setLastUpdatedAt(null);
+  }, [blocked]);
 
   useInterval(
     () => void fetchExpo(),

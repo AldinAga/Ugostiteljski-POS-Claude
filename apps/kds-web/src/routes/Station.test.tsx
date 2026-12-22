@@ -140,6 +140,40 @@ describe('Station offline', () => {
     expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
   });
 
+  it('a blocked licence shows no tickets, counts or snapshot label, only the block message', () => {
+    // Set directly, past the store actions that already empty the board: the screen itself must hide it.
+    useKDSStore.setState({
+      orders: [
+        {
+          orderId: 'o1',
+          orderNumber: '1',
+          status: 'sent',
+          type: 'normal',
+          elapsedSeconds: 5,
+          items: [],
+          readyItems: [],
+        },
+      ],
+      isConnected: false,
+      lastUpdatedAt: Date.now(),
+      cachedAt: Date.now(),
+      licenceLocked: 'blocked',
+    } as never);
+    renderStation();
+    expect(screen.queryByText('#1')).toBeNull();
+    expect(screen.queryByText(/Poslednje stanje/)).toBeNull();
+    expect(screen.queryByText(/zastarjeli/)).toBeNull();
+    expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
+    expect(screen.queryByText(/Narudžbe:/)).toBeNull();
+    expect(screen.getByTestId('licence-banner')).toHaveTextContent(
+      'Licenca je blokirana. Obratite se podršci.'
+    );
+
+    // Control: the same board under a real expiry stays on screen.
+    act(() => useKDSStore.setState({ licenceLocked: 'expired' } as never));
+    expect(screen.getByText('#1')).toBeInTheDocument();
+  });
+
   it('under the licence lock the status chip says neither Povezano nor Bez veze', () => {
     useKDSStore.setState({ isConnected: false, licenceLocked: 'expired', cachedAt: null } as never);
     renderStation();

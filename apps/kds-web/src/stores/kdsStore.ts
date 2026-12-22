@@ -5,6 +5,7 @@ import { logger } from '@/utils/logger';
 import { useAuthStore } from '@/stores/authStore';
 import { licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
+import { clearBoardCaches } from '@/utils/clearBoardCaches';
 
 interface KDSState {
   /** ID trenutne kuhinjske stanice. */
@@ -86,6 +87,17 @@ function sortOrders(orders: BoardOrder[]): BoardOrder[] {
   });
 }
 
+/**
+ * The lock as state. A blocked licence (suspended/revoked/cancelled) may not read at all (owner's
+ * decision): the board leaves the screen and every saved copy is dropped, so a restart brings
+ * nothing back. lastUpdatedAt goes too, or the board after a lift would count as all-new and beep.
+ */
+function lockState(lock: LicenceLock | null): Partial<KDSState> {
+  if (lock !== 'blocked') return { licenceLocked: lock };
+  clearBoardCaches();
+  return { licenceLocked: lock, orders: [], cachedAt: null, lastUpdatedAt: null };
+}
+
 function finishBump(s: KDSState, itemId: string) {
   const pendingBumps = { ...s.pendingBumps };
   delete pendingBumps[itemId];
@@ -141,10 +153,10 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setError: (error) => set({ error }),
 
-  setLicenceLocked: (lock) => set({ licenceLocked: lock }),
+  setLicenceLocked: (lock) => set(lockState(lock)),
 
   lockLicence: (lock) =>
-    set((s) => ({ licenceLocked: lock, licenceRecheckSeq: s.licenceRecheckSeq + 1 })),
+    set((s) => ({ ...lockState(lock), licenceRecheckSeq: s.licenceRecheckSeq + 1 })),
 
   recheckLicenceIfLocked: () => {
     if (get().licenceLocked) set((s) => ({ licenceRecheckSeq: s.licenceRecheckSeq + 1 }));
@@ -154,8 +166,6 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   restoreCachedBoard: () => {
     const s = get();
-    // A blocked licence may not read at all (owner's decision), the saved copy included.
-    if (s.licenceLocked === 'blocked') return;
     const cached = loadBoardCache<BoardResponse>(boardCacheKey(s.locationId, s.stationId));
     if (!cached || !Array.isArray(cached.data.orders)) return;
     set({
@@ -167,6 +177,9 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setBoard: (board) => {
     const prev = get();
+    // Blocked: a board the cloud (or the WS) still sends is neither shown nor saved. The read that
+    // carried it asks for a status re-read; once that lifts the lock the next poll shows it.
+    if (prev.licenceLocked === 'blocked') return;
     // A snapshot older than an unconfirmed bump must not undo the cook's tap: keep the optimistic
     // status, but remember what the server said so a failed bump rolls back to that, not to a
     // status captured before the snapshot.

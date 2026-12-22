@@ -145,7 +145,6 @@ describe('KDS under an expired licence', () => {
 
   it.each([
     ['subscription_expired', 'expired'],
-    ['licence_blocked', 'blocked'],
     ['a_code_from_the_future', 'unknown'],
   ])('a bump refused with 402 %s: optimistic, then rolled back, lock %s', async (code, lock) => {
     let refuse!: (e: unknown) => void;
@@ -245,6 +244,106 @@ describe('KDS under an expired licence', () => {
     recall.mockResolvedValue({});
     await useKDSStore.getState().recallItem('o1', 'i1');
     expect(useKDSStore.getState().licenceLocked).toBe('expired');
+  });
+});
+
+describe('a blocked licence hides the board (owner decision)', () => {
+  const cacheKey = () => boardCacheKey('l1', 's1')!;
+  const orderIds = () => useKDSStore.getState().orders.map((o) => o.orderId);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.setState({ user: { tenantId: 't1' } as never });
+    useKDSStore.setState({
+      stationId: 's1',
+      locationId: 'l1',
+      orders: [],
+      lastUpdatedAt: null,
+      cachedAt: null,
+      licenceLocked: null,
+      readFailed: false,
+      wsConnected: false,
+      bumpingIds: [],
+      pendingBumps: {},
+      error: null,
+    });
+    // A live board on screen, saved for a restart.
+    useKDSStore.getState().setBoard(board([received]) as never);
+    // The Expo screen's saved copy goes too.
+    localStorage.setItem(boardCacheKey('l1', 'expo')!, JSON.stringify({ savedAt: 1, data: [] }));
+  });
+  afterEach(() => localStorage.clear());
+
+  it('a board read refused with licence_blocked empties the board and drops every saved copy', async () => {
+    expect(localStorage.getItem(cacheKey())).not.toBeNull();
+    get.mockRejectedValue(expired('licence_blocked'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('blocked'));
+    expect(orderIds()).toEqual([]);
+    expect(useKDSStore.getState().lastUpdatedAt).toBeNull();
+    expect(useKDSStore.getState().cachedAt).toBeNull();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('a bump refused with licence_blocked empties the board and drops the saved copy', async () => {
+    bump.mockRejectedValue(expired('licence_blocked'));
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(orderIds()).toEqual([]);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('after a restart under the block nothing saved comes back', async () => {
+    bump.mockRejectedValue(expired('licence_blocked'));
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    // Restart: memory is gone, including the lock; only localStorage survives.
+    useKDSStore.setState({ orders: [], lastUpdatedAt: null, cachedAt: null, licenceLocked: null });
+    get.mockRejectedValue(expired('licence_blocked'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('blocked'));
+    expect(orderIds()).toEqual([]);
+    expect(useKDSStore.getState().cachedAt).toBeNull();
+  });
+
+  it('while blocked a WS snapshot or a served poll neither shows nor saves a board', async () => {
+    useKDSStore.getState().lockLicence('blocked');
+    useKDSStore.getState().setBoard(board([received]) as never);
+    expect(orderIds()).toEqual([]);
+    expect(localStorage.length).toBe(0);
+
+    get.mockResolvedValue(board([received]));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await act(async () => Promise.resolve());
+    expect(orderIds()).toEqual([]);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('once the status lifts the lock the next poll brings the board back', () => {
+    useKDSStore.getState().lockLicence('blocked');
+    useKDSStore.getState().setLicenceLocked(null);
+    useKDSStore.getState().setBoard(board([received]) as never);
+    expect(orderIds()).toEqual(['o1']);
+  });
+
+  it('a new session lifts the block and the board loads again', () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { tenantId: 't1' } as never });
+    useKDSStore.getState().lockLicence('blocked');
+    useAuthStore.setState({ isAuthenticated: false, user: null });
+    useKDSStore.getState().setBoard(board([received]) as never);
+    expect(orderIds()).toEqual(['o1']);
+  });
+
+  it('a real expiry (read or bump refused) keeps the board and its saved copy', async () => {
+    bump.mockRejectedValue(expired());
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    get.mockRejectedValue(expired());
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    expect(orderIds()).toEqual(['o1']);
+    expect(localStorage.getItem(cacheKey())).not.toBeNull();
   });
 });
 

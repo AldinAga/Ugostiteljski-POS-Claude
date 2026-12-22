@@ -37,6 +37,8 @@ async function mockExpiredKitchen(
     /** Held bump: answered only once this resolves, so the optimistic state can be seen. */
     bumpGate?: Promise<void>;
     bumpCode?: string;
+    /** Code of the refused board read (default subscription_expired). */
+    boardCode?: string;
     /** Board reads left unanswered: only the client's own rollback can move the item back. */
     boardFrozen?: { on: boolean };
   }
@@ -79,7 +81,10 @@ async function mockExpiredKitchen(
     }
     if (url.includes('/kds/board')) {
       if (opts.boardFrozen?.on) return new Promise<void>(() => {});
-      if (opts.boardRefused?.on) return route.fulfill(json(402, EXPIRED_402));
+      if (opts.boardRefused?.on)
+        return route.fulfill(
+          json(402, { ...EXPIRED_402, code: opts.boardCode ?? EXPIRED_402.code })
+        );
       const item = {
         id: 'it-1',
         productName: 'Gulaš',
@@ -181,17 +186,36 @@ test('istekla licenca (402 na bump-u, status VALID): baner se pojavi tek posle o
   }
 });
 
-test('blokirana licenca (402 licence_blocked na bump-u): bez obećanja pregleda', async ({
+test('blokirana licenca (402 licence_blocked na bump-u): tabla nestaje i ne vraća se posle reload-a', async ({
   page,
 }) => {
-  await mockExpiredKitchen(page, { statusExpired: false, bumpCode: 'licence_blocked' });
+  // The cloud reports a blocked licence as EXPIRED in /licence/status; the 402 code is the precise one.
+  const boardRefused = { on: false };
+  await mockExpiredKitchen(page, {
+    statusExpired: true,
+    bumpCode: 'licence_blocked',
+    boardRefused,
+    boardCode: 'licence_blocked',
+  });
   await page.goto('/kuhinja/');
   await page.getByRole('link', { name: /Kuhinja/ }).click();
-  await expect(page.getByText('Sto 4')).toBeVisible();
+  await expect(page.getByText('Sto 4')).toBeVisible(); // live load saves the snapshot
 
   await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
   await expect(banner(page)).toHaveText(BLOCKED_TEXT);
-  await expect(page.getByRole('button', { name: 'Start stavku Gulaš' })).toBeVisible();
+  await expect(page.getByText('Sto 4')).toBeHidden();
+  await expect(page.getByText('Narudžbe trenutno nisu dostupne')).toBeVisible();
+  // The saved copy is gone too, not merely hidden.
+  const savedBoards = () =>
+    page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('kds_board_cache:')));
+  expect(await savedBoards()).toEqual([]);
+
+  boardRefused.on = true;
+  await page.reload();
+  await expect(banner(page)).toHaveText(BLOCKED_TEXT);
+  await expect(page.getByText('Sto 4')).toBeHidden();
+  await expect(page.getByText(/Poslednje stanje/)).toBeHidden();
+  expect(await savedBoards()).toEqual([]);
 });
 
 test('istekla licenca: 402 na čitanju boarda posle reload-a prikazuje sačuvano stanje bez obećanja', async ({

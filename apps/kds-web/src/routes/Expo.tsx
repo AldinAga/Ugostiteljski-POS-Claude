@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useKDSStore } from '@/stores/kdsStore';
 import { useExpoSync } from '@/hooks/useExpoSync';
 import { useFullscreen } from '@/hooks/useFullscreen';
 import { useInterval } from '@/hooks/useInterval';
@@ -20,6 +21,8 @@ import styles from './Expo.module.css';
 
 // NaN in a comparator makes the order undefined; an invalid date counts as oldest.
 const queuedMs = (o: ExpoOrder) => Date.parse(o.oldestQueuedAt) || 0;
+// Stable, so the sort memo and the ready announcer do not see a new list every render.
+const NO_ORDERS: ExpoOrder[] = [];
 
 // The board is a plain div: Layout already provides the page's one <main>.
 export function Expo() {
@@ -27,10 +30,19 @@ export function Expo() {
   const gateway = servedByGateway();
   const locationId = useSettingsStore((s) => s.locationId);
   const fullscreenOnStart = useSettingsStore((s) => s.fullscreen);
-  const { orders, error, loading, lastUpdatedAt, refused, cachedAt, outage } = useExpoSync(
-    locationId || null
-  );
+  const {
+    orders: syncedOrders,
+    error,
+    loading,
+    lastUpdatedAt,
+    refused,
+    cachedAt,
+    outage,
+  } = useExpoSync(locationId || null);
   const { isFullscreen, toggleFullscreen } = useFullscreen();
+  // A blocked licence shows no orders at all (owner's decision), whichever screen raised it.
+  const blocked = useKDSStore((s) => s.licenceLocked === 'blocked');
+  const orders = blocked ? NO_ORDERS : syncedOrders;
 
   const [now, setNow] = useState(() => Date.now());
   const gridRef = useRef<HTMLDivElement>(null);
@@ -101,13 +113,13 @@ export function Expo() {
         </div>
       )}
       {/* The kept orders are the last good poll; say how old they are. */}
-      {!connected && lastUpdatedAt !== null && (
+      {!blocked && !connected && lastUpdatedAt !== null && (
         <div className={station.errorText} role="status">
           {staleLabel(lastUpdatedAt)}
         </div>
       )}
 
-      {cachedAt != null && (
+      {!blocked && cachedAt != null && (
         <div className={station.warningText} role="status">
           {cacheTimeLabel(cachedAt)}
         </div>
@@ -134,8 +146,9 @@ export function Expo() {
         <div className={station.empty} role="status">
           Učitavanje…
         </div>
-      ) : sorted.length === 0 &&
-        (error || (lastUpdatedAt === null && cachedAt == null && refused)) ? (
+      ) : blocked ||
+        (sorted.length === 0 &&
+          (error || (lastUpdatedAt === null && cachedAt == null && refused))) ? (
         // The read fails (or was never allowed): an empty last read is stale, "no orders" would be a claim we cannot make.
         <div className={station.empty}>
           <h2>Narudžbe trenutno nisu dostupne</h2>
