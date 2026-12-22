@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Store } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useOwnerDashboard } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
+import { formatDin } from '@/lib/money';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
 import type { OwnerLocationMetrics } from '@/types';
@@ -18,8 +19,9 @@ function parseChangePct(value: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+// The owner API sends major units (minorToMajor); money.ts works in minor units.
 function formatMoney(value: number) {
-  return `${value.toLocaleString('sr-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} RSD`;
+  return formatDin(Math.round(value * 100));
 }
 
 const COLUMNS: { key: SortKey; label: string }[] = [
