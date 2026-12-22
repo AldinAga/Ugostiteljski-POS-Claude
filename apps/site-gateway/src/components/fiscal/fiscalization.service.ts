@@ -130,6 +130,10 @@ export interface FiscalizationServiceOptions {
    * for a location the cloud confirmed live. Off by default, so staging keeps using mock.
    */
   production?: boolean;
+  /** The hard-lock state, read on each worker tick only to log and report the draining. */
+  lockState?: () => Promise<{ isLocked: boolean; reasonCode?: string }>;
+  /** How long the background lock read may take before /health says the state is unknown. */
+  lockNoteTimeoutMs?: number;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -214,6 +218,11 @@ export class FiscalizationService {
   private readonly explicitProvider: FiscalizationProvider | undefined;
   private readonly copyDedupeWindowSeconds: number;
   private readonly production: boolean;
+  private readonly lockState?: () => Promise<{ isLocked: boolean; reasonCode?: string }>;
+  private readonly lockNoteTimeoutMs: number;
+  private drain: { locked: boolean; reasonCode?: string; unknown?: boolean } = { locked: false };
+  private lockNote: Promise<void> | null = null;
+  private drainWarned: string | null = null;
   private readonly providerCache = new Map<
     string,
     { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
@@ -239,6 +248,8 @@ export class FiscalizationService {
     this.explicitProvider = options.provider;
     this.copyDedupeWindowSeconds = options.copyDedupeWindowSeconds ?? DEFAULT_COPY_DEDUPE_SECONDS;
     this.production = options.production ?? false;
+    this.lockState = options.lockState;
+    this.lockNoteTimeoutMs = options.lockNoteTimeoutMs ?? 15_000;
   }
 
   start(): void {
@@ -913,6 +924,7 @@ export class FiscalizationService {
         )
         .all(nowIso, this.batchSize) as FiscalDocumentRow[];
 
+      this.noteLockStateInBackground();
       for (const doc of due) {
         await this.attemptById(doc.id);
       }
@@ -923,6 +935,79 @@ export class FiscalizationService {
     }
   }
 
+  /**
+   * A hard lock stops NEW work, not the sending of what was already accepted: the guest holds the
+   * receipt, so the fiscal obligation stays. This worker never creates a document and never touches
+   * a profile; documents only come from the HTTP issue routes, and those answer 423 while locked,
+   * so everything it drains was accepted before the lock. It only makes the draining visible, and
+   * it runs beside the sending, never in front of it (the count is taken before the first send): reading the lock state can wait on the cloud
+   * for several seconds, and that wait must not delay a single document.
+   */
+  private noteLockStateInBackground(): void {
+    if (!this.lockState || this.lockNote) return;
+    // A read that never answers must not pin the note forever: after the timeout it is given up,
+    // /health says the state is unknown (not "unlocked"), and the next tick tries again.
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('lock state read timed out')),
+        this.lockNoteTimeoutMs
+      );
+      timer.unref?.();
+    });
+    this.lockNote = Promise.race([this.noteLockState(this.countWaiting()), timeout])
+      .catch((error) => {
+        this.drain = { ...this.drain, unknown: true };
+        this.logger.warn({ err: error }, 'Reading the hard-lock state failed');
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        this.lockNote = null;
+      });
+  }
+
+  /** Resolves when the background lock note has finished (tests; production never waits on it). */
+  async lockNoteSettled(): Promise<void> {
+    await this.lockNote;
+  }
+
+  private async noteLockState(waiting: number): Promise<void> {
+    if (!this.lockState) return;
+    const state = await this.lockState();
+    if (!state.isLocked) {
+      this.drain = { locked: false, reasonCode: undefined };
+      this.drainWarned = null;
+      return;
+    }
+    this.drain = { locked: true, reasonCode: state.reasonCode };
+    if (waiting > 0 && this.drainWarned !== (state.reasonCode ?? 'locked')) {
+      this.drainWarned = state.reasonCode ?? 'locked';
+      this.logger.warn(
+        { reasonCode: state.reasonCode, waiting },
+        `Gateway je zaključan, ispražnjavam ${waiting} već prihvaćenih fiskalnih dokumenata; novi se ne izdaju`
+      );
+    }
+  }
+
+  /** Every accepted document still waiting to be sent, due now or not. */
+  private countWaiting(): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM fiscal_documents WHERE status IN ('pending', 'failed_retryable')`
+        )
+        .get() as { c: number }
+    ).c;
+  }
+
+  /**
+   * What /health shows. `waiting` is counted when asked, so it falls as documents go out; it is 0
+   * unless the gateway is locked. `unknown` means the last lock read failed or timed out, so
+   * `locked` is the last value that was actually read, not a statement about now.
+   */
+  drainStatus(): { locked: boolean; reasonCode?: string; unknown?: boolean; waiting: number } {
+    return { ...this.drain, waiting: this.drain.locked ? this.countWaiting() : 0 };
+  }
   private async attemptById(id: string): Promise<void> {
     const doc = this.getById(id);
     if (!doc) return;
