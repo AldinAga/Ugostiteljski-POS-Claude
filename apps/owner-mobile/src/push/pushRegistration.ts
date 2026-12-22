@@ -5,6 +5,7 @@ export type Permission = 'granted' | 'denied' | 'undetermined';
 export type PushStatus =
   | { state: 'registered' }
   | { state: 'denied' }
+  | { state: 'permission_needed' }
   | { state: 'not_entitled' }
   | { state: 'unavailable'; reason: string }
   | { state: 'error'; reason: string };
@@ -24,7 +25,12 @@ export interface PushDeps {
   clearTokenId(): Promise<void>;
 }
 
-export async function registerPush(d: PushDeps): Promise<PushStatus> {
+/**
+ * `ask` is true only when the owner just switched notifications on. Without it the OS
+ * permission dialog is never shown (not at app start, not at login); a missing
+ * permission is reported as `permission_needed` instead.
+ */
+export async function registerPush(d: PushDeps, opts: { ask?: boolean } = {}): Promise<PushStatus> {
   if (!d.isDevice) return { state: 'unavailable', reason: 'samo na telefonu' };
   if (d.platform !== 'android' && d.platform !== 'ios') {
     return { state: 'unavailable', reason: 'samo na telefonu' };
@@ -34,7 +40,11 @@ export async function registerPush(d: PushDeps): Promise<PushStatus> {
   // Decide on the answer AFTER asking; the old hook acted on the pre-request
   // status, so a first-launch "Allow" was treated as a refusal.
   let permission = await d.getPermission();
-  if (permission !== 'granted') permission = await d.requestPermission();
+  if (permission !== 'granted') {
+    if (!opts.ask)
+      return permission === 'denied' ? { state: 'denied' } : { state: 'permission_needed' };
+    permission = await d.requestPermission();
+  }
   if (permission !== 'granted') return { state: 'denied' };
 
   try {
@@ -69,6 +79,8 @@ export async function registerPush(d: PushDeps): Promise<PushStatus> {
         return { state: 'error', reason: 'nalog nema dozvolu za obaveštenja' };
       case 'offline':
         return { state: 'error', reason: 'nema internet konekcije' };
+      case 'server':
+        return { state: 'error', reason: 'server trenutno nije dostupan, pokušajte kasnije' };
       default:
         return {
           state: 'error',
@@ -76,6 +88,15 @@ export async function registerPush(d: PushDeps): Promise<PushStatus> {
         };
     }
   }
+}
+
+/** Flag OFF: nothing runs, no permission prompt and no request. Returns null then. */
+export async function registerPushIfEnabled(
+  enabled: boolean,
+  makeDeps: () => PushDeps,
+  opts?: { ask?: boolean }
+): Promise<PushStatus | null> {
+  return enabled ? registerPush(makeDeps(), opts) : null;
 }
 
 /**
@@ -101,6 +122,8 @@ export function pushStatusLabel(s: PushStatus): string {
       return 'Uključena';
     case 'denied':
       return 'Odbijena – uključite ih u podešavanjima telefona';
+    case 'permission_needed':
+      return 'Čeka vašu dozvolu';
     case 'not_entitled':
       return 'Nije u vašem paketu (Starter i više)';
     case 'unavailable':
