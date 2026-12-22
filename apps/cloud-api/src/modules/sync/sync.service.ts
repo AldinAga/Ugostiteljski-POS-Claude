@@ -280,6 +280,14 @@ export class SyncService {
       authenticatedLocationId
     );
 
+    // The order (or the line) is not on the cloud yet, or never will be: the answer is final for
+    // the gateway, but the event is NOT recorded, so a resend of the same eventId after the order
+    // has arrived is evaluated again instead of being swallowed as a duplicate (a lost bump).
+    if (outcome.kds?.status === 'rejected' && outcome.kds.reason === 'order_not_found') {
+      this.logger.warn(`Rejected sync event ${dto.eventId} (${dto.eventType}): order_not_found`);
+      return { status: 'rejected', eventId: dto.eventId, reason: 'order_not_found' };
+    }
+
     if (outcome.kds && outcome.kds.status !== 'accepted') {
       return this.recordRejectedEvent(
         effectiveTenantId,

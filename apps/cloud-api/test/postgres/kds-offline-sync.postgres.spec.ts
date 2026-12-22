@@ -183,9 +183,81 @@ describe('kds.item.bumped.offline (Postgres)', () => {
     expect(inbox).toHaveLength(0);
   });
 
-  it('a closed order that cannot take the bump: ignored transition_not_allowed, audited', async () => {
+  it('a PAID/closed order still takes the bump (design V3: it stays on the board while cooking)', async () => {
     const s = await seed();
     await db.update(schema.orders).set({ status: 'closed' }).where(eq(schema.orders.id, s.orderId));
+    const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+    expect(res).toMatchObject({ status: 'accepted' });
+    expect(await itemStatus(s.itemId)).toBe('preparing');
+  });
+
+  it('order_not_found is not recorded: the same eventId resent after the order arrives is applied', async () => {
+    const s = await seed();
+    const e = event(s, { orderId: crypto.randomUUID() });
+    const first = await sync.ingestEvent(s.tenantId, DEV1, e, s.locationId);
+    expect(first).toMatchObject({ status: 'rejected', reason: 'order_not_found' });
+    const inbox = await db
+      .select()
+      .from(schema.syncInboxEvents)
+      .where(eq(schema.syncInboxEvents.eventId, e.eventId));
+    expect(inbox).toHaveLength(0);
+    // The order "arrives": the gateway resends the very same event with the real order id.
+    const resent = { ...e, payload: { ...e.payload, orderId: s.orderId } };
+    const again = await sync.ingestEvent(s.tenantId, DEV1, resent, s.locationId);
+    expect(again.status).toBe('accepted');
+    expect(await itemStatus(s.itemId)).toBe('preparing');
+  });
+
+  it('an item cancelled between the read and the write is not overwritten (claim UPDATE, 409)', async () => {
+    const s = await seed();
+    // The transition is validated against `queued` (read), then the item is cancelled, then the
+    // claim UPDATE runs. The wrapper injects the cancel exactly between the read and the write of
+    // the REAL service on the REAL database, so only the conditional UPDATE can save the state.
+    const racing: any = {
+      ...db,
+      transaction: (cb: any) =>
+        db.transaction((tx: any) =>
+          cb(
+            new Proxy(tx, {
+              get(target, prop) {
+                if (prop !== 'update') return Reflect.get(target, prop);
+                return (table: any) => {
+                  const real = target.update(table);
+                  if (table !== schema.productionTicketItems) return real;
+                  return {
+                    set: (values: any) => ({
+                      where: (cond: any) => ({
+                        returning: async (...a: any[]) => {
+                          await target
+                            .update(schema.productionTicketItems)
+                            .set({ status: 'cancelled' })
+                            .where(eq(schema.productionTicketItems.sourceOrderItemId, s.itemId));
+                          return real
+                            .set(values)
+                            .where(cond)
+                            .returning(...a);
+                        },
+                      }),
+                    }),
+                  };
+                };
+              },
+            })
+          )
+        ),
+    };
+    const kds = new KdsService(racing);
+    await expect(
+      kds.bumpItem(s.itemId, { orderId: s.orderId, toStatus: 'preparing' }, s.tenantId)
+    ).rejects.toMatchObject({ status: 409 });
+    // The 409 rolls the whole transaction back (cancel included, it ran inside it): what matters is
+    // that the bump did NOT land. Without the status condition on the UPDATE this would be 'preparing'.
+    expect(await itemStatus(s.itemId)).toBe('queued');
+  });
+
+  it('a voided order cannot take the bump: ignored transition_not_allowed, audited', async () => {
+    const s = await seed();
+    await db.update(schema.orders).set({ status: 'voided' }).where(eq(schema.orders.id, s.orderId));
     const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
     expect(res).toMatchObject({
       status: 'ignored',

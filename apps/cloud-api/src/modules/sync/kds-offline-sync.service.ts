@@ -164,6 +164,7 @@ export class KdsOfflineSyncService {
     try {
       await this.kds.bumpItem(orderItemId, { orderId, toStatus }, tenantId, {
         locationId: deviceLocationId,
+        allowClosedOrder: true,
       });
       return skewed ? { status: 'accepted', reason: 'clock_skew' } : { status: 'accepted' };
     } catch (err) {

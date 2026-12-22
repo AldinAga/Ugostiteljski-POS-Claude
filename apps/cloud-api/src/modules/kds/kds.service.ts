@@ -134,6 +134,12 @@ const OVERALL_STATE_LABELS: Record<string, string> = {
  */
 export interface ItemScope {
   locationId?: string;
+  /**
+   * The offline gateway bumped an item before the bill was paid: a PAID/closed order stays on the
+   * board while its items are in preparation (design V3), so that bump is applied. Voided and
+   * cancelled orders are still refused.
+   */
+  allowClosedOrder?: boolean;
 }
 
 @Injectable()
@@ -722,7 +728,10 @@ export class KdsService {
       if (scope.locationId && order.locationId !== scope.locationId) {
         throw new NotFoundException('Narudžba nije pronađena');
       }
-      if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
+      const refused = scope.allowClosedOrder
+        ? ['voided', 'cancelled']
+        : ['closed', 'voided', 'cancelled'];
+      if (refused.includes(order.status as string)) {
         throw new BadRequestException(
           `Narudžba je ${order.status} - nije moguće bump-ovati stavke`
         );
