@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const postMock = vi.fn();
 const getMock = vi.fn();
@@ -121,6 +121,82 @@ describe('issueFiscalInvoice', () => {
 
     expect(document.status).toBe('pending');
     expect(document.invoice_number).toBeNull();
+  });
+
+  describe('503 LockStateUnknown from the gateway (lock state unreadable right now)', () => {
+    const input = {
+      orderId: 'order-3',
+      totalAmountMinor: 10000,
+      items: [
+        {
+          name: 'Cola',
+          taxLabel: 'Đ',
+          totalAmountMinor: 10000,
+          unitPriceMinor: 10000,
+          quantity: 1,
+        },
+      ],
+      payments: [{ amountMinor: 10000, paymentType: 'Cash' as const }],
+    };
+    const unknown503 = (retryAfter: unknown = 5) =>
+      Object.assign(new Error('503'), {
+        response: { status: 503, data: { error: 'LockStateUnknown', retryAfter } },
+      });
+    const issued = { document: { id: 'doc-3', status: 'succeeded', invoice_number: 'INV-3' } };
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('503, 503, 200: waits retryAfter between tries and the invoice is issued', async () => {
+      postMock
+        .mockRejectedValueOnce(unknown503())
+        .mockRejectedValueOnce(unknown503())
+        .mockResolvedValueOnce(issued);
+      const promise = issueFiscalInvoice(input);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(postMock).toHaveBeenCalledTimes(1); // second try only after 5 s
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(postMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(postMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3', status: 'succeeded' });
+      expect(postMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('gives up after 3 retries (4 calls) and throws, so the till shows its error/blocked state', async () => {
+      postMock.mockRejectedValue(unknown503());
+      const promise = issueFiscalInvoice(input);
+      const settled = expect(promise).rejects.toMatchObject({ response: { status: 503 } });
+      await vi.advanceTimersByTimeAsync(5000 * 3);
+      await settled;
+      expect(postMock).toHaveBeenCalledTimes(4);
+    });
+
+    it('423 (a real lock) is final: one call, no waiting', async () => {
+      postMock.mockRejectedValue(
+        Object.assign(new Error('423'), { response: { status: 423, data: { error: 'Locked' } } })
+      );
+      await expect(issueFiscalInvoice(input)).rejects.toMatchObject({ response: { status: 423 } });
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('a 503 that is not LockStateUnknown (gateway down) is not retried here', async () => {
+      postMock.mockRejectedValue(
+        Object.assign(new Error('503'), { response: { status: 503, data: { error: 'Other' } } })
+      );
+      await expect(issueFiscalInvoice(input)).rejects.toBeTruthy();
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('a nonsense retryAfter is clamped to 1-10 s', async () => {
+      postMock.mockRejectedValueOnce(unknown503(9999)).mockResolvedValueOnce(issued);
+      const promise = issueFiscalInvoice(input);
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(postMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3' });
+    });
   });
 });
 
