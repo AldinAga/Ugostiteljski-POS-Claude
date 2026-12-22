@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vitest';
 import {
+  dropIfStaleRepeat,
   registerSchedule,
   removeLegacyRepeatables,
   type ScheduleQueue,
@@ -85,6 +86,131 @@ describe('removeLegacyRepeatables', () => {
     vi.mocked(queue.removeRepeatableByKey).mockRejectedValueOnce(new Error('redis down'));
 
     await expect(removeLegacyRepeatables(queue)).rejects.toThrow('redis down');
+  });
+});
+
+describe('dropIfStaleRepeat', () => {
+  const known = new Set(['crash-report-prune-daily']);
+
+  function guardQueue(delayed: unknown[] = []) {
+    return {
+      removeJobScheduler: vi.fn(async () => true),
+      removeRepeatableByKey: vi.fn(async () => true),
+      getDelayed: vi.fn(async () => delayed),
+    } as unknown as Parameters<typeof dropIfStaleRepeat>[0] & {
+      removeJobScheduler: ReturnType<typeof vi.fn>;
+      removeRepeatableByKey: ReturnType<typeof vi.fn>;
+      getDelayed: ReturnType<typeof vi.fn>;
+    };
+  }
+
+  it('lets a job with no repeat key through without touching Redis', async () => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, {}, known)).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it('lets a job from a registered id through, even when another entry shares its job name', async () => {
+    const queue = guardQueue();
+
+    expect(
+      await dropIfStaleRepeat(queue, { repeatJobKey: 'crash-report-prune-daily' }, known)
+    ).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an md5 legacy key, which BullMQ turns into a scheduler on pick-up', hashKey],
+    ['a concatenated legacy key', concatKey],
+  ])('removes the chain both ways and refuses to run %s', async (_label, key) => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: key }, known)).toBe(true);
+    expect(queue.removeJobScheduler).toHaveBeenCalledWith(key);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(key);
+  });
+
+  it('never deletes a free-form scheduler name it does not know: another deploy owns it', async () => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: 'billing-sweep' }, known)).toBe(false);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+  });
+
+  it('removes the delayed jobs of stale chains, including an orphan with no key, and keeps ours', async () => {
+    const remove = () => vi.fn(async () => undefined);
+    const orphan = { repeatJobKey: '', opts: { repeat: { every: 1 } }, remove: remove() };
+    // Job.remove() throws on the delayed job of a live legacy md5 chain (BullMQ sees a scheduler
+    // job), so the double throws too: the sweep must remove that chain by its key instead.
+    const otherChainKey = 'b'.repeat(32);
+    const staleKeyed = {
+      repeatJobKey: otherChainKey,
+      opts: {},
+      remove: vi.fn(async () => {
+        throw new Error('belongs to a job scheduler and cannot be removed directly');
+      }),
+    };
+    const ours = { repeatJobKey: 'crash-report-prune-daily', opts: {}, remove: remove() };
+    const foreign = { repeatJobKey: 'billing-sweep', opts: {}, remove: remove() };
+    const plain = { repeatJobKey: '', opts: {}, remove: remove() };
+    const queue = guardQueue([orphan, staleKeyed, ours, foreign, plain]);
+
+    expect(await dropIfStaleRepeat(queue, { repeatJobKey: hashKey }, known)).toBe(true);
+
+    expect(orphan.remove).toHaveBeenCalled();
+    expect(staleKeyed.remove).not.toHaveBeenCalled();
+    expect(queue.removeJobScheduler).toHaveBeenCalledWith(otherChainKey);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(otherChainKey);
+    expect(ours.remove).not.toHaveBeenCalled();
+    expect(foreign.remove).not.toHaveBeenCalled();
+    expect(plain.remove).not.toHaveBeenCalled();
+    expect(queue.removeJobScheduler).not.toHaveBeenCalledWith('crash-report-prune-daily');
+    expect(queue.removeJobScheduler).not.toHaveBeenCalledWith('billing-sweep');
+  });
+
+  it('ignores an orphan another worker holds (locked) but surfaces any other failure', async () => {
+    const locked = {
+      repeatJobKey: '',
+      opts: { repeat: {} },
+      remove: vi.fn(async () => {
+        throw new Error('Job is locked by another worker');
+      }),
+    };
+    expect(await dropIfStaleRepeat(guardQueue([locked]), { repeatJobKey: hashKey }, known)).toBe(
+      true
+    );
+
+    const broken = {
+      repeatJobKey: '',
+      opts: { repeat: {} },
+      remove: vi.fn(async () => {
+        throw new Error('redis down');
+      }),
+    };
+    await expect(
+      dropIfStaleRepeat(guardQueue([broken]), { repeatJobKey: hashKey }, known)
+    ).rejects.toThrow('redis down');
+  });
+
+  it('refuses to run an orphan job that has repeat options but no key, and sweeps its chain', async () => {
+    const queue = guardQueue();
+
+    expect(await dropIfStaleRepeat(queue, { opts: { repeat: { every: 1 } } }, known)).toBe(true);
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
+    expect(queue.getDelayed).toHaveBeenCalled();
+  });
+
+  it('lets a failed removal propagate, so the caller can fail closed', async () => {
+    const queue = guardQueue();
+    queue.removeJobScheduler.mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(dropIfStaleRepeat(queue, { repeatJobKey: hashKey }, known)).rejects.toThrow(
+      'redis down'
+    );
   });
 });
 

@@ -7,7 +7,12 @@ import {
   requireStornoApproval,
   type EmployeeAssertionVerifier,
 } from '../../core/employee-assertion.js';
-import { FiscalProfileOwnershipError, type FiscalizationService } from './fiscalization.service.js';
+import {
+  FiscalLockedError,
+  FiscalLockStateUnknownError,
+  FiscalProfileOwnershipError,
+  type FiscalizationService,
+} from './fiscalization.service.js';
 import {
   checkInvoiceInput,
   DEFAULT_COMPLIANCE_MODE,
@@ -218,6 +223,25 @@ export function registerFiscalRoutes(
         const status = document.status === 'succeeded' ? 201 : 202;
         return reply.status(status).send({ document });
       } catch (error) {
+        if (error instanceof FiscalLockStateUnknownError) {
+          // Not a refusal: the lock state could not be read right now (a restart with a slow cloud
+          // check). The sale is not decided, so tell the till to ask again, not that it is refused.
+          return reply.status(503).header('retry-after', '5').send({
+            error: 'LockStateUnknown',
+            message:
+              'Stanje zaključavanja se trenutno ne može proveriti; pokušajte ponovo za nekoliko sekundi.',
+            retryAfter: 5,
+          });
+        }
+        if (error instanceof FiscalLockedError) {
+          return reply.status(423).send({
+            error: 'Locked',
+            message:
+              'Gateway je zaključan; novi fiskalni dokument se ne izdaje. Samo već prihvaćen račun dobija fiskalni račun.',
+            reasonCode: error.reasonCode,
+            requestedAction: 'create_fiscal',
+          });
+        }
         logger.error({ err: error }, 'Failed to issue fiscal document');
         return reply.status(500).send({ error: 'Failed to issue fiscal document' });
       }

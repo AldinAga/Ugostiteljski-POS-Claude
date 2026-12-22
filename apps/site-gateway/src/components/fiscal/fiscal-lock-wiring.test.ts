@@ -8,9 +8,9 @@ import { runMigrations } from '../../database/migrate.js';
 import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import { makeKeyPair } from '../../test-support/employee-assertion.js';
 import { installHardLock } from '../hard-lock.js';
-import { fiscalLockState } from './fiscal-lock-wiring.js';
+import { fiscalLockState, fiscalServiceOptions } from './fiscal-lock-wiring.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
-import { FiscalizationService } from './fiscalization.service.js';
+import { FiscalizationService, FiscalLockedError } from './fiscalization.service.js';
 import { FiscalProviderError, type FiscalizationProvider } from './types.js';
 
 /**
@@ -49,8 +49,25 @@ function saleInput(orderId: string) {
   };
 }
 
+/** An order the till accepted before the lock (opened 08:00 UTC, one captured payment). */
+function seedAcceptedOrder(db: Database.Database, id: string): void {
+  db.prepare(
+    `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, created_at)
+     VALUES (?, 't', 'l', '2026-12-21', 1, '2026-12-21 08:00:00')`
+  ).run(id);
+  db.prepare(
+    `INSERT INTO local_order_items (id, local_order_id, product_name, quantity, unit_price_minor, line_total_minor)
+     VALUES (?, ?, 'Kafa', 1, 100, 100)`
+  ).run(`item-${id}`, id);
+  db.prepare(
+    `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
+     VALUES (?, ?, 't', 'l', 100, 'captured')`
+  ).run(`pay-${id}`, id);
+}
 /** A lock manager that is locked, with the same two methods main.ts hands the helpers. */
-function lockedManager(state: Promise<{ isLocked: boolean; reasonCode?: string }>) {
+function lockedManager(
+  state: Promise<{ isLocked: boolean; reasonCode?: string; lockedAt?: string }>
+) {
   return {
     hardLockMiddleware: async (request: any, reply: any) => {
       // The real allow-list lets /health through; without it monitoring could not see a locked gateway.
@@ -74,7 +91,11 @@ describe('the hard lock wired to fiscalization', () => {
     runMigrations(db);
     const logger = makeLogger();
     const manager = lockedManager(
-      Promise.resolve({ isLocked: true, reasonCode: 'INSTALLATION_REVOKED' })
+      Promise.resolve({
+        isLocked: true,
+        reasonCode: 'INSTALLATION_REVOKED',
+        lockedAt: '2026-12-21T09:00:00Z',
+      })
     );
     let failFirst = retryableFirst;
     const provider: FiscalizationProvider = {
@@ -133,6 +154,7 @@ describe('the hard lock wired to fiscalization', () => {
   it('/health reports the documents still waiting, and the count falls as they are sent', async () => {
     const { db, service, app } = await setup(true);
     // Accepted before the lock; the first send fails, so it waits, not yet due.
+    seedAcceptedOrder(db, 'o-1');
     const doc = await service.issue(saleInput('o-1'));
     expect(doc.status).toBe('failed_retryable');
     db.prepare(`UPDATE fiscal_documents SET next_attempt_at = ? WHERE id = ?`).run(
@@ -163,12 +185,15 @@ describe('the hard lock wired to fiscalization', () => {
     const db = new Database(':memory:');
     runMigrations(db);
     // A cloud that never answers: reading the lock state hangs for good.
-    let state: Promise<{ isLocked: boolean; reasonCode?: string }> = new Promise(() => {});
+    let hang = false;
+    let state: Promise<{ isLocked: boolean; reasonCode?: string; lockedAt?: string }> = new Promise(
+      () => {}
+    );
     let failFirst = true;
     const service = new FiscalizationService(db, makeLogger(), {
       baseBackoffMs: 0,
       lockNoteTimeoutMs: 20,
-      lockState: () => state,
+      lockState: () => (hang ? state : Promise.resolve({ isLocked: false })),
       provider: {
         issueInvoice: async (profile, request) => {
           if (failFirst) {
@@ -195,6 +220,7 @@ describe('the hard lock wired to fiscalization', () => {
     const doc = await service.issue(saleInput('o-2'));
     expect(doc.status).toBe('failed_retryable');
     db.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(doc.id);
+    hang = true;
     // Would never return if the worker waited for the lock state before sending.
     await service.tick();
     expect(service.getById(doc.id)!.invoice_number).toBe('REAL-1');
@@ -215,6 +241,80 @@ describe('the hard lock wired to fiscalization', () => {
   });
 });
 
+describe('the service as main.ts builds it (fiscalServiceOptions)', () => {
+  const neverAnswers = {
+    getHardLockState: () => new Promise<any>(() => {}),
+  };
+  function build(options: Record<string, unknown>) {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const service = new FiscalizationService(db, makeLogger(), {
+      provider: okProvider,
+      lockStateTimeoutMs: 20,
+      ...options,
+    });
+    service.upsertProfile({
+      id: 'p-1',
+      tenant_id: 't',
+      location_id: 'l',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'optional',
+    });
+    return { db, service };
+  }
+
+  it('a lock state that does not answer, with a lock stored by the hard lock, refuses an invented order', async () => {
+    const { db, service } = build(fiscalServiceOptions(neverAnswers, false, () => new Date()));
+    db.prepare(
+      `INSERT INTO local_config (key, value, updated_at) VALUES ('hard_lock_locked_at', '2026-12-21T09:00:00.000Z', datetime('now'))`
+    ).run();
+    await expect(service.issue(saleInput('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('the same service without the lock wired in refuses too (lockStateRequired)', async () => {
+    const { db, service } = build({
+      ...fiscalServiceOptions(neverAnswers, false, () => new Date()),
+      lockState: undefined,
+    });
+    await expect(service.issue(saleInput('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  // Both options in the returned object are load-bearing: dropping `lockState` makes every issue
+  // refuse on an unlocked gateway (lockStateRequired), dropping `now` compares with the wrong clock.
+  const unlockedManager = { getHardLockState: async () => ({ isLocked: false }) };
+
+  it('built from fiscalServiceOptions with an unlocked manager, an accepted sale is issued', async () => {
+    const { db, service } = build(fiscalServiceOptions(unlockedManager, false, () => new Date()));
+    expect((await service.issue(saleInput('any-order'))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it('the clock passed in is the one the fallback uses (2027 clock, last_unlocked 1 min older)', async () => {
+    const NOW = Date.UTC(2027, 5, 1, 12, 0, 0);
+    const { db, service } = build(fiscalServiceOptions(neverAnswers, false, () => new Date(NOW)));
+    db.prepare(
+      `INSERT INTO local_config (key, value, updated_at) VALUES ('hard_lock_last_unlocked_at', ?, datetime('now'))`
+    ).run(new Date(NOW - 60_000).toISOString());
+    expect((await service.issue(saleInput('any-order'))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it('the stored lock key is the one the hard lock writes', async () => {
+    const { HARD_LOCK_LOCKED_AT_KEY, HARD_LOCK_LAST_UNLOCKED_KEY } =
+      await import('../hard-lock.js');
+    expect(HARD_LOCK_LOCKED_AT_KEY).toBe('hard_lock_locked_at');
+    expect(HARD_LOCK_LAST_UNLOCKED_KEY).toBe('hard_lock_last_unlocked_at');
+  });
+});
+
 describe('main.ts wires the lock the way these tests assume', () => {
   const main = readFileSync(fileURLToPath(new URL('../../main.ts', import.meta.url)), 'utf8');
 
@@ -230,7 +330,7 @@ describe('main.ts wires the lock the way these tests assume', () => {
   });
 
   it.each([
-    'lockState: fiscalLockState(hardLockManager)',
+    'fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow())',
     'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService)',
   ])('contains %s', (line) => {
     expect(main).toContain(line);
