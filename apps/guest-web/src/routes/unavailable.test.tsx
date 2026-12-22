@@ -165,7 +165,9 @@ describe('order status while the menu is unavailable', () => {
       const note = host.querySelector('[role="status"]');
       expect(note?.textContent).toBe(translate(lang, 'unavailable.status'));
       expect(host.querySelector('[role="alert"]')).toBeNull();
-      expect(api.get).toHaveBeenCalledTimes(1); // polling stopped
+      // Polling stopped. Only status calls count: the request bar on this page also reads /guest/requests once.
+      const statusCalls = api.get.mock.calls.filter(([url]) => String(url).includes('/status'));
+      expect(statusCalls).toHaveLength(1);
     }
   );
 });
