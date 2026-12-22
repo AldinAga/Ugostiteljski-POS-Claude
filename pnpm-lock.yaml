@@ -784,8 +784,8 @@ importers:
         specifier: ^13.1.1
         version: 13.2.1
       '@fastify/http-proxy':
-        specifier: 11.6.5
-        version: 11.6.5
+        specifier: 11.7.2
+        version: 11.7.2
       '@fastify/static':
         specifier: 11.0.0
         version: 11.0.0
@@ -2945,8 +2945,8 @@ packages:
   '@fastify/helmet@13.2.1':
     resolution: {integrity: sha512-MRrH6nA7Xx89yJqYgycvVfzAnXsfoZtpFVRyqy7Kt+WphRDRsnSKjBTHbzruw9sRVGGwW6CcHRliFL7ycRDeiQ==}
 
-  '@fastify/http-proxy@11.6.5':
-    resolution: {integrity: sha512-jbIRrLDNGaHfRRMwL4g4SI6P0SYh0T8Kecc53qKiPynq38iC+fqSjaERKDfqSsW1DG7DPn92KJeu0nqpxf/KsQ==}
+  '@fastify/http-proxy@11.7.2':
+    resolution: {integrity: sha512-UA/hTUfGCrS7Uo1KLVBcF0QCb7LXFMVVC+55v0ngvHF/ARlLhO0nCtcJkJjWY2hKmiBMUNQxx0jOSIYIiPq2xQ==}
 
   '@fastify/merge-json-schemas@0.2.1':
     resolution: {integrity: sha512-OA3KGBCy6KtIvLf8DINC5880o5iBlDX4SxzLQS8HorJAbqluzLRn80UXU0bxZn7UOFhFgpRJDasfwn9nG4FG4A==}
@@ -2954,8 +2954,8 @@ packages:
   '@fastify/proxy-addr@5.1.0':
     resolution: {integrity: sha512-INS+6gh91cLUjB+PVHfu1UqcB76Sqtpyp7bnL+FYojhjygvOPA9ctiD/JDKsyD9Xgu4hUhCSJBPig/w7duNajw==}
 
-  '@fastify/reply-from@12.8.0':
-    resolution: {integrity: sha512-gxlp+UxL57S6js52TQYFv841zwpI/VzaAFTMhuXl6xAlXHcxYN4NYGbn+SodrJvBS9DuIuLyJbwLkeVABG82jw==}
+  '@fastify/reply-from@12.8.1':
+    resolution: {integrity: sha512-tiWScAbzVww3SeTB1bvBQ95xfUp9dTWEFtT9IHZRi4uhpbLu61vLZTJCO3trkTZ2T4FbFMI1iH7tTUMP8NoI/A==}
 
   '@fastify/send@4.2.0':
     resolution: {integrity: sha512-B5Hr+IFsPbqJJQu6FHE2MFpnHfbPlCOVQUPTdm6PxCcilYGrEQsulbO0z9blgbjndIyLJwa2NWFIIjXpPhbwUg==}
@@ -13934,9 +13934,9 @@ snapshots:
       fastify-plugin: 6.0.0
       helmet: 8.3.1
 
-  '@fastify/http-proxy@11.6.5':
+  '@fastify/http-proxy@11.7.2':
     dependencies:
-      '@fastify/reply-from': 12.8.0
+      '@fastify/reply-from': 12.8.1
       fast-querystring: 1.1.2
       fastify-plugin: 6.0.0
       ws: 8.23.1
@@ -13953,7 +13953,7 @@ snapshots:
       '@fastify/forwarded': 3.0.2
       ipaddr.js: 2.5.0
 
-  '@fastify/reply-from@12.8.0':
+  '@fastify/reply-from@12.8.1':
     dependencies:
       '@fastify/error': 4.2.0
       end-of-stream: 1.4.5
