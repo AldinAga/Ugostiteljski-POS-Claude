@@ -21,8 +21,13 @@ async function main() {
   const app = await NestFactory.create(ChildModule, { logger: false });
   if (mode === 'legacy') app.enableShutdownHooks();
   else if (mode === 'hang') {
-    app.close = () => new Promise<void>(() => undefined);
-    installGracefulShutdown(app, { timeoutMs: 300 });
+    // Pass a closable that never settles instead of overriding app.close: NestFactory returns a
+    // proxy whose assignment is not what app.close() later calls, so the override silently let the
+    // real close run and the child exited 0 (CI run 51130903038). The app stays up and listening.
+    installGracefulShutdown(
+      { close: () => new Promise<void>(() => undefined) },
+      { timeoutMs: 300 }
+    );
   } else installGracefulShutdown(app);
   await app.listen(0);
   console.log('READY');
