@@ -2,7 +2,12 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
-import { addLicenceRefusedHandler, isLicenceLocked, setLicenceLockLevel } from '@/lib/licenceLock';
+import {
+  addFullBlockHandler,
+  addLicenceRefusedHandler,
+  isLicenceLocked,
+  setLicenceLockLevel,
+} from '@/lib/licenceLock';
 import type { LicenceStatus } from '@/types/licence';
 
 export const LICENCE_STATUS_KEY = ['licence-status'] as const;
@@ -13,6 +18,14 @@ export const LOCKED_REFETCH_MS = 60_000;
 export function useLicenceStatus(enabled = true) {
   const tenantId = useAuthStore((s) => s.user?.tenantId) ?? null;
   const qc = useQueryClient();
+  // Entering a full block drops every cached answer except the licence status itself.
+  useEffect(
+    () =>
+      addFullBlockHandler(() =>
+        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== LICENCE_STATUS_KEY[0] })
+      ),
+    [qc]
+  );
   useEffect(
     () =>
       addLicenceRefusedHandler(() => void qc.invalidateQueries({ queryKey: LICENCE_STATUS_KEY })),

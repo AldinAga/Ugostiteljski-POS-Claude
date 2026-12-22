@@ -13,9 +13,18 @@ const RANK: Record<LockLevel, number> = { none: 0, writes: 1, full: 2 };
 // cleared only by a fetched VALID/GRACE/NONE or by a session change/end (utils/sessionAuth.ts).
 let level: LockLevel = 'none';
 const listeners = new Set<() => void>();
+const fullBlockHandlers = new Set<() => void>();
+export function addFullBlockHandler(h: () => void): () => void {
+  const own = () => h();
+  fullBlockHandlers.add(own);
+  return () => void fullBlockHandlers.delete(own);
+}
 export const setLicenceLockLevel = (next: LockLevel) => {
   if (level === next) return;
+  const enteringFull = next === 'full';
   level = next;
+  // Under a full block no earlier answer may stay on screen or in the query cache.
+  if (enteringFull) fullBlockHandlers.forEach((h) => h());
   listeners.forEach((l) => l());
 };
 /** A 402 can only make the lock stricter; only a fetched status or a session end relaxes it. */
@@ -31,9 +40,9 @@ export const subscribeLicenceLock = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 
-/** The lock a 402 body asks for. Only a genuine expiry and no_entitlement leave reading open. */
+/** The lock a 402 body asks for. Only a genuine expiry leaves reading open; everything else blocks fully. */
 export const lockLevelForCode = (code: unknown): LockLevel =>
-  code === 'subscription_expired' || code === 'no_entitlement' ? 'writes' : 'full';
+  code === 'subscription_expired' ? 'writes' : 'full';
 
 // Registered by useLicenceStatus (one per mounted instance): a refused write means our status may
 // be stale, so refetch it.

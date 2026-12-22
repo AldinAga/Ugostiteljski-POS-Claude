@@ -180,8 +180,8 @@ export function licenceErrorMessage(status: number, code: unknown): string | und
   if (code === 'subscription_expired') {
     return 'Licenca je istekla ili je suspendovana. Izmene nisu moguće dok se licenca ne obnovi. Pogledajte stranicu Pretplata.';
   }
-  if (code === 'no_entitlement') return 'Nema aktivne licence. Pretplata je obavezna.';
-  return BLOCKED_TEXT; // licence_blocked or a code we do not know: a block, never the server text
+  // licence_blocked, no_entitlement, no code, or a code we do not know: a block, never the server text.
+  return BLOCKED_TEXT;
 }
 
 /** mailto:/tel:/https: link for the configured support contact; null when unset or not recognisable. */

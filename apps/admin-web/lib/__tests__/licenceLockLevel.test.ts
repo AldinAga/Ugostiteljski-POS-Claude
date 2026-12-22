@@ -34,7 +34,7 @@ const stub402 = (code?: string) =>
 describe('lock level from a 402 code', () => {
   it.each([
     ['subscription_expired', 'writes'],
-    ['no_entitlement', 'writes'],
+    ['no_entitlement', 'full'],
     ['licence_blocked', 'full'],
     ['something_new', 'full'],
     [undefined, 'full'],
@@ -44,7 +44,7 @@ describe('lock level from a 402 code', () => {
 
   it.each([
     ['subscription_expired', 'writes', false],
-    ['no_entitlement', 'writes', false],
+    ['no_entitlement', 'full', true],
     ['licence_blocked', 'full', true],
     ['something_new', 'full', true],
   ] as const)('a real 402 %s sets %s (read blocked: %s)', async (code, level, readBlocked) => {
