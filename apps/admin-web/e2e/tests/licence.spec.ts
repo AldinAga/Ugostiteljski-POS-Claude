@@ -1,6 +1,6 @@
 /**
  * Licenca: traka stanja u zaglavlju (LicenceBanner) i stranica /pretplata (SubscriptionPage), iza
- * NEXT_PUBLIC_LICENCE_STATUS_ENABLED koji playwright.config.ts uključuje samo za E2E. Prava
+ * (uvek uključeni). Prava
  * stranica i pravi apiClient; GET /modules i GET /licence/status odgovara fixture (backend.ts).
  * Svaki scenario u svetloj i tamnoj temi, sa snimkom ekrana (prilog testa; sa E2E_SNAPSHOT_DIR i
  * na disk). Snimci se ne commituju.

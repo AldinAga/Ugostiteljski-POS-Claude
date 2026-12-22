@@ -7,7 +7,6 @@ import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
 import { getSupportContact } from '@/lib/env';
-import { LICENCE_STATUS_ENABLED } from '@/lib/licenceStatusFlag';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
   bannerFor,
@@ -53,7 +52,7 @@ export default function SubscriptionPage() {
           </p>
         }
       >
-        {LICENCE_STATUS_ENABLED ? <LicenceSection /> : <Unavailable />}
+        <LicenceSection />
         <ModulesList />
         <SupportLink />
       </PermissionGate>

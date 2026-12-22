@@ -53,11 +53,17 @@ describe('useLicenceStatus feeds the write lock', () => {
     await fetchOnce();
     expect(isLicenceLocked()).toBe(true);
   });
-  it.each(['VALID', 'GRACE', 'NONE'])('%s after EXPIRED unlocks', async (state) => {
+  it.each(['VALID', 'GRACE'])('%s after EXPIRED unlocks', async (state) => {
     setLicenceLocked(true);
     fetchMock.mockResolvedValue(ok(state));
     await fetchOnce();
     expect(isLicenceLocked()).toBe(false);
+  });
+  it('NONE keeps a full block (a 402 on the next write would otherwise loop with the status)', async () => {
+    setLicenceLocked(true);
+    fetchMock.mockResolvedValue(ok('NONE'));
+    await fetchOnce();
+    expect(isLicenceLocked()).toBe(true);
   });
   it.each([403, 404, 500])(
     'a failed fetch (%s) keeps a known lock',

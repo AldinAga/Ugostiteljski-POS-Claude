@@ -1,12 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-const flag = { on: true };
-vi.mock('@/lib/licenceStatusFlag', () => ({
-  get LICENCE_STATUS_ENABLED() {
-    return flag.on;
-  },
-}));
 const nav = { path: '/orders' };
 vi.mock('next/navigation', () => ({ usePathname: () => nav.path }));
 const query = vi.fn();
@@ -34,7 +28,6 @@ const base = {
 const data = (over: object) => ({ data: { ...base, ...over } });
 
 beforeEach(() => {
-  flag.on = true;
   nav.path = '/orders';
   sessionStorage.clear();
   query.mockReturnValue({ data: undefined });
@@ -42,13 +35,6 @@ beforeEach(() => {
 
 describe('LicenceBanner', () => {
   it('renders nothing without data', () => {
-    const { container } = render(<LicenceBanner />);
-    expect(container.innerHTML).toBe('');
-  });
-
-  it('renders nothing with the flag off, even if data exists', () => {
-    flag.on = false;
-    query.mockReturnValue(data({ state: 'EXPIRED' }));
     const { container } = render(<LicenceBanner />);
     expect(container.innerHTML).toBe('');
   });

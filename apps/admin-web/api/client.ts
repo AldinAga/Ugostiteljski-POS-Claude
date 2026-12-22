@@ -137,7 +137,10 @@ class ApiClient {
       headers: { [COOKIE_CAPABLE_HEADER]: '1' },
     });
     if (response.status === 401) notifyUnauthorized();
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw httpError(response.status, error);
+    }
     return response.blob();
   }
 }

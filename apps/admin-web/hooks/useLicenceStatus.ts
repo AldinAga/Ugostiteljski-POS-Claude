@@ -35,9 +35,14 @@ export function useLicenceStatus(enabled = true) {
     queryKey: [...LICENCE_STATUS_KEY, tenantId],
     queryFn: async () => {
       const status = await apiClient.get<LicenceStatus>('/licence/status');
-      // EXPIRED with reason 'expired' is a real expiry (reading stays); any other reason, or none, is a block.
+      // Only VALID and GRACE release the lock. A real expiry (reason 'expired') keeps reading;
+      // NONE and every other EXPIRED reason (or none) is a full block, as the server's 402 says.
       setLicenceLockLevel(
-        status.state !== 'EXPIRED' ? 'none' : status.reason === 'expired' ? 'writes' : 'full'
+        status.state === 'VALID' || status.state === 'GRACE'
+          ? 'none'
+          : status.state === 'EXPIRED' && status.reason === 'expired'
+            ? 'writes'
+            : 'full'
       );
       return status;
     },

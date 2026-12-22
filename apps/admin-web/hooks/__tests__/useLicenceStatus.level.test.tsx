@@ -38,7 +38,7 @@ describe('status to lock level', () => {
     [{ state: 'EXPIRED' }, 'full'],
     [{ state: 'VALID', reason: null }, 'none'],
     [{ state: 'GRACE', reason: null }, 'none'],
-    [{ state: 'NONE', reason: null }, 'none'],
+    [{ state: 'NONE', reason: null }, 'full'],
   ] as const)('%j -> %s', async (body, level) => {
     setLicenceLockLevel('full');
     expect(await levelFor(body)).toBe(level);

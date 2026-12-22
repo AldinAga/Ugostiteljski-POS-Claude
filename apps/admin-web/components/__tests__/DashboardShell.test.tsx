@@ -20,6 +20,8 @@ vi.mock('@/stores/auth-store', () => ({
 vi.mock('@/hooks', () => ({ useTenant: () => ({ data: undefined }) }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light', toggleTheme: vi.fn() }) }));
 vi.mock('../DemoChip', () => ({ DemoChip: () => null }));
+// The banner needs a QueryClient; it has its own tests (LicenceBanner.test.tsx).
+vi.mock('../licence/LicenceBanner', () => ({ default: () => null }));
 
 const { default: DashboardShell } = await import('../DashboardShell');
 
