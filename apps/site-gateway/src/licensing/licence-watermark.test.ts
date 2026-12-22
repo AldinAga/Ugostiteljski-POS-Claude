@@ -51,7 +51,7 @@ afterEach(() => {
 });
 
 /** A gateway process over the database: calling it again is a restart over the same file. */
-function gateway(rootKeySet = double.rootKeySet()) {
+function gateway(rootKeySet = double.rootKeySet(), heartbeatIntervalMs?: number) {
   const store = new LicenceStore(db, dataDir);
   const client = new LicenceClient({ baseUrl: double.baseUrl, fetchImpl: double.fetch, now });
   const licence = new LicenceManager({
@@ -62,6 +62,7 @@ function gateway(rootKeySet = double.rootKeySet()) {
     version: '1.4.0',
     safeModeAllowed: hardLockAllowlist(config),
     now,
+    heartbeatIntervalMs,
   });
   const clock = new TrustedClock(db, { memory: () => store.getMemory(), now });
   const hardLock = new HardLockManager(config, { licence, clock }, logger);
@@ -353,6 +354,33 @@ describe('the refresh tick', () => {
       await vi.waitFor(() => {
         expect(double.calls.some((c) => c.path === '/v1/heartbeat')).toBe(true);
       });
+    } finally {
+      g.licence.stop();
+    }
+  });
+
+  it('still sends the heartbeat when the key sync throws, and the next tick runs normally', async () => {
+    await activated();
+    const g = gateway(double.rootKeySet(), 400);
+    double.calls.length = 0;
+    logger.warn.mockClear();
+    const sync = vi
+      .spyOn(g.licence, 'syncKeys')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })
+      );
+    const heartbeats = () => double.calls.filter((c) => c.path === '/v1/heartbeat').length;
+    g.licence.start();
+    try {
+      // The first tick's sync is due (never ran) and throws. Its own heartbeat must still go out,
+      // well before the second tick (400 ms); the second tick then sends another one.
+      await vi.waitFor(() => expect(heartbeats()).toBe(1), { timeout: 250 });
+      expect(sync).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(heartbeats()).toBeGreaterThanOrEqual(2), { timeout: 2000 });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ err: expect.objectContaining({ code: 'SQLITE_BUSY' }) }),
+        expect.stringMatching(/key sync/i)
+      );
     } finally {
       g.licence.stop();
     }
