@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 28;
+const SCHEMA_VERSION = 29;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -280,6 +280,11 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     );
     db.exec('DROP INDEX IF EXISTS idx_fiscal_documents_original_unique');
   }
+
+  // v28 -> v29: local_kds_items and kds_bump_log are new tables (schema.sql creates them with
+  // IF NOT EXISTS), so no existing table changes and there is no ALTER step. A kitchen item that
+  // was sent before this version simply has no row: it is not on the local board until the next
+  // send, which is the honest answer, since its kitchen state was never recorded here.
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {
