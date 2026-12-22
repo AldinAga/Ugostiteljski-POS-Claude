@@ -258,6 +258,7 @@ export class LicenceManager {
   private activating = false;
   private lastLicenceFetchAt = 0;
   private lastKeySyncAt = 0;
+  private lastKeySetAlarmAt = 0;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   // The revocation-verdict counter. The database is read once (a restart keeps the count); after
   // that this copy is the truth, so a write that fails while reads work cannot pin the count at 1.
@@ -363,6 +364,9 @@ export class LicenceManager {
       );
       return { evaluation: null, reason: 'verifier_state_corrupt' };
     }
+    if (evaluation.state === 'INVALID' && evaluation.reason === 'expired_keyset') {
+      this.alarmExpiredKeySet();
+    }
     if (evaluation.state !== 'INVALID') {
       // The SDK hands back the memory to keep; persisting it after EVERY successful evaluation
       // is what makes highestRevision / maxIssuedAt survive a restart (rollback and replay guard).
@@ -371,6 +375,31 @@ export class LicenceManager {
       }
     }
     return { evaluation };
+  }
+
+  /**
+   * The trusted key set carries its own end (`expires_at`) and that has passed (kit 0.8+,
+   * `expired_keyset`). This says nothing about the licence itself: it is not a verdict, the stored
+   * licence is kept as it is, and the way out is a newer signed key set from `GET /v1/keys`
+   * (fetched on the next tick, and on the apply path below). Until one is accepted the licence
+   * cannot be verified, so the till stays locked (fail closed) and the lock reads "not valid".
+   * The log line is the alarm; it repeats at most every ten minutes.
+   */
+  private alarmExpiredKeySet(): void {
+    const at = this.now().getTime();
+    if (at - this.lastKeySetAlarmAt < 10 * 60 * 1000) return;
+    this.lastKeySetAlarmAt = at;
+    this.logger.error(
+      'The trusted key set has expired (expired_keyset); fetching a newer one from Centralni admin'
+    );
+  }
+
+  /** A licence the current key set cannot settle: fetch the key chain and try once more. */
+  private static needsKeys(evaluation: LicenseEvaluation): boolean {
+    return (
+      evaluation.state === 'INVALID' &&
+      (evaluation.reason === 'unknown_key' || evaluation.reason === 'expired_keyset')
+    );
   }
 
   /** Verifies the stored licence locally, right now. Never touches the network. */
@@ -496,7 +525,7 @@ export class LicenceManager {
         trusted,
         EMPTY_MEMORY
       );
-      if (evaluation.state === 'INVALID' && evaluation.reason === 'unknown_key') {
+      if (LicenceManager.needsKeys(evaluation)) {
         const walked = await this.walkKeyChain(trusted);
         trusted = walked.keySet;
         chain.push(...walked.accepted);
@@ -593,7 +622,8 @@ export class LicenceManager {
       this.trustedKeySet()!,
       this.store.getMemory()
     );
-    if (first.state === 'INVALID' && first.reason === 'unknown_key') {
+    if (LicenceManager.needsKeys(first)) {
+      if (first.state === 'INVALID' && first.reason === 'expired_keyset') this.alarmExpiredKeySet();
       // The only await on this path. Everything another apply, heartbeat or evaluation may have
       // stored meanwhile is re-read below, so this call cannot roll it back.
       await this.syncKeys();
@@ -625,7 +655,8 @@ export class LicenceManager {
         const sets = await this.client.keySetsSince(trusted.issued_at);
         let progressed = false;
         for (const set of sets) {
-          const acceptance = acceptKeySet(set, trusted);
+          // `now`: a set that is already past its own end is refused as expired_keyset (kit 0.8+).
+          const acceptance = acceptKeySet(set, trusted, this.now());
           if (acceptance.ok) {
             trusted = acceptance.keySet;
             accepted.push(set);
@@ -839,7 +870,11 @@ export class LicenceManager {
         await this.retryPendingActivation();
         // Key rotations are picked up hourly even when no licence needs them yet, so a gateway
         // that is offline across a rotation does not depend on one unknown_key to catch up.
-        if (this.now().getTime() - this.lastKeySyncAt >= this.licenceIntervalMs) {
+        // An expired trusted set is not left waiting for the hourly sync.
+        const { evaluation } = this.runEvaluation();
+        const keysExpired =
+          evaluation?.state === 'INVALID' && evaluation.reason === 'expired_keyset';
+        if (keysExpired || this.now().getTime() - this.lastKeySyncAt >= this.licenceIntervalMs) {
           this.lastKeySyncAt = this.now().getTime();
           await this.syncKeys();
         }
