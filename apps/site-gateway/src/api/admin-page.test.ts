@@ -221,6 +221,16 @@ describe('the served page', () => {
     expect(js).toMatch(/lockWarn\.hidden = !s\.hardLockAllowlistWarning/);
   });
 
+  it('the held list says that a held payment keeps later rows of the same order waiting (#369)', async () => {
+    const html = await get('/admin');
+    expect(html).toContain(
+      'Zadržana uplata (ili porudžbina) zadržava i kasnije događaje iste porudžbine'
+    );
+    expect(html).toContain('druge porudžbine nisu zaustavljene');
+    // The pre-#369 sentence claimed payments of the same order were not stopped.
+    expect(html).not.toContain('Uplate iste porudžbine nisu zaustavljene');
+  });
+
   it('serves a script that parses', async () => {
     const js = await get('/admin/app.js');
     expect(() => new Function(js)).not.toThrow();

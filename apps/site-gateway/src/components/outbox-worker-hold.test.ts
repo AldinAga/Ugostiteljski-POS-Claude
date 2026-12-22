@@ -230,6 +230,10 @@ describe('OutboxWorker KDS licence hold, lanes and quarantine', () => {
       expect(row(db, 'p2').processed_at).not.toBeNull();
       expect(row(db, 'p1b').processed_at).toBeNull();
       expect(row(db, 'p1b').last_attempt_at).toBeNull();
+      // p1 is held (stays queued with the marker), not refused; p1b was never attempted.
+      expect(row(db, 'p1').last_error).toMatch(/^Held: /);
+      expect(row(db, 'p1').dead_lettered_at).toBeNull();
+      expect(row(db, 'p1b').last_error).toBeNull();
     });
 
     it('lists the held payment for the admin page', async () => {
