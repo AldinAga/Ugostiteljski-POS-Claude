@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import {
   useCompleteStockCount,
   usePostStockCount,
@@ -210,12 +211,14 @@ export default function StockCountScreen({
         </p>
       )}
       {detail.isError && (
-        <p
-          role="alert"
-          className="rounded border border-red-500 px-3 py-2 text-red-700 dark:text-red-300"
-        >
-          Nije moguće učitati već unete količine popisa. Prikazani unosi možda nisu potpuni.
-        </p>
+        <QueryErrorNotice error={detail.error}>
+          <p
+            role="alert"
+            className="rounded border border-red-500 px-3 py-2 text-red-700 dark:text-red-300"
+          >
+            Nije moguće učitati već unete količine popisa. Prikazani unosi možda nisu potpuni.
+          </p>
+        </QueryErrorNotice>
       )}
       {mismatched.length > 0 && (
         <p
@@ -242,9 +245,11 @@ export default function StockCountScreen({
           Učitavanje…
         </p>
       ) : levels.isError ? (
-        <p role="alert" className="text-red-700 dark:text-red-300">
-          Nije moguće učitati stanje zaliha.
-        </p>
+        <QueryErrorNotice error={levels.error}>
+          <p role="alert" className="text-red-700 dark:text-red-300">
+            Nije moguće učitati stanje zaliha.
+          </p>
+        </QueryErrorNotice>
       ) : items.length === 0 ? (
         <p className="text-gray-600 dark:text-gray-300">Nema artikala za prikaz.</p>
       ) : (
