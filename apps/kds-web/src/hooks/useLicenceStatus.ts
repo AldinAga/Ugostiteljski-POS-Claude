@@ -20,16 +20,22 @@ export function useLicenceStatus(now: number): void {
   const setLicenceLocked = useKDSStore((s) => s.setLicenceLocked);
   const recheckSeq = useKDSStore((s) => s.licenceRecheckSeq);
   const lastCheck = useRef<{ wall: number; mono: number } | null>(null);
+  const lastRequest = useRef(0);
 
   const check = useCallback(async () => {
+    const request = ++lastRequest.current;
+    const lockSeq = useKDSStore.getState().licenceLockSeq;
     try {
       const body: unknown = await licenceApi.status();
+      // Stale: a newer read was sent, or a 402 locked after this one left. A late VALID must not
+      // lift a block the cloud has since refused with.
+      if (request !== lastRequest.current) return;
+      if (useKDSStore.getState().licenceLockSeq !== lockSeq) return;
       const lock = licenceLockFromStatus((body as { state?: unknown } | null)?.state);
       if (lock === undefined) return;
       // The status has no name for a blocked licence (the cloud reports it as EXPIRED), so a
-      // 402 that said "blocked" or an unknown code is more precise than EXPIRED/NONE.
-      const current = useKDSStore.getState().licenceLocked;
-      if (lock !== null && (current === 'blocked' || current === 'unknown')) return;
+      // 402 that said "blocked" is more precise than EXPIRED/NONE.
+      if (lock !== null && useKDSStore.getState().licenceLocked === 'blocked') return;
       setLicenceLocked(lock);
     } catch {
       /* unknown is not expired */

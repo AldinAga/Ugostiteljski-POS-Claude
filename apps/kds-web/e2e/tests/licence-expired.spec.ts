@@ -204,7 +204,8 @@ test('blokirana licenca (402 licence_blocked na bump-u): tabla nestaje i ne vra�
   await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
   await expect(banner(page)).toHaveText(BLOCKED_TEXT);
   await expect(page.getByText('Sto 4')).toBeHidden();
-  await expect(page.getByText('Narudžbe trenutno nisu dostupne')).toBeVisible();
+  // Only the banner speaks: no second message on the empty screen.
+  await expect(page.getByText('Narudžbe trenutno nisu dostupne')).toBeHidden();
   // The saved copy is gone too, not merely hidden.
   const savedBoards = () =>
     page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('kds_board_cache:')));

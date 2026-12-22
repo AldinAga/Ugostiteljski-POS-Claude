@@ -142,13 +142,12 @@ export function Expo() {
             </>
           )}
         </div>
-      ) : loading && lastUpdatedAt === null ? (
+      ) : blocked ? null : loading && lastUpdatedAt === null ? (
         <div className={station.empty} role="status">
           Učitavanje…
         </div>
-      ) : blocked ||
-        (sorted.length === 0 &&
-          (error || (lastUpdatedAt === null && cachedAt == null && refused))) ? (
+      ) : sorted.length === 0 &&
+        (error || (lastUpdatedAt === null && cachedAt == null && refused)) ? (
         // The read fails (or was never allowed): an empty last read is stale, "no orders" would be a claim we cannot make.
         <div className={station.empty}>
           <h2>Narudžbe trenutno nisu dostupne</h2>

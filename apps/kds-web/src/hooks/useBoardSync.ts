@@ -10,7 +10,11 @@ import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
 import { cloudFailureMessage, isConnectionOutage } from '@/utils/deviceRejected';
 import { BoardResponse } from '@/types/kds';
-import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import {
+  isUnexplainedRefusal,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
 // apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
@@ -75,9 +79,12 @@ export function useBoardSync(): { readRefused: boolean } {
       // Locked first, so a blocked licence does not bring back the saved board.
       if (lock) store.lockLicence(lock);
       // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
-      if (store.orders.length === 0 && store.lastUpdatedAt === null) store.restoreCachedBoard();
+      // Not after a 402 we cannot explain: that screen promises nothing, a snapshot included.
+      if (store.orders.length === 0 && store.lastUpdatedAt === null && !isUnexplainedRefusal(err))
+        store.restoreCachedBoard();
       if (lock) {
-        // Not an outage: the cloud refuses reads, so keep what is on screen and stop the 3 s retry loop.
+        // Not an outage: the cloud refuses reads, so stop the 3 s retry loop. What is on screen stays
+        // under an expiry; a block has already emptied it (kdsStore lockState).
         setReadRefused(true);
         // The cloud answers: an earlier outage message is no longer true.
         setErrorRef.current(null);
@@ -146,6 +153,15 @@ export function useBoardSync(): { readRefused: boolean } {
   useEffect(() => {
     if (active) void fetchBoard();
   }, [active, fetchBoard, stationId, locationId]);
+
+  // A lifted block left an empty board: read now, not after the slow lock poll, which would leave
+  // "no orders" (and an armed loss alarm) on screen for up to a minute.
+  const blocked = useKDSStore((s) => s.licenceLocked === 'blocked');
+  const wasBlocked = useRef(blocked);
+  useEffect(() => {
+    if (wasBlocked.current && !blocked && active) void fetchBoard();
+    wasBlocked.current = blocked;
+  }, [blocked, active, fetchBoard]);
 
   // Reaguj na WS poruke i lokalne board promjene.
   useEffect(() => {

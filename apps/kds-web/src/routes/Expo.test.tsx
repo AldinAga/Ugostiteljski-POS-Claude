@@ -98,6 +98,8 @@ describe('Expo', () => {
     expect(screen.queryByText('Sto A')).toBeNull();
     expect(screen.queryByText(/Poslednje stanje/)).toBeNull();
     expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+    // Only the banner speaks: no second message under it.
+    expect(screen.queryByText('Narudžbe trenutno nisu dostupne')).toBeNull();
     expect(screen.getByTestId('licence-banner')).toHaveTextContent(
       'Licenca je blokirana. Obratite se podršci.'
     );

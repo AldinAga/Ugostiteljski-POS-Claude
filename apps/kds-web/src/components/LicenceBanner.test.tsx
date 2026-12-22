@@ -22,7 +22,6 @@ const EXPIRED_READABLE =
 const EXPIRED_UNREAD = 'Licenca je istekla. Obratite se podršci.';
 const NONE = 'Licenca nije aktivirana. Obratite se podršci.';
 const BLOCKED = 'Licenca je blokirana. Obratite se podršci.';
-const UNKNOWN = 'Licenca ne dozvoljava ovu radnju. Obratite se podršci.';
 
 describe('LicenceBanner', () => {
   beforeEach(() => {
@@ -57,7 +56,6 @@ describe('LicenceBanner', () => {
   it.each<[LicenceLock, string]>([
     ['none', NONE],
     ['blocked', BLOCKED],
-    ['unknown', UNKNOWN],
   ])('a %s lock promises nothing, even with a loaded board', (lock, text) => {
     status.mockReturnValue(new Promise(() => {}));
     useKDSStore.setState({ licenceLocked: lock });
@@ -71,7 +69,7 @@ describe('LicenceBanner', () => {
     await waitFor(() => expect(bannerText()).toBe(NONE));
   });
 
-  it.each<LicenceLock>(['blocked', 'unknown'])(
+  it.each<LicenceLock>(['blocked'])(
     'EXPIRED from the status does not turn a %s 402 into a promise',
     async (lock) => {
       status.mockResolvedValue({ state: 'EXPIRED' });

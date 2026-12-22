@@ -4,7 +4,11 @@ import { useBoardSync, FALLBACK_POLL_INTERVAL_MS } from './useBoardSync';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useAuthStore } from '@/stores/authStore';
 import { boardApi } from '@/api/endpoints';
-import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import {
+  isUnexplainedRefusal,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 import { BOARD_CACHE_MAX_AGE_MS, boardCacheKey } from '@/utils/boardCache';
 import type { BoardOrder } from '@/types/kds';
 
@@ -40,12 +44,15 @@ const board = (orders: BoardOrder[]) => ({ station: { id: 's1', code: 'K', name:
 const lastDelay = () => useIntervalMock.mock.calls.at(-1)?.[1];
 
 describe('licence lock contract (cloud-api LicenceGuard)', () => {
-  it('maps the guard codes to their reason, an unknown 402 code to "unknown", nothing else to a lock', () => {
+  it('maps only the three licence codes to a lock; another 402 (module, limit) is not one', () => {
     expect(licenceLockOf(expired('subscription_expired'))).toBe('expired');
     expect(licenceLockOf(expired('no_entitlement'))).toBe('none');
     expect(licenceLockOf(expired('licence_blocked'))).toBe('blocked');
-    expect(licenceLockOf(expired('something_else'))).toBe('unknown');
-    expect(licenceLockOf(expired('toString'))).toBe('unknown');
+    expect(licenceLockOf(expired('module_not_enabled'))).toBeNull();
+    expect(licenceLockOf(expired('toString'))).toBeNull();
+    expect(isUnexplainedRefusal(expired('module_not_enabled'))).toBe(true);
+    expect(isUnexplainedRefusal(expired('subscription_expired'))).toBe(false);
+    expect(isUnexplainedRefusal(new Error('Network Error'))).toBe(false);
     expect(
       licenceLockOf({ response: { status: 403, data: { code: 'no_entitlement' } } })
     ).toBeNull();
@@ -145,7 +152,7 @@ describe('KDS under an expired licence', () => {
 
   it.each([
     ['subscription_expired', 'expired'],
-    ['a_code_from_the_future', 'unknown'],
+    ['module_not_enabled', null],
   ])('a bump refused with 402 %s: optimistic, then rolled back, lock %s', async (code, lock) => {
     let refuse!: (e: unknown) => void;
     bump.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
@@ -161,8 +168,8 @@ describe('KDS under an expired licence', () => {
     expect(st.orders[0]!.items[0]!.status).toBe('preparing');
     expect(st.bumpingIds).toEqual([]);
     expect(st.licenceLocked).toBe(lock);
-    // A 402 asks for an early status re-read.
-    expect(st.licenceRecheckSeq).toBe(seq + 1);
+    // A licence 402 asks for an early status re-read; another 402 says nothing about the licence.
+    expect(st.licenceRecheckSeq).toBe(seq + (lock ? 1 : 0));
   });
 
   it('a successful read (REST or WS snapshot) does NOT lift the lock: writes may still be refused', () => {
@@ -320,6 +327,17 @@ describe('a blocked licence hides the board (owner decision)', () => {
     expect(localStorage.length).toBe(0);
   });
 
+  it('lifting the block reads the board at once, without waiting for the slow lock poll', async () => {
+    get.mockRejectedValue(expired('licence_blocked'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('blocked'));
+    const calls = get.mock.calls.length;
+    get.mockResolvedValue(board([received]));
+    act(() => useKDSStore.getState().setLicenceLocked(null));
+    await waitFor(() => expect(orderIds()).toEqual(['o1']));
+    expect(get).toHaveBeenCalledTimes(calls + 1);
+  });
+
   it('once the status lifts the lock the next poll brings the board back', () => {
     useKDSStore.getState().lockLicence('blocked');
     useKDSStore.getState().setLicenceLocked(null);
@@ -344,6 +362,9 @@ describe('a blocked licence hides the board (owner decision)', () => {
     expect(useKDSStore.getState().licenceLocked).toBe('expired');
     expect(orderIds()).toEqual(['o1']);
     expect(localStorage.getItem(cacheKey())).not.toBeNull();
+    // A board the cloud still serves under the expiry is shown.
+    useKDSStore.getState().setBoard(board([{ ...received, orderId: 'o2' }]) as never);
+    expect(orderIds()).toEqual(['o2']);
   });
 });
 
@@ -428,6 +449,17 @@ describe('saved board snapshot (restart while reads are refused)', () => {
     get.mockRejectedValue(expired('licence_blocked'));
     renderHook(() => useBoardSync());
     await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('blocked'));
+    expect(useKDSStore.getState().orders).toEqual([]);
+    expect(useKDSStore.getState().cachedAt).toBeNull();
+  });
+
+  it('is not shown after a 402 that names no licence lock (no board, no promise)', async () => {
+    useKDSStore.getState().setBoard(board([received]) as never);
+    restart();
+    get.mockRejectedValue(expired('module_not_enabled'));
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().readFailed).toBe(true));
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
     expect(useKDSStore.getState().orders).toEqual([]);
     expect(useKDSStore.getState().cachedAt).toBeNull();
   });

@@ -187,10 +187,29 @@ describe('useExpoSync under the licence lock (402)', () => {
     expect(result.current.orders).toEqual([]);
     expect(localStorage.length).toBe(0);
 
-    // The status lifted the lock: the next poll loads normally.
-    act(() => useKDSStore.getState().setLicenceLocked(null));
-    await tick();
+    // The status lifted the lock: read at once, no poll interval passes.
+    const calls = get.mock.calls.length;
+    await act(async () => {
+      useKDSStore.getState().setLicenceLocked(null);
+      await Promise.resolve();
+    });
+    expect(get).toHaveBeenCalledTimes(calls + 1);
     expect(result.current.orders.map((o) => o.orderId)).toEqual(['B']);
+  });
+
+  it('a 402 that names no licence lock brings back no saved snapshot and sets no lock', async () => {
+    useAuthStore.setState({ user: { tenantId: 't1' } as never });
+    get.mockResolvedValueOnce(feed('A'));
+    const first = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    first.unmount();
+
+    get.mockRejectedValue(refused('module_not_enabled'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
+    expect(result.current.orders).toEqual([]);
+    expect(result.current.cachedAt).toBeNull();
   });
 
   it('a real expiry keeps the orders on screen', async () => {

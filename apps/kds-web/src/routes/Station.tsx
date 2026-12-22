@@ -181,8 +181,9 @@ export function Station() {
             </>
           )}
         </div>
-      ) : blocked ||
-        (liveOrders.length === 0 && elapsedBase === null && (error || licenceLocked)) ? (
+      ) : blocked ? null : liveOrders.length === 0 &&
+        elapsedBase === null &&
+        (error || licenceLocked) ? (
         // Nothing was ever loaded and the read fails: "no orders" would be a claim we cannot make.
         <div className={styles.empty}>
           <h2>Narudžbe trenutno nisu dostupne</h2>

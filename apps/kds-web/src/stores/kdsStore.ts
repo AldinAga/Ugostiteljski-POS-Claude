@@ -40,6 +40,8 @@ interface KDSState {
   licenceLocked: LicenceLock | null;
   /** Raste kad 402 ili uspeh pod lockom traži da useLicenceStatus odmah ponovo pročita status. */
   licenceRecheckSeq: number;
+  /** Raste sa svakim 402 lock-om: status pročitan pre njega je zastareo i ne sme da ga skine. */
+  licenceLockSeq: number;
   /** Zadnje čitanje je pravi neuspeh (ne 402): vraća čip i alarm i pod licencnim lockom. */
   readFailed: boolean;
   /** Board na ekranu je sačuvani snimak (vreme snimka), ne živo stanje. */
@@ -118,6 +120,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   error: null,
   licenceLocked: null,
   licenceRecheckSeq: 0,
+  licenceLockSeq: 0,
   readFailed: false,
   cachedAt: null,
 
@@ -156,7 +159,11 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   setLicenceLocked: (lock) => set(lockState(lock)),
 
   lockLicence: (lock) =>
-    set((s) => ({ ...lockState(lock), licenceRecheckSeq: s.licenceRecheckSeq + 1 })),
+    set((s) => ({
+      ...lockState(lock),
+      licenceRecheckSeq: s.licenceRecheckSeq + 1,
+      licenceLockSeq: s.licenceLockSeq + 1,
+    })),
 
   recheckLicenceIfLocked: () => {
     if (get().licenceLocked) set((s) => ({ licenceRecheckSeq: s.licenceRecheckSeq + 1 }));

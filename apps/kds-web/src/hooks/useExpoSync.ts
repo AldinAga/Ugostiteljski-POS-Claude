@@ -9,7 +9,11 @@ import {
   DEVICE_PENDING_MESSAGE,
 } from '@/utils/deviceRejected';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
-import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import {
+  isUnexplainedRefusal,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 import { logger } from '@/utils/logger';
 import { ExpoOrder } from '@/types/kds';
 
@@ -70,7 +74,8 @@ export function useExpoSync(locationId: string | null) {
       const lock = licenceLockOf(err);
       // Locked first: a blocked licence has already dropped the saved copy read below.
       if (lock) useKDSStore.getState().lockLicence(lock);
-      if (!loadedLive.current) {
+      // Not after a 402 we cannot explain: that screen promises nothing, a snapshot included.
+      if (!loadedLive.current && !isUnexplainedRefusal(err)) {
         const cached = loadBoardCache<ExpoOrder[]>(boardCacheKey(lid, 'expo'));
         if (cached && Array.isArray(cached.data)) {
           setOrders(cached.data);
@@ -129,15 +134,19 @@ export function useExpoSync(locationId: string | null) {
   }, [locationId, fetchExpo]);
 
   // A blocked licence (from this screen's read or a Station bump) takes the orders off the screen.
-  // The next served poll after the lock lifts is a fresh first load, not a change to announce.
+  // Lifting it reads at once instead of waiting out the slow lock poll.
   const blocked = useKDSStore((s) => s.licenceLocked === 'blocked');
+  const wasBlocked = useRef(blocked);
   useEffect(() => {
+    const lifted = wasBlocked.current && !blocked;
+    wasBlocked.current = blocked;
+    if (lifted) void fetchExpo();
     if (!blocked) return;
     loadedLive.current = false;
     setOrders([]);
     setCachedAt(null);
     setLastUpdatedAt(null);
-  }, [blocked]);
+  }, [blocked, fetchExpo]);
 
   useInterval(
     () => void fetchExpo(),

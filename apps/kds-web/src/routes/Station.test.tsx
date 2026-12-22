@@ -164,6 +164,8 @@ describe('Station offline', () => {
     expect(screen.queryByText(/Poslednje stanje/)).toBeNull();
     expect(screen.queryByText(/zastarjeli/)).toBeNull();
     expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
+    // Only the banner speaks: no second message under it.
+    expect(screen.queryByText('Narudžbe trenutno nisu dostupne')).toBeNull();
     expect(screen.queryByText(/Narudžbe:/)).toBeNull();
     expect(screen.getByTestId('licence-banner')).toHaveTextContent(
       'Licenca je blokirana. Obratite se podršci.'

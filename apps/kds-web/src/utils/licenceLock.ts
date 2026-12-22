@@ -6,10 +6,10 @@
 export const LICENCE_LOCK_STATUS = 402;
 
 /**
- * Why the cloud refuses work: the licence ran out, there never was one, it was blocked
- * (suspended/revoked/cancelled), or a 402 with a code this screen does not know yet.
+ * Why the cloud refuses work: the licence ran out, there never was one, or it was blocked
+ * (suspended/revoked/cancelled). Another 402 (a module or plan limit) is not a licence lock.
  */
-export type LicenceLock = 'expired' | 'none' | 'blocked' | 'unknown';
+export type LicenceLock = 'expired' | 'none' | 'blocked';
 
 const LOCK_BY_CODE = new Map<string, LicenceLock>([
   ['subscription_expired', 'expired'],
@@ -31,8 +31,6 @@ export function licenceLockMessage(lock: LicenceLock, boardLoaded: boolean): str
       return 'Licenca nije aktivirana. Obratite se podršci.';
     case 'blocked':
       return 'Licenca je blokirana. Obratite se podršci.';
-    default:
-      return 'Licenca ne dozvoljava ovu radnju. Obratite se podršci.';
   }
 }
 
@@ -42,16 +40,26 @@ export const LICENCE_RECHECK_MIN_INTERVAL_MS = 60_000;
 /** While a board read is refused it is re-tried this slowly, so a renewal is picked up without a retry storm. */
 export const LICENCE_LOCK_POLL_INTERVAL_MS = 60_000;
 
+const responseOf = (err: unknown) =>
+  (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)?.response;
+
 /**
- * The lock a 402 from LicenceGuard names, 'unknown' for a 402 with a code we do not know yet, or
- * null for any other failure (including a 402 without a code, which LicenceGuard never sends).
+ * The lock a 402 from LicenceGuard names, or null for any other failure: a 402 without a code
+ * (LicenceGuard never sends one) or with a code that is not a licence code (a module or limit).
  */
 export function licenceLockOf(err: unknown): LicenceLock | null {
-  const response = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
-    ?.response;
+  const response = responseOf(err);
   const code = response?.data?.code;
   if (response?.status !== LICENCE_LOCK_STATUS || typeof code !== 'string') return null;
-  return LOCK_BY_CODE.get(code) ?? 'unknown';
+  return LOCK_BY_CODE.get(code) ?? null;
+}
+
+/**
+ * A 402 that names no known licence lock. The cloud refuses for a reason this screen cannot
+ * explain, so it promises nothing and brings back no saved board.
+ */
+export function isUnexplainedRefusal(err: unknown): boolean {
+  return responseOf(err)?.status === LICENCE_LOCK_STATUS && licenceLockOf(err) === null;
 }
 
 /**
