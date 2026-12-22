@@ -24,8 +24,13 @@ screen only waits for the flag `EXPO_PUBLIC_FEATURE_LICENSE=true` (default off).
 
 - There is no separate suspended state. The route returns EXPIRED for every stored status except
   an active one (a suspended licence included), and NONE when there is no row or the parent says
-  none. owner-mobile therefore shows EXPIRED as "Licenca je istekla"; a state it does not know is
+  none. owner-mobile therefore shows EXPIRED as the neutral "Licenca nije aktivna" (it cannot tell
+  expired from suspended); a state it does not know is
   shown as "Stanje licence trenutno nije poznato", never as active.
+- Backend need: add a reason field to the response (for example `reason: expired | suspended | none`) so
+  the app can say which one it is. Chat 9 works on `licence_blocked` in #302/#321; until a reason exists
+  the app does not claim "istekla" for EXPIRED. It says "istekla" only for a GRACE whose `graceUntil`
+  has passed.
 - EXPIRED and NONE carry empty `modules` and `limits`; the screen hides the limits section for them.
 - `currentPeriodEnd` and `graceUntil` are ISO strings or null. `usage` always has `locations`,
   `devices` and `users`; limits keys are free-form, `null` is unlimited.

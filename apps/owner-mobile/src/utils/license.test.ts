@@ -172,8 +172,10 @@ describe('unknown and lapsed states say nothing untrue', () => {
     expect(v.showLimits).toBe(false);
   });
 
-  it('EXPIRED and GRACE with a past date say "Istekla", NONE says nothing', () => {
-    expect(view({ state: 'EXPIRED', currentPeriodEnd: endIn(-3) }).expiryText).toMatch(/^Istekla /);
+  it('GRACE with a past date says "Istekla", EXPIRED stays neutral, NONE says nothing', () => {
+    expect(view({ state: 'EXPIRED', currentPeriodEnd: endIn(-3) }).expiryText).toMatch(
+      /^Plaćeni period je završen /
+    );
     expect(view({ state: 'GRACE', currentPeriodEnd: endIn(-3) }).expiryText).toMatch(/^Istekla /);
     expect(view({ state: 'NONE', currentPeriodEnd: null }).expiryText).toBe('');
   });
@@ -193,7 +195,7 @@ describe('followups from the PR 205 review', () => {
 
   it('VALID with a past date does not print a past "Važi do"', () => {
     const v = view({ state: 'VALID', currentPeriodEnd: endIn(-3) });
-    expect(v.expiryText).toBe('Server javlja da licenca važi');
+    expect(v.expiryText).toBe('Licenca je aktivna, datum isteka nije potvrđen');
     expect(v.expiryText).not.toMatch(/\d{2}\.\d{2}\.\d{4}/);
     expect(v.active).toBe(true);
   });
@@ -202,5 +204,70 @@ describe('followups from the PR 205 review', () => {
     const v = view({ modules: modules as never });
     expect(v.modules).toEqual([]);
     expect(v.active).toBe(true);
+  });
+});
+
+describe('review followups: what cannot be confirmed is not green', () => {
+  const past = { currentPeriodEnd: '2026-03-01T00:00:00Z' };
+  const fresh = NOW.getTime() - 3_600_000;
+  const ctx = (over: object) => buildLicenseView({ ...base, ...past }, NOW, over);
+
+  it('offline VALID with a past date says it cannot be confirmed', () => {
+    const v = ctx({ offline: true, fetchedAt: fresh });
+    expect(v.active).toBe(false);
+    expect(v.statusLabel).toBe('Stanje se ne može potvrditi (nema veze)');
+    expect(v.expiryText).toBe('');
+    expect(v.banner).toBeNull();
+  });
+
+  it('online VALID with a past date is active but says the date is not confirmed', () => {
+    const v = ctx({ offline: false, fetchedAt: fresh });
+    expect(v.active).toBe(true);
+    expect(v.expiryText).toBe('Licenca je aktivna, datum isteka nije potvrđen');
+    expect(v.expiryText).not.toContain('Server');
+  });
+
+  it('a phone clock before the fetch time is not trusted', () => {
+    const v = buildLicenseView(base, NOW, { fetchedAt: NOW.getTime() + 86_400_000 });
+    expect(v.active).toBe(false);
+    expect(v.expiryText).toBe('');
+    expect(v.statusLabel).toBe('Stanje se ne može potvrditi (nema veze)');
+  });
+
+  it('a cache older than 7 days is not confirmed, 7 days exactly still is', () => {
+    const at = (ms: number) =>
+      buildLicenseView(base, NOW, { offline: true, fetchedAt: NOW.getTime() - ms });
+    expect(at(7 * 86_400_000 + 1).active).toBe(false);
+    expect(at(7 * 86_400_000).active).toBe(true);
+  });
+
+  it('cached GRACE whose grace window is over is a real expiry', () => {
+    const v = buildLicenseView(
+      { ...base, state: 'GRACE', ...past, graceUntil: '2026-03-08T00:00:00Z' },
+      NOW,
+      { offline: true, fetchedAt: fresh }
+    );
+    expect(v.banner?.title).toBe('Licenca je istekla');
+    expect(v.banner?.message).not.toContain('prelaznom roku');
+    expect(v.statusLabel).toBe('Licenca je istekla');
+    expect(v.active).toBe(false);
+  });
+
+  it('EXPIRED does not claim "istekla" (the server also sends it for suspended)', () => {
+    const v = view({ state: 'EXPIRED' });
+    expect(v.statusLabel).toBe('Licenca nije aktivna');
+    expect(v.banner?.title).toBe('Licenca nije aktivna');
+  });
+
+  it('expired 2 hours ago (days === 0) is not a "Važi do" and not a banner', () => {
+    const end = new Date(NOW.getTime() - 2 * 3_600_000).toISOString();
+    const v = view({ currentPeriodEnd: end });
+    expect(v.expiryText).toBe('Licenca je aktivna, datum isteka nije potvrđen');
+    expect(daysLeft(end, NOW)).toBe(0);
+    expect(v.banner).toBeNull();
+  });
+
+  it('modules with non-string items do not reach <Text>', () => {
+    expect(view({ modules: [{}, 'orders', 3] as never }).modules).toEqual(['orders']);
   });
 });

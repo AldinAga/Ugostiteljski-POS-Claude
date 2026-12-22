@@ -19,7 +19,7 @@ function reply(status: number, data: unknown) {
   };
 }
 
-describe('licence client contract (client side only; the backend route is not tested here)', () => {
+describe('licence client handling (the bodies are written here, not taken from cloud-api)', () => {
   it.each([402, 403])(
     'the client does not sign the owner out on a %i from another route',
     async (status) => {
@@ -59,10 +59,13 @@ describe('the status poll lifts the lock through the client', () => {
   ] as const)('a %s answer leaves lock %s', async (state, expected) => {
     const { setLicenceLock, getLicenceLock } = await import('../licence/licenceLock');
     setLicenceLock('subscription_expired');
-    reply(200, { state, currentPeriodEnd: null, graceUntil: null, modules: [], limits: {} });
-    await licenseApi.status();
-    expect(getLicenceLock()).toBe(expected);
-    setLicenceLock(null);
+    try {
+      reply(200, { state, currentPeriodEnd: null, graceUntil: null, modules: [], limits: {} });
+      await licenseApi.status();
+      expect(getLicenceLock()).toBe(expected);
+    } finally {
+      setLicenceLock(null);
+    }
   });
 });
 
@@ -75,9 +78,12 @@ describe('the status poll does not lift the lock without proof', () => {
   ])('%s keeps the lock', async (_name, body) => {
     const { setLicenceLock, getLicenceLock } = await import('../licence/licenceLock');
     setLicenceLock('subscription_expired');
-    reply(200, body);
-    await licenseApi.status();
-    expect(getLicenceLock()).toBe('subscription_expired');
-    setLicenceLock(null);
+    try {
+      reply(200, body);
+      await licenseApi.status();
+      expect(getLicenceLock()).toBe('subscription_expired');
+    } finally {
+      setLicenceLock(null);
+    }
   });
 });

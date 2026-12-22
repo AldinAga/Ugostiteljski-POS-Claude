@@ -30,8 +30,14 @@ export function LicenseScreen() {
     errorMessage: 'Podaci o licenci nisu dostupni.',
   });
   const view = useMemo(
-    () => (res.data ? buildLicenseView(res.data, new Date()) : null),
-    [res.data]
+    () =>
+      res.data
+        ? buildLicenseView(res.data, new Date(), {
+            offline: res.offline,
+            fetchedAt: res.lastUpdatedAt,
+          })
+        : null,
+    [res.data, res.offline, res.lastUpdatedAt]
   );
 
   const toneColor = (tone: BannerTone) => theme.colors[toneColorKey(tone)];
