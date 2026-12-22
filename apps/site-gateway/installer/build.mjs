@@ -575,7 +575,12 @@ function main() {
   const installerDir = dirname(fileURLToPath(import.meta.url));
   const gatewayDir = resolve(installerDir, '..');
   const repoRoot = resolve(gatewayDir, '../..');
-  const outDir = join(installerDir, 'out');
+  // A checkout deep in a long path (a git worktree) pushes the staged node_modules past the 259
+  // character limit the stage check enforces; UGPOS_BUILD_OUT_DIR moves stage, ws and the Setup.exe
+  // to a short folder.
+  const outDir = process.env.UGPOS_BUILD_OUT_DIR?.trim()
+    ? resolve(process.env.UGPOS_BUILD_OUT_DIR.trim())
+    : join(installerDir, 'out');
   const stageDir = join(outDir, 'stage');
   const appDir = join(stageDir, 'app');
   const versions = JSON.parse(readFileSync(join(installerDir, 'versions.json'), 'utf8'));
