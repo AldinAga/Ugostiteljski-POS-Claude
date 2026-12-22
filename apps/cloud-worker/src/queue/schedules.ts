@@ -2,13 +2,15 @@
  * Recurring jobs through BullMQ Job Schedulers.
  *
  * BullMQ 6 removed the old `queue.add(name, data, { repeat })` form, and a worker that meets a
- * legacy repeat key in Redis fails on it. Schedulers (`upsertJobScheduler`) exist in BullMQ 5 too,
- * so this module can ship first and the major bump follows on a Redis that already holds only
+ * legacy repeat entry in Redis fails on it. Schedulers (`upsertJobScheduler`) exist in BullMQ 5
+ * too, so this module can ship first and the major bump follows on a Redis that holds only
  * schedulers.
  *
- * A legacy repeat key looks like `name:id:endDate:tz:pattern`, so it always contains a colon. Our
- * scheduler ids never do. That is the only thing telling the two apart here, which is why every id
- * passed to `registerSchedule` must stay colon-free (checked below).
+ * Legacy repeats and schedulers live in the SAME sorted set (`<prefix>:<queue>:repeat`), and a
+ * legacy key is either the old `name:id:endDate:tz:pattern` string or an md5 hash of it, so the
+ * shape of the key cannot tell them apart. What can: only a scheduler has an iteration count
+ * (`ic`) in its metadata hash, which `getJobSchedulers()` returns as `iterationCount`. Anything
+ * in the repeat set without one is legacy.
  */
 
 import type { Queue } from 'bullmq';
@@ -20,11 +22,11 @@ import type { Queue } from 'bullmq';
 type AnyQueue = Queue<any, any, string>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export type ScheduleQueue = Pick<
   AnyQueue,
-  'getRepeatableJobs' | 'removeRepeatableByKey' | 'upsertJobScheduler'
+  'getRepeatableJobs' | 'getJobSchedulers' | 'removeRepeatableByKey' | 'upsertJobScheduler'
 >;
 
 export interface ScheduleSpec {
-  /** Stable id of the scheduler. No colon: see the module comment. */
+  /** Stable id of the scheduler. */
   id: string;
   /** Cron pattern. Must be a literal in code, never user input (see docs/security/audit-exceptions.md). */
   pattern: string;
@@ -37,10 +39,16 @@ export interface ScheduleSpec {
 /**
  * Remove legacy repeatable jobs from a queue. Returns how many were removed.
  *
- * Idempotent: once nothing legacy is left it only reads.
+ * Idempotent: once nothing legacy is left it only reads. A failed removal propagates, so a start
+ * that could not clean up stops instead of leaving a repeat that BullMQ 6 cannot read.
  */
 export async function removeLegacyRepeatables(queue: ScheduleQueue): Promise<number> {
-  const legacy = (await queue.getRepeatableJobs()).filter((job) => job.key.includes(':'));
+  const schedulerIds = new Set(
+    (await queue.getJobSchedulers())
+      .filter((scheduler) => scheduler?.iterationCount !== undefined)
+      .map((scheduler) => scheduler.key)
+  );
+  const legacy = (await queue.getRepeatableJobs()).filter((job) => !schedulerIds.has(job.key));
   for (const job of legacy) {
     await queue.removeRepeatableByKey(job.key);
   }
@@ -52,9 +60,6 @@ export async function removeLegacyRepeatables(queue: ScheduleQueue): Promise<num
  * existing id updates that scheduler, so calling this on every start is safe.
  */
 export async function registerSchedule(queue: ScheduleQueue, spec: ScheduleSpec): Promise<void> {
-  if (spec.id.includes(':')) {
-    throw new Error(`Scheduler id must not contain a colon: ${spec.id}`);
-  }
   await removeLegacyRepeatables(queue);
   await queue.upsertJobScheduler(
     spec.id,
