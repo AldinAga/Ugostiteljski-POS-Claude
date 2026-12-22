@@ -1,15 +1,26 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 
-const api = vi.hoisted(() => ({ post: vi.fn() }));
+const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock('@/api/client', () => ({ api, default: {} }));
 
 import { ManagerPinDialog } from './ManagerPinDialog';
 import { useKDSStore } from '@/stores/kdsStore';
+import { useLicenceStatus } from '@/hooks/useLicenceStatus';
+import {
+  LICENCE_RECHECK_MIN_INTERVAL_MS,
+  licenceLockMessage,
+  licenceLockOf,
+  type LicenceLock,
+} from '@/utils/licenceLock';
 
 beforeEach(() => {
   api.post.mockReset();
+  api.get.mockReset();
 });
+
+// Only the performance.now spy; api's own mocks are reset above.
+afterEach(() => vi.restoreAllMocks());
 
 function open(onAllowed = vi.fn(), onCancel = vi.fn()) {
   render(<ManagerPinDialog title="Promeni stanicu" onAllowed={onAllowed} onCancel={onCancel} />);
@@ -119,6 +130,82 @@ describe('ManagerPinDialog', () => {
       /^Licenca je istekla\. Obratite se podršci\.$/
     );
     expect(useKDSStore.getState().licenceLocked).toBe('expired');
+  });
+
+  it.each([
+    [{ statusCode: 423, code: 'KDS_LICENCE_LOCKED', reasonCode: 'ENTITLEMENT_EXPIRED' }, 'blocked'],
+    [{ statusCode: 423, error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED' }, 'expired'],
+    [{ statusCode: 423, error: 'Locked', reasonCode: 'ENTITLEMENT_MISSING' }, 'none'],
+    [{ statusCode: 423, error: 'Locked', reasonCode: 'CLOCK_ROLLBACK' }, 'blocked'],
+  ])(
+    "a gateway 423 %j locks as %s like a board read, as the cloud's (no board read lifts it), and the status read lifts it",
+    async (data, lock) => {
+      const err = { response: { status: 423, data } };
+      expect(licenceLockOf(err)).toBe(lock);
+      api.post.mockRejectedValue(err);
+      api.get.mockResolvedValue({ state: 'VALID', reason: null });
+      useKDSStore.setState({
+        licenceLocked: null,
+        licenceLockFromGateway: false,
+        licenceRecheckSeq: 0,
+        licenceLockSeq: 0,
+      });
+      const { rerender } = renderHook(({ now }) => useLicenceStatus(now), {
+        initialProps: { now: Date.now() },
+      });
+      await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1)); // the mount read
+      open();
+
+      enter('1234');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        licenceLockMessage(lock as LicenceLock, false)
+      );
+      const st = useKDSStore.getState();
+      expect(st.licenceLocked).toBe(lock);
+      // verify-manager-pin is not on the gateway's allowlist: its 423 is not the board's verdict.
+      expect(st.licenceLockFromGateway).toBe(false);
+      expect(st.licenceRecheckSeq).toBe(1);
+      expect(st.licenceLockSeq).toBe(1);
+      // Within 60 s of the mount read the recheck is debounced away...
+      expect(api.get).toHaveBeenCalledTimes(1);
+      // ...and past it the same 423 asks for exactly one more read.
+      const later = performance.now() + LICENCE_RECHECK_MIN_INTERVAL_MS + 1;
+      vi.spyOn(performance, 'now').mockReturnValue(later);
+      enter('1234');
+      await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+      rerender({ now: Date.now() });
+      // The cloud's VALID lifts it: nothing else would on a screen without a board read.
+      await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBeNull());
+    }
+  );
+
+  it("a 423 under a gateway lock keeps the gateway's mark (only the board read lifts that one)", async () => {
+    api.post.mockRejectedValue({
+      response: { status: 423, data: { statusCode: 423, error: 'Locked' } },
+    });
+    useKDSStore.setState({ licenceLocked: 'blocked', licenceLockFromGateway: true });
+    open();
+
+    enter('1234');
+
+    await screen.findByRole('alert');
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+  });
+
+  it("a cloud 402 under a gateway lock takes the gateway's mark off (the cloud has spoken)", async () => {
+    api.post.mockRejectedValue({
+      response: { status: 402, data: { statusCode: 402, code: 'subscription_expired' } },
+    });
+    useKDSStore.setState({ licenceLocked: 'blocked', licenceLockFromGateway: true });
+    open();
+
+    enter('1234');
+
+    await screen.findByRole('alert');
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
   });
 
   it('cancels without sending anything', () => {

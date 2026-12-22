@@ -9,7 +9,12 @@ import {
   DEVICE_PENDING_MESSAGE,
 } from '@/utils/deviceRejected';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
-import { isHardLock, licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import {
+  isGatewayLock,
+  isHardLock,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 import { logger } from '@/utils/logger';
 import { ExpoOrder } from '@/types/kds';
 
@@ -69,7 +74,7 @@ export function useExpoSync(locationId: string | null) {
       if (currentLocation.current !== lid) return;
       const lock = licenceLockOf(err);
       // Locked first: a hard lock has already dropped the saved copy read below.
-      if (lock) useKDSStore.getState().lockLicence(lock);
+      if (lock) useKDSStore.getState().lockLicence(lock, isGatewayLock(err));
       // A hard lock (from this read or an earlier one) shows no snapshot either.
       if (!loadedLive.current && !isHardLock(useKDSStore.getState().licenceLocked)) {
         const cached = loadBoardCache<ExpoOrder[]>(boardCacheKey(lid, 'expo'));
