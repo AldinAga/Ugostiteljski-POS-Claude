@@ -288,8 +288,10 @@ describe('the service as main.ts builds it (fiscalServiceOptions)', () => {
   });
 
   it('the stored lock key is the one the hard lock writes', async () => {
-    const { HARD_LOCK_LOCKED_AT_KEY } = await import('../hard-lock.js');
+    const { HARD_LOCK_LOCKED_AT_KEY, HARD_LOCK_LAST_UNLOCKED_KEY } =
+      await import('../hard-lock.js');
     expect(HARD_LOCK_LOCKED_AT_KEY).toBe('hard_lock_locked_at');
+    expect(HARD_LOCK_LAST_UNLOCKED_KEY).toBe('hard_lock_last_unlocked_at');
   });
 });
 

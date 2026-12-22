@@ -369,17 +369,67 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
-  it('a lock state that never answers and no lock stored does not hang the till', async () => {
+  const storeKey = (db: Database.Database, key: string, value: string) =>
+    db
+      .prepare(`INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))`)
+      .run(key, value);
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+
+  // The fallback table (persistedLockState): a failed live read is "unlocked" ONLY with a recent
+  // last_unlocked row; no evidence at all is unknown and refuses, so a locked gateway that never
+  // got a locked_at row (no known start) cannot issue anything while the read is slow.
+  it('failed read, no locked row, last seen unlocked 2 minutes ago: not locked, the till works', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(2));
     expect((await service.issue(sale('brand-new'))).status).toBe('succeeded');
     db.close();
   });
 
-  it('a stored lock time that is not a date refuses (unknown is not "unlocked")', async () => {
+  it('failed read, no locked row, last seen unlocked an hour ago: unknown, refused', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
-    storeLock(db, 'garbage');
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(60));
+    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
+  it('failed read and neither row (a fresh or restored database): unknown, refused', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
     seedOrder(db, 'o-1');
     await expect(service.issue(sale('o-1'))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
+  it('failed read, last_unlocked is not a time: unknown, refused', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeKey(db, 'hard_lock_last_unlocked_at', 'garbage');
+    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('failed read, last_unlocked dated in the future: unknown, refused', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(-30));
+    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('failed read, locked row that is not a date: no usable start, everything refused', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeLock(db, 'garbage');
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(1));
+    seedOrder(db, 'o-1');
+    await expect(service.issue(sale('o-1'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('failed read, the lock row wins over a recent last_unlocked row', async () => {
+    const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+    storeLock(db, '2026-12-21T09:00:00.000Z');
+    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(1));
+    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
     db.close();
   });
 

@@ -48,6 +48,9 @@ import { inFlightWork } from '../../core/in-flight.js';
 
 /** local_config key the hard lock stores its start time under (a test pins it to hard-lock.ts). */
 const HARD_LOCK_LOCKED_AT_KEY = 'hard_lock_locked_at';
+const HARD_LOCK_LAST_UNLOCKED_KEY = 'hard_lock_last_unlocked_at';
+/** How recent "last seen unlocked" must be for a failed live read to count as unlocked. */
+const LAST_UNLOCKED_FRESH_MS = 10 * 60 * 1000;
 
 // Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
 export type { FiscalDocumentStatus, IssueItemInput, IssuePaymentInput, PersistedRequestInput };
@@ -481,28 +484,48 @@ export class FiscalizationService {
   }
 
   /**
-   * What the hard lock stored in local_config when it last saw a lock (hard_lock_locked_at, written
-   * on the first evaluation that finds the till locked, deleted when it unlocks; the 30 s timer in
-   * main.ts keeps evaluating). It survives a restart, unlike anything held in memory here. A row
-   * means locked, dated by it; no row means no lock was ever evaluated. A row that cannot be read
-   * or is not a time refuses: the state is unknown and a wrong "unlocked" would issue anything.
+   * What the hard lock stored in local_config, used only when the live read failed or timed out.
+   * Both rows are written by the hard lock itself (the 30 s timer in main.ts keeps evaluating) and
+   * survive a restart, unlike anything held in memory here:
+   *
+   *   hard_lock_locked_at   hard_lock_last_unlocked_at   decision
+   *   a time                (any)                        locked, dated by the row
+   *   not a time            (any)                        locked, no usable start: everything refused
+   *   absent                fresh (<= 10 min old)        unlocked: it was evaluated unlocked recently
+   *   absent                absent / stale / not a time  UNKNOWN: refused (a locked gateway with no
+   *                                                      known start never gets a locked_at row)
+   *   unreadable            (any)                        UNKNOWN: refused
+   *
+   * "Unknown" is never "unlocked": a wrong answer would let a locked till issue anything. The cost
+   * is a few seconds after a start (until the first evaluation writes last_unlocked) on a gateway
+   * whose cloud check is also slow.
    */
   private persistedLockState(): FiscalLockState {
-    let value: string | undefined;
+    let lockedAt: string | undefined;
+    let lastUnlocked: string | undefined;
     try {
-      value = (
-        this.db
-          .prepare(`SELECT value FROM local_config WHERE key = ?`)
-          .get(HARD_LOCK_LOCKED_AT_KEY) as { value: string } | undefined
-      )?.value;
+      const read = (key: string) =>
+        (
+          this.db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(key) as
+            { value: string } | undefined
+        )?.value;
+      lockedAt = read(HARD_LOCK_LOCKED_AT_KEY);
+      lastUnlocked = read(HARD_LOCK_LAST_UNLOCKED_KEY);
     } catch {
       throw new FiscalLockedError(undefined, 'the hard-lock state could not be read');
     }
-    if (value === undefined) return { isLocked: false };
-    if (Number.isNaN(Date.parse(value))) {
-      throw new FiscalLockedError(undefined, 'the stored lock start time is not a date');
+    // A stored start time is passed on as it is: a value that is not a date makes issue() refuse
+    // everything ("the lock has no start time"), the same as a live lock without a start.
+    if (lockedAt !== undefined) return { isLocked: true, lockedAt };
+    const unlockedMs = lastUnlocked === undefined ? Number.NaN : Date.parse(lastUnlocked);
+    const ageMs = Date.now() - unlockedMs;
+    if (Number.isNaN(unlockedMs) || ageMs > LAST_UNLOCKED_FRESH_MS || ageMs < -60_000) {
+      throw new FiscalLockedError(
+        undefined,
+        'the hard-lock state is unknown (not readable and not recently seen unlocked)'
+      );
     }
-    return { isLocked: true, lockedAt: value };
+    return { isLocked: false };
   }
 
   /**
