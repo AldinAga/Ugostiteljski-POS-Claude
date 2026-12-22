@@ -20,3 +20,11 @@ describe('ExpoReadyAnnouncer', () => {
     expect(screen.getByRole('status').textContent).toBe('Spremno za izdavanje: #1, Sto 4');
   });
 });
+
+describe('ExpoReadyAnnouncer before the first poll', () => {
+  it('does not treat the empty pre-load list as baseline', () => {
+    const { rerender } = render(<ExpoReadyAnnouncer orders={[]} loaded={false} />);
+    rerender(<ExpoReadyAnnouncer orders={[o('1', true)]} loaded />);
+    expect(screen.getByRole('status').textContent).toBe('');
+  });
+});

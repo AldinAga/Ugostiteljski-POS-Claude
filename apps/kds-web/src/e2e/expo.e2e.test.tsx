@@ -183,9 +183,11 @@ describe('Expo screen (e2e over a faked network)', () => {
     expect(screen.queryByText('SVE SPREMNO')).not.toBeInTheDocument();
     expect(within(card('Sto 7')).getByText('U pripremi')).toBeInTheDocument();
 
+    expect(screen.queryByText(/^Spremno za izdavanje/)).toBeNull();
     await tick(3000);
 
     expect(card('Sto 7')).toHaveAttribute('data-all-ready', 'true');
+    expect(screen.getByText('Spremno za izdavanje: #7, Sto 7')).toHaveAttribute('role', 'status');
     expect(within(card('Sto 7')).getByText('SVE SPREMNO')).toBeInTheDocument();
     expect(within(card('Sto 7')).queryByText('U pripremi')).not.toBeInTheDocument();
   });
