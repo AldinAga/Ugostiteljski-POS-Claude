@@ -11,6 +11,10 @@ bullmq 5; see `docs/security/audit-exceptions.md`). bullmq 6.0.0 takes cron-pars
 below the fix (5.10.1), so install a bullmq 6 release that resolves cron-parser 5.10.1 or later (6.7.15 takes
 5.10.7) and confirm with `pnpm audit --prod` with the allowlist emptied.
 
+Deadline: before production, with the bullmq 6 move (owner decision 2026-12-22, relayed by the orchestrator).
+Earlier text in this file treats bullmq 6 as postponed until after production; that no longer holds while the
+exception stands. Until the move lands, no cron pattern may come from user input.
+
 - Needs: the 6.0.0 breaking changes below, then the real-Redis tests
   (`notification-worker.redis.test.ts` in cloud-worker and the queue tests in cloud-api) against the
   `redis:7-alpine` container, because mocked tests cannot show a changed job lifecycle.

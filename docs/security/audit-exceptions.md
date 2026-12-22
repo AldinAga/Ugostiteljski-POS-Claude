@@ -49,11 +49,14 @@ every pattern we pass to BullMQ is a string literal in `apps/cloud-worker/src/wo
 it now: only cron-parser 5.10.1 and later are patched, and `bullmq` 5.x calls the cron-parser 4 API
 (`parseExpression`, seen in `bullmq/dist/cjs/classes/repeat.js`), so an override to 5.x breaks repeatable
 jobs; no bullmq 5.x release (up to 5.81.6) takes cron-parser 5. bullmq 6.0.0 depends on cron-parser 5.6.1 and
-6.7.15 on 5.10.7, so the fix comes with the bullmq 6 move, which the owner postponed until after
-production, see [`../deps/major-plan.md`](../deps/major-plan.md). Deadline: the bullmq 6 move; until
+6.7.15 on 5.10.7, so the fix comes with the bullmq 6 move, see
+[`../deps/major-plan.md`](../deps/major-plan.md). Deadline: before production, with the bullmq 6 move. Until
 then no cron pattern may come from user input, and a pull request that adds one has to remove this
-exception first. Relayed by the orchestrator session as the owner's rule for build and test-only findings;
-this one is a production dependency, so the owner has not confirmed it in this session.
+exception first. Owner decision 2026-12-22, relayed by the orchestrator session: the owner answered "Da,
+izuzetak do bullmq 6" to its question (exception for this one advisory only, deadline before production).
+This conflicts with the earlier plan that postponed bullmq 6 until after production: the deadline now means
+bullmq 6 has to land before production, or the owner has to move the deadline again. Not confirmed by the
+owner in this session.
 
 - Source: `pnpm audit --json` with `pnpm.auditConfig.ignoreCves` emptied, on the lockfile of branch ci/nas-runner.
 - Allowed by CVE: the `ignoreCves` list in the root `package.json`.
