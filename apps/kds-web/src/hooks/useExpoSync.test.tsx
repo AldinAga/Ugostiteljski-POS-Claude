@@ -128,3 +128,21 @@ describe('useExpoSync under the licence lock (402)', () => {
     expect(result.current.cachedAt).toBeNull();
   });
 });
+
+describe('useExpoSync outage after a licence refusal', () => {
+  it('a real failure after a refusal is no longer reported as refused', async () => {
+    get.mockRejectedValueOnce({
+      response: { status: 402, data: { statusCode: 402, code: 'subscription_expired' } },
+    });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(result.current.refused).toBe(true);
+    get.mockRejectedValue(new Error('Network Error'));
+    await act(async () => {
+      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    });
+    expect(result.current.error).not.toBeNull();
+    expect(result.current.refused).toBe(false);
+  });
+});

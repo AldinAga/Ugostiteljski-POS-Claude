@@ -64,6 +64,8 @@ export function useExpoSync(locationId: string | null) {
         setError(null);
         return;
       }
+      // A real failure after a refusal: the lock no longer explains the screen.
+      setRefused(false);
       logger.warn('Učitavanje expo pregleda nije uspjelo', err);
       setError(cloudFailureMessage(err) ?? 'Nema veze sa serverom.');
     } finally {

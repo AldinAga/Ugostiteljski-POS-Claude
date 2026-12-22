@@ -9,6 +9,8 @@ import { ExpoCard } from '@/components/ExpoCard';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
+import { ConnectionLossBanner } from '@/components/ConnectionLossBanner';
+import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { LicenceBanner } from '@/components/LicenceBanner';
 // The top bar is deliberately the same markup and look as the station board's.
 import station from './Station.module.css';
@@ -48,9 +50,12 @@ export function Expo() {
 
   // A failed poll keeps the last orders on screen, so "connected" means the last poll worked.
   const connected = !error && !refused && lastUpdatedAt !== null;
+  // A refused read (licence lock) is the cloud answering: no outage alarm, as on Station.
+  const connectionLost = useConnectionLossAlert(!!locationId && !refused, !error);
 
   return (
     <div className={station.page}>
+      <ConnectionLossBanner lost={connectionLost} />
       <LicenceBanner now={now} />
       <header className={station.topBar}>
         <div className={station.topLeft}>

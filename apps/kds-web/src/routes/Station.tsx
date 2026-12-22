@@ -9,6 +9,7 @@ import { useConnectionLossAlert } from '@/hooks/useConnectionLossAlert';
 import { OrderCard } from '@/components/OrderCard';
 import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
+import { ConnectionLossBanner } from '@/components/ConnectionLossBanner';
 import { LicenceBanner } from '@/components/LicenceBanner';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
@@ -81,15 +82,7 @@ export function Station() {
   return (
     <div className={styles.page}>
       <NewOrderAnnouncer />
-      {/* Always mounted so the text is announced when it appears. */}
-      <div role="alert" className={connectionLost ? styles.errorText : undefined}>
-        {connectionLost ? 'Veza sa serverom je prekinuta. Provjerite mrežu.' : ''}
-        {connectionLost && (
-          <button type="button" onClick={() => window.location.reload()}>
-            Pokušaj ponovo
-          </button>
-        )}
-      </div>
+      <ConnectionLossBanner lost={connectionLost} />
       <LicenceBanner now={now} />
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
