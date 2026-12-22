@@ -61,6 +61,12 @@ interface KDSState {
   readFailed: boolean;
   /** Board na ekranu je sačuvani snimak (vreme snimka), ne živo stanje. */
   cachedAt: number | null;
+  /** Odakle je tabla na ekranu: 'local' = lokalna kopija gateway-a (oblak nedostupan), ne živo stanje. */
+  boardSource: 'cloud' | 'local';
+  /** Kada je gateway poslednji put dobio ovu tablu od oblaka (ISO); null = nikad ili nepoznato. */
+  boardLastSyncedAt: string | null;
+  /** Gateway kaže da lokalna kopija još nije popunjena; odsutno = false. */
+  mirrorEmpty: boolean;
   /** Raste kad bump traži jedno odmah-čitanje table (504 KDS_BUMP_RESULT_UNKNOWN); useBoardSync ga prati. */
   boardRefreshSeq: number;
   /** Kada je bump ostao bez poznatog ishoda (504): za kratku tihu napomenu, null = nema je. */
@@ -177,6 +183,9 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   readFailed: false,
   cachedAt: null,
   boardRefreshSeq: 0,
+  boardSource: 'cloud',
+  boardLastSyncedAt: null,
+  mirrorEmpty: false,
   bumpOutcomeUnknownAt: null,
 
   setStation: (station) =>
@@ -307,6 +316,9 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       error: null,
       cachedAt: null,
       isConnected: true,
+      boardSource: board.source === 'local' ? 'local' : 'cloud',
+      boardLastSyncedAt: board.lastSyncedAt ?? null,
+      mirrorEmpty: board.mirrorEmpty === true,
     });
     saveBoardCache(boardCacheKey(prev.locationId, prev.stationId), board);
 

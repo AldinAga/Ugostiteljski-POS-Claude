@@ -140,6 +140,21 @@ describe('Station offline', () => {
     expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
   });
 
+  it('says the local copy is not filled yet when the gateway reports mirrorEmpty, else the old text', () => {
+    useKDSStore.setState({ lastUpdatedAt: Date.now(), mirrorEmpty: true } as never);
+    const { unmount } = renderStation();
+    expect(
+      screen.getByText('Lokalna kopija još nije popunjena. Sačekaj vezu sa oblakom.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Nema aktivnih narudžbi')).toBeNull();
+    unmount();
+
+    useKDSStore.setState({ mirrorEmpty: false } as never);
+    renderStation();
+    expect(screen.getByText('Nema aktivnih narudžbi')).toBeInTheDocument();
+    expect(screen.queryByText(/Lokalna kopija/)).toBeNull();
+  });
+
   it.each([
     ['blocked', 'Licenca je blokirana. Obratite se podršci.'],
     ['none', 'Nema aktivne licence. Obratite se podršci.'],
