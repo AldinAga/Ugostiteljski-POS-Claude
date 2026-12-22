@@ -392,7 +392,7 @@ export class LocalKdsService {
     const readyAfter = new Date(nowMs - READY_WINDOW_SECONDS * 1000).toISOString();
 
     // The order's payment state is deliberately absent from this query (V3): a paid order is on
-    // the board as long as its items are. Voided items are out; so is an unrouted item.
+    // the board as long as its items are. Voided items are out.
     const rows = this.db
       .prepare(
         `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.local_revision,
@@ -414,13 +414,20 @@ export class LocalKdsService {
       .all(scope.tenantId, scope.locationId, oldestSent, readyAfter) as BoardRow[];
 
     let unroutedCount = 0;
+    let otherStationCount = 0;
     const orders = new Map<string, LocalBoardOrder>();
     for (const r of rows) {
-      if (r.station_id === null) {
+      // An item the till sent WITHOUT a station (null or empty) must never vanish from the kitchen:
+      // it is on EVERY station's board, flagged `unrouted`, with kitchenStation null (kds-web's
+      // BoardItem allows null and ignores the extra flag). Any screen can finish it.
+      const unrouted = !r.station_id;
+      if (unrouted) {
         unroutedCount += 1;
+      } else if (stationKeys.length > 0 && !stationKeys.includes(r.station_id!)) {
+        // Routed to another station: not this screen's, but counted so the answer accounts for it.
+        otherStationCount += 1;
         continue;
       }
-      if (stationKeys.length > 0 && !stationKeys.includes(r.station_id)) continue;
 
       let order = orders.get(r.local_order_id);
       if (!order) {
@@ -453,7 +460,8 @@ export class LocalKdsService {
         quantity: r.quantity,
         // kds-web calls a not-yet-started item `sent`.
         status: r.status === 'queued' ? 'sent' : (r.status as 'preparing' | 'ready'),
-        kitchenStation: r.station_id,
+        kitchenStation: r.station_id || null,
+        unrouted,
         note: r.item_note,
         seatNumber: null,
         course: null,
@@ -475,6 +483,7 @@ export class LocalKdsService {
     return {
       orders: [...orders.values()],
       unroutedCount,
+      otherStationCount,
       pendingSyncCount: this.pendingSyncCount(scope),
     };
   }
@@ -507,6 +516,8 @@ export interface LocalBoardItem {
   quantity: number;
   status: 'sent' | 'preparing' | 'ready';
   kitchenStation: string | null;
+  /** True when the till sent the item without a station (kitchenStation is then null). */
+  unrouted: boolean;
   note: string | null;
   seatNumber: number | null;
   course: number | null;
@@ -541,8 +552,10 @@ export interface LocalBoardOrder {
 
 export interface LocalBoard {
   orders: LocalBoardOrder[];
-  /** Items with no station: not on any board, counted so the admin page can say so. */
+  /** Items with no station: shown on every station's board (flagged `unrouted`), counted here. */
   unroutedCount: number;
+  /** Items routed to a station other than the one asked for: hidden from this board, counted. */
+  otherStationCount: number;
   pendingSyncCount: number;
 }
 

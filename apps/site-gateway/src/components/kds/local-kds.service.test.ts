@@ -393,19 +393,55 @@ describe('LocalKdsService', () => {
 
       kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
       const done = kds.board(SCOPE, { stationId: 'grill' });
-      expect(done.orders[0].items).toEqual([]);
+      expect(done.orders[0].items.map((i) => i.id)).toEqual(['order-1-loose']); // unrouted: still here
       expect(done.orders[0].readyItems[0]).toMatchObject({ id: 'order-1-grill', status: 'ready' });
     });
 
-    it('filters by station and counts unrouted items instead of showing them anywhere', () => {
+    it('an item sent WITHOUT a station is on every station board, flagged unrouted, never dropped', () => {
+      for (const station of ['bar', 'grill', 'no-such-station']) {
+        const board = kds.board(SCOPE, { stationId: station });
+        const loose = board.orders[0].items.find((i) => i.id === 'order-1-loose');
+        expect(loose, station).toMatchObject({ unrouted: true, kitchenStation: null });
+        expect(board.unroutedCount).toBe(1);
+      }
+      // An empty string is "no station" as well, not a station called "".
+      db.prepare(
+        `UPDATE local_kds_items SET station_id = '' WHERE item_id = 'order-1-loose'`
+      ).run();
+      expect(kds.board(SCOPE, { stationId: 'bar' }).orders[0].items.map((i) => i.id)).toContain(
+        'order-1-loose'
+      );
+      // The unfiltered board has it too, and a routed item is not flagged.
+      const all = kds.board(SCOPE).orders[0].items;
+      expect(all.map((i) => i.id).sort()).toEqual([
+        'order-1-bar',
+        'order-1-grill',
+        'order-1-loose',
+      ]);
+      expect(all.find((i) => i.id === 'order-1-grill')).toMatchObject({
+        unrouted: false,
+        kitchenStation: 'grill',
+      });
+    });
+
+    it('an item routed to ANOTHER station stays off this screen and is counted, not lost', () => {
       const bar = kds.board(SCOPE, { stationId: 'bar' });
-      expect(bar.orders[0].items.map((i) => i.id)).toEqual(['order-1-bar']);
-      expect(bar.unroutedCount).toBe(1);
+      expect(bar.orders[0].items.map((i) => i.id).sort()).toEqual(['order-1-bar', 'order-1-loose']);
+      expect(bar.otherStationCount).toBe(1); // the grill item
+      expect(kds.board(SCOPE).otherStationCount).toBe(0); // no filter: nothing is "other"
+    });
+
+    it('an unrouted item can be bumped from any screen, and the bump is queued like any other', () => {
+      const r = kds.bump(SCOPE, 'order-1-loose', { orderId: 'order-1', toStatus: 'ready' });
+      expect(r.kind).toBe('accepted');
+      const bar = kds.board(SCOPE, { stationId: 'bar' });
+      expect(bar.orders[0].readyItems.map((i) => i.id)).toEqual(['order-1-loose']);
     });
 
     it('a ready item leaves after its short window, and the card with it', () => {
       kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
       kds.bump(SCOPE, 'order-1-bar', { orderId: 'order-1', toStatus: 'ready' });
+      kds.bump(SCOPE, 'order-1-loose', { orderId: 'order-1', toStatus: 'ready' });
       expect(kds.board(SCOPE).orders).toHaveLength(1);
       clock = T0 + 301_000;
       expect(kds.board(SCOPE).orders).toEqual([]);
@@ -435,6 +471,7 @@ describe('LocalKdsService', () => {
 
     it('a voided item leaves the board', () => {
       db.prepare(`UPDATE local_order_items SET status = 'voided' WHERE id = 'order-1-grill'`).run();
+      db.prepare(`UPDATE local_order_items SET status = 'voided' WHERE id = 'order-1-loose'`).run();
       expect(kds.board(SCOPE, { stationId: 'grill' }).orders).toEqual([]);
     });
 

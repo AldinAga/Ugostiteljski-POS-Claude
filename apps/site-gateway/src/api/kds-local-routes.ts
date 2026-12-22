@@ -210,6 +210,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       lastSyncedAt: null,
       pendingSyncCount: board.pendingSyncCount,
       unroutedCount: board.unroutedCount,
+      otherStationCount: board.otherStationCount,
       stationFilter,
       licenceLock,
     });

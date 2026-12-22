@@ -586,6 +586,46 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(itemIds(await board(STATION))).toEqual(['item-1']);
       expect(itemIds(await board(other))).toEqual(['item-bar']);
     });
+
+    it('an item the till sent WITHOUT a station shows on every filtered board, flagged; another station stays out', async () => {
+      const orders = new LocalOrderService(db, logger, {
+        now: () => new Date('2026-12-22T10:00:00.000Z'),
+      });
+      orders.createOrder({
+        id: 'order-3',
+        tenantId: 'tenant-a',
+        locationId: 'loc-a',
+        type: 'dine_in',
+        currency: 'RSD',
+        businessDate: '2026-12-22',
+      });
+      // No kitchenStation at all: this is what a till that does not send one produces.
+      orders.addItem('order-3', {
+        id: 'item-loose',
+        productName: 'Hleb',
+        quantity: 1,
+        unitPriceMinor: 1000,
+      });
+      orders.sendToKitchen('order-3');
+      selector.report(false);
+      selector.report(false);
+      cloud.mode = 'down';
+
+      const bar = await board('bar');
+      expect(itemIds(bar)).toEqual(['item-bar', 'item-loose']); // grill's item-1 is not here
+      expect(bar.json()).toMatchObject({ unroutedCount: 1, otherStationCount: 1 });
+      const loose = bar
+        .json()
+        .orders.flatMap((o: any) => o.items)
+        .find((i: any) => i.id === 'item-loose');
+      expect(loose).toMatchObject({ kitchenStation: null, unrouted: true });
+      expect(itemIds(await board('grill'))).toEqual(['item-1', 'item-loose']);
+      expect(itemIds(await get('/api/backend/kds/board'))).toEqual([
+        'item-1',
+        'item-bar',
+        'item-loose',
+      ]);
+    });
   });
 
   describe('the cloud board is laid over with local bumps the cloud has not heard', () => {
