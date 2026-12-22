@@ -29,10 +29,12 @@ export function isCashBlocked(state: CashSessionState): boolean {
 }
 
 function lookupFailureReason(error: unknown): string {
-  // A locked licence refuses the shift lookup too. Its generic text says an open bill can still
-  // be paid, which is true for the bill but not for cash, so say what is actually blocked.
+  // A locked licence refuses the shift lookup. Current cloud-api lets a suspended or expired
+  // licence read this route (so a 402 here means no licence at all, or an older server), and the
+  // generic lock text promises that an open bill can be paid, which this answer cannot back.
+  // Say only what is known: the shift could not be checked because of the licence.
   if (licenceLockOf(error)) {
-    return 'Smena se ne može proveriti dok je licenca zaključana, pa je plaćanje gotovinom privremeno blokirano. Pritisnite „Proveri ponovo” kad se licenca obnovi.';
+    return 'Smena se ne može proveriti jer licenca nije aktivna. Obratite se menadžeru, pa pritisnite „Proveri ponovo”.';
   }
   const status = (error as { response?: { status?: number } } | null)?.response?.status;
   if (status === 403) {

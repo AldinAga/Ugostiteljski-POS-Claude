@@ -19,16 +19,16 @@ describe('resolveOpenCashSession under a locked licence', () => {
     __resetCashSessionCacheForTests();
   });
 
-  it('says cash is blocked until the licence is renewed, in Serbian and without the server text', async () => {
+  it('says the shift could not be checked because of the licence, without the server text', async () => {
     get.mockRejectedValue(refused('subscription_expired'));
     const state = await resolveOpenCashSession('loc-1');
     expect(state.status).toBe('unknown');
     const reason = state.status === 'unknown' ? state.reason : '';
-    expect(reason).toContain('licenca zaključana');
-    expect(reason).toContain('gotovinom');
+    expect(reason).toContain('licenca nije aktivna');
+    expect(reason).toContain('Proveri ponovo');
     expect(reason).not.toContain('Subscription expired');
     expect(reason).not.toContain('Payment Required');
-    // The generic lock text promises that an open bill can be paid; for cash that is not so.
+    // The generic lock text promises that an open bill can be paid; this answer cannot back that.
     expect(reason).not.toContain('Postojeći račun');
   });
 
