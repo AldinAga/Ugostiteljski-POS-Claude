@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TouchButton } from '@/components';
 import { issueAdvance, type FiscalComplianceMode, type PaymentType } from '@/services/fiscal';
 import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
@@ -54,6 +54,8 @@ export function AdvanceDialog({
   const [confirming, setConfirming] = useState(false);
   const [outcome, setOutcome] = useState<FiscalUiOutcome | null>(null);
   const [attempted, setAttempted] = useState(false);
+  const [retryNote, setRetryNote] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   // The key outlives the dialog while the outcome is unknown (the parent keeps it), so a retry --
   // also after closing and reopening -- cannot become a second advance.
   const [advanceKey] = useState(() => initial?.key ?? crypto.randomUUID());
@@ -68,6 +70,9 @@ export function AdvanceDialog({
     if (!employeeId) return;
     await issue.run(async () => {
       setAttempted(true);
+      setRetryNote(null);
+      const controller = new AbortController();
+      abortRef.current = controller;
       try {
         const { document } = await issueAdvance({
           advanceKey,
@@ -77,13 +82,24 @@ export function AdvanceDialog({
           paymentType,
           taxLabel: config.fiscal.defaultTaxLabel,
           cashier: employeeId,
+          options: {
+            signal: controller.signal,
+            onRetry: (retry, max) => setRetryNote(`Pokušavam ponovo ${retry}/${max}`),
+          },
         });
         setOutcome(resolveFiscalUiOutcome(mode, document, 'advance'));
       } catch (error) {
+        // A cancelled wait is an unknown outcome like any failed call: the same key can be sent again.
         setOutcome(outcomeFromError(error, mode, 'advance'));
+      } finally {
+        abortRef.current = null;
+        setRetryNote(null);
       }
     });
   }
+
+  // Leaving the dialog ends a retry wait instead of letting it run on unseen.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   return (
     <DialogShell label="Novi avans" onEscape={issue.busy ? undefined : close}>
@@ -134,13 +150,21 @@ export function AdvanceDialog({
               račun.
             </p>
           )}
-          {issue.busy && <p role="status">Fiskalizacija avansa…</p>}
+          {issue.busy && (
+            <p role="status">Fiskalizacija avansa…{retryNote ? ` ${retryNote}` : ''}</p>
+          )}
           {outcome && <OutcomeNotice outcome={outcome} />}
         </div>
         <div className="modal-actions item-dialog-actions">
-          <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={close}>
-            {attempted ? 'Zatvori' : 'Odustani'}
-          </TouchButton>
+          {issue.busy && retryNote ? (
+            <TouchButton variant="secondary" size="lg" onClick={() => abortRef.current?.abort()}>
+              Otkaži
+            </TouchButton>
+          ) : (
+            <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={close}>
+              {attempted ? 'Zatvori' : 'Odustani'}
+            </TouchButton>
+          )}
           {!attempted && !confirming && !resuming && (
             <TouchButton
               variant="primary"
