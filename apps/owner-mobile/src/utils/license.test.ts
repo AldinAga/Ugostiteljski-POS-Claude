@@ -109,7 +109,7 @@ describe('unknown or malformed server state', () => {
     const v = unknown({ state: 'VALID' });
     expect(v.modules).toEqual([]);
     expect(v.limits).toEqual([]);
-    expect(v.active).toBe(true);
+    expect(v.active).toBe(false);
   });
 });
 
@@ -203,7 +203,8 @@ describe('followups from the PR 205 review', () => {
   it.each(['orders', 42, { a: 1 }, null])('modules %j (not an array) does not throw', (modules) => {
     const v = view({ modules: modules as never });
     expect(v.modules).toEqual([]);
-    expect(v.active).toBe(true);
+    expect(v.active).toBe(false);
+    expect(v.unconfirmed).toBe(true);
   });
 });
 
@@ -215,7 +216,7 @@ describe('review followups: what cannot be confirmed is not green', () => {
   it('offline VALID with a past date says it cannot be confirmed', () => {
     const v = ctx({ offline: true, fetchedAt: fresh });
     expect(v.active).toBe(false);
-    expect(v.statusLabel).toBe('Stanje se ne može potvrditi (nema veze)');
+    expect(v.statusLabel).toBe('Stanje se ne može potvrditi');
     expect(v.expiryText).toBe('');
     expect(v.banner).toBeNull();
   });
@@ -231,21 +232,68 @@ describe('review followups: what cannot be confirmed is not green', () => {
     const v = buildLicenseView(base, NOW, { fetchedAt: NOW.getTime() + 86_400_000 });
     expect(v.active).toBe(false);
     expect(v.expiryText).toBe('');
-    expect(v.statusLabel).toBe('Stanje se ne može potvrditi (nema veze)');
+    expect(v.statusLabel).toBe('Stanje se ne može potvrditi');
   });
 
-  it('a cache older than 7 days is not confirmed, 7 days exactly still is', () => {
+  it('offline VALID within 7 days is not green: last check age, not confirmed', () => {
     const at = (ms: number) =>
       buildLicenseView(base, NOW, { offline: true, fetchedAt: NOW.getTime() - ms });
-    expect(at(7 * 86_400_000 + 1).active).toBe(false);
-    expect(at(7 * 86_400_000).active).toBe(true);
+    const v = at(3 * 86_400_000);
+    expect(v.active).toBe(false);
+    expect(v.unconfirmed).toBe(true);
+    expect(v.statusLabel).toBe('Licenca je aktivna (poslednja provera pre 3 dana, nije potvrđeno)');
+    expect(at(1000).statusLabel).toBe(
+      'Licenca je aktivna (poslednja provera danas, nije potvrđeno)'
+    );
+    expect(at(7 * 86_400_000).statusLabel).toContain('pre 7 dana');
+    expect(at(7 * 86_400_000 + 1).statusLabel).toBe('Stanje se ne može potvrditi');
+  });
+
+  it('offline VALID that expired 2 hours ago (days === 0) cannot be confirmed', () => {
+    const end = new Date(NOW.getTime() - 2 * 3_600_000).toISOString();
+    const v = buildLicenseView({ ...base, currentPeriodEnd: end }, NOW, {
+      offline: true,
+      fetchedAt: fresh,
+    });
+    expect(v.statusLabel).toBe('Stanje se ne može potvrditi');
+  });
+
+  it('clock skew under 60 s is tolerated, beyond it is not trusted', () => {
+    const at = (skew: number) =>
+      buildLicenseView(base, NOW, { fetchedAt: NOW.getTime() + skew }).unconfirmed;
+    expect(at(30_000)).toBe(false);
+    expect(at(61_000)).toBe(true);
+  });
+
+  it('GRACE the server just returned, grace end already past by the phone clock, is unconfirmed not expired', () => {
+    const v = buildLicenseView(
+      { ...base, state: 'GRACE', graceUntil: '2026-12-19T00:00:00Z' },
+      NOW,
+      { offline: false, fetchedAt: NOW.getTime() - 60_000 }
+    );
+    expect(v.unconfirmed).toBe(true);
+    expect(v.banner).toBeNull();
+    expect(v.statusLabel).toBe('Stanje se ne može potvrditi');
+  });
+
+  it('GRACE seen by the server that ended 2 hours ago (days === 0) is a real expiry', () => {
+    const v = buildLicenseView(
+      {
+        ...base,
+        state: 'GRACE',
+        graceUntil: new Date(NOW.getTime() - 2 * 3_600_000).toISOString(),
+      },
+      NOW,
+      { offline: true, fetchedAt: NOW.getTime() - 3 * 3_600_000 }
+    );
+    expect(v.statusLabel).toBe('Licenca je istekla');
   });
 
   it('cached GRACE whose grace window is over is a real expiry', () => {
     const v = buildLicenseView(
       { ...base, state: 'GRACE', ...past, graceUntil: '2026-03-08T00:00:00Z' },
       NOW,
-      { offline: true, fetchedAt: fresh }
+      { offline: true, fetchedAt: Date.parse('2026-03-05T00:00:00Z') }
     );
     expect(v.banner?.title).toBe('Licenca je istekla');
     expect(v.banner?.message).not.toContain('prelaznom roku');

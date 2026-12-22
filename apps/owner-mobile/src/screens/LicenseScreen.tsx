@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
@@ -29,15 +29,21 @@ export function LicenseScreen() {
     load,
     errorMessage: 'Podaci o licenci nisu dostupni.',
   });
+  // A screen left open must notice time passing (grace end, 7-day cache limit): tick every minute.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(id);
+  }, []);
   const view = useMemo(
     () =>
       res.data
-        ? buildLicenseView(res.data, new Date(), {
+        ? buildLicenseView(res.data, now, {
             offline: res.offline,
             fetchedAt: res.lastUpdatedAt,
           })
         : null,
-    [res.data, res.offline, res.lastUpdatedAt]
+    [res.data, res.offline, res.lastUpdatedAt, now]
   );
 
   const toneColor = (tone: BannerTone) => theme.colors[toneColorKey(tone)];
@@ -101,7 +107,10 @@ export function LicenseScreen() {
             <View
               style={[
                 styles.card,
-                { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+                {
+                  borderColor: view.unconfirmed ? theme.colors.warning : theme.colors.border,
+                  backgroundColor: theme.colors.surface,
+                },
               ]}
               accessible
               accessibilityLabel={`Status licence: ${view.statusLabel}.${view.expiryText ? ` ${view.expiryText}.` : ''}`}

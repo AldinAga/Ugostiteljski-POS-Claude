@@ -6,6 +6,8 @@ vi.mock('react', async (orig) => ({
   ...(await orig<typeof import('react')>()),
   useCallback: (f: unknown) => f,
   useMemo: (f: () => unknown) => f(),
+  useState: (i: unknown) => [typeof i === 'function' ? (i as () => unknown)() : i, () => {}],
+  useEffect: () => {},
 }));
 vi.mock('react-native', () => ({
   View: 'View',

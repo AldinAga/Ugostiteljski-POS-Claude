@@ -75,9 +75,11 @@ const dayWord = (n: number) => (n === 1 ? 'dan' : 'dana');
 
 /** Cached answers older than this are not confirmed any more. */
 const MAX_CACHE_AGE_MS = 7 * DAY_MS;
+/** NTP steps and drift: a phone clock this far behind the fetch time is still plausible. */
+const CLOCK_SKEW_MS = 60_000;
 
 export interface LicenseContext {
-  /** True when the data comes from the cache (no connection, or an empty answer). */
+  /** True when the data on screen comes from the cache, whatever the cause (no connection, 5xx, empty answer). */
   offline?: boolean;
   /** When the data was fetched (ms); a phone clock before it, or too far after it, is not trusted. */
   fetchedAt?: number | null;
@@ -181,11 +183,18 @@ export function buildLicenseView(
   const known = isKnownState(s.state);
   const nowMs = now.getTime();
   const fetched = typeof ctx.fetchedAt === 'number' ? ctx.fetchedAt : null;
-  const clockBack = fetched !== null && nowMs < fetched;
+  const clockBack = fetched !== null && nowMs < fetched - CLOCK_SKEW_MS;
   const tooOld = fetched !== null && nowMs - fetched > MAX_CACHE_AGE_MS;
   const graceDays = daysLeft(s.graceUntil, now);
-  // A real expiry: the grace window is over (the clock only counts when it is not behind the data).
-  const graceOver = s.state === 'GRACE' && !clockBack && graceDays !== null && graceDays <= 0;
+  const graceMs = s.graceUntil ? Date.parse(s.graceUntil) : NaN;
+  // The server saw the grace window still running (graceUntil after the fetch) and it has ended
+  // since. A graceUntil at or before the fetch time contradicts the answer: unconfirmed, not expired.
+  const graceSeen = fetched === null || graceMs > fetched;
+  const graceOver =
+    s.state === 'GRACE' && !clockBack && graceSeen && graceDays !== null && graceDays <= 0;
+  const graceContradiction =
+    s.state === 'GRACE' && fetched !== null && !Number.isNaN(graceMs) && graceMs <= fetched;
+  const modulesOk = Array.isArray(s.modules);
   // Cached or clock-doubtful VALID/GRACE: we cannot say it is still true, so nothing green.
   const unconfirmed =
     known &&
@@ -193,7 +202,21 @@ export function buildLicenseView(
     !graceOver &&
     (clockBack ||
       tooOld ||
-      (s.state === 'VALID' && ctx.offline === true && days !== null && days <= 0));
+      graceContradiction ||
+      !modulesOk ||
+      // Cached VALID is never green: it cannot be confirmed until the server answers again.
+      (s.state === 'VALID' && ctx.offline === true));
+  const dateOk = days === null || days > 0;
+  const ageDays = fetched === null ? null : Math.max(0, Math.floor((nowMs - fetched) / DAY_MS));
+  const cachedAging =
+    unconfirmed &&
+    s.state === 'VALID' &&
+    ctx.offline === true &&
+    !clockBack &&
+    !tooOld &&
+    modulesOk &&
+    dateOk &&
+    ageDays !== null;
   const banner = bannerFor(s, days, graceOver, unconfirmed);
   const lapsed = banner?.tone === 'expired';
   const active = known && !lapsed && !unconfirmed && s.state !== 'GRACE' && s.state !== 'NONE';
@@ -206,7 +229,9 @@ export function buildLicenseView(
       : s.state === 'NONE'
         ? 'Nema licence'
         : unconfirmed
-          ? 'Stanje se ne može potvrditi (nema veze)'
+          ? cachedAging
+            ? `Licenca je aktivna (poslednja provera ${ageDays === 0 ? 'danas' : `pre ${ageDays} ${dayWord(ageDays!)}`}, nije potvrđeno)`
+            : 'Stanje se ne može potvrditi'
           : graceOver
             ? 'Licenca je istekla'
             : lapsed
