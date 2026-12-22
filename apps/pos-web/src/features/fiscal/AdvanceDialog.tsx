@@ -1,7 +1,11 @@
 import { useRef, useState } from 'react';
 import { TouchButton } from '@/components';
 import { issueAdvance, type FiscalComplianceMode, type PaymentType } from '@/services/fiscal';
-import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
+import {
+  resolveFiscalUiOutcome,
+  resolveFiscalUiOutcomeForError,
+  type FiscalUiOutcome,
+} from '@/services/fiscalComplianceUi';
 import { config } from '@/utils/config';
 import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
@@ -16,6 +20,11 @@ interface AdvanceDialogProps {
   employeeId: string | undefined;
   /** Set when an earlier attempt ended unknown: the SAME key and amount are re-sent. */
   initial?: AdvanceDraft;
+  /**
+   * The key to keep: called with the draft BEFORE each request is sent, and with null only once a
+   * definitive answer arrived. The owner persists it (see advanceDraftStorage).
+   */
+  onDraft(draft: AdvanceDraft | null): void;
   /** A draft is returned only while the outcome is unknown; null once it is definitive. */
   onClose(unresolved: AdvanceDraft | null): void;
 }
@@ -46,6 +55,7 @@ export function AdvanceDialog({
   locationId,
   employeeId,
   initial,
+  onDraft,
   onClose,
 }: AdvanceDialogProps) {
   const issue = useSingleFlight();
@@ -61,6 +71,8 @@ export function AdvanceDialog({
   // also after closing and reopening -- cannot become a second advance.
   const [advanceKey] = useState(() => initial?.key ?? crypto.randomUUID());
   const resuming = !!initial && !attempted;
+  // True once any request with this key ended unknown (or the dialog resumed one that did).
+  const everUnknown = useRef(!!initial);
 
   const amountMinor = parseAmountMinor(amountText);
   // The key is kept while the advance is unresolved: an unknown outcome, or a resumed draft the
@@ -78,6 +90,10 @@ export function AdvanceDialog({
       setRetry(null);
       const controller = new AbortController();
       abortRef.current = controller;
+      // Stored BEFORE the request leaves: a reload, back or sign-out while it is in flight must
+      // still find the key, because that request may be issued without the till ever hearing.
+      onDraft({ key: advanceKey, amountText, paymentType });
+      let result: FiscalUiOutcome;
       try {
         const { document } = await issueAdvance({
           advanceKey,
@@ -94,14 +110,23 @@ export function AdvanceDialog({
             onResend: () => setRetry((r) => (r ? { ...r, cancellable: false } : r)),
           },
         });
-        setOutcome(resolveFiscalUiOutcome(mode, document, 'advance'));
+        result = resolveFiscalUiOutcome(mode, document, 'advance');
       } catch (error) {
         // A cancelled wait is an unknown outcome like any failed call: the same key can be sent again.
-        setOutcome(outcomeFromError(error, mode, 'advance'));
+        result = outcomeFromError(error, mode, 'advance');
+        // A refusal (401, 423, ...) of THIS request says nothing about an earlier unconfirmed one
+        // with the same key, which may have been issued: it stays unknown, never "Nije izdato".
+        if (everUnknown.current && result.kind === 'not-issued') {
+          result = resolveFiscalUiOutcomeForError(mode, 'advance');
+        }
       } finally {
         abortRef.current = null;
         setRetry(null);
       }
+      if (result.kind === 'unknown') everUnknown.current = true;
+      // Only a definitive answer releases the stored key.
+      else onDraft(null);
+      setOutcome(result);
     });
   }
 

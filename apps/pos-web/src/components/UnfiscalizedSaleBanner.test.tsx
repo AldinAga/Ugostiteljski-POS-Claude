@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -22,6 +22,7 @@ async function render(path = '/tables') {
 
 describe('UnfiscalizedSaleBanner', () => {
   beforeEach(() => {
+    localStorage.clear();
     useUnfiscalizedStore.setState({ sales: [] });
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -54,6 +55,35 @@ describe('UnfiscalizedSaleBanner', () => {
     await act(async () => host.querySelector('button')!.click());
     expect(host.textContent).not.toContain('Prva.');
     expect(host.textContent).toContain('Druga.');
+  });
+
+  it('says which sale it is: table, amount and time', async () => {
+    useUnfiscalizedStore.getState().add({
+      orderId: 'o1',
+      message: 'Račun nije izdat.',
+      tableLabel: 'Sto 7',
+      totalMinor: 120000,
+      currency: 'RSD',
+      at: new Date(2026, 11, 22, 14, 32).toISOString(),
+    });
+    await render();
+    const text = host.textContent ?? '';
+    expect(text).toContain('Sto 7');
+    expect(text).toContain('1.200,00');
+    expect(text).toMatch(/14[:.]32/);
+  });
+
+  it('survives a reload: stored on add, gone after dismiss', async () => {
+    useUnfiscalizedStore.getState().add({ orderId: 'o1', message: 'Prva.' });
+    expect(JSON.parse(localStorage.getItem('pos.unfiscalized.sales')!)).toHaveLength(1);
+
+    // A fresh module load (F5) reads the stored list back.
+    vi.resetModules();
+    const reloaded = await import('@/stores/unfiscalized');
+    expect(reloaded.useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual(['o1']);
+
+    reloaded.useUnfiscalizedStore.getState().dismiss('o1');
+    expect(localStorage.getItem('pos.unfiscalized.sales')).toBeNull();
   });
 
   it('stays off the guest-facing second screen', async () => {
