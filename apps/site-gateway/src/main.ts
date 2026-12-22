@@ -235,7 +235,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const fiscalService = new FiscalizationService(
     db,
     logger,
-    fiscalServiceOptions(hardLockManager, fiscalProduction)
+    fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow())
   );
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,

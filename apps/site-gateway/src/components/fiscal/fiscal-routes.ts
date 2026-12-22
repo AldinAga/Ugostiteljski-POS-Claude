@@ -9,6 +9,7 @@ import {
 } from '../../core/employee-assertion.js';
 import {
   FiscalLockedError,
+  FiscalLockStateUnknownError,
   FiscalProfileOwnershipError,
   type FiscalizationService,
 } from './fiscalization.service.js';
@@ -222,6 +223,16 @@ export function registerFiscalRoutes(
         const status = document.status === 'succeeded' ? 201 : 202;
         return reply.status(status).send({ document });
       } catch (error) {
+        if (error instanceof FiscalLockStateUnknownError) {
+          // Not a refusal: the lock state could not be read right now (a restart with a slow cloud
+          // check). The sale is not decided, so tell the till to ask again, not that it is refused.
+          return reply.status(503).header('retry-after', '5').send({
+            error: 'LockStateUnknown',
+            message:
+              'Stanje zaključavanja se trenutno ne može proveriti; pokušajte ponovo za nekoliko sekundi.',
+            retryAfter: 5,
+          });
+        }
         if (error instanceof FiscalLockedError) {
           return reply.status(423).send({
             error: 'Locked',

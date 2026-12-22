@@ -270,7 +270,7 @@ describe('the service as main.ts builds it (fiscalServiceOptions)', () => {
   }
 
   it('a lock state that does not answer, with a lock stored by the hard lock, refuses an invented order', async () => {
-    const { db, service } = build(fiscalServiceOptions(neverAnswers, false));
+    const { db, service } = build(fiscalServiceOptions(neverAnswers, false, () => new Date()));
     db.prepare(
       `INSERT INTO local_config (key, value, updated_at) VALUES ('hard_lock_locked_at', '2026-12-21T09:00:00.000Z', datetime('now'))`
     ).run();
@@ -280,7 +280,7 @@ describe('the service as main.ts builds it (fiscalServiceOptions)', () => {
 
   it('the same service without the lock wired in refuses too (lockStateRequired)', async () => {
     const { db, service } = build({
-      ...fiscalServiceOptions(neverAnswers, false),
+      ...fiscalServiceOptions(neverAnswers, false, () => new Date()),
       lockState: undefined,
     });
     await expect(service.issue(saleInput('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
@@ -310,7 +310,7 @@ describe('main.ts wires the lock the way these tests assume', () => {
   });
 
   it.each([
-    'fiscalServiceOptions(hardLockManager, fiscalProduction)',
+    'fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow())',
     'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService)',
   ])('contains %s', (line) => {
     expect(main).toContain(line);

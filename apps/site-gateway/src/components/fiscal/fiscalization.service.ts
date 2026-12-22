@@ -51,6 +51,7 @@ const HARD_LOCK_LOCKED_AT_KEY = 'hard_lock_locked_at';
 const HARD_LOCK_LAST_UNLOCKED_KEY = 'hard_lock_last_unlocked_at';
 /** How recent "last seen unlocked" must be for a failed live read to count as unlocked. */
 const LAST_UNLOCKED_FRESH_MS = 10 * 60 * 1000;
+const MIN_PLAUSIBLE_LOCK_MS = Date.UTC(2020, 0, 1);
 
 // Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
 export type { FiscalDocumentStatus, IssueItemInput, IssuePaymentInput, PersistedRequestInput };
@@ -142,6 +143,11 @@ export interface FiscalizationServiceOptions {
   lockNoteTimeoutMs?: number;
   /** How long issue() waits for the lock state before it uses the last one it read. Default 5 s. */
   lockStateTimeoutMs?: number;
+  /**
+   * The clock the lock fallback compares "last seen unlocked" with. It must be the same clock the
+   * hard lock writes that row with (the trusted clock); default is the local clock.
+   */
+  now?: () => Date;
   /** When true and no lockState is given, issue() refuses instead of treating the gateway as unlocked. */
   lockStateRequired?: boolean;
 }
@@ -233,6 +239,17 @@ export class FiscalLockedError extends Error {
   }
 }
 
+/**
+ * The hard-lock state could not be read and nothing stored says the gateway is unlocked. This is
+ * not a decision that the gateway is locked: the route answers 503 (try again) with its own code,
+ * never the final 423, so a till does not treat a few seconds after a restart as a refused sale.
+ */
+export class FiscalLockStateUnknownError extends Error {
+  constructor(readonly why: string) {
+    super(`Fiscal document not issued, the hard-lock state is unknown: ${why}`);
+  }
+}
+
 /** A SQLite datetime('now') value has no zone and is UTC; an ISO value carries its own. */
 function toEpochMs(value: string): number {
   const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : `${value.replace(' ', 'T')}Z`;
@@ -257,6 +274,7 @@ export class FiscalizationService {
   private readonly lockState?: () => Promise<FiscalLockState>;
   private readonly lockStateTimeoutMs: number;
   private readonly lockStateRequired: boolean;
+  private readonly now: () => Date;
   private readonly lockNoteTimeoutMs: number;
   private drain: { locked: boolean; reasonCode?: string; unknown?: boolean } = { locked: false };
   private lockNote: Promise<void> | null = null;
@@ -290,6 +308,7 @@ export class FiscalizationService {
     this.lockNoteTimeoutMs = options.lockNoteTimeoutMs ?? 15_000;
     this.lockStateTimeoutMs = options.lockStateTimeoutMs ?? 5_000;
     this.lockStateRequired = options.lockStateRequired ?? false;
+    this.now = options.now ?? (() => new Date());
   }
 
   start(): void {
@@ -512,16 +531,25 @@ export class FiscalizationService {
       lockedAt = read(HARD_LOCK_LOCKED_AT_KEY);
       lastUnlocked = read(HARD_LOCK_LAST_UNLOCKED_KEY);
     } catch {
-      throw new FiscalLockedError(undefined, 'the hard-lock state could not be read');
+      throw new FiscalLockStateUnknownError('the hard-lock state could not be read');
     }
-    // A stored start time is passed on as it is: a value that is not a date makes issue() refuse
-    // everything ("the lock has no start time"), the same as a live lock without a start.
-    if (lockedAt !== undefined) return { isLocked: true, lockedAt };
+    const nowMs = this.now().getTime();
+    // A lock row is a lock. Its start is used only when it is a plausible time (2020 or later, not
+    // ahead of the clock, as in HardLockManager); otherwise the lock has no usable start and
+    // issue() refuses everything ("the lock has no start time"), like a live lock without one.
+    if (lockedAt !== undefined) {
+      const ms = Date.parse(lockedAt);
+      const plausible = !Number.isNaN(ms) && ms >= MIN_PLAUSIBLE_LOCK_MS && ms <= nowMs + 60_000;
+      return plausible ? { isLocked: true, lockedAt } : { isLocked: true };
+    }
+    // last_unlocked is written with the TRUSTED clock (max of the local clock and a rollback floor),
+    // so it is compared with the same clock here (the `now` option; main.ts passes the trusted one).
+    // Limit: a licence that expires while the live read keeps failing is read as unlocked until the
+    // next 30 s evaluation writes locked_at (at most ~30 s).
     const unlockedMs = lastUnlocked === undefined ? Number.NaN : Date.parse(lastUnlocked);
-    const ageMs = Date.now() - unlockedMs;
+    const ageMs = nowMs - unlockedMs;
     if (Number.isNaN(unlockedMs) || ageMs > LAST_UNLOCKED_FRESH_MS || ageMs < -60_000) {
-      throw new FiscalLockedError(
-        undefined,
+      throw new FiscalLockStateUnknownError(
         'the hard-lock state is unknown (not readable and not recently seen unlocked)'
       );
     }

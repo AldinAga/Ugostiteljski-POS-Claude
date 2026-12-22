@@ -8,6 +8,7 @@ import { registerFiscalRoutes } from './fiscal-routes.js';
 import {
   FiscalizationService,
   FiscalLockedError,
+  FiscalLockStateUnknownError,
   type FiscalLockState,
 } from './fiscalization.service.js';
 import type { FiscalizationProvider } from './types.js';
@@ -41,7 +42,7 @@ const provider: FiscalizationProvider = {
 
 function setup(
   state: FiscalLockState | (() => FiscalLockState | Promise<FiscalLockState>) = locked,
-  options: { lockStateTimeoutMs?: number } = {}
+  options: { lockStateTimeoutMs?: number; now?: () => Date } = {}
 ) {
   const db = new Database(':memory:');
   runMigrations(db);
@@ -385,45 +386,100 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
-  it('failed read, no locked row, last seen unlocked an hour ago: unknown, refused', async () => {
+  // "Unknown" is its own error (a 503 try-again on the route), never the final 423 of a real lock.
+  it('failed read, no locked row, last seen unlocked an hour ago: unknown, not issued', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
     storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(60));
-    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
     expect(docCount(db)).toBe(0);
     db.close();
   });
 
-  it('failed read and neither row (a fresh or restored database): unknown, refused', async () => {
+  it('failed read and neither row (a fresh or restored database): unknown, not issued', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
     seedOrder(db, 'o-1');
-    await expect(service.issue(sale('o-1'))).rejects.toBeInstanceOf(FiscalLockedError);
-    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(sale('o-1'))).rejects.toBeInstanceOf(FiscalLockStateUnknownError);
+    await expect(service.issue(sale('made-up'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
     expect(docCount(db)).toBe(0);
     db.close();
   });
 
-  it('failed read, last_unlocked is not a time: unknown, refused', async () => {
+  it('failed read, last_unlocked is not a time: unknown, not issued', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
     storeKey(db, 'hard_lock_last_unlocked_at', 'garbage');
-    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
     db.close();
   });
 
-  it('failed read, last_unlocked dated in the future: unknown, refused', async () => {
+  it('failed read, last_unlocked dated far in the future: unknown, not issued', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
     storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(-30));
-    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
     db.close();
   });
 
-  it('failed read, locked row that is not a date: no usable start, everything refused', async () => {
+  it('failed read and an unreadable local_config (table gone): unknown, not issued', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
-    storeLock(db, 'garbage');
-    storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(1));
-    seedOrder(db, 'o-1');
-    await expect(service.issue(sale('o-1'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.exec('DROP TABLE local_config');
+    await expect(service.issue(sale('brand-new'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
     db.close();
   });
+
+  // The freshness limit is 10 minutes, measured against the clock the service was given (the
+  // trusted clock in main.ts), not against Date.now().
+  const FIXED_NOW = Date.UTC(2027, 5, 1, 12, 0, 0);
+  const at = (msBefore: number) => new Date(FIXED_NOW - msBefore).toISOString();
+  const fixedClock = { now: () => new Date(FIXED_NOW), lockStateTimeoutMs: 20 };
+
+  it('last seen unlocked 9:59 before the injected clock: still unlocked; 10:01: unknown', async () => {
+    const fresh = setup(hangs, fixedClock);
+    storeKey(fresh.db, 'hard_lock_last_unlocked_at', at(9 * 60_000 + 59_000));
+    expect((await fresh.service.issue(sale('brand-new'))).status).toBe('succeeded');
+    fresh.db.close();
+
+    const stale = setup(hangs, fixedClock);
+    storeKey(stale.db, 'hard_lock_last_unlocked_at', at(10 * 60_000 + 1_000));
+    await expect(stale.service.issue(sale('brand-new'))).rejects.toBeInstanceOf(
+      FiscalLockStateUnknownError
+    );
+    stale.db.close();
+  });
+
+  it('a trusted clock ahead of the local one: last_unlocked 5 min "in the future" by Date.now() is fine', async () => {
+    // FIXED_NOW (2027) is far ahead of the real clock; the row is 1 minute old by the given clock.
+    // Compared with Date.now() it would be a year in the future and be treated as unknown.
+    const { db, service } = setup(hangs, fixedClock);
+    storeKey(db, 'hard_lock_last_unlocked_at', at(60_000));
+    expect((await service.issue(sale('brand-new'))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it.each([
+    ['not a date', 'garbage'],
+    ['ahead of the clock (2099)', '2099-01-01T00:00:00.000Z'],
+    ['before 2020', '2001-01-01T00:00:00.000Z'],
+  ])(
+    'failed read, locked row %s: locked with no usable start, everything refused',
+    async (_n, v) => {
+      const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
+      storeLock(db, v);
+      storeKey(db, 'hard_lock_last_unlocked_at', minutesAgo(1));
+      seedOrder(db, 'o-1');
+      await expect(service.issue(sale('o-1'))).rejects.toBeInstanceOf(FiscalLockedError);
+      expect(docCount(db)).toBe(0);
+      db.close();
+    }
+  );
 
   it('failed read, the lock row wins over a recent last_unlocked row', async () => {
     const { db, service } = setup(hangs, { lockStateTimeoutMs: 20 });
@@ -517,6 +573,38 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     const { db, service } = setup({ isLocked: false });
     expect((await service.issue(sale('brand-new'))).status).toBe('succeeded');
     expect((await service.issue(sale('o-2', { invoiceType: 'Advance' }))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it('the route answers 503 (try again, own error) when the lock state is unknown, never the final 423', async () => {
+    const { db, service, logger } = setup(hangs, { lockStateTimeoutMs: 20 });
+    seedOrder(db, 'o-1');
+    const app = Fastify();
+    app.addHook('onRequest', async (request) => {
+      (request as any).tenantId = 't';
+      (request as any).locationId = 'l';
+    });
+    registerFiscalRoutes(
+      app,
+      service,
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: makeKeyPair().publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
+    );
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      payload: sale('o-1', { tenantId: undefined, locationId: undefined }),
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.headers['retry-after']).toBe('5');
+    expect(res.json()).toMatchObject({ error: 'LockStateUnknown', retryAfter: 5 });
+    expect(docCount(db)).toBe(0);
+    await app.close();
     db.close();
   });
 

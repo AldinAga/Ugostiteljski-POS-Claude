@@ -20,10 +20,16 @@ export function fiscalLockState(manager: LockManagerLike): () => Promise<FiscalL
  * always wired in and a service without it refuses. A test builds the service from this function
  * and proves the behaviour, so dropping either option is caught by what the service does.
  */
-export function fiscalServiceOptions(manager: LockManagerLike, production: boolean) {
+export function fiscalServiceOptions(
+  manager: LockManagerLike,
+  production: boolean,
+  now: () => Date
+) {
   return {
     production,
     lockState: fiscalLockState(manager),
     lockStateRequired: true,
+    // The same (trusted) clock the hard lock writes hard_lock_last_unlocked_at with.
+    now,
   };
 }
