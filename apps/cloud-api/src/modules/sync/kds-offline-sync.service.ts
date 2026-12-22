@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
@@ -127,13 +128,32 @@ export class KdsOfflineSyncService {
           schema.productionTickets,
           eq(schema.productionTicketItems.productionTicketId, schema.productionTickets.id)
         )
-        .where(eq(schema.productionTicketItems.sourceOrderItemId, orderItemId))
+        .where(
+          and(
+            eq(schema.productionTicketItems.sourceOrderItemId, orderItemId),
+            // Tenant and location on the ticket itself, not only on the order we looked up first.
+            eq(schema.productionTickets.tenantId, tenantId),
+            eq(schema.productionTickets.locationId, deviceLocationId)
+          )
+        )
         .limit(1);
       return row as { status: string; ticketOrderId: string } | undefined;
     };
 
     const item = await read();
-    if (!item || item.ticketOrderId !== orderId) return notFound;
+    if (!item) {
+      // The order is on the cloud, but its kitchen ticket is not yet: the order.sent_to_kitchen
+      // event has not been applied (or is still in flight). Answering rejected would lose a real
+      // bump for good, so this is a retry (503); a line that is not on that order at all is final.
+      const [line] = await this.db
+        .select({ id: schema.orderItems.id })
+        .from(schema.orderItems)
+        .where(and(eq(schema.orderItems.id, orderItemId), eq(schema.orderItems.orderId, orderId)))
+        .limit(1);
+      if (line) throw new ServiceUnavailableException('kds_ticket_not_ready');
+      return notFound;
+    }
+    if (item.ticketOrderId !== orderId) return notFound;
     if (item.status === 'cancelled') {
       return { status: 'rejected', reason: 'item_cancelled', snapshotRequired: true };
     }

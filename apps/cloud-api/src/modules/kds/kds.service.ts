@@ -784,10 +784,21 @@ export class KdsService {
       const itemSet: Record<string, unknown> = { status: toStatus, updatedAt: now };
       if (toStatus === 'preparing') itemSet.startedAt = now;
       if (toStatus === 'ready') itemSet.readyAt = now;
-      await tx
+      // Claim, don't check-then-write: the UPDATE is conditional on the status we validated the
+      // transition against, so a concurrent cancel/recall/bump cannot be overwritten by this one.
+      const claimed = await tx
         .update(schema.productionTicketItems)
         .set(itemSet)
-        .where(eq(schema.productionTicketItems.id, ticketItem.id));
+        .where(
+          and(
+            eq(schema.productionTicketItems.id, ticketItem.id),
+            eq(schema.productionTicketItems.status, current as any)
+          )
+        )
+        .returning({ id: schema.productionTicketItems.id });
+      if (claimed.length === 0) {
+        throw new ConflictException('Stavka je u međuvremenu promenjena, pokušajte ponovo');
+      }
 
       // Mirror na order_items (POS-facing vidljivost) — POS ekrani i dalje
       // čitaju ovaj status, nepromenjeno.

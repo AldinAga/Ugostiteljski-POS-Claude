@@ -152,6 +152,62 @@ describe('kds.item.bumped.offline (Postgres)', () => {
     expect(await itemStatus(s.itemId)).toBe('preparing');
   });
 
+  it('a replay of an old eventId after a recall does NOT move the item forward again', async () => {
+    const s = await seed();
+    const e = event(s, { toStatus: 'ready' });
+    await sync.ingestEvent(s.tenantId, DEV1, e, s.locationId);
+    expect(await itemStatus(s.itemId)).toBe('ready');
+    // The cloud recalls the item (ready -> preparing), then the gateway resends the old event.
+    await db
+      .update(schema.productionTicketItems)
+      .set({ status: 'preparing' })
+      .where(eq(schema.productionTicketItems.sourceOrderItemId, s.itemId));
+    const again = await sync.ingestEvent(s.tenantId, DEV1, e, s.locationId);
+    expect(again.status).toBe('duplicate');
+    expect(await itemStatus(s.itemId)).toBe('preparing');
+  });
+
+  it('the kitchen ticket is not on the cloud yet: 503 (retry), not a lost bump, nothing recorded', async () => {
+    const s = await seed();
+    await db
+      .delete(schema.productionTicketItems)
+      .where(eq(schema.productionTicketItems.sourceOrderItemId, s.itemId));
+    const e = event(s);
+    await expect(sync.ingestEvent(s.tenantId, DEV1, e, s.locationId)).rejects.toMatchObject({
+      status: 503,
+    });
+    const inbox = await db
+      .select()
+      .from(schema.syncInboxEvents)
+      .where(eq(schema.syncInboxEvents.eventId, e.eventId));
+    expect(inbox).toHaveLength(0);
+  });
+
+  it('a closed order that cannot take the bump: ignored transition_not_allowed, audited', async () => {
+    const s = await seed();
+    await db.update(schema.orders).set({ status: 'closed' }).where(eq(schema.orders.id, s.orderId));
+    const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+    expect(res).toMatchObject({
+      status: 'ignored',
+      reason: 'transition_not_allowed',
+      snapshotRequired: true,
+    });
+    expect(await itemStatus(s.itemId)).toBe('queued');
+    const audit = await db
+      .select({ action: schema.auditLogs.action })
+      .from(schema.auditLogs)
+      .where(eq(schema.auditLogs.tenantId, s.tenantId));
+    expect(audit.map((a: any) => a.action)).toContain('kds.offline_event_ignored');
+  });
+
+  it('without the KDS handler wired the answer is 503 (retried), never a silent accept', async () => {
+    const s = await seed();
+    const bare = new SyncService(db, null as any, null as any, null as any, null as any);
+    await expect(bare.ingestEvent(s.tenantId, DEV1, event(s), s.locationId)).rejects.toMatchObject({
+      status: 503,
+    });
+  });
+
   it('a different eventId for a state the cloud already holds: accepted already_applied', async () => {
     const s = await seed();
     await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
@@ -195,7 +251,9 @@ describe('kds.item.bumped.offline (Postgres)', () => {
   it('an order of ANOTHER TENANT is order_not_found, indistinguishable from a missing one', async () => {
     const s = await seed();
     const other = await seed();
-    const foreign = await sync.ingestEvent(other.tenantId, DEV2, event(s), other.locationId);
+    // The authenticated tenant is the OTHER one, but the device location is s's own: only the
+    // tenant predicate can refuse this (the location check alone would let it through).
+    const foreign = await sync.ingestEvent(other.tenantId, DEV2, event(s), s.locationId);
     const missing = await sync.ingestEvent(
       other.tenantId,
       DEV2,
