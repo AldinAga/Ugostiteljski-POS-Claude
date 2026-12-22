@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { BoardOrder, BoardResponse, BumpTarget, ItemStatus } from '@/types/kds';
+import { BoardOrder, BoardResponse, BumpResponse, BumpTarget, ItemStatus } from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
 import { licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
@@ -29,6 +29,12 @@ interface KDSState {
   bumpingIds: string[];
   /** Bump u letu: ciljni status + zadnji status koji je server javio (za rollback). */
   pendingBumps: Record<string, { to: BumpTarget; from: ItemStatus }>;
+  /**
+   * Bump koji je gateway primio u lokalni red (202): oblak ga još nema, pa stariji snimak table ne
+   * sme da vrati stavku nazad. Drži se dok tabla ne pokaže isti ili dalji status, dok stavka ne
+   * nestane iz `items` ili najviše QUEUED_BUMP_HOLD_MS.
+   */
+  queuedBumps: Record<string, { to: BumpTarget; at: number }>;
   /** Prekid komunikacije → prikaži u UI. */
   error: string | null;
   /**
@@ -79,6 +85,16 @@ function sortOrders(orders: BoardOrder[]): BoardOrder[] {
   });
 }
 
+/** How long a bump queued on the gateway overrides an older board (design 5: at most 10 min). */
+export const QUEUED_BUMP_HOLD_MS = 10 * 60_000;
+
+const STATUS_RANK: Record<ItemStatus, number> = { sent: 0, preparing: 1, ready: 2 };
+
+/** The status a gateway `noop` reports, if it is one the board can show. */
+function noopStatus(status: unknown): BumpTarget | null {
+  return status === 'preparing' || status === 'ready' ? status : null;
+}
+
 function finishBump(s: KDSState, itemId: string) {
   const pendingBumps = { ...s.pendingBumps };
   delete pendingBumps[itemId];
@@ -96,6 +112,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   lastUpdatedAt: null,
   bumpingIds: [],
   pendingBumps: {},
+  queuedBumps: {},
   error: null,
   licenceLocked: null,
   readFailed: false,
@@ -123,6 +140,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       lastUpdatedAt: null,
       bumpingIds: [],
       pendingBumps: {},
+      queuedBumps: {},
       cachedAt: null,
       readFailed: false,
     }),
@@ -154,13 +172,30 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // status, but remember what the server said so a failed bump rolls back to that, not to a
     // status captured before the snapshot.
     const pendingBumps = { ...prev.pendingBumps };
+    // A bump the gateway queued holds the same way until the board catches up. It goes first, so
+    // a later failed bump rolls back to the queued status, never below what the gateway accepted.
+    const now = Date.now();
+    const liveIds = new Set(board.orders.flatMap((o) => o.items.map((i) => i.id)));
+    const queuedBumps = Object.fromEntries(
+      Object.entries(prev.queuedBumps).filter(
+        ([id, q]) => liveIds.has(id) && now - q.at < QUEUED_BUMP_HOLD_MS
+      )
+    );
     const orders = board.orders.map((o) => ({
       ...o,
       items: o.items.map((i) => {
+        let status = i.status;
+        const queued = queuedBumps[i.id];
+        if (queued) {
+          if (STATUS_RANK[status] >= STATUS_RANK[queued.to]) delete queuedBumps[i.id];
+          else status = queued.to;
+        }
         const pending = pendingBumps[i.id];
-        if (!pending) return i;
-        pendingBumps[i.id] = { ...pending, from: i.status };
-        return { ...i, status: pending.to };
+        if (pending) {
+          pendingBumps[i.id] = { ...pending, from: status };
+          status = pending.to;
+        }
+        return status === i.status ? i : { ...i, status };
       }),
     }));
     const sorted = sortOrders(orders);
@@ -178,6 +213,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     set({
       orders: sorted,
       pendingBumps,
+      queuedBumps,
       lastUpdatedAt: Date.now(),
       stationName: board.station?.name ?? prev.stationName,
       stationCode: board.station?.code ?? prev.stationCode,
@@ -223,8 +259,9 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       ),
     }));
 
+    let res: BumpResponse | undefined;
     try {
-      await boardApi.bump(itemId, { orderId, toStatus });
+      res = await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       const lock = licenceLockOf(err);
@@ -244,6 +281,34 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
         };
       });
       set((s) => finishBump(s, itemId));
+      return;
+    }
+
+    // Site gateway answers. Neither proves the cloud accepted a write, so the licence lock stays.
+    if (res?.noop) {
+      // Already at the target or further (another screen): show what the gateway has.
+      const current = noopStatus(res.status);
+      set((s) => ({
+        ...finishBump(s, itemId),
+        orders: current
+          ? s.orders.map((o) =>
+              o.orderId === orderId
+                ? {
+                    ...o,
+                    items: o.items.map((i) => (i.id === itemId ? { ...i, status: current } : i)),
+                  }
+                : o
+            )
+          : s.orders,
+      }));
+      return;
+    }
+    if (res?.pendingSync) {
+      // 202: committed to the gateway's queue. No rollback from here on.
+      set((s) => ({
+        ...finishBump(s, itemId),
+        queuedBumps: { ...s.queuedBumps, [itemId]: { to: toStatus, at: Date.now() } },
+      }));
       return;
     }
 

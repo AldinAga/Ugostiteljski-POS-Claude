@@ -72,6 +72,16 @@ const ItemRow = memo(
               {item.slaState === 'critical' ? 'KASNI' : 'Sporo'}
             </span>
           )}
+          {item.pendingSync && (
+            // Every bump carries this for a second or two while the net works (V4): quiet text, no
+            // live region, no animation.
+            <span
+              className={styles.syncPending}
+              title="Promena je sačuvana na gateway-u i čeka slanje u oblak"
+            >
+              <span aria-hidden="true">⏱ </span>čeka oblak
+            </span>
+          )}
           <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
           <button
             className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
@@ -168,7 +178,16 @@ export const OrderCard = memo(
       >
         <header className={styles.header}>
           <div className={styles.headerLeft}>
-            <span className={styles.orderNumber}>#{order.orderNumber}</span>
+            {order.orderNumberPending ? (
+              // Local number until the cloud's arrives; the card is keyed by orderId, so the swap
+              // changes this text in place.
+              <span className={styles.orderNumber}>
+                {order.orderNumber}
+                <span className={styles.numberPending}> · čeka oblak</span>
+              </span>
+            ) : (
+              <span className={styles.orderNumber}>#{order.orderNumber}</span>
+            )}
             <span className={styles.table}>
               {order.tableName ?? `Sto ${order.guestCount ?? '?'}`}
             </span>

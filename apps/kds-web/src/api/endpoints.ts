@@ -1,5 +1,12 @@
 import { api } from './client';
-import { BoardResponse, BumpRequest, ExpoResponse, KDSStation, RecallRequest } from '@/types/kds';
+import {
+  BoardResponse,
+  BumpRequest,
+  BumpResponse,
+  ExpoResponse,
+  KDSStation,
+  RecallRequest,
+} from '@/types/kds';
 
 export interface LoginRequest {
   /** Only after the user chose one of the restaurants of a 409 tenant_choice_required. */
@@ -57,7 +64,7 @@ export const boardApi = {
 
   /** Bump stavke na stanici: sent → preparing → ready. */
   bump: (itemId: string, body: BumpRequest) =>
-    api.patch<unknown>(`/kds/items/${itemId}/bump`, body),
+    api.patch<BumpResponse | undefined>(`/kds/items/${itemId}/bump`, body),
 
   /** Recall stavke (ready → preparing) — poništi pogrešan bump (FAZA 3 §27). */
   recall: (itemId: string, body: RecallRequest) =>

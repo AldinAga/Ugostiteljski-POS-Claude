@@ -48,6 +48,10 @@ export interface BoardItem {
   elapsedSeconds: number;
   slaState: SlaState;
   modifiers: BoardItemModifier[];
+  /** Site gateway only: a local bump of this item is not yet confirmed by the cloud. */
+  pendingSync?: boolean;
+  /** Site gateway only: item revision, informational; never sent back. */
+  revision?: number;
 }
 
 export interface BoardItemModifier {
@@ -89,10 +93,26 @@ export interface BoardOrder {
   items: BoardItem[];
   /** Nedavno-ready stavke (recall lane) — vidi `ReadyBoardItem`. */
   readyItems: ReadyBoardItem[];
+  /** Site gateway only: the cloud does not know this order yet. */
+  localOnly?: boolean;
+  /** Site gateway only: true while `orderNumber` is the local `L-<n>`, until the cloud number is known. */
+  orderNumberPending?: boolean;
+}
+
+/**
+ * Optional fields the site gateway adds to the board (docs/kds-offline-gateway-design.md 2.4).
+ * Absent from the cloud and from an older gateway, which reads as `source: 'cloud'`.
+ */
+export interface BoardSyncInfo {
+  source?: 'cloud' | 'local';
+  /** When the gateway last got this station's board from the cloud (ISO); null = never. */
+  lastSyncedAt?: string | null;
+  pendingSyncCount?: number;
+  licenceLock?: 'expired' | null;
 }
 
 /** Odgovor GET /kds/board. */
-export interface BoardResponse {
+export interface BoardResponse extends BoardSyncInfo {
   station: {
     id: string;
     code: string;
@@ -110,6 +130,22 @@ export interface BumpRequest {
   toStatus: BumpTarget;
   employeeId?: string;
   expectedRevision?: number;
+}
+
+/**
+ * Body of a 2xx PATCH /kds/items/:itemId/bump from the site gateway: 202 = queued locally,
+ * 200 with `noop` = the item was already at the target or further (`status` is its current one).
+ * The cloud's own answer carries none of these fields.
+ */
+export interface BumpResponse {
+  itemId?: string;
+  orderId?: string;
+  status?: string;
+  revision?: number;
+  pendingSync?: boolean;
+  noop?: boolean;
+  source?: 'cloud' | 'local';
+  licenceLock?: 'expired' | null;
 }
 
 /** Zahtjev PATCH /kds/items/:itemId/recall (FAZA 3 §27). */

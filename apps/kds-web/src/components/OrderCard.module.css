@@ -117,6 +117,15 @@
   color: var(--color-text-primary);
 }
 
+/* Local number (L-12) until the cloud's arrives, and an item bump the cloud has not confirmed yet:
+   muted text, so a normal second-long sync does not draw the eye. */
+.numberPending,
+.syncPending {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
 .table {
   font-size: var(--font-size-lg);
   font-weight: 600;
