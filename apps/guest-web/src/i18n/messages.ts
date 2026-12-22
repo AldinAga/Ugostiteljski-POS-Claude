@@ -107,6 +107,7 @@ const sr = {
   'unavailable.body':
     'Naručivanje preko telefona trenutno nije uključeno u ovom lokalu. Obratite se osoblju, rado će vam pomoći.',
   'unavailable.order': 'Naručivanje preko telefona trenutno nije dostupno. Obratite se osoblju.',
+  'unavailable.request': 'Poziv konobara trenutno nije dostupan. Obratite se osoblju.',
   'unavailable.status': 'Status narudžbine trenutno ne možemo da prikažemo. Obratite se osoblju.',
 
   backToTop: 'Nazad na vrh',
@@ -222,6 +223,7 @@ const en: Record<MessageKey, string> = {
   'unavailable.body':
     'Ordering from your phone is not switched on at this venue at the moment. Please ask a member of staff, they will gladly help.',
   'unavailable.order': 'Ordering from your phone is not available right now. Please ask the staff.',
+  'unavailable.request': 'Calling the waiter is not available right now. Please ask the staff.',
   'unavailable.status': 'We cannot show your order status right now. Please ask a member of staff.',
 
   backToTop: 'Back to top',
@@ -339,6 +341,8 @@ const de: Record<MessageKey, string> = {
     'Das Bestellen per Smartphone ist in diesem Lokal im Moment nicht freigeschaltet. Bitte wenden Sie sich an das Personal, es hilft Ihnen gern.',
   'unavailable.order':
     'Das Bestellen per Smartphone ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
+  'unavailable.request':
+    'Den Kellner zu rufen ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
   'unavailable.status':
     'Den Bestellstatus können wir derzeit nicht anzeigen. Bitte wenden Sie sich an das Personal.',
 
