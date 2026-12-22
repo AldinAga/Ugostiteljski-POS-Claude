@@ -310,7 +310,8 @@ describe('activation through linkToCloud: a parent that answers badly is "unknow
     expect(readCloudLink(dataDir)?.deviceId).toBe('d-1'); // pairing survives
     expect(g.store.getRecord().revokedAt).toBeNull(); // a 5xx is not a revocation verdict
     expect(g.store.readSecret()?.pendingActivationCode).toBe(code);
-  });
+    // Real file work for the pairing: about 6 s on a slow machine, over vitest's 5 s default.
+  }, 30_000);
 });
 
 describe('a slow cloud', () => {

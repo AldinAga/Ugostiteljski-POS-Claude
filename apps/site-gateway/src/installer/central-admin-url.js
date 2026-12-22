@@ -135,7 +135,7 @@ export const ENV_ASSIGNMENT = /^\s*(?:export\s+)?([\w.-]+)\s*=/;
  * @returns {string}
  */
 export function existingCentralAdminUrl(envText) {
-  for (const line of envText.replace(/^﻿/, '').split(/\r?\n/)) {
+  for (const line of envText.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const assignment = ENV_ASSIGNMENT.exec(line);
     if (assignment?.[1] !== 'CENTRAL_ADMIN_URL') continue;
     const rest = line.slice(assignment[0].length).trim();
