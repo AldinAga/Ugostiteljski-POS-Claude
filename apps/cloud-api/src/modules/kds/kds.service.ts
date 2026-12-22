@@ -134,6 +134,12 @@ const OVERALL_STATE_LABELS: Record<string, string> = {
  */
 export interface ItemScope {
   locationId?: string;
+  /**
+   * The offline gateway bumped an item before the bill was paid: a PAID/closed order stays on the
+   * board while its items are in preparation (design V3), so that bump is applied. Voided and
+   * cancelled orders are still refused.
+   */
+  allowClosedOrder?: boolean;
 }
 
 @Injectable()
@@ -696,7 +702,11 @@ export class KdsService {
     tenantId: string,
     scope: ItemScope = {},
     /** quiet: no push/email side effects (expired licence: finish the work, notify nobody). */
-    opts: { quiet?: boolean } = {}
+    opts: {
+      quiet?: boolean;
+      /** Apply the state but emit no order:ready (an event the kitchen already saw locally). */
+      suppressOrderReady?: boolean;
+    } = {}
   ) {
     const toStatus = data.toStatus;
     // Populated inside the transaction only when a real transition happens,
@@ -732,7 +742,10 @@ export class KdsService {
       if (scope.locationId && order.locationId !== scope.locationId) {
         throw new NotFoundException('Narudžba nije pronađena');
       }
-      if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
+      const refused = scope.allowClosedOrder
+        ? ['voided', 'cancelled']
+        : ['closed', 'voided', 'cancelled'];
+      if (refused.includes(order.status as string)) {
         throw new BadRequestException(
           `Narudžba je ${order.status} - nije moguće bump-ovati stavke`
         );
@@ -902,7 +915,7 @@ export class KdsService {
         /* best-effort — REST response above already succeeded */
       });
     }
-    if (orderReady) {
+    if (orderReady && !opts.suppressOrderReady) {
       this.notifyOrderReady(orderReady).catch(() => {
         /* best-effort — REST response above already succeeded */
       });

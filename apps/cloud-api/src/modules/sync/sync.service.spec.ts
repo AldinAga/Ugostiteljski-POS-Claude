@@ -118,6 +118,9 @@ function makeAssertions() {
   });
 }
 
+// Captured once, before any spy: spying again in every beforeEach would wrap the previous spy.
+const REAL_APPLY_EVENT = (SyncService.prototype as any).applyEvent;
+
 describe('SyncService', () => {
   let db: any;
   let orderService: ReturnType<typeof makeOrderService>;
@@ -190,10 +193,37 @@ describe('SyncService', () => {
     assertions = makeAssertions();
     fiscalMirror = { apply: jest.fn().mockResolvedValue({ result: 'stored' }) };
     service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+    // 'test.created' stands for "an event with nothing to apply" in the dedupe tests below. A real
+    // unknown type is refused (see the unsupported-type tests), so the stub applies nothing only
+    // for that placeholder and leaves every real type on its real handler.
+    const realApply = REAL_APPLY_EVENT;
+    jest.spyOn(SyncService.prototype as any, 'applyEvent').mockImplementation(function (
+      this: SyncService,
+      ...args: any[]
+    ) {
+      if (args[2]?.eventType === 'test.created') return Promise.resolve({});
+      return realApply.apply(this, args);
+    });
     managerAssertion = (await assertions.issue(AUTHENTICATED_TENANT, MANAGER)).assertion;
     waiterAssertion = (await assertions.issue(AUTHENTICATED_TENANT, WAITER)).assertion;
     foreignAssertion = (await assertions.issue(OTHER_TENANT, FOREIGN_MANAGER)).assertion;
   });
+
+  it.each(['order.status_changed.offline', 'kds.something.new', 'nope'])(
+    'an event type with no handler (%s) is rejected, never acked as accepted',
+    async (eventType) => {
+      const insertChain = makeInsertChain([{ id: 'row-1' }]);
+      db.transaction = jest.fn(async (fn: any) =>
+        fn({ insert: () => ({ values: insertChain.values }) })
+      );
+      const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+        ...dto,
+        eventType,
+      });
+      expect(result).toMatchObject({ status: 'rejected', reason: 'unsupported_event_type' });
+      expect(result.status).not.toBe('accepted');
+    }
+  );
 
   it('accepts a new event on first delivery', async () => {
     const chain = makeInsertChain([{ id: 'row-1' }]);

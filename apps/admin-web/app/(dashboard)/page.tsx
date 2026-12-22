@@ -1,6 +1,8 @@
 'use client';
 
+import { licenceErrorText } from '@/lib/licenceError';
 import { useMemo, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import Link from 'next/link';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDailySalesReport, useEmployees, useItemSalesReport, useLocations } from '@/hooks';
@@ -83,7 +85,7 @@ export default function DashboardPage() {
     : !effectiveLocationId
       ? 'Nema lokacije'
       : salesQuery.isError
-        ? 'Greška pri učitavanju'
+        ? licenceErrorText(salesQuery.error, 'Greška pri učitavanju')
         : null;
 
   return (
@@ -143,7 +145,11 @@ export default function DashboardPage() {
         <StatCard
           title="Aktivne lokacije"
           loading={locationsQuery.isLoading}
-          unavailable={locationsQuery.isError ? 'Greška pri učitavanju' : null}
+          unavailable={
+            locationsQuery.isError
+              ? licenceErrorText(locationsQuery.error, 'Greška pri učitavanju')
+              : null
+          }
           value={String(activeLocations.length)}
           hint={`Ukupno ${locations.length}`}
         />
@@ -154,7 +160,7 @@ export default function DashboardPage() {
             !canManageUsers
               ? 'Nemate ovlašćenje tenancy.users.manage'
               : employeesQuery.isError
-                ? 'Greška pri učitavanju'
+                ? licenceErrorText(employeesQuery.error, 'Greška pri učitavanju')
                 : null
           }
           value={String(employeesQuery.data?.length ?? 0)}
@@ -184,9 +190,11 @@ export default function DashboardPage() {
                 Učitavanje…
               </p>
             ) : itemsQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati artikle.
-              </p>
+              <QueryErrorNotice error={itemsQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati artikle.
+                </p>
+              </QueryErrorNotice>
             ) : topItems.length === 0 ? (
               <p className="py-6 text-center text-gray-500 dark:text-gray-400">
                 Nema prodatih artikala u zadnjih 7 dana.
@@ -230,10 +238,12 @@ export default function DashboardPage() {
             Učitavanje…
           </p>
         ) : salesQuery.isError ? (
-          <p role="alert" className="py-8 text-center text-red-600 dark:text-red-400">
-            Nije moguće učitati prodaju
-            {salesQuery.error instanceof Error ? `: ${salesQuery.error.message}` : '.'}
-          </p>
+          <QueryErrorNotice error={salesQuery.error}>
+            <p role="alert" className="py-8 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati prodaju
+              {salesQuery.error instanceof Error ? `: ${salesQuery.error.message}` : '.'}
+            </p>
+          </QueryErrorNotice>
         ) : rows.length === 0 ? (
           <p className="py-8 text-center text-gray-500 dark:text-gray-400">
             Nema prodaje u zadnjih 7 dana.

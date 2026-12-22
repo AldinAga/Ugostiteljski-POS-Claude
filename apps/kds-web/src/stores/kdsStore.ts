@@ -50,6 +50,9 @@ interface KDSState {
    * oblačni /licence/status ne skida. Skida ga čitanje table koje gateway opet služi (useBoardSync).
    */
   licenceLockFromGateway: boolean;
+  /** Broj montiranih useBoardSync-ova: bez njih niko ne skida gateway lock, pa se 423 tada upisuje kao oblačni. */
+  stationMounts: number;
+  addStationMount: (delta: 1 | -1) => void;
   /** Raste kad 402 ili uspeh pod lockom traži da useLicenceStatus odmah ponovo pročita status. */
   licenceRecheckSeq: number;
   /** Raste sa svakim 402 lock-om: status pročitan pre njega je zastareo i ne sme da ga skine. */
@@ -167,6 +170,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   error: null,
   licenceLocked: null,
   licenceLockFromGateway: false,
+  stationMounts: 0,
+  addStationMount: (delta) => set((s) => ({ stationMounts: Math.max(0, s.stationMounts + delta) })),
   licenceRecheckSeq: 0,
   licenceLockSeq: 0,
   readFailed: false,
@@ -358,7 +363,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       }
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       const lock = licenceLockOf(err);
-      if (lock) get().lockLicence(lock, isGatewayLock(err));
+      if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
       set((s) => {
         const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
@@ -436,7 +441,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     } catch (err) {
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });
       const lock = licenceLockOf(err);
-      if (lock) get().lockLicence(lock, isGatewayLock(err));
+      if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }

@@ -413,7 +413,8 @@ export class HardLockManager {
         reason:
           'Sat gateway-a pokazuje vreme pre poslednjeg poznatog. Podesite tačno vreme. Ako je sat ' +
           'ranije bio pomeran unapred, kasa se otključava kad stvarno vreme stigne do tog trenutka ' +
-          'ili kad Centralni admin izda novu licencu; inače se obratite podršci.',
+          'ili kad preuzme novu licencu od Centralnog admina (za to kasa mora da ima internet ' +
+          'vezu); inače se obratite podršci.',
       };
     }
     const offline = licence.centralAdminReachable === false;

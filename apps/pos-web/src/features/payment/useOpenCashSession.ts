@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '@/api/client';
 import { extractErrorMessage } from '@/utils/errors';
+import { licenceLockOf } from '@/utils/licenceLock';
 
 /** One row of GET /payments/cash-sessions (PaymentController.paginate envelope). */
 interface CashSessionRow {
@@ -28,6 +29,13 @@ export function isCashBlocked(state: CashSessionState): boolean {
 }
 
 function lookupFailureReason(error: unknown): string {
+  // A locked licence refuses the shift lookup. Current cloud-api lets a suspended or expired
+  // licence read this route (so a 402 here means no licence at all, or an older server), and the
+  // generic lock text promises that an open bill can be paid, which this answer cannot back.
+  // Say only what is known: the shift could not be checked because of the licence.
+  if (licenceLockOf(error)) {
+    return 'Smena se ne može proveriti jer licenca nije aktivna. Obratite se menadžeru, pa pritisnite „Proveri ponovo”.';
+  }
   const status = (error as { response?: { status?: number } } | null)?.response?.status;
   if (status === 403) {
     return 'Nemate dozvolu da proverite smenu. Pozovite menadžera ili pritisnite „Proveri ponovo”.';

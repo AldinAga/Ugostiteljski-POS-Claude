@@ -66,7 +66,8 @@ export interface CloudProxyOptions {
     /**
      * How long a forwarded bump may take. Longer than the board's: the cloud may well apply a bump
      * slowly, and a gateway that gives up first can only say "result unknown" for a bump that did
-     * happen. The timeout is never reported as a refusal.
+     * happen. The timeout is never reported as a refusal. Default 8 s: kds-web gives the gateway 10 s
+     * (gatewayClient.ts), so the gateway must answer first or the screen sees its own timeout.
      */
     cloudBumpTimeoutMs?: number;
   };
@@ -282,7 +283,7 @@ export async function registerCloudProxy(
     if (options.localKds) {
       const {
         cloudBoardTimeoutMs = 2500,
-        cloudBumpTimeoutMs = 10_000,
+        cloudBumpTimeoutMs = 8_000,
         ...kdsDeps
       } = options.localKds;
       const callCloud = async (
