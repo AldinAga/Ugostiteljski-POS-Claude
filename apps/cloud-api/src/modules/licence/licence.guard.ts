@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
+import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
 import { LicenceStateService } from './licence-state.service';
 import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
 
@@ -66,6 +67,15 @@ export class LicenceGuard implements CanActivate {
       );
     }
     if (licence.state === 'EXPIRED') {
+      // Read/finish routes carry @AllowLapsedLicence: the kitchen and the till keep seeing (and
+      // finishing) what was opened while the licence was valid. NONE never gets here: a
+      // restaurant that never had a licence has nothing to finish.
+      // Handler only: a marker on a class would open every route of the controller.
+      const lapsedOk = this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler());
+      if (lapsedOk) {
+        request.licence = licence;
+        return true;
+      }
       throw new HttpException(
         {
           statusCode: HttpStatus.PAYMENT_REQUIRED,

@@ -14,6 +14,7 @@ import {
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { OrderService } from './order.service';
@@ -62,6 +63,7 @@ export class OrderController {
   }
 
   @Get()
+  @AllowLapsedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Listaj narudžbe za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista narudžbi' })
@@ -77,6 +79,7 @@ export class OrderController {
   // unchanged. Mark it only together with a table-scoped check if guest-web ever
   // needs it (guest-allowed-routes.spec.ts will demand the marker).
   @Get(':id')
+  @AllowLapsedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
   @ApiResponse({ status: 200, description: 'Detalj narudžbe' })
@@ -91,6 +94,7 @@ export class OrderController {
   // Split by items: what each line is worth, what is paid on it and what is left. Same
   // permission as reading the bill itself; staff only (a guest token is refused like :id above).
   @Get(':id/item-balances')
+  @AllowLapsedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Stanje plaćanja po stavkama računa (podela po stavkama)' })
   @ApiResponse({

@@ -278,6 +278,8 @@ export class KdsService {
     stationId: string;
     tenantId: string;
     businessDate?: string;
+    /** true while the licence is EXPIRED: read the board without claiming SLA alerts. */
+    readOnly?: boolean;
   }) {
     const station = await this.findStation(params.stationId, params.tenantId);
     if (station.locationId !== params.locationId) {
@@ -505,7 +507,13 @@ export class KdsService {
     // Best-effort — claimAndRaiseCriticalCrossings swallows its own errors,
     // but the catch is defensive against a future change there. A board read
     // must never fail because the alerting pipeline did.
-    await this.claimAndRaiseCriticalCrossings(criticalCandidates, params.tenantId).catch(() => {});
+    // An EXPIRED licence keeps the board readable but must stay a pure read: no claim (a write)
+    // and no push/email from a lapsed restaurant.
+    if (!params.readOnly) {
+      await this.claimAndRaiseCriticalCrossings(criticalCandidates, params.tenantId).catch(
+        () => {}
+      );
+    }
 
     return {
       station: {

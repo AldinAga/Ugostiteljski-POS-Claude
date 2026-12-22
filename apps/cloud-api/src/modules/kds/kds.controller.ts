@@ -12,6 +12,7 @@ import {
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { KdsService } from './kds.service';
 import {
   BoardQueryDto,
@@ -88,6 +89,7 @@ export class KdsController {
   // ---------------------------------------------------------------------------
 
   @Get('stations')
+  @AllowLapsedLicence()
   @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Lista kuhinjskih stanica za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista stanica' })
@@ -124,6 +126,7 @@ export class KdsController {
   // ---------------------------------------------------------------------------
 
   @Get('board')
+  @AllowLapsedLicence()
   @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'KDS board za stanicu' })
   @ApiResponse({ status: 200, description: 'Board sa aktivnim narudžbama' })
@@ -133,10 +136,12 @@ export class KdsController {
       stationId: query.stationId,
       businessDate: query.businessDate,
       tenantId: this.tenantOf(request),
+      readOnly: request.licence?.state === 'EXPIRED',
     });
   }
 
   @Get('expo')
+  @AllowLapsedLicence()
   @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Expo — agregirano stanje svih stanica po narudžbini (FAZA 3 §52-56)' })
   @ApiResponse({
@@ -153,6 +158,7 @@ export class KdsController {
   }
 
   @Get('items')
+  @AllowLapsedLicence()
   @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Lista stavki na stanici' })
   @ApiResponse({ status: 200, description: 'Lista stavki' })

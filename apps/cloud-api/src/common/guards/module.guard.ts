@@ -11,6 +11,7 @@ import type { ModuleKey } from '@pos/module-registry';
 import * as schema from '../../database/schema';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { MODULE_KEY } from './module.decorator';
+import { ALLOW_LAPSED_LICENCE_KEY } from './lapsed-licence.decorator';
 import { collectDependencyChain, findLicenceBlock, findOverrideBlock } from './module-access';
 
 /**
@@ -88,7 +89,7 @@ export class ModuleGuard implements CanActivate {
     if (skip) return true;
 
     const request = context.switchToHttp().getRequest();
-    const licence = request.licence as { modules: ReadonlySet<string> } | undefined;
+    const licence = request.licence as { state?: string; modules: ReadonlySet<string> } | undefined;
 
     if (!licence) {
       // Should not happen: LicenceGuard runs first and would already have thrown if the
@@ -100,7 +101,13 @@ export class ModuleGuard implements CanActivate {
 
     // Tier 4: CENTRAL LICENCE (+ tier 6 MODULE DEPENDENCIES: every module in the transitive
     // chain, including the target, must be on the licence Centralni admin granted).
-    const unlicensed = findLicenceBlock(chain, licence.modules);
+    // An EXPIRED licence carries no modules, so a route marked @AllowLapsedLicence (which
+    // LicenceGuard already let through) skips this tier. Both conditions are required: the marker
+    // never helps a VALID licence, and EXPIRED alone never reaches here without the marker.
+    const lapsedPass =
+      licence.state === 'EXPIRED' &&
+      this.reflector.get<boolean>(ALLOW_LAPSED_LICENCE_KEY, context.getHandler()) === true;
+    const unlicensed = lapsedPass ? undefined : findLicenceBlock(chain, licence.modules);
     if (unlicensed) {
       throw new ForbiddenException(
         unlicensed === requiredModule
