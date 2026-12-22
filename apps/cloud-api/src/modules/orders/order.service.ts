@@ -6,6 +6,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { licenceRefusal } from '../licence/licence-refusal';
+import type { RequestLicence } from '../licence/licence-state.service';
 import { Inject, Optional } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
@@ -849,9 +850,12 @@ export class OrderService {
        * move, so nothing new starts. Checked in the transaction against the row, not the caller.
        */
       lapsedFinish?: boolean;
+      /** The licence behind lapsedFinish, so the 402 names the real reason (expired vs blocked). */
+      licence?: Pick<RequestLicence, 'state' | 'reason'>;
     }
   ) {
-    const { tenantId, employeeId, note, expectedRevision, forceClose, lapsedFinish } = opts;
+    const { tenantId, employeeId, note, expectedRevision, forceClose, lapsedFinish, licence } =
+      opts;
     if (!OrderService.VALID_ORDER_STATUSES.has(toStatus)) {
       throw new BadRequestException(`Nepoznat status narudžbe: ${toStatus}`);
     }
@@ -877,7 +881,7 @@ export class OrderService {
         // forceClose would close an unpaid bill without any money: after an expiry a bill is closed
         // only by being paid in full (the claim in closeOrderIfFullyPaid).
         // draft was never started: finishing it would start new work.
-        throw licenceRefusal({ state: 'EXPIRED', reason: 'expired' });
+        throw licenceRefusal(licence ?? { state: 'EXPIRED', reason: 'expired' });
       }
       const allowed = OrderService.ALLOWED_TRANSITIONS[fromStatus];
       if (!allowed || !allowed.has(toStatus)) {
@@ -1435,15 +1439,17 @@ export class OrderService {
       forceClose?: { reason: string };
       /** Set while the licence is genuinely expired: see changeStatus. */
       lapsedFinish?: boolean;
+      licence?: Pick<RequestLicence, 'state' | 'reason'>;
     }
   ) {
-    const { tenantId, employeeId, expectedRevision, forceClose, lapsedFinish } = opts;
+    const { tenantId, employeeId, expectedRevision, forceClose, lapsedFinish, licence } = opts;
     return this.changeStatus(orderId, 'closed', {
       tenantId,
       employeeId,
       expectedRevision,
       forceClose,
       lapsedFinish,
+      licence,
     });
   }
 

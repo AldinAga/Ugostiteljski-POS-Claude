@@ -21,6 +21,22 @@ describe('PaymentController.capturePayment under a licence', () => {
     expect((await run(undefined))[0].lapsedFinish).toBe(false);
   });
 
+  it("also flags it under the parent's cancelled 'none' (the till set passes it as NONE)", async () => {
+    expect((await run('NONE'))[0].lapsedFinish).toBe(true);
+  });
+
+  it('hands the real licence to the service so a block is not reported as an expiry', async () => {
+    const payments = { capturePayment: jest.fn(async () => ({})) };
+    const controller = new PaymentController(payments as any);
+    const licence = { state: 'EXPIRED', reason: 'suspended' };
+    await controller.capturePayment({ orderId: 'o1', amountMinor: 100 } as any, {
+      tenantId: 't1',
+      headers: {},
+      licence,
+    });
+    expect((payments.capturePayment.mock.calls[0] as any)[0].licence).toBe(licence);
+  });
+
   it('still takes the tenant from the request and pins enforceRemaining', async () => {
     const [arg] = await run('EXPIRED');
     expect(arg.tenantId).toBe('t1');

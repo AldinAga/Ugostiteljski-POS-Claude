@@ -11,7 +11,17 @@ describe('OrderController.changeStatus under an expired licence', () => {
   const req = (state: string) => ({
     tenantId: 't1',
     employeeId: 'e1',
-    licence: { state },
+    // A real EXPIRED licence always carries its reason (resolveLicence); a genuine expiry says so.
+    licence: { state, reason: state === 'EXPIRED' ? 'expired' : undefined },
+  });
+
+  it('a suspension is refused as licence_blocked/suspended, not as an expiry', async () => {
+    const { controller } = make();
+    const request = { ...req('EXPIRED'), licence: { state: 'EXPIRED', reason: 'suspended' } };
+    const err: any = await controller
+      .changeStatus('o1', { status: 'sent' } as any, request)
+      .catch((e: any) => e);
+    expect(err.getResponse()).toMatchObject({ code: 'licence_blocked', reason: 'suspended' });
   });
 
   it.each(['sent', 'open', 'draft', 'cancelled', 'voided'])(
@@ -46,6 +56,7 @@ describe('OrderController.changeStatus under an expired licence', () => {
   it('close tells the service it is a lapsed finish only under EXPIRED', async () => {
     for (const [state, expected] of [
       ['EXPIRED', true],
+      ['NONE', true],
       ['VALID', false],
       ['GRACE', false],
     ] as const) {

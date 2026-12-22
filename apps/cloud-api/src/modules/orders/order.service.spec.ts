@@ -1778,7 +1778,7 @@ describe('OrderService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('lapsedFinish: an open bill can be closed but never sent to the kitchen', async () => {
+    it('lapsedFinish: an open bill (items never sent) cannot be sent to the kitchen (402), nothing written', async () => {
       const tx = makeTx();
       tx.orderRow.status = 'open';
       db = makeDb(tx);
@@ -1788,6 +1788,22 @@ describe('OrderService', () => {
         .catch((e) => e);
       expect(err.getStatus()).toBe(402);
       expect(tx.update).not.toHaveBeenCalled();
+    });
+
+    it('lapsedFinish: under a suspension the refusal says licence_blocked/suspended, not an expiry', async () => {
+      const tx = makeTx();
+      tx.orderRow.status = 'draft';
+      db = makeDb(tx);
+      service = new OrderService(db);
+      const err: any = await service
+        .changeStatus('order-1', 'sent', {
+          tenantId: 't1',
+          lapsedFinish: true,
+          licence: { state: 'EXPIRED', reason: 'suspended' },
+        })
+        .catch((e) => e);
+      expect(err.getStatus()).toBe(402);
+      expect(err.getResponse()).toMatchObject({ code: 'licence_blocked', reason: 'suspended' });
     });
 
     it.each(['draft'])(
