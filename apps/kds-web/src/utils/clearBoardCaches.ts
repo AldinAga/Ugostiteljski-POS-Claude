@@ -7,8 +7,19 @@ export const BOARD_CACHE_PREFIX = 'kds_board_cache:';
  */
 export const KDS_API_CACHE_NAME = 'kds-session-api-v2';
 
+let dropInMemory: (() => void) | null = null;
+
+/**
+ * What lives only in memory and goes with the saved boards (kdsStore's gateway queue). Registered
+ * by the store, because this leaf module must not import it.
+ */
+export function onBoardCachesCleared(fn: () => void): void {
+  dropInMemory = fn;
+}
+
 /** Drop every saved board (only our prefix and our SW cache; the till shares this origin). */
 export function clearBoardCaches(): void {
+  dropInMemory?.();
   try {
     for (const k of Object.keys(localStorage)) {
       if (k.startsWith(BOARD_CACHE_PREFIX)) localStorage.removeItem(k);

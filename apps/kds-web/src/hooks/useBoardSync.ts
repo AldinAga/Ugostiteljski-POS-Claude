@@ -157,6 +157,15 @@ export function useBoardSync(): { readRefused: boolean } {
     wasBlocked.current = blocked;
   }, [blocked, active, fetchBoard]);
 
+  // A bump with an unknown result (504) asks for one read now; the read itself never asks again.
+  const refreshSeq = useKDSStore((s) => s.boardRefreshSeq);
+  const seenRefreshSeq = useRef(refreshSeq);
+  useEffect(() => {
+    if (refreshSeq === seenRefreshSeq.current) return;
+    seenRefreshSeq.current = refreshSeq;
+    if (active) void fetchBoard();
+  }, [refreshSeq, active, fetchBoard]);
+
   // Reaguj na WS poruke i lokalne board promjene.
   useEffect(() => {
     let refetchTimer: ReturnType<typeof setTimeout> | null = null;

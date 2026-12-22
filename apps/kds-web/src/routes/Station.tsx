@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useKDSStore } from '@/stores/kdsStore';
+import { BUMP_UNKNOWN_NOTICE_MS, useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useBoardSync } from '@/hooks/useBoardSync';
 import { useFullscreen } from '@/hooks/useFullscreen';
@@ -32,6 +32,7 @@ export function Station() {
   const lastUpdatedAt = useKDSStore((s) => s.lastUpdatedAt);
   const cachedAt = useKDSStore((s) => s.cachedAt);
   const licenceLocked = useKDSStore((s) => s.licenceLocked);
+  const bumpOutcomeUnknownAt = useKDSStore((s) => s.bumpOutcomeUnknownAt);
   // When the server's elapsed times were taken: the live sync, or the saved snapshot after a restart.
   const elapsedBase = lastUpdatedAt ?? cachedAt;
 
@@ -152,6 +153,12 @@ export function Station() {
           </>
         )}
         {error && <span className={styles.errorText}>{error}</span>}
+        {/* Always mounted, so the polite announcement is read; quiet text, no alarm (504 result unknown). */}
+        <span className={styles.summaryItem} aria-live="polite">
+          {bumpOutcomeUnknownAt !== null && now - bumpOutcomeUnknownAt < BUMP_UNKNOWN_NOTICE_MS
+            ? 'Ishod nije poznat, osvežavamo'
+            : ''}
+        </span>
         {/* Orders stay on screen while offline; this tells the kitchen how old they are. */}
         {!blocked && !isConnected && lastUpdatedAt !== null && (
           <span className={styles.errorText} role="status">

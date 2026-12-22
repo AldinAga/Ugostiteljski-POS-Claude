@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { QUEUED_BUMP_HOLD_MS, useKDSStore } from '@/stores/kdsStore';
+import { BUMP_UNKNOWN_NOTICE_MS, QUEUED_BUMP_HOLD_MS, useKDSStore } from '@/stores/kdsStore';
+import { clearBoardCaches } from '@/utils/clearBoardCaches';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { boardApi } from '@/api/endpoints';
-import type { BoardItem, BoardOrder, BoardResponse, ItemStatus } from '@/types/kds';
+import type { BoardItem, BoardOrder, BoardResponse, BumpResponse, ItemStatus } from '@/types/kds';
 
 // KDS bez neta (docs/kds-offline-gateway-design.md 2.4, 2.6, 5): the site gateway queues every
 // bump locally (202), answers a repeated one with 200 noop, and serves a board with optional
@@ -81,6 +82,10 @@ beforeEach(() => {
     licenceLocked: null,
     licenceRecheckSeq: 0,
     licenceLockSeq: 0,
+    boardRefreshSeq: 0,
+    bumpOutcomeUnknownAt: null,
+    error: null,
+    readFailed: false,
     isConnected: true,
   } as never);
   useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
@@ -189,7 +194,7 @@ describe('bump kroz lokalni red gateway-a', () => {
     ['400', { response: { status: 400, data: { code: 'KDS_TRANSITION_NOT_ALLOWED' } } }],
     ['404', { response: { status: 404, data: { code: 'KDS_ITEM_NOT_FOUND' } } }],
     ['409', { response: { status: 409, data: { code: 'KDS_ORDER_CANCELLED' } } }],
-    ['423', { response: { status: 423, data: { reasonCode: 'ENTITLEMENT_SUSPENDED' } } }],
+    // 423 is a licence block now (empties the board): see hooks/licenceLock.test.tsx.
     ['500', { response: { status: 500, data: { code: 'KDS_LOCAL_WRITE_FAILED' } } }],
     ['mreža', new Error('Network Error')],
   ])(
@@ -224,6 +229,104 @@ describe('bump kroz lokalni red gateway-a', () => {
 
     useKDSStore.getState().clearStation();
     expect(useKDSStore.getState().queuedBumps).toEqual({});
+  });
+
+  it.each(['blocked', 'none'] as const)(
+    'a hard lock (%s) drops queued bumps, so a lifted lock does not bring an old status back',
+    async (lock) => {
+      useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+      bump.mockResolvedValue(queued);
+      await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+
+      useKDSStore.getState().lockLicence(lock);
+      expect(useKDSStore.getState().queuedBumps).toEqual({});
+
+      useKDSStore.getState().setLicenceLocked(null);
+      useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+      expect(statusOf('i1')).toBe('sent');
+    }
+  );
+
+  it('a real expiry keeps queued bumps (the kitchen keeps working)', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockResolvedValue(queued);
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    useKDSStore.getState().lockLicence('expired');
+    expect(Object.keys(useKDSStore.getState().queuedBumps)).toEqual(['i1']);
+  });
+
+  it('a 202 that lands after a hard lock does not queue anything', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    let answer!: (v: BumpResponse) => void;
+    bump.mockReturnValue(new Promise<BumpResponse>((resolve) => (answer = resolve)));
+    const pending = useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    useKDSStore.getState().lockLicence('blocked');
+    answer(queued);
+    await pending;
+    expect(useKDSStore.getState().queuedBumps).toEqual({});
+  });
+
+  it('clearBoardCaches (sign-out, unpair, rejection) drops queued bumps too', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockResolvedValue(queued);
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    clearBoardCaches();
+    expect(useKDSStore.getState().queuedBumps).toEqual({});
+  });
+});
+
+describe('504 KDS_BUMP_RESULT_UNKNOWN (sent, no answer from the cloud)', () => {
+  const unknown = {
+    response: {
+      status: 504,
+      data: { statusCode: 504, code: 'KDS_BUMP_RESULT_UNKNOWN', refreshBoard: true },
+    },
+  };
+
+  it('asks for one board refresh, leaves the item to it, and raises no outage or lock', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockRejectedValue(unknown);
+
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    const st = useKDSStore.getState();
+    expect(st.boardRefreshSeq).toBe(1);
+    expect(st.bumpOutcomeUnknownAt).not.toBeNull();
+    expect(st.bumpingIds).toEqual([]);
+    expect(st.pendingBumps).toEqual({});
+    expect(st.queuedBumps).toEqual({});
+    expect(st.error).toBeNull();
+    expect(st.readFailed).toBe(false);
+    expect(st.licenceLocked).toBeNull();
+    // Not rolled back blindly: whatever the refreshed board says wins, either way.
+    expect(statusOf('i1')).toBe('preparing');
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    expect(statusOf('i1')).toBe('sent');
+  });
+
+  it('any other 504 is an ordinary failure: rolled back, no refresh asked', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockRejectedValue({ response: { status: 504, data: {} } });
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    expect(statusOf('i1')).toBe('sent');
+    expect(useKDSStore.getState().boardRefreshSeq).toBe(0);
+    expect(useKDSStore.getState().bumpOutcomeUnknownAt).toBeNull();
+  });
+
+  it('shows a short polite notice, then lets it go', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(5_000_000);
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
+    bump.mockRejectedValue(unknown);
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+
+    const { unmount } = renderStation();
+    const notice = screen.getByText('Ishod nije poznat, osvežavamo');
+    expect(notice.closest('[aria-live="polite"]')).not.toBeNull();
+    expect(notice.closest('[role="alert"]')).toBeNull();
+    unmount();
+
+    now.mockReturnValue(5_000_000 + BUMP_UNKNOWN_NOTICE_MS);
+    renderStation();
+    expect(screen.queryByText('Ishod nije poznat, osvežavamo')).not.toBeInTheDocument();
   });
 });
 
@@ -302,5 +405,113 @@ describe('lokalni broj narudžbe (V2) i neusklađena stavka', () => {
     renderStation();
     const mark = screen.getByText('čeka oblak');
     expect(mark.closest('[data-recallable]')).toHaveTextContent('Jelo r1');
+  });
+});
+
+describe('stavka bez stanice (unrouted)', () => {
+  it('says so in text on the row, and only on that row', () => {
+    useKDSStore
+      .getState()
+      .setBoard(
+        board(
+          order('o-a', [
+            item('i1', 'sent', { kitchenStation: null, unrouted: true }),
+            item('i2', 'sent'),
+          ])
+        )
+      );
+    renderStation();
+    const marks = screen.getAllByText('Bez stanice');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]!.closest('[data-status]')).toHaveTextContent('Jelo i1');
+  });
+
+  it('a ready unrouted item says so too', () => {
+    const ready = { ...item('r1', 'sent', { kitchenStation: null, unrouted: true }) };
+    useKDSStore.getState().setBoard(
+      board(
+        order('o-a', [item('i2', 'preparing')], {
+          readyItems: [{ ...ready, status: 'ready', readyAt: null }],
+        })
+      )
+    );
+    renderStation();
+    expect(screen.getByText('Bez stanice').closest('[data-recallable]')).toHaveTextContent(
+      'Jelo r1'
+    );
+  });
+
+  it('bumps like any other item', async () => {
+    useKDSStore
+      .getState()
+      .setBoard(
+        board(order('o-a', [item('i1', 'sent', { kitchenStation: null, unrouted: true })]))
+      );
+    bump.mockResolvedValue(undefined);
+    renderStation();
+    await act(async () => screen.getByRole('button', { name: 'Start stavku Jelo i1' }).click());
+    expect(bump).toHaveBeenCalledWith('i1', { orderId: 'o-a', toStatus: 'preparing' });
+    expect(statusOf('i1')).toBe('preparing');
+  });
+
+  it('a cloud item (no unrouted field) has no mark', () => {
+    useKDSStore.getState().setBoard(board(order('o-a', [item('i1', 'sent')])));
+    renderStation();
+    expect(screen.queryByText('Bez stanice')).not.toBeInTheDocument();
+  });
+});
+
+describe('oblak je odbio bump (syncFailed)', () => {
+  const failed = (reason: string | null) => ({ syncFailed: true, syncFailedReason: reason });
+
+  it.each([
+    ['Cloud sync endpoint returned 409: item_cancelled', 'stavka je otkazana'],
+    ['rejected: order_not_found', 'oblak ne zna za narudžbu'],
+    ['not_found', 'oblak ne zna za narudžbu'],
+    [
+      'Quarantine: Unknown status from the cloud after 5 answers: {"x":1}',
+      'nejasan odgovor oblaka',
+    ],
+    ['something else entirely', 'razlog nije poznat'],
+    [null, 'razlog nije poznat'],
+  ])('reason %s reads as "%s", never the raw text', (reason, text) => {
+    useKDSStore.getState().setBoard(board(order('o-a', [item('i1', 'preparing', failed(reason))])));
+    renderStation();
+    const mark = screen.getByText(`Oblak je odbio: ${text}`);
+    expect(mark.closest('[data-status]')).toHaveTextContent('Jelo i1');
+    if (reason) expect(screen.queryByText(new RegExp(reason.slice(0, 12)))).not.toBeInTheDocument();
+    // Noticeable, not an alarm.
+    expect(mark.closest('[role="alert"]')).toBeNull();
+  });
+
+  it('a ready item the cloud refused is not shown as done', () => {
+    const ready = item('r1', 'sent', failed('item_cancelled'));
+    useKDSStore.getState().setBoard(
+      board(
+        order('o-a', [item('i2', 'preparing')], {
+          readyItems: [{ ...ready, status: 'ready', readyAt: null }],
+        })
+      )
+    );
+    renderStation();
+    const row = screen.getByText('Oblak je odbio: stavka je otkazana').closest('[data-recallable]');
+    expect(row).toHaveTextContent('Jelo r1');
+    expect(row).toHaveAttribute('data-sync-failed', 'true');
+  });
+
+  it('a waiting mark and a failure are never shown together; no field, no mark', () => {
+    useKDSStore.getState().setBoard(
+      board(
+        order('o-a', [
+          // Not a shape the gateway sends, but if it did the failure wins.
+          item('i1', 'preparing', { ...failed('x'), pendingSync: true }),
+          item('i2', 'preparing', { syncFailed: false, syncFailedReason: null }),
+          item('i3', 'preparing'),
+        ])
+      )
+    );
+    renderStation();
+    expect(screen.getAllByText(/Oblak je odbio/)).toHaveLength(1);
+    expect(screen.queryByText('čeka oblak')).not.toBeInTheDocument();
   });
 });

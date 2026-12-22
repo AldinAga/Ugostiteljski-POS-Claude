@@ -50,6 +50,12 @@ export interface BoardItem {
   modifiers: BoardItemModifier[];
   /** Site gateway only: a local bump of this item is not yet confirmed by the cloud. */
   pendingSync?: boolean;
+  /** Site gateway only: sent without a station, so it is on every station's board (kitchenStation null). */
+  unrouted?: boolean;
+  /** Site gateway only: the cloud refused this item's latest bump; the status shown is the kitchen's. */
+  syncFailed?: boolean;
+  /** Site gateway only: the gateway's raw reason (English, may hold JSON). Never shown as is. */
+  syncFailedReason?: string | null;
   /** Site gateway only: item revision, informational; never sent back. */
   revision?: number;
 }

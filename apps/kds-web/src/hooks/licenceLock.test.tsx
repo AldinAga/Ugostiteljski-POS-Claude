@@ -95,6 +95,43 @@ describe('licence lock contract (cloud-api LicenceGuard)', () => {
     ).toBeNull();
     expect(licenceLockOf(new Error('402'))).toBeNull();
   });
+
+  // Site gateway (#360): its local KDS routes answer KDS_LICENCE_LOCKED, the generic hard-lock
+  // middleware answers { error: 'Locked', reasonCode }.
+  const gwLock = (data: Record<string, unknown>) => ({ response: { status: 423, data } });
+
+  it.each([
+    'ENTITLEMENT_SUSPENDED',
+    'INSTALLATION_REVOKED',
+    'CLOCK_TAMPER_SUSPECTED',
+    // A cancelled subscription carries the expiry code; the KDS gate already judged it a block.
+    'ENTITLEMENT_EXPIRED',
+    'SOMETHING_NEW',
+    undefined,
+  ])('gateway KDS gate 423 with reasonCode %s is a block', (reasonCode) => {
+    expect(licenceLockOf(gwLock({ statusCode: 423, code: 'KDS_LICENCE_LOCKED', reasonCode }))).toBe(
+      'blocked'
+    );
+  });
+
+  it.each([
+    // The middleware locks every unlisted write under a plain expiry too: that must not hide a
+    // board the gateway still serves.
+    ['ENTITLEMENT_EXPIRED', 'expired'],
+    ['ENTITLEMENT_MISSING', 'none'],
+    ['ENTITLEMENT_MISSING_OFFLINE', 'none'],
+    ['ENTITLEMENT_SUSPENDED', 'blocked'],
+    ['INSTALLATION_REVOKED', 'blocked'],
+    ['CLOCK_TAMPER_SUSPECTED', 'blocked'],
+    ['SOMETHING_NEW', 'blocked'],
+    [undefined, 'blocked'],
+  ])('gateway middleware 423 with reasonCode %s is lock %s', (reasonCode, lock) => {
+    expect(licenceLockOf(gwLock({ error: 'Locked', reasonCode }))).toBe(lock);
+  });
+
+  it('a 423 without a body is a block', () => {
+    expect(licenceLockOf({ response: { status: 423 } })).toBe('blocked');
+  });
 });
 
 describe('KDS under an expired licence', () => {
@@ -224,6 +261,31 @@ describe('KDS under an expired licence', () => {
     await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
     expect(useKDSStore.getState().licenceLocked).toBe('blocked');
     expect(useKDSStore.getState().orders).toEqual([]);
+  });
+
+  const gatewayLocked = {
+    response: {
+      status: 423,
+      data: { statusCode: 423, code: 'KDS_LICENCE_LOCKED', reasonCode: 'ENTITLEMENT_SUSPENDED' },
+    },
+  };
+
+  it('a bump refused by the gateway with 423 blocks and empties the board', async () => {
+    bump.mockRejectedValue(gatewayLocked);
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'ready');
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().orders).toEqual([]);
+  });
+
+  it('a board read refused by the gateway with 423 is a block, not an outage', async () => {
+    get.mockRejectedValue(gatewayLocked);
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('blocked'));
+    const st = useKDSStore.getState();
+    expect(st.orders).toEqual([]);
+    expect(st.error).toBeNull();
+    expect(st.readFailed).toBe(false);
+    await waitFor(() => expect(lastDelay()).toBe(LICENCE_LOCK_POLL_INTERVAL_MS));
   });
 
   it.each([

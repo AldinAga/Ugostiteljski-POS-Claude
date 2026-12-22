@@ -5,7 +5,7 @@ import { logger } from '@/utils/logger';
 import { useAuthStore } from '@/stores/authStore';
 import { isHardLock, licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
-import { clearBoardCaches } from '@/utils/clearBoardCaches';
+import { clearBoardCaches, onBoardCachesCleared } from '@/utils/clearBoardCaches';
 
 interface KDSState {
   /** ID trenutne kuhinjske stanice. */
@@ -52,6 +52,10 @@ interface KDSState {
   readFailed: boolean;
   /** Board na ekranu je sačuvani snimak (vreme snimka), ne živo stanje. */
   cachedAt: number | null;
+  /** Raste kad bump traži jedno odmah-čitanje table (504 KDS_BUMP_RESULT_UNKNOWN); useBoardSync ga prati. */
+  boardRefreshSeq: number;
+  /** Kada je bump ostao bez poznatog ishoda (504): za kratku tihu napomenu, null = nema je. */
+  bumpOutcomeUnknownAt: number | null;
 
   setStation: (station: {
     id: string;
@@ -113,8 +117,20 @@ function noopStatus(status: unknown): BumpTarget | null {
  */
 function lockState(lock: LicenceLock | null): Partial<KDSState> {
   if (!isHardLock(lock)) return { licenceLocked: lock };
+  // Also drops the gateway's queue (onBoardCachesCleared below): after a lift it would lay old
+  // statuses over the new board.
   clearBoardCaches();
   return { licenceLocked: lock, orders: [], cachedAt: null, lastUpdatedAt: null };
+}
+
+/** How long the "result unknown" notice stays (504 KDS_BUMP_RESULT_UNKNOWN). */
+export const BUMP_UNKNOWN_NOTICE_MS = 5_000;
+
+/** The gateway sent the bump to the cloud and got no answer: it may have been applied (#360). */
+function bumpResultUnknown(err: unknown): boolean {
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 504 && res.data?.code === 'KDS_BUMP_RESULT_UNKNOWN';
 }
 
 function finishBump(s: KDSState, itemId: string) {
@@ -141,6 +157,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   licenceLockSeq: 0,
   readFailed: false,
   cachedAt: null,
+  boardRefreshSeq: 0,
+  bumpOutcomeUnknownAt: null,
 
   setStation: (station) =>
     set({
@@ -303,6 +321,17 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     try {
       res = await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
+      if (bumpResultUnknown(err)) {
+        // Neither a refusal nor an outage: no rollback (the cloud may have applied it), no error.
+        // Dropping the pending entry lets the one refreshed board decide the item's status.
+        logger.warn('Ishod bump-a nije poznat, osvežavamo tablu', { itemId, toStatus });
+        set((s) => ({
+          ...finishBump(s, itemId),
+          boardRefreshSeq: s.boardRefreshSeq + 1,
+          bumpOutcomeUnknownAt: Date.now(),
+        }));
+        return;
+      }
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       const lock = licenceLockOf(err);
       if (lock) get().lockLicence(lock);
@@ -344,10 +373,13 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       return;
     }
     if (res?.pendingSync) {
-      // 202: committed to the gateway's queue. No rollback from here on.
+      // 202: committed to the gateway's queue. No rollback from here on. A hard lock that landed
+      // while it was in flight has emptied the queue; this answer must not refill it.
       set((s) => ({
         ...finishBump(s, itemId),
-        queuedBumps: { ...s.queuedBumps, [itemId]: { to: toStatus, at: Date.now() } },
+        queuedBumps: isHardLock(s.licenceLocked)
+          ? s.queuedBumps
+          : { ...s.queuedBumps, [itemId]: { to: toStatus, at: Date.now() } },
       }));
       return;
     }
@@ -389,3 +421,7 @@ useAuthStore.subscribe((s, prev) => {
   const tenantChanged = (s.user?.tenantId ?? null) !== (prev.user?.tenantId ?? null);
   if (sessionEnded || tenantChanged) useKDSStore.getState().setLicenceLocked(null);
 });
+
+// Every path that drops the saved boards (sign-out, unpair, rejection, a hard lock) drops the
+// gateway's queued statuses with them.
+onBoardCachesCleared(() => useKDSStore.setState({ queuedBumps: {} }));
