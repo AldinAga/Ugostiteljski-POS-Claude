@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { act, render, screen } from '@testing-library/react';
@@ -34,6 +34,11 @@ describe('Station offline', () => {
       cachedAt: null,
     } as never);
     useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('keeps orders visible and marks them stale with the last sync time while offline', () => {
@@ -117,6 +122,24 @@ describe('Station offline', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a real outage after the lock shows the chip and raises the alarm again', async () => {
+    vi.useFakeTimers();
+    useKDSStore.setState({
+      wsConnected: false,
+      isConnected: false,
+      licenceLocked: 'expired',
+      error: null,
+    } as never);
+    renderStation();
+    expect(screen.queryByText('Bez veze')).toBeNull();
+    act(() => useKDSStore.setState({ error: 'Nije moguće učitati narudžbe.' } as never));
+    expect(screen.getByText('Bez veze')).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONNECTION_LOSS_THRESHOLD_MS + 1000);
+    });
+    expect(screen.getByText(/Provjerite mrežu/)).toBeInTheDocument();
   });
 
   it('shows no stale notice while connected', () => {
