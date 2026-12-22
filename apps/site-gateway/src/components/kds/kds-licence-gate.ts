@@ -29,13 +29,16 @@ const NO_ENTITLEMENT_MESSAGE = 'Licenca nije aktivirana. Obratite se vlasniku lo
 const LOCKED_MESSAGE = 'Kuhinjski ekran je zaključan licencom. Obratite se vlasniku lokala.';
 
 export function judgeKdsLicence(
-  state: Pick<HardLockState, 'isLocked' | 'reasonCode'>,
+  state: Pick<HardLockState, 'isLocked' | 'reasonCode' | 'plainExpiry'>,
   op: KdsLicenceOperation
 ): KdsLicenceVerdict {
   if (!state.isLocked) return { allow: true, licenceLock: null };
 
   switch (state.reasonCode) {
     case 'ENTITLEMENT_EXPIRED':
+      // A cancelled subscription carries the same code; only a plain term expiry keeps the kitchen
+      // open, so anything the hard lock did not mark as one is locked (fail closed).
+      if (state.plainExpiry !== true) return locked(state.reasonCode);
       if (op.kind === 'bump' && !op.itemExists) {
         return {
           allow: false,
@@ -52,15 +55,19 @@ export function judgeKdsLicence(
         body: { statusCode: 402, code: 'no_entitlement', message: NO_ENTITLEMENT_MESSAGE },
       };
     default:
-      return {
-        allow: false,
-        status: 423,
-        body: {
-          statusCode: 423,
-          code: 'KDS_LICENCE_LOCKED',
-          message: LOCKED_MESSAGE,
-          ...(state.reasonCode ? { reasonCode: state.reasonCode } : {}),
-        },
-      };
+      return locked(state.reasonCode);
   }
+}
+
+function locked(reasonCode: string | undefined): KdsLicenceVerdict {
+  return {
+    allow: false,
+    status: 423,
+    body: {
+      statusCode: 423,
+      code: 'KDS_LICENCE_LOCKED',
+      message: LOCKED_MESSAGE,
+      ...(reasonCode ? { reasonCode } : {}),
+    },
+  };
 }

@@ -73,7 +73,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
   let kds: LocalKdsService;
   let selector: KdsSourceSelector;
   let tick: number;
-  let licence: { isLocked: boolean; reasonCode?: string };
+  let licence: { isLocked: boolean; reasonCode?: string; plainExpiry?: boolean };
   let screen: Record<string, string>;
   let till: Record<string, string>;
   let otherTenant: Record<string, string>;
@@ -308,7 +308,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
 
   describe('licence', () => {
     it('a real expiry still lets the kitchen read the board and finish an existing item', async () => {
-      licence = { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED' };
+      licence = { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true };
       const board = await get('/api/backend/kds/board?stationId=grill');
       expect(board.statusCode).toBe(200);
       expect(board.json()).toMatchObject({ source: 'local', licenceLock: 'expired' });
@@ -320,7 +320,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
     });
 
     it('under a real expiry an item that does not exist is NEW: 402 subscription_expired', async () => {
-      licence = { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED' };
+      licence = { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true };
       const res = await bump('item-unknown');
       expect(res.statusCode).toBe(402);
       expect(res.json()).toMatchObject({ statusCode: 402, code: 'subscription_expired' });
@@ -357,6 +357,15 @@ describe('local KDS routes (through the real cloud proxy)', () => {
 });
 
 describe('judgeKdsLicence', () => {
+  it('ENTITLEMENT_EXPIRED that is not a plain expiry (cancelled) locks, never keeps the kitchen open', () => {
+    for (const state of [
+      { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED' },
+      { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: false },
+    ]) {
+      expect(judgeKdsLicence(state, { kind: 'read' })).toMatchObject({ allow: false, status: 423 });
+    }
+  });
+
   it('lets an unlocked licence through with no lock', () => {
     expect(judgeKdsLicence({ isLocked: false, reasonCode: 'OK' }, { kind: 'read' })).toEqual({
       allow: true,
