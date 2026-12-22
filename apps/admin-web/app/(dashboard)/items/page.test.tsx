@@ -48,6 +48,13 @@ afterEach(() => {
 });
 
 describe('ItemsPage', () => {
+  it('zaglavlja kolona imaju scope=col', () => {
+    render(<ItemsPage />);
+    const heads = screen.getAllByRole('columnheader');
+    expect(heads.length).toBeGreaterThan(0);
+    for (const h of heads) expect(h.getAttribute('scope')).toBe('col');
+  });
+
   it('nabavna cena nema oznaku valute, jer artikal nema valutu', () => {
     render(<ItemsPage />);
     expect(screen.getByText('1.234,50')).toBeTruthy();

@@ -104,7 +104,11 @@ function ModuleHistory({ moduleKey }: { moduleKey: string }) {
       aria-label={`Istorija promena: ${nameOf(moduleKey)}`}
       className="basis-full rounded border border-gray-200 p-3 text-xs dark:border-gray-700"
     >
-      {q.isLoading && <p className="text-gray-500 dark:text-gray-400">Učitavanje istorije…</p>}
+      {q.isLoading && (
+        <p role="status" className="text-gray-500 dark:text-gray-400">
+          Učitavanje istorije…
+        </p>
+      )}
       {q.isError && (
         <p role="alert" className="text-red-600 dark:text-red-400">
           Istorija nije učitana.{' '}
@@ -203,7 +207,9 @@ export function ModuleTogglesSection({ copy }: { copy: { intro: string; errorFal
         </p>
       )}
       {modulesQuery.isLoading && (
-        <p className="text-sm text-gray-500 dark:text-gray-400">Učitavanje modula…</p>
+        <p role="status" className="text-sm text-gray-500 dark:text-gray-400">
+          Učitavanje modula…
+        </p>
       )}
       {modulesQuery.isError && (
         <p role="alert" className="text-sm text-red-600 dark:text-red-400">
