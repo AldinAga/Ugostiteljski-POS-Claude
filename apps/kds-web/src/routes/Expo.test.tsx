@@ -74,11 +74,18 @@ describe('Expo', () => {
     expect(titles).toEqual(['Sto R', 'Sto X', 'Sto B', 'Sto A']);
   });
 
-  it('a refused read (licence lock) is not "Povezano"', () => {
+  it('a refused read (licence lock) shows neither "Povezano" nor "Bez veze"', () => {
     setSync({ orders: [order('A')], refused: true });
     renderExpo();
-    expect(screen.getByText('Bez veze')).toBeInTheDocument();
+    expect(screen.queryByText('Bez veze')).toBeNull();
+    expect(screen.queryByText('Povezano')).toBeNull();
     expect(screen.getByText('Sto A')).toBeInTheDocument();
+  });
+
+  it('a plain outage still says "Bez veze"', () => {
+    setSync({ orders: [order('A')], error: 'Nema veze sa serverom.' });
+    renderExpo();
+    expect(screen.getByText('Bez veze')).toBeInTheDocument();
   });
 
   it('labels a saved snapshot with its time and never as live', () => {
@@ -109,7 +116,7 @@ describe('Expo', () => {
   it('shows loading before the first response', () => {
     setSync({ loading: true, lastUpdatedAt: null });
     renderExpo();
-    expect(screen.getByText('Učitavanje…')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Učitavanje…');
   });
 
   it('keeps orders and shows the error banner when a poll fails', () => {
