@@ -42,7 +42,8 @@ export function registerHealthRoutes(
   gateway: FastifyInstance,
   config: Config,
   hardLockManager: HardLockManager,
-  devicePairing: DevicePairingService
+  devicePairing: DevicePairingService,
+  fiscal?: { drainStatus(): { locked: boolean; reasonCode?: string; waiting: number } }
 ): void {
   gateway.get('/live', async (_request, reply) => {
     reply.send({ status: 'alive', timestamp: new Date().toISOString() });
@@ -79,6 +80,8 @@ export function registerHealthRoutes(
         reasonCode: hardLock.reasonCode,
       },
       cloudReachable: hardLock.cloudReachable,
+      // Locked gateway still sending already accepted fiscal documents: how many are waiting.
+      ...(fiscal ? { fiscalDrain: fiscal.drainStatus() } : {}),
       // Monitoring reads this: on a production gateway it must be 'on'.
       mockProfileGuard: config.FISCAL_PRODUCTION === '1' ? 'on' : 'off',
       timestamp: new Date().toISOString(),

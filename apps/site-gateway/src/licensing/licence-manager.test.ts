@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createPrivateKey, sign } from 'node:crypto';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import Fastify from 'fastify';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EmployeeAssertionVerifier } from '../core/employee-assertion.js';
+import { makeKeyPair } from '../test-support/employee-assertion.js';
+import { registerFiscalRoutes } from '../components/fiscal/fiscal-routes.js';
+import { FiscalizationService } from '../components/fiscal/fiscalization.service.js';
+import { FiscalProviderError } from '../components/fiscal/types.js';
 import {
   EMPTY_MEMORY,
   acceptKeySet,
@@ -15,7 +21,7 @@ import {
 } from '@platform/licensing';
 import { runMigrations } from '../database/migrate.js';
 import { ParentDouble } from '../test-support/parent-double.js';
-import { HardLockManager } from '../components/hard-lock.js';
+import { HardLockManager, hardLockAllowlist } from '../components/hard-lock.js';
 import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore, INSTALLATION_KEY_FILENAME } from './licence-store.js';
@@ -271,6 +277,197 @@ describe('revoked installation (Review Focus 5)', () => {
       reasonCode: 'INSTALLATION_REVOKED',
       reason: expect.stringMatching(/opozvana/),
     });
+  });
+});
+
+describe('fiscalization under a hard lock', () => {
+  /** What the till would see for one request, from the real middleware on a revoked installation. */
+  async function lockedAnswer(
+    method: string,
+    url: string,
+    extra: { routePattern?: string; action?: string } = {}
+  ) {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.refreshLicence();
+    let status = 0;
+    let body: any;
+    const reply = {
+      code: (n: number) => ({
+        send: (b: unknown) => {
+          status = n;
+          body = b;
+        },
+      }),
+    };
+    await g.hardLock.hardLockMiddleware(
+      {
+        method,
+        url,
+        headers: extra.action ? { 'x-action': extra.action } : {},
+        routeOptions: { url: extra.routePattern ?? url },
+      },
+      reply
+    );
+    return { status, body };
+  }
+
+  it.each([
+    ['issue', '/fiscal/invoices', '/fiscal/invoices'],
+    ['refund', '/fiscal/invoices/abc/refund', '/fiscal/invoices/:id/refund'],
+    ['copy', '/fiscal/invoices/abc/copy', '/fiscal/invoices/:id/copy'],
+    ['profile write', '/fiscal/profiles', '/fiscal/profiles'],
+  ])(
+    'a %s is refused outright with the lock reason, never queued or faked',
+    async (_name, url, pattern) => {
+      const { status, body } = await lockedAnswer('POST', url, { routePattern: pattern });
+      expect(status).toBe(423);
+      expect(body).toMatchObject({
+        error: 'Locked',
+        reasonCode: 'INSTALLATION_REVOKED',
+        reason: expect.stringMatching(/opozvana/),
+      });
+      expect(body.message).toMatch(/zaključan/);
+    }
+  );
+
+  // The owner's decision: a bill already open can still be paid and closed under a lock. These are
+  // the real routes, sent the way the till sends them, with no X-Action header to lean on.
+  // The till pays through the gateway (POST /orders/:id/payments); cloud-api's POST /orders/:id/close
+  // is never called by it, so it is not on the route table and stays locked (hard-lock.ts).
+  it('taking a payment on an open bill stays allowed', async () => {
+    const { status } = await lockedAnswer('POST', '/orders/o-1/payments', {
+      routePattern: '/orders/:id/payments',
+    });
+    expect(status).toBe(0);
+  });
+
+  it('closing a bill through the cloud route is not on the route table and stays locked', async () => {
+    const { status } = await lockedAnswer('POST', '/api/backend/orders/o-1/close', {
+      routePattern: '/api/backend/orders/:id/close',
+    });
+    expect(status).toBe(423);
+  });
+
+  it('a locked gateway keeps sending an accepted document, says so, and refuses a new one with 423', async () => {
+    const g = await activated();
+    const warn = vi.fn();
+    const logger = { info: vi.fn(), warn, error: vi.fn(), debug: vi.fn() } as any;
+    const fdb = new Database(':memory:');
+    runMigrations(fdb);
+    let failFirst = true;
+    const service = new FiscalizationService(fdb, logger, {
+      baseBackoffMs: 0,
+      lockState: () => g.hardLock.getHardLockState(),
+      provider: {
+        issueInvoice: async () => {
+          if (failFirst) {
+            failFirst = false;
+            throw new FiscalProviderError('PFR privremeno nedostupan', true);
+          }
+          return {
+            invoiceNumber: 'REAL-1',
+            verificationUrl: 'https://example.invalid/v',
+            qrCodeBase64: 'qr',
+            signature: 'sig',
+            taxItems: [],
+            invoiceImageBase64: 'img',
+            sdcDateTime: '2026-12-21T10:00:00.0000000+01:00',
+            totalAmount: 0,
+          };
+        },
+      },
+    });
+    service.upsertProfile({
+      id: 'p-1',
+      tenant_id: 't',
+      location_id: 'l',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'optional',
+    });
+    // Accepted while unlocked: the first send fails, so the document waits for the worker.
+    const waiting = await service.issue({
+      tenantId: 't',
+      locationId: 'l',
+      orderId: 'o-1',
+      totalAmountMinor: 100,
+      items: [
+        { name: 'Kafa', taxLabel: 'Đ', totalAmountMinor: 100, unitPriceMinor: 100, quantity: 1 },
+      ],
+      payments: [{ amountMinor: 100, paymentType: 'Cash' }],
+    });
+    expect(waiting.status).toBe('failed_retryable');
+
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.refreshLicence();
+    // The state was read once already (while unlocked), so drop the cached answer.
+    await g.hardLock.forceRefresh();
+    fdb.prepare(`UPDATE fiscal_documents SET next_attempt_at = NULL WHERE id = ?`).run(waiting.id);
+    await service.tick();
+    await service.lockNoteSettled();
+
+    // The worker sent it and logged why it is still working.
+    expect(service.getById(waiting.id)!.invoice_number).toBe('REAL-1');
+    expect(service.drainStatus()).toMatchObject({
+      locked: true,
+      reasonCode: 'INSTALLATION_REVOKED',
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ reasonCode: 'INSTALLATION_REVOKED', waiting: 1 }),
+      expect.stringMatching(/ispražnjavam 1/)
+    );
+
+    // ...while a new document is refused at the door and nothing is written.
+    const app = Fastify();
+    app.addHook('onRequest', async (request, reply) => {
+      await g.hardLock.hardLockMiddleware(request as any, reply as any);
+    });
+    registerFiscalRoutes(
+      app,
+      service,
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: makeKeyPair().publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
+    );
+    const res = await app.inject({ method: 'POST', url: '/fiscal/invoices', payload: {} });
+    expect(res.statusCode).toBe(423);
+    expect(res.json()).toMatchObject({ reasonCode: 'INSTALLATION_REVOKED' });
+    expect((fdb.prepare('SELECT COUNT(*) AS c FROM fiscal_documents').get() as any).c).toBe(1);
+    await app.close();
+    fdb.close();
+  });
+
+  it('is quiet when the gateway is not locked', async () => {
+    const g = await activated();
+    const warn = vi.fn();
+    const fdb = new Database(':memory:');
+    runMigrations(fdb);
+    const service = new FiscalizationService(
+      fdb,
+      { info: vi.fn(), warn, error: vi.fn(), debug: vi.fn() } as any,
+      { lockState: () => g.hardLock.getHardLockState() }
+    );
+    await service.tick();
+    expect(service.drainStatus()).toEqual({ locked: false, waiting: 0 });
+    expect(warn).not.toHaveBeenCalled();
+    fdb.close();
+  });
+
+  it('the allow-list carries no fiscal action by default', () => {
+    // Adding one would let a locked gateway keep issuing fiscal documents.
+    const list = hardLockAllowlist({});
+    expect(list.length).toBeGreaterThan(0);
+    expect(list.filter((a) => /fiscal/i.test(a))).toEqual([]);
   });
 });
 
