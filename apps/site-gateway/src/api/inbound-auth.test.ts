@@ -732,6 +732,42 @@ describe('outbox dead-letter admin', () => {
     expect(body.failed[0]).not.toHaveProperty('payload');
   });
 
+  it('shows held and quarantined rows: counts in /api/outbox/status, rows in /api/outbox/failed', async () => {
+    h.db
+      .prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, last_error)
+         VALUES ('evt-held', 'order', 'order-held', 'kds.item.bumped.offline', '{}', 'Held: licence')`
+      )
+      .run();
+    h.db
+      .prepare(
+        "UPDATE outbox SET last_error = 'Quarantine: Unknown status from the cloud' WHERE id = 'evt-dead-2'"
+      )
+      .run();
+
+    const pos = pairDevice(h.db, { id: 'dev-pos', tenantId: TENANT_A, locationId: LOCATION_A });
+    const status = await h.app.inject({
+      method: 'GET',
+      url: '/api/outbox/status',
+      headers: pos.headers,
+    });
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toMatchObject({
+      pending: 4,
+      failed: 2,
+      held: 1,
+      quarantined: 1,
+      stuck: 0,
+    });
+
+    const list = await h.app.inject({ method: 'GET', url: '/api/outbox/failed', headers: admin });
+    expect(list.json().held.map((r: { id: string }) => r.id)).toEqual(['evt-held']);
+    expect(list.json().held[0]).not.toHaveProperty('payload');
+    expect(list.json().failed.find((r: { id: string }) => r.id === 'evt-dead-2').quarantined).toBe(
+      true
+    );
+  });
+
   it('requeues every dead-lettered event for the admin token', async () => {
     const res = await h.app.inject({
       method: 'POST',
