@@ -207,7 +207,7 @@ describe('GET /licence/status (guard chain)', () => {
     }
   );
 
-  it('what the sync really writes for a cancelled or revoked subscription: status expired + subscription_status', async () => {
+  it('a parent verdict of expired + cancelled/revoked subscription_status (defensive: Central Admin sends cancelled as none)', async () => {
     for (const [sub, reason] of [
       ['cancelled', 'cancelled'],
       ['canceled', 'cancelled'],

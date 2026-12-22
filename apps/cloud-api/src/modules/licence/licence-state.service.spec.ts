@@ -83,14 +83,26 @@ describe('resolveLicence', () => {
     expect(resolveLicence(row({ graceUntil: null }), NOW).reason).toBe('unknown');
   });
 
-  it('the sync stores a cancelled or revoked subscription as status expired + subscription_status', () => {
+  it('Central Admin sends a cancelled subscription as status none: no entitlement, nothing readable', () => {
+    const l = resolveLicence(row({ status: 'none', subscriptionStatus: null }), NOW);
+    expect(l.state).toBe('NONE');
+    expect(l.modules.size).toBe(0);
+    expect(l.reason).toBeUndefined();
+  });
+
+  it('expired + subscription_status: only a paid-period value is a genuine expiry', () => {
     for (const [sub, reason] of [
+      [null, 'expired'],
+      ['', 'expired'],
+      ['trial', 'expired'],
+      ['active', 'expired'],
+      ['past_due', 'expired'],
+      ['suspended', 'suspended'],
       ['cancelled', 'cancelled'],
       ['canceled', 'cancelled'],
       ['CANCELLED', 'cancelled'],
       ['revoked', 'revoked'],
-      ['active', 'expired'],
-      [null, 'expired'],
+      ['frozen', 'unknown'],
     ] as const) {
       expect(resolveLicence(row({ status: 'expired', subscriptionStatus: sub }), NOW).reason).toBe(
         reason
@@ -109,8 +121,22 @@ describe('resolveLicence', () => {
     ).toBe('cancelled');
   });
 
-  it('subscription_status only explains an EXPIRED row; a live licence keeps no reason', () => {
-    expect(resolveLicence(row({ subscriptionStatus: 'cancelled' }), NOW).reason).toBeUndefined();
+  it('an active row past grace with a suspended subscription is suspended, not expired', () => {
+    const past = { currentPeriodEnd: iso(-30 * HOUR), graceUntil: iso(-HOUR) };
+    expect(resolveLicence(row({ ...past, subscriptionStatus: 'suspended' }), NOW).reason).toBe(
+      'suspended'
+    );
+  });
+
+  it('an active row still inside its window but cancelled, revoked or suspended is locked', () => {
+    for (const sub of ['cancelled', 'revoked', 'suspended']) {
+      const l = resolveLicence(row({ subscriptionStatus: sub }), NOW);
+      expect(l.state).toBe('EXPIRED');
+      expect(l.reason).toBe(sub);
+      expect(l.modules.size).toBe(0);
+    }
+    // an unrecognised value does not lock a licence that is still in its window
+    expect(resolveLicence(row({ subscriptionStatus: 'frozen' }), NOW).state).toBe('VALID');
   });
 
   it('a cancelled subscription is never readable after the fact (lock completely)', () => {

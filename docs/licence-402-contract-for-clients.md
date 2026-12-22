@@ -19,8 +19,12 @@ ispod. Pored toga telo nosi uobičajena polja (`error`, `correlationId`, `timest
 | Nepoznat status ili nema `graceUntil` | `licence_blocked`      | `unknown` (zaključano kao blokada, bez pregleda) |
 | Nikad licencirano ili nema reda       | `no_entitlement`       | nema polja                                       |
 
-Roditelj otkazanu ili opozvanu pretplatu šalje kao `status: expired` plus `subscriptionStatus`
-(`cancelled`, `canceled`, `revoked`), pa se razlog čita iz drugog polja. Klijent koji ne poznaje
+Central Admin otkazanu pretplatu šalje kao `status: none` (bez `subscriptionStatus`), što je
+`no_entitlement`: zaključava sve, bez pregleda. `expired` i `suspended` stižu bez
+`subscriptionStatus`; `revoked` ne postoji među statusima pretplate. Grane `cancelled` i `revoked`
+(iz `subscription_status` uz `expired`, ili uz `active`) su odbrambene, za slučaj da roditelj
+jednom pošalje te vrednosti. `reason: expired` se vraća samo za `subscription_status` koji je
+prazan, `trial`, `active` ili `past_due`. Klijent koji ne poznaje
 `code` ili `reason` tretira ga kao blokadu, bez obećanja da pregled radi. Klijenti ne granaju po
 tekstu `message`.
 

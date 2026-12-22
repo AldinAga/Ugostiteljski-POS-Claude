@@ -166,7 +166,7 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
     }
   );
 
-  it('a cancelled subscription as the sync stores it (status expired + subscription_status) is licence_blocked / cancelled, through the REAL error filter', async () => {
+  it('an expired row whose subscription_status is cancelled is licence_blocked / cancelled, through the REAL error filter', async () => {
     storedRow = licenceRow({ status: 'expired', subscriptionStatus: 'cancelled' });
     const res = await call();
     expect(res.status).toBe(402);
