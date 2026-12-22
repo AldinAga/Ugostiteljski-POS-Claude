@@ -29,7 +29,7 @@ const recall = boardApi.recall as ReturnType<typeof vi.fn>;
  * What apps/cloud-api LicenceGuard + ErrorFilter send (licence.guard.ts, #341). `reason` is
  * omitted when undefined, as for no_entitlement or a cloud older than #341.
  */
-const expired = (code = 'subscription_expired', reason?: string) => ({
+const expired = (code = 'subscription_expired', reason?: string | null) => ({
   response: {
     status: 402,
     data: {
@@ -63,6 +63,7 @@ describe('licence lock contract (cloud-api LicenceGuard)', () => {
     // A reason the expiry code should never carry is not trusted to promise anything.
     ['subscription_expired', 'suspended', 'blocked'],
     ['subscription_expired', 'frozen', 'blocked'],
+    ['subscription_expired', null, 'blocked'],
     ['licence_blocked', 'suspended', 'blocked'],
     ['licence_blocked', 'revoked', 'blocked'],
     ['licence_blocked', 'cancelled', 'blocked'],

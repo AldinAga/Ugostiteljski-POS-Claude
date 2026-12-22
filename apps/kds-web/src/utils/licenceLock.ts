@@ -17,7 +17,7 @@ export type LicenceLock = 'expired' | 'none' | 'blocked';
  * subscription_expired / EXPIRED was the real expiry. Any other reason is a block.
  */
 const expiryOrBlock = (reason: unknown): LicenceLock =>
-  reason === undefined || reason === null || reason === 'expired' ? 'expired' : 'blocked';
+  reason === undefined || reason === 'expired' ? 'expired' : 'blocked';
 
 /**
  * What the screen says while locked. Only a real expiry with a board that the cloud is still

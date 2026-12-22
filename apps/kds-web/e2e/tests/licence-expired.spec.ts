@@ -229,24 +229,26 @@ test('blokirana licenca (402 licence_blocked na bump-u): tabla nestaje i ne vraÄ
   await expect(banner(page)).toHaveText(BLOCKED_TEXT);
   await expect(page.getByText('Sto 4')).toBeHidden();
   await expect(page.getByText(/Poslednje stanje/)).toBeHidden();
+  // The body's `error` field is never shown.
+  await expect(page.getByText('Payment Required')).toBeHidden();
   expect(await savedBoards()).toEqual([]);
 });
 
 test('suspendovana licenca (status EXPIRED + reason suspended): tabla se sakrije, bez obeÄ‡anja pregleda', async ({
   page,
 }, info) => {
-  await mockExpiredKitchen(page, {
-    statusExpired: true,
-    statusReason: 'suspended',
-    boardRefused: { on: true },
-    boardCode: 'licence_blocked',
-  });
+  // The board read still answers 200: the status alone must block, and a later read must not
+  // bring the board back.
+  await mockExpiredKitchen(page, { statusExpired: true, statusReason: 'suspended' });
   await page.goto('/kuhinja/');
   await page.getByRole('link', { name: /Kuhinja/ }).click();
 
   await expect(banner(page)).toHaveText(BLOCKED_TEXT);
   await expect(page.getByText('Sto 4')).toBeHidden();
   await expect(page.getByText(/pregledati/)).toBeHidden();
+  await page.getByRole('button', { name: 'Promeni stanicu' }).waitFor();
+  await page.waitForTimeout(3500); // one more 3 s fallback poll answered 200
+  await expect(page.getByText('Sto 4')).toBeHidden();
   if (info.project.name === '1920x1080') {
     await page.screenshot({ path: join(SHOTS, 'licenca-blokirana-status.png') });
   }

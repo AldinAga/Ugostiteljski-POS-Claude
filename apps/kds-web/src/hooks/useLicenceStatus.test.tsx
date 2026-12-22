@@ -110,6 +110,11 @@ describe('useLicenceStatus reads state AND reason (#341: suspended is EXPIRED to
     [{ state: 'EXPIRED', reason: 'expired' }, 'blocked', 'expired'],
     // Without a reason it cannot tell a block from an expiry: a 402 block stays.
     [{ state: 'EXPIRED' }, 'blocked', 'blocked'],
+    // reason: null under EXPIRED is not in the contract (only an older cloud omits the key): a block.
+    [{ state: 'EXPIRED', reason: null }, null, 'blocked'],
+    [{ state: 'EXPIRED', reason: null }, 'expired', 'blocked'],
+    // A current cloud's NONE (reason null) is authoritative over a 402 block.
+    [{ state: 'NONE', reason: null }, 'blocked', 'none'],
     // Not a licence answer at all: nothing changes.
     [{ state: 'SOMETHING', reason: 'expired' }, 'expired', 'expired'],
   ])('%j over lock %s gives %s', async (body, before, after) => {
