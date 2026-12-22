@@ -618,8 +618,9 @@ describe('fiscalization under a hard lock', () => {
     return { status, body };
   }
 
+  // POST /fiscal/invoices is not here: an accepted bill still gets its receipt, so the door lets it
+  // through and FiscalizationService.issue decides (tests below and fiscal-issue-under-lock.test.ts).
   it.each([
-    ['issue', '/fiscal/invoices', '/fiscal/invoices'],
     ['refund', '/fiscal/invoices/abc/refund', '/fiscal/invoices/:id/refund'],
     ['copy', '/fiscal/invoices/abc/copy', '/fiscal/invoices/:id/copy'],
     ['profile write', '/fiscal/profiles', '/fiscal/profiles'],
@@ -653,6 +654,13 @@ describe('fiscalization under a hard lock', () => {
       routePattern: '/api/backend/orders/:id/close',
     });
     expect(status).toBe(423);
+  });
+
+  it('issuing a fiscal invoice passes the door of a locked gateway; the service decides', async () => {
+    const { status } = await lockedAnswer('POST', '/fiscal/invoices', {
+      routePattern: '/fiscal/invoices',
+    });
+    expect(status).toBe(0);
   });
 
   it('a locked gateway keeps sending an accepted document, says so, and refuses a new one with 423', async () => {
@@ -731,6 +739,10 @@ describe('fiscalization under a hard lock', () => {
 
     // ...while a new document is refused at the door and nothing is written.
     const app = Fastify();
+    app.addHook('onRequest', async (request) => {
+      (request as any).tenantId = 't';
+      (request as any).locationId = 'l';
+    });
     app.addHook('onRequest', async (request, reply) => {
       await g.hardLock.hardLockMiddleware(request as any, reply as any);
     });
@@ -745,9 +757,138 @@ describe('fiscalization under a hard lock', () => {
         observeIssuedAt: () => {},
       })
     );
-    const res = await app.inject({ method: 'POST', url: '/fiscal/invoices', payload: {} });
+    // The door lets POST /fiscal/invoices through; the service refuses an order it never saw.
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      payload: {
+        orderId: 'made-up',
+        totalAmountMinor: 100,
+        items: [
+          { name: 'Kafa', taxLabel: 'Đ', totalAmountMinor: 100, unitPriceMinor: 100, quantity: 1 },
+        ],
+        payments: [{ amountMinor: 100, paymentType: 'Cash' }],
+      },
+    });
     expect(res.statusCode).toBe(423);
     expect(res.json()).toMatchObject({ reasonCode: 'INSTALLATION_REVOKED' });
+    expect((fdb.prepare('SELECT COUNT(*) AS c FROM fiscal_documents').get() as any).c).toBe(1);
+    await app.close();
+    fdb.close();
+  });
+
+  // End to end with the real HardLockManager and its persisted lockedAt (no stub of the state):
+  // the till was last seen unlocked at 10:00:00, then the installation is revoked.
+  it('a locked gateway fiscalizes a bill paid before the lock and refuses the one from the lock second', async () => {
+    const g = await activated();
+    const mgr = new HardLockManager(config, { licence: g.licence, clock: g.clock, db }, logger);
+    expect((await mgr.getHardLockState()).isLocked).toBe(false);
+
+    const fdb = new Database(':memory:');
+    runMigrations(fdb);
+    const service = new FiscalizationService(fdb, logger, {
+      lockState: () => mgr.getHardLockState(),
+      provider: {
+        issueInvoice: async () => ({
+          invoiceNumber: 'REAL-2',
+          verificationUrl: 'https://example.invalid/v',
+          qrCodeBase64: 'qr',
+          signature: 'sig',
+          taxItems: [],
+          invoiceImageBase64: 'img',
+          sdcDateTime: '2026-10-13T10:00:00.0000000+02:00',
+          totalAmount: 0,
+        }),
+      },
+    });
+    service.upsertProfile({
+      id: 'p-1',
+      tenant_id: 't',
+      location_id: 'l',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'optional',
+    });
+    // Paid orders; created_at is SQLite's own format: UTC, no zone, second precision.
+    for (const [id, createdAt] of [
+      ['before', '2026-10-13 09:59:58'],
+      ['lock-second', '2026-10-13 10:00:00'],
+    ]) {
+      fdb
+        .prepare(
+          `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, created_at)
+           VALUES (?, 't', 'l', '2026-10-13', 1, ?)`
+        )
+        .run(id, createdAt);
+      fdb
+        .prepare(
+          `INSERT INTO local_order_items (id, local_order_id, product_name, quantity, unit_price_minor, line_total_minor)
+           VALUES (?, ?, 'Kafa', 1, 100, 100)`
+        )
+        .run(`item-${id}`, id);
+      fdb
+        .prepare(
+          `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
+           VALUES (?, ?, 't', 'l', 100, 'captured')`
+        )
+        .run(`pay-${id}`, id);
+    }
+
+    double.revoke(g.store.getInstallationId()!);
+    await confirmRevocationRefreshes(g);
+    await mgr.forceRefresh();
+    expect(await mgr.getHardLockState()).toMatchObject({
+      isLocked: true,
+      lockedAt: '2026-10-13T10:00:00.000Z',
+    });
+
+    const app = Fastify();
+    app.addHook('onRequest', async (request) => {
+      (request as any).tenantId = 't';
+      (request as any).locationId = 'l';
+    });
+    app.addHook('onRequest', async (request, reply) => {
+      await mgr.hardLockMiddleware(request as any, reply as any);
+    });
+    registerFiscalRoutes(
+      app,
+      service,
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: makeKeyPair().publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
+    );
+    const post = (orderId: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/fiscal/invoices',
+        payload: {
+          orderId,
+          totalAmountMinor: 100,
+          items: [
+            {
+              name: 'Kafa',
+              taxLabel: 'Đ',
+              totalAmountMinor: 100,
+              unitPriceMinor: 100,
+              quantity: 1,
+            },
+          ],
+          payments: [{ amountMinor: 100, paymentType: 'Cash' }],
+        },
+      });
+
+    expect((await post('before')).statusCode).toBeLessThan(300);
+    expect((await post('lock-second')).statusCode).toBe(423);
+    expect((await post('made-up')).statusCode).toBe(423);
     expect((fdb.prepare('SELECT COUNT(*) AS c FROM fiscal_documents').get() as any).c).toBe(1);
     await app.close();
     fdb.close();
