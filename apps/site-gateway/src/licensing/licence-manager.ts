@@ -112,7 +112,11 @@ const MSG_REVOKED = 'Instalacija je opozvana u Centralnom adminu.';
 const MSG_REVOKED_UNCONFIRMED =
   'Centralni admin javlja da je instalacija opozvana. Gateway se zaključava tek ako se to ' +
   'ponovi u narednom satu; proverite da je CENTRAL_ADMIN_URL ispravan.';
-/** Unsigned "installation_revoked" answers needed in a row, and the time they must span. */
+/**
+ * Unsigned "installation_revoked" answers needed in a row, and the time they must span. With the
+ * gap bound below the count is implied (two answers can never span more than the span), so it is a
+ * safety net that documents the "3 in a row" promise; the gap and span rules do the real work.
+ */
 export const REVOCATION_CONFIRM_COUNT = 3;
 export const REVOCATION_CONFIRM_SPAN_MS = 60 * 60 * 1000;
 /**
