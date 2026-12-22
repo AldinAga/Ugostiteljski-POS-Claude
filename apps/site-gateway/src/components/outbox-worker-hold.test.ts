@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { OutboxWorker } from './outbox-worker.js';
+import { syncAck } from '../test-support/sync-ack.js';
 import { getOutboxStatus, listFailedOutbox, listStuckOutboxHeads } from './outbox-status.js';
 
 const BUMP = 'kds.item.bumped.offline';
@@ -39,7 +40,7 @@ function row(db: Database.Database, id: string) {
 function cloud(answers: Record<string, () => Response>) {
   return vi.fn(async (_url: string, init: any) => {
     const id = JSON.parse(init.body).eventId as string;
-    return (answers[id] ?? (() => ok200({ status: 'accepted' })))();
+    return (answers[id] ?? (() => syncAck(init)))();
   });
 }
 

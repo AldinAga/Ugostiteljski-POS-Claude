@@ -87,7 +87,8 @@ export interface OutboxWorkerConfig {
   /**
    * Event types whose 200 answer carries the body contract {status, reason, snapshotRequired}
    * (docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md). Every other event
-   * type keeps "any 2xx is delivered" and its body is never read. Default: the KDS events.
+   * type is delivered only on cloud-api's own ack {status: accepted|duplicate|rejected, eventId}
+   * (isSyncAck); any other 2xx is retried as "not the cloud". Default: the KDS events.
    */
   bodyContractEventTypes?: Iterable<string>;
   /** How long a licence-held event waits before it is sent again (jittered to 50-100%). */
@@ -171,6 +172,31 @@ export function parseSyncAnswer(text: string): SyncAnswer | null {
     };
   } catch {
     return null;
+  }
+}
+
+/**
+ * The success answer of POST /sync/events for every non-KDS event (cloud-api SyncController:
+ * @HttpCode(200), SyncService.ingestEvent -> SyncIngestResult): a JSON object
+ * `{status: 'accepted' | 'duplicate' | 'rejected', eventId}` with the delivered event's id.
+ * `rejected` is the cloud's recorded "can never be applied" acknowledgement, 2xx on purpose so
+ * the gateway stops retrying, so it is a delivery here. Nothing else qualifies: not an empty
+ * body, not HTML, not a JSON object of another shape, not another event's id.
+ */
+const NON_KDS_ACK_STATUSES = new Set(['accepted', 'duplicate', 'rejected']);
+
+function isSyncAck(text: string, eventId: string): boolean {
+  try {
+    const parsed = JSON.parse(text) as { status?: unknown; eventId?: unknown } | null;
+    return (
+      !!parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed.status === 'string' &&
+      NON_KDS_ACK_STATUSES.has(parsed.status) &&
+      parsed.eventId === eventId
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -713,6 +739,21 @@ export class OutboxWorker {
             );
           }
           return await this.rejectPermanently(message, payload, answer, nowIso);
+        }
+      }
+
+      if (!answer) {
+        // Every other event: delivered only on the answer cloud-api's SyncController really
+        // sends. A captive portal or proxy that answers 200 with a login page must not mark a
+        // payment as sent. Not the cloud's verdict on the event, so it is never counted as a
+        // refusal and never dead-letters: ordinary backoff, retried until the cloud answers.
+        const text = await readBoundedText(response);
+        if (!isSyncAck(text, message.id)) {
+          return this.recordFailure(
+            message,
+            `Unexpected 2xx answer (not the cloud?): ${boundText(text)}`,
+            'retryable'
+          );
         }
       }
 

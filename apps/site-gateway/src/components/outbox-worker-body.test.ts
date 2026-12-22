@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { OutboxWorker } from './outbox-worker.js';
+import { syncAck } from '../test-support/sync-ack.js';
 
 const KDS = 'kds.item.bumped.offline';
 const URL = 'https://cloud.example/sync/events';
@@ -35,7 +36,7 @@ function row(db: Database.Database, id: string) {
 function cloud(answers: Record<string, () => Response>) {
   return vi.fn(async (_url: string, init: any) => {
     const id = JSON.parse(init.body).eventId as string;
-    return (answers[id] ?? (() => answer({ status: 'accepted' })))();
+    return (answers[id] ?? (() => syncAck(init)))();
   });
 }
 
@@ -315,18 +316,96 @@ describe('OutboxWorker body contract (KDS offline sync)', () => {
     expect(logger.error).toHaveBeenCalled();
   });
 
-  it("keeps today's behaviour for events outside the contract: empty or odd 200 bodies are delivered", async () => {
-    insert(db, 'n1', 'order-1', 'order.created.offline');
-    insert(db, 'n2', 'order-2', 'order.item_added.offline');
-    insert(db, 'n3', 'order-3', 'order.sent_to_kitchen.offline');
-    const fetchMock = cloud({
-      n1: () => answer(''),
-      n2: () => answer('not json'),
-      n3: () => answer({ status: 'rejected', reason: 'whatever' }), // body is not read for them
-    });
-    await worker(fetchMock).pollOnce();
+  describe("events outside the body contract: delivered only on cloud-api's own ack", () => {
+    const PAYMENT = 'order.payment_recorded.offline';
 
-    for (const id of ['n1', 'n2', 'n3']) expect(row(db, id).processed_at).not.toBeNull();
+    it.each(['accepted', 'duplicate', 'rejected'] as const)(
+      'the real success shape {status: %s, eventId} delivers a payment',
+      async (status) => {
+        insert(db, 'p1', 'order-1', PAYMENT);
+        await worker(cloud({ p1: () => answer({ status, eventId: 'p1' }) })).pollOnce();
+        expect(row(db, 'p1').processed_at).not.toBeNull();
+        expect(row(db, 'p1').last_error).toBeNull();
+      }
+    );
+
+    it.each([
+      [
+        'a captive portal 200 with HTML',
+        () => answer('<html><body>Sign in to Wi-Fi</body></html>'),
+      ],
+      ['an empty 200', () => answer('')],
+      ['a 204 without a body', () => new Response(null, { status: 204 })],
+      ['plain text', () => answer('OK')],
+      ['{} without a status', () => answer({})],
+      [
+        'a JSON error-shaped body',
+        () => answer({ statusCode: 500, message: 'Internal server error' }),
+      ],
+      ['a status the cloud never sends', () => answer({ status: 'error', eventId: 'p1' })],
+      ['an ack without the event id', () => answer({ status: 'accepted' })],
+      ['an ack for another event', () => answer({ status: 'accepted', eventId: 'someone-else' })],
+      ['a bare JSON string', () => answer('"accepted"')],
+    ])(
+      '%s: the payment stays undelivered and is retried, never counted as a refusal',
+      async (_n, make) => {
+        insert(db, 'p1', 'order-1', PAYMENT);
+        const fetchMock = cloud({ p1: make });
+        const w = worker(fetchMock, {
+          unknownStatusQuarantineAfter: 3,
+          deadLetterAfterRejections: 1,
+        });
+        for (let i = 0; i < 6; i++) {
+          await w.pollOnce();
+          db.prepare(
+            "UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z' WHERE id = 'p1'"
+          ).run();
+        }
+        const r = row(db, 'p1');
+        expect(sentIds(fetchMock)).toHaveLength(6); // tried again every time
+        expect(r.processed_at).toBeNull();
+        expect(r.dead_lettered_at).toBeNull();
+        expect(r.rejection_count).toBe(0);
+        expect(r.retry_count).toBe(6);
+        expect(r.last_error).toMatch(/^Unexpected 2xx answer \(not the cloud\?\)/);
+      }
+    );
+
+    it('the row is delivered once the real cloud answers, and the excerpt in last_error is bounded', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT);
+      let portal = true;
+      const fetchMock = cloud({
+        p1: () =>
+          portal
+            ? answer('<html>' + 'x'.repeat(5000))
+            : answer({ status: 'accepted', eventId: 'p1' }),
+      });
+      const w = worker(fetchMock);
+      await w.pollOnce();
+      expect(row(db, 'p1').last_error.length).toBeLessThan(300);
+      portal = false;
+      db.prepare("UPDATE outbox SET next_attempt_at = '2000-01-01T00:00:00.000Z'").run();
+      await w.pollOnce();
+      expect(row(db, 'p1').processed_at).not.toBeNull();
+      expect(row(db, 'p1').last_error).toBeNull();
+    });
+
+    it('a connection cut inside the 200 body of a payment is retried, not delivered', async () => {
+      insert(db, 'p1', 'order-1', PAYMENT);
+      const cut = () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"status":"accepted","eventId":"p1"}'));
+              controller.error(new Error('terminated'));
+            },
+          }),
+          { status: 200 }
+        );
+      await worker(cloud({ p1: cut })).pollOnce();
+      expect(row(db, 'p1').processed_at).toBeNull();
+      expect(row(db, 'p1').retry_count).toBe(1);
+    });
   });
 
   it('applies the body contract to other event types when the caller opts them in', async () => {
