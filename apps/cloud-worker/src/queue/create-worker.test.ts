@@ -151,4 +151,13 @@ describe('createWorker with schedulerIds', () => {
 
     expect(order).toEqual(['worker', 'guard']);
   });
+
+  it('still closes the guard queue when closing the worker fails, and reports that failure', async () => {
+    const worker = createWorker('q', processor, { schedulerIds: known });
+    h.workerClose.mockRejectedValueOnce(new Error('close failed'));
+
+    await expect(worker.close()).rejects.toThrow('close failed');
+
+    expect(h.queues[0]!.close).toHaveBeenCalledTimes(1);
+  });
 });
