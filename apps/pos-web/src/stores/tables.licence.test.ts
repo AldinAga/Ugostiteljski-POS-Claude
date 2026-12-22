@@ -77,6 +77,20 @@ describe('table screen under a locked licence', () => {
     expect(state.error).toContain('nema aktivnu licencu');
   });
 
+  it('serves only the plan of the location it was loaded for', async () => {
+    serve([area], [table]);
+    await useTablesStore.getState().fetchTables('loc-1');
+
+    useTablesStore.setState({ areas: [], tables: [], loaded: false });
+    getMock.mockRejectedValue(refused(402, { code: 'licence_blocked', reason: 'suspended' }));
+    await useTablesStore.getState().fetchTables('loc-2');
+
+    const state = useTablesStore.getState();
+    expect(state.loaded).toBe(false);
+    expect(state.tables).toEqual([]);
+    expect(state.error).toContain('Licenca je blokirana');
+  });
+
   it('does not hide an ordinary failure behind the cached plan', async () => {
     serve([area], [table]);
     await useTablesStore.getState().fetchTables('loc-1');

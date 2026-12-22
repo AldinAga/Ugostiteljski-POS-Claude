@@ -132,18 +132,28 @@ describe('cart under a locked licence', () => {
     await expect(useCartStore.getState().resolveLocationId()).rejects.toBeTruthy();
   });
 
-  it('opens the bill the gateway holds although the cloud half of the lookup answers 402', async () => {
+  it('after the licence is renewed, the first item finds the QR bill only the cloud knew, not a second bill', async () => {
     useCartStore.setState({ locationId: 'loc-1', tableId: 'table-9', tableLabel: 'Sto 9' });
-    gatewayGetMock.mockResolvedValueOnce({ order: openBill, orders: [openBill] });
+    // While locked: the gateway has no bill and the cloud half of the lookup is refused.
+    gatewayGetMock.mockResolvedValueOnce({ order: null, orders: [] });
     getMock.mockRejectedValueOnce(locked());
-
     await useCartStore.getState().resumeTableOrder();
+    expect(useCartStore.getState().error).toBeNull();
 
-    const state = useCartStore.getState();
-    expect(state.orderId).toBe('order-9');
-    expect(state.items.map((i) => i.id)).toEqual(['item-1']);
-    expect(state.error).toBeNull();
-    expect(state.isLoadingOrder).toBe(false);
+    // Renewed: the till adds an item. The lookup must run again before any bill is opened.
+    gatewayGetMock.mockResolvedValueOnce({ order: null, orders: [] });
+    getMock.mockResolvedValueOnce([
+      { id: 'qr-1', status: 'open', totalMinor: 5000, orderNumber: 7 },
+    ]);
+    gatewayPostMock
+      .mockResolvedValueOnce({ ...openBill, id: 'qr-1', revision: 1, items: [] }) // adopt
+      .mockResolvedValueOnce({ ...openBill, id: 'qr-1', revision: 2 }); // add item
+
+    expect(await useCartStore.getState().addProduct(product, 1, 'emp-1')).toBe(true);
+
+    const paths = gatewayPostMock.mock.calls.map((c) => c[0]);
+    expect(paths).toEqual(['/orders/qr-1/adopt', '/orders/qr-1/items']);
+    expect(useCartStore.getState().orderId).toBe('qr-1');
   });
 
   it('leaves an empty table empty, with no error, when the cloud lookup is the part that is locked', async () => {

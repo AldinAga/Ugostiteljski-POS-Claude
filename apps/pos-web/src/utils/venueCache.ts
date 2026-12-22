@@ -13,8 +13,7 @@ const KEY_PREFIX = 'pos.venueCache.v1.';
 
 interface VenueCache {
   locationId?: string;
-  areas?: unknown[];
-  tables?: unknown[];
+  plans?: Record<string, { areas?: unknown[]; tables?: unknown[] } | undefined>;
 }
 
 function keyFor(): string | null {
@@ -52,13 +51,14 @@ export function cachedLocationId(): string | null {
   return typeof locationId === 'string' && locationId ? locationId : null;
 }
 
-export function cacheFloorPlan<A, T>(areas: A[], tables: T[]): void {
-  write({ areas, tables });
+/** One plan per location: a restaurant with several locations must not see another's tables. */
+export function cacheFloorPlan<A, T>(locationId: string, areas: A[], tables: T[]): void {
+  write({ plans: { ...read().plans, [locationId]: { areas, tables } } });
 }
 
-export function cachedFloorPlan<A, T>(): { areas: A[]; tables: T[] } | null {
-  const { areas, tables } = read();
-  return Array.isArray(areas) && Array.isArray(tables)
-    ? { areas: areas as A[], tables: tables as T[] }
+export function cachedFloorPlan<A, T>(locationId: string): { areas: A[]; tables: T[] } | null {
+  const plan = read().plans?.[locationId];
+  return plan && Array.isArray(plan.areas) && Array.isArray(plan.tables)
+    ? { areas: plan.areas as A[], tables: plan.tables as T[] }
     : null;
 }

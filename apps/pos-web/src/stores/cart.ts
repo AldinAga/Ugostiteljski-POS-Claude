@@ -408,12 +408,12 @@ export const useCartStore = create<CartState>((set, get) => {
           }
           if (generation === cartGeneration) tableLookupPending = false;
         } catch (err) {
-          // A locked licence refuses the cloud half of the lookup (402). The gateway already
-          // answered above, and a lock lets nothing open a new bill, so there is no second bill
-          // to guard against: the cart stays as it is and the lock banner explains the rest.
+          // A locked licence refuses the cloud half of the lookup (402). Nothing is wrong with the
+          // table, so no error is shown (the lock banner explains), but the lookup is NOT done:
+          // tableLookupPending stays true, so once the licence is renewed the first item retries
+          // it and finds a QR bill that only the cloud knows, instead of opening a second bill.
           if (licenceLockOf(err)) {
             setIfCurrent(generation, { isLoadingOrder: false });
-            if (generation === cartGeneration) tableLookupPending = false;
             return;
           }
           // tableLookupPending deliberately stays true: until the lookup succeeds, ensureOrder

@@ -51,6 +51,7 @@ async function mount() {
 
 beforeEach(() => {
   cloud.get.mockReset();
+  gateway.post.mockReset();
   useLicenceLockStore.getState().clear();
   useAuthStore.setState({ user: { id: 'emp-1', tenantId: 't-1' } as never, isAuthenticated: true });
   useCartStore.setState({
@@ -111,6 +112,32 @@ describe('OrdersPage under a locked licence', () => {
     expect(banner?.textContent).toContain('Licenca je blokirana');
     expect(banner?.textContent).toContain('naplatiti');
     expect(button('Naplati')?.disabled).toBe(false);
+  });
+
+  it('asks the gateway, not the cloud, to lift a gateway lock, and only its own answer lifts it', async () => {
+    useLicenceLockStore.getState().report({
+      isAxiosError: true,
+      response: { status: 423, data: { error: 'Locked', reasonCode: 'EXPIRED' } },
+    });
+    await mount();
+    expect(tiles()[0].disabled).toBe(true);
+
+    // The cloud being fine does not unlock the gateway: still locked while the gateway says so.
+    cloud.get.mockResolvedValue({ state: 'VALID', reason: null });
+    gateway.post.mockResolvedValueOnce({ isLocked: true });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(gateway.post).toHaveBeenCalledWith('/api/hard-lock/refresh');
+    expect(cloud.get).not.toHaveBeenCalledWith('/licence/status');
+    expect(tiles()[0].disabled).toBe(true);
+
+    gateway.post.mockResolvedValueOnce({ isLocked: false });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(false);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
   });
 
   it('opens the tiles again once "Proveri ponovo" finds the licence usable', async () => {

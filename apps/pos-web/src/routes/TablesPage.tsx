@@ -56,6 +56,7 @@ export function TablesPage() {
   const selectTable = useCartStore((state) => state.selectTable);
   const resumeTableOrder = useCartStore((state) => state.resumeTableOrder);
   const locationError = useCartStore((state) => state.error);
+  const licenceLocked = useLicenceLockStore((state) => state.lock !== null);
   const { areas, tables, isLoading, error, loaded, fetchTables } = useTablesStore();
 
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
@@ -160,15 +161,16 @@ export function TablesPage() {
       setQrTable(table);
       return;
     }
-    if (table.status !== 'available' && table.status !== 'occupied') return;
+    // While the licence is locked the plan may be a cached one whose status is out of date (a
+    // table cached as reserved can have been given a bill since), so every table can be opened
+    // and is looked up on the gateway: a bill opened since is found, an empty table stays empty.
+    if (!licenceLocked && table.status !== 'available' && table.status !== 'occupied') return;
     const label = table.name?.trim() || `Sto ${table.number}`;
     selectTable(table.id, label);
     // An occupied table already has a bill: load it rather than start a second one. Not
     // awaited -- the order screen opens at once and fills in, and any product tapped before
     // the lookup lands waits for it inside the cart store (ensureOrder).
-    // While the licence is locked the plan may be a cached one whose status is out of date, so
-    // every table is looked up on the gateway: a bill opened since is found, an empty one stays empty.
-    if (table.status === 'occupied' || useLicenceLockStore.getState().lock) void resumeTableOrder();
+    if (table.status === 'occupied' || licenceLocked) void resumeTableOrder();
     navigate('/orders');
   }
 
@@ -306,7 +308,7 @@ export function TablesPage() {
         <FloorPlan
           tables={visibleTables}
           onSelect={handleSelect}
-          isSelectable={qrMode ? () => true : undefined}
+          isSelectable={qrMode || licenceLocked ? () => true : undefined}
           isHighlighted={isHighlighted}
           requestTypesByTable={requestTypesByTable}
           onRequestsTap={(tableId) => setRequestsPanel(tableId)}
