@@ -57,6 +57,7 @@ import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
 import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
 import { TrustedClock } from './licensing/trusted-clock.js';
+import { LocalKdsService } from './components/kds/local-kds.service.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
@@ -373,6 +374,11 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       offlineLinkMisses: (deviceId) => offlineLinkMisses(db, deviceId),
       // A replaced gateway answers its terminals itself and never forwards its dead credential.
       linkRevoked: () => getLinkState(config.dataDir, db) === 'revoked',
+      // The kitchen board and bump are answered here first (offline kitchen, local KDS plan).
+      localKds: {
+        service: new LocalKdsService(db, logger, { now: () => trustedClock.getTrustedNow() }),
+        getLicenceState: () => hardLockManager.getHardLockState(),
+      },
     });
   } else {
     // Not paired with the cloud yet: there is no identity to forward, so no proxy rather than one

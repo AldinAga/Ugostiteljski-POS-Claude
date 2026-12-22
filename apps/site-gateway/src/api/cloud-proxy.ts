@@ -34,6 +34,7 @@ import net from 'node:net';
 import httpProxy from '@fastify/http-proxy';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { OFFLINE_LINK_MAX_MISSES } from '../components/terminal-report.js';
+import { registerLocalKdsRoutes, type LocalKdsRouteDeps } from './kds-local-routes.js';
 
 export interface CloudProxyOptions {
   /** Cloud API origin without a path, e.g. `https://api.example.com`. */
@@ -55,6 +56,14 @@ export interface CloudProxyOptions {
    * so nothing is forwarded; every call is answered here. Absent means not revoked.
    */
   linkRevoked?: () => boolean;
+  /**
+   * The gateway's own kitchen board and bump (api/kds-local-routes.ts). Absent means the kitchen
+   * routes go to the cloud like every other `/api/backend/*` call.
+   */
+  localKds?: Omit<LocalKdsRouteDeps, 'fetchCloudBoard'> & {
+    /** How long the cloud may take to answer a board request before the local one is served. */
+    cloudBoardTimeoutMs?: number;
+  };
 }
 
 /** Said to every till and kitchen screen of a gateway the cloud has unlinked. */
@@ -261,6 +270,35 @@ export async function registerCloudProxy(
         return refuseOrigin(reply);
       }
     });
+
+    // Static routes next to the wildcard below: the router prefers them, so only these two kitchen
+    // calls are answered here and every other `/api/backend/*` call is still forwarded.
+    if (options.localKds) {
+      const { cloudBoardTimeoutMs = 2500, ...kdsDeps } = options.localKds;
+      registerLocalKdsRoutes(scope, {
+        ...kdsDeps,
+        fetchCloudBoard: async (request) => {
+          const query = request.url.includes('?')
+            ? request.url.slice(request.url.indexOf('?'))
+            : '';
+          const forwarded: Record<string, string> = { accept: 'application/json' };
+          // As the proxy does: the kitchen session travels on, the terminal identity is replaced.
+          for (const name of ['cookie', 'authorization'] as const) {
+            const value = request.headers[name];
+            if (typeof value === 'string') forwarded[name] = value;
+          }
+          const response = await fetch(`${cloudApiUrl}/api/v1/kds/board${query}`, {
+            headers: { ...forwarded, ...identityHeaders(request) },
+            signal: AbortSignal.timeout(cloudBoardTimeoutMs),
+          });
+          return {
+            status: response.status,
+            contentType: response.headers.get('content-type'),
+            body: await response.text(),
+          };
+        },
+      });
+    }
 
     await scope.register(httpProxy, {
       upstream: cloudApiUrl,
