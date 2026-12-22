@@ -134,6 +134,8 @@ export interface FiscalizationServiceOptions {
   lockState?: () => Promise<FiscalLockState>;
   /** How long the background lock read may take before /health says the state is unknown. */
   lockNoteTimeoutMs?: number;
+  /** How long issue() waits for the lock state before it uses the last one it read. Default 5 s. */
+  lockStateTimeoutMs?: number;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -245,6 +247,9 @@ export class FiscalizationService {
   private readonly copyDedupeWindowSeconds: number;
   private readonly production: boolean;
   private readonly lockState?: () => Promise<FiscalLockState>;
+  private readonly lockStateTimeoutMs: number;
+  /** The last lock state actually read by issue(); used when a later read fails or times out. */
+  private lastLockState?: FiscalLockState;
   private readonly lockNoteTimeoutMs: number;
   private drain: { locked: boolean; reasonCode?: string; unknown?: boolean } = { locked: false };
   private lockNote: Promise<void> | null = null;
@@ -276,6 +281,7 @@ export class FiscalizationService {
     this.production = options.production ?? false;
     this.lockState = options.lockState;
     this.lockNoteTimeoutMs = options.lockNoteTimeoutMs ?? 15_000;
+    this.lockStateTimeoutMs = options.lockStateTimeoutMs ?? 5_000;
   }
 
   start(): void {
@@ -391,10 +397,15 @@ export class FiscalizationService {
   /**
    * Under a hard lock a NEW fiscal document is refused, with one exception: the receipt for a
    * sale the till already accepted. That is a Normal sale for an order that exists here for this
-   * tenant and location, was opened before the lock began, and its captured payments cover the invoice total. Everything
-   * the client sends (order id, type) is only the key to look the order up; the decision comes from
-   * the gateway's own rows. Fail-closed: a lock with no start time allows nothing. An existing
-   * document is returned before this runs, so a retry never needs the exception twice.
+   * tenant and location, was created here before the lock began, and whose invoice total, order
+   * total and captured payments are all the same amount. Everything the client sends (order id,
+   * type, total) is only the key to look the order up or a figure that must agree; the decision
+   * comes from the gateway's own rows. Fail-closed: a lock with no start time allows nothing.
+   * An existing document is returned before this runs, so a retry never needs the exception twice.
+   *
+   * created_at is the time the till received the order: a QR bill taken over from the cloud
+   * (POST /orders/:id/adopt, which stays open under a lock) gets the adoption time, so one adopted
+   * during the lock is refused here even if it was opened in the cloud before.
    */
   private async assertIssuableUnderLock(input: {
     tenantId: string;
@@ -404,8 +415,19 @@ export class FiscalizationService {
     invoiceType: InvoiceType;
     transactionType: TransactionType;
   }): Promise<void> {
-    if (!this.lockState) return;
-    const state = await this.lockState();
+    if (!this.lockState) {
+      // Only a gateway built without the lock wired in gets here. On a real (production) server
+      // that is a wiring mistake, and the door in hard-lock.ts lets POST /fiscal/invoices through
+      // on the promise that this check runs, so refuse rather than issue anything.
+      if (this.production) {
+        throw new FiscalLockedError(
+          undefined,
+          'the hard-lock state is not wired into fiscalization'
+        );
+      }
+      return;
+    }
+    const state = await this.readLockState();
     if (!state.isLocked) return;
     const refuse = (why: string): never => {
       throw new FiscalLockedError(state.reasonCode, why);
@@ -415,20 +437,33 @@ export class FiscalizationService {
     }
     const lockedAtMs = state.lockedAt ? toEpochMs(state.lockedAt) : Number.NaN;
     if (Number.isNaN(lockedAtMs)) refuse('the lock has no start time');
+    // The order total is the gateway's own: the sum of the lines that are not voided, the figure
+    // the till compares payments against. The request body only has to agree with it.
     const order = this.db
       .prepare(
         `SELECT o.created_at AS createdAt,
+                COALESCE((SELECT SUM(i.line_total_minor) FROM local_order_items i
+                           WHERE i.local_order_id = o.id AND i.status <> 'voided'), 0) AS totalMinor,
                 COALESCE((SELECT SUM(p.amount_minor) FROM local_payments p
                            WHERE p.local_order_id = o.id AND p.status = 'captured'), 0) AS paidMinor
            FROM local_orders o
           WHERE o.id = ? AND o.tenant_id = ? AND o.location_id = ?`
       )
       .get(input.orderId, input.tenantId, input.locationId) as
-      { createdAt: string; paidMinor: number } | undefined;
+      { createdAt: string; totalMinor: number; paidMinor: number } | undefined;
     if (!order) refuse('no accepted order');
-    // A receipt is for money that was taken: captured payments must cover the whole invoice.
-    if (order!.paidMinor <= 0 || order!.paidMinor < input.totalAmountMinor) {
-      refuse('captured payments do not cover the invoice total');
+    // A receipt is for money that was taken, once, for exactly what was sold. The unique index on
+    // (order, transaction type) allows ONE sale document per order, so a wrong first one could never
+    // be replaced (storno is locked): the invoice, the order and the captured money must all agree.
+    if (
+      order!.paidMinor <= 0 ||
+      order!.totalMinor <= 0 ||
+      order!.paidMinor !== order!.totalMinor ||
+      input.totalAmountMinor !== order!.totalMinor
+    ) {
+      refuse(
+        'the invoice total, the order total and the captured payments are not the same amount'
+      );
     }
     const createdMs = toEpochMs(order!.createdAt);
     // created_at has second precision (SQLite 'YYYY-MM-DD HH:MM:SS', UTC), so the bill may have been
@@ -436,6 +471,33 @@ export class FiscalizationService {
     // HardLockState.lockedAt contract. A bill created in the same second as the lock is refused.
     if (Number.isNaN(createdMs) || createdMs + 1000 >= lockedAtMs) {
       refuse('the order was opened after the lock began');
+    }
+  }
+
+  /**
+   * Reads the lock state for issue(), bounded in time. The hard lock may wait on the cloud, and a
+   * till must not hang on a receipt. When the read fails or times out, the last state actually
+   * read decides: a gateway last seen locked stays locked here (with the lockedAt it had), and one
+   * never seen locked is not blocked on a state nobody could read.
+   */
+  private async readLockState(): Promise<FiscalLockState> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('lock state read timed out')),
+        this.lockStateTimeoutMs
+      );
+      timer.unref?.();
+    });
+    try {
+      const state = await Promise.race([this.lockState!(), timeout]);
+      this.lastLockState = state;
+      return state;
+    } catch (error) {
+      this.logger.warn({ err: error }, 'Reading the hard-lock state for an issue failed');
+      return this.lastLockState ?? { isLocked: false };
+    } finally {
+      clearTimeout(timer);
     }
   }
 

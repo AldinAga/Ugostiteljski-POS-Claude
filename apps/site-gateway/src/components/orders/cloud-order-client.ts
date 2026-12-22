@@ -14,8 +14,6 @@ export interface CloudOrderSnapshot {
   areaId: string | null;
   currency: string;
   businessDate: string | null;
-  /** ISO time the cloud opened the order. Optional: an older cloud-api does not send it. */
-  createdAt?: string;
   totalMinor: number;
   paidMinor: number;
   adoptedByDeviceId: string | null;

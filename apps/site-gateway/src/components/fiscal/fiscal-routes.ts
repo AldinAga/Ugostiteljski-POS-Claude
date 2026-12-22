@@ -229,7 +229,6 @@ export function registerFiscalRoutes(
               'Gateway je zaključan; novi fiskalni dokument se ne izdaje. Samo već prihvaćen račun dobija fiskalni račun.',
             reasonCode: error.reasonCode,
             requestedAction: 'create_fiscal',
-            retryAfter: 60,
           });
         }
         logger.error({ err: error }, 'Failed to issue fiscal document');

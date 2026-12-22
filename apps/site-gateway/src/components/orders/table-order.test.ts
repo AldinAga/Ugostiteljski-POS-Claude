@@ -418,30 +418,6 @@ describe('table orders: open lookup and cloud adoption', () => {
       expect((await lookup()).json().order.id).toBe(orderId);
     });
 
-    it("keeps the cloud's opening time as created_at, so a bill opened before a licence lock stays older than the lock", async () => {
-      const orderId = randomUUID();
-      cloudHas(cloudOrder(orderId, { createdAt: '2026-10-02T08:15:30.000Z' }));
-      expect((await adopt(orderId)).statusCode).toBe(201);
-      const row = db
-        .prepare('SELECT created_at, adopted_at FROM local_orders WHERE id = ?')
-        .get(orderId) as { created_at: string; adopted_at: string };
-      expect(row.created_at).toBe('2026-10-02 08:15:30');
-      // The adoption itself happened now, which is exactly what created_at must NOT be.
-      expect(row.adopted_at).not.toBe(row.created_at);
-    });
-
-    it('falls back to the adoption time when the cloud sends no usable opening time', async () => {
-      for (const createdAt of [undefined, 'not-a-date']) {
-        const orderId = randomUUID();
-        cloudHas(cloudOrder(orderId, { createdAt }));
-        expect((await adopt(orderId)).statusCode).toBe(201);
-        const row = db
-          .prepare('SELECT created_at, adopted_at FROM local_orders WHERE id = ?')
-          .get(orderId) as { created_at: string; adopted_at: string };
-        expect(row.created_at).toBe(row.adopted_at);
-      }
-    });
-
     it('re-reads and re-validates when the order changed between read and claim', async () => {
       const orderId = await Promise.resolve(randomUUID());
       const first = cloudOrder(orderId);

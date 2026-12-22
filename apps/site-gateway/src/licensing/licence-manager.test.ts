@@ -521,6 +521,12 @@ describe('fiscalization under a hard lock', () => {
         .run(id, createdAt);
       fdb
         .prepare(
+          `INSERT INTO local_order_items (id, local_order_id, product_name, quantity, unit_price_minor, line_total_minor)
+           VALUES (?, ?, 'Kafa', 1, 100, 100)`
+        )
+        .run(`item-${id}`, id);
+      fdb
+        .prepare(
           `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
            VALUES (?, ?, 't', 'l', 100, 'captured')`
         )

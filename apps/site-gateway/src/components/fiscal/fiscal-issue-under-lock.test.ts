@@ -39,13 +39,17 @@ const provider: FiscalizationProvider = {
   }),
 };
 
-function setup(state: FiscalLockState | (() => FiscalLockState) = locked) {
+function setup(
+  state: FiscalLockState | (() => FiscalLockState | Promise<FiscalLockState>) = locked,
+  options: { lockStateTimeoutMs?: number } = {}
+) {
   const db = new Database(':memory:');
   runMigrations(db);
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
   const service = new FiscalizationService(db, logger, {
     provider,
     lockState: async () => (typeof state === 'function' ? state() : state),
+    ...options,
   });
   service.upsertProfile({
     id: 'p-1',
@@ -63,24 +67,61 @@ function setup(state: FiscalLockState | (() => FiscalLockState) = locked) {
   return { db, service, logger };
 }
 
+/**
+ * An order with one line of `total` (default 100) and one payment of `paid` (default: the total).
+ * The gateway's own order total is the sum of the lines that are not voided, so the tests set it
+ * through a real item row, never through a field the request could carry.
+ */
 function seedOrder(
   db: Database.Database,
   id: string,
-  opts: { createdAt?: string; tenant?: string; location?: string; payment?: string | null } = {}
+  opts: {
+    createdAt?: string;
+    tenant?: string;
+    location?: string;
+    payment?: string | null;
+    total?: number;
+    paid?: number;
+  } = {}
 ): void {
   const tenant = opts.tenant ?? 't';
   const location = opts.location ?? 'l';
+  const total = opts.total ?? 100;
   db.prepare(
     `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, created_at)
      VALUES (?, ?, ?, '2026-12-21', 1, ?)`
   ).run(id, tenant, location, opts.createdAt ?? '2026-12-21 08:00:00');
+  if (total > 0) {
+    db.prepare(
+      `INSERT INTO local_order_items (id, local_order_id, product_name, quantity, unit_price_minor, line_total_minor)
+       VALUES (?, ?, 'Kafa', 1, ?, ?)`
+    ).run(`item-${id}`, id, total, total);
+  }
   const payment = opts.payment === undefined ? 'captured' : opts.payment;
   if (payment) {
     db.prepare(
       `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
-       VALUES (?, ?, ?, ?, 100, ?)`
-    ).run(`pay-${id}`, id, tenant, location, payment);
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(`pay-${id}`, id, tenant, location, opts.paid ?? total, payment);
   }
+}
+
+/** A sale whose lines and tender both add up to `amount`. */
+function saleOf(orderId: string, amount: number, extra: Record<string, unknown> = {}) {
+  return sale(orderId, {
+    totalAmountMinor: amount,
+    items: [
+      {
+        name: 'Kafa',
+        taxLabel: 'Đ',
+        totalAmountMinor: amount,
+        unitPriceMinor: amount,
+        quantity: 1,
+      },
+    ],
+    payments: [{ amountMinor: amount, paymentType: 'Cash' as const }],
+    ...extra,
+  });
 }
 
 function sale(orderId: string, extra: Record<string, unknown> = {}) {
@@ -233,6 +274,123 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
+  // The document unique index allows ONE sale per order and storno is locked, so a wrong first
+  // invoice is permanent: the invoice total must equal the order total AND the captured money.
+  it('refuses an invoice for LESS than the paid order (a 1-minor invoice for a 100 bill)', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-1'); // total 100, paid 100
+    await expect(service.issue(saleOf('o-1', 1))).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    // ...and the real one is still possible afterwards: nothing was written for the order.
+    expect((await service.issue(saleOf('o-1', 100))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it('refuses a part-paid order, whatever amount the invoice names', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-part', { total: 100, paid: 60 });
+    await expect(service.issue(saleOf('o-part', 60))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(saleOf('o-part', 100))).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
+  it('refuses an over-paid order (captured money above the order total)', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-over', { total: 100, paid: 150 });
+    await expect(service.issue(saleOf('o-over', 100))).rejects.toBeInstanceOf(FiscalLockedError);
+    await expect(service.issue(saleOf('o-over', 150))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('counts the order total from the lines that are not voided', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-void', { total: 100 });
+    db.prepare(
+      `INSERT INTO local_order_items (id, local_order_id, product_name, quantity, unit_price_minor, line_total_minor, status)
+       VALUES ('item-void', 'o-void', 'Pivo', 1, 500, 500, 'voided')`
+    ).run();
+    expect((await service.issue(saleOf('o-void', 100))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it('refuses an order with no lines and no payment at all (total 0, paid 0, invoice 0)', async () => {
+    const { db, service } = setup();
+    seedOrder(db, 'o-empty', { total: 0, payment: null });
+    await expect(service.issue(saleOf('o-empty', 0))).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
+  it.each([['Advance'], ['Training'], ['Proforma'], ['Copy']])(
+    'refuses a %s invoice even for an order that would qualify as a Normal sale',
+    async (invoiceType) => {
+      const { db, service } = setup();
+      seedOrder(db, 'o-1');
+      await expect(service.issue(sale('o-1', { invoiceType }))).rejects.toBeInstanceOf(
+        FiscalLockedError
+      );
+      expect(docCount(db)).toBe(0);
+      db.close();
+    }
+  );
+
+  it('answers a repeat with the existing document through the lookup, not by luck of the unique index', async () => {
+    const { db, service, logger } = setup();
+    seedOrder(db, 'o-1');
+    await service.issue(sale('o-1'));
+    logger.info.mockClear();
+    await service.issue(sale('o-1'));
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ orderId: 'o-1' }),
+      expect.stringContaining('idempotent issue')
+    );
+    db.close();
+  });
+
+  it('a lock state that never answers: a gateway last seen locked stays locked', async () => {
+    let answer: Promise<FiscalLockState> = Promise.resolve(locked);
+    const { db, service } = setup(() => answer, { lockStateTimeoutMs: 20 });
+    seedOrder(db, 'o-1');
+    seedOrder(db, 'o-new', { createdAt: '2026-12-21 09:30:00' });
+    expect((await service.issue(sale('o-1'))).status).toBe('succeeded');
+    answer = new Promise(() => {}); // the read hangs from now on
+    await expect(service.issue(sale('o-new'))).rejects.toBeInstanceOf(FiscalLockedError);
+    db.close();
+  });
+
+  it('a lock state that never answers and was never read locked does not hang the till', async () => {
+    const { db, service } = setup(() => new Promise<FiscalLockState>(() => {}), {
+      lockStateTimeoutMs: 20,
+    });
+    expect((await service.issue(sale('brand-new'))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it('a production service built without the lock wired in refuses to issue', async () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+    const service = new FiscalizationService(db, logger, { provider, production: true });
+    service.upsertProfile({
+      id: 'p-1',
+      tenant_id: 't',
+      location_id: 'l',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'optional',
+    });
+    seedOrder(db, 'o-1');
+    await expect(service.issue(sale('o-1'))).rejects.toBeInstanceOf(FiscalLockedError);
+    expect(docCount(db)).toBe(0);
+    db.close();
+  });
+
   it('refuses an Advance even for an order that would qualify', async () => {
     const { db, service } = setup();
     seedOrder(db, 'o-1');
@@ -305,6 +463,8 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
       reasonCode: 'INSTALLATION_REVOKED',
       requestedAction: 'create_fiscal',
     });
+    // The refusal is a decision, not a wait: nothing tells the till to try again in a minute.
+    expect(res.json()).not.toHaveProperty('retryAfter');
     expect(docCount(db)).toBe(0);
 
     seedOrder(db, 'o-old');
