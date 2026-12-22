@@ -2,6 +2,7 @@ import { ExecutionContext, HttpException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { LicenceGuard } from './licence.guard';
 import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
+import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
 import { ALLOW_BLOCKED_LICENCE_KEY } from '../../common/guards/blocked-licence.decorator';
 
 function ctx(request: any): ExecutionContext {
@@ -31,6 +32,28 @@ describe('LicenceGuard tenant source', () => {
     await expect(guard.canActivate(ctx(request))).resolves.toBe(true);
     expect(getForTenant).toHaveBeenCalledWith('verified');
     expect(request.licence.state).toBe('VALID');
+  });
+});
+
+describe('LicenceGuard with @SkipLicence (GET /auth/me, GET /licence/status)', () => {
+  it.each([
+    ['NONE', { state: 'NONE' }],
+    ['expired', { state: 'EXPIRED', reason: 'expired', lapsedReadable: true }],
+    ['suspended', { state: 'EXPIRED', reason: 'suspended', lapsedReadable: false }],
+    ['revoked', { state: 'EXPIRED', reason: 'revoked', lapsedReadable: false }],
+  ])('lets a locked owner through when the licence is %s', async (_n, licence) => {
+    const getForTenant = jest
+      .fn()
+      .mockResolvedValue({ modules: new Set(), limits: {}, ...licence });
+    const guard = new LicenceGuard(new Reflector(), { getForTenant } as any);
+    const handler: any = {};
+    Reflect.defineMetadata(SKIP_LICENCE_KEY, true, handler);
+    const context = {
+      getHandler: () => handler,
+      getClass: () => ({}),
+      switchToHttp: () => ({ getRequest: () => ({ tenantId: 't1' }) }),
+    } as unknown as ExecutionContext;
+    await expect(guard.canActivate(context)).resolves.toBe(true);
   });
 });
 

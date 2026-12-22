@@ -215,6 +215,7 @@
   ],
   "bypassLicence": [
     "DELETE /internal/demo-tenants/:id",
+    "GET /auth/me",
     "GET /devices/terminal-requests/decisions",
     "GET /devices/trust-keys",
     "GET /fiscal/storno-approval-threshold/pending",

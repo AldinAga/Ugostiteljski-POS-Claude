@@ -47,13 +47,12 @@ const READABLE_AFTER_EXPIRY: Record<string, string> = {
   'GET /payments/cash-sessions/:id/summary': 'the till reads its cash session summary',
   'GET /tables': 'the till draws the table map to find the open bills',
   'GET /tables/:id': 'the till opens one table of the map',
-  'GET /auth/me': 'the signed-in screen loads its profile and permissions (needed before any read)',
   'POST /auth/ws-ticket':
     'the kitchen screen gets its live-socket ticket; the socket itself is read-only after expiry',
 };
 
 /** Identity routes: authenticated, but with no permission of their own (the caller is the subject). */
-const IDENTITY_ONLY = ['GET /auth/me', 'POST /auth/ws-ticket'];
+const IDENTITY_ONLY = ['POST /auth/ws-ticket'];
 
 /** The only non-GET routes that may carry the marker: they finish existing work, nothing new. */
 const FINISHING_WRITES = [
@@ -87,7 +86,6 @@ interface Marked {
 const BLOCKED_STILL_WORKS = [
   'GET /areas',
   'GET /areas/:id',
-  'GET /auth/me',
   'GET /orders',
   'GET /orders/:id',
   'GET /orders/:id/item-balances',
@@ -222,7 +220,9 @@ describe('@AllowLapsedLicence: the routes that stay readable after the licence e
     expect(recorded.locked.filter((id) => bypass.includes(id))).toEqual([]);
     expect(Object.keys(READABLE_AFTER_EXPIRY).filter((id) => bypass.includes(id))).toEqual([]);
     // The routes the product relies on to answer in every state.
-    for (const id of ['GET /licence/status', 'POST /sync/events']) {
+    // /auth/me must answer in EVERY licence state (NONE too): a locked owner who reloads needs it
+    // to reach the renewal page.
+    for (const id of ['GET /auth/me', 'GET /licence/status', 'POST /sync/events']) {
       expect(recorded.bypassLicence).toContain(id);
     }
   });
