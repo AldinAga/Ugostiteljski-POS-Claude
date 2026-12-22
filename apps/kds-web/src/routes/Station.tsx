@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -10,6 +10,7 @@ import { OrderCard } from '@/components/OrderCard';
 import { NewOrderAnnouncer } from '@/components/NewOrderAnnouncer';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { LicenceBanner } from '@/components/LicenceBanner';
+import { BackToTop } from '@/components/BackToTop';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
 import styles from './Station.module.css';
@@ -36,6 +37,7 @@ export function Station() {
 
   // Live sat za header + tekuće elapsed vrijeme.
   const [now, setNow] = useState(() => Date.now());
+  const boardRef = useRef<HTMLDivElement>(null);
   useInterval(() => setNow(Date.now()), 1000);
 
   // Podesi stanicu u store-u (potrebno za board sync i bump).
@@ -181,10 +183,11 @@ export function Station() {
           <p>Nove narudžbe za ovu stanicu će se pojaviti ovdje.</p>
         </div>
       ) : (
-        <div className={styles.board} data-no-select="true">
+        <div className={styles.board} data-no-select="true" ref={boardRef}>
           {liveOrders.map((order) => (
             <OrderCard key={order.orderId} order={order} />
           ))}
+          <BackToTop target={boardRef} />
         </div>
       )}
     </div>
