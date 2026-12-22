@@ -144,6 +144,48 @@ describe('a clock that was set ahead and then corrected', () => {
     expect(state.reason).toMatch(/podršci/);
   });
 
+  // saveLicence is the real caller of mergeMemory on the licence path. The re-apply test below is
+  // refused by the evaluation before it gets there, so it cannot prove the merge; these two do.
+  it('saveLicence never lowers the watermark for the same licence', async () => {
+    const g = await activated();
+    const t0 = nowMs;
+    nowMs = t0 + 20 * DAY;
+    g.licence.evaluate();
+    const high = new Date(t0 + 20 * DAY).toISOString();
+    const stored = g.store.getMemory();
+    expect(stored.highestNow).toBe(high);
+    expect(stored.maxIssuedAt).not.toBeNull();
+
+    g.store.saveLicence(g.store.getEnvelope()!, {
+      ...stored,
+      highestNow: new Date(t0 + DAY).toISOString(),
+    });
+    expect(g.store.getMemory().highestNow).toBe(high);
+  });
+
+  it('saveLicence gives the watermark to the side with the later maxIssuedAt, in both directions', async () => {
+    const g = await activated();
+    const t0 = nowMs;
+    nowMs = t0 + 20 * DAY;
+    g.licence.evaluate();
+    const high = new Date(t0 + 20 * DAY).toISOString();
+    const low = new Date(t0 + DAY).toISOString();
+    const older = g.store.getMemory();
+    const newerIssuedAt = new Date(Date.parse(older.maxIssuedAt!) + DAY).toISOString();
+
+    // A newer licence arrives with its own, lower watermark: that one wins.
+    g.store.saveLicence(g.store.getEnvelope()!, {
+      ...older,
+      maxIssuedAt: newerIssuedAt,
+      highestNow: low,
+    });
+    expect(g.store.getMemory()).toMatchObject({ maxIssuedAt: newerIssuedAt, highestNow: low });
+
+    // A slower writer still holding the older licence's memory cannot put the high one back.
+    g.store.saveLicence(g.store.getEnvelope()!, { ...older, highestNow: high });
+    expect(g.store.getMemory()).toMatchObject({ maxIssuedAt: newerIssuedAt, highestNow: low });
+  });
+
   it('is not unlocked by re-applying the licence it already holds', async () => {
     const g = await activated();
     const t0 = nowMs;
