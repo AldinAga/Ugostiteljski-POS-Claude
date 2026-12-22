@@ -367,11 +367,11 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
-  it('a production service built without the lock wired in refuses to issue', async () => {
+  it('a service that requires the lock but was built without it refuses to issue', async () => {
     const db = new Database(':memory:');
     runMigrations(db);
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
-    const service = new FiscalizationService(db, logger, { provider, production: true });
+    const service = new FiscalizationService(db, logger, { provider, lockStateRequired: true });
     service.upsertProfile({
       id: 'p-1',
       tenant_id: 't',

@@ -56,6 +56,10 @@ function seedAcceptedOrder(db: Database.Database, id: string): void {
      VALUES (?, 't', 'l', '2026-12-21', 1, '2026-12-21 08:00:00')`
   ).run(id);
   db.prepare(
+    `INSERT INTO local_order_items (id, local_order_id, product_name, quantity, unit_price_minor, line_total_minor)
+     VALUES (?, ?, 'Kafa', 1, 100, 100)`
+  ).run(`item-${id}`, id);
+  db.prepare(
     `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
      VALUES (?, ?, 't', 'l', 100, 'captured')`
   ).run(`pay-${id}`, id);
@@ -253,6 +257,7 @@ describe('main.ts wires the lock the way these tests assume', () => {
 
   it.each([
     'lockState: fiscalLockState(hardLockManager)',
+    'lockStateRequired: true',
     'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService)',
   ])('contains %s', (line) => {
     expect(main).toContain(line);

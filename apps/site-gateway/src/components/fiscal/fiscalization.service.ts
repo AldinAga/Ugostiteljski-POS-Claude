@@ -136,6 +136,8 @@ export interface FiscalizationServiceOptions {
   lockNoteTimeoutMs?: number;
   /** How long issue() waits for the lock state before it uses the last one it read. Default 5 s. */
   lockStateTimeoutMs?: number;
+  /** When true and no lockState is given, issue() refuses instead of treating the gateway as unlocked. */
+  lockStateRequired?: boolean;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -248,6 +250,7 @@ export class FiscalizationService {
   private readonly production: boolean;
   private readonly lockState?: () => Promise<FiscalLockState>;
   private readonly lockStateTimeoutMs: number;
+  private readonly lockStateRequired: boolean;
   /** The last lock state actually read by issue(); used when a later read fails or times out. */
   private lastLockState?: FiscalLockState;
   private readonly lockNoteTimeoutMs: number;
@@ -282,6 +285,7 @@ export class FiscalizationService {
     this.lockState = options.lockState;
     this.lockNoteTimeoutMs = options.lockNoteTimeoutMs ?? 15_000;
     this.lockStateTimeoutMs = options.lockStateTimeoutMs ?? 5_000;
+    this.lockStateRequired = options.lockStateRequired ?? false;
   }
 
   start(): void {
@@ -416,10 +420,10 @@ export class FiscalizationService {
     transactionType: TransactionType;
   }): Promise<void> {
     if (!this.lockState) {
-      // Only a gateway built without the lock wired in gets here. On a real (production) server
-      // that is a wiring mistake, and the door in hard-lock.ts lets POST /fiscal/invoices through
-      // on the promise that this check runs, so refuse rather than issue anything.
-      if (this.production) {
+      // Only a service built without the lock wired in gets here. main.ts sets lockStateRequired:
+      // the door in hard-lock.ts lets POST /fiscal/invoices through on the promise that this check
+      // runs, so a gateway that forgot the wiring refuses rather than issues anything.
+      if (this.lockStateRequired) {
         throw new FiscalLockedError(
           undefined,
           'the hard-lock state is not wired into fiscalization'

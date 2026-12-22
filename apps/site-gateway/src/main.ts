@@ -235,6 +235,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const fiscalService = new FiscalizationService(db, logger, {
     production: fiscalProduction,
     lockState: fiscalLockState(hardLockManager),
+    lockStateRequired: true,
   });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,

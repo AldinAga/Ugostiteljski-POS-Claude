@@ -779,7 +779,7 @@ describe('fiscalization under a hard lock', () => {
     }
 
     double.revoke(g.store.getInstallationId()!);
-    await g.licence.refreshLicence();
+    await confirmRevocationRefreshes(g);
     await mgr.forceRefresh();
     expect(await mgr.getHardLockState()).toMatchObject({
       isLocked: true,
