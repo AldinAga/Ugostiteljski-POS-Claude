@@ -181,7 +181,7 @@ export function isHardLockOwnedKey(key: string): boolean {
   return key === LOCKED_AT_KEY || key === LAST_UNLOCKED_KEY;
 }
 
-const DEFAULT_ALLOWLIST = [
+export const DEFAULT_ALLOWLIST = [
   'close_order',
   'print_receipt',
   'login',
@@ -252,7 +252,7 @@ function isExemptRoute(method: string, path: string | null): boolean {
  * job whose type is unknown here, so they stay locked. The till never calls cloud-api's
  * POST /orders/:id/close (it pays through the gateway), so that route is not listed either.
  */
-const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
+export const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
   { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
   { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
   // A bill accepted before the lock still needs its fiscal receipt. The middleware cannot read the
@@ -338,6 +338,7 @@ export class HardLockManager {
   /** The previous evaluation was locked, so the next unlocked one writes at once. */
   private wasLocked = false;
   private warnedBadRow = false;
+  private warnedAuditFailure = false;
   private lastWarnedReason: string | undefined;
   private lastWarnedMono: number | undefined;
 
@@ -658,6 +659,46 @@ export class HardLockManager {
     );
   }
 
+  /**
+   * One structured info line (the gateway's `audit:` convention) for every allowlisted request
+   * that gets through a lock. Only the table's action, the method, the clean pathname (no query),
+   * the lock reason, the device id and the time: never a body, header, token or assertion.
+   * Synchronous and never throws: a failed write is warned about once and the request still passes.
+   */
+  private auditAllowlistPass(
+    deviceId: string | undefined,
+    method: string,
+    path: string | null,
+    action: string,
+    state: HardLockState
+  ): void {
+    try {
+      const at = (this.deps.clock?.getTrustedNow?.() ?? new Date()).toISOString();
+      this.logger.info(
+        {
+          audit: 'hard_lock_allowlist_pass',
+          at,
+          action,
+          method,
+          path,
+          reasonCode: state.reasonCode,
+          locked: state.isLocked,
+          ...(deviceId ? { deviceId } : {}),
+        },
+        'hard_lock_allowlist_pass'
+      );
+    } catch (err) {
+      if (!this.warnedAuditFailure) {
+        this.warnedAuditFailure = true;
+        try {
+          this.logger.warn({ err }, 'Could not record a hard lock allowlist pass');
+        } catch {
+          /* the audit must never block the request */
+        }
+      }
+    }
+  }
+
   async hardLockMiddleware(
     request: {
       method?: string;
@@ -665,6 +706,7 @@ export class HardLockManager {
       headers?: Record<string, unknown>;
       body?: { action?: string };
       routeOptions?: { url?: string };
+      device?: { id?: string };
     },
     reply: {
       code: (n: number) => { send: (body: unknown) => void };
@@ -696,6 +738,7 @@ export class HardLockManager {
     const action = allowlistedRouteAction(method, path);
 
     if (action !== undefined && this.isActionAllowed(action)) {
+      this.auditAllowlistPass(request.device?.id, method, path, action, state);
       return;
     }
 

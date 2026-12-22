@@ -10,6 +10,7 @@ import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
 import { AdvanceDialog, type AdvanceDraft } from './AdvanceDialog';
 import { CashOutAction } from './CashOutAction';
+import { readAdvanceDraft, writeAdvanceDraft } from './advanceDraftStorage';
 import { CopyDialog } from './CopyDialog';
 import {
   FISCAL_PERMISSIONS,
@@ -76,7 +77,9 @@ export function RecentReceipts({
   // Attempts whose outcome is unknown, kept across close/reopen so the cashier is warned instead of
   // tapping again into a possible duplicate. In memory only: a reload re-reads the list anyway.
   const [unknownKeys, setUnknownKeys] = useState<ReadonlySet<string>>(new Set());
-  const [advanceDraft, setAdvanceDraft] = useState<AdvanceDraft | null>(null);
+  const [advanceDraft, setAdvanceDraft] = useState<AdvanceDraft | null>(() =>
+    readAdvanceDraft(locationId)
+  );
 
   const canRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund);
   const canCopy = hasPermission(permissions, FISCAL_PERMISSIONS.copy);
@@ -123,6 +126,7 @@ export function RecentReceipts({
   function closeAdvance(unresolved: AdvanceDraft | null) {
     setActive(null);
     setAdvanceDraft(unresolved);
+    writeAdvanceDraft(locationId, unresolved);
     void load();
   }
 
@@ -238,6 +242,12 @@ export function RecentReceipts({
         <TouchButton variant="primary" size="md" onClick={() => setActive({ kind: 'advance' })}>
           Novi avans
         </TouchButton>
+      )}
+      {advanceDraft && active?.kind !== 'advance' && (
+        <p className="banner banner--warning" role="status">
+          Jedan avans nije potvrđen i možda je već izdat. Otvorite „Novi avans“ da pošaljete isti
+          zahtev (neće nastati drugi avans).
+        </p>
       )}
       {renderBody()}
 

@@ -12,6 +12,7 @@ import { useTheme } from '../stores/ThemeContext';
 import { usePushStatus } from '../stores/PushStatusContext';
 import { notificationsApi, type NotificationRule } from '../api/notificationsApi';
 import { expoPushDeps } from '../push/expoPushDeps';
+import { registerPush } from '../push/pushRegistration';
 import {
   PREF_DEFS,
   findRule,
@@ -26,7 +27,7 @@ import {
 /** Settings block for choosing which events send a push. Rendered only behind config.features.push. */
 export function PushPrefsSection() {
   const { theme } = useTheme();
-  const { status } = usePushStatus();
+  const { status, setStatus } = usePushStatus();
   const [rules, setRules] = useState<NotificationRule[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -80,6 +81,7 @@ export function PushPrefsSection() {
           rule={findRule(rules, def.eventType)}
           onSaved={replace}
           pushStatus={status}
+          setPushStatus={setStatus}
         />
       ))}
     </View>
@@ -91,8 +93,9 @@ function PrefRow(props: {
   rule: NotificationRule | undefined;
   onSaved: (r: NotificationRule) => void;
   pushStatus: ReturnType<typeof usePushStatus>['status'];
+  setPushStatus: ReturnType<typeof usePushStatus>['setStatus'];
 }) {
-  const { def, rule, onSaved, pushStatus } = props;
+  const { def, rule, onSaved, pushStatus, setPushStatus } = props;
   const { theme } = useTheme();
   const stored = rule && def.threshold ? readThresholdMinor(rule, def.threshold.field) : null;
   const [text, setText] = useState(stored === null ? '' : formatMinorAsRsd(stored));
@@ -104,9 +107,15 @@ function PrefRow(props: {
     setMessage(null);
     const minor = def.threshold ? parseRsdToMinor(text) : null;
     setBusy(true);
+    // The OS permission dialog appears only here, when the owner switches a notification on.
+    let current = pushStatus;
+    if (enabled && current?.state !== 'registered') {
+      current = await registerPush(expoPushDeps(), { ask: true });
+      setPushStatus(current);
+    }
     const res = await setPref(
       {
-        pushStatus,
+        pushStatus: current,
         getPermission: expoPushDeps().getPermission,
         updateRule: notificationsApi.updateRule,
       },
