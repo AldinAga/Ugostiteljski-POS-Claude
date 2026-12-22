@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   __setSnapshotStorage,
   clearSnapshots,
@@ -11,6 +11,12 @@ import {
   writeSnapshot,
 } from './snapshotCache';
 import type { DurableStore } from './durableStore';
+
+// Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži ovde zadate male timestamp-ove svežim.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1000);
+});
 
 /**
  * The store behind Phase 6 §39 — "show the last cached snapshot when offline,

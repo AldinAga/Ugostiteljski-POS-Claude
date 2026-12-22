@@ -4,6 +4,12 @@ import { __setSnapshotStorage, readSnapshot, writeSnapshot } from './snapshotCac
 import { MemoryDurableStore } from './durableStore';
 import { describeFreshness } from './freshness';
 
+// Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži ovde zadate male timestamp-ove svežim.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1000);
+});
+
 const locked = {
   isAxiosError: true,
   response: {

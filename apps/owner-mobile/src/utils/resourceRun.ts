@@ -18,7 +18,7 @@
 import { isOfflineError } from './freshness';
 import { classifyApiError } from '../api/apiErrors';
 import { licenceLockCode } from '../licence/licenceLock';
-import { readSnapshot, writeSnapshot } from './snapshotCache';
+import { isSnapshotExpired, readSnapshot, writeSnapshot } from './snapshotCache';
 
 /**
  * Decides which in-flight request is allowed to write to the screen.
@@ -137,7 +137,8 @@ export async function runResource<T>({
     }
     const lock = licenceLockCode(err);
     const wasOffline = isOfflineError(err);
-    const snapshot = readSnapshot<T>(key);
+    const snapshot = readSnapshot<T>(key, now());
+    const tooOld = !snapshot && isSnapshotExpired(key, now());
     // A licence lock (402) takes this same path on purpose: the snapshot is kept and shown with
     // its "Podaci od" label, never deleted and never turned into an empty result.
     // "offline" means: what is on screen is NOT fresh from the server. That is
@@ -150,12 +151,19 @@ export async function runResource<T>({
       sink.setLastUpdatedAt(snapshot.fetchedAt);
       sink.setError(null);
     } else {
+      if (tooOld) {
+        // Prestar snimak se ne sme ostati na ekranu kao podatak.
+        sink.setData(null);
+        sink.setLastUpdatedAt(null);
+      }
       sink.setError(
-        lock
-          ? 'Nema sačuvanih podataka za ovaj prikaz.'
-          : wasOffline
-            ? 'Nema internet konekcije i nema sačuvanih podataka.'
-            : errorMessage
+        tooOld
+          ? 'Podaci su prestari, potrebna je veza.'
+          : lock
+            ? 'Nema sačuvanih podataka za ovaj prikaz.'
+            : wasOffline
+              ? 'Nema internet konekcije i nema sačuvanih podataka.'
+              : errorMessage
       );
     }
   } finally {

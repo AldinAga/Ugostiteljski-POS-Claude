@@ -17,6 +17,12 @@ import { licenseResourceKey, type LicenseStatus } from '../utils/license';
 import { __setSnapshotStorage, clearSnapshots, writeSnapshot } from '../utils/snapshotCache';
 import { MemoryDurableStore } from '../utils/durableStore';
 
+// Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži ovde zadate male timestamp-ove svežim.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1000);
+});
+
 const status: LicenseStatus = {
   state: 'VALID',
   currentPeriodEnd: null,
