@@ -113,7 +113,8 @@ export function buildPosManifest(version: string): ProductManifest {
     version,
     modules,
     limit_types: LIMIT_TYPES.map((l) => ({ ...l })),
-    // The POS refuses business actions after expiry (402 subscription_expired); there is no
+    // The POS refuses business actions after expiry (402 subscription_expired, or licence_blocked
+    // for a suspended, revoked or cancelled licence); there is no
     // read-only "safe mode", so offering it would promise behavior the POS does not have.
     expiry_modes: ['hard_lock'],
   };

@@ -69,7 +69,7 @@ describe('resolveLicence', () => {
     ['suspended', 'suspended'],
     ['revoked', 'revoked'],
     ['cancelled', 'cancelled'],
-    ['something-new', 'suspended'],
+    ['something-new', 'unknown'],
   ])("status '%s' -> EXPIRED with reason '%s' even if dates are in the future", (s, reason) => {
     const l = resolveLicence(row({ status: s }), NOW);
     expect(l.state).toBe('EXPIRED');
@@ -80,11 +80,48 @@ describe('resolveLicence', () => {
     expect(
       resolveLicence(row({ currentPeriodEnd: iso(-30 * HOUR), graceUntil: iso(-HOUR) }), NOW).reason
     ).toBe('expired');
-    expect(resolveLicence(row({ graceUntil: null }), NOW).reason).toBe('suspended');
+    expect(resolveLicence(row({ graceUntil: null }), NOW).reason).toBe('unknown');
+  });
+
+  it('the sync stores a cancelled or revoked subscription as status expired + subscription_status', () => {
+    for (const [sub, reason] of [
+      ['cancelled', 'cancelled'],
+      ['canceled', 'cancelled'],
+      ['CANCELLED', 'cancelled'],
+      ['revoked', 'revoked'],
+      ['active', 'expired'],
+      [null, 'expired'],
+    ] as const) {
+      expect(resolveLicence(row({ status: 'expired', subscriptionStatus: sub }), NOW).reason).toBe(
+        reason
+      );
+    }
+    // Same for an active row whose grace window has passed.
+    expect(
+      resolveLicence(
+        row({
+          currentPeriodEnd: iso(-30 * HOUR),
+          graceUntil: iso(-HOUR),
+          subscriptionStatus: 'cancelled',
+        }),
+        NOW
+      ).reason
+    ).toBe('cancelled');
+  });
+
+  it('subscription_status only explains an EXPIRED row; a live licence keeps no reason', () => {
+    expect(resolveLicence(row({ subscriptionStatus: 'cancelled' }), NOW).reason).toBeUndefined();
+  });
+
+  it('a cancelled subscription is never readable after the fact (lock completely)', () => {
+    expect(
+      resolveLicence(row({ status: 'expired', subscriptionStatus: 'cancelled' }), NOW).reason
+    ).not.toBe('expired');
   });
 
   it('VALID, GRACE and NONE carry no reason', () => {
     expect(resolveLicence(row(), NOW).reason).toBeUndefined();
+    expect(resolveLicence(row({ currentPeriodEnd: iso(-HOUR) }), NOW).reason).toBeUndefined();
     expect(resolveLicence(undefined, NOW).reason).toBeUndefined();
   });
 
