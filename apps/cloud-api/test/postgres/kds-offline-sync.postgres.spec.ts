@@ -1,0 +1,273 @@
+import * as crypto from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import * as schema from '../../src/database/schema';
+import { KdsService } from '../../src/modules/kds/kds.service';
+import { KdsOfflineSyncService } from '../../src/modules/sync/kds-offline-sync.service';
+import { SyncService } from '../../src/modules/sync/sync.service';
+import { closePostgresTestDb, getPostgresTestDb } from './db';
+
+/**
+ * Cloud side of the offline kitchen bump (contract: docs/superpowers/specs/
+ * 2026-12-22-kds-offline-sync-cloud-contract.md) against real Postgres: scope by tenant and
+ * location, idempotency, state-only-forward, and the response shape the gateway reads.
+ */
+describe('kds.item.bumped.offline (Postgres)', () => {
+  let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
+  let sync: SyncService;
+  const DEV1 = crypto.randomUUID();
+  const DEV2 = crypto.randomUUID();
+
+  beforeAll(async () => {
+    db = await getPostgresTestDb();
+    const offline = new KdsOfflineSyncService(db, new KdsService(db));
+    sync = new SyncService(db, null as any, null as any, null as any, null as any, offline);
+  });
+
+  afterAll(async () => {
+    await closePostgresTestDb();
+  });
+
+  async function seed(itemStatus: 'queued' | 'preparing' | 'ready' | 'cancelled' = 'queued') {
+    const suffix = `kdsoff-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const [tenant] = await db
+      .insert(schema.tenants)
+      .values({ name: `Tenant ${suffix}`, slug: `tenant-${suffix}` })
+      .returning();
+    const [legalEntity] = await db
+      .insert(schema.legalEntities)
+      .values({ tenantId: tenant.id, name: `LE ${suffix}`, isDefault: true })
+      .returning();
+    const mkLocation = async (n: string) =>
+      (
+        await db
+          .insert(schema.locations)
+          .values({
+            tenantId: tenant.id,
+            legalEntityId: legalEntity.id,
+            name: `Location ${n} ${suffix}`,
+            code: `loc-${n}-${suffix}`,
+          })
+          .returning()
+      )[0];
+    const location = await mkLocation('a');
+    const sibling = await mkLocation('b');
+    const [station] = await db
+      .insert(schema.kitchenStations)
+      .values({ tenantId: tenant.id, locationId: location.id, code: 'kuhinja', name: 'Kuhinja' })
+      .returning();
+    const [order] = await db
+      .insert(schema.orders)
+      .values({
+        tenantId: tenant.id,
+        locationId: location.id,
+        orderNumber: 1,
+        businessDate: '2026-12-22',
+        status: 'sent',
+        totalMinor: 1000,
+      })
+      .returning();
+    const [orderItem] = await db
+      .insert(schema.orderItems)
+      .values({
+        orderId: order.id,
+        productName: 'Pljeskavica',
+        quantity: 1,
+        unitPriceMinor: 1000,
+        lineTotalMinor: 1000,
+        status: 'sent',
+      })
+      .returning();
+    const [ticket] = await db
+      .insert(schema.productionTickets)
+      .values({
+        tenantId: tenant.id,
+        locationId: location.id,
+        stationId: station.id,
+        sourceOrderId: order.id,
+        sourceOrderNumber: 1,
+        sourceRoundId: crypto.randomUUID(),
+        orderTypeSnapshot: 'dine_in',
+        status: 'queued',
+      })
+      .returning();
+    await db.insert(schema.productionTicketItems).values({
+      productionTicketId: ticket.id,
+      sourceOrderItemId: orderItem.id,
+      nameSnapshot: 'Pljeskavica',
+      quantitySnapshot: 1,
+      status: itemStatus,
+    });
+    return {
+      tenantId: tenant.id as string,
+      locationId: location.id as string,
+      siblingLocationId: sibling.id as string,
+      orderId: order.id as string,
+      itemId: orderItem.id as string,
+    };
+  }
+
+  const event = (
+    s: { orderId: string; itemId: string },
+    over: Record<string, unknown> = {},
+    eventId = crypto.randomUUID()
+  ) =>
+    ({
+      eventId,
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: s.orderId,
+      eventType: 'kds.item.bumped.offline',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        orderId: s.orderId,
+        orderItemId: s.itemId,
+        toStatus: 'preparing',
+        occurredAt: new Date().toISOString(),
+        baseRevision: 0,
+        ...over,
+      },
+    }) as any;
+
+  const itemStatus = async (itemId: string) =>
+    (
+      await db
+        .select({ status: schema.productionTicketItems.status })
+        .from(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.sourceOrderItemId, itemId))
+    )[0].status;
+
+  it('applies a bump: accepted, and the item really moved', async () => {
+    const s = await seed();
+    const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+    expect(res).toMatchObject({ status: 'accepted' });
+    expect(await itemStatus(s.itemId)).toBe('preparing');
+  });
+
+  it('the same eventId again is a duplicate and changes nothing more', async () => {
+    const s = await seed();
+    const e = event(s);
+    await sync.ingestEvent(s.tenantId, DEV1, e, s.locationId);
+    const again = await sync.ingestEvent(s.tenantId, DEV1, e, s.locationId);
+    expect(again.status).toBe('duplicate');
+    expect(await itemStatus(s.itemId)).toBe('preparing');
+  });
+
+  it('a different eventId for a state the cloud already holds: accepted already_applied', async () => {
+    const s = await seed();
+    await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+    const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+    expect(res).toMatchObject({ status: 'accepted', reason: 'already_applied' });
+  });
+
+  it('an item already further along: accepted superseded, snapshot required, state not moved back', async () => {
+    const s = await seed('ready');
+    const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+    expect(res).toMatchObject({ status: 'accepted', reason: 'superseded', snapshotRequired: true });
+    expect(await itemStatus(s.itemId)).toBe('ready');
+  });
+
+  it('queued -> ready is allowed (the cloud map allows it)', async () => {
+    const s = await seed();
+    const res = await sync.ingestEvent(
+      s.tenantId,
+      DEV1,
+      event(s, { toStatus: 'ready' }),
+      s.locationId
+    );
+    expect(res.status).toBe('accepted');
+    expect(await itemStatus(s.itemId)).toBe('ready');
+  });
+
+  it('a cancelled item: rejected item_cancelled', async () => {
+    const s = await seed('cancelled');
+    const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.locationId);
+    expect(res).toMatchObject({ status: 'rejected', reason: 'item_cancelled' });
+    expect(await itemStatus(s.itemId)).toBe('cancelled');
+  });
+
+  it('an order of a SIBLING location is order_not_found and nothing moves', async () => {
+    const s = await seed();
+    const res = await sync.ingestEvent(s.tenantId, DEV1, event(s), s.siblingLocationId);
+    expect(res).toMatchObject({ status: 'rejected', reason: 'order_not_found' });
+    expect(await itemStatus(s.itemId)).toBe('queued');
+  });
+
+  it('an order of ANOTHER TENANT is order_not_found, indistinguishable from a missing one', async () => {
+    const s = await seed();
+    const other = await seed();
+    const foreign = await sync.ingestEvent(other.tenantId, DEV2, event(s), other.locationId);
+    const missing = await sync.ingestEvent(
+      other.tenantId,
+      DEV2,
+      event(s, { orderId: crypto.randomUUID() }),
+      other.locationId
+    );
+    expect(foreign).toMatchObject({ status: 'rejected', reason: 'order_not_found' });
+    expect(missing).toMatchObject({ status: 'rejected', reason: 'order_not_found' });
+    expect(await itemStatus(s.itemId)).toBe('queued');
+  });
+
+  it('an item that belongs to another order: order_not_found', async () => {
+    const a = await seed();
+    const b = await seed();
+    const res = await sync.ingestEvent(
+      a.tenantId,
+      DEV1,
+      event(a, { orderItemId: b.itemId }),
+      a.locationId
+    );
+    expect(res).toMatchObject({ status: 'rejected', reason: 'order_not_found' });
+    expect(await itemStatus(b.itemId)).toBe('queued');
+  });
+
+  it('a malformed payload is rejected invalid_payload; extra fields are ignored', async () => {
+    const s = await seed();
+    for (const bad of [
+      { toStatus: 'queued' },
+      { orderItemId: 'nope' },
+      { occurredAt: '2026-12-22 10:00' },
+      { baseRevision: -1 },
+      { baseRevision: 'x' },
+    ]) {
+      const res = await sync.ingestEvent(s.tenantId, DEV1, event(s, bad), s.locationId);
+      expect(res).toMatchObject({ status: 'rejected', reason: 'invalid_payload' });
+    }
+    const extra = await sync.ingestEvent(
+      s.tenantId,
+      DEV1,
+      event(s, { whatever: 'x' }),
+      s.locationId
+    );
+    expect(extra.status).toBe('accepted');
+  });
+
+  it('occurredAt more than 5 minutes ahead is ignored, audited, and not applied', async () => {
+    const s = await seed();
+    const future = new Date(Date.now() + 10 * 60_000).toISOString();
+    const res = await sync.ingestEvent(
+      s.tenantId,
+      DEV1,
+      event(s, { occurredAt: future }),
+      s.locationId
+    );
+    expect(res).toMatchObject({
+      status: 'ignored',
+      reason: 'occurred_in_future',
+      snapshotRequired: true,
+    });
+    expect(await itemStatus(s.itemId)).toBe('queued');
+    const audit = await db
+      .select({ action: schema.auditLogs.action })
+      .from(schema.auditLogs)
+      .where(eq(schema.auditLogs.tenantId, s.tenantId));
+    expect(audit.map((a: any) => a.action)).toContain('kds.offline_event_ignored');
+  });
+
+  it('a device bound to no location is refused (422), nothing moves', async () => {
+    const s = await seed();
+    await expect(sync.ingestEvent(s.tenantId, DEV1, event(s), undefined)).rejects.toThrow(
+      /SYNC_DEVICE_LOCATION_REQUIRED/
+    );
+    expect(await itemStatus(s.itemId)).toBe('queued');
+  });
+});

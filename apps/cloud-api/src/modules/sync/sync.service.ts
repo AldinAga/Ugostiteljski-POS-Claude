@@ -4,8 +4,11 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { KdsBumpOutcome, KdsOfflineSyncService } from './kds-offline-sync.service';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
@@ -75,12 +78,16 @@ export interface SyncIngestResult {
    * the gateway stops retrying — but the answer says what happened instead of
    * reporting an application that did not take place.
    */
-  status: 'accepted' | 'duplicate' | 'rejected';
+  status: 'accepted' | 'duplicate' | 'rejected' | 'ignored';
   eventId: string;
+  /** KDS offline events: why (`already_applied`, `superseded`, `order_not_found`, ...). */
+  reason?: string;
+  /** KDS offline events: the gateway should re-read the order's snapshot. */
+  snapshotRequired?: boolean;
 }
 
 /** What applying an event did; `rejected` carries the reason recorded in the audit row. */
-type ApplyOutcome = { rejected?: string };
+type ApplyOutcome = { rejected?: string; kds?: KdsBumpOutcome };
 
 /** Shape of the payload sent for `order.created.offline` events (see Site Gateway's
  * LocalOrderService — apps/site-gateway/src/components/orders/local-order.service.ts). */
@@ -191,7 +198,10 @@ export class SyncService {
     private readonly orderService: OrderService,
     private readonly paymentService: PaymentService,
     private readonly assertions: EmployeeAssertionService,
-    private readonly fiscalMirror: FiscalMirrorService
+    private readonly fiscalMirror: FiscalMirrorService,
+    // Optional so the existing specs that build SyncService by hand keep compiling; a missing one
+    // answers 503 (retried), never a silent accept.
+    @Optional() private readonly kdsOffline?: KdsOfflineSyncService
   ) {}
 
   /**
@@ -253,6 +263,20 @@ export class SyncService {
       authenticatedLocationId
     );
 
+    if (outcome.kds && outcome.kds.status !== 'accepted') {
+      return this.recordRejectedEvent(
+        effectiveTenantId,
+        authenticatedDeviceId,
+        dto,
+        outcome.kds.reason,
+        {
+          status: outcome.kds.status,
+          action: outcome.kds.status === 'ignored' ? 'kds.offline_event_ignored' : undefined,
+          snapshotRequired: outcome.kds.snapshotRequired,
+        }
+      );
+    }
+
     if (outcome.rejected) {
       return this.recordRejectedEvent(
         effectiveTenantId,
@@ -272,7 +296,12 @@ export class SyncService {
       return { status: 'duplicate', eventId: dto.eventId };
     }
 
-    return { status: 'accepted', eventId: dto.eventId };
+    return {
+      status: 'accepted',
+      eventId: dto.eventId,
+      ...(outcome.kds?.reason ? { reason: outcome.kds.reason } : {}),
+      ...(outcome.kds?.snapshotRequired ? { snapshotRequired: true } : {}),
+    };
   }
 
   /**
@@ -307,10 +336,38 @@ export class SyncService {
       case 'fiscal.document.created':
       case 'fiscal.document.failed':
         return this.applyFiscalDocument(tenantId, deviceId, dto, deviceLocationId);
+      case 'kds.item.bumped.offline':
+        return this.applyKdsBump(tenantId, deviceId, dto, deviceLocationId);
       default:
         break;
     }
     return {};
+  }
+
+  /**
+   * Offline kitchen bump (docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md).
+   * A device bound to no location is refused like every other effect event; a foreign tenant or
+   * location is `rejected order_not_found`, decided by KdsOfflineSyncService.
+   */
+  private async applyKdsBump(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    deviceLocationId?: string
+  ): Promise<ApplyOutcome> {
+    if (!deviceLocationId) {
+      return this.refuseEvent(
+        tenantId,
+        deviceId,
+        dto,
+        'SYNC_DEVICE_LOCATION_REQUIRED',
+        'the authenticated device is not bound to a location'
+      );
+    }
+    if (!this.kdsOffline) {
+      throw new ServiceUnavailableException('KDS offline sync is not wired');
+    }
+    return { kds: await this.kdsOffline.applyBump(tenantId, deviceLocationId, dto.payload) };
   }
 
   /**
@@ -973,7 +1030,8 @@ export class SyncService {
     tenantId: string,
     deviceId: string,
     dto: SyncEventDto,
-    reason: string
+    reason: string,
+    kind?: { status: 'rejected' | 'ignored'; action?: string; snapshotRequired: boolean }
   ): Promise<SyncIngestResult> {
     return this.db.transaction(async (tx: any) => {
       const inserted = await this.insertInboxRow(tx, tenantId, dto);
@@ -983,7 +1041,7 @@ export class SyncService {
         tenantId,
         actorType: 'device',
         actorId: deviceId,
-        action: 'sync.event_rejected',
+        action: kind?.action ?? 'sync.event_rejected',
         resourceType: 'sync_event',
         resourceId: dto.eventId,
         metadata: {
@@ -995,7 +1053,13 @@ export class SyncService {
           payload: auditPayload(dto),
         },
       });
-      return { status: 'rejected', eventId: dto.eventId };
+      if (!kind) return { status: 'rejected', eventId: dto.eventId };
+      return {
+        status: kind.status,
+        eventId: dto.eventId,
+        reason,
+        ...(kind.snapshotRequired ? { snapshotRequired: true } : {}),
+      };
     });
   }
 

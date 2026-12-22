@@ -14,9 +14,12 @@ import { AuthModule } from '../auth/auth.module';
 // FiscalMirrorService: fiscal.document.* events are mirrored into fiscal_documents.
 import { FiscalModule } from '../fiscal/fiscal.module';
 
+// KdsService: kds.item.bumped.offline applies the real bump.
+import { KdsModule } from '../kds/kds.module';
+import { KdsOfflineSyncService } from './kds-offline-sync.service';
 @Module({
-  imports: [OrdersModule, PaymentsModule, DevicesModule, AuthModule, FiscalModule],
-  providers: [SyncService, SyncDeviceAuthGuard, OrderAdoptionService],
+  imports: [OrdersModule, PaymentsModule, DevicesModule, AuthModule, FiscalModule, KdsModule],
+  providers: [SyncService, SyncDeviceAuthGuard, OrderAdoptionService, KdsOfflineSyncService],
   controllers: [SyncController],
   exports: [SyncService],
 })
