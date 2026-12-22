@@ -22,7 +22,12 @@ import type { Queue } from 'bullmq';
 type AnyQueue = Queue<any, any, string>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export type ScheduleQueue = Pick<
   AnyQueue,
-  'getRepeatableJobs' | 'getJobSchedulers' | 'removeRepeatableByKey' | 'upsertJobScheduler'
+  | 'getRepeatableJobs'
+  | 'getJobSchedulers'
+  | 'removeRepeatableByKey'
+  | 'removeJobScheduler'
+  | 'getDelayed'
+  | 'upsertJobScheduler'
 >;
 
 /** What the stale-repeat guard needs from a Queue. */
@@ -168,11 +173,34 @@ export async function removeLegacyRepeatables(queue: ScheduleQueue): Promise<num
 }
 
 /**
+ * Remove legacy chains that removeLegacyRepeatables() keeps on purpose: an md5 legacy key that a
+ * worker already picked up is a job scheduler with an iteration count by then, so the "no iteration
+ * count means legacy" test cannot see it (staging crash-report-prune: its own scheduler plus an md5
+ * key from the old repeat form). BullMQ converts only the md5 form (a key without colons), so an
+ * md5-shaped scheduler id that is not `knownId` is a converted legacy chain. Any other scheduler
+ * on the queue (parent-feed has two, and an id may hold colons) is known and left alone. Also
+ * removes the delayed jobs the stale chains left behind, which removeLegacyRepeatables() does not
+ * touch.
+ */
+async function removeStaleChains(queue: ScheduleQueue, knownId: string): Promise<void> {
+  const known = new Set([knownId]);
+  const stale: string[] = [];
+  for (const scheduler of await queue.getJobSchedulers()) {
+    if (scheduler?.iterationCount === undefined || scheduler.key === knownId) continue;
+    if (/^[0-9a-f]{32}$/.test(scheduler.key)) stale.push(scheduler.key);
+    else known.add(scheduler.key);
+  }
+  for (const key of stale) await removeChain(queue, key);
+  await removeStaleDelayed(queue, known);
+}
+
+/**
  * Register one recurring job: clear legacy repeats, then upsert the scheduler. Upserting with an
  * existing id updates that scheduler, so calling this on every start is safe.
  */
 export async function registerSchedule(queue: ScheduleQueue, spec: ScheduleSpec): Promise<void> {
   await removeLegacyRepeatables(queue);
+  await removeStaleChains(queue, spec.id);
   await queue.upsertJobScheduler(
     spec.id,
     { pattern: spec.pattern },

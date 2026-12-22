@@ -39,6 +39,8 @@ function fakeQueue(entries: Entry[]): FakeQueue {
       removed.push(key);
       return true;
     }),
+    removeJobScheduler: vi.fn(async () => true),
+    getDelayed: vi.fn(async () => []),
     upsertJobScheduler: vi.fn(async (id: string, repeat: unknown, template: unknown) => {
       upserts.push({ id, repeat, template });
       return {};
@@ -306,6 +308,31 @@ describe('registerSchedule', () => {
       { pattern: '0 3 * * *' },
       { name: 'crash-report:prune', data: { type: 'crash-report:prune' }, opts: spec.opts }
     );
+  });
+
+  it('removes an md5 chain a worker turned into a scheduler, keeps every other scheduler', async () => {
+    const queue = fakeQueue([
+      { key: hashKey, iterationCount: 3 },
+      { key: 'parent-feed-poll', iterationCount: 1 },
+      { key: 'a:b:c:d:e:f-id-with-colons', iterationCount: 0 },
+    ]);
+
+    await registerSchedule(queue, spec);
+
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledTimes(1);
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith(hashKey);
+    expect(queue.removeJobScheduler).toHaveBeenCalledWith(hashKey);
+    expect(queue.removeJobScheduler).toHaveBeenCalledTimes(1);
+    expect(queue.upsertJobScheduler).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not touch its own scheduler on a second start', async () => {
+    const queue = fakeQueue([{ key: spec.id, iterationCount: 2 }]);
+
+    await registerSchedule(queue, spec);
+
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
+    expect(queue.removeJobScheduler).not.toHaveBeenCalled();
   });
 
   it('does not upsert when the cleanup failed', async () => {

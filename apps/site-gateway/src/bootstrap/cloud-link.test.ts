@@ -1188,6 +1188,21 @@ describe('cloud-link routes', () => {
     const res = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: admin });
     expect(res.json()).toMatchObject({ linked: true, source: 'admin', pendingRestart: true });
   });
+
+  it('reports no hard-lock allow-list warning for the default config', async () => {
+    const { app } = await makeApp();
+    const res = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: admin });
+    expect(res.json().hardLockAllowlistWarning).toBeNull();
+  });
+
+  it('names the missing actions, in Serbian, when the allow-list is overridden', async () => {
+    const { app } = await makeApp({ ENTITLEMENT_HARD_LOCK_ACTIONS: 'health,login' });
+    const res = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: admin });
+    const warning = res.json().hardLockAllowlistWarning as string;
+    expect(warning).toMatch(/^Lista dozvoljenih akcija pri zaključavanju je pregažena: nedostaju /);
+    expect(warning).toContain('close_order');
+    expect(warning).toContain('refresh_entitlement');
+  });
 });
 
 describe('GET /api/setup-status', () => {
