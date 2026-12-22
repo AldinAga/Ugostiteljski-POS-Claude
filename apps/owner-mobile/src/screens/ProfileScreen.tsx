@@ -5,12 +5,14 @@ import { useAuth } from '../stores/AuthContext';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { config } from '../utils/config';
+import { useBackToTop } from '../components/BackToTop';
 import type { MainStackParamList } from '../types';
 
 export function ProfileScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
   const { theme } = useTheme();
   const { user, logout } = useAuth();
+  const { scrollProps, button } = useBackToTop();
 
   const getInitials = () => {
     if (!user) return '?';
@@ -26,7 +28,7 @@ export function ProfileScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView {...scrollProps} contentContainerStyle={styles.scrollContent}>
         <View style={styles.header}>
           <View style={[styles.avatar, { backgroundColor: theme.colors.primary }]}>
             <Text style={[styles.avatarText, { color: theme.colors.onPrimary }]}>
@@ -73,6 +75,7 @@ export function ProfileScreen() {
           Ugostiteljski POS v0.1.0
         </Text>
       </ScrollView>
+      {button}
     </View>
   );
 }

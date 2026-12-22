@@ -3,6 +3,7 @@ import { queueConfig, workerSettings } from '../config/index.js';
 import { logger } from '../config/logger.js';
 import { redis } from './redis.js';
 import { JobProcessor } from './processor.js';
+import { dropIfStaleRepeat } from './schedules.js';
 import type { JobData, JobMetadata, JobResult } from '../types/jobs.js';
 
 export { redis, connectRedis, disconnectRedis, checkRedisHealth } from './redis.js';
@@ -33,22 +34,64 @@ export function createQueue<T = unknown>(name: string): Queue<T> {
   });
 }
 
+export interface CreateWorkerOptions {
+  /**
+   * The repeat ids this process registers on the queue (registerSchedule ids). When given, the
+   * worker refuses any job from another repeat key (see dropIfStaleRepeat) and is created
+   * stopped: the caller registers the schedules first and then calls worker.run(), so no worker
+   * pulls jobs while stale entries are still being cleaned.
+   */
+  schedulerIds?: ReadonlySet<string>;
+}
+
 /**
  * Create a worker for processing jobs
  */
 export function createWorker<TPayload, TResult>(
   queueName: string,
-  processor: JobProcessor<TPayload, TResult>
+  processor: JobProcessor<TPayload, TResult>,
+  options: CreateWorkerOptions = {}
 ): Worker<JobData<TPayload>, JobResult<TResult>> {
+  let staleRepeatsDropped = 0;
   const workerLogger = logger.child({
     queue: queueName,
     processor: processor.constructor.name,
   });
 
+  // Same prefix and connection as the worker, only to remove a stale repeat chain a picked-up job
+  // belongs to (see dropIfStaleRepeat). Closed with the worker. Only for queues with schedules.
+  const guardQueue = options.schedulerIds
+    ? new Queue(queueName, { connection: redis, prefix: queueConfig.prefix })
+    : undefined;
+  const schedulerIds = options.schedulerIds;
+
   const worker = new Worker<JobData<TPayload>, JobResult<TResult>>(
     queueName,
     async (job: Job<JobData<TPayload>>) => {
       const startTime = Date.now();
+
+      if (guardQueue && schedulerIds) {
+        // A guard failure throws: the job fails and BullMQ retries it, instead of the error being
+        // recorded as a success. Nothing runs twice, and the failure stays visible.
+        if (await dropIfStaleRepeat(guardQueue, job, schedulerIds)) {
+          staleRepeatsDropped += 1;
+          workerLogger.warn(
+            {
+              job_name: job.name,
+              repeat_key: job.repeatJobKey,
+              dropped_total: staleRepeatsDropped,
+            },
+            'Dropped a stale repeat job and its chain; the scheduler runs this job instead'
+          );
+          return {
+            success: true,
+            skipped: 'stale repeat job, replaced by a job scheduler',
+            processed_at: new Date().toISOString(),
+            duration_ms: Date.now() - startTime,
+          };
+        }
+      }
+
       const { type, payload, metadata } = job.data;
 
       // Update metadata for this attempt
@@ -138,6 +181,7 @@ export function createWorker<TPayload, TResult>(
     {
       connection: redis,
       prefix: queueConfig.prefix,
+      autorun: !options.schedulerIds,
       concurrency: workerSettings.concurrency,
       limiter: {
         max: 100, // Max 100 jobs
@@ -166,6 +210,16 @@ export function createWorker<TPayload, TResult>(
   worker.on('error', (error) => {
     workerLogger.error({ error }, 'Worker error');
   });
+
+  // The guard queue lives and dies with the worker, so closeWorkerRegistry() awaiting w.close()
+  // also closes it.
+  if (guardQueue) {
+    const closeWorker = worker.close.bind(worker);
+    worker.close = async (force?: boolean) => {
+      await closeWorker(force);
+      await guardQueue.close();
+    };
+  }
 
   worker.on('stalled', (jobId) => {
     workerLogger.warn({ job_id: jobId }, 'Job stalled');

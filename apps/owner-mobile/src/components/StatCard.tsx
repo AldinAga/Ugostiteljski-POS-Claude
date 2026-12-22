@@ -13,6 +13,8 @@ interface StatCardProps {
    * edge. 'compact' is the default KPI tile and sizes itself to share a row with a sibling.
    */
   variant?: 'hero' | 'compact';
+  /** Cards stacked in a column take their natural height; the grid basis would stretch them on web. */
+  stacked?: boolean;
 }
 
 export function StatCard({
@@ -21,6 +23,7 @@ export function StatCard({
   change,
   tone = 'neutral',
   variant = 'compact',
+  stacked = false,
 }: StatCardProps) {
   const { theme } = useTheme();
   const hero = variant === 'hero';
@@ -36,6 +39,7 @@ export function StatCard({
       style={[
         styles.container,
         hero ? styles.heroContainer : styles.compactContainer,
+        stacked && styles.stackedContainer,
         {
           backgroundColor: hero ? theme.colors.raised : theme.colors.surface,
           borderColor: theme.colors.border,
@@ -77,6 +81,10 @@ const styles = StyleSheet.create({
     gap: 4,
     flexGrow: 1,
     flexBasis: '45%',
+  },
+  stackedContainer: {
+    flexGrow: 0,
+    flexBasis: 'auto',
   },
   heroContainer: {
     padding: 24,
