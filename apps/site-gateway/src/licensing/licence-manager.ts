@@ -884,7 +884,12 @@ export class LicenceManager {
         }
         if (keysExpired || this.now().getTime() - this.lastKeySyncAt >= this.licenceIntervalMs) {
           this.lastKeySyncAt = this.now().getTime();
-          await this.syncKeys();
+          // Same as above: a failed key sync (SQLITE_BUSY, a parse error) must not skip the heartbeat.
+          try {
+            await this.syncKeys();
+          } catch (err) {
+            this.logger.warn({ err }, 'Key sync failed before the heartbeat; retrying later');
+          }
         }
         await this.heartbeat();
       })().catch((err) => this.logger.error({ err }, 'Licence refresh cycle threw'));
