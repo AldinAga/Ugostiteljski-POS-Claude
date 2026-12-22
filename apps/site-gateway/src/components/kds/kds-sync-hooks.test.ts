@@ -149,6 +149,26 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     expect(item('order-1-a').p).toBe(0);
   });
 
+  it('ignores a held non-KDS event (payment) and an unknown event id: nothing is written', () => {
+    bump('order-1', 'a');
+    const hooks = createKdsSyncHooks({ db, logger, cloudOrders: { snapshot } as any });
+    const ctx = (eventType: string, eventId: string) => ({
+      eventId,
+      eventType,
+      aggregateType: 'order',
+      aggregateId: 'order-1',
+      payload: null,
+      status: '402',
+      snapshotRequired: false,
+      outcome: 'held-licence' as const,
+      reason: 'subscription_expired',
+    });
+    hooks.onSyncAnswer(ctx('payment.recorded.offline', eventId('order-1-a')));
+    hooks.onSyncAnswer(ctx(KDS_BUMP_EVENT_TYPE, 'no-such-event'));
+    expect(syncResult('order-1-a')).toBeNull();
+    expect(item('order-1-a').p).toBe(1);
+  });
+
   it('a failing sync_result update does not undo the delivery and does not stop the snapshot', async () => {
     bump('order-1', 'a');
     db.exec(`CREATE TRIGGER no_log_update BEFORE UPDATE ON kds_bump_log
