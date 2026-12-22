@@ -58,6 +58,8 @@ import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
 import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
 import { TrustedClock } from './licensing/trusted-clock.js';
+import { LocalKdsService } from './components/kds/local-kds.service.js';
+import { createKdsSyncHooks } from './components/kds/kds-sync-hooks.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
@@ -375,6 +377,18 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       offlineLinkMisses: (deviceId) => offlineLinkMisses(db, deviceId),
       // A replaced gateway answers its terminals itself and never forwards its dead credential.
       linkRevoked: () => getLinkState(config.dataDir, db) === 'revoked',
+      // The kitchen board and bump are answered here first (offline kitchen, local KDS plan).
+      // serveLocalWhilePending is left off ON PURPOSE: with it on, the gateway's own board (which
+      // only knows orders sent from here) would replace the cloud's while changes are unsynced,
+      // and a QR or other-device ticket would vanish from the screen. Instead the cloud's board is
+      // overlaid with the local bumps it has not heard yet (api/kds-local-routes.ts).
+      localKds: {
+        service: new LocalKdsService(db, logger, {
+          now: () => trustedClock.getTrustedNow(),
+          floorMs: () => trustedClock.getFloorMs(),
+        }),
+        getLicenceState: () => hardLockManager.getHardLockState(),
+      },
     });
   } else {
     // Not paired with the cloud yet: there is no identity to forward, so no proxy rather than one
@@ -384,7 +398,10 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     );
   }
 
+  const kdsSyncHooks = createKdsSyncHooks({ db, logger, cloudOrders });
   const outboxWorker = new OutboxWorker(db, logger, {
+    onSyncAnswer: kdsSyncHooks.onSyncAnswer,
+    onSnapshotRequired: kdsSyncHooks.onSnapshotRequired,
     syncEndpointUrl: config.syncEndpointUrl,
     gatewayId: config.SITE_ID ?? config.DEVICE_ID ?? 'unknown',
     tenantId: config.TENANT_ID,

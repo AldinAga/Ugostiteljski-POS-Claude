@@ -6,6 +6,7 @@ import {
   FloorPlan,
   GuestRequestIcon,
   GuestRequestsPanel,
+  LicenceLockBanner,
   Logo,
   TableQrModal,
   ThemeToggle,
@@ -15,6 +16,7 @@ import { DemoChip } from '@/components/DemoChip';
 import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
 import { useNow } from '@/hooks';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { useGuestRequestsStore, type GuestRequestType } from '@/stores/guestRequests';
 import type { VenueTable } from '@/stores';
 import { tablesNotice } from './tablesNotice';
@@ -54,7 +56,11 @@ export function TablesPage() {
   const selectTable = useCartStore((state) => state.selectTable);
   const resumeTableOrder = useCartStore((state) => state.resumeTableOrder);
   const locationError = useCartStore((state) => state.error);
-  const { areas, tables, isLoading, error, loaded, fetchTables } = useTablesStore();
+  const lockActive = useLicenceLockStore((state) => state.lock !== null);
+  const { areas, tables, isLoading, error, loaded, fromCache, fetchTables } = useTablesStore();
+  // The statuses on screen cannot be trusted while the licence is locked or while the plan is
+  // the cached one: the lock can lift (banner re-check) long before the live plan is read again.
+  const licenceLocked = lockActive || fromCache;
 
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
   // QR mode repurposes the same floor plan for a different action: tapping a table opens its
@@ -96,6 +102,16 @@ export function TablesPage() {
       cancelled = true;
     };
   }, [resolveLocationId, fetchTables]);
+
+  // The lock lifted while the cached plan is still on screen: read the live plan so statuses are
+  // real again. If the cloud still refuses, the fetch falls back to the cache and the page stays
+  // untrusting.
+  useEffect(() => {
+    if (lockActive || !fromCache) return;
+    resolveLocationId()
+      .then((locationId) => fetchTables(locationId))
+      .catch(() => {});
+  }, [lockActive, fromCache, resolveLocationId, fetchTables]);
 
   useEffect(() => {
     if (!selectedAreaId && areas.length > 0) {
@@ -158,13 +174,16 @@ export function TablesPage() {
       setQrTable(table);
       return;
     }
-    if (table.status !== 'available' && table.status !== 'occupied') return;
+    // While the licence is locked the plan may be a cached one whose status is out of date (a
+    // table cached as reserved can have been given a bill since), so every table can be opened
+    // and is looked up on the gateway: a bill opened since is found, an empty table stays empty.
+    if (!licenceLocked && table.status !== 'available' && table.status !== 'occupied') return;
     const label = table.name?.trim() || `Sto ${table.number}`;
     selectTable(table.id, label);
     // An occupied table already has a bill: load it rather than start a second one. Not
     // awaited -- the order screen opens at once and fills in, and any product tapped before
     // the lookup lands waits for it inside the cart store (ensureOrder).
-    if (table.status === 'occupied') void resumeTableOrder();
+    if (table.status === 'occupied' || licenceLocked) void resumeTableOrder();
     navigate('/orders');
   }
 
@@ -242,6 +261,8 @@ export function TablesPage() {
         </div>
       )}
 
+      <LicenceLockBanner />
+
       {notice?.kind === 'error' && (
         <div className="banner banner--error" role="alert">
           {notice.text}
@@ -300,7 +321,7 @@ export function TablesPage() {
         <FloorPlan
           tables={visibleTables}
           onSelect={handleSelect}
-          isSelectable={qrMode ? () => true : undefined}
+          isSelectable={qrMode || licenceLocked ? () => true : undefined}
           isHighlighted={isHighlighted}
           requestTypesByTable={requestTypesByTable}
           onRequestsTap={(tableId) => setRequestsPanel(tableId)}

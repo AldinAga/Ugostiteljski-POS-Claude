@@ -481,3 +481,60 @@ CREATE TABLE IF NOT EXISTS fiscal_provider_mode (
   is_demo INTEGER NOT NULL CHECK (is_demo IN (0, 1)),
   confirmed_at TEXT NOT NULL
 );
+
+-- v29: the gateway's own kitchen state, so a kitchen screen keeps working with the cloud down
+-- (docs/superpowers/specs/2026-12-22-gateway-local-kds-plan.md). One row per sent order item.
+-- `item_id` is the local_order_items.id, which is also the cloud order_items.id and BoardItem.id.
+-- `local_revision` is the ITEM revision: it grows by one on every status change and is what a
+-- bump's idempotency key and its guarded UPDATE are based on. `pending_sync` stays 1 until the
+-- cloud has acknowledged the change. Status only moves forward (queued < preparing < ready), the
+-- CHECK keeps a bad write from storing a status the board cannot show. New tables, so there is no
+-- ALTER step in migrate.ts.
+CREATE TABLE IF NOT EXISTS local_kds_items (
+  tenant_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  local_order_id TEXT NOT NULL,
+  station_id TEXT,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'preparing', 'ready', 'cancelled')),
+  local_revision INTEGER NOT NULL DEFAULT 1,
+  cloud_revision INTEGER,
+  pending_sync INTEGER NOT NULL DEFAULT 0 CHECK (pending_sync IN (0, 1)),
+  sent_at TEXT NOT NULL, -- ISO UTC from the trusted clock
+  started_at TEXT,
+  ready_at TEXT,
+  cancelled_at TEXT,
+  cancelled_by TEXT CHECK (cancelled_by IS NULL OR cancelled_by IN ('local', 'cloud')),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_kds_items_board ON local_kds_items(tenant_id, location_id, status);
+CREATE INDEX IF NOT EXISTS idx_local_kds_items_order ON local_kds_items(tenant_id, local_order_id);
+
+-- v29: one row per accepted local bump: the audit trail, the place the cloud's answer is written
+-- to, and the second line of defence for idempotency. The unique index is the business key
+-- tenant + device + item + target status + base revision, so the same tap can never produce two
+-- events even if the guarded UPDATE in front of it were ever bypassed. `id` is the outbox row id,
+-- which is the eventId the cloud dedupes on.
+CREATE TABLE IF NOT EXISTS kds_bump_log (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  from_status TEXT NOT NULL,
+  to_status TEXT NOT NULL,
+  base_revision INTEGER NOT NULL,
+  new_revision INTEGER NOT NULL,
+  dedupe_key TEXT NOT NULL,
+  employee_id TEXT,
+  occurred_at TEXT NOT NULL, -- ISO UTC from the trusted clock
+  sync_result TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kds_bump_log_key
+  ON kds_bump_log(tenant_id, device_id, item_id, to_status, base_revision);
+CREATE INDEX IF NOT EXISTS idx_kds_bump_log_item ON kds_bump_log(tenant_id, item_id);
