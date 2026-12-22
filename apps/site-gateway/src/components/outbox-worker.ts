@@ -221,7 +221,7 @@ function isLicenceHold(answer: SyncAnswer): boolean {
 }
 
 /**
- * HOLD for an HTTP error answer of a KDS event: LicenceGuard's 402 with a licence code (old
+ * HOLD for an HTTP error answer of any event (KDS or not): LicenceGuard's 402 with a licence code (old
  * body {statusCode, message, code} or new {code:'licence_blocked', reason}), or 423 Locked.
  * Without this the 402 envelope would count as a cloud refusal and dead-letter the event after
  * three tries, which is exactly the loss a hold exists to prevent.
@@ -691,10 +691,11 @@ export class OutboxWorker {
         const text = isBodyContract
           ? await readBoundedText(response)
           : await response.text().catch(() => '');
-        if (isBodyContract) {
-          const hold = licenceHoldFromHttp(response.status, text);
-          if (hold) return await this.holdForLicence(message, payload, hold);
-        }
+        // Every event type, payments and fiscal documents included: a licence 402/423 says
+        // nothing about the event, and dead-lettering a payment on it would drop money from the
+        // send queue. The row waits (Held: ...) until the licence is back.
+        const hold = licenceHoldFromHttp(response.status, text);
+        if (hold) return await this.holdForLicence(message, payload, hold);
         throw new DeliveryError(
           `Cloud sync endpoint returned ${response.status}: ${text}`,
           response.status,
@@ -802,6 +803,8 @@ export class OutboxWorker {
    * failed, not dead-lettered: the row stays queued with a visible reason and is sent again
    * after licenceHoldMs, when the licence may have been renewed. Only later rows of the same
    * KDS lane wait (outbox-lanes.ts); payments of the order and other aggregates are unaffected.
+   * A held NON-KDS row (payment, order, fiscal document) keeps its aggregate's FIFO: later
+   * non-KDS rows of the same aggregate wait behind it, other aggregates proceed.
    *
    * A hold is not a failure: retry_count and rejection_count stay untouched, so a long expiry
    * never trips the stuck alarm or inflates the backoff that applies once the licence is back.
