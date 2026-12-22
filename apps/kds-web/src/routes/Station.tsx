@@ -27,6 +27,7 @@ export function Station() {
   const orders = useKDSStore((s) => s.orders);
   const isConnected = useKDSStore((s) => s.isConnected);
   const error = useKDSStore((s) => s.error);
+  const readFailed = useKDSStore((s) => s.readFailed);
   const lastUpdatedAt = useKDSStore((s) => s.lastUpdatedAt);
   const cachedAt = useKDSStore((s) => s.cachedAt);
   const licenceLocked = useKDSStore((s) => s.licenceLocked);
@@ -63,8 +64,9 @@ export function Station() {
 
   // Under the licence lock the cloud is reachable and refusing (the WS ticket too): "check the
   // network" and its beep would send the kitchen after the wrong problem.
-  // A real failure (error set) overrides the lock: then the outage is true again.
-  const lockOnly = !!licenceLocked && !error;
+  // A real failed read (readFailed, set by useBoardSync, not the shared error text) overrides the
+  // lock: then the outage is true again.
+  const lockOnly = !!licenceLocked && !readFailed;
   const connectionLost = useConnectionLossAlert(ready && !lockOnly);
 
   const liveOrders = ready

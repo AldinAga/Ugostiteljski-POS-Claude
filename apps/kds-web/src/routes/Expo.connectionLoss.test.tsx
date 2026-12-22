@@ -31,7 +31,7 @@ afterEach(() => vi.useRealTimers());
 
 describe('Expo connection loss', () => {
   it('raises the banner, retry button and alarm only after the threshold', () => {
-    setSync({ error: 'Nema veze sa serverom.' });
+    setSync({ error: 'Nema veze sa serverom.', outage: true });
     render(ui());
     act(() => void vi.advanceTimersByTime(T - 1));
     expect(banner()).toBeNull();
@@ -42,7 +42,7 @@ describe('Expo connection loss', () => {
   });
 
   it('clears when the poll works again', () => {
-    setSync({ error: 'Nema veze sa serverom.' });
+    setSync({ error: 'Nema veze sa serverom.', outage: true });
     const { rerender } = render(ui());
     act(() => void vi.advanceTimersByTime(T));
     expect(banner()).toBeInTheDocument();
@@ -51,11 +51,24 @@ describe('Expo connection loss', () => {
     expect(banner()).toBeNull();
   });
 
-  it('under the licence lock (no error) there is no banner and no alarm', () => {
-    setSync({ refused: true });
+  it('under the licence lock (no error, no outage) there is no banner and no alarm', () => {
+    setSync({ refused: true, error: null, outage: false });
     render(ui());
     act(() => void vi.advanceTimersByTime(T * 2));
     expect(banner()).toBeNull();
+    expect(playAlertSound).not.toHaveBeenCalled();
+  });
+
+  it('a failure that is not a lost link shows its own text, no banner, retry or alarm', () => {
+    setSync({
+      error: 'Gateway nije povezan sa oblakom. Obratite se menadžeru.',
+      outage: false,
+    });
+    render(ui());
+    act(() => void vi.advanceTimersByTime(T * 2));
+    expect(screen.getByText(/Gateway nije povezan/)).toBeInTheDocument();
+    expect(banner()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pokušaj ponovo' })).toBeNull();
     expect(playAlertSound).not.toHaveBeenCalled();
   });
 });

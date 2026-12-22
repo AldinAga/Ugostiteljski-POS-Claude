@@ -26,7 +26,7 @@ export function Expo() {
   const gateway = servedByGateway();
   const locationId = useSettingsStore((s) => s.locationId);
   const fullscreenOnStart = useSettingsStore((s) => s.fullscreen);
-  const { orders, error, loading, lastUpdatedAt, refused, cachedAt } = useExpoSync(
+  const { orders, error, loading, lastUpdatedAt, refused, cachedAt, outage } = useExpoSync(
     locationId || null
   );
   const { isFullscreen, toggleFullscreen } = useFullscreen();
@@ -52,8 +52,9 @@ export function Expo() {
 
   // A failed poll keeps the last orders on screen, so "connected" means the last poll worked.
   const connected = !error && !refused && lastUpdatedAt !== null;
-  // A refused read (licence lock) is the cloud answering: no outage alarm, as on Station.
-  const connectionLost = useConnectionLossAlert(!!locationId && !refused, !error);
+  // Only a lost link alarms. A licence lock (cloud answering), a codeless 401, a 500 or a pending
+  // screen show their own text; "check the network" and a reload would not help.
+  const connectionLost = useConnectionLossAlert(!!locationId, !outage);
 
   return (
     <div className={station.page}>
@@ -132,10 +133,8 @@ export function Expo() {
           Učitavanje…
         </div>
       ) : sorted.length === 0 &&
-        lastUpdatedAt === null &&
-        cachedAt == null &&
-        (error || refused) ? (
-        // Nothing was ever loaded and the read fails: "no orders" would be a claim we cannot make.
+        (error || (lastUpdatedAt === null && cachedAt == null && refused)) ? (
+        // The read fails (or was never allowed): an empty last read is stale, "no orders" would be a claim we cannot make.
         <div className={station.empty}>
           <h2>Narudžbe trenutno nisu dostupne</h2>
         </div>

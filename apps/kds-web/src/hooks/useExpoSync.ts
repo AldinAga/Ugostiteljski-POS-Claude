@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { expoApi } from '@/api/endpoints';
 import { useInterval } from '@/hooks/useInterval';
 import { useKDSStore } from '@/stores/kdsStore';
-import { cloudFailureMessage } from '@/utils/deviceRejected';
+import {
+  cloudFailureMessage,
+  isConnectionOutage,
+  isDevicePendingBody,
+  DEVICE_PENDING_MESSAGE,
+} from '@/utils/deviceRejected';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
 import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 import { logger } from '@/utils/logger';
@@ -22,6 +27,8 @@ export function useExpoSync(locationId: string | null) {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   /** The last read was refused by the licence lock (the banner explains it, not `error`). */
   const [refused, setRefused] = useState(false);
+  /** The last read failed because the link is gone (not a 401/500/pending): only then the alarm. */
+  const [outage, setOutage] = useState(false);
   /** Orders on screen are the saved snapshot from this time, not live. */
   const [cachedAt, setCachedAt] = useState<number | null>(null);
 
@@ -44,6 +51,7 @@ export function useExpoSync(locationId: string | null) {
       setOrders(res.orders);
       setError(null);
       setRefused(false);
+      setOutage(false);
       setCachedAt(null);
       setLastUpdatedAt(Date.now());
       saveBoardCache(boardCacheKey(lid, 'expo'), res.orders);
@@ -61,6 +69,7 @@ export function useExpoSync(locationId: string | null) {
         // The cloud is up and refusing; "Nema veze" would send someone to check the network.
         useKDSStore.getState().setLicenceLocked(lock);
         setRefused(true);
+        setOutage(false);
         setError(null);
         return;
       }
@@ -69,7 +78,19 @@ export function useExpoSync(locationId: string | null) {
       logger.warn('Učitavanje expo pregleda nije uspjelo', err);
       // A real outage after a lock: the chip and the normal poll come back.
       setRefused(false);
-      setError(cloudFailureMessage(err) ?? 'Nema veze sa serverom.');
+      const down = isConnectionOutage(err);
+      setOutage(down);
+      const pending = isDevicePendingBody(
+        (err as { response?: { data?: unknown } })?.response?.data
+      );
+      setError(
+        cloudFailureMessage(err) ??
+          (pending
+            ? DEVICE_PENDING_MESSAGE
+            : down
+              ? 'Nema veze sa serverom.'
+              : 'Server je vratio grešku. Pokušavamo ponovo…')
+      );
     } finally {
       // A superseded request must not clear the flag of the new location's request.
       if (currentLocation.current === lid) {
@@ -86,6 +107,7 @@ export function useExpoSync(locationId: string | null) {
     setOrders([]);
     setError(null);
     setRefused(false);
+    setOutage(false);
     setCachedAt(null);
     setLastUpdatedAt(null);
     setLoading(!!locationId);
@@ -100,5 +122,5 @@ export function useExpoSync(locationId: string | null) {
     !locationId ? null : refused ? LICENCE_LOCK_POLL_INTERVAL_MS : EXPO_POLL_INTERVAL_MS
   );
 
-  return { orders, error, loading, lastUpdatedAt, refused, cachedAt };
+  return { orders, error, loading, lastUpdatedAt, refused, cachedAt, outage };
 }
