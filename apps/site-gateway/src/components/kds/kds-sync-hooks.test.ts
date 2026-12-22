@@ -5,7 +5,12 @@ import { LocalOrderService } from '../orders/local-order.service.js';
 import { OutboxWorker } from '../outbox-worker.js';
 import { createKdsSyncHooks } from './kds-sync-hooks.js';
 import { CloudOrderRefusedError, CloudUnreachableError } from '../orders/cloud-order-client.js';
-import { KDS_BUMP_EVENT_TYPE, LocalKdsService, type KdsScope } from './local-kds.service.js';
+import {
+  KDS_BUMP_EVENT_TYPE,
+  LocalKdsService,
+  syncFailureReason,
+  type KdsScope,
+} from './local-kds.service.js';
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
 const SCOPE: KdsScope = { tenantId: 'tenant-a', locationId: 'loc-a', deviceId: 'kds-1' };
@@ -339,5 +344,21 @@ describe('KDS sync hooks wired to the outbox worker', () => {
     expect(snapshot).toHaveBeenCalledTimes(1);
     expect(syncResult('order-1-a')).toBeNull(); // onSyncAnswer is not called for it
     expect(item('order-1-a')).toEqual({ status: 'preparing', p: 1 }); // snapshot skips pending rows
+  });
+});
+
+describe('syncFailureReason: what the board shows for each stored sync_result', () => {
+  it.each([
+    ['rejected:item_cancelled', 'item_cancelled'],
+    ['rejected:not_found', 'not_found'],
+    ['rejected:item_cancelled | snapshot_applied:1', 'item_cancelled'],
+    ['dead_lettered:Rejected by the cloud: item_cancelled', 'item_cancelled'],
+    ['dead_lettered:Quarantine: unknown cloud answer', 'Quarantine: unknown cloud answer'],
+    ['dead_lettered:HTTP 400 bad request', 'HTTP 400 bad request'],
+    ['delivered:accepted', null],
+    ['held:licence_blocked', null],
+    [null, null],
+  ])('%s -> %s', (stored, shown) => {
+    expect(syncFailureReason(stored)).toBe(shown);
   });
 });

@@ -461,6 +461,8 @@ describe('local KDS routes (through the real cloud proxy)', () => {
         status: 'preparing',
         revision: 2,
         pendingSync: true,
+        syncFailed: false,
+        syncFailedReason: null,
         source: 'local',
         licenceLock: null,
       });
@@ -906,6 +908,24 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect((await items())[0].syncFailed).toBeUndefined(); // pending overlay, not a failure
       answer('item-1', 'delivered');
       expect((await items())[0].syncFailed).toBeUndefined();
+    });
+
+    it('a new tap of the rejected item answers syncFailed false in the same response, and on the board', async () => {
+      await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      answer('item-1', 'rejected');
+      expect((await items())[0].syncFailed).toBe(true);
+
+      // The same status again is a new event once the cloud has answered the earlier one.
+      const res = await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
+      expect(res.statusCode).toBe(202);
+      expect(res.json()).toMatchObject({ syncFailed: false, syncFailedReason: null });
+      expect((await items())[0].syncFailed).toBeUndefined();
+      // The local board agrees.
+      cloud.mode = 'down';
+      await get(BOARD);
+      const local = await get(BOARD);
+      expect(local.headers['x-kds-source']).toBe('local');
+      expect((await items(local))[0]).toMatchObject({ syncFailed: false, syncFailedReason: null });
     });
 
     it('also shows on the last good board served after one failed request', async () => {

@@ -125,7 +125,14 @@ class StaleBumpKey extends Error {}
 export function syncFailureReason(syncResult: string | null | undefined): string | null {
   const prefix = ['dead_lettered:', 'rejected:'].find((p) => syncResult?.startsWith(p));
   if (!prefix || !syncResult) return null;
-  return syncResult.slice(prefix.length).split(' | snapshot_')[0].slice(0, 120);
+  // The outbox's own wording for a refused row ("Rejected by the cloud: <code>") is dropped, so the
+  // board gets the cloud's short code (item_cancelled, not_found, ...). A "Quarantine: ..." text
+  // and any other last_error stay as they are.
+  return syncResult
+    .slice(prefix.length)
+    .split(' | snapshot_')[0]
+    .replace(/^Rejected by the cloud: /, '')
+    .slice(0, 120);
 }
 
 export class LocalKdsService {

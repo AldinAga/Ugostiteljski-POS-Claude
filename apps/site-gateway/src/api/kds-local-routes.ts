@@ -461,6 +461,9 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
           status: result.status,
           revision: result.revision,
           pendingSync: true,
+          syncFailed: false,
+          syncFailedReason: null,
+          // The new bump is the item's latest, so an earlier refusal no longer applies to it.
           source: 'local',
           licenceLock: verdict.licenceLock,
         });
