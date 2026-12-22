@@ -65,7 +65,7 @@ describe('issueFiscalInvoice', () => {
 
     const document = await issueFiscalInvoice(input);
 
-    expect(postMock).toHaveBeenCalledWith('/fiscal/invoices', input, { signal: undefined });
+    expect(postMock).toHaveBeenCalledWith('/fiscal/invoices', input);
     // Regression guard: make sure nothing divides minor units by 100 before sending.
     expect(postMock.mock.calls[0][1].totalAmountMinor).toBe(25000);
     expect(postMock.mock.calls[0][1].items[0].totalAmountMinor).toBe(25000);
@@ -208,10 +208,29 @@ describe('issueFiscalInvoice', () => {
         [3, 3],
       ]);
       for (const n of [1, 2, 3, 4]) {
-        expect(postMock).toHaveBeenNthCalledWith(n, '/fiscal/invoices', input, {
-          signal: undefined,
-        });
+        // No third argument: the request itself is never tied to the abort signal.
+        expect(postMock).toHaveBeenNthCalledWith(n, '/fiscal/invoices', input);
       }
+    });
+
+    it('onResend fires after each wait, and an abort never touches a request already sent', async () => {
+      const controller = new AbortController();
+      let release!: () => void;
+      postMock.mockRejectedValueOnce(unknown503()).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(issued);
+          })
+      );
+      const resent = vi.fn();
+      const promise = issueFiscalInvoice(input, { signal: controller.signal, onResend: resent });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(resent).toHaveBeenCalledTimes(1);
+      expect(postMock).toHaveBeenCalledTimes(2);
+      // The second request is on its way: aborting now must not cut it off or throw.
+      controller.abort();
+      release();
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3' });
     });
 
     it.each([

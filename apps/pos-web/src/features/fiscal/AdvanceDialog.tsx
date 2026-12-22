@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { TouchButton } from '@/components';
 import { issueAdvance, type FiscalComplianceMode, type PaymentType } from '@/services/fiscal';
 import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
@@ -54,7 +54,8 @@ export function AdvanceDialog({
   const [confirming, setConfirming] = useState(false);
   const [outcome, setOutcome] = useState<FiscalUiOutcome | null>(null);
   const [attempted, setAttempted] = useState(false);
-  const [retryNote, setRetryNote] = useState<string | null>(null);
+  // cancellable only while waiting between tries; a request already sent is never cut off.
+  const [retry, setRetry] = useState<{ text: string; cancellable: boolean } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   // The key outlives the dialog while the outcome is unknown (the parent keeps it), so a retry --
   // also after closing and reopening -- cannot become a second advance.
@@ -70,7 +71,7 @@ export function AdvanceDialog({
     if (!employeeId) return;
     await issue.run(async () => {
       setAttempted(true);
-      setRetryNote(null);
+      setRetry(null);
       const controller = new AbortController();
       abortRef.current = controller;
       try {
@@ -84,7 +85,9 @@ export function AdvanceDialog({
           cashier: employeeId,
           options: {
             signal: controller.signal,
-            onRetry: (retry, max) => setRetryNote(`Pokušavam ponovo ${retry}/${max}`),
+            onRetry: (n, max) =>
+              setRetry({ text: `Pokušavam ponovo ${n}/${max}`, cancellable: true }),
+            onResend: () => setRetry((r) => (r ? { ...r, cancellable: false } : r)),
           },
         });
         setOutcome(resolveFiscalUiOutcome(mode, document, 'advance'));
@@ -93,16 +96,18 @@ export function AdvanceDialog({
         setOutcome(outcomeFromError(error, mode, 'advance'));
       } finally {
         abortRef.current = null;
-        setRetryNote(null);
+        setRetry(null);
       }
     });
   }
 
-  // Leaving the dialog ends a retry wait instead of letting it run on unseen.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  const cancelWait = () => abortRef.current?.abort();
 
   return (
-    <DialogShell label="Novi avans" onEscape={issue.busy ? undefined : close}>
+    <DialogShell
+      label="Novi avans"
+      onEscape={issue.busy ? (retry?.cancellable ? cancelWait : undefined) : close}
+    >
       <div className="modal-card item-dialog">
         <div className="item-dialog-head">
           <h2 className="modal-title">Novi avans</h2>
@@ -150,14 +155,12 @@ export function AdvanceDialog({
               račun.
             </p>
           )}
-          {issue.busy && (
-            <p role="status">Fiskalizacija avansa…{retryNote ? ` ${retryNote}` : ''}</p>
-          )}
+          {issue.busy && <p role="status">Fiskalizacija avansa…{retry ? ` ${retry.text}` : ''}</p>}
           {outcome && <OutcomeNotice outcome={outcome} />}
         </div>
         <div className="modal-actions item-dialog-actions">
-          {issue.busy && retryNote ? (
-            <TouchButton variant="secondary" size="lg" onClick={() => abortRef.current?.abort()}>
+          {issue.busy && retry?.cancellable ? (
+            <TouchButton variant="secondary" size="lg" onClick={cancelWait}>
               Otkaži
             </TouchButton>
           ) : (

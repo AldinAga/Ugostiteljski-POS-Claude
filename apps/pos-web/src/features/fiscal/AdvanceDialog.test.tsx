@@ -90,17 +90,53 @@ describe('AdvanceDialog — the 503 LockStateUnknown wait', () => {
     expect(button('Pokušaj ponovo')).toBeTruthy();
   });
 
-  it('closing the dialog mid-wait aborts the request and sends nothing more', async () => {
+  it('every try carries the same advance key (orderId), so a retry can never be a second advance', async () => {
     await startIssuing();
-    const signal = (gateway.post.mock.calls[0][2] as { signal: AbortSignal }).signal;
-    expect(signal.aborted).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(gateway.post).toHaveBeenCalledTimes(2);
+    const keys = gateway.post.mock.calls.map((c) => (c[1] as { orderId: string }).orderId);
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
+  });
 
+  it('closing the dialog mid-wait does NOT stop the attempts (the key must not be lost)', async () => {
+    await startIssuing();
     await act(async () => root.unmount());
-    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(gateway.post).toHaveBeenCalledTimes(2);
+  });
 
+  it('offers no Otkaži once the next request is on its way', async () => {
+    gateway.post
+      .mockRejectedValueOnce(unknown503())
+      .mockImplementationOnce(() => new Promise(() => {}));
+    await startIssuing();
+    expect(button('Otkaži')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(gateway.post).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain('Pokušavam ponovo 1/3');
+    expect(
+      [...document.body.querySelectorAll('button')].map((b) => b.textContent?.trim())
+    ).not.toContain('Otkaži');
+  });
+
+  it('Escape cancels the wait like Otkaži', async () => {
+    await startIssuing();
+    await act(async () => {
+      button('Otkaži').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+      );
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(gateway.post).toHaveBeenCalledTimes(1);
+    expect(button('Pokušaj ponovo')).toBeTruthy();
   });
 });

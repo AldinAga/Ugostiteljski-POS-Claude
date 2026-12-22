@@ -297,7 +297,8 @@ interface IssueFiscalInvoiceResponse {
  * Only one answer is retried here: the gateway's 503 `LockStateUnknown` (it could not read its
  * lock state, for example just after a restart). It writes nothing on that answer, so asking again
  * cannot create a second document. Up to 3 retries wait `retryAfter` seconds each (so the call can
- * take about 15 s); `onRetry` reports each wait and `signal` ends it. Every other failure,
+ * take about 15 s); `onRetry` reports each wait and `signal` ends the wait (never a request that
+ * is already sent: that one may still be issued). Every other failure,
  * including a network error with no response (where the request may have landed), is thrown at
  * once and never repeated: repeating that case is how a second receipt would be created.
  */
@@ -305,14 +306,15 @@ export async function issueFiscalInvoice(
   input: IssueFiscalInvoiceInput,
   options: IssueFiscalInvoiceOptions = {}
 ): Promise<FiscalDocument> {
-  const { signal, onRetry } = options;
+  const { signal, onRetry, onResend } = options;
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     try {
+      // The signal is deliberately NOT passed to the request: once it is on its way the gateway may
+      // issue the document, and cutting it off would leave a paid sale the till believes has none.
       const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(
         '/fiscal/invoices',
-        input,
-        { signal }
+        input
       );
       return response.document;
     } catch (error) {
@@ -321,15 +323,18 @@ export async function issueFiscalInvoice(
       if (wait === null || attempt >= LOCK_UNKNOWN_MAX_RETRIES) throw error;
       onRetry?.(attempt + 1, LOCK_UNKNOWN_MAX_RETRIES);
       await abortableDelay(wait, signal);
+      onResend?.();
     }
   }
 }
 
 export interface IssueFiscalInvoiceOptions {
-  /** Ends the wait between tries (and the request in flight) with an AbortError. */
+  /** Ends the wait between tries with an AbortError; a request already sent is never cut off. */
   signal?: AbortSignal;
   /** Called before each wait, with the retry number (1-based) and the most retries there will be. */
   onRetry?: (retry: number, maxRetries: number) => void;
+  /** Called when a wait is over and the next request goes out (cancelling is no longer possible). */
+  onResend?: () => void;
 }
 
 /** Retries after the first call; each waits the gateway's retryAfter. */
