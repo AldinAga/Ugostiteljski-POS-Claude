@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vitest';
 import {
   registerSchedule,
@@ -52,7 +53,7 @@ const spec: ScheduleSpec = {
 // Real BullMQ 5 legacy forms: the concatenated key (name:id:endDate:tz:pattern, so a name that
 // holds a colon adds more) and the md5 hash newer 5.x versions store instead.
 const concatKey = 'crash-report:prune:crash-report-prune-daily:::0 3 * * *';
-const hashKey = 'a3f5c0de1b2c4d5e6f708192a3b4c5d6';
+const hashKey = createHash('md5').update(concatKey).digest('hex');
 
 describe('removeLegacyRepeatables', () => {
   it('removes legacy repeats of both key shapes and keeps schedulers, whatever their id looks like', async () => {
