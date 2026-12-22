@@ -17,7 +17,10 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/login');
 });
 
-afterEach(() => window.history.replaceState(null, '', '/'));
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+  localStorage.clear();
+});
 
 describe('device rejection', () => {
   it('clears the credential on the codes that mean the screen is dead, by code only', () => {
@@ -53,6 +56,14 @@ describe('device rejection', () => {
     expect(isDevicePendingBody(body)).toBe(true);
     expect(isDevicePendingBody({ error: { code: 'TERMINAL_NOT_LINKED' } })).toBe(false);
     expect(DEVICE_PENDING_MESSAGE).toBe('Uređaj se još povezuje sa oblakom. Sačekajte malo.');
+  });
+
+  it('also drops the saved boards, and only those', () => {
+    localStorage.setItem('kds_board_cache:t-1:l1:s1', '{}');
+    localStorage.setItem('till_other', 'keep');
+    handleDeviceRejection({ error: { code: 'DEVICE_UNAUTHORIZED' } });
+    expect(localStorage.getItem('kds_board_cache:t-1:l1:s1')).toBeNull();
+    expect(localStorage.getItem('till_other')).toBe('keep');
   });
 
   it('drops the credential and leaves a notice for the code screen, once', () => {

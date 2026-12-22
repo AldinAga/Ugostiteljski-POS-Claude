@@ -60,7 +60,9 @@ export function Station() {
 
   // Under the licence lock the cloud is reachable and refusing (the WS ticket too): "check the
   // network" and its beep would send the kitchen after the wrong problem.
-  const connectionLost = useConnectionLossAlert(ready && !licenceLocked);
+  // A real failure (error set) overrides the lock: then the outage is true again.
+  const lockOnly = !!licenceLocked && !error;
+  const connectionLost = useConnectionLossAlert(ready && !lockOnly);
 
   const liveOrders = ready
     ? orders.map((o) => {
@@ -99,13 +101,16 @@ export function Station() {
             </Link>
           )}
           <h1 className={styles.stationTitle}>{stationName ?? 'Kuhinjska stanica'}</h1>
-          <span
-            className={`${styles.status} ${
-              isConnected ? styles.statusOnline : styles.statusOffline
-            }`}
-          >
-            {isConnected ? 'Povezano' : 'Bez veze'}
-          </span>
+          {/* Lock only (no read error): the cloud answers and the banner explains; "Bez veze" would be false. */}
+          {!lockOnly && (
+            <span
+              className={`${styles.status} ${
+                isConnected ? styles.statusOnline : styles.statusOffline
+              }`}
+            >
+              {isConnected ? 'Povezano' : 'Bez veze'}
+            </span>
+          )}
         </div>
 
         <div className={styles.topRight}>

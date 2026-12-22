@@ -148,6 +148,75 @@ verifiable licence), `ENTITLEMENT_EXPIRED`, `ENTITLEMENT_SUSPENDED`,
 for this installation, the gateway must be paired again as a new one). In every
 locked state the allow-list (`ENTITLEMENT_HARD_LOCK_ACTIONS`) keeps working.
 
+The `403 installation_revoked` answer is not signed, so one of them is not trusted: a
+mis-set `CENTRAL_ADMIN_URL` (a parent that does not know this installation) would lock
+the till for good. The gateway locks only after **3 such answers in a row spread over
+more than 1 hour** (heartbeats run every 5 minutes, so a really revoked installation
+locks about an hour after the first answer). Any other answer from the parent resets the
+count, and so does a pause of more than 45 minutes (`REVOCATION_MAX_GAP_MS`, nine
+heartbeats) between two answers, so a false answer, a long outage and two more false
+answers do not add up. The count (first answer, latest answer and number) is stored in the database (`local_config`, key
+`licence_revocation_verdicts`, which `PUT /api/config/:key` refuses), so restarts do not reset it; a
+database error never unlocks or crashes, the count then goes on in memory. Until then the till works and
+the last refresh error says the installation is reported as revoked and to check the
+address. The protocol has no signed revocation yet; if Centralni admin gets one, the
+gateway could lock at once on a verified one.
+
+**`lockedAt`** (in the hard-lock state, stored in `local_config` as `hard_lock_locked_at`)
+is a lower bound that errs towards refusing: the last moment the till was known to be
+unlocked, as an ISO time with `T` and `Z`. The lock is evaluated only when something asks,
+so a timer in `main.ts` evaluates it every 30 s and, while unlocked, stores the moment (floored
+to the second, written at most every 30 s) in `hard_lock_last_unlocked_at`. When a lock is
+seen, `lockedAt` is that value, claimed once and deleted on unlock. The real lock began at or
+after it, by at most 30 s plus any time the gateway was down; a bill created inside that
+window is refused while locked, which is the safe side. For a plain licence expiry, whichever
+is earlier of that value and `grace_until` is used, only under an `active`, `trial` or
+`past_due` subscription (a suspended, cancelled, absent or unknown status locks at a time the
+licence does not state), and `grace_until` alone dates such a lock when no last-unlocked time
+exists. A database with no stored last-unlocked time (a fresh install) gives no `lockedAt`:
+a consumer must read a missing `lockedAt` while locked as "unknown" and refuse.
+
+A single jump of the wall clock, of any size, cannot push the stored last-unlocked time more
+than a minute ahead of the real elapsed time: the gateway keeps one anchor (wall time and its
+own monotonic time) and moves it only while the wall clock is within a minute of anchor plus
+elapsed monotonic time. A larger jump leaves the anchor where it was, so every later tick
+stays one minute ahead of the real elapsed time, not one more minute per tick. Repeated steps
+that are each within a minute do move the anchor, so a clock nudged forward by almost a minute
+on every tick drifts the value ahead by that much per tick; only a jump is capped, not a
+slow creep.
+
+The anchor is per process, with two consequences. A clock set forward while the gateway is
+down is not caught on the next start, because the first value after a start is the trusted
+clock. And a step forward of more than a minute that is legitimate (the clock corrected after
+booting with a wrong time, set by hand) cannot be told from a jump while offline, so the
+value stays behind the real time until the process restarts: `lockedAt` is then earlier than
+the real lock, which is the safe side, and so is a monotonic clock that lags the wall clock (a
+machine that slept). Seeding the anchor from the stored time at start was considered and
+rejected: after any downtime it would hold the value behind for the whole run.
+
+Known limit: a wall clock set backwards. `lockedAt` is dated by the trusted clock, while
+`local_orders.created_at` is the SQLite local clock, so after a rollback a bill can carry a
+`created_at` earlier than its real time. The gateway locks on a suspected rollback
+(`CLOCK_TAMPER_SUSPECTED`) but the two clocks are not reconciled; nothing consumes `lockedAt`
+yet, so the consumer that adopts it must decide how much to trust `created_at`.
+
+Both rows are refused by `PUT /api/config/:key`. A stored value that is not a strict ISO time,
+is before 2020 or lies more than a minute ahead of the trusted clock is ignored (logged once);
+a `hard_lock_locked_at` older than the last unlocked time belongs to an earlier lock and is
+removed. A consumer treats a bill as opened before the lock only when its `created_at`, as the
+end of its second (+1 s), is before `lockedAt`, comparing parsed dates:
+`local_orders.created_at` is SQLite `YYYY-MM-DD HH:MM:SS` without a `Z`, and a string
+comparison puts the space before `T`.
+
+While locked, `POST /print/jobs` accepts only `documentType: "receipt"` for a paid bill of
+this device's tenant and location, a base64 payload of at most 64 KB, and an active printer
+of the device's location. The ESC/POS bytes still come from the client (the gateway has no
+receipt renderer) and are not validated beyond their size, nor is the base64 itself. These
+checks therefore do not stop a client from printing other content under the id of a paid
+bill: they only bound the size and keep the job on a known, active printer of the location.
+The first request for a document wins; a repeat returns the first job and ignores the new
+payload.
+
 ## Health Endpoints
 
 - `GET /live` — liveness probe (process is running)
@@ -297,6 +366,109 @@ also picks up the parent's `node_modules/@types`. The first build takes about
 | `UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` | no       | `EMPLOYEE_ASSERTION_PUBLIC_KEY`         |
 | `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | no       | `UPDATE_TRUSTED_PUBLIC_KEY`             |
 | `UGPOS_SIGN_COMMAND`                  | no       | Authenticode signing (see below)        |
+| `UGPOS_BUILD_ENV`                     | yes      | `production` or `staging`, no default   |
+
+`UGPOS_BUILD_ENV` must be set to exactly `production` or `staging`; the build fails otherwise (an
+unset or mistyped value never means staging). It is written to `installer-defaults.json` as
+`BUILD_ENV`, and `configure.js` and Setup's address check read it from there. No flag says "production".
+
+`production` makes `UGPOS_CENTRAL_ADMIN_URL` mandatory and accepts only an https address of a
+**public** host: no IP address, `localhost`, `.local`/`.lan`/`.internal` or single-label name, no
+credentials, path, query or fragment, and no `stg`/`staging` label. The trust lies in the pinned root
+key set, not in the domain, so a host outside `ald1n.com` is allowed but needs confirmation (below).
+`staging` keeps its looser rules (http, LAN hosts). The address is stored normalized: host in lower
+case, no trailing dot (Node's TLS does not match a host with one), no default port, no trailing
+slash. A staging build without an address leaves the wizard field empty.
+
+The rules exist once, in `src/installer/central-admin-url.js` (plain JavaScript with JSDoc types, so
+the release build needs no type stripping and runs on Node 20). `build.mjs` imports that file,
+`configure.ts` imports it (tsc compiles it with `allowJs` into `dist/installer/`), and Setup runs the
+compiled `dist/installer/check-central-admin-url.js` with its bundled `node.exe` (Node 24.22.3, see
+`installer/versions.json`); `gateway.iss` has no rules of its own.
+
+Setup.exe asks for the Centralni Admin address in one wizard step that is always shown. Prefill, in
+order: `/CentralAdminUrl=<url>` on the command line, the address already in the installed `.env`
+(an empty `CENTRAL_ADMIN_URL=` counts as none; single or double quotes around it are removed), the
+build's address. What the step holds is written to `.env`, so this is also how the address is changed
+later (run Setup again, or `/CentralAdminUrl=` in a silent run). A production Setup applies the
+production rules to it, so a staging address left in `.env` blocks the upgrade until it is changed.
+
+For a host outside `ald1n.com` the wizard shows "Adresa nije admin.ald1n.com. Nastavi samo ako je to
+namerno." and goes on only after a Yes. In a `/SILENT` or `/VERYSILENT` run the address is checked in
+`InitializeSetup`, before the service is stopped or a file is copied; a refused address ends Setup
+with exit code 1, and a host outside `ald1n.com` is accepted only with `/AllowOtherCentralAdmin=1`.
+This also holds for an upgrade: a silent upgrade of a gateway whose `.env` already holds a host
+outside `ald1n.com` fails until `/AllowOtherCentralAdmin=1` is added (the wizard asks instead). The
+address already in `.env` is read by the same parser `configure.js` uses (spaces around `=`,
+`export`, either quote style, inline comments); if `.env` exists but cannot be read, a silent run
+fails and asks for `/CentralAdminUrl=` rather than fall back to the built-in address.
+
+In `mergeEnv`, an empty value (`KEY=`) counts as absent for every key the build has a default for
+(`CLOUD_API_URL`, `CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_ROOT_KEYSET`, the two public keys, `LOG_LEVEL`),
+so a blank `LOG_LEVEL=` becomes `info`; keys without a default are left alone.
+
+A production Setup refuses test-environment names: any label `stg` or `staging`, and a subdomain
+label (left of the registered domain) that has `stg`, `dev`, `test` or `staging` as a whole hyphen-
+separated part (`admin-stg.ald1n.com`, `stg-admin.ald1n.com`, `test.ald1n.com`); the registered domain
+itself (`test-kafe.rs`) stays valid. A port other than the https default (`:8443`) is not refused but
+is treated like a host outside `ald1n.com`: the wizard asks, a silent run needs `/AllowOtherCentralAdmin=1`.
+When `.env` holds `CENTRAL_ADMIN_URL` more than once, the last non-empty one counts (that is what
+`util.parseEnv`, the gateway's loader, keeps).
+
+A host is accepted only if it is made of letters, digits, dots and hyphens (an IDN is stored as
+punycode, `xn--...`, and shown that way in the warning); `%22`, `%27`, `%24` and the like are refused.
+
+#### What the tests cover, and the manual Windows check
+
+CI runs on Ubuntu only. The address rules, the normalization, the `installer-defaults.json` parsing and
+`prepareInstallEnv` (what `configure.js` decides before it touches the machine) are pure and tested on
+every OS (`installer/central-admin-url.test.mjs`, `installer/production-build-urls.test.mjs`). The CLI
+tests of `configure.js` (`src/installer/configure.test.ts`, "CLI") run only on Windows, and the Pascal
+in `installer/gateway.iss` is not run by any test. A Windows run (the CLI tests, plus the sandbox
+check below) covers them before a release.
+
+Windows Sandbox checklist for the Pascal parts (production Setup.exe, built with
+`UGPOS_BUILD_ENV=production`; run the commands in an elevated PowerShell in the folder with the
+installer; `$S` is `.\UgostiteljskiPOS-Gateway-Setup.exe`):
+
+1. BOM: `(Get-Content .\gateway.iss -Encoding Byte -TotalCount 3) -join ' '` in `installer\` prints
+   `239 187 191`. Open the wizard and check that Serbian letters (č, š, ž) display correctly.
+2. Silent, host outside ald1n.com, no switch: install once so the service exists, then run
+   `& $S /VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://admin.example.rs; $LASTEXITCODE`. Expect exit code 1
+   with no dialog (without `/SUPPRESSMSGBOXES` the refusal box waits for a click),
+   the service still `Running` (`sc.exe query UgostiteljskiPOS-Gateway`), and no new folder under
+   `C:\ProgramData\UgostiteljskiPOS\Gateway\installs\`. The Setup log (`/LOG=setup.log`) has
+   "Central admin address refused".
+3. Same command with `/AllowOtherCentralAdmin=1` added: exit code 0 with no confirmation dialog (the
+   wizard's Yes/No box is skipped in a silent run; `NextButtonClick` runs there too), and `.env` has
+   `CENTRAL_ADMIN_URL=https://admin.example.rs`.
+   3a. Silent upgrade with a foreign host already in `.env`: with `CENTRAL_ADMIN_URL = https://admin.example.rs`
+   (spaces around `=` on purpose) in `.env`, run `& $S /VERYSILENT /SUPPRESSMSGBOXES; $LASTEXITCODE`. Expect exit code 1
+   (the foreign host needs `/AllowOtherCentralAdmin=1`) and `.env` unchanged; with the switch added it
+   exits 0 and `.env` still has that address, not the built-in one.
+4. Silent, refused address (`/CentralAdminUrl=https://nas.local.` and `http://admin.ald1n.com`, with
+   `/VERYSILENT /SUPPRESSMSGBOXES`): exit code 1 and the service untouched.
+5. Wizard: run `& $S /CentralAdminUrl=https://admin.other.example`. On the "Centralni Admin" step press
+   Next. The message "Adresa nije admin.ald1n.com. Nastavi samo ako je to namerno." appears with the
+   address below it; "No" stays on the step, "Yes" continues.
+6. Wizard: the same step with `https://admin.ald1n.com` goes on without a message; with
+   `https://192.168.1.199` or an address with a path it shows the refusal and stays.
+
+Manual check on a clean Windows Sandbox with a production Setup.exe: the step shows
+`https://admin.ald1n.com`; `http://admin.ald1n.com`, `https://admin.stg.ald1n.com`,
+`https://admin-stg.ald1n.com`, `https://stg-admin.ald1n.com`, `https://admin-dev.ald1n.com`, `https://nas.local.`, `https://192.168.1.199`, an address with a path and one with `user@` are refused
+with a message; `https://admin.example.rs` and `https://admin.ald1n.com:8443` (any port other than the default) ask for confirmation, and a silent run needs `/AllowOtherCentralAdmin=1` for them; after install `.env` has the typed
+value; running Setup again shows the `.env` value (also when it is in double quotes), and changing it
+changes `.env`; with `CENTRAL_ADMIN_URL=https://x.stg.ald1n.com` in `.env` the upgrade stops at the
+step; `/VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://nas.local.` exits 1 before the service is
+touched; `/VERYSILENT /SUPPRESSMSGBOXES /CentralAdminUrl=https://admin.example.rs` exits 1 and the same
+with `/AllowOtherCentralAdmin=1` installs.
+
+Silent runs always need `/SUPPRESSMSGBOXES`: Inno Setup shows the `MsgBox` dialogs of a script even
+under `/VERYSILENT`, and only `SuppressibleMsgBox` obeys the switch. Every box a silent Setup or
+silent uninstall can reach is a `SuppressibleMsgBox` with the default answer OK (refuse, exit code 1 or
+4); the Yes/No and wizard-button boxes are never reached silently. This was read from the Inno Setup
+documentation (command line, `NextButtonClick`, `SuppressibleMsgBox`), not run.
 
 Without one of the two required values the build refuses to start. Missing
 optional values are listed in the first build step ("inputs and toolchain

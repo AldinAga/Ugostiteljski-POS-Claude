@@ -14,10 +14,10 @@ vi.mock('@/utils/startPage', () => startPage);
 import { Login } from './Login';
 import { App } from '@/App';
 import { AuthProvider } from '@/components/AuthProvider';
-import { usePairingStore } from '@/stores/pairingStore';
+import { hasUsablePairing, usePairingStore } from '@/stores/pairingStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useAuthStore } from '@/stores/authStore';
-import { readDeviceCredential } from '@/utils/deviceCredential';
+import { readDeviceCredential, saveDeviceCredential } from '@/utils/deviceCredential';
 
 /** What the gateway hands an approved kitchen screen once. */
 function approvedBody(over: Record<string, unknown> = {}) {
@@ -93,9 +93,28 @@ beforeEach(() => {
   useAuthStore.setState({ isAuthenticated: false, isLoading: false });
 });
 
+it('unpair drops the saved boards, and only those', () => {
+  localStorage.setItem('kds_board_cache:t-1:l1:s1', '{}');
+  localStorage.setItem('till_other', 'keep');
+  usePairingStore.getState().unpair();
+  expect(localStorage.getItem('kds_board_cache:t-1:l1:s1')).toBeNull();
+  expect(localStorage.getItem('till_other')).toBe('keep');
+});
+
+it('a half-written pairing (no tenant) is dropped together with the saved boards', () => {
+  saveDeviceCredential({ deviceId: 'dev-1', credential: 'a'.repeat(64) });
+  localStorage.setItem('kds_board_cache:t-1:l1:s1', '{}');
+  localStorage.setItem('till_other', 'keep');
+  expect(hasUsablePairing()).toBe(false);
+  expect(readDeviceCredential()).toBeNull();
+  expect(localStorage.getItem('kds_board_cache:t-1:l1:s1')).toBeNull();
+  expect(localStorage.getItem('till_other')).toBe('keep');
+});
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  localStorage.clear();
   window.history.replaceState(null, '', '/');
 });
 

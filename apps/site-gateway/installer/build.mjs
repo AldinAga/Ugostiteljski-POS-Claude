@@ -23,6 +23,9 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import AdmZip from 'adm-zip';
+// The address rules are shared with configure.js and Setup: one plain-JS file, so this build runs on
+// Node 20 without type stripping (a test asserts the import chain holds no .ts).
+import { checkCentralAdminUrl, parseBuildEnv } from '../src/installer/central-admin-url.js';
 
 const SERVICE_EXE = 'UgostiteljskiPOS-Gateway.exe';
 
@@ -43,6 +46,19 @@ export const REQUIRED_STAGE_FILES = [
   '../preflight/installer/preflight.js',
   '../preflight/installer/constants.js',
   '../preflight/components/lan-urls.js',
+  // Setup checks the address with these, before it stops the service or copies anything.
+  '../preflight/installer/central-admin-url.js',
+  '../preflight/installer/check-central-admin-url.js',
+  '../preflight/installer-defaults.json',
+];
+
+/** Files copied from dist into the pre-flight folder (the last two are the address check). */
+export const PREFLIGHT_DIST_FILES = [
+  'installer/preflight.js',
+  'installer/constants.js',
+  'components/lan-urls.js',
+  'installer/central-admin-url.js',
+  'installer/check-central-admin-url.js',
 ];
 
 function httpUrl(env, name) {
@@ -88,8 +104,25 @@ export function readInputs(env) {
   const defaults = { CLOUD_API_URL: cloudApiUrl };
   const missing = [];
 
-  if (env.UGPOS_CENTRAL_ADMIN_URL?.trim())
-    defaults.CENTRAL_ADMIN_URL = httpUrl(env, 'UGPOS_CENTRAL_ADMIN_URL');
+  // Never a default: an unset or mistyped UGPOS_BUILD_ENV must not switch the production gate off.
+  const rawBuildEnv = env.UGPOS_BUILD_ENV?.trim();
+  if (!rawBuildEnv) throw new Error('UGPOS_BUILD_ENV is required: "production" or "staging"');
+  let buildEnv;
+  try {
+    buildEnv = parseBuildEnv(rawBuildEnv);
+  } catch {
+    throw new Error(`UGPOS_BUILD_ENV must be "production" or "staging": ${rawBuildEnv}`);
+  }
+  const production = buildEnv === 'production';
+
+  if (env.UGPOS_CENTRAL_ADMIN_URL?.trim()) {
+    const checked = checkCentralAdminUrl(env.UGPOS_CENTRAL_ADMIN_URL, buildEnv);
+    if (!checked.ok)
+      throw new Error(`UGPOS_CENTRAL_ADMIN_URL ${checked.problem}: ${env.UGPOS_CENTRAL_ADMIN_URL}`);
+    defaults.CENTRAL_ADMIN_URL = checked.url;
+  } else if (production) {
+    throw new Error('UGPOS_CENTRAL_ADMIN_URL is required in a production build');
+  }
   if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim())
     defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET);
   if (!defaults.CENTRAL_ADMIN_URL) {
@@ -110,7 +143,15 @@ export function readInputs(env) {
   const signCommand = env.UGPOS_SIGN_COMMAND?.trim() || undefined;
   if (!signCommand) missing.push('UGPOS_SIGN_COMMAND: Setup.exe neće biti potpisan');
 
-  return { cloudApiUrl, adminWebUrl, signCommand, defaults, missing };
+  return { cloudApiUrl, adminWebUrl, signCommand, defaults, missing, buildEnv };
+}
+
+/**
+ * installer-defaults.json: the keys configure.js writes into .env plus BUILD_ENV, which configure.js
+ * and Setup's address check read to decide whether the production rules apply (no flag is passed).
+ */
+export function installerDefaultsJson({ defaults, buildEnv }) {
+  return `${JSON.stringify({ BUILD_ENV: buildEnv, ...defaults }, null, 2)}\n`;
 }
 
 // Type declarations and source maps are never loaded at runtime. Dropping them halves the file count and
@@ -390,7 +431,7 @@ export function versionAtLeast(actual, minimum) {
 
 /** ISCC flags (the .iss path is appended by the caller). Signing only when a command is given. */
 // stageDir is a Windows path (Inno Setup runs only there); win32 keeps the unit test valid on a Linux runner.
-export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signCommand }) {
+export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signCommand, defaults }) {
   const args = [
     `/DAppVersion=${version}`,
     `/DCloudApiUrl=${cloudApiUrl}`,
@@ -398,6 +439,9 @@ export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signComm
     `/DStageDir=${stageDir}`,
     `/O${win32.dirname(stageDir)}`,
   ];
+  // Prefill of the wizard's Centralni Admin step. A build without an address leaves the field empty
+  // (a staging Setup must never quietly point at production).
+  if (defaults?.CENTRAL_ADMIN_URL) args.push(`/DCentralAdminUrl=${defaults.CENTRAL_ADMIN_URL}`);
   if (signCommand) args.push(`/Sugpos=${signCommand}`, '/DSignToolName=ugpos');
   return args;
 }
@@ -719,17 +763,15 @@ function main() {
     mkdirSync(join(preflight, 'components'), { recursive: true });
     writeFileSync(join(preflight, 'package.json'), `${JSON.stringify({ type: 'module' })}\n`);
     // A source not built yet is left out here and named by verifyStage in step 8.
-    for (const file of [
-      'installer/preflight.js',
-      'installer/constants.js',
-      'components/lan-urls.js',
-    ]) {
+    for (const file of PREFLIGHT_DIST_FILES) {
       const source = join(appDir, 'dist', file);
       if (existsSync(source)) copyFileSync(source, join(preflight, file));
     }
-    writeFileSync(
+    writeFileSync(join(appDir, 'installer-defaults.json'), installerDefaultsJson(inputs));
+    // Setup's address check reads the same file before the install copies anything.
+    copyFileSync(
       join(appDir, 'installer-defaults.json'),
-      `${JSON.stringify(inputs.defaults, null, 2)}\n`
+      join(preflight, 'installer-defaults.json')
     );
   });
 

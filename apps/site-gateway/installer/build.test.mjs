@@ -48,6 +48,7 @@ afterEach(() => {
 const required = {
   UGPOS_CLOUD_API_URL: 'http://cloud.test:13000',
   UGPOS_ADMIN_WEB_URL: 'http://admin.test:13001/',
+  UGPOS_BUILD_ENV: 'staging',
 };
 
 describe('readInputs', () => {
@@ -623,7 +624,12 @@ describe('buildUpdateBundle', () => {
 
   it('zips stage/app without installer-defaults.json and writes an unsigned manifest', () => {
     const { app, out } = fixtureStage();
-    const result = buildUpdateBundle({ appDir: app, outDir: out, version: '1.2.3', nodeAbi: '137' });
+    const result = buildUpdateBundle({
+      appDir: app,
+      outDir: out,
+      version: '1.2.3',
+      nodeAbi: '137',
+    });
 
     const zip = new AdmZip(result.zipPath);
     const names = zip.getEntries().map((e) => e.entryName);

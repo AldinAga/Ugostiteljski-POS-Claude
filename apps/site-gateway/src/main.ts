@@ -45,7 +45,14 @@ import {
 } from './components/terminal-report.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
-import { HardLockManager, hardLockAllowlist, installHardLock } from './components/hard-lock.js';
+import {
+  HardLockManager,
+  hardLockAllowlist,
+  installHardLock,
+  locationPrinterLookup,
+  startLockTimer,
+  paidOrderLookup,
+} from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
 import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
@@ -76,6 +83,7 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { HttpStornoThresholdClient } from './components/fiscal/storno-threshold-client.js';
 import { StornoThresholdPuller } from './components/fiscal/storno-threshold-puller.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
+import { fiscalLockState } from './components/fiscal/fiscal-lock-wiring.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
 import { PairingRequestStore } from './components/pairing-requests.js';
@@ -194,18 +202,16 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     {
       licence,
       clock: trustedClock,
+      db,
       // A receipt may be printed while locked only for a bill of this location that is paid.
-      isPaidOrder: (scope, orderId) =>
-        db
-          .prepare(
-            `SELECT 1 FROM local_orders
-              WHERE id = ? AND tenant_id = ? AND (? = '' OR location_id = ?)
-                AND closed_at IS NOT NULL`
-          )
-          .get(orderId, scope.tenantId, scope.locationId, scope.locationId) !== undefined,
+      isPaidOrder: paidOrderLookup(db),
+      isLocationPrinter: locationPrinterLookup(db),
     },
     logger
   );
+  // The lock is evaluated only on demand, so without this a quiet till would never record when
+  // it was last unlocked (lockedAt is built from that). Once at start, then every 30 s.
+  const stopLockTimer = startLockTimer(hardLockManager);
   // Pairing requests and their decisions travel on this gateway's own cloud identity (the relay
   // below). Unlinked: no client, so nothing is relayed and nobody can approve in the cloud.
   const cloudTerminalClient =
@@ -226,7 +232,10 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       'Zaštita od mock profila ISKLJUČENA (FISCAL_PRODUCTION nije 1): mock fiskalni profil može da izdaje MOCK- račune. Na produkcionom serveru ovo mora biti uključeno.'
     );
   }
-  const fiscalService = new FiscalizationService(db, logger, { production: fiscalProduction });
+  const fiscalService = new FiscalizationService(db, logger, {
+    production: fiscalProduction,
+    lockState: fiscalLockState(hardLockManager),
+  });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
   });
@@ -295,7 +304,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // wired up with devicePairing here.
   await registerLocalWebSocket(gateway, logger);
 
-  registerHealthRoutes(gateway, config, hardLockManager, devicePairing);
+  registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService);
   // One instance: the approved credential it holds lives in its memory, so the routes and the
   // relay that fills it must share it.
   const pairingRequests = new PairingRequestStore(db);
@@ -591,6 +600,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     gateway,
     connections,
     stops: [
+      { name: 'hard-lock-timer', run: () => stopLockTimer() },
       { name: 'licence', run: () => licence.stop() },
       { name: 'outbox-worker', run: () => outboxWorker.stop() },
       { name: 'inbox-processor', run: () => inboxProcessor.stop() },

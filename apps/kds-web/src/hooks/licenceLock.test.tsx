@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useBoardSync } from './useBoardSync';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -54,6 +54,8 @@ describe('licence lock contract (cloud-api LicenceGuard)', () => {
 });
 
 describe('KDS under an expired licence', () => {
+  afterEach(() => localStorage.clear());
+
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -79,6 +81,35 @@ describe('KDS under an expired licence', () => {
     expect(useKDSStore.getState().orders).toEqual([received]);
     expect(useKDSStore.getState().error).toBeNull();
     await waitFor(() => expect(lastDelay()).toBe(LICENCE_LOCK_POLL_INTERVAL_MS));
+  });
+
+  it('a refused read drops isConnected when the WS is down, keeps it when the WS delivers', async () => {
+    get.mockRejectedValue(expired());
+    useKDSStore.setState({ wsConnected: true, isConnected: true });
+    const { unmount } = renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
+    expect(useKDSStore.getState().isConnected).toBe(true);
+    unmount();
+
+    useKDSStore.setState({ wsConnected: false, isConnected: true, licenceLocked: null });
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().licenceLocked).toBe('expired'));
+    expect(useKDSStore.getState().isConnected).toBe(false);
+  });
+
+  it('a real outage after the lock sets the error and returns to the fast poll; a later refusal clears it', async () => {
+    get.mockRejectedValue(expired());
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(lastDelay()).toBe(LICENCE_LOCK_POLL_INTERVAL_MS));
+
+    get.mockRejectedValue(new Error('Network Error'));
+    await act(async () => useIntervalMock.mock.calls.at(-1)![0]());
+    await waitFor(() => expect(useKDSStore.getState().error).not.toBeNull());
+    await waitFor(() => expect(lastDelay()).not.toBe(LICENCE_LOCK_POLL_INTERVAL_MS));
+
+    get.mockRejectedValue(expired());
+    await act(async () => useIntervalMock.mock.calls.at(-1)![0]());
+    await waitFor(() => expect(useKDSStore.getState().error).toBeNull());
   });
 
   it('no_entitlement locks as "not activated"', async () => {
@@ -146,6 +177,8 @@ describe('KDS under an expired licence', () => {
 });
 
 describe('saved board snapshot (restart while reads are refused)', () => {
+  afterEach(() => localStorage.clear());
+
   const restart = () =>
     useKDSStore.setState({
       orders: [],

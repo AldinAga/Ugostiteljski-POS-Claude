@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
-import type { HardLockManager } from '../components/hard-lock.js';
+import { isHardLockOwnedKey, type HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import {
@@ -15,6 +15,7 @@ import {
   skipOutboxEvent,
 } from '../components/outbox-status.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
+import { PROTECTED_CONFIG_KEYS } from '../licensing/licence-store.js';
 import type { PairingRequestStore } from '../components/pairing-requests.js';
 import { requireEmployee, type EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 
@@ -253,6 +254,15 @@ export function registerApiRoutes(
     async (request, reply) => {
       const { key } = request.params as { key: string };
       const { value } = request.body as { value: unknown };
+
+      // Keys the gateway itself maintains (e.g. the revocation-verdict counter) are not for tills.
+      if (PROTECTED_CONFIG_KEYS.includes(key)) {
+        return reply.status(403).send({ error: 'This config key is managed by the gateway' });
+      }
+      // The hard lock owns these rows: writing one while unlocked would plant a lockedAt for later.
+      if (isHardLockOwnedKey(key)) {
+        return reply.status(403).send({ error: 'This key is managed by the gateway' });
+      }
 
       db.prepare(
         `INSERT INTO local_config (key, value)
