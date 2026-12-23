@@ -174,6 +174,9 @@ export interface FiscalQueueStatus {
   oldestWaitingSince?: string;
   /** A category, never the PFR's own message. */
   lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
+  /** Receipts are waiting for the PFR and it has been long enough to call it an outage. */
+  outage: boolean;
+  /** An outage, or a receipt gave up in the last 24 hours. */
   degraded: boolean;
 }
 
@@ -1308,7 +1311,11 @@ export class FiscalizationService {
            FROM fiscal_documents WHERE status IN ('pending', 'failed_retryable')${where}`
       )
       .get(...params) as { c: number; oldest: string | null; maxAttempts: number | null };
-    // created_at is SQLite's 'YYYY-MM-DD HH:MM:SS' (UTC), so the bound has to be in that shape too.
+    // The window runs from the moment the document GAVE UP, not from when it was created: an old
+    // receipt that only now fails for good is a loss today. fiscal_documents has no such column;
+    // the 'fiscal.document.failed' outbox event is written in the same transaction as the move
+    // to failed_terminal (see fail()), so its created_at is that moment. SQLite's
+    // 'YYYY-MM-DD HH:MM:SS' (UTC), so the bound has to be in that shape too.
     const sinceIso = new Date(nowMs - FAILED_TERMINAL_WINDOW_MS)
       .toISOString()
       .slice(0, 19)
@@ -1317,9 +1324,13 @@ export class FiscalizationService {
       this.db
         .prepare(
           `SELECT COUNT(*) AS c FROM fiscal_documents
-            WHERE status = 'failed_terminal' AND created_at >= ?${where}`
+            WHERE status = 'failed_terminal'${where}
+              AND id IN (SELECT aggregate_id FROM outbox
+                          WHERE aggregate_type = 'fiscal_document'
+                            AND event_type = 'fiscal.document.failed'
+                            AND created_at >= ?)`
         )
-        .get(sinceIso, ...params) as { c: number }
+        .get(...params, sinceIso) as { c: number }
     ).c;
     const last = this.db
       .prepare(
@@ -1342,6 +1353,10 @@ export class FiscalizationService {
         ? { oldestWaitingSince: new Date(oldestMs).toISOString() }
         : {}),
       ...(last ? { lastError: classifyFiscalError(last.last_error) } : {}),
+      // `outage` is only about receipts that are waiting for the PFR. A rejected receipt (a 4xx is
+      // never retried) is a different problem: it makes the queue `degraded` but is not an
+      // outage, so a fresh waiting receipt next to it must not read as "PFR nedostupan".
+      outage,
       degraded: outage || failedTerminal > 0,
     };
   }
@@ -1356,7 +1371,7 @@ export class FiscalizationService {
       this.outageLogged = false;
       return;
     }
-    if (this.outageLogged || !status.degraded) return;
+    if (this.outageLogged || !status.outage) return;
     this.outageLogged = true;
     this.logger.error(
       {

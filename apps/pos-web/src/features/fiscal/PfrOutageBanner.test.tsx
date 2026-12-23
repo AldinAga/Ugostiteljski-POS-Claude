@@ -17,6 +17,7 @@ let root: Root;
 const status = (over: Partial<FiscalQueueStatus> = {}): FiscalQueueStatus => ({
   waiting: 0,
   failedTerminal: 0,
+  outage: false,
   degraded: false,
   ...over,
 });
@@ -46,7 +47,9 @@ describe('PfrOutageBanner', () => {
   });
 
   it('says the fiscal processor is down and how many receipts wait', async () => {
-    queue.mockResolvedValue(status({ degraded: true, waiting: 4, lastError: 'no_connection' }));
+    queue.mockResolvedValue(
+      status({ outage: true, degraded: true, waiting: 4, lastError: 'no_connection' })
+    );
     await render();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       'Fiskalni procesor nedostupan, računi čekaju (4)'
@@ -65,6 +68,30 @@ describe('PfrOutageBanner', () => {
     expect(host.textContent).toContain('2 računa nije moglo da se fiskalizuje');
     expect(host.querySelector('a')?.getAttribute('href')).toBe('/fiscal');
     expect(host.textContent).not.toContain('čekaju');
+  });
+
+  it('does not call a fresh waiting receipt an outage when only a rejected one made the queue degraded', async () => {
+    // One receipt was rejected (4xx, never retried) and a new one has just started to wait: the PFR
+    // is up. The banner owns up to the rejected one and says nothing about the processor.
+    queue.mockResolvedValue(
+      status({
+        outage: false,
+        degraded: true,
+        waiting: 1,
+        failedTerminal: 1,
+        lastError: 'rejected',
+      })
+    );
+    await render();
+    expect(host.textContent).toContain('Jedan račun nije mogao da se fiskalizuje');
+    expect(host.textContent).not.toContain('nedostupan');
+    expect(host.textContent).not.toContain('čekaju');
+  });
+
+  it('says nothing about waiting receipts when the gateway does not send `outage` at all', async () => {
+    queue.mockResolvedValue({ waiting: 3, failedTerminal: 0, degraded: true } as never);
+    await render();
+    expect(host.textContent).toBe('');
   });
 
   it('shows nothing when the poll fails: an unreachable gateway is not an outage report', async () => {
@@ -89,7 +116,7 @@ describe('PfrOutageBanner', () => {
 
   it('keeps asking, and clears the warning once the queue has drained', async () => {
     vi.useFakeTimers();
-    queue.mockResolvedValueOnce(status({ degraded: true, waiting: 2 }));
+    queue.mockResolvedValueOnce(status({ outage: true, degraded: true, waiting: 2 }));
     queue.mockResolvedValue(status());
     await render();
     expect(host.textContent).toContain('(2)');

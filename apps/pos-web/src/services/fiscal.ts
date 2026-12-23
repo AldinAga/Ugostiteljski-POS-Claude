@@ -421,6 +421,8 @@ export interface FiscalQueueStatus {
   failedTerminal: number;
   oldestWaitingSince?: string;
   lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
+  /** Receipts wait for the PFR and it has been long enough to call it an outage. */
+  outage: boolean;
   degraded: boolean;
 }
 

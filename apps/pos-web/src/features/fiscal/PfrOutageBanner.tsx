@@ -46,11 +46,15 @@ export function PfrOutageBanner() {
   }, [isAuthenticated, hidden]);
 
   if (!isAuthenticated || hidden || !status?.degraded) return null;
-  if (status.waiting === 0 && status.failedTerminal === 0) return null;
+  // "Čekaju" is said only for an outage (`outage`): next to a rejected receipt, a fresh one that is
+  // simply waiting its turn is not a fiscal processor that is down. Strictly `=== true`, so a
+  // gateway that does not send the field says nothing rather than something wrong.
+  const outage = status.outage === true && status.waiting > 0;
+  if (!outage && status.failedTerminal === 0) return null;
 
   return (
     <div className="banner banner--error" role="alert">
-      {status.waiting > 0 && (
+      {outage && (
         <div>
           Fiskalni procesor nedostupan, računi čekaju ({status.waiting}). Šalju se sami čim uređaj
           proradi; plaćanja se i dalje naplaćuju.

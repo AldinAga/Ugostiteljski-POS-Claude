@@ -50,6 +50,7 @@ export function registerHealthRoutes(
       failedTerminal: number;
       oldestWaitingSince?: string;
       lastError?: string;
+      outage: boolean;
       degraded: boolean;
     };
   }
