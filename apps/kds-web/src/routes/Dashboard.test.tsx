@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const stations = vi.hoisted(() => ({ getAll: vi.fn() }));
@@ -11,6 +11,7 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
 import { Dashboard } from './Dashboard';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useKDSStore } from '@/stores/kdsStore';
+import { LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 
 function renderDashboard() {
   return render(
@@ -117,6 +118,77 @@ describe('kitchen screen station (gateway mode)', () => {
         'Licenca je blokirana. Obratite se podršci.'
       );
       expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    });
+
+    describe('after a renewal (fake timers)', () => {
+      const kdsLocked = {
+        response: {
+          status: 423,
+          data: {
+            statusCode: 423,
+            code: 'KDS_LICENCE_LOCKED',
+            message: 'x',
+            reasonCode: 'ENTITLEMENT_SUSPENDED',
+          },
+        },
+      };
+      const wait = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      beforeEach(() => vi.useFakeTimers());
+      afterEach(() => vi.useRealTimers());
+
+      it('a refused list is read again on the lock poll and shows the stations once served', async () => {
+        stations.getAll.mockRejectedValueOnce(kdsLocked);
+        renderDashboard();
+        await wait(0);
+        expect(screen.getByRole('alert')).toHaveTextContent('Licenca je blokirana.');
+
+        await wait(LICENCE_LOCK_POLL_INTERVAL_MS - 1000);
+        expect(stations.getAll).toHaveBeenCalledTimes(1);
+        await wait(1000);
+        expect(stations.getAll).toHaveBeenCalledTimes(2);
+        expect(screen.getByText('Roštilj')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
+
+      it('a gateway lock goes on the served list, a cloud lock stays for the status read', async () => {
+        stations.getAll.mockRejectedValueOnce(kdsLocked);
+        const first = renderDashboard();
+        await wait(0);
+        expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+        expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+        await wait(LICENCE_LOCK_POLL_INTERVAL_MS);
+        expect(useKDSStore.getState().licenceLocked).toBeNull();
+        first.unmount();
+
+        useKDSStore.setState({ licenceLocked: null, licenceLockFromGateway: false });
+        stations.getAll.mockReset().mockResolvedValue(list);
+        stations.getAll.mockRejectedValueOnce({
+          response: { status: 402, data: { statusCode: 402, code: 'licence_blocked' } },
+        });
+        renderDashboard();
+        await wait(LICENCE_LOCK_POLL_INTERVAL_MS);
+        expect(screen.getByText('Roštilj')).toBeInTheDocument();
+        expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      });
+
+      it('a plain failure is not retried, and unmount clears the pending read', async () => {
+        stations.getAll.mockRejectedValueOnce(new Error('boom'));
+        const first = renderDashboard();
+        await wait(LICENCE_LOCK_POLL_INTERVAL_MS * 2);
+        expect(stations.getAll).toHaveBeenCalledTimes(1);
+        first.unmount();
+
+        stations.getAll.mockReset().mockRejectedValue(kdsLocked);
+        const second = renderDashboard();
+        await wait(0);
+        second.unmount();
+        await wait(LICENCE_LOCK_POLL_INTERVAL_MS * 2);
+        expect(stations.getAll).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('under a block the status read already set it says blokirana', async () => {

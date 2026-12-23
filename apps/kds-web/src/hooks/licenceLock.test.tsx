@@ -130,16 +130,21 @@ describe('licence lock contract (cloud-api LicenceGuard)', () => {
   });
 
   // Gateway #416: every 423 body carries plainExpiry under ENTITLEMENT_EXPIRED (lock-body.ts).
-  it('the KDS gate body of a cancelled subscription (plainExpiry false) is a block', () => {
-    const body = {
-      statusCode: 423,
-      code: 'KDS_LICENCE_LOCKED',
-      message: 'x',
-      reasonCode: 'ENTITLEMENT_EXPIRED',
-      plainExpiry: false,
-    };
-    expect(licenceLockOf(gwLock(body))).toBe('blocked');
-  });
+  // The KDS gate has already judged: its code decides, whatever plainExpiry says or omits (a
+  // gateway before #416 sends no field for a cancelled subscription).
+  it.each([false, true, undefined])(
+    'the KDS gate body under ENTITLEMENT_EXPIRED with plainExpiry %s is a block',
+    (plainExpiry) => {
+      const body = {
+        statusCode: 423,
+        code: 'KDS_LICENCE_LOCKED',
+        message: 'x',
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        ...(plainExpiry === undefined ? {} : { plainExpiry }),
+      };
+      expect(licenceLockOf(gwLock(body))).toBe('blocked');
+    }
+  );
 
   it.each([
     [false, 'blocked'],
