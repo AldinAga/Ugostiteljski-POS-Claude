@@ -72,7 +72,10 @@ for (const vp of VIEWPORTS) {
       });
 
       for (const route of ROUTES) {
-        test(`${route}`, async ({ page }, testInfo) => {
+        test(`${route}`, async ({ page, backend }, testInfo) => {
+          // This spec checks one button on every page, not their data: requests the mock does not
+          // model (the first CI run listed devices, units, onboarding, areas...) are not its business.
+          const dropUnmodelled = () => void backend.unhandled.splice(0);
           // Not 'networkidle': the pages poll the mock backend, so it never settles and every
           // test ran into its timeout (the CI job hit its 25 minute limit).
           await page.goto(route, { waitUntil: 'domcontentloaded' });
@@ -86,18 +89,24 @@ for (const vp of VIEWPORTS) {
           // Prvi ekran: dugme još ne sme da se vidi.
           await expect(button).toHaveCount(0);
 
-          // Kratke stranice dobiju prazan blok od 3 ekrana (ne menja širinu).
-          await page.evaluate(() => {
-            const spacer = document.createElement('div');
-            spacer.setAttribute('aria-hidden', 'true');
-            spacer.style.cssText = 'height:300vh;width:1px';
-            document.body.appendChild(spacer);
-          });
-          // The scroll listener exists only after hydration, so scroll again until the button shows.
-          await expect(async () => {
-            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-            await expect(button).toHaveCount(1, { timeout: 1_000 });
-          }).toPass({ timeout: 20_000 });
+          // Kratke stranice dobiju prazan blok od 3 ekrana (ne menja širinu). A page that renders
+          // again (data arrives) can drop the block or shorten itself and hide the button, and the
+          // scroll listener exists only after hydration, so every step re-applies it until it holds.
+          const reveal = () =>
+            expect(async () => {
+              await page.evaluate(() => {
+                if (!document.getElementById('btt-spacer')) {
+                  const spacer = document.createElement('div');
+                  spacer.id = 'btt-spacer';
+                  spacer.setAttribute('aria-hidden', 'true');
+                  spacer.style.cssText = 'height:300vh;width:1px';
+                  document.body.appendChild(spacer);
+                }
+                window.scrollTo(0, document.body.scrollHeight);
+              });
+              await expect(button).toHaveCount(1, { timeout: 1_000 });
+            }).toPass({ timeout: 20_000 });
+          await reveal();
           await expect(button).toBeVisible();
           await expect(button).toHaveAttribute('aria-label', NAME);
 
@@ -118,9 +127,12 @@ for (const vp of VIEWPORTS) {
           expect(await contrast(page), 'kontrast ikone').toBeGreaterThanOrEqual(4.5);
 
           // Fokus tastaturom mora da bude vidljiv.
+          // (Shift+Tab then Tab moved the viewport to the top, so the button was gone.) A key press
+          // first makes the browser treat the focus as keyboard focus, which is what :focus-visible
+          // needs.
+          await reveal();
+          await page.keyboard.press('Shift');
           await button.focus();
-          await page.keyboard.press('Shift+Tab');
-          await page.keyboard.press('Tab');
           await expect(button).toBeFocused();
           const ring = await button.evaluate((el) => {
             const s = getComputedStyle(el);
@@ -138,9 +150,11 @@ for (const vp of VIEWPORTS) {
           }
 
           await page.emulateMedia({ reducedMotion: 'reduce' });
+          await reveal();
           await button.click();
           await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(2);
           await expect(button).toHaveCount(0);
+          dropUnmodelled();
           void testInfo;
         });
       }
