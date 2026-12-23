@@ -10,7 +10,7 @@ import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
 import { ALLOW_BLOCKED_LICENCE_KEY } from '../../common/guards/blocked-licence.decorator';
 import { LicenceStateService } from './licence-state.service';
-import { licenceRefusal } from './licence-refusal';
+import { guestLicenceRefusal, guestLockedOut, licenceRefusal } from './licence-refusal';
 import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
 
 /**
@@ -57,6 +57,11 @@ export class LicenceGuard implements CanActivate {
     if (skipLicence) return true;
 
     const licence = await this.licenceState.getForTenant(tenantId);
+
+    // The till set (@AllowBlockedLicence) is for staff settling an open bill. A QR guest token
+    // never gets it: under a block or no licence the guest is refused everywhere, with no reason.
+    // A genuine expiry still lets the guest read the menu.
+    if (request.guestTableId && guestLockedOut(licence)) throw guestLicenceRefusal();
 
     if (licence.state === 'NONE') {
       // A cancelled subscription arrives as the parent's 'none': it is a block like a suspension,
