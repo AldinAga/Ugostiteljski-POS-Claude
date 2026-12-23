@@ -133,8 +133,9 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   // Register (or re-affirm) the daily prune schedule as a BullMQ Job Scheduler.
   // A scheduler is keyed by its id, so upserting it on every process start
   // updates the one scheduler instead of piling up duplicates. registerSchedule()
-  // also removes legacy `repeat` entries left by the old add({ repeat }) form,
-  // which BullMQ 6 can no longer read (see queue/schedules.ts).
+  // first removes any md5-named scheduler it does not own: BullMQ 5 turned a
+  // legacy add({ repeat }) chain into one on pick-up, and BullMQ 6 cannot
+  // create or read legacy repeats any more (see queue/schedules.ts).
   //
   // NOTE ON THE ioredis keyPrefix HAZARD (PLAN.md B3): this queue is created
   // with createQueue(), the SAME shared helper every other queue in this
