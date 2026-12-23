@@ -34,8 +34,10 @@ export const setLicenceLockLevel = (next: LockLevel, why?: LockInfo) => {
 /** A 402 can only make the lock stricter; only a fetched status or a session end relaxes it. */
 export const escalateLicenceLock = (next: LockLevel, why?: LockInfo) => {
   if (RANK[next] > RANK[level]) setLicenceLockLevel(next, why);
-  // Same level, but this 402 says more than we knew (its reason): keep it for the pre-flight text.
-  else if (next !== 'none' && next === level && why?.reason) info = why;
+  // Same level: a 402 that names a different code, or a reason, replaces what we knew, so a later
+  // no_entitlement never keeps the old "cancelled" sentence. One with no code says nothing new.
+  else if (next !== 'none' && next === level && why?.code && (why.code !== info.code || why.reason))
+    info = why;
 };
 export const setLicenceLocked = (v: boolean) => setLicenceLockLevel(v ? 'writes' : 'none');
 export const getLicenceLockLevel = () => level;
