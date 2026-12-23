@@ -52,6 +52,9 @@ export function useExpoSync(locationId: string | null) {
     try {
       const res = await expoApi.get(lid);
       if (currentLocation.current !== lid) return;
+      // The gateway served again, so its own lock goes (first: a hard one would hide this answer).
+      // A cloud lock stays for the status read.
+      useKDSStore.getState().liftGatewayLock();
       if (isHardLock(useKDSStore.getState().licenceLocked)) {
         // Served anyway: the cloud answers, so no lock poll and no error; but nothing is shown or
         // saved until the status re-read this asks for lifts the lock.
@@ -73,8 +76,10 @@ export function useExpoSync(locationId: string | null) {
     } catch (err) {
       if (currentLocation.current !== lid) return;
       const lock = licenceLockOf(err);
-      // Locked first: a hard lock has already dropped the saved copy read below.
-      if (lock) useKDSStore.getState().lockLicence(lock, isGatewayLock(err));
+      // Locked first: a hard lock has already dropped the saved copy read below. Only a hard gateway
+      // lock is the gateway's own (the next served read lifts it); a soft one (the generic 423 says
+      // "expired" for a cancelled licence too) is left to the status read, which may block.
+      if (lock) useKDSStore.getState().lockLicence(lock, isGatewayLock(err) && isHardLock(lock));
       // A hard lock (from this read or an earlier one) shows no snapshot either.
       if (!loadedLive.current && !isHardLock(useKDSStore.getState().licenceLocked)) {
         const cached = loadBoardCache<ExpoOrder[]>(boardCacheKey(lid, 'expo'));

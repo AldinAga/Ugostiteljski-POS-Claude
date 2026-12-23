@@ -62,14 +62,14 @@ export function useBoardSync(): { readRefused: boolean } {
   // Bumped by every WS snapshot. A REST answer that was requested before one is older than it.
   const snapshotSeqRef = useRef(0);
 
-  // Only this hook's board read lifts a gateway lock, so leaving the station screen lifts it too:
-  // on Expo (no gateway 423 on its GET) it would stick for good. The next 423 sets it again.
+  // A served gateway read (this board, or Expo's feed) lifts a gateway lock, so leaving the station
+  // screen lifts it too: a screen whose reads are not refused would keep it for good. The next 423
+  // sets it again.
   useEffect(() => {
     useKDSStore.getState().addStationMount(1);
     return () => {
       useKDSStore.getState().addStationMount(-1);
-      if (useKDSStore.getState().licenceLockFromGateway)
-        useKDSStore.getState().setLicenceLocked(null);
+      useKDSStore.getState().liftGatewayLock();
     };
   }, []);
 
@@ -83,9 +83,7 @@ export function useBoardSync(): { readRefused: boolean } {
       if (seq !== snapshotSeqRef.current) return;
       // A gateway lock is the gateway's verdict, so only its own served board lifts it, to the lock
       // that board reports (a plain expiry keeps 'expired'). First, or a hard lock drops the board.
-      if (useKDSStore.getState().licenceLockFromGateway) {
-        useKDSStore.getState().setLicenceLocked(board.licenceLock ?? null, true);
-      }
+      useKDSStore.getState().liftGatewayLock(board.licenceLock);
       setBoardRef.current(board);
       setReadRefused(false);
       useKDSStore.getState().setReadFailed(false);

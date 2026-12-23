@@ -486,28 +486,18 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       });
     }
     // A MIRRORED item (a copy of the cloud's board, kds-cloud-mirror.ts): the gateway has no row to
-    // bump and no way to say to the cloud which item a local event is about. While the cloud
-    // answers, the forward below is the right path; without it, the bump is refused honestly. It is
-    // never accepted, never queued, never a fake 2xx.
-    // TODO(blocked on chat 9 confirmation): whether the cloud accepts a kds.item.bumped.offline
-    // event for an item this gateway never sent (aggregate_id = the cloud order id). Until then
-    // there is no outbox event for a mirrored item.
-    if (
+    // bump. While the cloud answers, the forward below is the right path. Without it, the tap is
+    // queued as the same kds.item.bumped.offline event a local item makes (the cloud applies it by
+    // the cloud ids the mirror holds) and answered 202 with pendingSync: it is shown as NOT YET
+    // SENT, never as confirmed.
+    const queueMirrored =
       !known &&
       deps.service.isMirroredItem(kds, itemId) &&
-      (selectorOf(kds).source() === 'local' || !deps.forwardCloudBump)
-    ) {
-      return refuse(
-        reply,
-        503,
-        'KDS_MIRROR_BUMP_UNSUPPORTED',
-        'Ova stavka stiže iz oblaka i bez veze se ne može označiti. Sačekajte da se veza vrati.'
-      );
-    }
+      (selectorOf(kds).source() === 'local' || !deps.forwardCloudBump);
     // Unknown here: not an item this gateway sent (QR, pickup, sent before the upgrade). The cloud
     // owns it. Under a real expiry it never gets here (402 above). Without the cloud it stays an
     // honest refusal, not a 404 that would say the item does not exist.
-    if (!known && deps.forwardCloudBump) {
+    if (!known && !queueMirrored && deps.forwardCloudBump) {
       return viaCloud({
         code: 'KDS_CLOUD_UNREACHABLE',
         message: 'Stavka nije u lokalnoj tabli, a oblak ne odgovara. Pokušajte ponovo.',
@@ -516,11 +506,14 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
 
     let result;
     try {
-      result = deps.service.bump(kds, itemId, {
+      const input = {
         orderId: body.orderId,
         toStatus: body.toStatus as 'preparing' | 'ready',
         employeeId: typeof body.employeeId === 'string' ? body.employeeId : null,
-      });
+      };
+      result = queueMirrored
+        ? deps.service.bumpMirrored(kds, itemId, input)
+        : deps.service.bump(kds, itemId, input);
     } catch (err) {
       request.log.error({ err }, 'Local KDS bump could not be written');
       // Never a 2xx for a write that did not commit.
@@ -556,6 +549,8 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         });
       case 'cancelled':
         return refuse(reply, 409, result.code, 'Stavka je stornirana.');
+      case 'backward':
+        return refuse(reply, 409, 'KDS_TRANSITION_NOT_ALLOWED', 'Ovaj prelaz nije dozvoljen.');
       case 'not_found':
         return refuse(reply, 404, 'KDS_ITEM_NOT_FOUND', 'Stavka nije pronađena.');
     }

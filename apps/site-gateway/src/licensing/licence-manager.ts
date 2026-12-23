@@ -834,9 +834,22 @@ export class LicenceManager {
     }
     const held = this.store.getEnvelope()?.payload?.revision ?? null;
     const stale = this.now().getTime() - this.lastLicenceFetchAt >= this.licenceIntervalMs;
-    if ((latestRevision !== null && (held === null || latestRevision > held)) || stale) {
+    // The Centralni admin re-signs a licence only on a GET and a revision rises only then, so a
+    // heartbeat never announces it. While the clock-rollback lock is on, ask every cycle (once per
+    // heartbeat; a 304 just keeps the lock) instead of waiting out the hourly interval.
+    if (
+      (latestRevision !== null && (held === null || latestRevision > held)) ||
+      stale ||
+      this.isClockRollbackLocked()
+    ) {
       await this.refreshLicence();
     }
+  }
+
+  /** The licence verifier's own clock_rollback verdict on the stored licence (local, no network). */
+  private isClockRollbackLocked(): boolean {
+    const { evaluation } = this.runEvaluation();
+    return evaluation?.state === 'INVALID' && evaluation.reason === 'clock_rollback';
   }
 
   /** GET /v1/license with If-None-Match: the revision held. */

@@ -402,6 +402,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const outboxWorker = new OutboxWorker(db, logger, {
     onSyncAnswer: kdsSyncHooks.onSyncAnswer,
     onSnapshotRequired: kdsSyncHooks.onSnapshotRequired,
+    isFinalRejection: kdsSyncHooks.isFinalRejection,
     syncEndpointUrl: config.syncEndpointUrl,
     gatewayId: config.SITE_ID ?? config.DEVICE_ID ?? 'unknown',
     tenantId: config.TENANT_ID,

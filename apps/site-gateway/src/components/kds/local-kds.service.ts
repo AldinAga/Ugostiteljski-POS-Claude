@@ -25,10 +25,12 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import { clampOccurredAt } from '../../licensing/trusted-clock.js';
 import {
+  MIRROR_MAX_AGE_HOURS,
   forgetCloudBoard,
   isMirroredItem,
   readMirror,
   writeCloudBoard,
+  type MirrorItemStatus,
 } from './kds-cloud-mirror.js';
 
 export type KdsItemStatus = 'queued' | 'preparing' | 'ready' | 'cancelled';
@@ -42,6 +44,10 @@ const RANK: Record<'queued' | 'preparing' | 'ready', number> = {
 };
 
 export const KDS_BUMP_EVENT_TYPE = 'kds.item.bumped.offline';
+
+/** The mirror calls a not-yet-started item `sent`; the rank is the same as `queued`. */
+const mirrorRank = (status: string): number =>
+  (RANK as Record<string, number | undefined>)[status] ?? 0;
 
 /** How long a finished (ready) item stays on the board, as the cloud's RECALL_WINDOW_SECONDS. */
 export const READY_WINDOW_SECONDS = 300;
@@ -75,7 +81,9 @@ export type BumpResult =
   | { kind: 'accepted'; itemId: string; orderId: string; status: KdsItemStatus; revision: number }
   | { kind: 'noop'; itemId: string; orderId: string; status: KdsItemStatus; revision: number }
   | { kind: 'not_found' }
-  | { kind: 'cancelled'; code: 'KDS_ITEM_CANCELLED' };
+  | { kind: 'cancelled'; code: 'KDS_ITEM_CANCELLED' }
+  /** A mirrored item that is already further along than the tap (bumpMirrored only). */
+  | { kind: 'backward'; itemId: string; orderId: string; status: KdsItemStatus };
 
 interface KdsItemRow {
   item_id: string;
@@ -129,17 +137,41 @@ class StaleBumpKey extends Error {}
  * kds-sync-hooks). Null for anything else. The ` | snapshot_` marker the hooks append is not part
  * of the reason.
  */
+/** A sync_result without the ` | snapshot_...` marker kds-sync-hooks appends after the answer. */
+export function answerPart(syncResult: string | null | undefined): string | null {
+  return syncResult == null ? null : syncResult.split(' | snapshot_')[0];
+}
+
 export function syncFailureReason(syncResult: string | null | undefined): string | null {
   const prefix = ['dead_lettered:', 'rejected:'].find((p) => syncResult?.startsWith(p));
   if (!prefix || !syncResult) return null;
   // The outbox's own wording for a refused row ("Rejected by the cloud: <code>") is dropped, so the
   // board gets the cloud's short code (item_cancelled, not_found, ...). A "Quarantine: ..." text
   // and any other last_error stay as they are.
-  return syncResult
+  return answerPart(syncResult)!
     .slice(prefix.length)
-    .split(' | snapshot_')[0]
     .replace(/^Rejected by the cloud: /, '')
     .slice(0, 120);
+}
+
+/**
+ * What a bump of a MIRRORED item (no local_kds_items row) adds to the cloud's copy of it. Derived
+ * from kds_bump_log alone, so replacing the mirror (a fresh cloud board) can never erase it.
+ */
+export interface MirrorOverlay {
+  /** The furthest bump the cloud has not answered (or only held); absent = nothing waiting. */
+  pending?: { status: KdsBumpTarget; revision: number; readyAt: string | null };
+  /** The item's LATEST bump was refused or ignored by the cloud, and nothing is waiting. */
+  failed?: { status: KdsBumpTarget; reason: string };
+}
+
+/** Why the cloud will never apply a mirrored bump: the local reasons, plus an `ignored` answer. */
+function mirrorFailureReason(syncResult: string | null): string | null {
+  // Compare the answer only: the hooks append ' | snapshot_...' after reading the order's snapshot,
+  // and the cloud asks for one on every `ignored`.
+  if (answerPart(syncResult) === 'delivered:transition_not_allowed')
+    return 'transition_not_allowed';
+  return syncFailureReason(syncResult);
 }
 
 export class LocalKdsService {
@@ -278,11 +310,83 @@ export class LocalKdsService {
     }
   }
 
+  /**
+   * The bumps of MIRRORED items (cloud-owned tickets, no local_kds_items row), per item. The log is
+   * the only record of them: the mirror copy is replaced on every cloud board answer, so the
+   * overlay has to come from here, at read time, for the board to keep showing what was tapped.
+   * Only rows that matter are read: the unanswered ones and each item's latest.
+   */
+  private mirrorOverlays(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>
+  ): Map<string, MirrorOverlay> {
+    const rows = this.db
+      .prepare(
+        `SELECT b.item_id, b.to_status, b.new_revision, b.occurred_at, b.sync_result
+         FROM kds_bump_log b
+         WHERE b.tenant_id = ? AND b.location_id = ?
+           AND NOT EXISTS (SELECT 1 FROM local_kds_items k
+                            WHERE k.tenant_id = b.tenant_id AND k.item_id = b.item_id)
+           AND (b.sync_result IS NULL OR b.sync_result LIKE 'held:%'
+                OR b.new_revision = (SELECT MAX(x.new_revision) FROM kds_bump_log x
+                                      WHERE x.tenant_id = b.tenant_id AND x.item_id = b.item_id))
+         ORDER BY b.new_revision ASC`
+      )
+      .all(scope.tenantId, scope.locationId) as Array<{
+      item_id: string;
+      to_status: KdsBumpTarget;
+      new_revision: number;
+      occurred_at: string;
+      sync_result: string | null;
+    }>;
+    const byItem = new Map<string, typeof rows>();
+    for (const r of rows) byItem.set(r.item_id, [...(byItem.get(r.item_id) ?? []), r]);
+    const out = new Map<string, MirrorOverlay>();
+    for (const [itemId, list] of byItem) {
+      const waiting = list.filter(
+        (r) => r.sync_result === null || r.sync_result.startsWith('held:')
+      );
+      const overlay: MirrorOverlay = {};
+      if (waiting.length > 0) {
+        // The furthest status wins; a ready bump is also when the item became ready.
+        const far = waiting.reduce((a, b) => (RANK[b.to_status] >= RANK[a.to_status] ? b : a));
+        overlay.pending = {
+          status: far.to_status,
+          revision: far.new_revision,
+          readyAt: far.to_status === 'ready' ? far.occurred_at : null,
+        };
+      } else {
+        const latest = list[list.length - 1];
+        const reason = mirrorFailureReason(latest.sync_result);
+        if (reason !== null) overlay.failed = { status: latest.to_status, reason };
+      }
+      if (overlay.pending || overlay.failed) out.set(itemId, overlay);
+    }
+    return out;
+  }
+
   /** Items whose local state is ahead of what the cloud has acknowledged. */
   pendingItems(
     scope: Pick<KdsScope, 'tenantId' | 'locationId'>
   ): Array<{ itemId: string; status: KdsItemStatus; revision: number; readyAt: string | null }> {
     this.reconcileDeadLettered(scope);
+    const mirrored = [...this.mirrorOverlays(scope)].flatMap(([itemId, o]) =>
+      o.pending
+        ? [
+            {
+              itemId,
+              status: o.pending.status,
+              revision: o.pending.revision,
+              readyAt: o.pending.readyAt,
+            },
+          ]
+        : []
+    );
+    return [...this.localPendingItems(scope), ...mirrored];
+  }
+
+  private localPendingItems(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>
+  ): Array<{ itemId: string; status: KdsItemStatus; revision: number; readyAt: string | null }> {
     return (
       this.db
         .prepare(
@@ -329,10 +433,16 @@ export class LocalKdsService {
       status: KdsItemStatus;
       last_sync_result: string | null;
     }>;
-    return rows.flatMap((r) => {
-      const reason = syncFailureReason(r.last_sync_result);
-      return reason === null ? [] : [{ itemId: r.item_id, status: r.status, reason }];
-    });
+    const mirrored = [...this.mirrorOverlays(scope)].flatMap(([itemId, o]) =>
+      o.failed ? [{ itemId, status: o.failed.status, reason: o.failed.reason }] : []
+    );
+    return [
+      ...rows.flatMap((r) => {
+        const reason = syncFailureReason(r.last_sync_result);
+        return reason === null ? [] : [{ itemId: r.item_id, status: r.status, reason }];
+      }),
+      ...mirrored,
+    ];
   }
 
   /** Local changes the cloud has not acknowledged yet (the overlay the board has to show). */
@@ -342,7 +452,7 @@ export class LocalKdsService {
   }
 
   private countPending(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): number {
-    return (
+    const local = (
       this.db
         .prepare(
           `SELECT COUNT(*) AS c FROM local_kds_items
@@ -350,6 +460,7 @@ export class LocalKdsService {
         )
         .get(scope.tenantId, scope.locationId) as { c: number }
     ).c;
+    return local + [...this.mirrorOverlays(scope).values()].filter((o) => o.pending).length;
   }
 
   private readItem(scope: KdsScope, itemId: string): KdsItemRow | undefined {
@@ -456,60 +567,15 @@ export class LocalKdsService {
         };
       }
 
-      const eventId = randomUUID();
-      const dedupeKey = [scope.tenantId, scope.deviceId, itemId, input.toStatus, baseRevision].join(
-        ':'
-      );
-      try {
-        this.db
-          .prepare(
-            `INSERT INTO kds_bump_log
-               (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
-                base_revision, new_revision, dedupe_key, employee_id, occurred_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .run(
-            eventId,
-            scope.tenantId,
-            scope.locationId,
-            scope.deviceId,
-            row.local_order_id,
-            itemId,
-            row.status,
-            input.toStatus,
-            baseRevision,
-            baseRevision + 1,
-            dedupeKey,
-            input.employeeId ?? null,
-            occurredAt
-          );
-      } catch (err) {
-        // The business key was already used: this exact bump exists. Undo the UPDATE above.
-        if ((err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE')
-          throw new StaleBumpKey();
-        throw err;
-      }
-
-      // Exactly the fields of docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md
-      // (#314, section 2). The business key is rebuilt by the cloud from the credentials plus
-      // these fields, so nothing else is sent. `occurredAt` is the trusted clock, ISO UTC.
-      this.db
-        .prepare(
-          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-           VALUES (?, 'order', ?, ?, ?)`
-        )
-        .run(
-          eventId,
-          row.local_order_id,
-          KDS_BUMP_EVENT_TYPE,
-          JSON.stringify({
-            orderId: row.local_order_id,
-            orderItemId: itemId,
-            toStatus: input.toStatus,
-            occurredAt,
-            baseRevision,
-          })
-        );
+      this.logAndQueueBump(scope, {
+        orderId: row.local_order_id,
+        itemId,
+        fromStatus: row.status,
+        toStatus: input.toStatus,
+        baseRevision,
+        employeeId: input.employeeId ?? null,
+        occurredAt,
+      });
 
       return {
         kind: 'accepted',
@@ -539,6 +605,181 @@ export class LocalKdsService {
           status: row.status,
           revision: row.local_revision,
         };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * The bump log row and the outbox row of one bump, written together inside the caller's
+   * transaction; the log row id IS the outbox row id, which is the eventId the cloud dedupes on.
+   * Throws StaleBumpKey when the business key (tenant, device, item, status, base revision) exists.
+   */
+  private logAndQueueBump(
+    scope: KdsScope,
+    b: {
+      orderId: string;
+      itemId: string;
+      fromStatus: string;
+      toStatus: KdsBumpTarget;
+      baseRevision: number;
+      employeeId: string | null;
+      occurredAt: string;
+    }
+  ): void {
+    const eventId = randomUUID();
+    const dedupeKey = [scope.tenantId, scope.deviceId, b.itemId, b.toStatus, b.baseRevision].join(
+      ':'
+    );
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO kds_bump_log
+             (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
+              base_revision, new_revision, dedupe_key, employee_id, occurred_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          eventId,
+          scope.tenantId,
+          scope.locationId,
+          scope.deviceId,
+          b.orderId,
+          b.itemId,
+          b.fromStatus,
+          b.toStatus,
+          b.baseRevision,
+          b.baseRevision + 1,
+          dedupeKey,
+          b.employeeId,
+          b.occurredAt
+        );
+    } catch (err) {
+      // The business key was already used: this exact bump exists. The caller undoes its UPDATE.
+      if ((err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE') throw new StaleBumpKey();
+      throw err;
+    }
+
+    // Exactly the fields of docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md
+    // (#314, section 2). The business key is rebuilt by the cloud from the credentials plus
+    // these fields, so nothing else is sent. `occurredAt` is the trusted clock, ISO UTC.
+    this.db
+      .prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+         VALUES (?, 'order', ?, ?, ?)`
+      )
+      .run(
+        eventId,
+        b.orderId,
+        KDS_BUMP_EVENT_TYPE,
+        JSON.stringify({
+          orderId: b.orderId,
+          orderItemId: b.itemId,
+          toStatus: b.toStatus,
+          occurredAt: b.occurredAt,
+          baseRevision: b.baseRevision,
+        })
+      );
+  }
+
+  /**
+   * A bump of a MIRRORED item: a cloud-owned ticket the gateway never sent, so there is no
+   * local_kds_items row to move. The tap is queued as the same kds.item.bumped.offline event a local
+   * item makes (the cloud applies it by the cloud order and order-item ids, which are what the
+   * mirror stores: the board's `orderId` and item `id`) and shown from kds_bump_log (see
+   * mirrorOverlays), never written into the mirror copy, which the next cloud board replaces.
+   *
+   * `baseRevision` is the number of bumps of this item logged here before this one: the cloud's
+   * board carries no item revision (nothing to copy), and the cloud only checks it is an integer
+   * >= 0. A counter, not a constant, because the log's unique key includes it: a constant 0 would
+   * turn the second tap of the same status (after a refusal) into a silent no-op.
+   *
+   * Runs in one immediate transaction, so two taps cannot both see "nothing waiting".
+   */
+  bumpMirrored(scope: KdsScope, itemId: string, input: BumpInput): BumpResult {
+    const occurredAt = new Date(
+      clampOccurredAt(
+        this.now().getTime(),
+        this.localNow().getTime(),
+        this.floorMs ? this.floorMs() : null
+      )
+    ).toISOString();
+    const NAMES = ['queued', 'preparing', 'ready'] as const;
+
+    const run = this.db.transaction((): BumpResult => {
+      const oldest = new Date(
+        this.now().getTime() - MIRROR_MAX_AGE_HOURS * 3_600_000
+      ).toISOString();
+      // The same conditions as isMirroredItem, and the body's order must be the one the mirror
+      // holds the item under: an item id is a selector, never an authorisation.
+      const rows = this.db
+        .prepare(
+          `SELECT i.order_id, i.status FROM kds_cloud_mirror_items i
+           JOIN kds_cloud_mirror_state s
+             ON s.tenant_id = i.tenant_id AND s.location_id = i.location_id
+            AND s.station_key = i.station_key
+           WHERE i.tenant_id = ? AND i.location_id = ? AND i.item_id = ? AND s.last_synced_at >= ?
+             AND NOT EXISTS (SELECT 1 FROM local_kds_items k
+                              WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
+                                AND k.item_id = i.item_id)`
+        )
+        .all(scope.tenantId, scope.locationId, itemId, oldest) as Array<{
+        order_id: string;
+        status: string;
+      }>;
+      const mine = rows.filter((r) => r.order_id === input.orderId);
+      if (mine.length === 0) return { kind: 'not_found' };
+
+      const overlay = this.mirrorOverlays(scope).get(itemId);
+      const current = Math.max(
+        ...mine.map((r) => mirrorRank(r.status)),
+        overlay?.pending ? RANK[overlay.pending.status] : 0
+      );
+      const shown = { itemId, orderId: input.orderId };
+      const statusNow = NAMES[current];
+      const revisionNow = overlay?.pending?.revision ?? 0;
+      if (RANK[input.toStatus] === current) {
+        // Same status again: the double tap (or the cloud already has it). Nothing to queue.
+        return { kind: 'noop', ...shown, status: statusNow, revision: revisionNow };
+      }
+      if (RANK[input.toStatus] < current) {
+        return { kind: 'backward', ...shown, status: statusNow };
+      }
+
+      const baseRevision = (
+        this.db
+          .prepare(`SELECT COUNT(*) AS c FROM kds_bump_log WHERE tenant_id = ? AND item_id = ?`)
+          .get(scope.tenantId, itemId) as { c: number }
+      ).c;
+      this.logAndQueueBump(scope, {
+        orderId: input.orderId,
+        itemId,
+        fromStatus: statusNow,
+        toStatus: input.toStatus,
+        baseRevision,
+        employeeId: input.employeeId ?? null,
+        occurredAt,
+      });
+      return {
+        kind: 'accepted',
+        ...shown,
+        status: input.toStatus,
+        revision: baseRevision + 1,
+      };
+    });
+
+    try {
+      const result = run.immediate();
+      if (result.kind === 'accepted') {
+        this.logger.info(
+          { itemId, toStatus: result.status, revision: result.revision },
+          'Kitchen item of a cloud ticket bumped locally (pending cloud sync)'
+        );
+      }
+      return result;
+    } catch (err) {
+      if (err instanceof StaleBumpKey) {
+        return { kind: 'noop', itemId, orderId: input.orderId, status: 'queued', revision: 0 };
       }
       throw err;
     }
@@ -664,6 +905,7 @@ export class LocalKdsService {
       nowIso: now.toISOString(),
       readyAfterIso: readyAfter,
     });
+    const overlays = this.mirrorOverlays(scope);
     for (const m of mirror.items) {
       let order = orders.get(m.orderId);
       if (!order) {
@@ -690,12 +932,22 @@ export class LocalKdsService {
         };
         orders.set(m.orderId, order);
       }
+      // A bump tapped here on this cloud-owned item and not yet answered goes over the cloud's copy
+      // (forward only), marked not-yet-sent; a refused one is flagged but leaves the copy's status.
+      const overlay = overlays.get(m.itemId);
+      const ahead =
+        overlay?.pending !== undefined && RANK[overlay.pending.status] > mirrorRank(m.status);
+      const refused =
+        overlay?.failed !== undefined && RANK[overlay.failed.status] > mirrorRank(m.status)
+          ? overlay.failed
+          : null;
+      const shownStatus: MirrorItemStatus = ahead ? overlay!.pending!.status : m.status;
       const item: LocalBoardItem = {
         id: m.itemId,
         productName: m.item.productName,
         variantName: m.item.variantName,
         quantity: m.item.quantity,
-        status: m.status,
+        status: shownStatus,
         kitchenStation: m.item.kitchenStation,
         unrouted: !m.item.kitchenStation,
         note: m.item.note,
@@ -707,14 +959,16 @@ export class LocalKdsService {
         // The cloud's SLA thresholds are not known here, and a frozen "warning" would lie.
         slaState: 'ok',
         modifiers: m.item.modifiers,
-        pendingSync: false,
-        syncFailed: false,
-        syncFailedReason: null,
-        revision: 0,
+        pendingSync: overlay?.pending !== undefined,
+        syncFailed: refused !== null,
+        syncFailedReason: refused?.reason ?? null,
+        // The cloud's board has no item revision; the bump counter is the only one there is.
+        revision: ahead ? overlay!.pending!.revision : 0,
         mirrored: true,
       };
-      if (m.status === 'ready') {
-        order.readyItems.push({ ...item, status: 'ready', readyAt: m.readyAt });
+      if (shownStatus === 'ready') {
+        const readyAt = ahead ? (overlay!.pending!.readyAt ?? m.readyAt) : m.readyAt;
+        order.readyItems.push({ ...item, status: 'ready', readyAt });
       } else {
         order.items.push(item);
       }
@@ -805,7 +1059,10 @@ export interface LocalBoardItem {
   syncFailed: boolean;
   syncFailedReason: string | null;
   revision: number;
-  /** Copied from the cloud's board (see kds-cloud-mirror.ts): the gateway cannot bump it itself. */
+  /**
+   * Copied from the cloud's board (see kds-cloud-mirror.ts): a cloud-owned item with no local row.
+   * A tap on it is queued (bumpMirrored) and shown with `pendingSync` until the cloud answers.
+   */
   mirrored?: boolean;
 }
 
