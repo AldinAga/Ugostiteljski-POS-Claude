@@ -440,6 +440,9 @@ describe('reasonCode and scrubReasonText', () => {
     // Nested JSON: the cloud body is itself a JSON string holding escaped JSON.
     ['{"body":"{\\"pin\\":\\"4821\\"}"}', '4821'],
     ['{"body":"{\\"password\\":\\"hunter2\\"}"}', 'hunter2'],
+    // A quote INSIDE the nested value (escaped twice): it must not end the value early.
+    ['{"body":"{\\"password\\":\\"pa\\\\\\"ss word leak\\"}"}', 'leak'],
+    ['{"body":"{\\"pin\\":\\"48\\\\\\"21 leak\\", \\"x\\":1}"}', 'leak'],
     // The nested value holds spaces: only the escaped-quote form keeps the whole of it together.
     ['{"body":"{\\"password\\":\\"odd leaked words\\"}"}', 'words'],
     // Key prefixes: a word boundary before the key would let these through.

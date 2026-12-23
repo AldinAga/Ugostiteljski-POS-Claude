@@ -126,12 +126,14 @@ export function scrubReasonText(text: string): string {
       .replace(/\bBearer\s+\S+/gi, 'Bearer <redacted>')
       // key=value, key: value and the JSON shapes {"password":"a b"} / "pin":"1234". The key's
       // quotes may be backslash-escaped, and the value may be a nested, escaped JSON string
-      // ({"body":"{\"pin\":\"two words\"}"}) or hold an escaped quote ("pa\"ss"). There is
+      // ({"body":"{\"pin\":\"two words\"}"}, which may itself hold an escaped quote: the nested
+      // value ends only at a backslash-quote followed by , } ] or the end) or hold an escaped
+      // quote ("pa\"ss"). There is
       // deliberately no \b before the key: a word boundary would let managerPin and access_token
       // through. The cost is that a harmless word ending in a secret word followed by ':' or '='
       // (spin: 3) is redacted too; over-redaction is the safe side for an operator screen.
       .replace(
-        /(token|secret|password|passwd|pwd|pin|api[_-]?key|authorization|credential)(?:\\*["'])?\s*[:=]\s*(?:\\+"[^"\\]*\\+"|"(?:\\.|[^"\\])*"|'[^']*'|\S+)/gi,
+        /(token|secret|password|passwd|pwd|pin|api[_-]?key|authorization|credential)(?:\\*["'])?\s*[:=]\s*(?:\\+"[\s\S]*?\\+"(?=\s*(?:[,}\]]|$))|"(?:\\.|[^"\\])*"|'[^']*'|\S+)/gi,
         '$1=<redacted>'
       )
       .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '<token>')
