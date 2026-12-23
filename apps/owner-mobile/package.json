@@ -48,7 +48,7 @@
     "@types/react": "^18.2.79",
     "babel-preset-expo": "~11.0.0",
     "eslint": "^8.57.0",
-    "typescript": "^5.3.3",
+    "typescript": "^7.1.2",
     "vitest": "^4.1.12"
   }
 }
