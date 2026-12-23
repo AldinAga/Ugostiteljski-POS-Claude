@@ -353,6 +353,23 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       expect(shown(await get(), ITEM_A)).toBeUndefined();
     });
 
+    it('the 12 h bound is exact: kept by a write at 11h59 after the tap, dropped by one at 12h01', async () => {
+      await refusedMirroredBump(); // the tap is stamped T0
+      board = { orders: [cloudOrder([cloudItem(ITEM_B)])] }; // the cloud cancelled A
+      // A fresh board write at each instant: the copy itself expires after 12 h without one, which
+      // would hide the item whatever the hold bound says.
+      clock = T0 + 12 * HOUR - 60_000;
+      goOnline();
+      expect(shown(await get(), ITEM_A)).toMatchObject({ offBoard: true, syncFailed: true });
+      goOffline();
+      expect(shown(await get(), ITEM_A)).toMatchObject({ offBoard: true, syncFailed: true });
+      clock = T0 + 12 * HOUR + 60_000;
+      goOnline();
+      expect(shown(await get(), ITEM_A)).toBeUndefined();
+      goOffline();
+      expect(shown(await get(), ITEM_A)).toBeUndefined();
+    });
+
     it('control: a bump the cloud ACCEPTED does not keep an item the board no longer lists', async () => {
       board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
       await get();
@@ -452,6 +469,22 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       goOffline();
       expect(shown(await get(), LOCAL_ITEM)).toMatchObject({ syncFailed: true });
       clock += 13 * HOUR;
+      expect(shown(await get(), LOCAL_ITEM)).toBeUndefined();
+    });
+
+    it('the 12 h bound is exact: shown at 11h59 after the tap, gone at 12h01, cloud up or down', async () => {
+      await refusedLocalBump(); // the tap is stamped T0
+      board = { orders: [] }; // the cloud lists nothing of the local order
+      clock = T0 + 12 * HOUR - 60_000;
+      goOffline();
+      expect(shown(await get(), LOCAL_ITEM)).toMatchObject({ offBoard: true, syncFailed: true });
+      goOnline();
+      const up = await get();
+      expect(up.headers['x-kds-source']).toBe('cloud');
+      expect(shown(up, LOCAL_ITEM)).toMatchObject({ offBoard: true, syncFailed: true });
+      clock = T0 + 12 * HOUR + 60_000;
+      expect(shown(await get(), LOCAL_ITEM)).toBeUndefined();
+      goOffline();
       expect(shown(await get(), LOCAL_ITEM)).toBeUndefined();
     });
 
