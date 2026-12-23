@@ -144,7 +144,8 @@ export function describeFreshness({
     return { state: 'delayed', label: 'Nema podataka', detail: 'Još nije sinhronizovano' };
   }
 
-  if (now - lastUpdatedAt > staleAfterMs) {
+  // Negated so a NaN timestamp is "delayed", never "live".
+  if (!(now - lastUpdatedAt <= staleAfterMs)) {
     return {
       state: 'delayed',
       label: 'Podaci kasne',

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { isServiceUnavailable } from '@/api/unavailable';
+import { isRateLimited, retryAfterMs } from '@/api/rateLimit';
 import { useSessionStore } from '@/stores/session';
 import { t, useLangStore, type MessageKey } from '@/i18n';
 import { clearLastOrder, loadLastOrder, saveLastOrder } from '@/stores/lastOrder';
@@ -32,6 +33,8 @@ interface CartState {
   errorKey: MessageKey | null;
   /** The server refused ordering (licence/module): sending again cannot work, so the button locks. */
   orderLocked: boolean;
+  /** A 429 just happened: the send button stays locked for Retry-After so taps cannot loop. */
+  rateLimited: boolean;
   lastOrderId: string | null;
 
   addProduct: (product: Product, options?: { modifiers?: CartModifier[]; note?: string }) => void;
@@ -71,6 +74,7 @@ interface Attempt {
   added: number;
 }
 let attempt: Attempt | null = null;
+let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Any change to the cart (lines, quantity, note, modifiers) yields a new signature, hence a new attempt.
 const cartSignature = (items: GuestCartItem[]) =>
@@ -85,6 +89,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   error: null,
   errorKey: null,
   orderLocked: false,
+  rateLimited: false,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
   lastOrderId: loadLastOrder(cartSource(useSessionStore.getState().session)),
 
@@ -165,7 +170,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   // (not "every write gets a key, just in case") is the point.
   submitOrder: async () => {
     // One request chain in flight; a double tap must not start a second one.
-    if (get().isSubmitting) return;
+    if (get().isSubmitting || get().rateLimited) return;
     const { items } = get();
     const session = useSessionStore.getState().session;
     if (!session || items.length === 0) return;
@@ -246,6 +251,18 @@ export const useCartStore = create<CartState>((set, get) => ({
         });
         return;
       }
+      // 429: nothing was created or changed; keep the attempt so the retry replays the same keys.
+      if (isRateLimited(err)) {
+        clearTimeout(rateLimitTimer);
+        rateLimitTimer = setTimeout(() => set({ rateLimited: false }), retryAfterMs(err));
+        set({
+          isSubmitting: false,
+          rateLimited: true,
+          error: t('order.retry.rateLimited'),
+          errorKey: 'order.retry.rateLimited',
+        });
+        return;
+      }
       // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
       // after a reload would keep the guest on it with an unchanged cart, so the next tap starts
       // a fresh order; the cart stays.
@@ -253,11 +270,21 @@ export const useCartStore = create<CartState>((set, get) => ({
         attempt = null;
         persistAttempt();
       }
-      const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
+      const httpStatus = (err as { response?: { status?: number } } | null)?.response?.status;
+      // Only a 4xx carries a sentence meant for the guest. A 5xx body is Nest's English default
+      // ("Internal server error") or a proxy page, so it never reaches the screen.
+      const fromServer =
+        useLangStore.getState().lang === 'sr' && !(httpStatus && httpStatus >= 500)
+          ? serverMessage(err)
+          : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
       const noResponse = !(err as { response?: unknown } | null)?.response;
-      const errorKey: MessageKey = noResponse ? 'order.retry.network' : 'cart.submitFailed';
+      const errorKey: MessageKey = noResponse
+        ? 'order.retry.network'
+        : httpStatus && httpStatus >= 500
+          ? 'order.retry.server'
+          : 'cart.submitFailed';
       set({
         isSubmitting: false,
         error: fromServer ?? t(errorKey),
@@ -267,10 +294,18 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   reset: () => {
+    clearTimeout(rateLimitTimer);
     attempt = null;
     persistAttempt();
     clearLastOrder();
-    set({ items: [], error: null, errorKey: null, orderLocked: false, lastOrderId: null });
+    set({
+      items: [],
+      error: null,
+      errorKey: null,
+      orderLocked: false,
+      rateLimited: false,
+      lastOrderId: null,
+    });
   },
 }));
 

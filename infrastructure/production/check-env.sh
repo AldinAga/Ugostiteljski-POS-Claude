@@ -6,6 +6,8 @@
 # Sta aplikacija vec proverava sama (ovde se ne duplira, a ostaje kao druga linija odbrane):
 #   - PIN_LOOKUP_KEY (>= 32 znaka) i JWT_SECRET: config.schema.ts i auth.module.ts;
 #   - CSRF_SECRET, GUEST_QR_SECRET, EMPLOYEE_ASSERTION_PRIVATE_KEY (neprazni u produkciji): bootstrap/resolve-secrets.ts;
+#   - DELIVERY_SECRET_ENCRYPTION_KEY (neprazan uz APP_ENV=production, 64 hex znaka): delivery-secret-encryption.service.ts;
+#     ovde se hvata pre migrate.js, jer ga aplikacija bacala tek pri podizanju modula, pa je kontejner bio u petlji restarta;
 #   - CENTRAL_ADMIN_ALLOW_INSECURE=1 uz NODE_ENV/APP_ENV=production: parent-link.config.ts;
 #   - LEGACY_PIN_LOGIN_ENABLED=true i neprazan DEMO_ADMIN_TOKEN uz NODE_ENV/APP_ENV=production: cloud-api,
 #     config/production-guard.ts (poziva se iz parseConfig, pa pada svaki start).
@@ -23,7 +25,7 @@ set -u
 
 role=${1:-}
 case $role in
-  api) secrets="JWT_SECRET CSRF_SECRET GUEST_QR_SECRET PIN_LOOKUP_KEY INTERNAL_JOB_TOKEN EMPLOYEE_ASSERTION_PRIVATE_KEY" ;;
+  api) secrets="JWT_SECRET CSRF_SECRET GUEST_QR_SECRET PIN_LOOKUP_KEY INTERNAL_JOB_TOKEN EMPLOYEE_ASSERTION_PRIVATE_KEY DELIVERY_SECRET_ENCRYPTION_KEY" ;;
   worker) secrets="INTERNAL_JOB_TOKEN" ;;
   *) echo "check-env: usage: check-env.sh api|worker" >&2; exit 2 ;;
 esac
@@ -80,6 +82,13 @@ if [ "$role" = api ]; then
     if [ -z "$(val "$n")" ]; then fail "$n is required and is empty or unset"; else strong "$n" "$(val "$n")"; fi
   done
   [ -z "$(val PROXY_IDENTITY_POS_WEB)" ] || strong PROXY_IDENTITY_POS_WEB "$(val PROXY_IDENTITY_POS_WEB)"
+  # Kljuc za sifrovanje dostavljackih tajni: aplikacija trazi tacno 32 bajta kao 64 hex znaka, inace pada pri startu
+  # (delivery-secret-encryption.service.ts) i restart: unless-stopped je vrti u krug. Prazno je vec prijavljeno gore.
+  dk=$(val DELIVERY_SECRET_ENCRYPTION_KEY)
+  if [ -n "$dk" ]; then
+    case $dk in *[!0-9a-fA-F]*) fail "DELIVERY_SECRET_ENCRYPTION_KEY must contain only hex characters (generate 64 with: head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \\n')" ;; esac
+    [ "${#dk}" -eq 64 ] || fail "DELIVERY_SECRET_ENCRYPTION_KEY must be exactly 64 hex characters (32 bytes)"
+  fi
   # Samo 1 (README, tabela): svaki put do cloud-api ima tacno jedan proxy kome se veruje. 0 znaci da svi klijenti dele
   # jedan IP u throttle-u, a 2 i vise da klijent sam bira request.ip. Ako merenje pokaze drugo, menja se kod, ne broj.
   [ "$(val TRUST_PROXY_HOPS)" = 1 ] || fail "TRUST_PROXY_HOPS must be 1"

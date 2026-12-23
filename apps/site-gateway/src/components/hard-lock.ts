@@ -726,7 +726,11 @@ export class HardLockManager {
   async getHardLockState(): Promise<HardLockState> {
     const now = Date.now();
 
-    if (this.cachedHardLockState && now - this.lastStateEvalAt < this.stateCacheTtl) {
+    // An age below zero means the clock went back since the last evaluation: that verdict is not
+    // "fresh", it is from a future the clock has not reached, so it is evaluated again (a set-back
+    // clock would otherwise freeze the old verdict for as long as the step was).
+    const cacheAge = now - this.lastStateEvalAt;
+    if (this.cachedHardLockState && cacheAge >= 0 && cacheAge < this.stateCacheTtl) {
       return this.cachedHardLockState;
     }
 

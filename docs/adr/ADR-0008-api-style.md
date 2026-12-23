@@ -43,7 +43,7 @@ We will use **REST** with **OpenAPI** (formerly Swagger) for the Cloud API.
 **Base URL**:
 
 ```
-https://api.ugostiteljskipos.hr/api/v1/
+https://api-pos.ald1n.com/api/v1/
 ```
 
 **Resources**:
@@ -92,8 +92,8 @@ const config = new DocumentBuilder()
   .setDescription('Cloud API for the Ugostiteljski POS system')
   .setVersion('1.0')
   .addBearerAuth()
-  .addServer('https://api.ugostiteljskipos.hr/api/v1', 'Production')
-  .addServer('https://staging.api.ugostiteljskipos.hr/api/v1', 'Staging')
+  .addServer('https://api-pos.ald1n.com/api/v1', 'Production')
+  .addServer('https://api-staging.ald1n.com/api/v1', 'Staging')
   .addTag('sites', 'Site management')
   .addTag('orders', 'Order management')
   .addTag('menus', 'Menu management')

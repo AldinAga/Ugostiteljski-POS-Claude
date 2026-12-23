@@ -23,6 +23,7 @@ vi.mock('@/utils/sound', () => ({
   playNewOrderSound: vi.fn(),
   playAlertSound: vi.fn(),
   installAudioUnlock: vi.fn(() => () => undefined),
+  isAudioLocked: vi.fn(() => false),
 }));
 
 type Reply = { status: number; data?: unknown };

@@ -4,6 +4,7 @@ import { apiClient } from '@/api/client';
 import { isServiceUnavailable } from '@/api/unavailable';
 import { useSessionStore } from '@/stores/session';
 import { clearLastOrder } from '@/stores/lastOrder';
+import { isRateLimited, retryAfterMs } from '@/api/rateLimit';
 
 /** Guest-visible order progress. User-facing text lives in the i18n catalog (`orderStatus.*`). */
 export type OrderStep = 'received' | 'preparing' | 'ready';
@@ -62,8 +63,19 @@ interface OrderStatusState {
   finished: boolean;
   /** The server refuses status too (module off / licence lapsed): say so once, stop polling. */
   unavailable: boolean;
+  /** Polls in a row that got no answer (offline, timeout, 5xx); 0 after any good answer. */
+  failedPolls: number;
+  /** Any good answer received for the order being tracked. */
+  answered: boolean;
+  /**
+   * The order whose very first good answer already said finished (a leftover, see refresh). Holds
+   * the order id, not a flag, so it can never be mistaken for a later order's state.
+   */
+  leftoverOrderId: string | null;
   /** Bumped by reset() so an answer to an older poll cannot land on a newer order. */
   epoch: number;
+  /** Set by a 429: the polling loop waits at least this long before the next ask. */
+  backoffMs: number;
   refresh: (orderId: string) => Promise<void>;
   reset: () => void;
 }
@@ -76,7 +88,11 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
   step: null,
   finished: false,
   unavailable: false,
+  failedPolls: 0,
+  answered: false,
+  leftoverOrderId: null,
   epoch: 0,
+  backoffMs: 0,
 
   refresh: async (orderId) => {
     const epoch = get().epoch;
@@ -88,28 +104,59 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
       const progress = deriveProgress(response);
       // A finished order is not worth restoring after a reload or a re-scan.
       if (progress.finished) clearLastOrder();
-      set(progress);
+      // The first answer for this tracked order already says finished: it is a leftover (a scan of
+      // the same table in this tab after the order closed), not something to show as current.
+      set({
+        ...progress,
+        failedPolls: 0,
+        backoffMs: 0,
+        answered: true,
+        // A cancelled order is shown to the guest with its message, never dropped silently.
+        leftoverOrderId:
+          !get().answered && progress.finished && progress.step !== 'cancelled' ? orderId : null,
+      });
     } catch (err) {
       if (get().epoch !== epoch) return;
       const code = httpStatus(err);
+      // Rate limited: not a lost connection, so no stale warning; just wait as told and ask again.
+      if (isRateLimited(err)) {
+        set({ backoffMs: retryAfterMs(err) });
+        return;
+      }
       if (code === 401) {
         useSessionStore.getState().clearSession();
-        set({ finished: true });
+        set({ finished: true, failedPolls: 0 });
       } else if (isServiceUnavailable(err)) {
-        set({ unavailable: true, finished: true });
+        set({ unavailable: true, finished: true, failedPolls: 0 });
       } else if (code === 404) {
         // Not this table's order (or gone): nothing honest to show, and nothing to retry.
         clearLastOrder();
-        set({ step: null, finished: true });
+        set({ step: null, finished: true, failedPolls: 0 });
       }
+      // The three branches above are answers from the server and polling stops, so the failure
+      // count restarts: a stale note must not outlive them.
       // Anything else (offline, timeout, 5xx): keep the last known step; the next poll retries.
+      // Counted so the page can say the step may be out of date instead of looking live.
+      else set({ failedPolls: get().failedPolls + 1 });
     }
   },
 
-  reset: () => set({ step: null, finished: false, unavailable: false, epoch: get().epoch + 1 }),
+  reset: () =>
+    set({
+      step: null,
+      finished: false,
+      unavailable: false,
+      failedPolls: 0,
+      backoffMs: 0,
+      answered: false,
+      leftoverOrderId: null,
+      epoch: get().epoch + 1,
+    }),
 }));
 
 export const ORDER_STATUS_POLL_MS = 10_000;
+/** Failed polls in a row (about 30 s) before the guest is told the step may be out of date. */
+export const STALE_AFTER_FAILED_POLLS = 3;
 
 /**
  * Polls until the order is finished; the returned function stops it (guest left the page).
@@ -124,7 +171,10 @@ export function startOrderStatusPolling(
   const tick = async () => {
     await useOrderStatusStore.getState().refresh(orderId);
     if (stopped || useOrderStatusStore.getState().finished) return;
-    timer = setTimeout(() => void tick(), intervalMs);
+    timer = setTimeout(
+      () => void tick(),
+      Math.max(intervalMs, useOrderStatusStore.getState().backoffMs)
+    );
   };
   void tick();
   return () => {

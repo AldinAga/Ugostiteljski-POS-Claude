@@ -13,6 +13,7 @@ import {
   ThemeToggle,
   TouchButton,
 } from '@/components';
+import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
 import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
 import { useNow } from '@/hooks';
@@ -110,6 +111,7 @@ export function TablesPage() {
   // one, which would leave the cached plan on screen for good) and runs once per lifted lock, so
   // a failing read cannot loop; the notice's retry button covers that case.
   const refetchedSinceLift = useRef(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (lockActive || !fromCache) {
       if (lockActive) refetchedSinceLift.current = false;
@@ -282,7 +284,7 @@ export function TablesPage() {
         </div>
       )}
 
-      <div className="tables-body">
+      <div className="tables-body" ref={bodyRef}>
         {loaded && tables.length > 0 && (
           <div className="table-summary" role="group" aria-label="Pregled stolova po statusu">
             {SUMMARY.map(({ key, label }) => (
@@ -337,6 +339,7 @@ export function TablesPage() {
           onRequestsTap={(tableId) => setRequestsPanel(tableId)}
         />
       </div>
+      <BackToTop scrollRef={bodyRef} />
 
       {requestsPanel !== undefined && (
         <GuestRequestsPanel tableId={requestsPanel} onClose={closeRequestsPanel} />

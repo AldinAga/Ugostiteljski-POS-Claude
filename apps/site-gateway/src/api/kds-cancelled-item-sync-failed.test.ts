@@ -353,6 +353,35 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       expect(shown(await get(), ITEM_A)).toBeUndefined();
     });
 
+    it('the 12 h bound is exact: kept by a write at 11h59 after the tap, dropped by one at 12h01', async () => {
+      await refusedMirroredBump(); // the tap is stamped T0
+      board = { orders: [cloudOrder([cloudItem(ITEM_B)])] }; // the cloud cancelled A
+      // A fresh board write at each instant: the copy itself expires after 12 h without one, which
+      // would hide the item whatever the hold bound says.
+      clock = T0 + 12 * HOUR - 60_000;
+      goOnline();
+      expect(shown(await get(), ITEM_A)).toMatchObject({ offBoard: true, syncFailed: true });
+      goOffline();
+      expect(shown(await get(), ITEM_A)).toMatchObject({ offBoard: true, syncFailed: true });
+      clock = T0 + 12 * HOUR + 60_000;
+      goOnline();
+      expect(shown(await get(), ITEM_A)).toBeUndefined();
+      goOffline();
+      expect(shown(await get(), ITEM_A)).toBeUndefined();
+    });
+
+    it('the 12 h bound also holds on READ: the cloud stays down after the last board write', async () => {
+      await refusedMirroredBump(); // tap at T0
+      board = { orders: [cloudOrder([cloudItem(ITEM_B)])] }; // the cloud cancelled A
+      clock = T0 + 6 * HOUR;
+      goOnline();
+      expect(shown(await get(), ITEM_A)).toMatchObject({ offBoard: true }); // last write, A kept
+      goOffline();
+      clock = T0 + 12 * HOUR + 60_000; // the copy (written at 6 h) is still fresh; the hold is over
+      expect(shown(await get(), ITEM_A)).toBeUndefined();
+      expect(shown(await get(), ITEM_B)).toBeDefined();
+    });
+
     it('control: a bump the cloud ACCEPTED does not keep an item the board no longer lists', async () => {
       board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
       await get();
@@ -455,6 +484,22 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       expect(shown(await get(), LOCAL_ITEM)).toBeUndefined();
     });
 
+    it('the 12 h bound is exact: shown at 11h59 after the tap, gone at 12h01, cloud up or down', async () => {
+      await refusedLocalBump(); // the tap is stamped T0
+      board = { orders: [] }; // the cloud lists nothing of the local order
+      clock = T0 + 12 * HOUR - 60_000;
+      goOffline();
+      expect(shown(await get(), LOCAL_ITEM)).toMatchObject({ offBoard: true, syncFailed: true });
+      goOnline();
+      const up = await get();
+      expect(up.headers['x-kds-source']).toBe('cloud');
+      expect(shown(up, LOCAL_ITEM)).toMatchObject({ offBoard: true, syncFailed: true });
+      clock = T0 + 12 * HOUR + 60_000;
+      expect(shown(await get(), LOCAL_ITEM)).toBeUndefined();
+      goOffline();
+      expect(shown(await get(), LOCAL_ITEM)).toBeUndefined();
+    });
+
     it('control: an item the cloud cancelled WITHOUT any refused bump is not kept', async () => {
       sendLocalOrder();
       db.prepare(`UPDATE local_kds_items SET status = 'cancelled' WHERE item_id = ?`).run(
@@ -534,6 +579,52 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
         syncFailed: true,
         syncFailedReason: 'transition_not_allowed',
       });
+    });
+
+    it('a closed (ignored) and an unknown (order_not_found) order the cloud board dropped: an order of its own, up and down', async () => {
+      const ITEM_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+      const ORDER_2 = '22222222-2222-4222-8222-222222222222';
+      const liveOrder = { ...cloudOrder([cloudItem(ITEM_B)]), orderId: ORDER_2, orderNumber: 62 };
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_C)]), liveOrder] };
+      await get();
+      goOffline();
+      await bump(ITEM_A, 'preparing');
+      await bump(ITEM_C, 'preparing');
+      const [evA, evC] = bumpEvents();
+      // The cloud's answer for a closed or cancelled order (kds-offline-sync.service.ts) ...
+      answer(evA.id, {
+        status: 'ignored',
+        reason: 'transition_not_allowed',
+        snapshotRequired: true,
+      });
+      // ... and for an order it does not know: final for a mirrored item, no retry.
+      answer(evC.id, { status: 'rejected', reason: 'order_not_found', snapshotRequired: true });
+      await work();
+      board = { orders: [liveOrder] }; // the closed / unknown order is no longer listed
+      goOnline();
+
+      for (const source of ['cloud', 'local']) {
+        if (source === 'local') goOffline();
+        const res = await get();
+        expect(res.headers['x-kds-source']).toBe(source);
+        const host = (res.json().orders as any[]).find((o) => o.orderId === ORDER);
+        expect(host.items.map((i: any) => [i.id, i.syncFailedReason])).toEqual([
+          [ITEM_A, 'transition_not_allowed'],
+          [ITEM_C, 'order_not_found'],
+        ]);
+        for (const i of host.items)
+          expect(i).toMatchObject({ status: 'cancelled', offBoard: true, syncFailed: true });
+        expect(host.readyItems).toEqual([]);
+        expect(shown(res, ITEM_B).offBoard).toBeUndefined();
+        // The same answer is the input of kds-web's contract test (Station.gatewayHeld.test.tsx).
+        await expect(JSON.stringify(res.json(), null, 2) + '\n').toMatchFileSnapshot(
+          `../../../kds-web/src/test/fixtures/gateway-held-board.${source}.json`
+        );
+      }
+      // Final for both: nothing is sent again.
+      const calls = fetchMock.mock.calls.length;
+      await work();
+      expect(fetchMock.mock.calls.length).toBe(calls);
     });
 
     it('a reason that is not one of the contract codes is "unknown", never raw text', async () => {

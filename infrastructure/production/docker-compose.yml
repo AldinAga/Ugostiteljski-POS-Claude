@@ -35,7 +35,10 @@
 # U ovom fajlu nema ni site-gateway-a ni pos-web-a: kasa je lokalna i ide preko gatewaya u restoranu.
 # Servis na mrezi edge bi bio dostizan iz tunela, pa pos-web ovde namerno ne postoji.
 #
-# Ogranicenja resursa (mem_limit, cpus, pids_limit) su PROCENA za manji NAS, nisu merena; podesi posle prve nedelje rada.
+# Ogranicenja resursa (mem_limit, cpu_shares, pids_limit) su PROCENA za manji NAS, nisu merena; podesi posle prve nedelje rada.
+# Ovde nema `cpus:`: na Synology DSM-u jezgro nema CFS kvotu, pa `docker compose up` odbija start. `cpu_shares` je relativna
+# tezina (1024 = jedan "deo"), ne gornja granica: pod opterecenjem postgres dobija dvostruko vise od redisa, a kad je NAS
+# miran, svaki servis moze da uzme koliko mu treba. Prava gornja granica je mem_limit.
 # TODO(digest): postgres, redis i nginx slike nisu zakucane digest-om jer docker nije bio dostupan pri pisanju.
 #   Na NAS-u: docker pull <slika>, pa docker image inspect --format '{{index .RepoDigests 0}}' <slika>, i dopisi @sha256:...
 #   compose-check.js to prijavljuje kao TODO(digest); STRICT_DIGESTS=1 to pretvara u gresku.
@@ -70,7 +73,7 @@ x-nginx: &nginx
   read_only: true
   tmpfs: [/var/cache/nginx, /run, /tmp]
   mem_limit: 128m
-  cpus: 0.5
+  cpu_shares: 512
   pids_limit: 100
   healthcheck: &spa-health
     test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:80/healthz']
@@ -90,7 +93,7 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     mem_limit: 1g
-    cpus: 2
+    cpu_shares: 2048
     pids_limit: 200
     environment:
       POSTGRES_DB: ugostiteljski_pos
@@ -120,7 +123,7 @@ services:
     read_only: true
     tmpfs: [/run]
     mem_limit: 768m
-    cpus: 1
+    cpu_shares: 1024
     pids_limit: 100
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?postavi u prod.env}
@@ -161,7 +164,7 @@ services:
     read_only: true
     tmpfs: [/tmp]
     mem_limit: 1g
-    cpus: 2
+    cpu_shares: 2048
     pids_limit: 300
     depends_on:
       postgres: { condition: service_healthy }
@@ -212,7 +215,9 @@ services:
       CENTRAL_ADMIN_URL: https://admin.ald1n.com
       CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
       # Opciono. Citaju ga modules/delivery (kljuc za sifrovanje podataka dostave), nije potvrdjeno da li je u produkciji obavezan.
-      DELIVERY_SECRET_ENCRYPTION_KEY: ${DELIVERY_SECRET_ENCRYPTION_KEY:-}
+      # Obavezno: bez njega cloud-api odbija start (DeliverySecretEncryptionService) i restart: unless-stopped ga vrti u krug.
+      # 64 hex znaka (32 bajta); check-env.sh proverava oblik, a compose odbija prazno pre nego sto se kontejner napravi.
+      DELIVERY_SECRET_ENCRYPTION_KEY: ${DELIVERY_SECRET_ENCRYPTION_KEY:?postavi u prod.env (64 hex znaka)}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
       LOGIN_BACKGROUND_URL: ${LOGIN_BACKGROUND_URL:-}
@@ -244,7 +249,7 @@ services:
     read_only: true
     tmpfs: [/tmp]
     mem_limit: 512m
-    cpus: 1
+    cpu_shares: 1024
     pids_limit: 200
     depends_on:
       cloud-api: { condition: service_healthy }
@@ -305,7 +310,7 @@ services:
     image: pos-admin-prod:${IMAGE_TAG:?postavi u prod.env}
     # read_only nije primenjen: Next moze da pise kes pod /app; nije proveravano, pa ostaje otvoreno.
     mem_limit: 768m
-    cpus: 1
+    cpu_shares: 1024
     pids_limit: 200
     tmpfs: [/tmp]
     depends_on:
@@ -371,7 +376,7 @@ services:
     restart: unless-stopped
     read_only: true
     mem_limit: 128m
-    cpus: 0.5
+    cpu_shares: 512
     pids_limit: 100
     command: ['tunnel', '--no-autoupdate', '--metrics', '127.0.0.1:2000', 'run']
     environment:

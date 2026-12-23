@@ -83,6 +83,33 @@ describe('KDS state after reconnect', () => {
     expect(events).toHaveLength(1); // only o2's first arrival
   });
 
+  it('opening another station is a first load: its board is not announced as new orders', () => {
+    const events: unknown[] = [];
+    const on = (e: Event) => events.push((e as CustomEvent).detail);
+    window.addEventListener('kds:board-changed', on);
+    store().setStation({ id: 'st-1', locationId: 'loc-1' });
+    store().setBoard(board(order('o1', [item('a')])));
+    store().setStation({ id: 'st-2', locationId: 'loc-1' });
+    // The old station's tickets are not shown under the new one while its board loads.
+    expect(store().orders).toEqual([]);
+    store().setBoard(board(order('o5', [item('e')]), order('o6', [item('f')])));
+    window.removeEventListener('kds:board-changed', on);
+    expect(events).toEqual([]);
+  });
+
+  it('re-selecting the same station keeps its board and still announces a real new order', () => {
+    const events: unknown[] = [];
+    const on = (e: Event) => events.push((e as CustomEvent).detail);
+    window.addEventListener('kds:board-changed', on);
+    store().setStation({ id: 'st-1', locationId: 'loc-1' });
+    store().setBoard(board(order('o1', [item('a')])));
+    store().setStation({ id: 'st-1', locationId: 'loc-1' });
+    expect(store().orders).toHaveLength(1);
+    store().setBoard(board(order('o1', [item('a')]), order('o2', [item('b')])));
+    window.removeEventListener('kds:board-changed', on);
+    expect(events).toHaveLength(1);
+  });
+
   it('keeps an optimistic "ready" when a snapshot from before the bump lands before the confirmation', async () => {
     store().setBoard(board(order('o1', [item('a')])));
     let confirm!: () => void;

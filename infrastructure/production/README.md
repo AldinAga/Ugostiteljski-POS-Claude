@@ -97,7 +97,8 @@ Superkorisnik `postgres` (lozinka `POSTGRES_PASSWORD`) postoji samo za odrzavanj
 - `NODE_ENV` ili `APP_ENV` nisu tacno `production` (tek tada demo seed odbija rad i `CENTRAL_ADMIN_ALLOW_INSECURE` pada u aplikaciji);
 - postavljeno je `LEGACY_PIN_LOGIN_ENABLED=true`, `DEMO_ADMIN_TOKEN`, `DEMO_MAIL_ALLOWLIST` ili `CENTRAL_ADMIN_ALLOW_INSECURE` (i `=0`);
 - fali `DATABASE_URL`, ili koristi superkorisnika `postgres`; fali `REDIS_URL`, ili nema lozinku;
-- tajne (`JWT_SECRET`, `CSRF_SECRET`, `GUEST_QR_SECRET`, `PIN_LOOKUP_KEY`, `INTERNAL_JOB_TOKEN`, `EMPLOYEE_ASSERTION_PRIVATE_KEY`; radnik samo `INTERNAL_JOB_TOKEN`) fale, imaju manje od 32 znaka, manje od 10 razlicitih znakova ili izgledaju kao `changeme`, `password`, `test`, `dev`;
+- tajne (`JWT_SECRET`, `CSRF_SECRET`, `GUEST_QR_SECRET`, `PIN_LOOKUP_KEY`, `INTERNAL_JOB_TOKEN`, `EMPLOYEE_ASSERTION_PRIVATE_KEY`, `DELIVERY_SECRET_ENCRYPTION_KEY`; radnik samo `INTERNAL_JOB_TOKEN`) fale, imaju manje od 32 znaka, manje od 10 razlicitih znakova ili izgledaju kao `changeme`, `password`, `test`, `dev`;
+- `DELIVERY_SECRET_ENCRYPTION_KEY` nije tacno 64 hex znaka (32 bajta); aplikacija ga u produkciji trazi i bez njega ne startuje, pa je kontejner bio u petlji restarta;
 - lozinke iz `DATABASE_URL` (`POS_APP_PASSWORD`) i `REDIS_URL` (`REDIS_PASSWORD`) ili `PROXY_IDENTITY_ADMIN_WEB` / `_KDS_WEB` (i `_POS_WEB` ako je postavljen) ne prolaze istu politiku;
 - `TRUST_PROXY_HOPS` nije tacno `1`. 0 daje jedan zajednicki throttle bucket, a 2 i vise dopusta klijentu da sam bira `request.ip`; po tabeli gore druga vrednost trazi promenu koda, ne broja.
 
@@ -197,8 +198,8 @@ infra-production:
 2. **Pravila tunela** i hostnames (`api-pos.ald1n.com`) su iz zadatka, ne iz proverenog naloga.
 3. **cloudflared**: digest je isti kao u Admin Panelu (njihov komentar kaze procitan 2026-12-20), proveri pri deployu; healthcheck (`tunnel ready`) nije proban; adresa .11 je rezervisana.
 4. **Redis**: `noeviction` uz `--maxmemory 512mb`. BullMQ sam upozorava na drugu politiku (`bullmq@5.81.3`, `dist/cjs/classes/redis-connection.js:501-502`: "It should be noeviction"). Granica 512mb je procena. Lozinka ide u konfiguraciju na tmpfs, ne u argv.
-5. **Hardening**: `cap_drop: [ALL]`, `read_only` i tmpfs na servisima (nginx: samo `CHOWN, SETGID, SETUID, NET_BIND_SERVICE`) nisu probani; ako nginx ili Next traze jos nesto, start pada glasno. admin-web i postgres nisu `read_only`. Resursni limiti su procena.
+5. **Hardening**: `cap_drop: [ALL]`, `read_only` i tmpfs na servisima (nginx: samo `CHOWN, SETGID, SETUID, NET_BIND_SERVICE`) nisu probani; ako nginx ili Next traze jos nesto, start pada glasno. admin-web i postgres nisu `read_only`. Resursni limiti su procena. CPU je ogranicen preko `cpu_shares` (relativna tezina), ne preko `cpus:`, koji na Synology DSM-u ne radi (proba na NAS-u: `compose up` pada); `mem_limit` ostaje prava gornja granica. Da `cpu_shares` prolazi na DSM-u nije probano ovde.
 6. **Nije izvrseno**: `docker compose config -q` (docker nije bio dostupan), gradnja slika, pokretanje kontejnera, fiksne IP adrese, `postgres-init`, `sh` provera na alpine (testirano u Git Bash), `backup-prod.sh` sa pravim age, rclone, DSM i Postgres-om, `shellcheck`.
 7. **guest-web i owner-mobile-web** koriste `nginx-spa.conf` direktno kao `default.conf` posle `sed` uklanjanja `${PROXY_IDENTITY}`; pravilnost renderovanja nije proveravana.
-8. `DELIVERY_SECRET_ENCRYPTION_KEY`: nije potvrdjeno da li je u produkciji obavezan.
+8. `DELIVERY_SECRET_ENCRYPTION_KEY` je obavezan: `DeliverySecretEncryptionService` baca gresku kad je prazan uz `APP_ENV=production` (provereno u kodu, i probom na NAS-u: bez njega cloud-api se vrti u petlji). Compose i `check-env.sh` ga sada traze; oblik (64 hex znaka) proverava `check-env.sh`.
 9. `docker-compose.yml` nije validiran pravim parserom; `compose-check.js` ima sopstveni mini parser koji zna samo ovaj fajl.
