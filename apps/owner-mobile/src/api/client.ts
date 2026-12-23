@@ -12,10 +12,13 @@ import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
 import {
   licenceLockCode,
+  licenceLockReason,
+  licenceRaiseEpoch,
   lockFromReason,
   raiseLicenceLock,
   setLicenceLock,
 } from '../licence/licenceLock';
+import { normalizeReason } from '../licence/reasonTexts';
 import { sessionEpoch } from '../utils/sessionEpoch';
 
 // Web storage polyfill - use a safe approach that works in all environments
@@ -53,7 +56,8 @@ export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure
   const lock = licenceLockCode(error);
   // A refusal to a request sent before the last sign-out belongs to the old session.
   const sent = err?.config?.sessionEpoch;
-  if (lock && (sent === undefined || sent === sessionEpoch())) raiseLicenceLock(lock);
+  if (lock && (sent === undefined || sent === sessionEpoch()))
+    raiseLicenceLock(lock, licenceLockReason(error));
   if (status === 401) {
     setLicenceLock(null);
     onAuthFailure?.();
@@ -63,8 +67,11 @@ export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure
 /** Remembers which session a request was sent in, so a late answer can be recognised as stale. */
 export function stampSessionEpoch<T extends object>(
   requestConfig: T
-): T & { sessionEpoch: number } {
-  return Object.assign(requestConfig, { sessionEpoch: sessionEpoch() });
+): T & { sessionEpoch: number; raiseEpoch: number } {
+  return Object.assign(requestConfig, {
+    sessionEpoch: sessionEpoch(),
+    raiseEpoch: licenceRaiseEpoch(),
+  });
 }
 
 const MUTATIONS = new Set(['post', 'put', 'patch', 'delete']);
@@ -74,22 +81,27 @@ const MUTATIONS = new Set(['post', 'put', 'patch', 'delete']);
  * stay 200 while writes get 402, and GET /licence/status answers 200 with state EXPIRED.
  * Proof is a 2xx mutation (the guard refuses writes first) or a licence state of VALID or GRACE.
  * /auth is exempt from the guard, so it proves nothing. An answer to a request from an earlier
- * session (sign-out, other tenant) proves nothing about this one.
+ * session (sign-out, other tenant) proves nothing about this one. A /licence/status answer to a
+ * request sent before the latest 402 lock-raise is ignored: the 402 is newer evidence than the answer.
  */
 export function handleResponseSuccess(response: {
-  config?: { url?: string; method?: string; sessionEpoch?: number };
+  config?: { url?: string; method?: string; sessionEpoch?: number; raiseEpoch?: number };
   data?: unknown;
 }): void {
   const cfg = response.config;
   if (cfg?.sessionEpoch !== undefined && cfg.sessionEpoch !== sessionEpoch()) return;
   const url = String(cfg?.url ?? '');
   if (url.startsWith('/licence/status')) {
+    if (cfg?.raiseEpoch !== undefined && cfg.raiseEpoch !== licenceRaiseEpoch()) return;
     const body = response.data as { state?: unknown; reason?: unknown } | null | undefined;
     const state = body?.state;
     if (state === 'VALID' || state === 'GRACE') setLicenceLock(null);
-    // The backend sends EXPIRED for suspended and revoked too, so only the server's reason can
-    // say which one this is. The status answer is authoritative, so it may also ease a lock (suspended, then only expired); a 402 never does. No reason means unconfirmed. Dates and the phone clock are never evidence.
-    else if (state === 'EXPIRED') setLicenceLock(lockFromReason(body?.reason));
+    // The backend sends EXPIRED for suspended and revoked too, so only the server's reason can say
+    // which one this is. Unlike a 402 (raiseLicenceLock never weakens a lock), a current status
+    // answer is authoritative and may ease a lock, e.g. suspended, then only expired. No reason
+    // means unconfirmed. Dates and the phone clock are never evidence.
+    else if (state === 'EXPIRED')
+      setLicenceLock(lockFromReason(body?.reason), normalizeReason(body?.reason));
     // NONE (never licensed or cancelled) is the same full lock as a 402 no_entitlement.
     else if (state === 'NONE') setLicenceLock('no_entitlement');
     return;

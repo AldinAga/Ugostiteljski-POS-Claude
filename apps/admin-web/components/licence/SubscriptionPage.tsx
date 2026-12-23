@@ -7,6 +7,7 @@ import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
 import { LicenceExtras } from '@/components/licence/LicenceExtras';
+import { useBannerDismissed } from '@/lib/licenceBannerDismiss';
 import { licenceErrorText } from '@/lib/licenceError';
 import { getSupportContact } from '@/lib/env';
 import { PERMISSIONS } from '@/lib/permissions';
@@ -125,6 +126,8 @@ function LicenceSection() {
 function LicenceCard({ status }: { status: LicenceStatus }) {
   const now = new Date();
   const banner = bannerFor(status, now);
+  const closed = useBannerDismissed(banner?.level);
+  const stripShown = banner !== null && !(banner.dismissible && closed);
   const end = formatDate(status.state === 'GRACE' ? status.graceUntil : status.currentPeriodEnd);
   const days = daysLeft(status.currentPeriodEnd, now);
   const rows = limitRows(status);
@@ -134,8 +137,11 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
     >
       {banner && (
+        // While the header strip (LicenceBanner, on every page) is on screen it is the live region
+        // and this copy is visual only, so the sentence is not read twice. Once the owner has
+        // closed the strip (14/8/7/2 day warnings) this is the only place left, so it is exposed.
         <p
-          role={banner.role}
+          aria-hidden={stripShown ? 'true' : undefined}
           className={`flex items-center gap-2 rounded-md p-3 text-sm font-medium ${TONE_CLASS[banner.tone]}`}
         >
           <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />

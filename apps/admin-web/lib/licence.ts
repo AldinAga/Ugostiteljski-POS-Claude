@@ -66,13 +66,26 @@ export function limitRowLabel({ limit, used }: LimitRow): string {
   return limit === null ? 'bez ograničenja' : `Limit: ${limit}`;
 }
 
-/** dd.mm.gggg. in UTC, so the date does not depend on the viewer's time zone. */
+// The status carries no time zone, so dates follow the restaurant's: Belgrade. A deadline of
+// 23:30 UTC on 29 June is 01:30 on 30 June there, and the owner reads the local day.
+const DATE_ZONE = 'Europe/Belgrade';
+const dateParts = new Intl.DateTimeFormat('en-GB', {
+  timeZone: DATE_ZONE,
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
+
+/**
+ * dd.mm.gggg. in Belgrade time. Built by hand from numeric parts (not the 'sr-RS' locale, whose
+ * output depends on the ICU build, same reasoning as lib/money.ts).
+ */
 export function formatDate(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}.`;
+  const part = (type: string) => dateParts.formatToParts(d).find((p) => p.type === type)!.value;
+  return `${part('day')}.${part('month')}.${part('year')}.`;
 }
 
 export const STATE_LABEL: Record<LicenceState, string> = {
@@ -218,16 +231,15 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
     const days = daysLeft(status.currentPeriodEnd, now);
     const level = warningLevel(days);
     if (days === null || level === 'none' || level === 'expired') return null;
-    const until = formatDate(status.currentPeriodEnd);
+    // Never null here: daysLeft parsed the same value, so the date parses too.
+    const until = formatDate(status.currentPeriodEnd)!;
     if (level === 'd1') {
       return {
         tone: 'danger',
         level,
         role: 'status',
         dismissible: false,
-        text: until
-          ? `Licenca ističe u roku od 24 sata, ${until} Obnovite je danas.`
-          : 'Licenca ističe u roku od 24 sata. Obnovite je danas.',
+        text: `Licenca ističe u roku od 24 sata, ${until} Obnovite je danas.`,
       };
     }
     return {
@@ -235,7 +247,7 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
       level,
       role: 'status',
       dismissible: true,
-      text: `Licenca ističe za ${days} ${dayWord(days)}${until ? `, ${until}` : '.'} Obnovite je na vreme.`,
+      text: `Licenca ističe za ${days} ${dayWord(days)}, ${until} Obnovite je na vreme.`,
     };
   }
   return null;

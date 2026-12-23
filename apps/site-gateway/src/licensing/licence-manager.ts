@@ -24,6 +24,7 @@ import {
   type LicenceClient,
 } from './licence-client.js';
 import { inFlightWork } from '../core/in-flight.js';
+import { decodePin } from '../installer/test-trust-root.js';
 
 /**
  * The site gateway as an on-prem installation of Centralni admin (phase 2, spec §6 and §12).
@@ -168,13 +169,10 @@ export function parseRootKeySet(
   const fail = (why: string): never => {
     throw new Error(`CENTRAL_ADMIN_ROOT_KEYSET nije ispravan skup ključeva (${why}).`);
   };
-  let text = raw.trim();
-  if (!text.startsWith('{')) {
-    text = Buffer.from(text, 'base64').toString('utf8').trim();
-  }
   let parsed: any;
   try {
-    parsed = JSON.parse(text);
+    // The same decoding the production start-up check reads the pin with (config/index.ts).
+    parsed = decodePin(raw);
   } catch {
     return fail('nije JSON');
   }

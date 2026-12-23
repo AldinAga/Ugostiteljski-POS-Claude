@@ -38,7 +38,8 @@ export interface BoardItem {
   productName: string;
   variantName: string | null;
   quantity: number;
-  status: ItemStatus;
+  /** 'cancelled' only together with `offBoard` (site-gateway #442). */
+  status: ItemStatus | 'cancelled';
   kitchenStation: string | null;
   note: string | null;
   seatNumber: number | null;
@@ -54,8 +55,18 @@ export interface BoardItem {
   unrouted?: boolean;
   /** Site gateway only: the cloud refused this item's latest bump; the status shown is the kitchen's. */
   syncFailed?: boolean;
-  /** Site gateway only: the gateway's raw reason (English, may hold JSON). Never shown as is. */
+  /**
+   * Site gateway only: the gateway's raw reason (English, may hold JSON). Never shown as is. On an
+   * offBoard item one of: item_cancelled, order_not_found, no_kitchen_ticket, invalid_payload,
+   * transition_not_allowed, unknown.
+   */
   syncFailedReason?: string | null;
+  /**
+   * Site gateway only (#442), absent unless true: the cloud cancelled the item while the kitchen's
+   * tap was queued. Always with status 'cancelled' and syncFailed; never bumped (409
+   * KDS_ITEM_CANCELLED), never counted as live work.
+   */
+  offBoard?: boolean;
   /** Site gateway only: item revision, informational; never sent back. */
   revision?: number;
   /** Site gateway, local source only: the item comes from the mirror and cannot be bumped offline. */
