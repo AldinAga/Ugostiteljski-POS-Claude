@@ -44,7 +44,9 @@ class FakeWebSocket {
   serve(ids: string[]) {
     this.readyState = FakeWebSocket.OPEN;
     this.onopen?.();
-    this.onmessage?.({ data: JSON.stringify({ type: 'board:sync', payload: board(ids) }) } as MessageEvent);
+    this.onmessage?.({
+      data: JSON.stringify({ type: 'board:sync', payload: board(ids) }),
+    } as MessageEvent);
   }
 }
 
@@ -162,65 +164,71 @@ describe('KDS soak: many link drops', () => {
     expect(getBoard.mock.calls.length).toBeGreaterThanOrEqual(9);
   });
 
-  it(
-    'after 500 drops (close, 502 ticket, 5xx board, offline/online, remount) nothing has piled up',
-    async () => {
-      let view = renderStation();
-      await flush(0);
-      cur().serve(liveIds);
+  it('after 500 drops (close, 502 ticket, 5xx board, offline/online, remount) nothing has piled up', async () => {
+    let view = renderStation();
+    await flush(0);
+    cur().serve(liveIds);
 
-      type Sample = { timers: number; listeners: number; openSockets: number; queued: number };
-      const samples: Sample[] = [];
-      for (let i = 1; i <= 500; i++) {
-        liveIds = [`o${i}`, `o${i + 1}`]; // fresh tickets every cycle: no set of seen ids may grow
-        // A tap the gateway queues, on a ticket that leaves the board next cycle.
-        await act(async () => {
-          await useKDSStore.getState().bumpItem(`o${i}`, `o${i}-i1`, 'ready');
-        });
+    type Sample = { timers: number; listeners: number; openSockets: number; queued: number };
+    const samples: Sample[] = [];
+    for (let i = 1; i <= 500; i++) {
+      liveIds = [`o${i}`, `o${i + 1}`]; // fresh tickets every cycle: no set of seen ids may grow
+      // A tap the gateway queues, on a ticket that leaves the board next cycle.
+      await act(async () => {
+        await useKDSStore.getState().bumpItem(`o${i}`, `o${i}-i1`, 'ready');
+      });
 
-        const mode = i % 4;
-        if (mode === 1) openSocket.mockRejectedValueOnce(new Error('Request failed with status code 502'));
-        if (mode === 2) boardAnswer = async () => Promise.reject(new Error('Request failed with status code 503'));
-        if (mode === 3) act(() => void window.dispatchEvent(new Event('offline')));
+      const mode = i % 4;
+      if (mode === 1)
+        openSocket.mockRejectedValueOnce(new Error('Request failed with status code 502'));
+      if (mode === 2)
+        boardAnswer = async () => Promise.reject(new Error('Request failed with status code 503'));
+      if (mode === 3) act(() => void window.dispatchEvent(new Event('offline')));
 
-        if (i % 50 === 0) {
-          view.unmount();
-          view = renderStation();
-        } else {
-          act(() => cur().close());
-        }
-        await flush(3000);
-        if (mode === 1) await flush(6000); // the failed ticket doubled the next wait
-        if (mode === 2) boardAnswer = async () => board(liveIds);
-        if (mode === 3) act(() => void window.dispatchEvent(new Event('online')));
-        await flush(0);
-
-        const next = cur();
-        expect(next.readyState, `cycle ${i}: no new socket was opened`).toBe(0);
-        act(() => next.serve(liveIds));
-        await flush(0);
-        expect(useKDSStore.getState().wsConnected, `cycle ${i}`).toBe(true);
-
-        const s: Sample = {
-          timers: vi.getTimerCount(),
-          listeners: liveListeners.size,
-          openSockets: FakeWebSocket.instances.filter((w) => w.readyState !== 3).length,
-          queued: Object.keys(useKDSStore.getState().queuedBumps).length,
-        };
-        samples.push(s);
-        expect(useKDSStore.getState().orders).toHaveLength(2);
-        // Same phase every cycle (just served), so the counts must not drift at all.
-        if (i > 10) expect(s, `cycle ${i}`).toEqual(samples[9]);
+      if (i % 50 === 0) {
+        view.unmount();
+        view = renderStation();
+      } else {
+        act(() => cur().close());
       }
+      await flush(3000);
+      if (mode === 1) await flush(6000); // the failed ticket doubled the next wait
+      if (mode === 2) boardAnswer = async () => board(liveIds);
+      if (mode === 3) act(() => void window.dispatchEvent(new Event('online')));
+      await flush(0);
 
-      const first = samples[9]!;
-      expect(first.openSockets).toBe(1);
-      expect(first.queued).toBeLessThanOrEqual(1);
-      expect(maxBoardInFlight).toBe(1);
-      const last = samples[499]!;
-      // Measured numbers for the report.
-      console.info('[soak]', JSON.stringify({ first, last, sockets: FakeWebSocket.instances.length, boardReads: getBoard.mock.calls.length }));
-    },
-    300_000
-  );
+      const next = cur();
+      expect(next.readyState, `cycle ${i}: no new socket was opened`).toBe(0);
+      act(() => next.serve(liveIds));
+      await flush(0);
+      expect(useKDSStore.getState().wsConnected, `cycle ${i}`).toBe(true);
+
+      const s: Sample = {
+        timers: vi.getTimerCount(),
+        listeners: liveListeners.size,
+        openSockets: FakeWebSocket.instances.filter((w) => w.readyState !== 3).length,
+        queued: Object.keys(useKDSStore.getState().queuedBumps).length,
+      };
+      samples.push(s);
+      expect(useKDSStore.getState().orders).toHaveLength(2);
+      // Same phase every cycle (just served), so the counts must not drift at all.
+      if (i > 10) expect(s, `cycle ${i}`).toEqual(samples[9]);
+    }
+
+    const first = samples[9]!;
+    expect(first.openSockets).toBe(1);
+    expect(first.queued).toBeLessThanOrEqual(1);
+    expect(maxBoardInFlight).toBe(1);
+    const last = samples[499]!;
+    // Measured numbers for the report.
+    console.info(
+      '[soak]',
+      JSON.stringify({
+        first,
+        last,
+        sockets: FakeWebSocket.instances.length,
+        boardReads: getBoard.mock.calls.length,
+      })
+    );
+  }, 300_000);
 });
