@@ -1,11 +1,10 @@
 # Audit exceptions (temporary)
 
 Owner decision 2026-12-09: the CI security gate stays green with these findings allowed, and the
-dependencies are updated in a separate round with a full build and test pass. Nothing here is fixed;
-each row is a known, accepted exposure.
-
-Deadline (owner decision 2026-12-17): every row is removed **before production, in December 2026**. The
-order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrades-plan.md).
+dependencies are updated in a separate round with a full build and test pass. Deadline (owner decision
+2026-12-17): every exception is removed **before production, in December 2026**. As of 2026-12-23 no
+exception is open: the sections below record how each one was removed and what to check if it comes back.
+The order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrades-plan.md).
 
 CVE-2026-144291 (glob, GHSA-c6wh-w8c3-cv3g) was on this list until 2026-12-23. GitHub updated the advisory
 on 2026-12-21 so that it now covers only glob 14.0.0 through 14.0.5 (read with `gh api
@@ -44,7 +43,8 @@ orchestrator session: "Da, izuzetak do bullmq 6", deadline before production.
 - Allowed by CVE: nothing. `pnpm.auditConfig.ignoreCves` is gone from the root `package.json`; if a new
   advisory without a fix turns the gate red, add the block back with the owner's decision and a dated expiry.
 - Allowed by step: the "Audit development dependencies" step in `.github/workflows/ci.yml` runs with
-  `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id (the esbuild row).
+  `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id. No such advisory is
+  open today; a new one below high would stay visible and not fail the step.
 - Expo toolchain (tar, image-size, zod in `apps/owner-mobile`): fixed with scoped overrides in the root
   `package.json` (`@expo/cli>tar`, `cacache>tar`, `metro>image-size`, `babel-plugin-react-compiler>zod`) and
   `patches/metro@0.80.12.patch`. image-size 2 no longer accepts a file path, which metro 0.80 passes, so
@@ -60,13 +60,14 @@ orchestrator session: "Da, izuzetak do bullmq 6", deadline before production.
 
 Total on 2026-12-23: 0 advisories in production dependencies and no CVE id on the allowlist. Measured with
 `pnpm audit --prod --json` on this branch; it was 77 on 2026-12-09, 61 of them in production dependencies.
-What is still listed by `pnpm audit` is the development-only advisories without a CVE id below.
+The development-only advisories without a CVE id are fixed as well, see below.
 
-### Development-only advisories without a CVE id (plan, nothing upgraded yet)
+### Development-only advisories without a CVE id (none left)
 
-Measured 2026-12-23 with `pnpm audit --dev --json` and the allowlist emptied. pnpm 9.6 cannot allowlist an
-advisory without a CVE id, so these stay visible and the CI development step runs with `--audit-level=high`;
-it is not high.
+There were two, both esbuild. pnpm 9.6 cannot allowlist an advisory without a CVE id, so they stayed visible
+and the CI development step runs with `--audit-level=high`. Both are now fixed with overrides, and
+`pnpm audit` on master lists nothing (measured 2026-12-23 on this branch after merging master). Each override
+has a removal condition below.
 
 The esbuild 0.18.20 row (GHSA-67mh-4wv8-2f99, moderate) was on this list until 2026-12-23. It came from
 `@esbuild-kit/core-utils` 3.3.2, which drizzle-kit 0.31.11 still depends on. The scoped override
@@ -77,9 +78,15 @@ loaded a TypeScript schema through `@esbuild-kit` and `drizzle-kit export` print
 `db:migrate` was not run here (it needs a database).
 Drop the override when drizzle-kit 1.x is stable and no longer depends on `@esbuild-kit`.
 
-| Package | Severity | Have   | Fixed in | Who pulls it in                                                    | What blocks it                                                                                                              | Plan                                                                                                                                |
-| ------- | -------- | ------ | -------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| esbuild | low      | 0.27.7 | >=0.28.1 | tsup 8.5.1 (and `bundle-require`), and ts-jest through `ui-mobile` | tsup 9.0.0 asks for esbuild `^0.28.2` (read with `npm view`), but it is a major move of the package build and was not tried | Move tsup to 9 in its own pull request with a build of every package that uses it; no override, since one already broke Vite 5 once |
+The esbuild 0.27.7 row (GHSA-g7r4-m6w7-qqqr, low) was on this list until 2026-12-23. It came from tsup 8.5.1
+(`packages/ui-mobile` build) and, through the same peer, from ts-jest. The range override
+`esbuild@>=0.27.3 <0.28.1` to `>=0.28.1 <1.0.0` moves both to esbuild 0.28.2, a copy the lockfile already had
+for `tsx`, so no new package is added. It is a range override on purpose: it cannot touch the 0.25.12 copy
+that vite 6 uses, which is what broke Vite 5 the last time an esbuild override was tried. tsup 8.5.1 asks
+for esbuild `^0.27.0`, so this goes one minor outside its range; checked on 2026-12-23 in a scratch copy of
+`packages/ui-mobile` (tsup 8.5.1, ts-jest 29.4.12, esbuild 0.28.2): `tsup` built the CJS, ESM and `.d.ts`
+bundles and the two jest suites (45 tests) passed. Drop the override when tsup moves to 9, which asks for
+esbuild `^0.28.2` itself.
 
 ## Plan to zero: what blocks each package and by when
 
