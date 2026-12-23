@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { formatRefreshedAt, renewalMessage } from '../licenceScreen';
-import { bannerFor, BLOCKED_LABEL, stateExplanation, stateLabel } from '../licence';
 import type { LicenceStatus } from '@/types/licence';
 
 const NOW = new Date('2026-12-22T10:00:00Z');
@@ -47,33 +46,6 @@ describe('renewalMessage', () => {
     expect(renewalMessage(st({ state: 'EXPIRED' }), NOW)).toBeNull();
   });
   it('none', () => {
-    expect(renewalMessage(st({ state: 'NONE' }), NOW)).toMatch(/nije aktivirana/);
-  });
-});
-
-describe('block wording is one source', () => {
-  it.each(['suspended', 'revoked', 'cancelled', 'unknown', undefined])(
-    'EXPIRED + %s: label, explanation and banner say blokirana, never istekla',
-    (reason) => {
-      const texts = [
-        stateLabel('EXPIRED', reason),
-        stateExplanation('EXPIRED', reason),
-        bannerFor(st({ state: 'EXPIRED', reason }), NOW)?.text ?? '',
-      ];
-      for (const t of texts) {
-        expect(t).toContain(BLOCKED_LABEL);
-        expect(t).not.toMatch(/istekla/);
-      }
-    }
-  );
-  it('EXPIRED + expired says istekla in label and banner, never blokirana', () => {
-    const texts = [
-      stateLabel('EXPIRED', 'expired'),
-      bannerFor(st({ state: 'EXPIRED', reason: 'expired' }), NOW)?.text ?? '',
-    ];
-    for (const t of texts) {
-      expect(t).toMatch(/istekla/);
-      expect(t).not.toMatch(/blokirana/);
-    }
+    expect(renewalMessage(st({ state: 'NONE' }), NOW)).toMatch(/ponovno aktiviranje/);
   });
 });

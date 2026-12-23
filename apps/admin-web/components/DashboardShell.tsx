@@ -8,7 +8,8 @@ import LicenceBanner from './licence/LicenceBanner';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLicenceReadBlocked } from '@/hooks/useLicenceLocked';
-import { BLOCKED_TEXT, stateLabel } from '@/lib/licence';
+import { useLicenceStatus } from '@/hooks/useLicenceStatus';
+import { lockNotice } from '@/lib/licence';
 
 /**
  * Owns the two sidebar states the header, the sidebar and the main padding must
@@ -18,6 +19,7 @@ import { BLOCKED_TEXT, stateLabel } from '@/lib/licence';
  */
 export default function DashboardShell({ children }: { children: React.ReactNode }) {
   const readBlocked = useLicenceReadBlocked();
+  const notice = lockNotice(useLicenceStatus().data);
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -51,10 +53,8 @@ export default function DashboardShell({ children }: { children: React.ReactNode
           <div className="p-6 lg:p-8 page-enter">
             {readBlocked && pathname !== '/pretplata' ? (
               <div role="alert" className="admin-card p-5">
-                <h1 className="text-lg font-bold admin-heading">
-                  {stateLabel('EXPIRED', 'unknown')}
-                </h1>
-                <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{BLOCKED_TEXT}</p>
+                <h1 className="text-lg font-bold admin-heading">{notice.label}</h1>
+                <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{notice.text}</p>
                 <Link
                   href="/pretplata"
                   className="btn-primary mt-4 inline-flex min-h-11 items-center px-4 text-sm"

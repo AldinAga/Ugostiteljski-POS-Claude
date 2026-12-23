@@ -8,6 +8,7 @@ import {
   isLicenceLocked,
   setLicenceLockLevel,
   lockLevelForStatus,
+  lockInfoForStatus,
 } from '@/lib/licenceLock';
 import type { LicenceStatus } from '@/types/licence';
 
@@ -23,7 +24,7 @@ export function useLicenceStatus(enabled = true) {
   useEffect(
     () =>
       addFullBlockHandler(() =>
-        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== LICENCE_STATUS_KEY[0] })
+        qc.resetQueries({ predicate: (q) => q.queryKey[0] !== LICENCE_STATUS_KEY[0] })
       ),
     [qc]
   );
@@ -38,7 +39,7 @@ export function useLicenceStatus(enabled = true) {
       const status = await apiClient.get<LicenceStatus>('/licence/status');
       // Only VALID and GRACE release the lock. A real expiry (reason 'expired') keeps reading;
       // NONE and every other EXPIRED reason (or none) is a full block, as the server's 402 says.
-      setLicenceLockLevel(lockLevelForStatus(status));
+      setLicenceLockLevel(lockLevelForStatus(status), lockInfoForStatus(status));
       return status;
     },
     enabled,

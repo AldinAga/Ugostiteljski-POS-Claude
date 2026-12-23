@@ -7,6 +7,7 @@ import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
 import { LicenceExtras } from '@/components/licence/LicenceExtras';
+import { licenceErrorText } from '@/lib/licenceError';
 import { getSupportContact } from '@/lib/env';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
@@ -68,7 +69,7 @@ function SupportLink() {
   return (
     <a
       href={href}
-      className="inline-flex min-h-10 items-center rounded-lg border border-gray-300 px-4 text-sm font-medium text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-100"
+      className="inline-flex min-h-11 items-center rounded-lg border border-gray-300 px-4 text-sm font-medium text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-100"
     >
       Kontakt podrška
     </a>
@@ -105,7 +106,7 @@ function LicenceSection() {
         <button
           type="button"
           onClick={() => q.refetch()}
-          className="min-h-10 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="min-h-11 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           Pokušaj ponovo
         </button>
@@ -216,11 +217,11 @@ function ModulesList() {
   if (q.isError || !q.data) {
     return (
       <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-        Moduli nisu učitani.{' '}
+        {licenceErrorText(q.error, 'Moduli nisu učitani.')}{' '}
         <button
           type="button"
           onClick={() => q.refetch()}
-          className="min-h-10 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="min-h-11 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           Pokušaj ponovo
         </button>
@@ -267,7 +268,7 @@ function ModulesList() {
                   {isDisabledByTenant(reason) && canSettings ? (
                     <Link
                       href="/settings"
-                      className="inline-flex min-h-10 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+                      className="inline-flex min-h-11 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
                     >
                       Uključite ga u Podešavanjima
                     </Link>

@@ -56,7 +56,7 @@ describe('admin ApiClient session headers', () => {
 
   it.each([
     ['subscription_expired', /Licenca je istekla. Ova radnja nije dostupna/],
-    ['no_entitlement', /Licenca je blokirana\. Obratite se podršci/],
+    ['no_entitlement', /Nema aktivne licence\. Za aktivaciju/],
   ])('turns a 402 %s into Serbian text and keeps code/status', async (code, text) => {
     vi.stubGlobal(
       'fetch',
