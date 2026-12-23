@@ -313,8 +313,13 @@ export class SnapshotWorker {
 
     // The copy this very run just took is never a candidate. Names sort by the wall clock, so
     // after the clock was set back the new copy sorts FIRST and would be deleted at once while
-    // the run reports success; the oldest of the OTHER copies goes instead.
-    const toDelete = snapshots.filter((name) => name !== keepName).slice(0, excess);
+    // the run reports success. Copies stamped LATER than the new one come from a clock that ran
+    // ahead: they go first (oldest of them first), otherwise they would outlive every real copy
+    // and the retention count would shrink to one real recovery point. Then the oldest real ones.
+    const others = snapshots.filter((name) => name !== keepName);
+    const ahead = others.filter((name) => name > keepName);
+    const behind = others.filter((name) => name < keepName);
+    const toDelete = [...ahead, ...behind].slice(0, excess);
     for (const name of toDelete) {
       const filePath = path.join(this.cfg.snapshotDir, name);
       try {

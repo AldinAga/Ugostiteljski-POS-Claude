@@ -274,6 +274,41 @@ describe('SnapshotWorker (real SQLite files)', () => {
       expect(snapshots().filter((n) => NAME.test(n))).toHaveLength(3);
     });
 
+    it('after a clock that ran ahead, repeated runs clear the future-stamped copies first and keep every real one', async () => {
+      db = openGatewayDb(dbFile, 5);
+      fs.mkdirSync(snapDir, { recursive: true });
+      const future = [old('2099-01-01'), old('2099-01-02'), old('2099-01-03')];
+      for (const f of future) fs.writeFileSync(path.join(snapDir, f), 'x');
+      const worker = new SnapshotWorker(db, makeLogger(), {
+        snapshotDir: snapDir,
+        retentionCount: 3,
+      });
+      const takeOne = async () => {
+        const r = await worker.snapshotOnce();
+        expect(r.ok).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 5)); // distinct millisecond names
+        return path.basename((r as { file: string }).file);
+      };
+
+      const b1 = await takeOne();
+      expect(snapshots()).toContain(b1);
+      expect(snapshots()).not.toContain(old('2099-01-01')); // the oldest future copy goes first
+
+      const b2 = await takeOne();
+      // Both real copies survive; the future ones are what made room.
+      expect(snapshots()).toContain(b1);
+      expect(snapshots()).toContain(b2);
+      expect(snapshots()).not.toContain(old('2099-01-02'));
+      expect(snapshots().filter((n) => NAME.test(n))).toHaveLength(3);
+
+      const b3 = await takeOne();
+      expect(
+        snapshots()
+          .filter((n) => NAME.test(n))
+          .sort()
+      ).toEqual([b1, b2, b3].sort());
+    });
+
     it('does not prune when the new backup failed (a failing disk must not eat the good ones)', async () => {
       db = openGatewayDb(dbFile, 5);
       fs.mkdirSync(snapDir, { recursive: true });

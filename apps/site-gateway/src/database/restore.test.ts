@@ -317,6 +317,49 @@ describe('restoreDatabase', () => {
     expect(countRows(path.join(elsewhere, 'site-gateway.db'), 'backup_pair')).toBe(5);
   });
 
+  it('CLI: a DATA_DIR that names no folder is refused (exit 2) and nothing is created there', async () => {
+    await seed(10);
+    const lines: string[] = [];
+    const missing = path.join(dir, 'typo-folder');
+
+    expect(runRestoreCli([backup], { DATA_DIR: missing }, (l) => lines.push(l), dir)).toBe(2);
+    expect(lines.join('\n')).toContain(missing);
+    expect(fs.existsSync(missing)).toBe(false);
+    expect(countRows(target, 'backup_pair')).toBe(12); // the real database was not touched either
+
+    // The same typo through .env is refused the same way.
+    fs.writeFileSync(path.join(dir, '.env'), `DATA_DIR=${missing.replace(/\\/g, '/')}\n`);
+    expect(runRestoreCli([backup], {}, () => undefined, dir)).toBe(2);
+    expect(fs.existsSync(missing)).toBe(false);
+  });
+
+  it('CLI: with no DATA_DIR anywhere it refuses unless the per-user default really holds a database', async () => {
+    await seed(10);
+    const emptyDefault = path.join(dir, 'default-empty');
+    fs.mkdirSync(emptyDefault);
+    const lines: string[] = [];
+
+    expect(runRestoreCli([backup], {}, (l) => lines.push(l), dir, emptyDefault)).toBe(2);
+    expect(fs.existsSync(path.join(emptyDefault, 'site-gateway.db'))).toBe(false);
+
+    // The folder holding a gateway database is trusted (a dev machine without .env).
+    expect(runRestoreCli([backup], {}, () => undefined, dir, dir)).toBe(0);
+    expect(countRows(target, 'backup_pair')).toBe(5);
+  });
+
+  it('CLI: an .env that exists but cannot be read is an error, not "no .env"', async () => {
+    await seed(10);
+    // A folder where the file should be: readFileSync fails with EISDIR, the way a permissions
+    // error would. Reading it as "absent" would restore into the per-user default folder.
+    fs.mkdirSync(path.join(dir, '.env'));
+    const lines: string[] = [];
+    const fallbackWithDb = dir; // would be accepted if the .env error were swallowed
+
+    expect(runRestoreCli([backup], {}, (l) => lines.push(l), dir, fallbackWithDb)).toBe(2);
+    expect(lines.join('\n')).toContain('.env');
+    expect(countRows(target, 'backup_pair')).toBe(12); // nothing was restored
+  });
+
   it('isMainModule: true through a directory junction/symlink to the script (the installer current link), false for another file', () => {
     const real = path.join(dir, 'real-dist');
     fs.mkdirSync(real);

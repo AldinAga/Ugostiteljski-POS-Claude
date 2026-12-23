@@ -23,16 +23,23 @@ import { RestoreError, restoreDatabase } from './restore.js';
 const parseDotenv = (util as unknown as { parseEnv(text: string): Record<string, string> })
   .parseEnv;
 
-/** DATA_DIR from `<cwd>/.env`, or undefined when there is no such file or it does not set one. */
+/**
+ * DATA_DIR from `<cwd>/.env`, or undefined when there is no such file or it does not set one.
+ * Only "no such file" means "no .env": a file that exists but cannot be read (permissions, a
+ * folder in its place) throws, because treating it as absent would send the restore to a folder
+ * the service does not use.
+ */
 function dataDirFromDotenv(cwd: string): string | undefined {
+  let text: string;
   try {
-    const text = fs.readFileSync(path.join(cwd, '.env'), 'utf8');
-    // Compared by code point, like config/index.ts: a Notepad BOM must not swallow the first key.
-    const parsed = parseDotenv(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-    return parsed.DATA_DIR ? path.resolve(cwd, parsed.DATA_DIR) : undefined;
-  } catch {
-    return undefined;
+    text = fs.readFileSync(path.join(cwd, '.env'), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
   }
+  // Compared by code point, like config/index.ts: a Notepad BOM must not swallow the first key.
+  const parsed = parseDotenv(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  return parsed.DATA_DIR ? path.resolve(cwd, parsed.DATA_DIR) : undefined;
 }
 
 /**
@@ -53,7 +60,8 @@ export function runRestoreCli(
   argv: string[],
   env: NodeJS.ProcessEnv,
   out: (line: string) => void = console.log,
-  cwd: string = process.cwd()
+  cwd: string = process.cwd(),
+  defaultDataDir: string = getDefaultDataDir()
 ): number {
   const args = argv.filter((a) => a !== '--');
   let explicitTarget: string | undefined;
@@ -78,11 +86,27 @@ export function runRestoreCli(
 
   let targetPath = explicitTarget;
   if (!targetPath) {
-    const configured = env.DATA_DIR || dataDirFromDotenv(cwd);
+    let configured: string | undefined;
+    try {
+      configured = env.DATA_DIR || dataDirFromDotenv(cwd);
+    } catch (err) {
+      out(
+        `Fajl .env postoji, ali ga nije moguće pročitati (${(err as NodeJS.ErrnoException).code ?? 'greška'}).`
+      );
+      out('Popravite pristup ili navedite --target <putanja>; ništa nije vraćeno.');
+      return 2;
+    }
     if (configured) {
+      // A typo in DATA_DIR must not create a brand-new database in a folder the service never
+      // reads: the folder has to exist (the database file itself may be missing, that is a restore).
+      if (!fs.existsSync(configured) || !fs.statSync(configured).isDirectory()) {
+        out(`DATA_DIR pokazuje na folder koji ne postoji: ${configured}`);
+        out('Proverite DATA_DIR u .env ili navedite --target <putanja>; ništa nije vraćeno.');
+        return 2;
+      }
       targetPath = path.join(configured, 'site-gateway.db');
     } else {
-      const fallback = path.join(getDefaultDataDir(), 'site-gateway.db');
+      const fallback = path.join(defaultDataDir, 'site-gateway.db');
       if (!fs.existsSync(fallback)) {
         out(
           'Ne znam gde je baza: DATA_DIR nije postavljen ni u okruženju ni u .env u ovom folderu.'
