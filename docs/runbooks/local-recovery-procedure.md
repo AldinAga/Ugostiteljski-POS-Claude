@@ -154,6 +154,8 @@ See `apps/site-gateway/src/components/snapshot-worker.ts` and
 
 ## 5. Restoring from a snapshot
 
+**Preferred: the restore script.** With the Gateway stopped, run `pnpm db:restore -- <snapshot.db>` in `apps/site-gateway` (optionally `--target <path to site-gateway.db>`; default is `<DATA_DIR>/site-gateway.db`). It checks the snapshot (`PRAGMA integrity_check`, schema version not newer than the build, core tables present), refuses to run while another process has the database open, and keeps the replaced database as `site-gateway.db.<UTC timestamp>.bak` (with its `-wal`/`-shm`). It never deletes the old database. Each new snapshot is integrity-checked when taken and deleted if it fails; `GET /health` reports `backup.lastBackupAt` / `lastBackupOk` / `lastBackupError`, and `POST /api/backup/run` (admin token) takes one now. The manual steps below remain valid if the script cannot run.
+
 1. Identify the newest file under `SNAPSHOT_DIR` (filenames are
    chronologically sortable — `site-gateway-snapshot-<ISO-timestamp>.db`,
    see `SnapshotWorker.snapshotFileName()`).

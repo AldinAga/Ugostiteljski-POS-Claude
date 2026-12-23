@@ -43,6 +43,9 @@ function makeFakeFsOps(
   };
 }
 
+/** The fake backupFns below write no file, so the real integrity check is stubbed here and exercised for real in snapshot-worker.real.test.ts. */
+const okVerify = () => ({ ok: true, detail: 'ok' });
+
 describe('SnapshotWorker', () => {
   let db: Database.Database;
   let logger: ReturnType<typeof makeLogger>;
@@ -65,7 +68,8 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap' },
       backupFn,
-      fsOps
+      fsOps,
+      okVerify
     );
 
     await worker.snapshotOnce();
@@ -85,7 +89,8 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap' },
       backupFn,
-      fsOps
+      fsOps,
+      okVerify
     );
 
     await worker.snapshotOnce();
@@ -117,7 +122,8 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap', retentionCount: 3 },
       backupFn,
-      fsOps
+      fsOps,
+      okVerify
     );
 
     // The new snapshot's backupFn is a no-op fake, so simulate the resulting file landing on
@@ -148,7 +154,8 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap', retentionCount: 5 },
       backupFn,
-      fsOps
+      fsOps,
+      okVerify
     );
 
     await worker.snapshotOnce();
@@ -165,13 +172,14 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap' },
       backupFn,
-      fsOps
+      fsOps,
+      okVerify
     );
 
-    await expect(worker.snapshotOnce()).resolves.toBeUndefined();
+    await expect(worker.snapshotOnce()).resolves.toMatchObject({ ok: false });
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({ err: expect.any(Error) }),
-      expect.stringContaining('Snapshot cycle failed')
+      expect.stringContaining('Local snapshot failed')
     );
   });
 
@@ -185,10 +193,11 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap' },
       backupFn,
-      fsOps
+      fsOps,
+      okVerify
     );
 
-    await expect(worker.snapshotOnce()).resolves.toBeUndefined();
+    await expect(worker.snapshotOnce()).resolves.toMatchObject({ ok: false });
     expect(backupFn).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalled();
   });
@@ -217,10 +226,11 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap', retentionCount: 2 },
       backupFn,
-      fsOps
+      fsOps,
+      okVerify
     );
 
-    await expect(worker.snapshotOnce()).resolves.toBeUndefined();
+    await expect(worker.snapshotOnce()).resolves.toMatchObject({ ok: true });
     // 3 existing + 1 new = 4, retention 2 => attempts to prune 2 oldest; one fails (2026-01-01,
     // still present), the other (2026-01-02) succeeds despite the first failure.
     expect(fsOps.files).toContain('gw-snap-2026-01-01T00-00-00-000Z.db');
@@ -238,7 +248,8 @@ describe('SnapshotWorker', () => {
         logger,
         { snapshotDir: '/data/snapshots', intervalMs: 1000 },
         backupFn,
-        fsOps
+        fsOps,
+        okVerify
       );
 
       worker.start();
