@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { parseDemoMailAllowlist } from '@pos/contracts';
 import { z } from 'zod';
+import { assertNoStagingSettingsInProduction } from './production-guard';
 
 const proxyIdentityAppSchema = z
   .object({
@@ -230,9 +231,16 @@ export interface EnvConfig {
   FCM_SERVER_KEY?: string;
   CRASH_REPORTING_ENABLED?: string;
   DEMO_MAIL_ALLOWLIST?: string;
+  // Read only by assertNoStagingSettingsInProduction (production-guard.ts).
+  NODE_ENV?: string;
+  DEMO_ADMIN_TOKEN?: string;
 }
 
 export function parseConfig(env: EnvConfig): AppConfig {
+  // First, before anything is parsed or logged: a production process must not get this far with
+  // staging or demo settings, and the error has to name them, not a zod path.
+  assertNoStagingSettingsInProduction(env);
+
   const demoMail = parseDemoMailAllowlist(env.DEMO_MAIL_ALLOWLIST);
   if (demoMail.problem) new Logger('Config').error(demoMail.problem);
 
