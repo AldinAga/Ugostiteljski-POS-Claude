@@ -72,6 +72,23 @@ describe('licence status poll', () => {
     stop();
   });
 
+  it('a remembered lock at start asks the server at once, not after one interval', () => {
+    setLicenceLock('licence_blocked');
+    const stop = start();
+    expect(poll).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('a remembered lock at start in the background waits for the foreground', () => {
+    setLicenceLock('licence_blocked');
+    fg = false;
+    const stop = start();
+    expect(poll).not.toHaveBeenCalled();
+    toggleFg(true);
+    expect(poll).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it('a failed poll is swallowed and the lock stays', async () => {
     poll.mockImplementation(async () => {
       throw new Error('offline');

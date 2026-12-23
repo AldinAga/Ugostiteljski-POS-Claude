@@ -17,6 +17,8 @@ vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: 
 let currentUser: { tenantId: string; id: string } | null = null;
 vi.mock('../stores/AuthContext', () => ({ useAuth: () => ({ user: currentUser }) }));
 
+vi.mock('../licence/checkLicenceStatus', () => ({ checkLicenceStatus: async () => undefined }));
+
 import { useResource } from './useResource';
 import { licenseResourceKey, type LicenseStatus } from '../utils/license';
 import { __setSnapshotStorage, clearSnapshots, writeSnapshot } from '../utils/snapshotCache';
