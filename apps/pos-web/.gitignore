@@ -6,6 +6,7 @@ playwright-report
 test-results
 blob-report
 .playwright
+e2e/.blocked-dist
 .env
 .env.local
 .env.*.local
