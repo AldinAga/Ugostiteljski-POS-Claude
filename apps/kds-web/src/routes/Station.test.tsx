@@ -293,3 +293,46 @@ describe('Station', () => {
     expect(screen.queryByRole('main')).toBeNull();
   });
 });
+
+describe('Station counters and held items (site-gateway #442)', () => {
+  beforeEach(() => {
+    useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
+  });
+
+  it('counts neither a held item nor an order that only hosts held items', () => {
+    const base = { productName: 'Jelo', modifiers: [], elapsedSeconds: 5, slaState: 'ok' };
+    const heldItem = { ...base, status: 'cancelled', offBoard: true, syncFailed: true };
+    const orderOf = (orderId: string, orderNumber: string, items: unknown[]) => ({
+      orderId,
+      orderNumber,
+      status: 'sent',
+      type: 'normal',
+      elapsedSeconds: 5,
+      slaState: 'ok',
+      items,
+      readyItems: [],
+    });
+    useKDSStore.setState({
+      orders: [
+        orderOf('host', '1', [{ ...heldItem, id: 'h1', syncFailedReason: 'item_cancelled' }]),
+        orderOf('live', '2', [
+          { ...base, id: 'l1', status: 'sent' },
+          { ...heldItem, id: 'h2', syncFailedReason: 'unknown' },
+          // Cancelled without the flag (an older gateway): still no work.
+          { ...base, id: 'c1', status: 'cancelled' },
+        ]),
+      ],
+      isConnected: true,
+      lastUpdatedAt: Date.now(),
+      licenceLocked: null,
+      readFailed: false,
+      cachedAt: null,
+    } as never);
+    renderStation();
+    // Both cards stay on screen; only the counters leave the held ones out.
+    expect(screen.getByText('#1')).toBeInTheDocument();
+    expect(screen.getByText('#2')).toBeInTheDocument();
+    expect(screen.getByText(/Narudžbe:/)).toHaveTextContent('Narudžbe: 1');
+    expect(screen.getByText(/Stavke:/)).toHaveTextContent('Stavke: 1');
+  });
+});

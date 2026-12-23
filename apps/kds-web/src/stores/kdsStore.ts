@@ -1,5 +1,12 @@
 import { create } from 'zustand';
-import { BoardOrder, BoardResponse, BumpResponse, BumpTarget, ItemStatus } from '@/types/kds';
+import {
+  BoardItem,
+  BoardOrder,
+  BoardResponse,
+  BumpResponse,
+  BumpTarget,
+  ItemStatus,
+} from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
 import { useAuthStore } from '@/stores/authStore';
@@ -120,6 +127,28 @@ function sortOrders(orders: BoardOrder[]): BoardOrder[] {
 export const QUEUED_BUMP_HOLD_MS = 10 * 60_000;
 
 const STATUS_RANK: Record<ItemStatus, number> = { sent: 0, preparing: 1, ready: 2 };
+
+/** An item the cloud cancelled that the gateway holds on the board (#442): shown, never live work. */
+export function isHeldItem(item: BoardItem): boolean {
+  return item.offBoard === true || item.status === 'cancelled';
+}
+
+/**
+ * The gateway added this order only to host items the cloud cancelled (#442): its status and age
+ * are the last known ones, not live work. An empty order is not one of these.
+ */
+export function hostsOnlyHeldItems(order: BoardOrder): boolean {
+  return (
+    order.items.length > 0 && order.items.every(isHeldItem) && (order.readyItems ?? []).length === 0
+  );
+}
+
+/** The gateway holds this item for one reason only: the cloud cancelled it, so a bump is refused. */
+function itemCancelled(err: unknown): boolean {
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 409 && res.data?.code === 'KDS_ITEM_CANCELLED';
+}
 
 /** The status a gateway `noop` reports, if it is one the board can show. */
 function noopStatus(status: unknown): BumpTarget | null {
@@ -282,14 +311,19 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       const queued = queuedBumps[i.id];
       if (
         queued &&
-        (i.syncFailed || (!i.pendingSync && STATUS_RANK[i.status] >= STATUS_RANK[queued.to]))
+        (i.status === 'cancelled' ||
+          i.syncFailed ||
+          (!i.pendingSync && STATUS_RANK[i.status] >= STATUS_RANK[queued.to]))
       )
         delete queuedBumps[i.id];
     }
     const orders = board.orders.map((o) => ({
       ...o,
       items: o.items.map((i) => {
-        let item = i;
+        // A held item is never shown with a live status, whatever tap is still in flight.
+        if (i.offBoard || i.status === 'cancelled') return i;
+        // The guard above leaves a live status; TS narrows i.status but not i itself.
+        let item = i as BoardItem & { status: ItemStatus };
         const queued = queuedBumps[i.id];
         // Held over an older status: say it still waits for the cloud, never show it as confirmed.
         if (queued && STATUS_RANK[i.status] < STATUS_RANK[queued.to])
@@ -304,12 +338,14 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     }));
     const sorted = sortOrders(orders);
 
-    const prevOrderIds = new Set(prev.orders.map((o) => o.orderId));
-    const newOrderIds = new Set(sorted.map((o) => o.orderId));
+    // A host order of cancelled items is no new work: no sound, no "Nova porudžbina".
+    const live = (list: BoardOrder[]) => list.filter((o) => !hostsOnlyHeldItems(o));
+    const prevOrderIds = new Set(live(prev.orders).map((o) => o.orderId));
+    const newOrderIds = new Set(live(sorted).map((o) => o.orderId));
 
     // Novi (pridošli) order → signal za zvuk (radi u UI sloju).
     const incoming: BoardOrder[] = [];
-    for (const order of sorted) {
+    for (const order of live(sorted)) {
       if (!prevOrderIds.has(order.orderId)) incoming.push(order);
     }
     const removedCount = [...prevOrderIds].filter((id) => !newOrderIds.has(id)).length;
@@ -346,7 +382,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // Pronađi stavku i njen trenutni status.
     const order = state.orders.find((o) => o.orderId === orderId);
     const item = order?.items.find((i) => i.id === itemId);
-    if (!order || !item) return;
+    // A held item has no bump: the gateway answers 409 KDS_ITEM_CANCELLED anyway.
+    if (!order || !item || item.offBoard || item.status === 'cancelled') return;
     if (item.status === toStatus) return;
     if (state.bumpingIds.includes(itemId)) return;
 
@@ -378,6 +415,33 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
           ...finishBump(s, itemId),
           boardRefreshSeq: s.boardRefreshSeq + 1,
           bumpOutcomeUnknownAt: Date.now(),
+        }));
+        return;
+      }
+      if (itemCancelled(err)) {
+        // Not an outage: the cloud cancelled the item. Show it the way the next board will (#442).
+        logger.warn('Stavka je otkazana u oblaku', { itemId, toStatus });
+        set((s) => ({
+          ...finishBump(s, itemId),
+          orders: s.orders.map((o) =>
+            o.orderId === orderId
+              ? {
+                  ...o,
+                  items: o.items.map((i) =>
+                    i.id === itemId
+                      ? {
+                          ...i,
+                          status: 'cancelled' as const,
+                          offBoard: true,
+                          syncFailed: true,
+                          syncFailedReason: 'item_cancelled',
+                          pendingSync: false,
+                        }
+                      : i
+                  ),
+                }
+              : o
+          ),
         }));
         return;
       }
