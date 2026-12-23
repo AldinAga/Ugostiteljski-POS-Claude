@@ -37,7 +37,12 @@ export function licenceLockOf(error: unknown): LicenceLock | null {
   if (!response) return null;
   const data =
     response.data && typeof response.data === 'object'
-      ? (response.data as { code?: unknown; reason?: unknown; error?: unknown })
+      ? (response.data as {
+          code?: unknown;
+          reason?: unknown;
+          reasonCode?: unknown;
+          error?: unknown;
+        })
       : {};
 
   if (response.status === 402) {
@@ -49,10 +54,39 @@ export function licenceLockOf(error: unknown): LicenceLock | null {
   }
   // 423 is also what other gateway refusals could use; only the hard lock's own body counts.
   if (response.status === 423 && data.error === 'Locked') {
-    return { source: 'gateway', code: 'licence_blocked', reason: null };
+    return { source: 'gateway', ...gatewayVerdict(data.reasonCode) };
   }
   return null;
 }
+
+/**
+ * The hard lock's `reasonCode` (apps/site-gateway/src/components/hard-lock.ts) as code + reason.
+ * Only these exact values are read; the gateway's free-text `reason`, `requestedAction` and
+ * `allowlistedActions` are internal and never shown. Anything else, including a clock-rollback or
+ * an offline-parent code, stays a plain block: the cashier is not told more than we know.
+ * A cancelled subscription carries ENTITLEMENT_EXPIRED too, so that code reads as "expired".
+ */
+function gatewayVerdict(reasonCode: unknown): Pick<LicenceLock, 'code' | 'reason'> {
+  switch (reasonCode) {
+    case 'ENTITLEMENT_SUSPENDED':
+      return { code: 'licence_blocked', reason: 'suspended' };
+    case 'INSTALLATION_REVOKED':
+      return { code: 'licence_blocked', reason: 'revoked' };
+    case 'ENTITLEMENT_EXPIRED':
+      return { code: 'subscription_expired', reason: 'expired' };
+    case 'ENTITLEMENT_MISSING':
+      return { code: 'no_entitlement', reason: null };
+    default:
+      return { code: 'licence_blocked', reason: null };
+  }
+}
+
+/** Why a blocked licence is blocked, when the cloud or gateway said so. Owner-facing wording. */
+const BLOCKED_BY: Readonly<Record<string, string>> = {
+  suspended: 'pretplata je suspendovana',
+  cancelled: 'pretplata je otkazana',
+  revoked: 'ova kasa je opozvana',
+};
 
 /** What the lock leaves open and closed, said once after the headline. */
 const CONSEQUENCE =
@@ -66,7 +100,10 @@ export function licenceLockMessage(lock: LicenceLock): string {
   } else if (lock.code === 'no_entitlement') {
     headline = 'Ovaj restoran nema aktivnu licencu. Obratite se menadžeru.';
   } else {
-    headline = 'Licenca je blokirana. Obratite se menadžeru.';
+    const why = lock.reason ? BLOCKED_BY[lock.reason] : undefined;
+    headline = why
+      ? `Licenca je blokirana: ${why}. Pozovite vlasnika.`
+      : 'Licenca je blokirana. Obratite se menadžeru.';
   }
   return `${headline} ${CONSEQUENCE}`;
 }
