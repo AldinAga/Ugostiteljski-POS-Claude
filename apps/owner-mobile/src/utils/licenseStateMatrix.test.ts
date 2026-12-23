@@ -117,7 +117,7 @@ describe('VALID x context: cached is never green', () => {
     expect(v.active).toBe(false);
     expect(v.unconfirmed).toBe(true);
     expect(v.statusLabel).toBe('Licenca je aktivna (poslednja provera danas, nije potvrđeno)');
-    expect(v.expiryText).toBe('');
+    expect(v.expiryText).toBe('Važi do 18.02.2027. (nepotvrđeno)');
   });
   it('phone clock behind the fetch: not active, cannot be confirmed', () => {
     const v = buildLicenseView(status({}), NOW, CONTEXTS['phone clock behind the fetch']);
