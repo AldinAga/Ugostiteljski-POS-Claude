@@ -18,6 +18,11 @@ const BASE_URL = process.env.E2E_BASE_URL ?? `http://${HOST}:${PORT}`;
 const GATEWAY_PORT = Number(process.env.E2E_GATEWAY_PORT ?? PORT + 1);
 const GATEWAY_BUILD_BASE_URL = `http://${HOST}:${GATEWAY_PORT}`;
 const GATEWAY_BUILD_SPECS = /(pairing-code|pin-login|adopt-origin|shared-origin).spec.ts$/;
+// The till under a blocked licence runs against a REAL site gateway (no page.route fakes), started
+// by e2e/support/start-blocked-harness.mjs; see e2e/tests/blocked-licence.spec.ts.
+const BLOCKED_GATEWAY_PORT = Number(process.env.BLOCKED_E2E_GATEWAY_PORT ?? 3180);
+const BLOCKED_BASE_URL = `http://${HOST}:${BLOCKED_GATEWAY_PORT}`;
+const BLOCKED_SPECS = /blocked-licence.spec.ts$/;
 
 export default defineConfig({
   testDir: './e2e/tests',
@@ -49,13 +54,21 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: GATEWAY_BUILD_SPECS,
+      testIgnore: [GATEWAY_BUILD_SPECS, BLOCKED_SPECS],
       use: { ...devices['Desktop Chrome'] },
     },
     {
       name: 'gateway-build',
       testMatch: GATEWAY_BUILD_SPECS,
       use: { ...devices['Desktop Chrome'], baseURL: GATEWAY_BUILD_BASE_URL },
+    },
+    {
+      name: 'blocked-licence',
+      testMatch: BLOCKED_SPECS,
+      // One shared gateway with one open bill: the tests run one after another.
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], baseURL: BLOCKED_BASE_URL },
     },
   ],
 
@@ -110,6 +123,20 @@ export default defineConfig({
       stderr: 'pipe',
       env: {
         VITE_SERVED_BY_GATEWAY: '1',
+      },
+    },
+    {
+      // pos-web build + a real site gateway (hard lock, orders, fiscal, cloud proxy) + a tiny fake
+      // cloud. Control endpoint: POST <cloud port>/__ctl/lock?mode=open|suspended|cancelled|...
+      command: 'node e2e/support/start-blocked-harness.mjs',
+      url: `${BLOCKED_BASE_URL}/kasa/`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 240_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: {
+        BLOCKED_E2E_GATEWAY_PORT: String(BLOCKED_GATEWAY_PORT),
+        BLOCKED_E2E_CLOUD_PORT: String(BLOCKED_GATEWAY_PORT + 1),
       },
     },
   ],
