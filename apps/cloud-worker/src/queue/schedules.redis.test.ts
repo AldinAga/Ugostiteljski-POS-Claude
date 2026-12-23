@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import IORedis from 'ioredis';
 import { Queue } from 'bullmq';
@@ -5,16 +6,13 @@ import { registerSchedule } from './schedules.js';
 
 /**
  * Real-Redis tier for the schedule helper. The mocked spec (schedules.test.ts) proves the call
- * order; this one proves what BullMQ does with it: a legacy `add({ repeat })` entry is removed
- * together with its delayed job, a scheduler takes its place with the right name, data and retry
- * options, and registering again on the next start does not duplicate it.
+ * order; this one proves what BullMQ does with it: a stale md5-named scheduler is removed together
+ * with its delayed job, a scheduler takes its place with the right name, data and retry options,
+ * and registering again on the next start does not duplicate it.
  *
  * Same shape as notification-worker.redis.test.ts: skip cleanly when Redis is unreachable. CI
  * runs it only where a Redis service and REDIS_URL exist, so a green run elsewhere proves nothing
  * about this file; check that it reports as run, not skipped.
- *
- * The legacy seeding below uses the BullMQ 5 `repeat` option, which BullMQ 6 removed. The BullMQ 6
- * pull request drops the seeding step and keeps the scheduler assertions.
  */
 
 const REDIS_URL = process.env.REDIS_URL ?? 'redis://localhost:6379';
@@ -72,21 +70,21 @@ function skipUnlessRedis(ctx: { skip: () => void }): boolean {
 }
 
 describe('registerSchedule against a real Redis', () => {
-  it('replaces a legacy repeat and its delayed job with one scheduler, on every restart', async (ctx) => {
+  it('replaces a stale md5 scheduler and its delayed job with one scheduler, on every restart', async (ctx) => {
     if (!skipUnlessRedis(ctx) || !queue) return;
 
-    await queue.add(JOB_NAME, DATA, {
-      repeat: { pattern: '0 3 * * *' },
-      jobId: 'crash-report-prune-daily',
-    });
-    // add() stores the md5 form. Seed the older concatenated form by hand too (an entry in the
-    // repeat set with no metadata hash), since a Redis that predates the md5 keys can hold it.
-    await connection?.zadd(
-      `bull:${QUEUE_NAME}:repeat`,
-      Date.now() + 86_400_000,
-      `${JOB_NAME}:old-concat-id:::0 4 * * *`
+    // What BullMQ 5 left behind for a legacy md5 repeat once a worker picked it up: a scheduler
+    // named by the hash, with its own delayed job. BullMQ 6 cannot create a legacy repeat, so this
+    // is seeded as the scheduler it became.
+    const staleKey = createHash('md5')
+      .update(`${JOB_NAME}:crash-report-prune-daily:::0 3 * * *`)
+      .digest('hex');
+    await queue.upsertJobScheduler(
+      staleKey,
+      { pattern: '0 3 * * *' },
+      { name: JOB_NAME, data: DATA }
     );
-    expect(await queue.getRepeatableJobs()).toHaveLength(2);
+    expect(await queue.getJobSchedulers()).toHaveLength(1);
     expect(await queue.getDelayedCount()).toBe(1);
 
     const spec = {
@@ -98,8 +96,7 @@ describe('registerSchedule against a real Redis', () => {
     await registerSchedule(queue, spec);
     await registerSchedule(queue, spec);
 
-    // Exactly one entry in the shared repeat set, and it is the scheduler, not a legacy repeat.
-    expect(await queue.getRepeatableJobs()).toHaveLength(1);
+    // Exactly one scheduler, and it is ours, not the stale md5 one.
     const schedulers = await queue.getJobSchedulers();
     expect(schedulers).toHaveLength(1);
     expect(schedulers[0]).toMatchObject({

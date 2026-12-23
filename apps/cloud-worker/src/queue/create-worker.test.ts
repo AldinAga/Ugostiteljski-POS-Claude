@@ -12,7 +12,6 @@ const h = vi.hoisted(() => ({
     name: string;
     close: ReturnType<typeof vi.fn>;
     removeJobScheduler: ReturnType<typeof vi.fn>;
-    removeRepeatableByKey: ReturnType<typeof vi.fn>;
     getDelayed: ReturnType<typeof vi.fn>;
   }>,
   workerClose: vi.fn(async () => undefined),
@@ -24,7 +23,6 @@ vi.mock('bullmq', () => ({
     name: string;
     close = vi.fn(async () => undefined);
     removeJobScheduler = vi.fn(async () => true);
-    removeRepeatableByKey = vi.fn(async () => true);
     getDelayed = vi.fn(async () => []);
     constructor(name: string) {
       this.name = name;
@@ -64,11 +62,11 @@ const process = vi.fn(async () => 'done');
 const processor = { process } as unknown as Parameters<typeof createWorker>[1];
 const known = new Set(['our-scheduler']);
 
-function job(repeatJobKey?: string, repeat?: unknown) {
+function job(repeatJobKey?: string) {
   return {
     name: 'tick',
     repeatJobKey,
-    opts: { repeat },
+    opts: {},
     attemptsMade: 0,
     data: {
       type: 'tick',
@@ -117,7 +115,6 @@ describe('createWorker with schedulerIds', () => {
     expect(process).not.toHaveBeenCalled();
     expect(result).toMatchObject({ success: true, skipped: expect.any(String) });
     expect(h.queues[0]!.removeJobScheduler).toHaveBeenCalledWith(stale);
-    expect(h.queues[0]!.removeRepeatableByKey).toHaveBeenCalledWith(stale);
   });
 
   it('runs a scheduler it does not know by name and never deletes its schedule', async () => {
@@ -127,7 +124,6 @@ describe('createWorker with schedulerIds', () => {
 
     expect(process).toHaveBeenCalledTimes(1);
     expect(h.queues[0]!.removeJobScheduler).not.toHaveBeenCalled();
-    expect(h.queues[0]!.removeRepeatableByKey).not.toHaveBeenCalled();
   });
 
   it('throws when the guard cannot reach Redis, so the job is retried and not run', async () => {
