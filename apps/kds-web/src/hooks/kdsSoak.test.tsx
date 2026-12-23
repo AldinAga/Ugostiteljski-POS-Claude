@@ -21,6 +21,7 @@ vi.mock('@/utils/sound', () => ({
   playNewOrderSound: vi.fn(),
   playAlertSound: vi.fn(),
   installAudioUnlock: vi.fn(() => () => undefined),
+  isAudioLocked: vi.fn(() => false),
 }));
 
 class FakeWebSocket {
