@@ -15,6 +15,11 @@ describe('assertProductionConfig', () => {
     expect(() => assertProductionConfig(prod(good))).not.toThrow();
     expect(() => assertProductionConfig(prod(good + '/'))).not.toThrow();
   });
+  it('velika slova i jedna završna tačka (FQDN) se normalizuju i prihvataju', () => {
+    expect(() => assertProductionConfig(prod('https://API-POS.Ald1n.COM/api/v1'))).not.toThrow();
+    expect(() => assertProductionConfig(prod('https://api-pos.ald1n.com./api/v1'))).not.toThrow();
+    expect(() => assertProductionConfig(prod('https://ald1n.com/api/v1'))).not.toThrow();
+  });
   it.each([
     ['http', 'http://api-pos.ald1n.com/api/v1'],
     ['localhost', 'https://localhost:3000/api/v1'],
@@ -26,6 +31,21 @@ describe('assertProductionConfig', () => {
     ['ngrok', 'https://abc.ngrok-free.app/api/v1'],
     ['dev host', 'https://api.dev.ald1n.com/api/v1'],
     ['staging host', 'https://staging.ald1n.com/api/v1'],
+    ['tuđ domen ugostiteljskipos', 'https://api.ugostiteljskipos.com/api/v1'],
+    ['sufiks bez granice labela', 'https://evilald1n.com/api/v1'],
+    ['ald1n.com kao prefiks tuđeg domena', 'https://ald1n.com.evil.tld/api/v1'],
+    ['userinfo', 'https://api-pos.ald1n.com@evil.tld/api/v1'],
+    ['port kao prefiks tuđeg hosta', 'https://ald1n.com:443.evil/api/v1'],
+    ['api-dev', 'https://api-dev.ald1n.com/api/v1'],
+    ['api-staging', 'https://api-staging.ald1n.com/api/v1'],
+    ['dev-api', 'https://dev-api.ald1n.com/api/v1'],
+    ['staging-api', 'https://staging-api.ald1n.com/api/v1'],
+    ['api-test', 'https://api-test.ald1n.com/api/v1'],
+    ['demo poddomen', 'https://demo.ald1n.com/api/v1'],
+    ['localhost sa tačkom', 'https://localhost./api/v1'],
+    ['tuđi cloud-api', 'https://cloud-api.example.com/api/v1'],
+    ['IDN homoglif (kirilično a)', 'https://\u0430pi-pos.ald1n.com/api/v1'],
+    ['dve završne tačke', 'https://api-pos.ald1n.com../api/v1'],
     ['pogrešna putanja', 'https://api-pos.ald1n.com/'],
     ['query', 'https://api-pos.ald1n.com/api/v1?x=1'],
     ['nije URL', 'api-pos'],
