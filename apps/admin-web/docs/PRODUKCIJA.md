@@ -73,6 +73,11 @@ Brana proverava okruženje pri startu i ne vidi zamrznutu vrednost, zato build a
 2. Staging compose ima `ADMIN_WEB_ALLOW_INSECURE_STAGING=true`; bez njega `http://cloud-api:3000` pada.
 3. Build arg `CLOUD_API_INTERNAL_URL` je isti kao runtime env.
 4. Kontejner je `healthy` posle starta; log nema `refuses to start`, a na stagingu ima upozorenje o prekidaču.
-5. Namerno pokvaren env (npr. prazan `PROXY_IDENTITY_ADMIN_WEB`) daje pad kontejnera i listu u logu.
+5. Namerno pokvaren env (npr. prazan `PROXY_IDENTITY_ADMIN_WEB`) daje listu u logu. Next pri tome poziva `process.exit(1)`
+   (izvor: `next/dist/server/lib/start-server.js`, hvata grešku iz `prepare()` koji čeka `register()`), ali compose ima
+   `restart: unless-stopped`, pa se vidi petlja restartovanja koja nikad ne postane `healthy`, ne jedan izlaz.
+6. UPOZORENJE: `infrastructure/production/docker-compose.yml` postavlja za admin-web `NODE_ENV=production` i
+   `CLOUD_API_INTERNAL_URL=http://api-gw:8080`. Brana to odbija (http). Pre produkcijskog deploy-a odlučiti:
+   https adresa ili poseban prekidač.
 
 Napomena: ovaj dokument nije proveren na živom pos.ald1n.com; koraci su izvedeni iz koda.

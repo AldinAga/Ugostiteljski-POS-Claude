@@ -3,7 +3,7 @@ type Env = Record<string, string | undefined>;
 
 const LOCAL_HOST = /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1?\]?)$/i;
 const PLACEHOLDER =
-  /^(changeme|change-me|dev|test|example|secret|password|xxx+|todo|e2e-local-only)$|changeme|^<.*>$/i;
+  /^(changeme|change-me|dev|test|example|secret|password|xxx+|todo|e2e-local-only)$|change[-_]?me|replace[-_]?me|your[-_]|^<.*>$/i;
 // Cloudflare dummy keys: 1x.../2x.../3x... followed by zeros and AA/AB/FF.
 const TURNSTILE_TEST = /^[123]x0{10,}[0-9A-Za-z]*$/;
 const SECRETS = ['PROXY_IDENTITY_ADMIN_WEB'];

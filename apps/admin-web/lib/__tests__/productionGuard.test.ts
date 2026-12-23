@@ -53,6 +53,20 @@ describe('assertProductionConfig', () => {
     expect(msg(extra)).toContain(name);
   });
 
+  it.each([
+    'change_me_admin_web_proxy_identity',
+    'change-me',
+    'changeme',
+    'CHANGE_ME_x',
+    'prefix-Change-Me-suffix',
+    'replace_me_now',
+    'your_secret_here',
+    'todo',
+    '<paste-here>',
+  ])('rejects placeholder secret %s', (v) => {
+    expect(msg({ PROXY_IDENTITY_ADMIN_WEB: v })).toContain('PROXY_IDENTITY_ADMIN_WEB');
+  });
+
   it('reports everything at once', () => {
     const m = msg({
       CLOUD_API_INTERNAL_URL: undefined,
