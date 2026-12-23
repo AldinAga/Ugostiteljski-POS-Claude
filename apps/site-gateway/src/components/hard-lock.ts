@@ -3,6 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { DEFAULT_HARD_LOCK_ACTIONS, type Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
+import { judgeKdsLicence } from './kds/kds-licence-gate.js';
+import { plainExpiryField } from './lock-body.js';
 
 export interface HardLockConfig {
   allowlistedActions: string[];
@@ -43,6 +45,13 @@ export interface HardLockState {
    * means false: consumers fail closed.
    */
   plainExpiry?: boolean;
+  /**
+   * True when the reason shown is CLOCK_TAMPER_SUSPECTED but the licence underneath is blocked
+   * (suspended, cancelled; a revoked installation keeps its own reason). The clock reason wins as
+   * the reason, but a rolled-back clock must not open the reads of a blocked licence. Absent means
+   * false; it is never set while unlocked.
+   */
+  underlyingBlocked?: boolean;
 }
 
 /** What the hard lock reads: the licence, verified offline on every evaluation. */
@@ -281,6 +290,89 @@ function allowlistedRouteAction(method: string, path: string | null): string | u
 }
 
 /**
+ * A BLOCKED lock: suspended, revoked or cancelled. A plain term expiry is not (reads stay open),
+ * and neither is a missing activation or a suspected clock rollback (not part of the owner's
+ * decision; they keep today's behaviour). An ENTITLEMENT_EXPIRED the lock did not mark as a plain
+ * expiry counts as blocked: cancelled carries that code, and an absent marker fails closed, as
+ * judgeKdsLicence does.
+ */
+export function isBlockedLock(
+  state: Pick<HardLockState, 'isLocked' | 'reasonCode' | 'plainExpiry' | 'underlyingBlocked'>
+): boolean {
+  if (!state.isLocked) return false;
+  if (state.underlyingBlocked === true) return true;
+  if (state.reasonCode === 'ENTITLEMENT_SUSPENDED' || state.reasonCode === 'INSTALLATION_REVOKED') {
+    return true;
+  }
+  return state.reasonCode === 'ENTITLEMENT_EXPIRED' && state.plainExpiry !== true;
+}
+
+/**
+ * The only GETs a BLOCKED gateway answers (exact anchored pathnames, never a prefix of an API):
+ *  - view, pay and close an already open bill: the gateway's own bill, payment, fiscal and
+ *    printer reads, and the three cloud reads behind them (cash session for a cash payment, the
+ *    table's cloud bills so a QR bill can be adopted, who is logged in);
+ *  - licence, lock state, pairing handshake and health (the same paths EXEMPT_ROUTES opens);
+ *  - the till and kitchen bundles, the operator pages and the fonts: public files with no data,
+ *    and without them the till could not even show why it is locked.
+ * Everything else, including every route not listed here, is refused with 423 (fail closed).
+ * Menu, floor plan, reports, history, the recent-receipts list, operator sync and config reads and
+ * the kitchen board are deliberately absent.
+ */
+const BLOCKED_READ_ROUTES: ReadonlyArray<{
+  path: RegExp;
+  query?: (q: URLSearchParams) => boolean;
+}> = [
+  { path: /^\/orders\/open$/ },
+  { path: /^\/orders\/[^/]+\/local$/ },
+  { path: /^\/orders\/[^/]+\/payments$/ },
+  { path: /^\/fiscal\/invoices\/[^/]+$/ },
+  // Without orderId this is the recent-receipts list (history), which stays locked.
+  { path: /^\/fiscal\/invoices$/, query: (q) => (q.get('orderId') ?? '') !== '' },
+  { path: /^\/fiscal\/profiles$/ },
+  { path: /^\/printers$/ },
+  { path: /^\/print\/jobs\/[^/]+$/ },
+  { path: /^\/api\/backend\/payments\/cash-sessions$/ },
+  { path: /^\/api\/backend\/orders$/ },
+  { path: /^\/api\/backend\/auth\/me$/ },
+  // The floor plan, to reach the table of an open bill; the till resolves its location first.
+  // Exact lists only: the per-id reads and the menu stay locked.
+  { path: /^\/api\/backend\/tables$/ },
+  { path: /^\/api\/backend\/areas$/ },
+  { path: /^\/api\/backend\/locations$/ },
+  { path: /^\/api\/backend\/licence\/status$/ },
+  { path: /^\/hard-lock\/status$/ },
+  { path: /^\/api\/hard-lock\/status$/ },
+  { path: /^\/api\/entitlement\/status$/ },
+  { path: /^\/api\/setup-status$/ },
+  { path: /^\/api\/cloud-link$/ },
+  { path: /^\/api\/device$/ },
+  // Which device a legacy shared credential belongs to; the till asks before it can pay.
+  { path: /^\/api\/pairing\/self$/ },
+  { path: /^\/api\/pairing\/requests(\/[^/]+)?$/ },
+  { path: /^\/(admin|admin\/app\.js|setup\.js|to-top\.js|nalepnica|nalepnica\.js)?$/ },
+  { path: /^\/fonts\/[^/]+\.woff2$/ },
+  { path: /^\/(kasa|kuhinja)(\/.*)?$/ },
+];
+
+/** The kitchen's cloud routes (board, expo, stations, items) and its socket. */
+function isKdsPath(path: string | null): boolean {
+  return path !== null && /^\/(api\/backend|ws)\/kds(\/|$)/.test(path);
+}
+
+/** True when a BLOCKED gateway may still answer this GET/HEAD url (path and, where listed, query). */
+export function isBlockedReadAllowed(url: string): boolean {
+  const path = cleanPathname(url);
+  if (path === null) return false;
+  if (isExemptRoute('GET', path)) return true;
+  const entry = BLOCKED_READ_ROUTES.find((r) => r.path.test(path));
+  if (!entry) return false;
+  if (!entry.query) return true;
+  const queryAt = url.indexOf('?');
+  return entry.query(new URLSearchParams(queryAt === -1 ? '' : url.slice(queryAt + 1)));
+}
+
+/**
  * The pathname of a request URL, or null when it is ambiguous. Fastify and an attacker can
  * read '/a/../pairing', '//pairing' or '/%70airing' differently, so anything with dot segments,
  * empty segments, backslashes, percent-escapes, ';' (path parameters) or '#' is treated as
@@ -327,7 +419,8 @@ function formatDate(iso: string | null): string {
  * - licence EXPIRED -> ENTITLEMENT_EXPIRED (ENTITLEMENT_SUSPENDED for a suspended subscription)
  * - VALID or GRACE -> unlocked (grace is the parent's own promise to keep working)
  * The allow-list (closing a bill, printing the receipt, login, licence refresh, status, health)
- * keeps working in every locked state; reads remain allowed. The reason codes are the ones the
+ * keeps working in every locked state. Reads remain allowed too, except under a BLOCKED lock
+ * (suspended, revoked, cancelled; isBlockedLock), where only BLOCKED_READ_ROUTES pass. The reason codes are the ones the
  * till already knows; INSTALLATION_REVOKED is the only new one.
  */
 export class HardLockManager {
@@ -599,6 +692,37 @@ export class HardLockManager {
     this.lastUnlockedWriteMono = mono;
   }
 
+  /**
+   * What the lock would be without the clock reason: classify() puts a suspected rollback before
+   * the licence verdict, so a suspended or cancelled licence under a rolled-back clock shows only
+   * CLOCK_TAMPER_SUSPECTED. Its reads must stay locked, so the verdict underneath is asked again.
+   * A licence the SDK itself could not verify (INVALID, including its own clock_rollback) has no
+   * subscription status to read and counts as not blocked, as a clean clock tamper always did.
+   */
+  private blockedUnderClock(licence: LicenceSnapshot): boolean {
+    const base = this.classify(licence, false);
+    if (
+      isBlockedLock({
+        ...base,
+        plainExpiry:
+          base.reasonCode === 'ENTITLEMENT_EXPIRED' &&
+          PLAIN_EXPIRY_STATUSES.includes(licence.subscriptionStatus ?? ''),
+      })
+    ) {
+      return true;
+    }
+    // The SDK refused the licence because the clock was set back (INVALID/clock_rollback, more than
+    // ~10 minutes) and dropped its status. The last signed status of the stored licence still says
+    // whether it was suspended or cancelled; only that signed evidence locks. Anything else
+    // (active, a plain expiry, unknown, nothing stored) stays as it was: not blocked.
+    return (
+      licence.state === 'INVALID' &&
+      licence.reason === 'clock_rollback' &&
+      (licence.lastSignedSubscriptionStatus === 'suspended' ||
+        licence.lastSignedSubscriptionStatus === 'cancelled')
+    );
+  }
+
   async getHardLockState(): Promise<HardLockState> {
     const now = Date.now();
 
@@ -646,6 +770,9 @@ export class HardLockManager {
         isLocked &&
         reasonCode === 'ENTITLEMENT_EXPIRED' &&
         PLAIN_EXPIRY_STATUSES.includes(licence.subscriptionStatus ?? ''),
+      ...(isLocked && reasonCode === 'CLOCK_TAMPER_SUSPECTED' && this.blockedUnderClock(licence)
+        ? { underlyingBlocked: true }
+        : {}),
     };
 
     // The 30 s timer evaluates continuously, so log a lock when it appears, when its reason
@@ -730,7 +857,27 @@ export class HardLockManager {
     }
   ): Promise<void> {
     const method = request.method?.toUpperCase() ?? 'GET';
-    if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    // A CORS preflight carries no data and must work so the till can show the refusal.
+    if (method === 'OPTIONS') return;
+    if (method === 'GET' || method === 'HEAD') {
+      // Reads are open under a plain expiry (and unlocked), as always. Only a BLOCKED licence
+      // locks them, apart from the list above. The list is checked first so those calls never
+      // wait for an evaluation.
+      if (isBlockedReadAllowed(request.url ?? '')) return;
+      const readState = await this.getHardLockState();
+      if (!isBlockedLock(readState)) return;
+      // Every KDS read (the local board, the expo and station reads the proxy forwards, the
+      // socket) answers as the kitchen gate does: kds-web tells a blocked board from an expired one
+      // by the KDS_LICENCE_LOCKED body, and the generic body under ENTITLEMENT_EXPIRED (a
+      // cancelled subscription) would read as a soft expiry.
+      if (isKdsPath(cleanPathname(request.url ?? ''))) {
+        const verdict = judgeKdsLicence(readState, { kind: 'read' });
+        if (!verdict.allow) {
+          reply.code(verdict.status).send(verdict.body);
+          return;
+        }
+      }
+      this.refuse(reply, readState, 'unmapped_route');
       return;
     }
 
@@ -758,13 +905,22 @@ export class HardLockManager {
       return;
     }
 
+    this.refuse(reply, state, action ?? 'unmapped_route');
+  }
+
+  private refuse(
+    reply: { code: (n: number) => { send: (body: unknown) => void } },
+    state: HardLockState,
+    requestedAction: string
+  ): void {
     reply.code(423).send({
       error: 'Locked',
       message: 'Gateway je zaključan; dozvoljene su samo radnje sa liste.',
       reason: state.reason,
       reasonCode: state.reasonCode,
+      ...plainExpiryField(state),
       allowlistedActions: state.allowlistedActions,
-      requestedAction: action ?? 'unmapped_route',
+      requestedAction,
       retryAfter: 60,
     });
   }
@@ -821,6 +977,7 @@ export class HardLockManager {
       message: 'Gateway je zaključan; dok je zaključan može da se štampa samo račun.',
       reason: state.reason,
       reasonCode: state.reasonCode,
+      ...plainExpiryField(state),
       allowlistedActions: state.allowlistedActions,
       requestedAction: 'print_receipt',
       retryAfter: 60,

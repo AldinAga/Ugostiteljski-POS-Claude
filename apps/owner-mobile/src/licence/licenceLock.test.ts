@@ -181,12 +181,18 @@ describe(
     });
     it('every full lock refuses reading as well as changes', () => {
       expect(licenceLockMode('licence_blocked')).toBe('full');
+      expect(licenceLockMode('no_entitlement')).toBe('full');
       expect(licenceLockMode('subscription_expired')).toBe('read_only');
+      expect(licenceLockMode('licence_unconfirmed')).not.toBe('full');
     });
     it('a bare 402 never weakens a known suspension', async () => {
       const { handleResponseError } = await import('../api/client');
       setLicenceLock('licence_blocked');
-      handleResponseError(EXPIRED, null);
+      // reason expired is read-only: a raise must not soften the known full lock (a plain set would).
+      handleResponseError(
+        httpErr(402, { code: 'subscription_expired', reason: 'expired', message: 'x' }),
+        null
+      );
       expect(getLicenceLock()).toBe('licence_blocked');
     });
     it('VALID or GRACE never locks; a stale answer from an old session never locks', async () => {
@@ -207,6 +213,8 @@ describe(
       );
       expect(licenceLockMessage('licence_blocked').body).toMatch(/pregled podataka/);
       expect(licenceLockMessage('licence_blocked').body).not.toMatch(/ostaju vidljivi/);
+      expect(licenceLockMessage('no_entitlement').body).toMatch(/pregled podataka/);
+      expect(licenceLockMessage('no_entitlement').body).not.toMatch(/ostaju vidljivi/);
     });
   }
 );
@@ -243,7 +251,11 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
       config: { url: '/licence/status', method: 'get' },
       data: { state },
     });
-    for (const state of ['NONE', 'SOMETHING_NEW']) {
+    // NONE is a cancelled or never-licensed tenant: it escalates to the full no_entitlement lock.
+    setLicenceLock('subscription_expired');
+    handleResponseSuccess(status('NONE'));
+    expect(getLicenceLock()).toBe('no_entitlement');
+    for (const state of ['SOMETHING_NEW']) {
       setLicenceLock('subscription_expired');
       handleResponseSuccess(status(state));
       expect(getLicenceLock()).toBe('subscription_expired');

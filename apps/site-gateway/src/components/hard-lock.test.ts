@@ -100,6 +100,8 @@ async function lockedGateway(config: Partial<Config>, reached: string[]): Promis
     isLocked: true,
     reason: 'zaključano',
     reasonCode: 'ENTITLEMENT_EXPIRED',
+    // A plain expiry: reads stay open (a blocked licence is tested in hard-lock-blocked-reads.test.ts).
+    plainExpiry: true,
     allowlistedActions: [],
   });
   const app = createGateway(config as Config, silent);

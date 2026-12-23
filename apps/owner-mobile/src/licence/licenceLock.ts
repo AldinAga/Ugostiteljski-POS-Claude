@@ -14,22 +14,26 @@
 /**
  * Lock codes, each carrying a mode:
  *  - subscription_expired: the server said reason 'expired'. Changes locked, loaded reports stay readable.
- *  - no_entitlement: no licence activated. Same mode as above.
- *  - licence_blocked: reason suspended / revoked / cancelled, no reason, or any value we do not know. Everything locked.
+ *  - no_entitlement: server state NONE (never licensed or cancelled). Everything locked, cache hidden.
+ *  - licence_unconfirmed: the server refused but gave no reason (old servers answered
+ *    subscription_expired without reason for suspended too). Changes locked, cache shown, cause not claimed.
+ *  - licence_blocked: reason suspended / revoked / cancelled or any value we do not know. Everything locked.
  * The decision never looks at the phone clock or at dates.
  */
 import { REASON_TEXTS, normalizeReason, type LicenceReason } from './reasonTexts';
 import { createDurableStore, type DurableStore } from '../utils/durableStore';
 
-export type LicenceLockCode = 'subscription_expired' | 'no_entitlement' | 'licence_blocked';
-export type LicenceLockMode = 'read_only' | 'full';
+export type LicenceLockCode =
+  'subscription_expired' | 'no_entitlement' | 'licence_unconfirmed' | 'licence_blocked';
+export type LicenceLockMode = 'read_only' | 'unconfirmed' | 'full';
 
 const MODES: Record<LicenceLockCode, LicenceLockMode> = {
   subscription_expired: 'read_only',
-  no_entitlement: 'read_only',
+  no_entitlement: 'full',
+  licence_unconfirmed: 'unconfirmed',
   licence_blocked: 'full',
 };
-const SEVERITY: Record<LicenceLockMode, number> = { read_only: 0, full: 1 };
+const SEVERITY: Record<LicenceLockMode, number> = { read_only: 0, unconfirmed: 1, full: 2 };
 
 export function licenceLockMode(code: LicenceLockCode): LicenceLockMode {
   return MODES[code];
@@ -78,13 +82,19 @@ export function licenceLockMessage(
   // an unknown reason uses the full-lock text below, not the read-only expiry text.
   const fullLockNoCause =
     code === 'licence_blocked' && (reason === 'expired' || reason === 'unknown');
-  if (reason && code !== 'no_entitlement' && !fullLockNoCause) return REASON_TEXTS[reason];
+  if (reason && (code === 'subscription_expired' || code === 'licence_blocked') && !fullLockNoCause)
+    return REASON_TEXTS[reason];
   switch (code) {
     case 'no_entitlement':
       return {
         title: 'Licenca nije aktivirana',
+        body: 'Licenca nije aktivirana, pa su zaključani i izmene i pregled podataka.' + BODY_TAIL,
+      };
+    case 'licence_unconfirmed':
+      return {
+        title: 'Licenca nije potvrđena',
         body:
-          'Izmene su zaključane dok se licenca ne aktivira. Izveštaji i računi koje ste već učitali ostaju vidljivi.' +
+          'Izmene su zaključane dok se licenca ne potvrdi. Prikazani podaci su sa vašeg telefona i mogu biti zastareli.' +
           BODY_TAIL,
       };
     case 'licence_blocked':
@@ -141,8 +151,9 @@ export async function hydrateLicenceLock(): Promise<void> {
     const parsed = raw
       ? (JSON.parse(raw) as { version?: number; code?: string; reason?: unknown })
       : null;
-    if (parsed?.version === 1 && parsed.code === 'licence_blocked' && current === null) {
-      setLicenceLock('licence_blocked', normalizeReason(parsed.reason));
+    const code = parsed?.code;
+    if (parsed?.version === 1 && (code === 'licence_blocked' || code === 'no_entitlement')) {
+      if (current === null) setLicenceLock(code, normalizeReason(parsed.reason));
     }
   } catch {
     // damaged blob: no lock

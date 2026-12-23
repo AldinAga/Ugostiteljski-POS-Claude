@@ -54,6 +54,15 @@ export interface LicenceSnapshot extends LicenceState {
   installationId: string | null;
   revision: number | null;
   subscriptionStatus: LicensePayload['subscription_status'] | null;
+  /**
+   * The subscription status signed into the STORED licence, which the gateway verified when it
+   * accepted it (applyEnvelope and activation store nothing that failed verification, and an older
+   * revision never replaces a newer one). Unlike subscriptionStatus it survives an evaluation the
+   * SDK refuses: a clock set back more than ~10 minutes gives INVALID/clock_rollback, which drops
+   * the status. It is read only to keep a signed block (suspended, cancelled) locked under such a
+   * refusal; it is not re-verified at read time and can be as old as the last refresh.
+   */
+  lastSignedSubscriptionStatus?: LicensePayload['subscription_status'] | null;
   expiryMode: LicensePayload['expiry_mode'] | null;
   validUntil: string | null;
   graceUntil: string | null;
@@ -426,6 +435,7 @@ export class LicenceManager {
       installationId: record.installationId,
       revision: record.envelope?.payload?.revision ?? null,
       subscriptionStatus: payload?.subscription_status ?? null,
+      lastSignedSubscriptionStatus: record.envelope?.payload?.subscription_status ?? null,
       expiryMode: payload?.expiry_mode ?? null,
       validUntil: payload?.valid_until ?? null,
       graceUntil: payload?.grace_until ?? null,
@@ -824,9 +834,22 @@ export class LicenceManager {
     }
     const held = this.store.getEnvelope()?.payload?.revision ?? null;
     const stale = this.now().getTime() - this.lastLicenceFetchAt >= this.licenceIntervalMs;
-    if ((latestRevision !== null && (held === null || latestRevision > held)) || stale) {
+    // The Centralni admin re-signs a licence only on a GET and a revision rises only then, so a
+    // heartbeat never announces it. While the clock-rollback lock is on, ask every cycle (once per
+    // heartbeat; a 304 just keeps the lock) instead of waiting out the hourly interval.
+    if (
+      (latestRevision !== null && (held === null || latestRevision > held)) ||
+      stale ||
+      this.isClockRollbackLocked()
+    ) {
       await this.refreshLicence();
     }
+  }
+
+  /** The licence verifier's own clock_rollback verdict on the stored licence (local, no network). */
+  private isClockRollbackLocked(): boolean {
+    const { evaluation } = this.runEvaluation();
+    return evaluation?.state === 'INVALID' && evaluation.reason === 'clock_rollback';
   }
 
   /** GET /v1/license with If-None-Match: the revision held. */

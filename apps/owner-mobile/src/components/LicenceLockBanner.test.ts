@@ -69,6 +69,16 @@ describe('LicenceLockBanner', () => {
     }
   );
 
+  it.each([undefined, 'expired', 'unknown'] as const)(
+    'no_entitlement says everything is locked, never that data stays visible (reason %s)',
+    (reason) => {
+      setLicenceLock('no_entitlement', reason);
+      const shown = texts(LicenceLockBanner()).join(' ');
+      expect(shown).toMatch(/zaključani i izmene i pregled podataka/);
+      expect(shown).not.toMatch(/vidljivi|istekla/);
+    }
+  );
+
   it('has no button: a retry cannot lift a licence lock', () => {
     setLicenceLock('subscription_expired');
     expect(
