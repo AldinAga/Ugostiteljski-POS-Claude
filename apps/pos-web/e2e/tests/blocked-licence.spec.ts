@@ -213,15 +213,18 @@ test.describe('Kasa u grejsu i posle isteka licence, pravi gateway', () => {
 
   test('licenca na snazi: nema upozorenja o isteku', async ({ page, request }) => {
     await setLicence(request, 'open');
+    // The notice reads the status once on mount: wait for that very answer before claiming silence
+    // (registered before the login so the read cannot slip past).
+    const statusRead = page.waitForResponse(
+      (r) => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/licence/status')
+    );
     await loginWithPin(page);
     await expect(pos.tablesHeading(page)).toBeVisible();
-    // The notice reads the status once on mount: wait for that read before claiming silence.
-    await expect
-      .poll(async () => {
-        const seen = (await (await request.get(`${CONTROL}/__ctl/seen`)).json()) as string[];
-        return seen.filter((s) => s === 'GET /licence/status').length;
-      })
-      .toBeGreaterThan(0);
+    expect((await statusRead).status()).toBe(200);
+    // Two frames after the answer, React has rendered whatever the notice was going to show.
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    );
     await expect(page.getByTestId('licence-grace-notice')).toHaveCount(0);
   });
 
@@ -243,11 +246,11 @@ test.describe('Kasa u grejsu i posle isteka licence, pravi gateway', () => {
     await expect(banner).toContainText('novi račun i dodavanje artikala nisu dostupni');
     await expect(banner).not.toContainText(/423|402|ENTITLEMENT|Locked/);
 
-    // The refusal is also said inside the quantity dialog the cashier is looking at.
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('Licenca je istekla. Obratite se menadžeru da je obnovi.');
-    await expect(dialog).not.toContainText(/423|402|ENTITLEMENT|Locked/);
-    await dialog.getByRole('button', { name: 'Otkaži' }).click();
+    // Said once: the quantity dialog closes and the bill shows no copy of the banner's message.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(
+      page.getByText('Licenca je istekla. Obratite se menadžeru da je obnovi.')
+    ).toHaveCount(1);
     await page.getByRole('button', { name: 'Nazad na izbor stola' }).click();
     await settleBill(page, orderId);
   });
