@@ -273,16 +273,19 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 }));
 
+const CLEAN_REFUSAL = { error: null, errorKey: null, orderLocked: false } as const;
+
 // The session ended (401, re-scan, other table): the remembered order is not this guest's any more.
 useSessionStore.subscribe((state) => {
   if (!state.session) {
     clearLastOrder();
-    useCartStore.setState({ lastOrderId: null, items: [] });
+    useCartStore.setState({ lastOrderId: null, items: [], ...CLEAN_REFUSAL });
     attempt = null;
     saveAttempt(null, null);
   } else {
     // A different table/tenant gets an empty cart; the same one gets its saved lines back.
-    useCartStore.setState({ items: loadCart(cartSource(state.session)) });
+    // A new session may belong to a restaurant whose licence is back, so a refusal does not carry over.
+    useCartStore.setState({ items: loadCart(cartSource(state.session)), ...CLEAN_REFUSAL });
   }
 });
 
