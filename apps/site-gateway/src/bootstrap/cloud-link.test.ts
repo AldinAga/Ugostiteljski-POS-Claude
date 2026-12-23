@@ -1208,7 +1208,10 @@ describe('cloud-link routes', () => {
 describe('GET /api/setup-status', () => {
   const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
-  async function makeStatusApp(configOverrides: Partial<Config> = {}) {
+  async function makeStatusApp(
+    configOverrides: Partial<Config> = {},
+    licenceExtra: { clockWrong?: boolean; clockSkewSeconds?: number | null } = {}
+  ) {
     const db = new Database(':memory:');
     runMigrations(db);
     const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
@@ -1233,11 +1236,34 @@ describe('GET /api/setup-status', () => {
         activated: true,
         state: 'VALID',
         activationError: null,
+        ...licenceExtra,
       }),
     });
     await app.ready();
     return { app, db, link };
   }
+
+  it('/api/cloud-link carries the clock diagnosis the operator page reads', async () => {
+    writeLink(storedLink());
+    const wrong = await makeStatusApp({ DEVICE_ID: DEVICE, TENANT_ID: TENANT } as any, {
+      clockWrong: true,
+      clockSkewSeconds: 600,
+    });
+    const res = await wrong.app.inject({
+      method: 'GET',
+      url: '/api/cloud-link',
+      headers: { 'x-gateway-admin-token': 'operator-token-123' },
+    });
+    expect(res.json().licence).toMatchObject({ clockWrong: true, clockSkewSeconds: 600 });
+
+    const fine = await makeStatusApp({ DEVICE_ID: DEVICE, TENANT_ID: TENANT } as any);
+    const ok = await fine.app.inject({
+      method: 'GET',
+      url: '/api/cloud-link',
+      headers: { 'x-gateway-admin-token': 'operator-token-123' },
+    });
+    expect(ok.json().licence).toMatchObject({ clockWrong: false, clockSkewSeconds: null });
+  });
 
   it('answers without any credential and exposes no ids', async () => {
     writeLink(storedLink({ restaurantName: 'Kafana Centar', locationName: 'Sala' }));
