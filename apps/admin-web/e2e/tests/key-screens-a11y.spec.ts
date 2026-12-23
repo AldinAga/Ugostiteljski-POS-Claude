@@ -129,11 +129,16 @@ async function expectFocusOrder(page: Page, scope: Locator, stops: number) {
       const el = document.activeElement as HTMLElement;
       const s = getComputedStyle(el);
       const r = el.getBoundingClientRect();
+      // A screen with fewer stops than asked for wraps around to its first control; stop there.
+      const revisit = el.dataset.focusSeen === '1';
+      el.dataset.focusSeen = '1';
       return {
+        revisit,
         y: r.top + window.scrollY,
         ring: s.boxShadow !== 'none' || s.outlineStyle !== 'none',
       };
     });
+    if (info.revisit) break;
     const inside = await scope.evaluateAll((nodes) =>
       nodes.some((n) => n.contains(document.activeElement))
     );
