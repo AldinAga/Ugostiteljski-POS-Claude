@@ -25,9 +25,12 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import { clampOccurredAt } from '../../licensing/trusted-clock.js';
 import {
+  MIRROR_HELD_FAILURE_HOURS,
   MIRROR_MAX_AGE_HOURS,
+  OFF_BOARD_KEY,
   forgetCloudBoard,
   isMirroredItem,
+  isOffBoardItem,
   readMirror,
   writeCloudBoard,
   type MirrorItemStatus,
@@ -172,6 +175,23 @@ function mirrorFailureReason(syncResult: string | null): string | null {
   if (answerPart(syncResult) === 'delivered:transition_not_allowed')
     return 'transition_not_allowed';
   return syncFailureReason(syncResult);
+}
+
+/**
+ * The codes kds-web can localise for a HELD (off-board) item. The cloud answers `ignored:
+ * transition_not_allowed` for a closed or cancelled order as well as for a plain illegal step and
+ * says nothing more, so that code stays as it is; anything else (raw outbox text, a new cloud
+ * reason) is `unknown`, never shown as text.
+ */
+export const HELD_REASONS = [
+  'item_cancelled',
+  'order_not_found',
+  'no_kitchen_ticket',
+  'invalid_payload',
+  'transition_not_allowed',
+] as const;
+function heldReason(reason: string): string {
+  return (HELD_REASONS as readonly string[]).includes(reason) ? reason : 'unknown';
 }
 
 export class LocalKdsService {
@@ -721,7 +741,8 @@ export class LocalKdsService {
            WHERE i.tenant_id = ? AND i.location_id = ? AND i.item_id = ? AND s.last_synced_at >= ?
              AND NOT EXISTS (SELECT 1 FROM local_kds_items k
                               WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
-                                AND k.item_id = i.item_id)`
+                                AND k.item_id = i.item_id)
+             AND COALESCE(json_extract(i.item_json, '$.${OFF_BOARD_KEY}'), 0) = 0`
         )
         .all(scope.tenantId, scope.locationId, itemId, oldest) as Array<{
         order_id: string;
@@ -795,6 +816,8 @@ export class LocalKdsService {
       stationId?: string | string[] | null;
       /** The board's `stationId` query as the screen sent it ('' = none): which cloud copy to add. */
       mirrorKey?: string;
+      /** Only the items HELD for a refused tap (see heldOrders), not the whole board. */
+      heldOnly?: boolean;
     } = {}
   ): LocalBoard {
     const stationKeys = [options.stationId ?? []].flat().filter(Boolean) as string[];
@@ -802,6 +825,7 @@ export class LocalKdsService {
     const now = this.now();
     const nowMs = now.getTime();
     const readyAfter = new Date(nowMs - READY_WINDOW_SECONDS * 1000).toISOString();
+    const heldSince = new Date(nowMs - MIRROR_HELD_FAILURE_HOURS * 3_600_000).toISOString();
 
     // The order's payment state is deliberately absent from this query (V3): a paid order is on
     // the board as long as its items are. Voided items are out.
@@ -820,17 +844,31 @@ export class LocalKdsService {
          JOIN local_orders o ON o.id = k.local_order_id
               AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
          WHERE k.tenant_id = ? AND k.location_id = ?
-           AND k.status IN ('queued', 'preparing', 'ready')
            AND oi.status <> 'voided'
-           AND (k.status <> 'ready' OR k.ready_at >= ?)
+           AND ((k.status IN ('queued', 'preparing', 'ready')
+                 AND (k.status <> 'ready' OR k.ready_at >= ?))
+                -- Cancelled in the cloud (by its snapshot) after the kitchen tapped it, and that tap
+                -- was refused: the kitchen must still see it, flagged, until the hold runs out.
+                OR (k.status = 'cancelled'
+                    AND EXISTS (SELECT 1 FROM kds_bump_log b
+                                 WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
+                                   AND b.occurred_at >= ?
+                                   AND b.new_revision = (SELECT MAX(x.new_revision) FROM kds_bump_log x
+                                                          WHERE x.tenant_id = b.tenant_id
+                                                            AND x.item_id = b.item_id)
+                                   AND (b.sync_result LIKE 'rejected:%'
+                                        OR b.sync_result LIKE 'dead_lettered:%'
+                                        OR b.sync_result LIKE 'delivered:transition_not_allowed%'))))
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
-      .all(scope.tenantId, scope.locationId, readyAfter) as BoardRow[];
+      .all(scope.tenantId, scope.locationId, readyAfter, heldSince) as BoardRow[];
 
     let unroutedCount = 0;
     let otherStationCount = 0;
     const orders = new Map<string, LocalBoardOrder>();
     for (const r of rows) {
+      const held = r.status === 'cancelled';
+      if (options.heldOnly && !held) continue;
       // An item the till sent WITHOUT a station (null or empty) must never vanish from the kitchen:
       // it is on EVERY station's board, flagged `unrouted`, with kitchenStation null (kds-web's
       // BoardItem allows null and ignores the extra flag). Any screen can finish it.
@@ -867,14 +905,21 @@ export class LocalKdsService {
         };
         orders.set(r.local_order_id, order);
       }
-      const syncFailed = syncFailureReason(r.last_sync_result);
+      // A held item is one the cloud cancelled (its snapshot set the row): its own status is
+      // `cancelled`, never what the kitchen tapped, so no screen offers a button for it.
+      const syncFailed = held ? 'item_cancelled' : syncFailureReason(r.last_sync_result);
       const item: LocalBoardItem = {
         id: r.item_id,
         productName: r.product_name,
         variantName: null,
         quantity: r.quantity,
         // kds-web calls a not-yet-started item `sent`.
-        status: r.status === 'queued' ? 'sent' : (r.status as 'preparing' | 'ready'),
+        status: held
+          ? 'cancelled'
+          : r.status === 'queued'
+            ? 'sent'
+            : (r.status as 'preparing' | 'ready'),
+        ...(held ? { offBoard: true } : {}),
         kitchenStation: r.station_id || null,
         unrouted,
         note: r.item_note,
@@ -907,6 +952,12 @@ export class LocalKdsService {
     });
     const overlays = this.mirrorOverlays(scope);
     for (const m of mirror.items) {
+      const offBoard = m.item[OFF_BOARD_KEY] === true;
+      if (options.heldOnly && !offBoard) continue;
+      const overlay = overlays.get(m.itemId);
+      // Off the cloud board and nothing refused (only a tap still waiting for its answer): the cloud
+      // does not list it, so it is not shown; the answer will either drop it or flag it.
+      if (offBoard && !overlay?.failed) continue;
       let order = orders.get(m.orderId);
       if (!order) {
         const o = m.order;
@@ -934,11 +985,13 @@ export class LocalKdsService {
       }
       // A bump tapped here on this cloud-owned item and not yet answered goes over the cloud's copy
       // (forward only), marked not-yet-sent; a refused one is flagged but leaves the copy's status.
-      const overlay = overlays.get(m.itemId);
       const ahead =
         overlay?.pending !== undefined && RANK[overlay.pending.status] > mirrorRank(m.status);
       const refused =
-        overlay?.failed !== undefined && RANK[overlay.failed.status] > mirrorRank(m.status)
+        // An item the cloud board no longer lists (cancelled there) is flagged whatever its copy
+        // says: the cloud will never hear the tap, and there is no newer cloud status to defer to.
+        overlay?.failed !== undefined &&
+        (offBoard || RANK[overlay.failed.status] > mirrorRank(m.status))
           ? overlay.failed
           : null;
       const shownStatus: MirrorItemStatus = ahead ? overlay!.pending!.status : m.status;
@@ -947,7 +1000,9 @@ export class LocalKdsService {
         productName: m.item.productName,
         variantName: m.item.variantName,
         quantity: m.item.quantity,
-        status: shownStatus,
+        // An off-board item is inactive whatever its stale copy says (a 'sent' one would show Start).
+        status: offBoard ? 'cancelled' : shownStatus,
+        ...(offBoard ? { offBoard: true } : {}),
         kitchenStation: m.item.kitchenStation,
         unrouted: !m.item.kitchenStation,
         note: m.item.note,
@@ -961,12 +1016,14 @@ export class LocalKdsService {
         modifiers: m.item.modifiers,
         pendingSync: overlay?.pending !== undefined,
         syncFailed: refused !== null,
-        syncFailedReason: refused?.reason ?? null,
+        syncFailedReason: refused ? (offBoard ? heldReason(refused.reason) : refused.reason) : null,
         // The cloud's board has no item revision; the bump counter is the only one there is.
-        revision: ahead ? overlay!.pending!.revision : 0,
+        revision: ahead && !offBoard ? overlay!.pending!.revision : 0,
         mirrored: true,
       };
-      if (shownStatus === 'ready') {
+      if (offBoard) {
+        order.items.push(item);
+      } else if (shownStatus === 'ready') {
         const readyAt = ahead ? (overlay!.pending!.readyAt ?? m.readyAt) : m.readyAt;
         order.readyItems.push({ ...item, status: 'ready', readyAt });
       } else {
@@ -978,7 +1035,8 @@ export class LocalKdsService {
     const byCourse = (a: LocalBoardItem, b: LocalBoardItem) =>
       (a.course ?? 0) - (b.course ?? 0) || (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
     for (const id of new Set(mirror.items.map((m) => m.orderId))) {
-      const o = orders.get(id)!;
+      const o = orders.get(id);
+      if (!o) continue; // an order whose only mirrored item was not shown
       o.items.sort(byCourse);
       o.readyItems.sort(byCourse);
     }
@@ -996,6 +1054,19 @@ export class LocalKdsService {
     };
   }
 
+  /**
+   * Only the items the board holds for a refused tap (an item the cloud cancelled, see
+   * MIRROR_HELD_FAILURE_HOURS): the extras a CLOUD board does not list. The route lays them over
+   * the cloud's answer so they do not vanish while the cloud is up. There is no acknowledge call;
+   * an item leaves when its hold runs out.
+   */
+  heldOrders(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
+    options: { stationId?: string | string[] | null; mirrorKey?: string } = {}
+  ): LocalBoardOrder[] {
+    return this.board(scope, { ...options, heldOnly: true }).orders;
+  }
+
   /** Records the cloud's board answer for this screen. False = not a board, nothing written. */
   mirrorCloudBoard(
     scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
@@ -1008,6 +1079,11 @@ export class LocalKdsService {
   /** Deletes this screen's copy (the cloud refused the terminal), including its sync time. */
   forgetCloudBoard(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, stationKey: string): void {
     forgetCloudBoard(this.db, scope, stationKey);
+  }
+
+  /** A held off-board copy (cancelled in the cloud, tap refused): never bumpable. */
+  isOffBoardItem(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, itemId: string): boolean {
+    return isOffBoardItem(this.db, scope, itemId);
   }
 
   /** The item is a cloud-owned ticket this gateway mirrored but never sent: no local row to bump. */
@@ -1042,7 +1118,14 @@ export interface LocalBoardItem {
   productName: string;
   variantName: string | null;
   quantity: number;
-  status: 'sent' | 'preparing' | 'ready';
+  /** `cancelled` only together with `offBoard`: inactive, no bump button. */
+  status: 'sent' | 'preparing' | 'ready' | 'cancelled';
+  /**
+   * Present (true) only on an item the cloud board no longer lists, kept because the kitchen's
+   * latest tap on it was refused. Always with status `cancelled`, `syncFailed` true and a code from
+   * HELD_REASONS in `syncFailedReason`. Never bumpable (409 KDS_ITEM_CANCELLED).
+   */
+  offBoard?: true;
   kitchenStation: string | null;
   /** True when the till sent the item without a station (kitchenStation is then null). */
   unrouted: boolean;
