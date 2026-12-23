@@ -201,6 +201,30 @@ describe('cloud board mirror (service level)', () => {
     expect(shown).toEqual(['cloud-only']);
   });
 
+  it('carries course and displayOrder and orders items by them, as the cloud board does', () => {
+    const ready = (id: string, course: number, displayOrder: number) =>
+      item(id, { status: 'ready', readyAt: at(-MIN), course, displayOrder });
+    svc.mirrorCloudBoard(
+      A,
+      'grill',
+      body([
+        order(
+          'o1',
+          [
+            item('late-course', { course: 2, displayOrder: 1, sentAt: at(-3 * MIN) }),
+            item('c1-d5', { course: 1, displayOrder: 5, sentAt: at(-2 * MIN) }),
+            item('c1-d2', { course: 1, displayOrder: 2, sentAt: at(-MIN) }),
+          ],
+          [ready('r-c2', 2, 0), ready('r-c1', 1, 9)]
+        ),
+      ])
+    );
+    const o = board().orders[0];
+    expect(o.items.map((i) => i.id)).toEqual(['c1-d2', 'c1-d5', 'late-course']);
+    expect(o.items[0]).toMatchObject({ course: 1, displayOrder: 2 });
+    expect(o.readyItems.map((i) => i.id)).toEqual(['r-c1', 'r-c2']);
+  });
+
   it('an item voided on the gateway is not shown from the mirror, even with no local kitchen row (adopted cloud item)', () => {
     // A cloud (QR) order adopted by the till: local_order_items carry the cloud's item ids, there is
     // no local_kds_items row, and the cloud board copy still lists the item until the void syncs.

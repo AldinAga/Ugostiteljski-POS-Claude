@@ -721,6 +721,15 @@ export class LocalKdsService {
         order.items.push(item);
       }
     }
+    // The cloud board lists an order's items by course, then display order; the mirror reads by sent
+    // time, so re-sort the orders it fed (stable: ties keep sent order, local rows have null = 0).
+    const byCourse = (a: LocalBoardItem, b: LocalBoardItem) =>
+      (a.course ?? 0) - (b.course ?? 0) || (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+    for (const id of new Set(mirror.items.map((m) => m.orderId))) {
+      const o = orders.get(id)!;
+      o.items.sort(byCourse);
+      o.readyItems.sort(byCourse);
+    }
     const merged = [...orders.values()];
     if (mirror.items.length > 0) merged.sort((a, b) => a.openedAt.localeCompare(b.openedAt));
 
