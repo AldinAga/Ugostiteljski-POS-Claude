@@ -4,6 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as licensingKit from '@platform/licensing';
 import { runMigrations } from '../database/migrate.js';
 import { inFlightWork } from '../core/in-flight.js';
 import { ParentDouble, type LicenceTerms } from '../test-support/parent-double.js';
@@ -63,6 +64,11 @@ let gw: Gw;
 let attempts: string[];
 /** When set, a GET /v1/license is answered with this licence instead of the parent's. */
 let replay: unknown | null;
+/**
+ * When set, GET /v1/license (and only it; the heartbeat keeps working) fails this way: the
+ * connection drops, the Center answers 500, or it refuses with a coded 403.
+ */
+let licenceGetFault: null | 'throw' | '500' | 'refused';
 const timeline: Array<Record<string, unknown>> = [];
 
 const clock = () => new Date();
@@ -71,6 +77,14 @@ const fetchImpl = (async (input: any, init?: any) => {
   const url = new URL(String(input));
   const method = String(init?.method ?? 'GET').toUpperCase();
   attempts.push(`${method} ${url.pathname}`);
+  if (licenceGetFault && method === 'GET' && url.pathname === '/v1/license' && !double.offline) {
+    if (licenceGetFault === 'throw') throw new TypeError('fetch failed');
+    if (licenceGetFault === '500') return new Response('boom', { status: 500 });
+    return new Response(JSON.stringify({ code: 'forbidden', message: 'refused' }), {
+      status: 403,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
   if (replay && method === 'GET' && url.pathname === '/v1/license' && !double.offline) {
     return new Response(JSON.stringify(replay), {
       status: 200,
@@ -142,6 +156,7 @@ async function world(terms: Partial<LicenceTerms> = STORY_TERMS): Promise<void> 
   db = openDb();
   attempts = [];
   replay = null;
+  licenceGetFault = null;
   double = new ParentDouble(new Date(T0));
   double.now = clock;
   double.announceRevision = false; // the real Center announces nothing in the heartbeat
@@ -227,7 +242,8 @@ const renewal = () => ({
 });
 
 const UNREACHABLE = /nije dostupan/;
-const LONG = { timeout: 120_000 };
+// 120 s is ample on an idle machine (the whole file takes about 2 minutes); a loaded CI box needs room.
+const LONG = { timeout: 600_000 };
 
 beforeEach(() => {
   timeline.length = 0;
@@ -529,7 +545,7 @@ describe('licence lifecycle: variants that matter offline', () => {
   );
 
   it(
-    '(b) a clock stepped back a few minutes during the outage causes no lock; more than ten minutes does, and the lock lifts when the clock is right',
+    '(b) a clock stepped back 5 minutes during the outage causes no lock; one stepped back 2 hours locks as CLOCK_TAMPER_SUSPECTED and lifts when the clock is right (the 10-minute boundary itself is pinned in "clock-rollback tolerance")',
     LONG,
     async () => {
       await world();
@@ -550,8 +566,9 @@ describe('licence lifecycle: variants that matter offline', () => {
         expect(await probe()).toMatchObject({ locked: false, write: 200 });
       }
 
-      // The boundary. Offline, the kit's watermark (highestNow) is stored about once an hour and the
-      // tolerance is 10 minutes, so a step back is only caught when it exceeds that: 2 hours always is.
+      // A far step. Offline, the kit's watermark (highestNow) is written once per hour and the
+      // tolerance (10 min) counts from it, so any step of an hour plus ten minutes always trips it.
+      // The exact boundary is pinned to the second in "clock-rollback tolerance" below.
       vi.setSystemTime(Date.now() - 2 * HOUR);
       const tamper = await probe();
       expect(tamper).toMatchObject({
@@ -703,6 +720,185 @@ describe('licence lifecycle: variants that matter offline', () => {
         locked: false,
         write: 200,
       });
+    }
+  );
+});
+
+/**
+ * The kit's own numbers, read from @platform/licensing (src/evaluate.ts, 0.8+), not guessed:
+ *  - clock tolerance: DEFAULT_CLOCK_TOLERANCE_MS = 6e5 = 10 min. Not exported, and the gateway does
+ *    not pass its own, so this file states it and the boundary tests below pin it by behaviour: a
+ *    changed tolerance (kit or gateway) moves the boundary and fails them.
+ *  - the verdict is clock_rollback when now < max(issued_at, memory.maxIssuedAt,
+ *    memory.lastServerTime, memory.highestNow) - tolerance. Offline lastServerTime is frozen at the
+ *    last heartbeat, so after a long outage the watermark (highestNow) is the reference that moves.
+ *  - watermark write cadence: WATERMARK_STEP_MS = 36e5 = 1 h (exported). highestNow is raised only
+ *    when the evaluation's now is at least 1 h above the stored value, so offline it lags real
+ *    time by 0 to 1 h, and the gateway persists it after every evaluation (runEvaluation).
+ *    Consequence, pinned below: offline, a clock may be set back by up to 10 min + that lag
+ *    (so up to 1 h 10 min) without a lock, and by anything more with one.
+ * The installed kit in node_modules is 0.5.2 and has no watermark at all; there these tests are
+ * skipped by name, never passed.
+ */
+const KIT_WATERMARK_STEP_MS = (licensingKit as Record<string, unknown>).WATERMARK_STEP_MS;
+const KIT_HAS_WATERMARK = typeof KIT_WATERMARK_STEP_MS === 'number';
+const KIT_TOLERANCE_MS = 10 * MIN;
+const NEEDS_KIT_WATERMARK = 'needs kit >= 0.8 (highestNow watermark); skipped on older kits';
+
+describe('clock-rollback tolerance (kit 10 min, watermark written hourly)', () => {
+  /** Where the watermark stands at `at` when the 5-minute heartbeat has been evaluating since T0. */
+  const watermarkAt = (at: number) => T0 + HOUR * Math.floor((at - T0) / HOUR);
+
+  /** 40.5 h into the outage (T0 + 42.5 h): the watermark is T0 + 42 h, half an hour behind real time. */
+  async function outageAtHalfHour(): Promise<{ real: number; mark: number }> {
+    await world();
+    await advanceTo(LOSS);
+    double.offline = true;
+    await advanceTo(hoursAfterLoss(40) + 30 * MIN);
+    const real = Date.now();
+    const mark = watermarkAt(real);
+    // Precondition from the store, independent of the formula: the kit really wrote that mark.
+    expect(Date.parse(gw.store.getMemory().highestNow!), 'stored watermark').toBe(mark);
+    expect(real - mark).toBe(30 * MIN);
+    return { real, mark };
+  }
+
+  it.skipIf(!KIT_HAS_WATERMARK)(
+    `the watermark is written once an hour, not on every 5-minute evaluation (${NEEDS_KIT_WATERMARK})`,
+    LONG,
+    async () => {
+      await world();
+      expect(KIT_WATERMARK_STEP_MS).toBe(HOUR);
+      const seen = [Date.parse(gw.store.getMemory().highestNow!)];
+      for (let i = 0; i < 36; i++) {
+        // 36 heartbeats = 3 h, each of which evaluates the licence
+        await advance(5 * MIN);
+        const w = Date.parse(gw.store.getMemory().highestNow!);
+        if (w !== seen[seen.length - 1]) seen.push(w);
+      }
+      expect(seen).toEqual([T0, T0 + HOUR, T0 + 2 * HOUR, T0 + 3 * HOUR]);
+    }
+  );
+
+  it.skipIf(!KIT_HAS_WATERMARK)(
+    `a step back of just under 10 minutes below the watermark (and exactly 10) causes no lock, although in real time it is up to 40 minutes (${NEEDS_KIT_WATERMARK})`,
+    LONG,
+    async () => {
+      const { real, mark } = await outageAtHalfHour();
+
+      vi.setSystemTime(mark - KIT_TOLERANCE_MS + 1000);
+      expect(real - Date.now()).toBe(30 * MIN + KIT_TOLERANCE_MS - 1000); // 39 min 59 s of real time
+      expect(await probe()).toMatchObject({
+        state: 'VALID',
+        locked: false,
+        reasonCode: 'OK',
+        write: 200,
+      });
+      expect(await gw.hardLock.getHardLockState()).toMatchObject({ clockTamperSuspected: false });
+
+      vi.setSystemTime(mark - KIT_TOLERANCE_MS); // exactly the tolerance: the kit's check is >=
+      expect(await probe()).toMatchObject({ state: 'VALID', locked: false, write: 200 });
+    }
+  );
+
+  it.skipIf(!KIT_HAS_WATERMARK)(
+    `a step back of 1 s more than 10 minutes below the watermark locks as CLOCK_TAMPER_SUSPECTED, also after a restart, and lifts when the clock is right (${NEEDS_KIT_WATERMARK})`,
+    LONG,
+    async () => {
+      const { real, mark } = await outageAtHalfHour();
+
+      vi.setSystemTime(mark - KIT_TOLERANCE_MS - 1000);
+      const locked = await probe();
+      expect(locked).toMatchObject({
+        locked: true,
+        reasonCode: 'CLOCK_TAMPER_SUSPECTED',
+        write: 423,
+      });
+      expect(gw.licence.evaluate()).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+
+      // The mark is in the SQLite file: a restart with the clock still wrong stays locked.
+      await restart();
+      expect(await probe()).toMatchObject({
+        locked: true,
+        reasonCode: 'CLOCK_TAMPER_SUSPECTED',
+        write: 423,
+      });
+
+      vi.setSystemTime(real); // clock set right again
+      expect(await probe()).toMatchObject({ state: 'VALID', locked: false, write: 200 });
+    }
+  );
+});
+
+describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => {
+  const CYCLE = 5 * MIN;
+  // valid 48 h, grace 1 h, online all along: expired and locked from T0 + 49 h.
+  const SHORT = { validUntil: new Date(T0 + 48 * HOUR), graceUntil: new Date(T0 + 49 * HOUR) };
+
+  /** One heartbeat cycle, then what the gateway asked the Center during it. */
+  async function cycle() {
+    takeCounts();
+    await advance(CYCLE);
+    return takeCounts();
+  }
+
+  async function expiredAndLocked(): Promise<void> {
+    await world(SHORT);
+    await advanceTo(T0 + 49 * HOUR + 15 * MIN); // a tick instant (multiple of 5 min)
+    expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true, reachable: true });
+  }
+
+  it(
+    'asks exactly once per heartbeat cycle, not in a loop and not hourly; after renewal it is hourly again',
+    LONG,
+    async () => {
+      await expiredAndLocked();
+
+      // 12 cycles = one hour expired: one heartbeat and one GET each time (a 304 keeps the lock).
+      for (let i = 1; i <= 12; i++) {
+        const c = await cycle();
+        expect(c, `expired cycle ${i}`).toMatchObject({ heartbeats: 1, licenceGets: 1 });
+        expect(c.total, `expired cycle ${i}`).toBeLessThanOrEqual(3); // + the hourly key sync
+      }
+      expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true });
+
+      // The owner pays: the Center re-signs on the next GET, the lock goes in that very cycle.
+      double.reissue(renewal());
+      const renewalCycle = await cycle();
+      expect(renewalCycle).toMatchObject({ heartbeats: 1, licenceGets: 1 });
+      expect(await probe()).toMatchObject({ state: 'VALID', revision: 2, locked: false });
+
+      // Back to the normal cadence: no GET on most cycles, one when the hour is up (2 h = 24 cycles).
+      const perCycle: number[] = [];
+      for (let i = 1; i <= 24; i++) perCycle.push((await cycle()).licenceGets);
+      expect(perCycle).toEqual(Array.from({ length: 24 }, (_, i) => ((i + 1) % 12 === 0 ? 1 : 0)));
+    }
+  );
+
+  it.each([
+    ['the connection drops', 'throw'],
+    ['the Center answers 500', '500'],
+    ['the Center refuses with a coded 403', 'refused'],
+  ] as const)(
+    'a failing GET (%s) is tried at most once per heartbeat: no retry storm, and the renewal still lands once it works',
+    LONG,
+    async (_label, fault) => {
+      await expiredAndLocked();
+      licenceGetFault = fault;
+
+      for (let i = 1; i <= 12; i++) {
+        const c = await cycle();
+        // exactly one try per cycle (never zero: the till is locked and must keep asking; never two)
+        expect(c, `${fault} cycle ${i}`).toMatchObject({ heartbeats: 1, licenceGets: 1 });
+        expect(c.total, `${fault} cycle ${i}`).toBeLessThanOrEqual(3);
+      }
+      expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true, write: 423 });
+
+      licenceGetFault = null;
+      double.reissue(renewal());
+      const c = await cycle();
+      expect(c).toMatchObject({ heartbeats: 1, licenceGets: 1 });
+      expect(await probe()).toMatchObject({ state: 'VALID', revision: 2, locked: false });
     }
   );
 });
