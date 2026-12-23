@@ -66,7 +66,7 @@ function currentState(): HardLockState {
   if (lockMode === 'open' || lockMode === 'grace') {
     return { isLocked: false, reason: '', allowlistedActions: [] };
   }
-  const byMode: Record<Exclude<LockMode, 'open'>, Partial<HardLockState>> = {
+  const byMode: Record<Exclude<LockMode, 'open' | 'grace'>, Partial<HardLockState>> = {
     suspended: { reason: 'Pretplata je suspendovana.', reasonCode: 'ENTITLEMENT_SUSPENDED' },
     cancelled: {
       reason: 'Pretplata je otkazana.',
