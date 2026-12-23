@@ -10,6 +10,8 @@ import type { ModuleAccessResolver } from '../components/module-access-resolver.
 import {
   getOutboxStatus,
   listFailedOutbox,
+  listHeldOutbox,
+  listPendingSnapshotRequests,
   listStuckOutboxHeads,
   requeueFailedOutbox,
   skipOutboxEvent,
@@ -279,13 +281,21 @@ export function registerApiRoutes(
   // Outbox status
   gateway.get('/api/outbox/status', async (_request, reply) => {
     const status = getOutboxStatus(db);
+    // Unfinished snapshot requests block re-pairing like an undelivered row (hasUnsyncedEvents),
+    // so the count and the order ids (never payloads or tokens) are reported here too.
+    const snapshots = listPendingSnapshotRequests(db, 50);
 
     return reply.send({
       pending: status.pending,
       failed: status.failed,
       retrying: status.retrying,
+      stuck: status.stuck,
+      held: status.held,
+      quarantined: status.quarantined,
       oldestPendingCreatedAt: status.oldestPendingCreatedAt,
       oldestPendingAgeSeconds: status.oldestPendingAgeSeconds,
+      pendingSnapshotRequests: snapshots.count,
+      pendingSnapshotOrderIds: [...new Set(snapshots.requests.map((r) => r.orderId))],
     });
   });
 
@@ -296,6 +306,8 @@ export function registerApiRoutes(
       status: getOutboxStatus(db),
       failed: listFailedOutbox(db),
       stuck: listStuckOutboxHeads(db),
+      held: listHeldOutbox(db),
+      snapshotRequests: listPendingSnapshotRequests(db),
     });
   });
 

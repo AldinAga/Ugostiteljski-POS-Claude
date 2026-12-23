@@ -22,8 +22,14 @@ describe('public edge hides /api/v1/internal/*', () => {
   it('nginx (SPA containers) answers 404 for /api/backend/internal case-insensitively', () => {
     const nginx = readFileSync(infra('docker', 'nginx-spa.conf'), 'utf8');
 
-    const rule = nginx.match(/location ~\* \^\/api\/backend\/internal\(\/\|\$\) \{\s*return 404;/);
+    // `~*` is nginx's case-insensitive regex match; the pattern is run here the same way.
+    const rule = nginx.match(/location ~\* (\S*internal\S*) \{\s*return 404;/);
     expect(rule).not.toBeNull();
+    const blocked = new RegExp(rule![1], 'i');
+    for (const path of ['/api/backend/internal', '/api/backend/Internal/jobs/daily-summary']) {
+      expect(blocked.test(path)).toBe(true);
+    }
+    expect(blocked.test('/api/backend/health')).toBe(false);
     expect(nginx.indexOf(rule![0])).toBeLessThan(nginx.indexOf('location /api/backend/ {'));
   });
 

@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TouchButton, QuantityModal, ItemOptionsModal, CategoryIcon, Logo } from '@/components';
+import {
+  TouchButton,
+  QuantityModal,
+  ItemOptionsModal,
+  CategoryIcon,
+  Logo,
+  LicenceLockBanner,
+} from '@/components';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { DemoChip } from '@/components/DemoChip';
 import { ProductImage } from '@/components/ProductImage';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
@@ -43,6 +51,7 @@ export function OrdersPage() {
     clearError,
   } = useCartStore();
 
+  const licenceLock = useLicenceLockStore((s) => s.lock);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [pendingProduct, setPendingProduct] = useState<Product | null>(null);
 
@@ -162,7 +171,9 @@ export function OrdersPage() {
         </div>
       </header>
 
-      {catalogError && (
+      <LicenceLockBanner />
+
+      {catalogError && !licenceLock && (
         <div className="banner banner--error" role="alert">
           {catalogError}
           <TouchButton variant="secondary" size="sm" onClick={() => fetchCatalog()}>
@@ -208,6 +219,8 @@ export function OrdersPage() {
                   key={product.id}
                   type="button"
                   className="product-tile"
+                  // A locked licence takes no new items; paying the open bill stays available.
+                  disabled={licenceLock !== null}
                   onClick={() => {
                     // The dialog shows the cart error; one left over from an earlier action
                     // must not greet a freshly opened dialog.

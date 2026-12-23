@@ -9,6 +9,8 @@ interface OrderCardProps {
   order: BoardOrder;
 }
 
+const MIRROR_LOCK_TEXT = 'Dok nema veze sa oblakom ova stavka se ne može menjati.';
+
 function nextBump(status: BoardItem['status']): BumpTarget | null {
   if (status === 'sent') return 'preparing';
   if (status === 'preparing') return 'ready';
@@ -21,6 +23,67 @@ function bumpLabel(status: BoardItem['status']): string {
   return 'Done';
 }
 
+/**
+ * A local bump the cloud has not confirmed. Every bump carries it for a second or two while the
+ * net works (V4): quiet text, no live region, no animation.
+ */
+function SyncPending() {
+  return (
+    <span
+      className={styles.syncPending}
+      title="Promena je sačuvana na gateway-u i čeka slanje u oblak"
+    >
+      <span aria-hidden="true">⏱ </span>čeka oblak
+    </span>
+  );
+}
+
+/**
+ * The gateway's raw reason (outbox last_error, English, may hold JSON) as short Serbian text. Matched
+ * on the contract's reason names (docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md
+ * section 5) and the gateway's quarantine prefix; anything else is "unknown", never the raw text.
+ */
+export function syncFailedText(reason: string | null | undefined): string {
+  const r = (reason ?? '').toLowerCase();
+  if (r.includes('item_cancelled')) return 'stavka je otkazana';
+  if (r.includes('not_found')) return 'oblak ne zna za narudžbu';
+  if (r.startsWith('quarantine')) return 'nejasan odgovor oblaka';
+  return 'razlog nije poznat';
+}
+
+/**
+ * The cloud refused this item's latest bump: what the kitchen sees is its own state, not the
+ * cloud's. Noticeable text in amber, no live region and no animation (it is not an emergency). It
+ * stays until the gateway clears it: a new bump of the item or an operator requeue.
+ */
+function SyncFailed({ reason }: { reason: string | null | undefined }) {
+  return (
+    <span
+      className={styles.syncFailed}
+      title="Oblak nije prihvatio poslednju promenu ove stavke. Proverite je sa šankom ili menadžerom."
+    >
+      <span aria-hidden="true">⚠ </span>Oblak je odbio: {syncFailedText(reason)}
+    </span>
+  );
+}
+
+function SyncMark({ item }: { item: BoardItem | ReadyBoardItem }) {
+  if (item.syncFailed) return <SyncFailed reason={item.syncFailedReason} />;
+  return item.pendingSync ? <SyncPending /> : null;
+}
+
+/** Sent without a station: the gateway puts it on every station's board. */
+function Unrouted() {
+  return (
+    <span
+      className={styles.unrouted}
+      title="Stavka nema dodeljenu stanicu i vidi se na svim stanicama"
+    >
+      Bez stanice
+    </span>
+  );
+}
+
 const ItemRow = memo(
   function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
     const bumpItem = useKDSStore((s) => s.bumpItem);
@@ -28,9 +91,11 @@ const ItemRow = memo(
     const isBumping = useKDSStore((s) => s.bumpingIds.includes(item.id));
     const target = nextBump(item.status);
     const ready = item.status === 'ready';
+    // A mirrored item cannot be bumped while the board is the gateway's local copy.
+    const mirrorLocked = useKDSStore((s) => s.boardSource === 'local') && item.mirrored === true;
 
     const onBump = () => {
-      if (!target || isBumping) return;
+      if (!target || isBumping || mirrorLocked) return;
       void bumpItem(orderId, item.id, target);
     };
 
@@ -45,6 +110,7 @@ const ItemRow = memo(
             <span className={styles.qty}>{item.quantity}×</span>
             <span className={styles.name}>{item.productName}</span>
             {item.variantName && <span className={styles.variant}>{item.variantName}</span>}
+            {item.unrouted && <Unrouted />}
           </div>
 
           {(item.modifiers.length > 0 || item.note || item.seatNumber != null) && (
@@ -72,15 +138,19 @@ const ItemRow = memo(
               {item.slaState === 'critical' ? 'KASNI' : 'Sporo'}
             </span>
           )}
+          <SyncMark item={item} />
           <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
           <button
             className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
             onClick={onBump}
-            disabled={!target || isBumping}
+            disabled={!target || isBumping || mirrorLocked}
+            aria-disabled={mirrorLocked || undefined}
+            title={mirrorLocked ? MIRROR_LOCK_TEXT : undefined}
             aria-label={
-              ready
+              (ready
                 ? `Stavka gotova: ${item.productName}`
-                : `${bumpLabel(item.status)} stavku ${item.productName}`
+                : `${bumpLabel(item.status)} stavku ${item.productName}`) +
+              (mirrorLocked ? `. ${MIRROR_LOCK_TEXT}` : '')
             }
           >
             {isBumping ? '…' : ready ? '✓' : bumpLabel(item.status)}
@@ -113,15 +183,18 @@ const ReadyItemRow = memo(
 
     return (
       <div
-        className={`${styles.item} ${styles.item_ready_lane}`}
+        // A ready item the cloud refused is not shown as a green "done" (it is the kitchen's state only).
+        className={`${styles.item} ${item.syncFailed ? styles.item_sync_failed : styles.item_ready_lane}`}
         data-status="ready"
         data-recallable="true"
+        data-sync-failed={item.syncFailed || undefined}
       >
         <div className={styles.itemMain}>
           <div className={styles.itemTitle}>
             <span className={styles.qty}>{item.quantity}×</span>
             <span className={styles.name}>{item.productName}</span>
             {item.variantName && <span className={styles.variant}>{item.variantName}</span>}
+            {item.unrouted && <Unrouted />}
           </div>
           {(item.modifiers.length > 0 || item.note) && (
             <div className={styles.itemMeta}>
@@ -137,6 +210,7 @@ const ReadyItemRow = memo(
         </div>
 
         <div className={styles.itemActions}>
+          <SyncMark item={item} />
           <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
           <button
             className={`${styles.bumpButton} ${styles.recallButton}`}
@@ -168,10 +242,18 @@ export const OrderCard = memo(
       >
         <header className={styles.header}>
           <div className={styles.headerLeft}>
-            <span className={styles.orderNumber}>#{order.orderNumber}</span>
-            <span className={styles.table}>
-              {order.tableName ?? `Sto ${order.guestCount ?? '?'}`}
-            </span>
+            {order.orderNumberPending ? (
+              // Local number until the cloud's arrives; the card is keyed by orderId, so the swap
+              // changes this text in place.
+              <span className={styles.orderNumber}>
+                {order.orderNumber}
+                <span className={styles.numberPending}> · čeka oblak</span>
+              </span>
+            ) : (
+              <span className={styles.orderNumber}>#{order.orderNumber}</span>
+            )}
+            {/* Only the table the board names: the guest count is no table number. */}
+            {order.tableName && <span className={styles.table}>{order.tableName}</span>}
           </div>
           <div className={styles.headerRight}>
             {urgent && <span className={styles.urgentBadge}>URGENTNO</span>}

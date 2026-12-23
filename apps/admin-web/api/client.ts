@@ -1,5 +1,11 @@
 import { licenceErrorMessage } from '@/lib/licence';
 import {
+  assertWritable,
+  escalateLicenceLock,
+  lockLevelForCode,
+  notifyLicenceRefused,
+} from '@/lib/licenceLock';
+import {
   bootstrapSession,
   COOKIE_CAPABLE_HEADER,
   CSRF_HEADER,
@@ -7,6 +13,35 @@ import {
   notifyUnauthorized,
   PROXIED_API_BASE,
 } from '@/utils/sessionAuth';
+
+/** Error for a non-ok response. Any 402 from the server means the licence is locked: lock and refetch status. */
+function httpError(
+  status: number,
+  error: { code?: unknown; reason?: unknown; message?: string; tenants?: unknown }
+) {
+  if (status === 402) {
+    escalateLicenceLock(lockLevelForCode(error.code), {
+      code: typeof error.code === 'string' ? error.code : undefined,
+      reason: typeof error.reason === 'string' ? error.reason : undefined,
+    });
+    notifyLicenceRefused();
+  }
+  // The machine-readable `code` (when the server sends one) rides along so a screen can show
+  // its own wording instead of the raw message.
+  return Object.assign(
+    new Error(
+      licenceErrorMessage(status, error.code, error.reason) || error.message || `HTTP ${status}`
+    ),
+    {
+      code: typeof error.code === 'string' ? error.code : undefined,
+      status,
+      // 402 licence_blocked: why (suspended|revoked|cancelled|unknown).
+      reason: typeof error.reason === 'string' ? error.reason : undefined,
+      // 409 tenant_choice_required lists the restaurants a login can continue in.
+      tenants: Array.isArray(error.tenants) ? error.tenants : undefined,
+    }
+  );
+}
 
 class ApiClient {
   private baseUrl: string;
@@ -18,6 +53,7 @@ class ApiClient {
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const method = (options.method ?? 'GET').toUpperCase();
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      assertWritable(endpoint);
       await bootstrapSession();
     }
 
@@ -39,21 +75,7 @@ class ApiClient {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
-      // The machine-readable `code` (when the server sends one) rides along so a screen can show
-      // its own wording instead of the raw message.
-      throw Object.assign(
-        new Error(
-          licenceErrorMessage(response.status, error.code) ||
-            error.message ||
-            `HTTP ${response.status}`
-        ),
-        {
-          code: typeof error.code === 'string' ? error.code : undefined,
-          status: response.status,
-          // 409 tenant_choice_required lists the restaurants a login can continue in.
-          tenants: Array.isArray(error.tenants) ? error.tenants : undefined,
-        }
-      );
+      throw httpError(response.status, error);
     }
 
     if (response.status === 204) {
@@ -87,6 +109,7 @@ class ApiClient {
    *  NOT go through request()'s JSON path — no Content-Type is set here so the browser can
    *  add its own multipart boundary, and the body is FormData, not a JSON string. */
   async postFile<T>(endpoint: string, file: File): Promise<T> {
+    assertWritable(endpoint);
     await bootstrapSession();
     const headers = new Headers();
     headers.set(COOKIE_CAPABLE_HEADER, '1');
@@ -106,11 +129,7 @@ class ApiClient {
     if (response.status === 401) notifyUnauthorized();
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
-      throw new Error(
-        licenceErrorMessage(response.status, error.code) ||
-          error.message ||
-          `HTTP ${response.status}`
-      );
+      throw httpError(response.status, error);
     }
     return response.json();
   }
@@ -123,7 +142,10 @@ class ApiClient {
       headers: { [COOKIE_CAPABLE_HEADER]: '1' },
     });
     if (response.status === 401) notifyUnauthorized();
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw httpError(response.status, error);
+    }
     return response.blob();
   }
 }

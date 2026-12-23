@@ -33,7 +33,7 @@ beforeEach(() => setLicenceLock(null));
 
 describe('licenceLockCode / classifyApiError', () => {
   it('reads the code from the real guard bodies', () => {
-    expect(licenceLockCode(EXPIRED)).toBe('licence_unconfirmed');
+    expect(licenceLockCode(EXPIRED)).toBe('licence_blocked');
     expect(licenceLockCode(NONE)).toBe('no_entitlement');
     expect(classifyApiError(EXPIRED)).toBe('licence_locked');
   });
@@ -41,7 +41,6 @@ describe('licenceLockCode / classifyApiError', () => {
     // The guard answers 402 only; a 403 carrying the code is not part of the wire contract.
     expect(licenceLockCode(httpErr(403, { code: 'no_entitlement' }))).toBeNull();
     expect(classifyApiError(httpErr(403, { code: 'no_entitlement' }))).not.toBe('licence_locked');
-    expect(licenceLockCode(httpErr(402, { message: 'x' }))).toBeNull();
     expect(licenceLockCode(httpErr(403, { message: 'Missing permission: a.b' }))).toBeNull();
     expect(licenceLockCode(httpErr(500, { code: 'subscription_expired' }))).toBeNull();
     expect(licenceLockCode(null)).toBeNull();
@@ -59,7 +58,7 @@ describe('handleResponseError', { timeout: 30000 }, () => {
     const { handleResponseError } = await import('../api/client');
     const out = vi.fn();
     handleResponseError(EXPIRED, out);
-    expect(getLicenceLock()).toBe('licence_unconfirmed');
+    expect(getLicenceLock()).toBe('licence_blocked');
     expect(out).not.toHaveBeenCalled();
   });
   it('does not sign out on a 403, and a 403 sets no banner', async () => {
@@ -124,8 +123,8 @@ describe(
     it('EXPIRED with both dates in the past and no reason is NOT a read-only expiry (suspended shape)', async () => {
       const { handleResponseSuccess } = await import('../api/client');
       handleResponseSuccess(status({ state: 'EXPIRED', ...past }));
-      expect(getLicenceLock()).toBe('licence_unconfirmed');
-      expect(licenceLockMode(getLicenceLock()!)).toBe('unconfirmed');
+      expect(getLicenceLock()).toBe('licence_blocked');
+      expect(licenceLockMode(getLicenceLock()!)).toBe('full');
     });
     it('status reason expired is a confirmed read-only expiry; any other reason locks everything', async () => {
       const { handleResponseSuccess } = await import('../api/client');
@@ -137,12 +136,18 @@ describe(
         expect(licenceLockMode(getLicenceLock()!)).toBe('full');
       }
     });
-    it('a 402 maps by reason: expired read-only, absent unconfirmed, suspended/revoked/cancelled/unknown full', () => {
+    it('a 402 maps by reason: expired read-only, absent reason full, suspended/revoked/cancelled/unknown full', () => {
       expect(licenceLockCode(refusal({ reason: 'expired' }))).toBe('subscription_expired');
-      expect(licenceLockCode(refusal({}))).toBe('licence_unconfirmed');
+      expect(licenceLockCode(refusal({}))).toBe('licence_blocked');
       for (const reason of ['suspended', 'revoked', 'cancelled', 'new_thing', 3]) {
         expect(licenceLockCode(refusal({ reason }))).toBe('licence_blocked');
       }
+    });
+    it('a 402 with no code, an empty code or no body is a full lock (the server did not confirm anything)', () => {
+      for (const data of [{ message: 'x' }, { code: '' }, { code: 7 }, undefined, null]) {
+        expect(licenceLockCode(httpErr(402, data))).toBe('licence_blocked');
+      }
+      expect(classifyApiError(httpErr(402, { message: 'x' }))).toBe('licence_locked');
     });
     it('an unknown 402 code fails safe (full lock)', () => {
       expect(licenceLockCode(httpErr(402, { code: 'something_new' }))).toBe('licence_blocked');
@@ -169,14 +174,14 @@ describe(
       ['licence_blocked', undefined, 'licence_blocked'],
       ['licence_something_new', undefined, 'licence_blocked'],
       ['licence_something_new', 'expired', 'licence_blocked'],
-      ['subscription_expired', undefined, 'licence_unconfirmed'],
+      ['subscription_expired', undefined, 'licence_blocked'],
       ['no_entitlement', undefined, 'no_entitlement'],
     ])('server body code %s reason %s locks as %s', (code, reason, lock) => {
       expect(licenceLockCode(serverBody(code, reason))).toBe(lock);
     });
     it('every full lock refuses reading as well as changes', () => {
       expect(licenceLockMode('licence_blocked')).toBe('full');
-      expect(licenceLockMode('licence_unconfirmed')).not.toBe('full');
+      expect(licenceLockMode('subscription_expired')).toBe('read_only');
     });
     it('a bare 402 never weakens a known suspension', async () => {
       const { handleResponseError } = await import('../api/client');
@@ -196,12 +201,10 @@ describe(
       handleResponseSuccess({ config: sent, data: { state: 'EXPIRED', reason: 'expired' } });
       expect(getLicenceLock()).toBeNull();
     });
-    it('banner texts: read-only keeps reports, unconfirmed names no cause, full locks viewing', () => {
+    it('banner texts: read-only keeps reports, full locks viewing', () => {
       expect(licenceLockMessage('subscription_expired').body).toMatch(
         /Izveštaji .* ostaju vidljivi/
       );
-      expect(licenceLockMessage('licence_unconfirmed').body).toMatch(/Izmene su zaključane/);
-      expect(licenceLockMessage('licence_unconfirmed').body).not.toMatch(/ostaju vidljivi|istekla/);
       expect(licenceLockMessage('licence_blocked').body).toMatch(/pregled podataka/);
       expect(licenceLockMessage('licence_blocked').body).not.toMatch(/ostaju vidljivi/);
     });
@@ -317,7 +320,7 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
     expect(getLicenceLock()).toBeNull();
     // A request sent after the sign-out is still honoured.
     handleResponseError({ ...EXPIRED, config: stampSessionEpoch({ url: '/x' }) }, null);
-    expect(getLicenceLock()).toBe('licence_unconfirmed');
+    expect(getLicenceLock()).toBe('licence_blocked');
   });
 });
 

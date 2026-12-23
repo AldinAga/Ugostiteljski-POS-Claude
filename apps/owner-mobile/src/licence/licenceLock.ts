@@ -15,24 +15,21 @@
  * Lock codes, each carrying a mode:
  *  - subscription_expired: the server said reason 'expired'. Changes locked, loaded reports stay readable.
  *  - no_entitlement: no licence activated. Same mode as above.
- *  - licence_unconfirmed: the server refused but gave no reason (old servers answered
- *    subscription_expired without reason for suspended too). Changes locked, cache shown, cause not claimed.
- *  - licence_blocked: reason suspended / revoked / cancelled or any value we do not know. Everything locked.
+ *  - licence_blocked: reason suspended / revoked / cancelled, no reason, or any value we do not know. Everything locked.
  * The decision never looks at the phone clock or at dates.
  */
 import { REASON_TEXTS, normalizeReason, type LicenceReason } from './reasonTexts';
+import { createDurableStore, type DurableStore } from '../utils/durableStore';
 
-export type LicenceLockCode =
-  'subscription_expired' | 'no_entitlement' | 'licence_unconfirmed' | 'licence_blocked';
-export type LicenceLockMode = 'read_only' | 'unconfirmed' | 'full';
+export type LicenceLockCode = 'subscription_expired' | 'no_entitlement' | 'licence_blocked';
+export type LicenceLockMode = 'read_only' | 'full';
 
 const MODES: Record<LicenceLockCode, LicenceLockMode> = {
   subscription_expired: 'read_only',
   no_entitlement: 'read_only',
-  licence_unconfirmed: 'unconfirmed',
   licence_blocked: 'full',
 };
-const SEVERITY: Record<LicenceLockMode, number> = { read_only: 0, unconfirmed: 1, full: 2 };
+const SEVERITY: Record<LicenceLockMode, number> = { read_only: 0, full: 1 };
 
 export function licenceLockMode(code: LicenceLockCode): LicenceLockMode {
   return MODES[code];
@@ -40,11 +37,11 @@ export function licenceLockMode(code: LicenceLockCode): LicenceLockMode {
 
 /**
  * Maps the optional reason field to a lock. Tolerant on purpose: the field shape is not yet fixed,
- * so absent means unconfirmed, only the exact string 'expired' is a confirmed expiry, and anything else
+ * so absent means unknown (full lock), only the exact string 'expired' is a confirmed expiry, and anything else
  * (suspended, revoked, cancelled, a new value, a non-string) locks everything.
  */
 export function lockFromReason(reason: unknown): LicenceLockCode {
-  if (reason === undefined || reason === null || reason === '') return 'licence_unconfirmed';
+  // Absent reason is unknown, and unknown locks everything (owner decision, PR 323).
   return typeof reason === 'string' && reason.trim().toLowerCase() === 'expired'
     ? 'subscription_expired'
     : 'licence_blocked';
@@ -57,7 +54,8 @@ export function licenceLockCode(err: unknown): LicenceLockCode | null {
   )?.response;
   if (!res || res.status !== 402) return null;
   const code = res.data?.code;
-  if (typeof code !== 'string' || code === '') return null;
+  // A 402 with no usable code still means the server refused: unknown, so full lock.
+  if (typeof code !== 'string' || code === '') return 'licence_blocked';
   if (code === 'no_entitlement') return 'no_entitlement';
   // subscription_expired is sent for expiry, suspension and revocation alike; any new code is unknown, so safe side.
   return code === 'subscription_expired' ? lockFromReason(res.data?.reason) : 'licence_blocked';
@@ -89,13 +87,6 @@ export function licenceLockMessage(
           'Izmene su zaključane dok se licenca ne aktivira. Izveštaji i računi koje ste već učitali ostaju vidljivi.' +
           BODY_TAIL,
       };
-    case 'licence_unconfirmed':
-      return {
-        title: 'Licenca nije potvrđena',
-        body:
-          'Izmene su zaključane dok se licenca ne potvrdi. Prikazani podaci su sa vašeg telefona i mogu biti zastareli.' +
-          BODY_TAIL,
-      };
     case 'licence_blocked':
       return {
         title: 'Pristup je zaključan',
@@ -115,6 +106,54 @@ export function licenceLockMessage(
 
 let current: LicenceLockCode | null = null;
 let currentReason: LicenceReason = 'unknown';
+let durable: DurableStore = createDurableStore();
+let writeChain: Promise<unknown> = Promise.resolve();
+const STORAGE_KEY = 'licenceLock.v1';
+
+/** True while the lock hides cached data as well (suspended, revoked, cancelled, unknown). */
+export function isFullLicenceLock(): boolean {
+  return current !== null && MODES[current] === 'full';
+}
+
+// Only a full lock is persisted: a cold start offline must not show cached numbers again.
+// The scope is the signed-in session: sign-out and login both call setLicenceLock(null), which removes the file.
+function persist(): void {
+  const store = durable;
+  const op =
+    current !== null && MODES[current] === 'full'
+      ? () =>
+          store.write(
+            STORAGE_KEY,
+            JSON.stringify({ version: 1, code: current, reason: currentReason })
+          )
+      : () => store.remove(STORAGE_KEY);
+  writeChain = writeChain.then(op).catch(() => undefined);
+}
+
+export function flushLicenceLock(): Promise<unknown> {
+  return writeChain;
+}
+
+/** Restores a persisted full lock before the first screen reads data (App.tsx splash gate). Never rejects. */
+export async function hydrateLicenceLock(): Promise<void> {
+  try {
+    const raw = await durable.read(STORAGE_KEY);
+    const parsed = raw
+      ? (JSON.parse(raw) as { version?: number; code?: string; reason?: unknown })
+      : null;
+    if (parsed?.version === 1 && parsed.code === 'licence_blocked' && current === null) {
+      setLicenceLock('licence_blocked', normalizeReason(parsed.reason));
+    }
+  } catch {
+    // damaged blob: no lock
+  }
+}
+
+export function __setLicenceLockStorage(next: DurableStore): void {
+  durable = next;
+  writeChain = Promise.resolve();
+  current = null;
+}
 const listeners = new Set<() => void>();
 
 export function getLicenceLock(): LicenceLockCode | null {
@@ -130,6 +169,7 @@ export function setLicenceLock(code: LicenceLockCode | null, reason?: LicenceRea
   if (current === code && currentReason === r) return;
   current = code;
   currentReason = r;
+  persist();
   listeners.forEach((l) => l());
 }
 

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
+import { isLicenceError, licenceErrorText } from '@/lib/licenceError';
 import {
   mergeItemBalances,
   receiptErrorMessage,
@@ -46,8 +47,8 @@ export function useReceiptDetail(
     const status = (failed as { status?: number }).status;
     return {
       status: 'error',
-      message: receiptErrorMessage(status),
-      retryable: isRetryable(status),
+      message: licenceErrorText(failed, receiptErrorMessage(status)),
+      retryable: isRetryable(status) && !isLicenceError(failed),
       retry,
     };
   }

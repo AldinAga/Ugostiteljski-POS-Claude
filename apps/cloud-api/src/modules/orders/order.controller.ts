@@ -14,6 +14,10 @@ import {
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { licenceRefusal } from '../licence/licence-refusal';
+import type { RequestLicence } from '../licence/licence-state.service';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { OrderService } from './order.service';
@@ -62,6 +66,8 @@ export class OrderController {
   }
 
   @Get()
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Listaj narudžbe za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista narudžbi' })
@@ -77,6 +83,8 @@ export class OrderController {
   // unchanged. Mark it only together with a table-scoped check if guest-web ever
   // needs it (guest-allowed-routes.spec.ts will demand the marker).
   @Get(':id')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
   @ApiResponse({ status: 200, description: 'Detalj narudžbe' })
@@ -91,6 +99,8 @@ export class OrderController {
   // Split by items: what each line is worth, what is paid on it and what is left. Same
   // permission as reading the bill itself; staff only (a guest token is refused like :id above).
   @Get(':id/item-balances')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Stanje plaćanja po stavkama računa (podela po stavkama)' })
   @ApiResponse({
@@ -154,6 +164,7 @@ export class OrderController {
   }
 
   @Patch(':id/status')
+  @AllowLapsedLicence()
   @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Promeni status narudžbe' })
   @ApiResponse({ status: 200, description: 'Status narudžbe je promenjen' })
@@ -170,7 +181,18 @@ export class OrderController {
         'Otkazivanje i storno ne idu preko ove rute — koristite POST /orders/:id/cancel odnosno storno tok'
       );
     }
+    // After a genuine licence expiry this route (the only status route marked
+    // @AllowLapsedLicence) only FINISHES an order that is already in the kitchen: the target must
+    // be a finishing status here, and the service checks the order's current status in the same
+    // transaction. Sending something new to the kitchen stays locked (402).
+    // NONE reaches here only as the parent's cancelled 'none' on the till set: also a lock.
+    const lapsed = request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE';
+    if (lapsed && !OrderController.LAPSED_FINISH_TARGETS.has(body.status)) {
+      throw OrderController.lapsedRefusal(request.licence);
+    }
     return this.orderService.changeStatus(id, body.status, {
+      lapsedFinish: lapsed,
+      licence: request.licence,
       tenantId: request.tenantId,
       // The authenticated employee, never body.employeeId: that is the caller's claim and an
       // unknown id would fail the history FK as a 500.
@@ -178,6 +200,18 @@ export class OrderController {
       note: body.note,
       expectedRevision: body.expectedRevision,
     });
+  }
+
+  private static readonly LAPSED_FINISH_TARGETS = new Set([
+    'in_progress',
+    'ready',
+    'served',
+    'closed',
+  ]);
+
+  /** Same body LicenceGuard answers with for a genuine expiry (one factory: licence-refusal.ts). */
+  static lapsedRefusal(licence?: Pick<RequestLicence, 'state' | 'reason'>) {
+    return licenceRefusal(licence ?? { state: 'EXPIRED', reason: 'expired' });
   }
 
   private static principal(request: any): string | undefined {
@@ -260,14 +294,20 @@ export class OrderController {
   }
 
   @Post(':id/close')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Zatvori narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je zatvorena' })
   async close(@Param('id') id: string, @Body() body: CloseOrderDto, @Req() request: any) {
+    // After a genuine expiry an existing bill is still closed (by being paid in full); the service
+    // refuses a bill that was never sent, and closing without full payment is never possible there.
     return this.orderService.closeOrder(id, {
       tenantId: request.tenantId,
       employeeId: OrderController.principal(request),
       expectedRevision: body.expectedRevision,
+      lapsedFinish: request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE',
+      licence: request.licence,
     });
   }
 

@@ -94,7 +94,7 @@ export const navigation: readonly NavItem[] = [
     anyOf: [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE],
   },
   {
-    name: 'Pretplata i moduli',
+    name: 'Licenca',
     href: '/pretplata',
     icon: CreditCard,
     anyOf: [PERMISSIONS.TENANCY_MODULES_MANAGE],

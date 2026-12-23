@@ -1,6 +1,7 @@
 import { config } from 'dotenv';
 import { parseDemoMailAllowlist } from '@pos/contracts';
 import { z } from 'zod';
+import { assertNoDemoMailInProduction } from './production-guard.js';
 
 // Load environment variables
 config();
@@ -151,6 +152,10 @@ export const envSchema = z
 /**
  * Parsed environment configuration
  */
+// After dotenv has filled process.env and before anything is parsed: a production worker with a demo
+// mail allowlist stops here with a message that names the variable.
+assertNoDemoMailInProduction(process.env);
+
 export const env = envSchema.parse(process.env);
 
 /**

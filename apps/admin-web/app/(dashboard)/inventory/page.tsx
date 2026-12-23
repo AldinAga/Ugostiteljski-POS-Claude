@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import { useStockLevels, useInventoryMovements, useUnitsOfMeasure } from '@/hooks';
 import { formatMinorAmount, formatQuantity } from '@/lib/money';
@@ -203,9 +204,11 @@ export default function InventoryDashboardPage() {
             Učitavanje…
           </p>
         ) : stockLevelsQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
-            Greška pri učitavanju stanja zaliha.
-          </p>
+          <QueryErrorNotice error={stockLevelsQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+              Greška pri učitavanju stanja zaliha.
+            </p>
+          </QueryErrorNotice>
         ) : filtered.length === 0 ? (
           <p role="status" className={stateClass}>
             Nema artikala koji odgovaraju filterima.
@@ -411,9 +414,11 @@ function StockItemDetailModal({
               Učitavanje…
             </p>
           ) : movementsQuery.isError ? (
-            <p role="alert" className="py-4 text-center text-red-700 dark:text-red-400">
-              Greška pri učitavanju prometa.
-            </p>
+            <QueryErrorNotice error={movementsQuery.error}>
+              <p role="alert" className="py-4 text-center text-red-700 dark:text-red-400">
+                Greška pri učitavanju prometa.
+              </p>
+            </QueryErrorNotice>
           ) : movements.length === 0 ? (
             <p role="status" className="py-4 text-center text-gray-600 dark:text-gray-400">
               Nema zabeleženog prometa za ovaj artikal.

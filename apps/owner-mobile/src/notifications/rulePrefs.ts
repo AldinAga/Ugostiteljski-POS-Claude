@@ -94,6 +94,8 @@ export function pushBlockedReason(status: PushStatus | null): string | null {
       return null;
     case 'denied':
       return 'Obaveštenja su isključena u podešavanjima telefona. Uključite ih tamo, pa pokušajte ponovo.';
+    case 'permission_needed':
+      return 'Dozvola za obaveštenja još nije data. Dozvolite je kad telefon pita.';
     case 'not_entitled':
       return 'Obaveštenja nisu u vašem paketu (Starter i više).';
     case 'unavailable':

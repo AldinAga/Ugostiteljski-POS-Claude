@@ -42,6 +42,46 @@ describe('guest request store', () => {
     get.mockReset();
   });
 
+  it.each([
+    ['call_waiter', 'sr', 'Poziv konobara trenutno nije dostupan. Obratite se osoblju.'],
+    ['call_waiter', 'en', 'Calling the waiter is not available right now. Please ask the staff.'],
+    [
+      'call_waiter',
+      'de',
+      'Den Kellner zu rufen ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
+    ],
+    ['request_bill', 'sr', 'Traženje računa trenutno nije dostupno. Obratite se osoblju.'],
+    ['request_bill', 'en', 'Requesting the bill is not available right now. Please ask the staff.'],
+    [
+      'request_bill',
+      'de',
+      'Die Rechnung anzufordern ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
+    ],
+  ] as const)('a locked licence (402) on %s says so, in %s', async (type, lang, text) => {
+    setLang(lang);
+    post.mockRejectedValue(
+      new AxiosError('x', 'ERR', undefined, undefined, {
+        status: 402,
+        statusText: '',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+        data: { code: 'licence_blocked', reason: 'suspended' },
+      })
+    );
+    await useGuestRequestStore.getState().send(type);
+    const s = useGuestRequestStore.getState();
+    expect(s.errorKeys[type]).toBe(
+      type === 'call_waiter' ? 'unavailable.callWaiter' : 'unavailable.requestBill'
+    );
+    expect(s.errors[type]).toBe(text);
+    // A bill request must never claim the waiter call is unavailable, and vice versa.
+    expect(s.errors[type]).not.toMatch(
+      type === 'request_bill' ? /konobar|waiter|Kellner/i : /račun|bill|Rechnung/i
+    );
+    expect(s.latest[type]).toBeUndefined();
+    expect(JSON.stringify(s.errors)).not.toMatch(/licen|subscription|pretplat/i);
+  });
+
   it('idle -> open after a successful tap, with the per-type labels', async () => {
     post.mockResolvedValue(row({}));
     expect(

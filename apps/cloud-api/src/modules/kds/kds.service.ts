@@ -134,6 +134,12 @@ const OVERALL_STATE_LABELS: Record<string, string> = {
  */
 export interface ItemScope {
   locationId?: string;
+  /**
+   * The offline gateway bumped an item before the bill was paid: a PAID/closed order stays on the
+   * board while its items are in preparation (design V3), so that bump is applied. Voided and
+   * cancelled orders are still refused.
+   */
+  allowClosedOrder?: boolean;
 }
 
 @Injectable()
@@ -278,6 +284,8 @@ export class KdsService {
     stationId: string;
     tenantId: string;
     businessDate?: string;
+    /** true while the licence is EXPIRED: read the board without claiming SLA alerts. */
+    readOnly?: boolean;
   }) {
     const station = await this.findStation(params.stationId, params.tenantId);
     if (station.locationId !== params.locationId) {
@@ -505,7 +513,13 @@ export class KdsService {
     // Best-effort — claimAndRaiseCriticalCrossings swallows its own errors,
     // but the catch is defensive against a future change there. A board read
     // must never fail because the alerting pipeline did.
-    await this.claimAndRaiseCriticalCrossings(criticalCandidates, params.tenantId).catch(() => {});
+    // An EXPIRED licence keeps the board readable but must stay a pure read: no claim (a write)
+    // and no push/email from a lapsed restaurant.
+    if (!params.readOnly) {
+      await this.claimAndRaiseCriticalCrossings(criticalCandidates, params.tenantId).catch(
+        () => {}
+      );
+    }
 
     return {
       station: {
@@ -686,7 +700,13 @@ export class KdsService {
       expectedRevision?: number;
     },
     tenantId: string,
-    scope: ItemScope = {}
+    scope: ItemScope = {},
+    /** quiet: no push/email side effects (expired licence: finish the work, notify nobody). */
+    opts: {
+      quiet?: boolean;
+      /** Apply the state but emit no order:ready (an event the kitchen already saw locally). */
+      suppressOrderReady?: boolean;
+    } = {}
   ) {
     const toStatus = data.toStatus;
     // Populated inside the transaction only when a real transition happens,
@@ -722,7 +742,10 @@ export class KdsService {
       if (scope.locationId && order.locationId !== scope.locationId) {
         throw new NotFoundException('Narudžba nije pronađena');
       }
-      if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
+      const refused = scope.allowClosedOrder
+        ? ['voided', 'cancelled']
+        : ['closed', 'voided', 'cancelled'];
+      if (refused.includes(order.status as string)) {
         throw new BadRequestException(
           `Narudžba je ${order.status} - nije moguće bump-ovati stavke`
         );
@@ -784,10 +807,24 @@ export class KdsService {
       const itemSet: Record<string, unknown> = { status: toStatus, updatedAt: now };
       if (toStatus === 'preparing') itemSet.startedAt = now;
       if (toStatus === 'ready') itemSet.readyAt = now;
-      await tx
+      // The UPDATE is the guard: it only applies while the item is still in the status the
+      // transition was validated against, so a concurrent void (cancelled) or another bump cannot
+      // be overwritten by this one (a voided item must never come back as preparing/ready).
+      const moved = await tx
         .update(schema.productionTicketItems)
         .set(itemSet)
-        .where(eq(schema.productionTicketItems.id, ticketItem.id));
+        .where(
+          and(
+            eq(schema.productionTicketItems.id, ticketItem.id),
+            eq(schema.productionTicketItems.status, current as any)
+          )
+        )
+        .returning({ id: schema.productionTicketItems.id });
+      if (!moved || moved.length === 0) {
+        throw new ConflictException(
+          'Stavka je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
+        );
+      }
 
       // Mirror na order_items (POS-facing vidljivost) — POS ekrani i dalje
       // čitaju ovaj status, nepromenjeno.
@@ -878,12 +915,12 @@ export class KdsService {
         /* best-effort — REST response above already succeeded */
       });
     }
-    if (orderReady) {
+    if (orderReady && !opts.suppressOrderReady) {
       this.notifyOrderReady(orderReady).catch(() => {
         /* best-effort — REST response above already succeeded */
       });
     }
-    if (criticalRecovered) {
+    if (criticalRecovered && !opts.quiet) {
       // Fire-and-forget for the same reason as notifyBoardChanged above —
       // raiseTicketCriticalRecovered already catches its own errors, this
       // is just defensive against a future change there.

@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useMemo, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useCreateInventoryProduct,
@@ -218,9 +219,11 @@ export default function ItemsPage() {
             Učitavanje…
           </p>
         ) : productsQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
-            Nije moguće učitati artikle.
-          </p>
+          <QueryErrorNotice error={productsQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati artikle.
+            </p>
+          </QueryErrorNotice>
         ) : products.length === 0 ? (
           <p className="p-6 text-center text-gray-500 dark:text-gray-400">
             Nema artikala. Dodajte prvi artikal.

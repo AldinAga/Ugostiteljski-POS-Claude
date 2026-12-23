@@ -1,3 +1,4 @@
+import { LicenceStateService } from '../licence/licence-state.service';
 /**
  * Orders → KDS delta events — e2e (integration) spec.
  *
@@ -452,6 +453,9 @@ describe('Orders → KDS delta events — e2e (pravi app + in-memory baza)', () 
       // screen that holds kds.orders.view. Refusals: kds.gateway.permissions.spec.ts.
       .overrideProvider(RbacService)
       .useValue({ canAccess: async () => true })
+      // The in-memory store has no licence rows; the socket reads the licence like REST does.
+      .overrideProvider(LicenceStateService)
+      .useValue({ getForTenant: async () => ({ state: 'VALID', modules: new Set() }) })
       .compile();
 
     app = moduleRef.createNestApplication();

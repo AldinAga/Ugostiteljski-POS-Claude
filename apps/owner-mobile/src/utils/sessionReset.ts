@@ -16,7 +16,7 @@
  * session data" decision has one home.
  */
 
-import { setLicenceLock } from '../licence/licenceLock';
+import { flushLicenceLock, setLicenceLock } from '../licence/licenceLock';
 import { advanceSessionEpoch } from './sessionEpoch';
 import { clearSnapshots, flushSnapshots } from './snapshotCache';
 import { clearSessionScopedPreferences, flushPreferences } from './preferences';
@@ -42,5 +42,5 @@ export async function clearSessionData(): Promise<void> {
   setLicenceLock(null);
   clearSnapshots();
   clearSessionScopedPreferences();
-  await Promise.all([flushSnapshots(), flushPreferences()]);
+  await Promise.all([flushSnapshots(), flushPreferences(), flushLicenceLock()]);
 }

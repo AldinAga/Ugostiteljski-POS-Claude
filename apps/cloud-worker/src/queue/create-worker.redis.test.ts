@@ -1,17 +1,17 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import IORedis from 'ioredis';
 import { Queue } from 'bullmq';
 
 /**
  * The production guard end to end: createWorker() itself (the real Worker, the guard Queue it
- * builds, autorun off then run()), against a real Redis. Two stale chains and two foreign
- * schedulers share the queue with our scheduler:
- *   - a legacy md5 chain re-added by an old container after the new container's cleanup;
- *   - an orphan chain: a legacy chain whose repeat-set entry is gone, so removeRepeatableByKey
- *     cannot reach its delayed job (BullMQ then creates its next job with an empty repeat key);
+ * builds, autorun off then run()), against a real Redis. Two stale chains and a foreign
+ * scheduler share the queue with our scheduler:
+ *   - two md5-named schedulers, what BullMQ 5 turned a legacy chain into, re-added by an old
+ *     container after the new container's cleanup;
  *   - a scheduler with a free-form name, as another deploy's would be: it must run and survive.
  * Expected: neither stale chain ever reaches the processor, only our two schedulers' jobs run,
- * and the repeat set holds exactly those two entries.
+ * and the scheduler set holds exactly those two entries.
  *
  * Skips without Redis; fails instead when REQUIRE_REDIS=1 (see schedules.redis.test.ts).
  */
@@ -68,7 +68,7 @@ describe('createWorker with schedulerIds against a real Redis', () => {
       return;
     }
     // Imported late so the config reads REDIS_URL set above.
-    const { createWorker, connectRedis, disconnectRedis, redis } = await import('./index.js');
+    const { createWorker, connectRedis, disconnectRedis } = await import('./index.js');
     const { queueConfig } = await import('../config/index.js');
     await connectRedis();
     queueConn = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
@@ -83,25 +83,24 @@ describe('createWorker with schedulerIds against a real Redis', () => {
     // State: our scheduler, another deploy's scheduler, a re-added legacy chain, an orphan chain.
     await q.upsertJobScheduler(OURS, { every: 300 }, { name: 'tick', data: data(2) });
     await q.upsertJobScheduler(FOREIGN, { every: 300 }, { name: 'tick', data: data(3) });
-    await q.add('tick', data(1), { repeat: { every: 300 } });
-    const legacy = (await q.getRepeatableJobs()).filter(
-      (entry) => entry.key !== OURS && entry.key !== FOREIGN
-    );
-    expect(legacy).toHaveLength(1);
-    // A SECOND live md5 chain of another name, as parent-feed has two (poll and licence sweep):
-    // when the worker picks one, the other sits in the delayed set and is a "scheduler job" to
-    // BullMQ, so removing it as a plain job throws.
+    // BullMQ 6 cannot write a legacy repeat, so the stale chains are seeded as the md5-named
+    // schedulers BullMQ 5 turned them into on pick-up.
+    const staleId = createHash('md5').update('tick:legacy-id:::every300').digest('hex');
+    await q.upsertJobScheduler(staleId, { every: 300 }, { name: 'tick', data: data(1) });
+    // A SECOND stale md5 scheduler of another name, as parent-feed has two (poll and licence
+    // sweep): when the worker picks one, the other sits in the delayed set.
     // A start date well ahead keeps its first job DELAYED for the whole test. A long interval alone
     // was not enough: `every` aligns to a boundary, so about 2-3 % of runs landed within a second
     // of one and the job came due before the sweep.
-    await q.add('tack', data(5), { repeat: { every: 60_000, startDate: Date.now() + 600_000 } });
+    const staleId2 = createHash('md5').update('tack:legacy-id:::every60000').digest('hex');
+    await q.upsertJobScheduler(
+      staleId2,
+      { every: 60_000, startDate: new Date(Date.now() + 600_000) },
+      { name: 'tack', data: data(5) }
+    );
     expect(
-      (await q.getRepeatableJobs()).filter((entry) => entry.key !== OURS && entry.key !== FOREIGN)
+      (await q.getJobSchedulers()).filter((entry) => entry.key !== OURS && entry.key !== FOREIGN)
     ).toHaveLength(2);
-    await q.add('tock', data(4), { repeat: { every: 300 } });
-    const orphanKey = (await q.getRepeatableJobs()).find((entry) => entry.name === 'tock')!.key;
-    // Orphan: the repeat-set entry disappears while its delayed job stays.
-    await redis.zrem(`${queueConfig.prefix}:${QUEUE_NAME}:repeat`, orphanKey);
 
     const processor = {
       process: async (payload: { n: number }) => {
@@ -127,7 +126,7 @@ describe('createWorker with schedulerIds against a real Redis', () => {
     expect(new Set(ran)).toEqual(new Set([2, 3]));
     // Sweeping the other live chain must not make any job fail (it used to throw).
     expect(await q.getFailedCount()).toBe(0);
-    expect((await q.getRepeatableJobs()).map((entry) => entry.key).sort()).toEqual(
+    expect((await q.getJobSchedulers()).map((entry) => entry.key).sort()).toEqual(
       [OURS, FOREIGN].sort()
     );
     // Both of our schedulers tick every 300 ms, so at one instant their jobs can all be active and

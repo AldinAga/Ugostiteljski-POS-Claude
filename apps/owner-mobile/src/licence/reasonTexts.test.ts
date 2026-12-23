@@ -14,8 +14,9 @@ const TABLE: Array<[string, LicenceReason, string]> = [
   ['suspended', 'suspended', 'Licenca je suspendovana'],
   ['revoked', 'revoked', 'Licenca je opozvana'],
   ['cancelled', 'cancelled', 'Pretplata je otkazana'],
-  ['something_new', 'unknown', 'Licenca nije aktivna, razlog se ne može potvrditi'],
-  [undefined as unknown as string, 'unknown', 'Licenca nije aktivna, razlog se ne može potvrditi'],
+  // An unknown reason is a full lock (subscription_expired without a reason too): the full-lock text.
+  ['something_new', 'unknown', 'Pristup je zaključan'],
+  [undefined as unknown as string, 'unknown', 'Pristup je zaključan'],
 ];
 
 beforeEach(() => setLicenceLock(null));
@@ -24,15 +25,19 @@ describe('reason texts', () => {
   it.each(TABLE)('reason %s gives its own text', (raw, reason, title) => {
     expect(normalizeReason(raw)).toBe(reason);
     const m = licenceLockMessage(
-      reason === 'expired'
-        ? 'subscription_expired'
-        : reason === 'unknown'
-          ? 'licence_unconfirmed'
-          : 'licence_blocked',
+      reason === 'expired' ? 'subscription_expired' : 'licence_blocked',
       normalizeReason(raw)
     );
     expect(m.title).toBe(title);
     expect(m.body).toMatch(/Obratite se podršci/);
+  });
+  it('subscription_expired without a reason gets the full-lock text, not the expiry text', () => {
+    const err = {
+      response: { status: 402, data: { code: 'subscription_expired', message: 'x' } },
+    };
+    const m = licenceLockMessage(licenceLockCode(err)!, licenceLockReason(err));
+    expect(m.title).toBe('Pristup je zaključan');
+    expect(m.body).not.toMatch(/ostaju vidljivi/);
   });
   it('never says istekla for anything but expired', () => {
     for (const r of ['suspended', 'revoked', 'cancelled', 'unknown'] as const) {

@@ -21,6 +21,7 @@
  */
 
 import { createDurableStore, type DurableStore } from './durableStore';
+import { isFullLicenceLock } from '../licence/licenceLock';
 
 export interface Snapshot<T> {
   data: T;
@@ -66,6 +67,8 @@ let generation = 0;
 // --- Synchronous API (unchanged; the screens talk only to this) -------------
 
 export function readSnapshot<T>(key: string): Snapshot<T> | null {
+  // A full licence lock hides the cache; the entries stay on disk for when the server lifts the lock.
+  if (isFullLicenceLock()) return null;
   const hit = store.get(key);
   return hit ? (hit as Snapshot<T>) : null;
 }
@@ -75,7 +78,14 @@ export function writeSnapshot<T>(key: string, data: T, fetchedAt: number = Date.
   schedulePersist();
 }
 
+/** Bumped on every wipe; lets an in-flight request detect it began before a sign-out. */
+let wipeEpoch = 0;
+export function snapshotWipeEpoch(): number {
+  return wipeEpoch;
+}
+
 export function clearSnapshots(): void {
+  wipeEpoch += 1;
   store.clear();
   schedulePersist();
 }
