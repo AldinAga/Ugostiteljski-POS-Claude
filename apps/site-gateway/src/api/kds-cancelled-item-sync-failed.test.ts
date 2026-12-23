@@ -536,6 +536,52 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       });
     });
 
+    it('a closed (ignored) and an unknown (order_not_found) order the cloud board dropped: an order of its own, up and down', async () => {
+      const ITEM_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+      const ORDER_2 = '22222222-2222-4222-8222-222222222222';
+      const liveOrder = { ...cloudOrder([cloudItem(ITEM_B)]), orderId: ORDER_2, orderNumber: 62 };
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_C)]), liveOrder] };
+      await get();
+      goOffline();
+      await bump(ITEM_A, 'preparing');
+      await bump(ITEM_C, 'preparing');
+      const [evA, evC] = bumpEvents();
+      // The cloud's answer for a closed or cancelled order (kds-offline-sync.service.ts) ...
+      answer(evA.id, {
+        status: 'ignored',
+        reason: 'transition_not_allowed',
+        snapshotRequired: true,
+      });
+      // ... and for an order it does not know: final for a mirrored item, no retry.
+      answer(evC.id, { status: 'rejected', reason: 'order_not_found', snapshotRequired: true });
+      await work();
+      board = { orders: [liveOrder] }; // the closed / unknown order is no longer listed
+      goOnline();
+
+      for (const source of ['cloud', 'local']) {
+        if (source === 'local') goOffline();
+        const res = await get();
+        expect(res.headers['x-kds-source']).toBe(source);
+        const host = (res.json().orders as any[]).find((o) => o.orderId === ORDER);
+        expect(host.items.map((i: any) => [i.id, i.syncFailedReason])).toEqual([
+          [ITEM_A, 'transition_not_allowed'],
+          [ITEM_C, 'order_not_found'],
+        ]);
+        for (const i of host.items)
+          expect(i).toMatchObject({ status: 'cancelled', offBoard: true, syncFailed: true });
+        expect(host.readyItems).toEqual([]);
+        expect(shown(res, ITEM_B).offBoard).toBeUndefined();
+        // The same answer is the input of kds-web's contract test (Station.gatewayHeld.test.tsx).
+        await expect(JSON.stringify(res.json(), null, 2) + '\n').toMatchFileSnapshot(
+          `../../../kds-web/src/test/fixtures/gateway-held-board.${source}.json`
+        );
+      }
+      // Final for both: nothing is sent again.
+      const calls = fetchMock.mock.calls.length;
+      await work();
+      expect(fetchMock.mock.calls.length).toBe(calls);
+    });
+
     it('a reason that is not one of the contract codes is "unknown", never raw text', async () => {
       await heldMirrored('preparing', { status: 'rejected', reason: 'Some {"json": "text"}' });
       expect(shown(await get(), ITEM_A)).toMatchObject({
