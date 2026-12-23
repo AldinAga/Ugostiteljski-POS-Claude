@@ -157,6 +157,34 @@ describe('OrdersPage under a locked licence', () => {
     expect(document.body.textContent).toContain('Mreža nije dostupna.');
   });
 
+  it('keeps the dialog open for a network error even while a licence lock is already active', async () => {
+    await mount();
+    await act(async () => {
+      tiles()[0].click();
+    });
+    // The lock is already on (another call reported it) when this add fails for another reason.
+    await act(async () => {
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: { status: 423, data: { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' } },
+      });
+    });
+    useCartStore.setState({
+      addProduct: async () => {
+        useCartStore.setState({ error: 'Mreža nije dostupna.' });
+        return false;
+      },
+    });
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.startsWith('Dodaj ('))
+        ?.click();
+    });
+
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('Mreža nije dostupna.');
+  });
+
   it('closes the product tiles, says why, and keeps "Naplati" for the open bill', async () => {
     useLicenceLockStore.getState().report({
       isAxiosError: true,
