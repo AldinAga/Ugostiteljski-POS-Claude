@@ -9,11 +9,17 @@ export interface Capability {
 /*
  * What the server lets through per licence state. Only facts proven in the cloud-api guard:
  * licence.guard.ts:66-76 (NONE), :77-95 (EXPIRED), :96-97 (VALID/GRACE pass through).
- * Route markers: orders order.controller.ts:68-70,85-87,296-298 (list, open bill, close);
- * payments payment.controller.ts:62-64 (pay) and cash sessions; catalog.controller.ts:107-109,
- * 192-194 (categories, products read); kds.controller.ts:128-129,176-177 (board, bump).
- * Anything not proven is left out on purpose (reports, other admin reads, NONE with a parent
- * status the client cannot see).
+ * Every @AllowLapsedLicence route was listed (grep over the controllers): orders list, open
+ * bill, finish and close (order.controller.ts:68-70,85-87,166-169,296-298); payments pay, list,
+ * open/close/reconcile a cash session, its movements list and summary
+ * (payment.controller.ts:51-64,90-92,121-125,137-139,163-166,184-186,221-223,250-252,302-304);
+ * kitchen stations, board, expo, items, bump (kds.controller.ts:91-92,128-129,143-144,160-161,
+ * 176-177); menu reads (catalog.controller.ts:89-90,107-109,192-194,247-248,330-331, and
+ * guest-requests/guest-order-status reads for the QR menu); areas, locations, tables reads
+ * (tenant/*.controller.ts). A genuine expiry is the only case where guests may read the menu.
+ * Anything else has no marker, so the guard refuses it (licence.guard.ts:77-95): new orders,
+ * items, send, void, cancel, discount, tip, recall, edits, reports, analytics, stock, staff.
+ * NONE with a parent status the client cannot see is left out on purpose.
  */
 const ALL_WORKS: Capability[] = [
   { works: true, text: 'Kasa, kuhinja i administracija rade u okviru uključenih modula i limita.' },
@@ -21,7 +27,9 @@ const ALL_WORKS: Capability[] = [
 
 const EXPIRED_GENUINE: Capability[] = [
   { works: true, text: 'Pregled i naplata već otvorenih računa na kasi.' },
+  { works: true, text: 'Otvaranje i zatvaranje smene i presek smene na kasi.' },
   { works: true, text: 'Prikaz i označavanje stavki u kuhinji.' },
+  { works: true, text: 'Pregled jelovnika, stolova i lokacija, uključujući QR meni za goste.' },
   { works: false, text: 'Nove porudžbine i dodavanje stavki.' },
   { works: false, text: 'Izmene jelovnika, cena i podešavanja.' },
   { works: false, text: 'Izveštaji, analitika, magacin i osoblje.' },
@@ -29,6 +37,7 @@ const EXPIRED_GENUINE: Capability[] = [
 
 const BLOCKED: Capability[] = [
   { works: true, text: 'Pregled i naplata već otvorenih računa na kasi.' },
+  { works: true, text: 'Otvaranje i zatvaranje smene i presek smene na kasi.' },
   { works: false, text: 'Kuhinja i prikaz porudžbina u kuhinji.' },
   { works: false, text: 'Nove porudžbine i dodavanje stavki.' },
   { works: false, text: 'Izmene jelovnika, cena i podešavanja.' },

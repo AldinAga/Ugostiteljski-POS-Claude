@@ -38,7 +38,8 @@ export function deadlineFor(status: LicenceStatus, now: Date): Deadline | null {
   if (status.state === 'EXPIRED') {
     // Calendar days in Belgrade, the same zone as the printed date: 23 h ago can be yesterday.
     const ago = calendarDaysAgo(iso as string, now);
-    const text = ago > 0 ? `pre ${ago} ${dayWord(ago)}` : 'danas';
+    // An end still in the future next to an "expired" reason is contradictory data: no count.
+    const text = days > 0 ? null : ago > 0 ? `pre ${ago} ${dayWord(ago)}` : 'danas';
     return { label, date, countdown: text, tone: 'danger', after: null };
   }
   const left = days > 0 ? `još ${days} ${dayWord(days)}` : null;

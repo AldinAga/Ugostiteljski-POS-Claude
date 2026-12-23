@@ -139,9 +139,25 @@ describe('deadlineFor', () => {
   });
 
   it('the lock sentence is built from the "Šta radi, a šta ne" list and covers everything else', () => {
-    expect(AFTER).toBe(
-      'Kad prelazni rok istekne, radi samo: pregled i naplata već otvorenih računa na kasi; prikaz i označavanje stavki u kuhinji. ' +
-        'Sve ostalo je zaključano, među ostalim: nove porudžbine i dodavanje stavki; izmene jelovnika, cena i podešavanja; izveštaji, analitika, magacin i osoblje.'
+    // What works is every @AllowLapsedLicence family in cloud-api: open bills and payment, the
+    // shift (open, close, summary), the kitchen, and menu/table/location reads with the QR menu.
+    const [works, locked] = AFTER.split(' Sve ostalo je zaključano, među ostalim: ');
+    expect(works).toBe(
+      'Kad prelazni rok istekne, radi samo: pregled i naplata već otvorenih računa na kasi; ' +
+        'otvaranje i zatvaranje smene i presek smene na kasi; prikaz i označavanje stavki u kuhinji; ' +
+        'pregled jelovnika, stolova i lokacija, uključujući QR meni za goste.'
     );
+    expect(locked).toBe(
+      'nove porudžbine i dodavanje stavki; izmene jelovnika, cena i podešavanja; izveštaji, analitika, magacin i osoblje.'
+    );
+  });
+
+  it('EXPIRED with an end in the future (contradictory data) shows the date but no "danas"', () => {
+    const d = deadlineFor(
+      st({ state: 'EXPIRED', reason: 'expired', currentPeriodEnd: at(3) }),
+      NOW
+    )!;
+    expect(d.date).toBe('18.06.2030.');
+    expect(d.countdown).toBeNull();
   });
 });

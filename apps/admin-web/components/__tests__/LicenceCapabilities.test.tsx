@@ -10,10 +10,11 @@ describe('LicenceCapabilities', () => {
     );
     const list = screen.getByRole('list');
     const items = within(list).getAllByRole('listitem');
-    expect(items).toHaveLength(5);
-    expect(items[4].textContent).toMatch(/^Ne radi: Izveštaji/);
+    expect(items).toHaveLength(6);
+    expect(items[5].textContent).toMatch(/^Ne radi: Izveštaji/);
     expect(items[0].textContent).toMatch(/^Radi: Pregled i naplata/);
-    expect(items[1].textContent).toMatch(/^Ne radi: Kuhinja/);
+    expect(items[1].textContent).toMatch(/^Radi: Otvaranje i zatvaranje smene/);
+    expect(items[2].textContent).toMatch(/^Ne radi: Kuhinja/);
     expect(screen.getByRole('heading', { name: 'Šta radi, a šta ne' })).toBeTruthy();
   });
 });
