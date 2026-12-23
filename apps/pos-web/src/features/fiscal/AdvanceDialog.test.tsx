@@ -143,6 +143,40 @@ describe('AdvanceDialog — the 503 LockStateUnknown wait', () => {
       expect(onRelease).not.toHaveBeenCalled();
     });
 
+    // required mode turns a licence-lock 423 into 'blocked' (a verdict for a sale); on a draft whose
+    // earlier request may have been issued it must stay unknown too, or the key is released and the
+    // next advance can be a duplicate.
+    it('a licence lock (423) on a RESUMED draft stays unknown and keeps the key', async () => {
+      gateway.post.mockRejectedValue(
+        Object.assign(new Error('423'), {
+          isAxiosError: true,
+          response: {
+            status: 423,
+            data: { error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true },
+          },
+        })
+      );
+      await act(async () => {
+        root.render(
+          <AdvanceDialog
+            mode="required"
+            currency="RSD"
+            locationId="loc-1"
+            employeeId="emp-1"
+            initial={{ key: 'k-1', amountText: '5000', paymentType: 'Cash' }}
+            onDraft={onDraft}
+            onRelease={onRelease}
+            onClose={onClose}
+          />
+        );
+      });
+      await click(button('Pokušaj ponovo'));
+      expect(document.body.querySelector('[data-outcome="unknown"]')).not.toBeNull();
+      expect(document.body.textContent).not.toContain('Nije izdato');
+      expect(onRelease).not.toHaveBeenCalled();
+      expect(button('Pokušaj ponovo')).toBeTruthy();
+    });
+
     it('on a fresh attempt is definitive: nothing was issued, the key is released', async () => {
       gateway.post.mockRejectedValue(refused());
       await startIssuing();

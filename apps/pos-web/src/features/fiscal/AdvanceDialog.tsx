@@ -1,16 +1,12 @@
 import { useRef, useState } from 'react';
 import { TouchButton } from '@/components';
 import { issueAdvance, type FiscalComplianceMode, type PaymentType } from '@/services/fiscal';
-import {
-  resolveFiscalUiOutcome,
-  resolveFiscalUiOutcomeForError,
-  type FiscalUiOutcome,
-} from '@/services/fiscalComplianceUi';
+import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
 import { config } from '@/utils/config';
 import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
 import { DialogShell } from './DialogShell';
-import { outcomeFromError, useSingleFlight } from './fiscalFlow';
+import { outcomeAfterEarlierUnknown, useSingleFlight } from './fiscalFlow';
 import { OutcomeNotice } from './OutcomeNotice';
 
 interface AdvanceDialogProps {
@@ -113,12 +109,10 @@ export function AdvanceDialog({
         result = resolveFiscalUiOutcome(mode, document, 'advance');
       } catch (error) {
         // A cancelled wait is an unknown outcome like any failed call: the same key can be sent again.
-        result = outcomeFromError(error, mode, 'advance');
-        // A refusal (401, 423, ...) of THIS request says nothing about an earlier unconfirmed one
-        // with the same key, which may have been issued: it stays unknown, never "Nije izdato".
-        if (everUnknown.current && result.kind === 'not-issued') {
-          result = resolveFiscalUiOutcomeForError(mode, 'advance');
-        }
+        // A refusal (401, 423, a licence lock, ...) of THIS request says nothing about an earlier
+        // unconfirmed one with the same key, which may have been issued: it stays unknown, never
+        // "Nije izdato" (and never blocked, which releases the key below).
+        result = outcomeAfterEarlierUnknown(error, mode, 'advance', everUnknown.current);
       } finally {
         abortRef.current = null;
         setRetry(null);

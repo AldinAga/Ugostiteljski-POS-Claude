@@ -35,9 +35,12 @@ import { PIN_LOOKUP_KEY, requirePinLookupKey } from '../../common/auth/pin-looku
 // Runs at module import time (not inside a class) since JwtModule.register() below is a
 // static config object evaluated once, not a factory — and it deliberately runs BEFORE
 // ConfigModule's validate() ever sees the environment.
-if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
+if (
+  !process.env.JWT_SECRET &&
+  (process.env.APP_ENV === 'production' || process.env.NODE_ENV === 'production')
+) {
   throw new Error(
-    'JWT_SECRET must be set in production (APP_ENV=production) — refusing to start ' +
+    'JWT_SECRET must be set in production (APP_ENV=production or NODE_ENV=production) — refusing to start ' +
       'with the source-visible dev fallback secret, which would let anyone with repo access forge tenant-employee tokens.'
   );
 }

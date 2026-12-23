@@ -299,6 +299,21 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
     handleResponseSuccess({ config: sent });
     expect(getLicenceLock()).toBe('no_entitlement');
   });
+  it('a /licence/status answer sent before a 402 raised the lock neither lifts nor eases it', async () => {
+    const { handleResponseError, handleResponseSuccess, stampSessionEpoch } =
+      await import('../api/client');
+    const sent = () => stampSessionEpoch({ url: '/licence/status', method: 'get' });
+    const stale = sent();
+    handleResponseError({ ...EXPIRED, config: sent() }, null);
+    expect(getLicenceLock()).toBe('licence_blocked');
+    handleResponseSuccess({ config: stale, data: { state: 'VALID' } });
+    expect(getLicenceLock()).toBe('licence_blocked');
+    handleResponseSuccess({ config: stale, data: { state: 'EXPIRED', reason: 'expired' } });
+    expect(getLicenceLock()).toBe('licence_blocked');
+    // An answer to a request sent after the raise is current and counts.
+    handleResponseSuccess({ config: sent(), data: { state: 'VALID' } });
+    expect(getLicenceLock()).toBeNull();
+  });
   it('switching tenant fences late answers of the previous tenant (error and success)', async () => {
     const { handleResponseError, handleResponseSuccess, stampSessionEpoch } =
       await import('../api/client');

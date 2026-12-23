@@ -26,6 +26,7 @@ import AdmZip from 'adm-zip';
 // The address rules are shared with configure.js and Setup: one plain-JS file, so this build runs on
 // Node 20 without type stripping (a test asserts the import chain holds no .ts).
 import { checkCentralAdminUrl, parseBuildEnv } from '../src/installer/central-admin-url.js';
+import { holdsPublicTestKey } from '../src/installer/test-trust-root.js';
 
 const SERVICE_EXE = 'UgostiteljskiPOS-Gateway.exe';
 
@@ -122,6 +123,16 @@ export function readInputs(env) {
     defaults.CENTRAL_ADMIN_URL = checked.url;
   } else if (production) {
     throw new Error('UGPOS_CENTRAL_ADMIN_URL is required in a production build');
+  }
+  // The pin is the licence trust root; a published test key there lets anyone mint a licence. Any
+  // build refuses it, staging too: configure.js writes NODE_ENV=production into every installed
+  // .env, so a gateway installed from a staging build would refuse to start with it anyway
+  // (config/index.ts). Names the variable only: neither the pin nor a key id goes into the message.
+  if (holdsPublicTestKey(env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET)) {
+    throw new Error(
+      'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET pins a publicly known test key; pin the key set of the ' +
+        'Centralni admin this build talks to (GET /v1/keys)'
+    );
   }
   if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim())
     defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET);

@@ -84,6 +84,33 @@ describe('Licenca screen extras', () => {
     expect(screen.getByText(/Licenca je istekla:/)).toBeTruthy();
   });
 
+  it.each([
+    [data({ currentPeriodEnd: new Date(Date.now() + 3 * 86_400_000).toISOString() }), /ističe za/],
+    [data({ state: 'EXPIRED', reason: 'expired' }), /Licenca je istekla\. Izmene/],
+    [data({ state: 'EXPIRED', reason: 'suspended' }), /suspendovana\. Rad/],
+  ])('the card does not announce the strip text a second time (live regions)', (d, text) => {
+    licenceQuery.mockReturnValue(ok(d, Date.now()));
+    render(<SubscriptionPage />);
+    const announced = [...screen.queryAllByRole('status'), ...screen.queryAllByRole('alert')];
+    expect(announced.filter((el) => text.test(el.textContent ?? ''))).toHaveLength(0);
+    // The text is still on screen for sighted users.
+    expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+  });
+
+  it('the card dates are Belgrade days (23:30 UTC is already the next day)', () => {
+    licenceQuery.mockReturnValue(
+      ok(data({ currentPeriodEnd: '2030-06-29T23:30:00Z' }), Date.now())
+    );
+    const { unmount } = render(<SubscriptionPage />);
+    expect(screen.getByText('30.06.2030.')).toBeTruthy();
+    unmount();
+    licenceQuery.mockReturnValue(
+      ok(data({ state: 'GRACE', graceUntil: '2030-12-31T23:30:00Z' }), Date.now())
+    );
+    render(<SubscriptionPage />);
+    expect(screen.getByText('01.01.2031.')).toBeTruthy();
+  });
+
   it('the page heading is Licenca', () => {
     licenceQuery.mockReturnValue(ok(data(), Date.now()));
     render(<SubscriptionPage />);
