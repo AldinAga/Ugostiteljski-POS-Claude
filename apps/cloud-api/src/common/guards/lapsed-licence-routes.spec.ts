@@ -94,12 +94,8 @@ interface Marked {
  */
 const BLOCKED_STILL_WORKS = [
   'GET /areas',
-  'GET /areas/:id',
   'GET /catalog/categories',
-  'GET /catalog/modifier-groups',
   'GET /catalog/products',
-  'GET /catalog/products/:id',
-  'GET /catalog/tax-profiles',
   'GET /locations',
   'GET /locations/:id',
   'GET /orders',
@@ -198,6 +194,19 @@ describe('@AllowLapsedLicence: the routes that stay readable after the licence e
     expect(blocked.filter((b) => b.classMarked)).toEqual([]);
     const readable = new Set(Object.keys(READABLE_AFTER_EXPIRY));
     expect(BLOCKED_STILL_WORKS.filter((id) => !readable.has(id))).toEqual([]);
+  });
+
+  // Routes that were in the till set but no till screen calls on the way to paying an open bill
+  // (checked against pos-web, admin-web, owner-mobile and the gateway). Each is locked under a
+  // block and stays readable after a genuine expiry.
+  it.each([
+    'GET /areas/:id',
+    'GET /catalog/modifier-groups',
+    'GET /catalog/products/:id',
+    'GET /catalog/tax-profiles',
+  ])('%s is no longer in the blocked set but stays readable after expiry', (id) => {
+    expect(blocked.map((b) => b.id)).not.toContain(id);
+    expect(marked.map((m) => m.id)).toContain(id);
   });
 
   it('nothing that starts new work or touches the kitchen is in the blocked set', () => {

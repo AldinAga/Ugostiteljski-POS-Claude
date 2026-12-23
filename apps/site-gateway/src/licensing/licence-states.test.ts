@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { ParentDouble, type LicenceTerms } from '../test-support/parent-double.js';
-import { HardLockManager, hardLockAllowlist } from '../components/hard-lock.js';
+import { HardLockManager, hardLockAllowlist, isBlockedLock } from '../components/hard-lock.js';
 import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore } from './licence-store.js';
@@ -419,6 +419,30 @@ describe('state: rotated key', () => {
     expect((await g.hardLock.forceRefresh()).isLocked).toBe(false);
     expect(await write(g)).toBeNull();
   });
+
+  it.each([
+    ['suspended', true],
+    ['cancelled', true],
+    ['active', false],
+  ] as const)(
+    'a clock set back far over a %s licence: the stored signed status decides if reads stay locked',
+    async (status, blocked) => {
+      const g = await activated();
+      double.reissue({ subscriptionStatus: status });
+      await g.licence.refreshLicence();
+      nowMs -= 3 * HOUR;
+      // The SDK refuses the whole licence and drops its status; the stored one still carries it.
+      expect(g.licence.evaluate()).toMatchObject({
+        state: 'INVALID',
+        reason: 'clock_rollback',
+        subscriptionStatus: null,
+        lastSignedSubscriptionStatus: status,
+      });
+      const state = await g.hardLock.forceRefresh();
+      expect(state.reasonCode).toBe('CLOCK_TAMPER_SUSPECTED');
+      expect(isBlockedLock(state)).toBe(blocked);
+    }
+  );
 
   it('a licence signed before the rotation by the retired key stays valid after the gateway learns the new key', async () => {
     const g = await activated();

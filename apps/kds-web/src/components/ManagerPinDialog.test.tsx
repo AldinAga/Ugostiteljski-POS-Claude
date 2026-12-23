@@ -194,7 +194,7 @@ describe('ManagerPinDialog', () => {
     expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
   });
 
-  it("a cloud 402 under a gateway lock takes the gateway's mark off (the cloud has spoken)", async () => {
+  it('a cloud 402 saying expired does not soften a gateway block (only a read lifts it)', async () => {
     api.post.mockRejectedValue({
       response: { status: 402, data: { statusCode: 402, code: 'subscription_expired' } },
     });
@@ -204,7 +204,21 @@ describe('ManagerPinDialog', () => {
     enter('1234');
 
     await screen.findByRole('alert');
-    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+  });
+
+  it("a cloud 402 that blocks under a gateway lock takes the gateway's mark off", async () => {
+    api.post.mockRejectedValue({
+      response: { status: 402, data: { statusCode: 402, code: 'licence_blocked' } },
+    });
+    useKDSStore.setState({ licenceLocked: 'blocked', licenceLockFromGateway: true });
+    open();
+
+    enter('1234');
+
+    await screen.findByRole('alert');
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
     expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
   });
 

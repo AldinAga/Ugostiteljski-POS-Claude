@@ -30,6 +30,8 @@ interface CartState {
   error: string | null;
   /** Set when `error` is one of our own sentences, so the view re-translates it on a language switch. */
   errorKey: MessageKey | null;
+  /** The server refused ordering (licence/module): sending again cannot work, so the button locks. */
+  orderLocked: boolean;
   lastOrderId: string | null;
 
   addProduct: (product: Product, options?: { modifiers?: CartModifier[]; note?: string }) => void;
@@ -82,6 +84,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   isSubmitting: false,
   error: null,
   errorKey: null,
+  orderLocked: false,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
   lastOrderId: loadLastOrder(useSessionStore.getState().session?.accessToken),
 
@@ -234,7 +237,12 @@ export const useCartStore = create<CartState>((set, get) => ({
       // the generic text rather than a Serbian sentence in the middle of an English page.
       if (isServiceUnavailable(err)) {
         // Not retryable and the server text is a technical English sentence: say so plainly.
-        set({ isSubmitting: false, error: t('unavailable.order') });
+        set({
+          isSubmitting: false,
+          error: t('unavailable.order'),
+          errorKey: 'unavailable.order',
+          orderLocked: true,
+        });
         return;
       }
       // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
@@ -261,20 +269,23 @@ export const useCartStore = create<CartState>((set, get) => ({
     attempt = null;
     persistAttempt();
     clearLastOrder();
-    set({ items: [], error: null, errorKey: null, lastOrderId: null });
+    set({ items: [], error: null, errorKey: null, orderLocked: false, lastOrderId: null });
   },
 }));
+
+const CLEAN_REFUSAL = { error: null, errorKey: null, orderLocked: false } as const;
 
 // The session ended (401, re-scan, other table): the remembered order is not this guest's any more.
 useSessionStore.subscribe((state) => {
   if (!state.session) {
     clearLastOrder();
-    useCartStore.setState({ lastOrderId: null, items: [] });
+    useCartStore.setState({ lastOrderId: null, items: [], ...CLEAN_REFUSAL });
     attempt = null;
     saveAttempt(null, null);
   } else {
     // A different table/tenant gets an empty cart; the same one gets its saved lines back.
-    useCartStore.setState({ items: loadCart(cartSource(state.session)) });
+    // A new session may belong to a restaurant whose licence is back, so a refusal does not carry over.
+    useCartStore.setState({ items: loadCart(cartSource(state.session)), ...CLEAN_REFUSAL });
   }
 });
 
