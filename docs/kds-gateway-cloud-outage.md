@@ -2,45 +2,36 @@
 
 Pitanje: gateway u restoranu radi (LAN), a veza gatewaya sa cloud-api je pala. Da li KDS nastavlja da radi?
 
-Kratak odgovor: tabla ostaje na ekranu, ali KDS ne radi posao. Nova narudžbina ne stiže, a bump ne prolazi.
+Kratak odgovor: tabla ostaje i radi iz lokalne kopije, ali sa ograničenjima. Uputstvo za osoblje je u `docs/kds-uputstvo-bez-interneta.md`. Dizajn lokalne table je u `docs/kds-offline-gateway-design.md`.
 
-## Šta gateway radi (pročitano u kodu, nije pokrenuto)
+Ranija verzija ovog dokumenta tvrdila je da gateway nema svoj KDS board ni red za bump. To više ne važi: gateway drži lokalnu tablu i kopiju aktivnih narudžbi iz oblaka (tabele `kds_cloud_mirror_*`).
 
-`apps/site-gateway/src/api/cloud-proxy.ts` je običan reverse proxy. `/api/backend/*` ide na `/api/v1/*` oblaka,
-`/ws/kds` ide na `/ws/kds` oblaka. Gateway nema svoj KDS board, keš ni red za bump. Ruta `/api/kds` ne postoji.
-Kad oblak ne odgovara, proxy vraća svoj 5xx (503 ili 504, telo `FST_REPLY_FROM_CONNECTION_ERROR`, bez gateway koda),
-a WebSocket se ne otvara. Gateway sam odgovara samo u ova tri slučaja:
+## Šta gateway radi
 
-- `TERMINAL_NOT_LINKED` / `TERMINAL_PENDING` (503): ekran nije povezan sa oblakom;
-- `DEVICE_UNAUTHORIZED` (401): neispravan kredencijal;
-- 401 bez koda: oblak je odbio kredencijal samog gatewaya. KDS to prikazuje kao "Gateway nije povezan sa oblakom.
-  Obratite se menadžeru." To nije pad interneta.
+- Dok je oblak živ, gateway proxy-juje KDS pozive u oblak i preko njih puni lokalnu kopiju aktivnih narudžbi po stanici (`kds_cloud_mirror_state`, `_orders`, `_items`, sa vremenom poslednje dobre kopije).
+- Kad oblak ne odgovara, `GET /kds/board` služi lokalnu tablu. Odgovor nosi `source: 'local'` (i zaglavlje `x-kds-source: local`), `lastSyncedAt` (vreme poslednje dobre kopije, ili `null`) i `mirrorEmpty: true` samo kad kopija nikad nije napunjena. Stavke iz kopije nose `mirrored: true`.
+- Bump stavke iz kopije dok nema oblaka vraća 503 sa kodom `KDS_MIRROR_BUMP_UNSUPPORTED` i srpskom porukom ("Ova stavka stiže iz oblaka i bez veze se ne može označiti. Sačekajte da se veza vrati."). Bump stavki koje su nastale lokalno ide kroz lokalni red i sinhronizuje se kasnije (opis u dizajn dokumentu).
+- Kopija se seče po starosti; narudžbe starije od praga ispadaju iz nje (uzrok praznog mirrora koji je ispravljen u #406). Prema orkestratoru, ograničenje je 12 h bez osvežavanja; to nisam sam proverio u kodu.
+- Gateway sam odgovara i na `TERMINAL_NOT_LINKED` / `TERMINAL_PENDING` (503), `DEVICE_UNAUTHORIZED` (401) i 401 bez koda (oblak je odbio kredencijal samog gatewaya; KDS to prikazuje kao "Gateway nije povezan sa oblakom. Obratite se menadžeru.", što nije pad interneta). Pad interneta ne tretira se kao mrtav uređaj; kredencijal ostaje.
 
-Pad interneta daje uncodirani 5xx, a KDS ga ne tumači kao mrtav uređaj (kredencijal ostaje).
+## Šta KDS (kds-web) tada radi
 
-## Šta KDS tada radi (dokazano testom `src/e2e/gatewayCloudOutage.e2e.test.tsx`)
+Provereno uživo na test gateway-u 23.12.2026 (staging `43b82820`, oblak prekinut samo za taj gateway):
 
-- Table koja je već učitana ostaje na ekranu. Stoji "Nije moguće učitati narudžbe. Pokušavamo ponovno…", čip je "Bez veze",
-  poll se ubrza na 3 s. Posle 10 s izlazi baner "Veza sa serverom je prekinuta" (i alarm ako je zvuk uključen).
-- Ekran restartovan tokom ispada prikazuje poslednji sačuvan board iz localStorage, sa oznakom "Poslednje stanje HH:MM ...
-  Nije uživo." Keš važi 12 h. Nije prazna tabla.
-- Bump tokom ispada pada jednom, stavka se vraća na stari status, ništa se ne stavlja u red. Kuvar mora da tapne ponovo
-  kad veza stigne. Zato se kuhinja ne sme oslanjati na bump dok je baner na ekranu.
-- Kad oblak ponovo odgovori, sledeći poll (do 3 s) vraća board, poruka i baner nestaju bez ručnog reload-a. Socket se
-  sam ponovo spaja (backoff 3 s do 30 s) i traži novi snapshot.
+- Naslov postaje "Lokalna tabla", a zaglavlje "Nije uživo od HH:MM" (crveno). Dok je izvor lokalan, nikad "Uživo".
+- Narudžbe iz kopije ostaju na tabli sa svim stavkama (tri narudžbe, pet stavki ostalo je na ekranu).
+- Bump stavke iz oblaka vraća gore navedeni 503; kds-web pokazuje poruku gateway-a umesto opšte greške, a stavka ostaje u starom stanju (ova obrada ušla je u #409).
+- `POST /auth/ws-ticket` vraća 500 dok nema oblaka. kds-web to prima tiho: bez greške na ekranu, ponovni pokušaji idu sa backoff-om (3 s do 30 s), a polling table (3 s) nastavlja.
+- Kad oblak ponovo odgovori, zaglavlje se vraća na "Uživo" i tabla se osveži bez ručnog reload-a.
 
-## Za orkestratora
+Iz koda i testova (nije viđeno uživo): ekran restartovan u prekidu prikazuje poslednji sačuvan snimak iz localStorage ("Poslednje stanje HH:MM ... Nije uživo", keš 12 h); prazna lokalna kopija sa `mirrorEmpty: true` piše "Lokalna kopija još nije popunjena. Sačekaj vezu sa oblakom."; dugme za označavanje je onemogućeno na stavci sa `mirrored: true` dok je izvor lokalan.
 
-1. Nalaz: KDS ne može da radi bez oblaka. Nove narudžbe dolaze sa oblaka (preko gatewaya), a bump piše u oblak. Ako treba
-   rad bez interneta, to je nova funkcija u site-gateway-u (lokalni board i red za bump), ne popravka KDS strane.
-   Ovde nije dirano ništa u site-gateway-u.
-2. Sitnica na KDS strani: `useBoardSync` na Stationu pokazuje opšti tekst "Nije moguće učitati narudžbe", dok Expo i
-   Dashboard koriste jasniji `cloudFailureMessage` ("Nema veze sa oblakom. ..."). Isti tekst bi mogao da stoji i na Stationu.
-   Nije menjano.
-3. Kad socket ne radi a poll radi (nije slučaj ispada oblaka), čip pada na "Bez veze" i baner izlazi posle 10 s, jer ih
-   pokreće status socketa, ne poll.
+## Poznata ograničenja
+
+- Stavke iz oblaka ne mogu da se označe dok nema veze.
+- Nove narudžbe sa kase u prekidu (lokalni broj "L-12 · čeka oblak") i označavanje stavki nastalih u prekidu prema dizajnu rade preko lokalnog reda, ali to još nije viđeno uživo.
+- Cloud build kds-web-a posle potpunog offline reload-a vodi na `/login`, jer je `/auth/me` NetworkOnly i sesija postoji samo kao HttpOnly kolačić. Ovo se ne odnosi na ekran koji se služi preko gateway-a, ali se odnosi na cloud build. Odluka o ispravci je na vlasniku (nalaz iz PR-a #390).
 
 ## Nije provereno
 
-Nije pokrenut živ gateway ni oblak. Ponašanje proxyja u ispadu (tačan status 503/504 i telo) je zaključeno iz koda
-`@fastify/http-proxy`-a i postojećih testova, ne izmereno. Test koristi lažni axios adapter.
+Pun tok sa novom narudžbom sa kase u prekidu i sinhronizacijom posle povratka veze nije viđen uživo. Prag od 12 h za seč kopije je preuzet iz poruke orkestratora, nije pročitan u kodu gateway-a.
