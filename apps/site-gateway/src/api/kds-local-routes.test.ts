@@ -1222,6 +1222,32 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       }
     });
 
+    describe('a 401 from the cloud', () => {
+      const mirroredIds = async () => (await cloudGoesDown()).json().orders.map((o: any) => o.orderId);
+
+      it('on a request with no employee session the terminal is refused: its copy is deleted', async () => {
+        cloud.board = { orders: qrBoard() };
+        await get(BOARD);
+        cloud.mode = 'revoked';
+        expect((await get(BOARD)).statusCode).toBe(401);
+        expect(await mirroredIds()).not.toContain('qr-1');
+        expect(db.prepare('SELECT COUNT(*) AS c FROM kds_cloud_mirror_state').get()).toEqual({
+          c: 0,
+        });
+      });
+
+      it.each([
+        ['a bearer employee session', { authorization: 'Bearer expired' }],
+        ['a session cookie', { cookie: 'tenant_access_token=expired' }],
+      ])('on %s the login expired, not the terminal: the copy is kept', async (_n, extra) => {
+        cloud.board = { orders: qrBoard() };
+        await get(BOARD);
+        cloud.mode = 'revoked';
+        expect((await get(BOARD, { ...screen, ...extra })).statusCode).toBe(401);
+        expect(await mirroredIds()).toEqual(expect.arrayContaining(['qr-1', 'qr-2']));
+      });
+    });
+
     it('mirrorEmpty: a screen the gateway never saw the cloud board of, with nothing local, is not "quiet"', async () => {
       db.exec('DELETE FROM local_kds_items');
       const local = await cloudGoesDown();

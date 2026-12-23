@@ -228,9 +228,11 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     answer: CloudBoardAnswer
   ) => {
     try {
-      // The cloud refuses this terminal: its copy must not outlive that on the local board.
       if (answer.status === 401 || answer.status === 403) {
-        deps.service.forgetCloudBoard(kds, station ?? '');
+        // The cloud refuses this terminal: its copy must not outlive that on the local board. A
+        // request that carried an employee session was judged by that session, so its refusal (an
+        // expired login) says nothing about the terminal and the copy stays.
+        if (!carriesEmployeeSession(request)) deps.service.forgetCloudBoard(kds, station ?? '');
         return;
       }
       if (answer.status !== 200) return;
