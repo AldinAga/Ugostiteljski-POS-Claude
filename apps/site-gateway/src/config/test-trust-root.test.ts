@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { signKeySet } from '@platform/licensing';
-import { parseRootKeySet } from '../licensing/licence-manager.js';
+import { loadRootKeySet, parseRootKeySet } from '../licensing/licence-manager.js';
 import { assertNoPublicTestTrustRoot, loadConfig } from './index.js';
 
 // The platform kit's licence test vectors are signed with fixed, published seeds, so anyone can
@@ -108,21 +108,18 @@ describe('a public test key as the licence trust root', () => {
     }
   });
 
-  it('fails closed in production on a pin it cannot read, naming the variable and not the value', () => {
-    const pin = 'qq-secret-looking-garbage';
-    let message = '';
-    try {
-      assertNoPublicTestTrustRoot({ ...PROD, CENTRAL_ADMIN_ROOT_KEYSET: pin });
-    } catch (err) {
-      message = (err as Error).message;
+  it('does not stop the start on a pin the verifier cannot read: it stays locked, as before', () => {
+    for (const pin of ['qq-secret-looking-garbage', '{"keys":5}', '[]', '{"issued_at"']) {
+      expect(() =>
+        assertNoPublicTestTrustRoot({ ...PROD, CENTRAL_ADMIN_ROOT_KEYSET: pin })
+      ).not.toThrow();
+      // What the manager does with it: no verifier, a reason naming the variable.
+      const loaded = loadRootKeySet(pin);
+      expect(loaded.keySet).toBeNull();
+      expect(loaded.error).toMatch(/CENTRAL_ADMIN_ROOT_KEYSET/);
     }
-    expect(message).toMatch(/CENTRAL_ADMIN_ROOT_KEYSET/);
-    expect(message).not.toContain(pin);
-    // Outside production the gateway keeps its own behaviour: hard-locked, with the reason shown.
-    expect(() => assertNoPublicTestTrustRoot({ CENTRAL_ADMIN_ROOT_KEYSET: pin })).not.toThrow();
   });
 });
-
 // The check must agree with the parser that builds the verifier. Every pin below goes through the
 // real parseRootKeySet (the gateway's own path, licence-manager.ts); the verdict of the check is
 // compared with what that parser extracts, not with what the check itself thinks a pin looks like.
@@ -213,16 +210,30 @@ describe('the check agrees with parseRootKeySet', () => {
     return { name, extracted, guard };
   });
 
-  it.each(verdicts.map((v) => [v.name, v] as const))('%s', (_name, v) => {
+  // Unreadable pins that still carry a published key in a key array: refused whatever else is wrong.
+  const UNREADABLE_BUT_PUBLISHED = new Set([
+    'keys without issued_at',
+    'payload.keys only, no type keyset',
+  ]);
+
+  it.each(verdicts.map((v) => [v.name, v] as const))('%s', (name, v) => {
     if (v.extracted === null) {
-      expect(v.guard).toBe('refuses'); // unreadable: fail closed
+      if (UNREADABLE_BUT_PUBLISHED.has(name)) {
+        expect(v.guard).toBe('refuses');
+      } else {
+        // The start goes on, and the verifier holds the gateway locked (root_keyset_invalid).
+        expect(v.guard).toBe('allows');
+        const pin = TABLE.find(([n]) => n === name)![1];
+        const loaded = loadRootKeySet(pin, NOW);
+        expect(loaded.keySet).toBeNull();
+        expect(loaded.error).toMatch(/CENTRAL_ADMIN_ROOT_KEYSET/);
+      }
     } else if (v.extracted.some((k) => k === KIT_TEST_KEY || k === KIT_TEST_KEY_2)) {
       expect(v.guard).toBe('refuses');
     } else {
       expect(v.guard).toBe('allows');
     }
   });
-
   it('the table holds all three kinds, so none of the branches above is empty', () => {
     const published = (v: (typeof verdicts)[number]) =>
       v.extracted?.some((k) => k === KIT_TEST_KEY || k === KIT_TEST_KEY_2) === true;
@@ -282,6 +293,15 @@ describe('loadConfig refuses a public test trust root in production', () => {
     expect(() => loadConfig()).toThrow(/CENTRAL_ADMIN_ROOT_KEYSET/);
 
     process.env.CENTRAL_ADMIN_ROOT_KEYSET = b64(bare(key('root-1', REAL_KEY)));
+    expect(() => loadConfig()).not.toThrow();
+  });
+
+  it('refuses a published key behind a BOM, and still starts on a pin it cannot read', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.CENTRAL_ADMIN_ROOT_KEYSET = b64('\uFEFF' + bare(key('root-1', KIT_TEST_KEY)));
+    expect(() => loadConfig()).toThrow(/CENTRAL_ADMIN_ROOT_KEYSET/);
+
+    process.env.CENTRAL_ADMIN_ROOT_KEYSET = 'not a key set';
     expect(() => loadConfig()).not.toThrow();
   });
 });

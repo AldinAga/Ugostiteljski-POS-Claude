@@ -1,14 +1,12 @@
 /**
- * "What is this pinned licence key set: nothing, unreadable, a published test key, or fine?" The
- * one implementation, used by config/index.ts (the gateway refuses to start in production), by
- * installer/build.mjs (a production build refuses to ship it) and by parseRootKeySet in
- * licensing/licence-manager.ts for the decoding step, so what the check reads is exactly what the
- * verifier is built from.
+ * "Does this pinned licence key set hold a publicly known test key?" The one implementation, used by
+ * config/index.ts (the gateway refuses to start in production), by installer/build.mjs (every build
+ * refuses to ship it) and, for the decoding step, by parseRootKeySet in licensing/licence-manager.ts,
+ * so what the check reads is exactly what the verifier is built from.
  *
  * Plain JavaScript on purpose, like central-admin-url.js: build.mjs imports this file directly and
  * the release build runs on Node 20 without type stripping. Import nothing but node:* here.
  */
-
 // Public keys of the platform kit's licence test vectors. Their seeds are fixed and published in
 // the kit repository, so anyone can sign a licence these keys verify. Public values, not secrets.
 const PUBLIC_TEST_KEYS = new Set([
@@ -46,33 +44,20 @@ function isPublicTestKey(k) {
 
 /**
  * @param {string | undefined | null} raw the pin as configured
- * @returns {'empty' | 'unreadable' | 'test-key' | 'ok'}
- *   empty: not set (parseRootKeySet treats it as no pin). test-key: any key in either key array of
- *   the pin is a published one (both arrays are looked at, whichever parseRootKeySet picks).
- *   unreadable: not decodable, or not the shape parseRootKeySet reads (a signed set with
- *   payload.keys, or issued_at with keys); it would leave the gateway without a verifier. ok: a
- *   readable pin with none of the published keys; whether it is the right one is not decided here.
+ * @returns {boolean} true when any key in either key array of the pin (payload.keys or top-level
+ *   keys, whichever parseRootKeySet picks) is a published one. A pin that is unset or cannot be
+ *   decoded is false: the verifier cannot be built from it either, so the gateway stays locked
+ *   (root_keyset_invalid) and nothing is trusted.
  */
-export function classifyPin(raw) {
-  if (typeof raw !== 'string' || raw.trim() === '') return 'empty';
+export function holdsPublicTestKey(raw) {
+  if (typeof raw !== 'string' || raw.trim() === '') return false;
   let parsed;
   try {
     parsed = decodePin(raw);
   } catch {
-    return 'unreadable';
+    return false;
   }
-  const payloadKeys = parsed?.payload?.keys;
-  const topKeys = parsed?.keys;
-  for (const keys of [payloadKeys, topKeys]) {
-    if (Array.isArray(keys) && keys.some(isPublicTestKey)) return 'test-key';
-  }
-  // The same selection as parseRootKeySet: a signed set (payload.type 'keyset') reads payload.keys,
-  // anything else needs issued_at and top-level keys.
-  const chosen =
-    parsed?.payload?.type === 'keyset'
-      ? payloadKeys
-      : typeof parsed?.issued_at === 'string'
-        ? topKeys
-        : undefined;
-  return Array.isArray(chosen) && chosen.length > 0 ? 'ok' : 'unreadable';
+  return [parsed?.payload?.keys, parsed?.keys].some(
+    (keys) => Array.isArray(keys) && keys.some(isPublicTestKey)
+  );
 }

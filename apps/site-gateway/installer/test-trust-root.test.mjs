@@ -65,7 +65,7 @@ const TEST_PINS = [
   ['base64 of a BOM and a set', b64('﻿' + bare(key('root-1', KIT_TEST_KEY)))],
 ];
 
-describe('a production build and a public test licence trust root', () => {
+describe('an installer build and a public test licence trust root', () => {
   it('stops, naming the variable and never the pin, a key or a key id', () => {
     const pin = bare(key('test-vector-key', KIT_TEST_KEY));
     let message = '';
@@ -75,7 +75,6 @@ describe('a production build and a public test licence trust root', () => {
       message = err.message;
     }
     expect(message).toMatch(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
-    expect(message).toMatch(/production/);
     expect(message).not.toContain(pin);
     expect(message).not.toContain(KIT_TEST_KEY);
     expect(message).not.toContain('test-vector-key');
@@ -90,14 +89,16 @@ describe('a production build and a public test licence trust root', () => {
     expect(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBe(b64(bare(key('root-1', REAL_KEY))));
   });
 
-  // (build.mjs's own rootKeyset() refuses base64 with a BOM in any build, so that pin is left out.)
-  it.each(TEST_PINS.filter(([name]) => !name.includes('BOM')))(
-    'does not touch a staging build: %s',
-    (_name, pin) => {
-      expect(readInputs(build('staging', pin)).defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBeTruthy();
-    }
-  );
+  // configure.js writes NODE_ENV=production into every installed .env, so a gateway installed from a
+  // staging build would refuse to start with such a pin: the build says so first, in every build.
+  it.each(TEST_PINS)('stops a staging build as well: %s', (_name, pin) => {
+    expect(() => readInputs(build('staging', pin))).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
+  });
 
+  it('keeps a staging build with a real pin working', () => {
+    const pin = bare(key('root-1', REAL_KEY));
+    expect(readInputs(build('staging', pin)).defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBe(b64(pin));
+  });
   it('gives the same verdict as the gateway start-up guard on every pin above', () => {
     for (const [, pin] of [...TEST_PINS, ['real', bare(key('root-1', REAL_KEY))]]) {
       const buildRefuses = (() => {
