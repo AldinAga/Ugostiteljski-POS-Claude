@@ -3,7 +3,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { licenceLockMessage } from '../licence/licenceLock';
-import { useLicenceLock } from '../licence/useLicenceLock';
+import { useLicenceLock, useLicenceReason } from '../licence/useLicenceLock';
 import { MIN_TOUCH_TARGET } from '../utils/contrast';
 
 /**
@@ -15,8 +15,9 @@ import { MIN_TOUCH_TARGET } from '../utils/contrast';
 export function LicenceLockBanner() {
   const { theme } = useTheme();
   const code = useLicenceLock();
+  const reason = useLicenceReason();
   if (!code) return null;
-  const { title, body } = licenceLockMessage(code);
+  const { title, body } = licenceLockMessage(code, reason);
   return (
     <View
       style={[
