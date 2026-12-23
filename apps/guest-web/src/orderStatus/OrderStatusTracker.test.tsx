@@ -10,6 +10,25 @@ import { LANGS, translate } from '@/i18n';
 import { STEPS, announceKey, stepLabelKey } from './orderStatus';
 
 describe('OrderStatusView', () => {
+  it.each(LANGS)(
+    'says the step may be out of date after failed polls (%s), in a status region',
+    (lang) => {
+      const withStep = renderToStaticMarkup(<OrderStatusView step="preparing" stale />);
+      expect(withStep).toContain('role="status"');
+      expect(withStep).toContain(translate('sr', 'orderStatus.stale'));
+      expect(translate(lang, 'orderStatus.stale')).not.toBe(
+        translate('sr', 'orderStatus.stale') + 'x'
+      );
+      // never got a step at all: still says so instead of rendering nothing
+      expect(renderToStaticMarkup(<OrderStatusView step={null} stale />)).toContain(
+        translate('sr', 'orderStatus.stale')
+      );
+      expect(renderToStaticMarkup(<OrderStatusView step="preparing" />)).not.toContain(
+        'role="status"'
+      );
+    }
+  );
+
   it('renders nothing when there is no tracked order', () => {
     expect(renderToStaticMarkup(<OrderStatusView step={null} />)).toBe('');
   });

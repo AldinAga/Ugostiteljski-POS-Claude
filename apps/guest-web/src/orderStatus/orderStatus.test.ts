@@ -91,6 +91,30 @@ describe('order status store', () => {
     expect(useOrderStatusStore.getState().finished).toBe(false);
   });
 
+  it('counts consecutive failed polls and resets on the next good answer', async () => {
+    get.mockRejectedValue(httpError(503));
+    await useOrderStatusStore.getState().refresh('o1');
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().failedPolls).toBe(2);
+    get.mockResolvedValue(resp({ preparing: 1 }));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().failedPolls).toBe(0);
+  });
+
+  it('flags an order that is already finished on the very first answer, and only then', async () => {
+    get.mockResolvedValueOnce(resp({ served: 2 }, 'closed'));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().loadedFinished).toBe(true);
+
+    useOrderStatusStore.getState().reset();
+    get.mockResolvedValueOnce(resp({ preparing: 1 }));
+    await useOrderStatusStore.getState().refresh('o1');
+    get.mockResolvedValueOnce(resp({ served: 1 }, 'closed'));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().finished).toBe(true);
+    expect(useOrderStatusStore.getState().loadedFinished).toBe(false);
+  });
+
   it('a 404 stops the tracking without showing a step', async () => {
     get.mockRejectedValue(httpError(404));
     await useOrderStatusStore.getState().refresh('o1');
