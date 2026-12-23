@@ -17,7 +17,10 @@ import { randomUUID } from 'node:crypto';
 import { ExecutionContext, HttpException, RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import * as schema from '../../src/database/schema';
+import { OrderService } from '../../src/modules/orders/order.service';
+import { PaymentService } from '../../src/modules/payments/payment.service';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -308,8 +311,8 @@ describe('Licence lifecycle (Central Admin verdict -> stored row -> guard and st
     expect(await status.getStatus(tenantId)).toMatchObject({ state: 'EXPIRED', reason: 'revoked' });
   });
 
-  it('an unreachable parent leaves the stored licence as it was (no lock, no unlock)', async () => {
-    await parentSays(active(30 * DAY, 37 * DAY));
+  /** A parent that cannot answer: refreshLicence must throw and leave the stored row alone. */
+  async function parentUnreachable() {
     const failing = new (class extends FakeParent {
       async checkLicence(): Promise<never> {
         throw new Error('network down');
@@ -317,6 +320,206 @@ describe('Licence lifecycle (Central Admin verdict -> stored row -> guard and st
     })();
     const offline = new ParentSyncService(db as any, failing, null as any);
     await expect(offline.refreshLicence(tenantId)).rejects.toThrow('network down');
+  }
+
+  it('an unreachable parent leaves an active licence open (no lock)', async () => {
+    await parentSays(active(30 * DAY, 37 * DAY));
+    await parentUnreachable();
     await expectAllOpen();
+  });
+
+  it('an unreachable parent never unlocks a suspended restaurant (no unlock)', async () => {
+    await parentSays({ status: 'suspended', modules: [], limits: {} });
+    expect((await hit(ROUTES.kitchenRead))?.getStatus()).toBe(402);
+    await parentUnreachable();
+    expect(body(await hit(ROUTES.kitchenRead))).toMatchObject({ reason: 'suspended' });
+    expect(body(await hit(ROUTES.newOrder))).toMatchObject({ reason: 'suspended' });
+    expect((await hit(ROUTES.menu, true))?.getStatus()).toBe(402);
+    expect(await hit(ROUTES.till)).toBeUndefined();
+  });
+
+  it("an unreachable parent never unlocks a cancelled ('none') restaurant either", async () => {
+    await parentSays({ status: 'none', modules: [], limits: {} });
+    await parentUnreachable();
+    expect(body(await hit(ROUTES.kitchenRead))).toMatchObject({ code: 'no_entitlement' });
+    expect((await hit(ROUTES.menu, true))?.getStatus()).toBe(402);
+  });
+
+  describe('a licence still inside its grace window whose subscription is blocked (licence-state.service.ts, defensive branch)', () => {
+    it.each(['suspended', 'revoked', 'cancelled'])(
+      'subscription %s locks at once, although graceUntil is in the future',
+      async (sub) => {
+        await parentSays({ ...active(10 * DAY, 17 * DAY), subscriptionStatus: sub });
+        const kitchen = await hit(ROUTES.kitchenRead);
+        expect(kitchen?.getStatus()).toBe(402);
+        expect(body(kitchen)).toMatchObject({ code: 'licence_blocked', reason: sub });
+        expect(body(await hit(ROUTES.newOrder))).toMatchObject({ reason: sub });
+        expect(await hit(ROUTES.till)).toBeUndefined();
+        expect((await hit(ROUTES.menu, true))?.getStatus()).toBe(402);
+        expect(await status.getStatus(tenantId)).toMatchObject({
+          state: 'EXPIRED',
+          reason: sub,
+          currentPeriodEnd: null,
+          graceUntil: null,
+        });
+      }
+    );
+
+    it('a subscription value nobody knows does NOT lock a licence that is still inside its window', async () => {
+      await parentSays({ ...active(10 * DAY, 17 * DAY), subscriptionStatus: 'some-new-value' });
+      await expectAllOpen();
+    });
+
+    it('the same unknown value locks (as unknown) once the window has passed', async () => {
+      await parentSays({ ...active(-9 * DAY, -2 * DAY), subscriptionStatus: 'some-new-value' });
+      expect(body(await hit(ROUTES.kitchenRead))).toMatchObject({
+        code: 'licence_blocked',
+        reason: 'unknown',
+      });
+    });
+
+    it('a normal past_due subscription does not lock', async () => {
+      await parentSays({ ...active(-1 * DAY, 6 * DAY), subscriptionStatus: 'past_due' });
+      await expectAllOpen();
+    });
+  });
+
+  describe('under a block only a bill that is already open can be settled (real services, real rows)', () => {
+    let locationId: string;
+    let orderNo = 0;
+
+    beforeAll(async () => {
+      const [le] = await db
+        .insert(schema.legalEntities)
+        .values({ tenantId, name: 'LE lifecycle', isDefault: true })
+        .returning();
+      const [loc] = await db
+        .insert(schema.locations)
+        .values({ tenantId, legalEntityId: le.id, name: 'L lifecycle', code: `l-${tenantId}` })
+        .returning();
+      locationId = loc.id;
+    });
+
+    async function bill(status: string) {
+      const [o] = await db
+        .insert(schema.orders)
+        .values({
+          tenantId,
+          locationId,
+          orderNumber: ++orderNo,
+          businessDate: '2026-12-23',
+          totalMinor: 10000,
+          status: status as any,
+        })
+        .returning();
+      return o.id as string;
+    }
+
+    /** What the routes pass the services: state EXPIRED or NONE finishes only. */
+    async function lapsed() {
+      const licence = await new LicenceStateService(db).getForTenant(tenantId);
+      return {
+        lapsedFinish: licence.state === 'EXPIRED' || licence.state === 'NONE',
+        licence,
+      };
+    }
+
+    const pay = async (orderId: string) =>
+      new PaymentService(db).capturePayment({
+        id: randomUUID(),
+        tenantId,
+        locationId,
+        orderId,
+        methodType: 'cash',
+        amountMinor: 3000,
+        enforceRemaining: true,
+        ...(await lapsed()),
+      } as any);
+
+    const paymentsOf = async (orderId: string) =>
+      (await db.select().from(schema.payments).where(eq(schema.payments.orderId, orderId))).length;
+
+    const move = async (orderId: string, to: string, extra: Record<string, unknown> = {}) =>
+      new OrderService(db).changeStatus(orderId, to, {
+        tenantId,
+        ...extra,
+        ...(await lapsed()),
+      } as any);
+
+    beforeAll(async () => {
+      await parentSays({ status: 'suspended', modules: [], limits: {} });
+    });
+
+    it.each(['open', 'sent', 'in_progress', 'ready', 'served'])(
+      'a %s bill can be paid',
+      async (st) => {
+        const id = await bill(st);
+        await pay(id);
+        expect(await paymentsOf(id)).toBe(1);
+      }
+    );
+
+    it('a draft bill (never started) cannot be paid: 402 licence_blocked, nothing is written', async () => {
+      const id = await bill('draft');
+      await expect(pay(id)).rejects.toMatchObject({
+        status: 402,
+        response: { code: 'licence_blocked', reason: 'suspended' },
+      });
+      expect(await paymentsOf(id)).toBe(0);
+    });
+
+    it('an open bill cannot be sent to the kitchen (that would be new work)', async () => {
+      const id = await bill('open');
+      await expect(move(id, 'sent')).rejects.toMatchObject({
+        status: 402,
+        response: { code: 'licence_blocked', reason: 'suspended' },
+      });
+      const [row] = await db.select().from(schema.orders).where(eq(schema.orders.id, id));
+      expect(row.status).toBe('open');
+    });
+
+    it('a draft bill cannot be started or moved on', async () => {
+      const id = await bill('draft');
+      await expect(move(id, 'open')).rejects.toMatchObject({ status: 402 });
+      await expect(move(id, 'sent')).rejects.toMatchObject({ status: 402 });
+    });
+
+    it('an unpaid bill cannot be force-closed (that would end it without any money)', async () => {
+      const id = await bill('sent');
+      await expect(move(id, 'closed', { forceClose: { reason: 'test' } })).rejects.toMatchObject({
+        status: 402,
+      });
+      const [row] = await db.select().from(schema.orders).where(eq(schema.orders.id, id));
+      expect(row.status).toBe('sent');
+    });
+
+    it('a bill paid in full can be closed', async () => {
+      const id = await bill('sent');
+      await new PaymentService(db).capturePayment({
+        id: randomUUID(),
+        tenantId,
+        locationId,
+        orderId: id,
+        methodType: 'cash',
+        amountMinor: 10000,
+        enforceRemaining: true,
+        ...(await lapsed()),
+      } as any);
+      const [row] = await db.select().from(schema.orders).where(eq(schema.orders.id, id));
+      expect(row.paidMinor).toBe(10000);
+      await move(id, 'closed');
+      const [after] = await db.select().from(schema.orders).where(eq(schema.orders.id, id));
+      expect(after.status).toBe('closed');
+    });
+
+    it('the same rule holds when the parent says none (cancelled): open pays, draft is refused', async () => {
+      await parentSays({ status: 'none', modules: [], limits: {} });
+      const open = await bill('open');
+      await pay(open);
+      expect(await paymentsOf(open)).toBe(1);
+      const draft = await bill('draft');
+      await expect(pay(draft)).rejects.toMatchObject({ status: 402 });
+      expect(await paymentsOf(draft)).toBe(0);
+    });
   });
 });
