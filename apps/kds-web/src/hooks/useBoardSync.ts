@@ -61,6 +61,9 @@ export function useBoardSync(): { readRefused: boolean } {
 
   // Bumped by every WS snapshot. A REST answer that was requested before one is older than it.
   const snapshotSeqRef = useRef(0);
+  // Reads in flight. Only the poll waits for them: a hung gateway (10 s timeout) under the 3 s
+  // fallback poll stacked four reads. Station change, refresh and WS triggers still read at once.
+  const readsInFlight = useRef(0);
 
   // A served gateway read (this board, or Expo's feed) lifts a gateway lock, so leaving the station
   // screen lifts it too: a screen whose reads are not refused would keep it for good. The next 423
@@ -78,6 +81,7 @@ export function useBoardSync(): { readRefused: boolean } {
     const lid = locationIdRef.current;
     if (!sid || !lid) return;
     const seq = snapshotSeqRef.current;
+    readsInFlight.current += 1;
     try {
       const board = await boardApi.get(lid, sid);
       if (seq !== snapshotSeqRef.current) return;
@@ -123,6 +127,8 @@ export function useBoardSync(): { readRefused: boolean } {
       // without this the header would say "Povezano" over a board that can no longer refresh.
       // With the WS delivering, a failed safety-net poll says nothing about freshness.
       if (!useKDSStore.getState().wsConnected) useKDSStore.getState().setConnected(false);
+    } finally {
+      readsInFlight.current -= 1;
     }
   }, []);
 
@@ -160,7 +166,7 @@ export function useBoardSync(): { readRefused: boolean } {
         ? autoRefreshInterval
         : FALLBACK_POLL_INTERVAL_MS;
   useInterval(() => {
-    if (active) void fetchBoard();
+    if (active && readsInFlight.current === 0) void fetchBoard();
   }, pollInterval);
 
   // Inicijalno učitavanje pri promjeni stanice.

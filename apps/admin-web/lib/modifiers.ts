@@ -67,6 +67,8 @@ export function minorToInput(minor: number): string {
 /** Razumljiva poruka na srpskom za greške API-ja (400, 404, 409). */
 export function modifierErrorMessage(err: unknown, fallback = 'Radnja nije uspela.'): string {
   const status = (err as { status?: number } | null)?.status;
+  // A licence refusal (402) already carries the Serbian licence text from api/client.ts.
+  if (status === 402 && err instanceof Error && err.message) return err.message;
   if (status === 409) return 'Šifra grupe već postoji. Izaberite drugu šifru.';
   if (status === 400)
     return 'Podaci nisu ispravni. Proverite da najmanji broj izbora nije veći od najvećeg.';

@@ -80,7 +80,7 @@ describe('guest cart submit', () => {
 
   it('falls back to a generic Serbian message for an error without a server message', async () => {
     post.mockRejectedValueOnce(
-      Object.assign(new Error('x'), { response: { status: 500, data: {} } })
+      Object.assign(new Error('x'), { response: { status: 400, data: {} } })
     );
     await useCartStore.getState().submitOrder();
     expect(useCartStore.getState().error).toBe('Slanje narudžbine nije uspelo.');

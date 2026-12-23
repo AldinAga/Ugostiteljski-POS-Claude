@@ -78,6 +78,8 @@ interface KDSState {
   boardRefreshSeq: number;
   /** Kada je bump ostao bez poznatog ishoda (504): za kratku tihu napomenu, null = nema je. */
   bumpOutcomeUnknownAt: number | null;
+  /** Kada je recall odbijen jer traži vezu (409 KDS_RECALL_NEEDS_CLOUD): za kratku napomenu, null = nema je. */
+  recallNeedsCloudAt: number | null;
 
   setStation: (station: {
     id: string;
@@ -186,6 +188,17 @@ function bumpResultUnknown(err: unknown): boolean {
   return res?.status === 504 && res.data?.code === 'KDS_BUMP_RESULT_UNKNOWN';
 }
 
+/** How long the "recall waits for the link" notice stays (409 KDS_RECALL_NEEDS_CLOUD). */
+export const RECALL_NOTICE_MS = 5_000;
+export const RECALL_NEEDS_CLOUD_MESSAGE = 'Vraćanje stavke radi kad se veza vrati.';
+
+/** The gateway never undoes a ready item itself: offline, or with a bump not yet delivered, it refuses. */
+function recallNeedsCloud(err: unknown): boolean {
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 409 && res.data?.code === 'KDS_RECALL_NEEDS_CLOUD';
+}
+
 function finishBump(s: KDSState, itemId: string) {
   const pendingBumps = { ...s.pendingBumps };
   delete pendingBumps[itemId];
@@ -218,16 +231,20 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   boardLastSyncedAt: null,
   mirrorEmpty: false,
   bumpOutcomeUnknownAt: null,
+  recallNeedsCloudAt: null,
 
   setStation: (station) =>
-    set({
+    set((s) => ({
+      // Another station is a first load: without this the old board stayed on screen and the new
+      // station's whole board was announced (and beeped) as new orders.
+      ...(s.stationId !== station.id ? { orders: [], lastUpdatedAt: null, cachedAt: null } : {}),
       stationId: station.id,
       stationName: station.name ?? null,
       stationCode: station.code ?? null,
       locationId: station.locationId,
       error: null,
       readFailed: false,
-    }),
+    })),
 
   clearStation: () =>
     set({
@@ -521,8 +538,15 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
         delete queuedBumps[itemId];
         return { queuedBumps };
       });
+      set({ recallNeedsCloudAt: null });
       get().recheckLicenceIfLocked();
     } catch (err) {
+      if (recallNeedsCloud(err)) {
+        // Not an error and not a lock: the item stays as it is; a short notice says why.
+        logger.warn('Recall čeka vezu sa oblakom', { itemId, orderId });
+        set({ recallNeedsCloudAt: Date.now() });
+        return;
+      }
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });
       const lock = licenceLockOf(err);
       if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);

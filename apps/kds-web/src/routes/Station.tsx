@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   BUMP_UNKNOWN_NOTICE_MS,
+  RECALL_NEEDS_CLOUD_MESSAGE,
+  RECALL_NOTICE_MS,
   hostsOnlyHeldItems,
   isHeldItem,
   useKDSStore,
@@ -20,6 +22,7 @@ import { BackToTop } from '@/components/BackToTop';
 import { staleLabel } from '@/utils/staleLabel';
 import { cacheTimeLabel } from '@/utils/boardCache';
 import { isHardLock } from '@/utils/licenceLock';
+import { isAudioLocked } from '@/utils/sound';
 import styles from './Station.module.css';
 
 export function Station() {
@@ -39,11 +42,13 @@ export function Station() {
   const mirrorEmpty = useKDSStore((s) => s.mirrorEmpty);
   const licenceLocked = useKDSStore((s) => s.licenceLocked);
   const bumpOutcomeUnknownAt = useKDSStore((s) => s.bumpOutcomeUnknownAt);
+  const recallNeedsCloudAt = useKDSStore((s) => s.recallNeedsCloudAt);
   // When the server's elapsed times were taken: the live sync, or the saved snapshot after a restart.
   const elapsedBase = lastUpdatedAt ?? cachedAt;
 
   const { isFullscreen, toggleFullscreen } = useFullscreen();
   const fullscreenOnStart = useSettingsStore((s) => s.fullscreen);
+  const soundEnabled = useSettingsStore((s) => s.soundEnabled);
 
   // Live sat za header + tekuće elapsed vrijeme.
   const [now, setNow] = useState(() => Date.now());
@@ -169,7 +174,15 @@ export function Station() {
           {bumpOutcomeUnknownAt !== null && now - bumpOutcomeUnknownAt < BUMP_UNKNOWN_NOTICE_MS
             ? 'Ishod nije poznat, osvežavamo'
             : ''}
+          {recallNeedsCloudAt !== null && now - recallNeedsCloudAt < RECALL_NOTICE_MS
+            ? RECALL_NEEDS_CLOUD_MESSAGE
+            : ''}
         </span>
+        {/* After a reload the browser blocks sound until a tap; new orders would arrive silently.
+            shortcut: read on the 1 s clock re-render, not on the context's statechange event. */}
+        {soundEnabled && isAudioLocked() && (
+          <span className={styles.warningText}>🔇 Zvuk je zaključan: dodirnite ekran za zvuk</span>
+        )}
         {/* Orders stay on screen while offline; this tells the kitchen how old they are. */}
         {!blocked && !isConnected && lastUpdatedAt !== null && (
           <span className={styles.errorText} role="status">

@@ -151,7 +151,7 @@ export type Config = EnvConfig & {
   snapshotDir: string;
 };
 
-function getDefaultDataDir(): string {
+export function getDefaultDataDir(): string {
   const platform = os.platform();
   const appName = 'ugostiteljski-pos';
 

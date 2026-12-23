@@ -113,6 +113,7 @@ export function MenuPage() {
     error: cartError,
     errorKey: cartErrorKey,
     orderLocked,
+    rateLimited,
     lastOrderId,
     addProduct,
     setNote,
@@ -447,7 +448,7 @@ export function MenuPage() {
             <button
               type="button"
               className="guest-submit-button"
-              disabled={isSubmitting || orderLocked}
+              disabled={isSubmitting || orderLocked || rateLimited}
               onClick={() => void submitOrder()}
             >
               {isSubmitting

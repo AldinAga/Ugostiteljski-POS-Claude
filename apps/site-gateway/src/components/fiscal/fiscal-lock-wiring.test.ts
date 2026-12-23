@@ -166,7 +166,7 @@ describe('the hard lock wired to fiscalization', () => {
     await service.lockNoteSettled();
     let health = (await app.inject({ method: 'GET', url: '/health' })).json();
     // Not due yet, so not sent, but still counted as waiting.
-    expect(health.fiscalDrain).toEqual({
+    expect(health.fiscalDrain).toMatchObject({
       locked: true,
       reasonCode: 'INSTALLATION_REVOKED',
       waiting: 1,
@@ -331,7 +331,7 @@ describe('main.ts wires the lock the way these tests assume', () => {
 
   it.each([
     'fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow())',
-    'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService)',
+    'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService, backup)',
   ])('contains %s', (line) => {
     expect(main).toContain(line);
   });

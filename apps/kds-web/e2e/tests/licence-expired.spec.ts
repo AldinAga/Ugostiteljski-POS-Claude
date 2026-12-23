@@ -50,8 +50,14 @@ async function mockExpiredKitchen(
     boardCode?: string;
     /** Board reads left unanswered: only the client's own rollback can move the item back. */
     boardFrozen?: { on: boolean };
+    /**
+     * A cloud that ACCEPTS bumps (a real expiry still lets existing orders be finished): the item
+     * keeps the status it was bumped to, so a reload reads it back. `taps` records every request.
+     */
+    bumpAccepts?: { taps: string[] };
   }
 ) {
+  let itemStatus = 'sent';
   await page.addInitScript(() => {
     localStorage.setItem('kds_gateway_device_id', 'mock-device');
     localStorage.setItem('kds_gateway_device_credential', 'mock-credential-not-real');
@@ -83,6 +89,12 @@ async function mockExpiredKitchen(
     }
     if (url.includes('/bump')) {
       await opts.bumpGate;
+      if (opts.bumpAccepts) {
+        const toStatus = (route.request().postDataJSON() as { toStatus: string }).toStatus;
+        opts.bumpAccepts.taps.push(toStatus);
+        itemStatus = toStatus;
+        return route.fulfill(json(200, {}));
+      }
       return route.fulfill(json(402, refusal(opts.bumpCode)));
     }
     if (url.includes('/licence/status')) {
@@ -104,7 +116,7 @@ async function mockExpiredKitchen(
         variantName: null,
         quantity: 2,
         kitchenStation: 'KUH',
-        status: 'sent',
+        status: itemStatus,
         note: null,
         seatNumber: null,
         course: null,
@@ -253,6 +265,46 @@ test('suspendovana licenca (status EXPIRED + reason suspended): tabla se sakrije
     await page.screenshot({ path: join(SHOTS, 'licenca-blokirana-status.png') });
   }
 });
+
+test('istekla licenca (status EXPIRED, board 200): završavanje radi, i posle reload-a', async ({
+  page,
+}) => {
+  const bumpAccepts = { taps: [] as string[] };
+  await mockExpiredKitchen(page, { statusExpired: true, bumpAccepts });
+  await page.goto('/kuhinja/');
+  await page.getByRole('link', { name: /Kuhinja/ }).click();
+  await expect(banner(page)).toHaveText(READABLE_TEXT);
+
+  await page.getByRole('button', { name: 'Start stavku Gulaš' }).click();
+  await expect(page.getByRole('button', { name: 'Gotovo stavku Gulaš' })).toBeVisible();
+  expect(bumpAccepts.taps).toEqual(['preparing']);
+
+  // After a reload the board is read again (the cloud still serves it) and the next tap works.
+  await page.reload();
+  await expect(banner(page)).toHaveText(READABLE_TEXT);
+  await expect(page.getByText('Sto 4')).toBeVisible();
+  await page.getByRole('button', { name: 'Gotovo stavku Gulaš' }).click();
+  await expect.poll(() => bumpAccepts.taps).toEqual(['preparing', 'ready']);
+  // The lock text never turned into a block while the work went through.
+  await expect(banner(page)).toHaveText(READABLE_TEXT);
+});
+
+for (const reason of ['revoked', 'cancelled']) {
+  test(`${reason} licenca (status EXPIRED + reason ${reason}): sve zaključano, jasna poruka, i posle reload-a`, async ({
+    page,
+  }) => {
+    await mockExpiredKitchen(page, { statusExpired: true, statusReason: reason });
+    await page.goto('/kuhinja/');
+    await page.getByRole('link', { name: /Kuhinja/ }).click();
+    await expect(banner(page)).toHaveText(BLOCKED_TEXT);
+    await expect(page.getByText('Sto 4')).toBeHidden();
+    await expect(page.getByText(/pregledati/)).toBeHidden();
+
+    await page.reload();
+    await expect(banner(page)).toHaveText(BLOCKED_TEXT);
+    await expect(page.getByText('Sto 4')).toBeHidden();
+  });
+}
 
 test('istekla licenca: 402 na čitanju boarda posle reload-a prikazuje sačuvano stanje bez obećanja', async ({
   page,
