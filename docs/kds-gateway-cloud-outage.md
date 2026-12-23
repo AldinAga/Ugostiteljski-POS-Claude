@@ -11,7 +11,7 @@ Ranija verzija ovog dokumenta tvrdila je da gateway nema svoj KDS board ni red z
 - Dok je oblak živ, gateway proxy-juje KDS pozive u oblak i preko njih puni lokalnu kopiju aktivnih narudžbi po stanici (`kds_cloud_mirror_state`, `_orders`, `_items`, sa vremenom poslednje dobre kopije).
 - Kad oblak ne odgovara, `GET /kds/board` služi lokalnu tablu. Odgovor nosi `source: 'local'` (i zaglavlje `x-kds-source: local`), `lastSyncedAt` (vreme poslednje dobre kopije, ili `null`) i `mirrorEmpty: true` samo kad kopija nikad nije napunjena. Stavke iz kopije nose `mirrored: true`.
 - Bump stavke iz kopije dok nema oblaka vraća 503 sa kodom `KDS_MIRROR_BUMP_UNSUPPORTED` i srpskom porukom ("Ova stavka stiže iz oblaka i bez veze se ne može označiti. Sačekajte da se veza vrati."). Bump stavki koje su nastale lokalno ide kroz lokalni red i sinhronizuje se kasnije (opis u dizajn dokumentu).
-- Kopija se seče po starosti; narudžbe starije od praga ispadaju iz nje (uzrok praznog mirrora koji je ispravljen u #406). Prema orkestratoru, ograničenje je 12 h bez osvežavanja; to nisam sam proverio u kodu.
+- Kopija se seče po starosti osvežavanja: kopija koja nije osvežena duže od `MIRROR_MAX_AGE_HOURS` (12 h, `apps/site-gateway/src/components/kds/kds-cloud-mirror.ts`) smatra se zastarelom i briše se, i pri upisu i pri čitanju. Znači da posle više od 12 h bez veze tabla u prekidu postaje prazna. Završene (spremne) stavke ostaju u kopiji još 15 min (`MIRROR_FINISHED_RETENTION_MINUTES`), jedan odgovor table nosi najviše 300 narudžbi. Prazan mirror viđen na stagingu ispravljen je u #406 (uzrok: seč po starosti, prema orkestratoru).
 - Gateway sam odgovara i na `TERMINAL_NOT_LINKED` / `TERMINAL_PENDING` (503), `DEVICE_UNAUTHORIZED` (401) i 401 bez koda (oblak je odbio kredencijal samog gatewaya; KDS to prikazuje kao "Gateway nije povezan sa oblakom. Obratite se menadžeru.", što nije pad interneta). Pad interneta ne tretira se kao mrtav uređaj; kredencijal ostaje.
 
 ## Šta KDS (kds-web) tada radi
@@ -30,8 +30,8 @@ Iz koda i testova (nije viđeno uživo): ekran restartovan u prekidu prikazuje p
 
 - Stavke iz oblaka ne mogu da se označe dok nema veze.
 - Nove narudžbe sa kase u prekidu (lokalni broj "L-12 · čeka oblak") i označavanje stavki nastalih u prekidu prema dizajnu rade preko lokalnog reda, ali to još nije viđeno uživo.
-- Cloud build kds-web-a posle potpunog offline reload-a vodi na `/login`, jer je `/auth/me` NetworkOnly i sesija postoji samo kao HttpOnly kolačić. Ovo se ne odnosi na ekran koji se služi preko gateway-a, ali se odnosi na cloud build. Odluka o ispravci je na vlasniku (nalaz iz PR-a #390).
+- Cloud build kds-web-a posle potpunog offline reload-a vodi na `/login`, jer je `/auth/me` NetworkOnly i sesija postoji samo kao HttpOnly kolačić. Ovo se ne odnosi na ekran koji se služi preko gateway-a, ali se odnosi na cloud build. Ovo je trenutno ponašanje (nalaz iz PR-a #390); vlasnik o tome nije odlučio, a vodi se kao otvoreno pitanje sa preporukom da ostane kakvo jeste.
 
 ## Nije provereno
 
-Pun tok sa novom narudžbom sa kase u prekidu i sinhronizacijom posle povratka veze nije viđen uživo. Prag od 12 h za seč kopije je preuzet iz poruke orkestratora, nije pročitan u kodu gateway-a.
+Pun tok sa novom narudžbom sa kase u prekidu i sinhronizacijom posle povratka veze nije viđen uživo.
