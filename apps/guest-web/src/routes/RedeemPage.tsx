@@ -8,6 +8,17 @@ import { useT } from '@/i18n';
 import { useSessionStore, type GuestSession } from '@/stores/session';
 
 /**
+ * Genuine expiry keeps the menu readable (owner rule), so it is never the blocked page; the server
+ * is meant to grant the session then and lock only ordering. Anything else that is a 402 blocks.
+ */
+function isExpiredOnly(err: unknown): boolean {
+  const data = axios.isAxiosError(err)
+    ? (err.response?.data as { code?: unknown; reason?: unknown } | undefined)
+    : undefined;
+  return data?.code === 'subscription_expired' || data?.reason === 'expired';
+}
+
+/**
  * Landing screen for the QR code itself (`/t/:token`). Redeems the table's signed token for a
  * scoped guest session (POST /guest/session, see cloud-api's GuestService) and moves straight
  * to the menu -- there is nothing for the guest to do on this screen but wait a moment.
@@ -41,7 +52,7 @@ export function RedeemPage() {
       .catch((err) => {
         if (cancelled) return;
         const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-        if (isServiceUnavailable(err)) setUnavailable(true);
+        if (isServiceUnavailable(err) && !isExpiredOnly(err)) setUnavailable(true);
         else setError(status === 404 ? 'redeem.tableUnavailable' : 'redeem.failed');
       });
     return () => {

@@ -45,14 +45,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// A guest who scans the QR of a restaurant whose licence is blocked or was never activated must
+// A guest who scans the QR of a restaurant whose licence is blocked must
 // get the neutral "not available, ask the staff" page, not "scanning failed, try again" (a retry
 // can never help) and not a word about the licence.
 describe('QR scan when the licence refuses the session', () => {
   it.each([
     ['licence_blocked', { code: 'licence_blocked', reason: 'suspended' }],
     ['no_entitlement', { code: 'no_entitlement' }],
-    ['subscription_expired', { code: 'subscription_expired', reason: 'expired' }],
     ['unknown code', { code: 'something_new' }],
   ])('402 %s shows the unavailable page', async (_name, body) => {
     vi.spyOn(axios, 'post').mockRejectedValue(httpError(402, { statusCode: 402, ...body }));
@@ -61,6 +60,14 @@ describe('QR scan when the licence refuses the session', () => {
     expect(host.textContent).not.toContain(translate('sr', 'redeem.failed'));
     expect(host.textContent).not.toMatch(/licen|pretplat|subscription/i);
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('does not show the blocked page for a genuine expiry (menu stays readable)', async () => {
+    vi.spyOn(axios, 'post').mockRejectedValue(
+      httpError(402, { code: 'subscription_expired', reason: 'expired' })
+    );
+    const host = await scan();
+    expect(host.querySelector('[data-testid="unavailable-notice"]')).toBeNull();
   });
 
   it('shows the page in every language', async () => {
