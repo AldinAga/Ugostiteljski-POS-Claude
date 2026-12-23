@@ -80,7 +80,7 @@ describe('expiry messages', () => {
   it('1 day left: "Licenca ističe u roku od 24 sata."', () => {
     query.mockReturnValue(data({ currentPeriodEnd: inDays(1) }));
     render(<LicenceBanner />);
-    expect(screen.getByRole('status').textContent).toContain('Licenca ističe u roku od 24 sata.');
+    expect(screen.getByRole('status').textContent).toContain('Licenca ističe u roku od 24 sata, ');
   });
 
   it('15 days, 0 and negative produce no expiry warning', () => {
