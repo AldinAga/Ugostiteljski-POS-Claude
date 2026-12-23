@@ -132,8 +132,15 @@ async function expectFocusOrder(page: Page, scope: Locator, stops: number) {
       // A screen with fewer stops than asked for wraps around to its first control; stop there.
       const revisit = el.dataset.focusSeen === '1';
       el.dataset.focusSeen = '1';
+      // Fixed or sticky controls move with the scroll, so their page offset says nothing about order.
+      let pinned = false;
+      for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+        if (/fixed|sticky/.test(getComputedStyle(n).position)) pinned = true;
+      }
       return {
         revisit,
+        pinned,
+        what: `${el.tagName} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}"`,
         y: r.top + window.scrollY,
         ring: s.boxShadow !== 'none' || s.outlineStyle !== 'none',
       };
@@ -144,8 +151,12 @@ async function expectFocusOrder(page: Page, scope: Locator, stops: number) {
     );
     if (inside) {
       expect(info.ring, 'fokus nije vidljiv').toBe(true);
-      expect(info.y, 'redosled fokusa ne prati čitanje').toBeGreaterThanOrEqual(lastY - 1);
-      lastY = info.y;
+      if (!info.pinned) {
+        expect(info.y, `redosled fokusa ne prati čitanje: ${info.what}`).toBeGreaterThanOrEqual(
+          lastY - 1
+        );
+        lastY = info.y;
+      }
       checked++;
     }
     await page.keyboard.press('Tab');
