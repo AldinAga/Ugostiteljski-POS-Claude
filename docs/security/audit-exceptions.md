@@ -74,10 +74,19 @@ Measured 2026-12-23 with `pnpm audit --dev --json` and the allowlist emptied. pn
 advisory without a CVE id, so these stay visible and the CI development step runs with `--audit-level=high`;
 neither is high.
 
-| Package | Severity | Have    | Fixed in | Who pulls it in                                                      | What blocks it                                                                                                                                              | Plan                                                                                                                                |
-| ------- | -------- | ------- | -------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| esbuild | moderate | 0.18.20 | >=0.25.0 | `@esbuild-kit/core-utils` and `esm-loader`, from drizzle-kit 0.31.11 | drizzle-kit 0.31.11 is the latest stable and still depends on `@esbuild-kit`; the newest line is 1.0.0-beta.22 (read with `npm view`, not installed or run) | Move drizzle-kit to 1.x when it is stable and the hand-written migrations (see CLAUDE.md) still apply; then re-run the audit        |
-| esbuild | low      | 0.27.7  | >=0.28.1 | tsup 8.5.1 (and `bundle-require`), and ts-jest through `ui-mobile`   | tsup 9.0.0 asks for esbuild `^0.28.2` (read with `npm view`), but it is a major move of the package build and was not tried                                 | Move tsup to 9 in its own pull request with a build of every package that uses it; no override, since one already broke Vite 5 once |
+| Package | Severity | Have    | Fixed in | Who pulls it in                                                      | What blocks it                                                                                                                                              | Plan                                                                                                                         |
+| ------- | -------- | ------- | -------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| esbuild | moderate | 0.18.20 | >=0.25.0 | `@esbuild-kit/core-utils` and `esm-loader`, from drizzle-kit 0.31.11 | drizzle-kit 0.31.11 is the latest stable and still depends on `@esbuild-kit`; the newest line is 1.0.0-beta.22 (read with `npm view`, not installed or run) | Move drizzle-kit to 1.x when it is stable and the hand-written migrations (see CLAUDE.md) still apply; then re-run the audit |
+
+The esbuild 0.27.7 row (GHSA-g7r4-m6w7-qqqr, low) was on this list until 2026-12-23. It came from tsup 8.5.1
+(`packages/ui-mobile` build) and, through the same peer, from ts-jest. The range override
+`esbuild@>=0.27.3 <0.28.1` to `>=0.28.1 <1.0.0` moves both to esbuild 0.28.2, a copy the lockfile already had
+for `tsx`, so no new package is added. It is a range override on purpose: it cannot touch the 0.25.12 copy
+that vite 6 uses, which is what broke Vite 5 the last time an esbuild override was tried. tsup 8.5.1 asks
+for esbuild `^0.27.0`, so this goes one minor outside its range; checked on 2026-12-23 in a scratch copy of
+`packages/ui-mobile` (tsup 8.5.1, ts-jest 29.4.12, esbuild 0.28.2): `tsup` built the CJS, ESM and `.d.ts`
+bundles and the two jest suites (45 tests) passed. Drop the override when tsup moves to 9, which asks for
+esbuild `^0.28.2` itself.
 
 ## Plan to zero: what blocks each package and by when
 
