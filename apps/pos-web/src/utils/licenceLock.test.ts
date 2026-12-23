@@ -49,7 +49,6 @@ describe('licenceLockOf', () => {
   it.each([
     ['ENTITLEMENT_SUSPENDED', 'licence_blocked', 'suspended'],
     ['INSTALLATION_REVOKED', 'licence_blocked', 'revoked'],
-    ['ENTITLEMENT_EXPIRED', 'subscription_expired', 'expired'],
     ['ENTITLEMENT_MISSING', 'no_entitlement', null],
     // A clock-rollback or offline-parent code is not told to the cashier: a plain block.
     ['CLOCK_TAMPER_SUSPECTED', 'licence_blocked', null],
@@ -61,6 +60,43 @@ describe('licenceLockOf', () => {
       code,
       reason,
     });
+  });
+
+  describe('ENTITLEMENT_EXPIRED is told apart by plainExpiry (a cancelled subscription carries it too)', () => {
+    const lockOf = (plainExpiry?: unknown) =>
+      licenceLockOf(
+        failure(423, {
+          error: 'Locked',
+          reasonCode: 'ENTITLEMENT_EXPIRED',
+          ...(plainExpiry === undefined ? {} : { plainExpiry }),
+        })
+      );
+
+    it('plainExpiry true is an expiry', () => {
+      expect(lockOf(true)).toEqual({
+        source: 'gateway',
+        code: 'subscription_expired',
+        reason: 'expired',
+      });
+    });
+
+    it('plainExpiry false is a cancelled subscription, and the cashier is told so, not "renew"', () => {
+      const lock = lockOf(false);
+      expect(lock).toEqual({ source: 'gateway', code: 'licence_blocked', reason: 'cancelled' });
+      const message = licenceLockMessage(lock!);
+      expect(message).toContain('pretplata je otkazana');
+      expect(message).toContain('Pozovite vlasnika');
+      expect(message).not.toMatch(/istekla|obnovi/);
+    });
+
+    it.each([undefined, null, 'true', 1])(
+      'a missing or non-boolean plainExpiry (%j) is a plain block, never "expired"',
+      (plainExpiry) => {
+        const lock = lockOf(plainExpiry);
+        expect(lock).toEqual({ source: 'gateway', code: 'licence_blocked', reason: null });
+        expect(licenceLockMessage(lock!)).not.toMatch(/istekla|obnovi/);
+      }
+    );
   });
 
   it('ignores every other failure', () => {
