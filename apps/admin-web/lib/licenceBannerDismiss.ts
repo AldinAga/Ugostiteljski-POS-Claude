@@ -9,10 +9,13 @@ const memory = new Set<BannerLevel>();
 const listeners = new Set<() => void>();
 
 export function isBannerDismissed(level: BannerLevel): boolean {
+  // Memory first: when setItem failed (storage full) getItem still answers "not closed", and the
+  // memory set is then the only place that knows.
+  if (memory.has(level)) return true;
   try {
     return sessionStorage.getItem(key(level)) === '1';
   } catch {
-    return memory.has(level);
+    return false;
   }
 }
 
