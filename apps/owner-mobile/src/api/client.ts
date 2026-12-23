@@ -10,7 +10,12 @@ import { Platform } from 'react-native';
 import { AuthTokens } from '../types';
 import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
-import { licenceLockCode, setLicenceLock } from '../licence/licenceLock';
+import {
+  licenceLockCode,
+  lockFromReason,
+  raiseLicenceLock,
+  setLicenceLock,
+} from '../licence/licenceLock';
 import { sessionEpoch } from '../utils/sessionEpoch';
 
 // Web storage polyfill - use a safe approach that works in all environments
@@ -48,7 +53,7 @@ export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure
   const lock = licenceLockCode(error);
   // A refusal to a request sent before the last sign-out belongs to the old session.
   const sent = err?.config?.sessionEpoch;
-  if (lock && (sent === undefined || sent === sessionEpoch())) setLicenceLock(lock);
+  if (lock && (sent === undefined || sent === sessionEpoch())) raiseLicenceLock(lock);
   if (status === 401) {
     setLicenceLock(null);
     onAuthFailure?.();
@@ -79,8 +84,14 @@ export function handleResponseSuccess(response: {
   if (cfg?.sessionEpoch !== undefined && cfg.sessionEpoch !== sessionEpoch()) return;
   const url = String(cfg?.url ?? '');
   if (url.startsWith('/licence/status')) {
-    const state = (response.data as { state?: unknown } | null | undefined)?.state;
+    const body = response.data as { state?: unknown; reason?: unknown } | null | undefined;
+    const state = body?.state;
     if (state === 'VALID' || state === 'GRACE') setLicenceLock(null);
+    // The backend sends EXPIRED for suspended and revoked too, so only the server's reason can
+    // say which one this is. The status answer is authoritative, so it may also ease a lock (suspended, then only expired); a 402 never does. No reason means unconfirmed. Dates and the phone clock are never evidence.
+    else if (state === 'EXPIRED') setLicenceLock(lockFromReason(body?.reason));
+    // NONE (never licensed or cancelled) is the same full lock as a 402 no_entitlement.
+    else if (state === 'NONE') setLicenceLock('no_entitlement');
     return;
   }
   if (url.startsWith('/auth')) return;

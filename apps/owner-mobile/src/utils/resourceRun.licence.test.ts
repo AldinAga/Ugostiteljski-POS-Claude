@@ -3,6 +3,7 @@ import { CommitGate, runResource, type ResourceSink } from './resourceRun';
 import { __setSnapshotStorage, readSnapshot, writeSnapshot } from './snapshotCache';
 import { MemoryDurableStore } from './durableStore';
 import { describeFreshness } from './freshness';
+import { setLicenceLock } from '../licence/licenceLock';
 
 const locked = {
   isAxiosError: true,
@@ -12,17 +13,26 @@ const locked = {
       statusCode: 402,
       message: 'Licenca je istekla ili suspendovana.',
       code: 'subscription_expired',
+      reason: 'expired',
     },
   },
 };
 
-function run(load: () => Promise<unknown>) {
+const suspended = {
+  isAxiosError: true,
+  response: {
+    status: 402,
+    data: { statusCode: 402, message: 'x', code: 'subscription_expired', reason: 'suspended' },
+  },
+};
+
+function run(load: () => Promise<unknown>, initial?: { data: unknown; at: number }) {
   const notEntitled = vi.fn();
   const s = {
-    data: undefined as unknown,
+    data: initial?.data as unknown,
     error: undefined as string | null | undefined,
     offline: undefined as boolean | undefined,
-    at: undefined as number | null | undefined,
+    at: (initial?.at ?? undefined) as number | null | undefined,
     notEntitled,
   };
   const sink: ResourceSink<unknown> = {
@@ -40,7 +50,48 @@ function run(load: () => Promise<unknown>) {
   );
 }
 
-beforeEach(() => __setSnapshotStorage(new MemoryDurableStore()));
+beforeEach(() => {
+  __setSnapshotStorage(new MemoryDurableStore());
+  setLicenceLock(null);
+});
+
+describe('runResource under a full licence lock', () => {
+  it('a suspended licence clears what is on screen and hides the cached report', async () => {
+    writeSnapshot('k', { total: 1234 }, 1000);
+    // The cached report is already visible when the 402 arrives.
+    const s = await run(() => Promise.reject(suspended), { data: { total: 1234 }, at: 1000 });
+    expect(s.data).toBeNull();
+    expect(s.at).toBeNull();
+    expect(s.error).toBe('Pristup je zaključan.');
+    expect(readSnapshot('k')?.data).toEqual({ total: 1234 });
+  });
+  it.each([
+    [
+      'a network error',
+      { isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error', request: {} },
+    ],
+    ['a 503', { isAxiosError: true, response: { status: 503, data: { message: 'down' } } }],
+    ['a 500', { isAxiosError: true, response: { status: 500, data: {} } }],
+  ])(
+    'after a full lock was recorded, %s does not bring the cached report back',
+    async (_n, err) => {
+      writeSnapshot('k', { total: 1234 }, 1000);
+      setLicenceLock('licence_blocked');
+      const s = await run(() => Promise.reject(err), { data: { total: 1234 }, at: 1000 });
+      expect(s.data).toBeNull();
+      expect(s.at).toBeNull();
+      expect(s.error).toBe('Pristup je zaključan.');
+    }
+  );
+  it('a read-only lock still shows the cache on a network error', async () => {
+    writeSnapshot('k', { total: 1 }, 1000);
+    setLicenceLock('subscription_expired');
+    const s = await run(() =>
+      Promise.reject({ isAxiosError: true, code: 'ERR_NETWORK', request: {} })
+    );
+    expect(s.data).toEqual({ total: 1 });
+  });
+});
 
 describe('runResource under a licence lock (402)', () => {
   it('keeps the cached report on screen, labelled as cached, and does not treat the lock as a plan limit', async () => {

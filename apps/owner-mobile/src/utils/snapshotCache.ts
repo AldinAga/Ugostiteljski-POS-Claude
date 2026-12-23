@@ -21,6 +21,7 @@
  */
 
 import { createDurableStore, type DurableStore } from './durableStore';
+import { isFullLicenceLock } from '../licence/licenceLock';
 
 export interface Snapshot<T> {
   data: T;
@@ -66,6 +67,8 @@ let generation = 0;
 // --- Synchronous API (unchanged; the screens talk only to this) -------------
 
 export function readSnapshot<T>(key: string): Snapshot<T> | null {
+  // A full licence lock hides the cache; the entries stay on disk for when the server lifts the lock.
+  if (isFullLicenceLock()) return null;
   const hit = store.get(key);
   return hit ? (hit as Snapshot<T>) : null;
 }
