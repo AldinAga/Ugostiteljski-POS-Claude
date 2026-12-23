@@ -436,7 +436,13 @@ export function readMirror(
     )
     // A refused/cancelled copy is held only 12 h after the tap (#442); checked on read too, because
     // with the cloud down no board write ever re-applies the limit.
-    .all(tenantId, locationId, stationKey, window.readyAfterIso, heldSince(window.nowIso)) as Array<{
+    .all(
+      tenantId,
+      locationId,
+      stationKey,
+      window.readyAfterIso,
+      heldSince(window.nowIso)
+    ) as Array<{
     item_id: string;
     order_id: string;
     status: MirrorItemStatus;
