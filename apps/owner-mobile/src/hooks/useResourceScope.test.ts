@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const subs = vi.hoisted(() => [] as Array<(l: () => void) => () => void>);
+// Values the next useState calls return in call order (data, lastUpdatedAt), as if state already held them.
+const held = vi.hoisted(() => ({ vals: [] as unknown[], i: 0 }));
 // No React renderer in this harness: run the hook with stubbed React primitives so the real
 // useResource key code (the part that scopes the cache) executes.
 vi.mock('react', () => ({
-  useState: (v: unknown) => [typeof v === 'function' ? (v as () => unknown)() : v, () => {}],
+  useState: (v: unknown) => {
+    const i = held.i++;
+    if (i < held.vals.length) return [held.vals[i], () => {}];
+    return [typeof v === 'function' ? (v as () => unknown)() : v, () => {}];
+  },
   useRef: (v: unknown) => ({ current: v }),
   useEffect: () => {},
   useCallback: (f: unknown) => f,
@@ -24,6 +30,12 @@ import { licenseResourceKey, type LicenseStatus } from '../utils/license';
 import { __setSnapshotStorage, clearSnapshots, writeSnapshot } from '../utils/snapshotCache';
 import { MemoryDurableStore } from '../utils/durableStore';
 import { raiseLicenceLock, setLicenceLock } from '../licence/licenceLock';
+
+// Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži ovde zadate male timestamp-ove svežim.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1000);
+});
 
 const status: LicenseStatus = {
   state: 'VALID',
@@ -75,6 +87,16 @@ describe('full licence lock reaches screens without polling', () => {
     const r = useLicense();
     expect(r.data).toBeNull();
     expect(r.error).toBe('Pristup je zaključan.');
+  });
+  it('state that already holds data is hidden under a full lock', () => {
+    currentUser = { tenantId: 't1', id: 'u1' };
+    raiseLicenceLock('licence_blocked');
+    held.vals = [status, 1000];
+    held.i = 0;
+    const r = useLicense();
+    held.vals = [];
+    expect(r.data).toBeNull();
+    expect(r.lastUpdatedAt).toBeNull();
   });
   it('a read-only lock (expired) keeps the data', () => {
     currentUser = { tenantId: 't1', id: 'u1' };

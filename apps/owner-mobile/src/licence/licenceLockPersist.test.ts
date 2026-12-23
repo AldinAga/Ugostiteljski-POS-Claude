@@ -11,6 +11,12 @@ import { MemoryDurableStore } from '../utils/durableStore';
 import { __setSnapshotStorage, readSnapshot, writeSnapshot } from '../utils/snapshotCache';
 import { clearSessionData } from '../utils/sessionReset';
 
+// Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži timestamp 1000 svežim.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1000);
+});
+
 vi.mock('expo-secure-store', () => ({ getItemAsync: vi.fn() }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: {} } } }));

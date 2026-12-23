@@ -138,3 +138,31 @@ describe('describeFreshness under a licence lock', () => {
     expect(r.label).toBe('OFFLINE PODACI');
   });
 });
+
+describe('describeFreshness with data from an earlier day', () => {
+  const today = new Date(2026, 11, 23, 9, 5).getTime();
+  const earlier = new Date(2026, 11, 20, 14, 20).getTime();
+
+  it('offline label carries the date, so Podaci od 14:20 is not read as today', () => {
+    const r = describeFreshness({ lastUpdatedAt: earlier, now: today, offline: true });
+    expect(r.label).toBe('Podaci od 20.12. 14:20');
+  });
+
+  it('Podaci kasne detail carries the date', () => {
+    const r = describeFreshness({ lastUpdatedAt: earlier, now: today, offline: false });
+    expect(r.label).toBe('Podaci kasne');
+    expect(r.detail).toBe('Poslednja sinhronizacija: 20.12. 14:20');
+  });
+
+  it('data from today shows the time only', () => {
+    const at = new Date(2026, 11, 23, 1, 2).getTime();
+    expect(describeFreshness({ lastUpdatedAt: at, now: today, offline: true }).label).toBe(
+      'Podaci od 01:02'
+    );
+  });
+
+  it('a phone clock set back (now before the timestamp) never shows a date', () => {
+    const r = describeFreshness({ lastUpdatedAt: today + 2 * 86400000, now: today, offline: true });
+    expect(r.label).toMatch(/^Podaci od \d{2}:\d{2}$/);
+  });
+});

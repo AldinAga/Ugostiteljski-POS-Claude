@@ -38,6 +38,23 @@ export interface Snapshot<T> {
 const STORAGE_KEY = 'snapshots.v1';
 
 /**
+ * Najduža starost keširanog snimka koji se još prikazuje (7 dana). Stariji se
+ * ne vraća iz readSnapshot, ne upisuje se na disk, a ekran dobija poruku da je
+ * potrebna veza. Jedno mesto za sve resurse: izveštaji i upozorenja stariji od
+ * nedelju dana vlasniku ne služe, a stari broj bez datuma zavarava.
+ */
+export const MAX_SNAPSHOT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Koliko snimak sme biti "iz budućnosti" (sat uređaja se pomerio) pre nego što se smatra isteklim. */
+export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
+
+function expired(snapshot: Snapshot<unknown>, now: number): boolean {
+  const age = now - snapshot.fetchedAt;
+  // Negative age = clock went backwards; the real age is unknowable, so do not trust the entry.
+  return age > MAX_SNAPSHOT_AGE_MS || age < -CLOCK_SKEW_TOLERANCE_MS;
+}
+
+/**
  * Hard ceiling on the persisted blob. Snapshots are owner-facing report and
  * alert lists (tens of KB), so this is generous; it exists so a pathological
  * response can never grow the on-disk file without bound. Oldest snapshots are
@@ -66,11 +83,17 @@ let generation = 0;
 
 // --- Synchronous API (unchanged; the screens talk only to this) -------------
 
-export function readSnapshot<T>(key: string): Snapshot<T> | null {
+export function readSnapshot<T>(key: string, now: number = Date.now()): Snapshot<T> | null {
   // A full licence lock hides the cache; the entries stay on disk for when the server lifts the lock.
   if (isFullLicenceLock()) return null;
   const hit = store.get(key);
-  return hit ? (hit as Snapshot<T>) : null;
+  return hit && !expired(hit, now) ? (hit as Snapshot<T>) : null;
+}
+
+/** True kad snimak postoji ali je prestar za prikaz (vidi MAX_SNAPSHOT_AGE_MS). */
+export function isSnapshotExpired(key: string, now: number = Date.now()): boolean {
+  const hit = store.get(key);
+  return !!hit && expired(hit, now);
 }
 
 export function writeSnapshot<T>(key: string, data: T, fetchedAt: number = Date.now()): void {
@@ -182,7 +205,14 @@ async function persist(): Promise<void> {
     return;
   }
   // Newest first, so the size cap drops the least useful snapshots.
-  const entries = Array.from(store.entries()).sort((a, b) => b[1].fetchedAt - a[1].fetchedAt);
+  const nowMs = Date.now();
+  const entries = Array.from(store.entries())
+    .filter(([, snapshot]) => !expired(snapshot, nowMs))
+    .sort((a, b) => b[1].fetchedAt - a[1].fetchedAt);
+  if (entries.length === 0) {
+    await durable.remove(STORAGE_KEY);
+    return;
+  }
   let payload = serialize(entries);
   while (entries.length > 1 && payload.length > MAX_PERSISTED_BYTES) {
     entries.pop();
