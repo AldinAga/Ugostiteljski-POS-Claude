@@ -4,11 +4,19 @@ import { parseConfig, EnvConfig } from './config.schema';
 const DEMO_TOKEN = 'd'.repeat(40);
 const CLEAN_DB = 'postgresql://pos_app:S7rong-Passw0rd-Value@postgres:5432/ugostiteljski_pos';
 const STRONG = 'Zq8-vN3-Lp7-Rt2-Kd9-Wm4-Xc6-Hb1-Yf5';
+const CLEAN_SECRETS = {
+  JWT_SECRET: STRONG,
+  CSRF_SECRET: STRONG + 'c',
+  GUEST_QR_SECRET: STRONG + 'g',
+};
 
 function baseEnv(overrides: Partial<EnvConfig> = {}): EnvConfig {
   return {
     APP_ENV: 'production',
     DATABASE_URL: CLEAN_DB,
+    JWT_SECRET: STRONG,
+    CSRF_SECRET: STRONG + 'c',
+    GUEST_QR_SECRET: STRONG + 'g',
     LOG_LEVEL: 'info',
     PUBLIC_BASE_URL: 'https://api.example.test',
     PIN_LOOKUP_KEY: 'k7Qz-pin-lookup-9fA3-0123456789abcdef-Xw',
@@ -75,6 +83,39 @@ describe('production refuses weak secrets and a local or test database (names on
   ])('refuses %s', (_label, url, named) => {
     expect(() => prod({ DATABASE_URL: url })).toThrow(named);
   });
+
+  it.each(['JWT_SECRET', 'CSRF_SECRET', 'GUEST_QR_SECRET'])(
+    'refuses production with %s not set at all (NODE_ENV only, no APP_ENV)',
+    (name) => {
+      const env: Record<string, string | undefined> = {
+        NODE_ENV: 'production',
+        DATABASE_URL: CLEAN_DB,
+        JWT_SECRET: STRONG,
+        CSRF_SECRET: STRONG + 'c',
+        GUEST_QR_SECRET: STRONG + 'g',
+        PIN_LOOKUP_KEY: STRONG + 'p',
+      };
+      delete env[name];
+      expect(() => assertNoStagingSettingsInProduction(env)).toThrow(`${name} (unset)`);
+    }
+  );
+
+  it.each([
+    ['PIN_LOOKUP_KEY', 'change_me_change_me_change_me_change_me'],
+    ['JWT_SECRET', 'CHANGE_ME_change_me_change_me_change_me'],
+    ['CSRF_SECRET', 'ugpos_dev_secret_ugpos_dev_secret_xxxx'],
+  ])('catches a placeholder spelled with underscores: %s', (name, value) => {
+    expect(() => prod({ [name]: value })).toThrow(new RegExp(`${name} \\(weak or placeholder\\)`));
+  });
+
+  it.each(['ugpos_dev_secret', 'ugpos_redis_secret', 'Change_Me_Please_1'])(
+    'a long enough placeholder database password is still refused: %s',
+    (pw) => {
+      expect(() => prod({ DATABASE_URL: `postgresql://pos_app:${pw}@db:5432/pos` })).toThrow(
+        'DATABASE_URL (weak or empty password)'
+      );
+    }
+  );
 
   it('does not print a secret, a password or a host', () => {
     let message = '';
@@ -179,6 +220,7 @@ describe('assertNoStagingSettingsInProduction', () => {
       assertNoStagingSettingsInProduction({
         APP_ENV: 'production',
         NODE_ENV: 'production',
+        ...CLEAN_SECRETS,
         ...extra,
       })
     ).not.toThrow();

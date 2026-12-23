@@ -17,32 +17,36 @@ export interface WorkerProductionGuardEnv {
   REDIS_PASSWORD?: string;
 }
 
-const WEAK_PASSWORDS = new Set([
-  'postgres',
+// Same list as apps/cloud-api/src/config/production-guard.ts (apps do not import each other).
+const PLACEHOLDER_MARKERS = [
+  'dev-only',
+  'change-in-production',
+  'change-me',
+  'changeme',
+  'replace-me',
+  'your-secret',
+  'example',
+  'ugpos-dev',
+  'ugpos-redis',
+  'dev-secret',
+  'redis-secret',
+  'default-password',
   'password',
   'passwort',
   'lozinka',
-  'admin',
-  'root',
-  'test',
-  'secret',
-  'changeme',
-  'change-me',
-  '123456',
-  '12345678',
-  'qwerty',
-  'pos',
-]);
+  'secret-key',
+];
+
+function looksLikePlaceholder(value: string): boolean {
+  const v = value
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, '-');
+  return PLACEHOLDER_MARKERS.some((m) => v.includes(m));
+}
 
 function weakPassword(raw: string): boolean {
-  const v = raw.trim().toLowerCase();
-  return (
-    v.length < 12 ||
-    WEAK_PASSWORDS.has(v) ||
-    v.includes('change-me') ||
-    v.includes('changeme') ||
-    v.includes('example')
-  );
+  return raw.trim().length < 12 || looksLikePlaceholder(raw);
 }
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '0.0.0.0'];
@@ -78,15 +82,18 @@ export function findWeakWorkerProductionSettings(env: WorkerProductionGuardEnv):
   if (redis === 'invalid') {
     bad.push('REDIS_URL (not a valid URL)');
   } else if (redis) {
-    const host = redis.hostname.toLowerCase();
+    const host = redis.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     if (LOCAL_HOSTS.includes(host) || host.endsWith('.localhost'))
       bad.push('REDIS_URL (local host)');
-    if (!decodeURIComponent(redis.password)) bad.push('REDIS_URL (no password)');
+    const pw = decodeURIComponent(redis.password);
+    if (!pw) bad.push('REDIS_URL (no password)');
+    else if (weakPassword(pw)) bad.push('REDIS_URL (weak password)');
   } else {
     // No URL: the worker would use REDIS_HOST, whose default is localhost, with REDIS_PASSWORD.
-    const host = (env.REDIS_HOST ?? 'localhost').toLowerCase();
+    const host = (env.REDIS_HOST ?? 'localhost').replace(/^\[|\]$/g, '').toLowerCase();
     if (LOCAL_HOSTS.includes(host)) bad.push('REDIS_URL (unset, falls back to local Redis)');
     if (!env.REDIS_PASSWORD) bad.push('REDIS_PASSWORD (unset)');
+    else if (weakPassword(env.REDIS_PASSWORD)) bad.push('REDIS_PASSWORD (weak)');
   }
   return bad;
 }

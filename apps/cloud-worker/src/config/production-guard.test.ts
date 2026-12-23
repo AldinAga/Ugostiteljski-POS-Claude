@@ -121,6 +121,42 @@ describe('production worker refuses dev and test settings (names only, never val
     expect(() => run(over)).toThrow(named);
   });
 
+  it.each([
+    [
+      'an IPv6 loopback Redis URL',
+      { REDIS_URL: 'redis://:An0ther-Strong-Value@[::1]:6379/0' },
+      'REDIS_URL (local host)',
+    ],
+    [
+      'a placeholder Redis password in the URL',
+      { REDIS_URL: 'redis://:ugpos_redis_secret@redis:6379/0' },
+      'REDIS_URL (weak password)',
+    ],
+    [
+      'no URL and no REDIS_PASSWORD on a real host',
+      { REDIS_URL: undefined, REDIS_HOST: 'redis' },
+      'REDIS_PASSWORD (unset)',
+    ],
+    [
+      'no URL and a placeholder REDIS_PASSWORD',
+      { REDIS_URL: undefined, REDIS_HOST: 'redis', REDIS_PASSWORD: 'ugpos_redis_secret' },
+      'REDIS_PASSWORD (weak)',
+    ],
+    [
+      'a long placeholder database password',
+      { DATABASE_URL: 'postgresql://pos_app:ugpos_dev_secret@db:5432/pos' },
+      'DATABASE_URL (weak or empty password)',
+    ],
+  ])('refuses %s', (_label, over, named) => {
+    expect(() => run(over)).toThrow(named);
+  });
+
+  it('accepts no URL when REDIS_HOST is a real host and REDIS_PASSWORD is strong', () => {
+    expect(() =>
+      run({ REDIS_URL: undefined, REDIS_HOST: 'redis', REDIS_PASSWORD: 'An0ther-Strong-Value' })
+    ).not.toThrow();
+  });
+
   it('does not print a password or a host from the URL', () => {
     let message = '';
     try {

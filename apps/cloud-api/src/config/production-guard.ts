@@ -22,38 +22,38 @@ export interface ProductionGuardEnv {
   PIN_LOOKUP_KEY?: string;
 }
 
-const WEAK_VALUES = new Set([
-  'postgres',
+/**
+ * Substrings that mark a value as a placeholder this repo's own files ship with (dev defaults,
+ * .env.example, compose files). Compared after lower-casing and turning "_" and spaces into "-", so
+ * change_me, CHANGE-ME and ugpos_dev_secret are all caught. Anything that is only SHORT is caught by
+ * the length rules instead.
+ */
+const PLACEHOLDER_MARKERS = [
+  'dev-only',
+  'change-in-production',
+  'change-me',
+  'changeme',
+  'replace-me',
+  'your-secret',
+  'example',
+  'ugpos-dev',
+  'ugpos-redis',
+  'dev-secret',
+  'redis-secret',
+  'default-password',
   'password',
   'passwort',
   'lozinka',
-  'admin',
-  'root',
-  'test',
-  'secret',
-  'changeme',
-  'change-me',
-  '123456',
-  '12345678',
-  'qwerty',
-  'pos',
-]);
+  'secret-key',
+];
 
-/** Placeholders this repo's own files ship with; none of them may be a live secret. */
-function looksLikePlaceholder(value: string): boolean {
-  const v = value.trim().toLowerCase();
-  return (
-    WEAK_VALUES.has(v) ||
-    v.startsWith('dev-only') ||
-    v.includes('change-in-production') ||
-    v.includes('change-me') ||
-    v.includes('changeme') ||
-    v.includes('replace-me') ||
-    v.includes('your-secret') ||
-    v.includes('example')
-  );
+export function looksLikePlaceholder(value: string): boolean {
+  const v = value
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, '-');
+  return PLACEHOLDER_MARKERS.some((m) => v.includes(m));
 }
-
 const MIN_SECRET_LENGTH = 32;
 
 /**
@@ -64,9 +64,12 @@ export function findWeakProductionSettings(env: ProductionGuardEnv): string[] {
   const bad: string[] = [];
   for (const name of ['JWT_SECRET', 'CSRF_SECRET', 'GUEST_QR_SECRET', 'PIN_LOOKUP_KEY'] as const) {
     const value = env[name];
-    // Unset is another guard's business (resolve-secrets requires them); only a PRESENT weak
-    // value is reported here.
-    if (value === undefined || value === '') continue;
+    // Unset: the source-visible dev fallback would be used (a deploy that sets only NODE_ENV never
+    // reached the APP_ENV-only checks), so unset counts as refused too.
+    if (value === undefined || value === '') {
+      if (name !== 'PIN_LOOKUP_KEY') bad.push(`${name} (unset)`);
+      continue;
+    }
     if (value.trim().length < MIN_SECRET_LENGTH || looksLikePlaceholder(value)) {
       bad.push(`${name} (weak or placeholder)`);
     }
