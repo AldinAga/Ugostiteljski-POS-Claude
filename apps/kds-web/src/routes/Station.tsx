@@ -34,7 +34,6 @@ export function Station() {
   const mirrorEmpty = useKDSStore((s) => s.mirrorEmpty);
   const licenceLocked = useKDSStore((s) => s.licenceLocked);
   const bumpOutcomeUnknownAt = useKDSStore((s) => s.bumpOutcomeUnknownAt);
-  const bumpNotice = useKDSStore((s) => s.bumpNotice);
   // When the server's elapsed times were taken: the live sync, or the saved snapshot after a restart.
   const elapsedBase = lastUpdatedAt ?? cachedAt;
 
@@ -159,11 +158,6 @@ export function Station() {
         <span className={styles.summaryItem} aria-live="polite">
           {bumpOutcomeUnknownAt !== null && now - bumpOutcomeUnknownAt < BUMP_UNKNOWN_NOTICE_MS
             ? 'Ishod nije poznat, osvežavamo'
-            : ''}
-        </span>
-        <span className={styles.summaryItem} aria-live="polite">
-          {bumpNotice !== null && now - bumpNotice.at < BUMP_UNKNOWN_NOTICE_MS
-            ? bumpNotice.text
             : ''}
         </span>
         {/* Orders stay on screen while offline; this tells the kitchen how old they are. */}

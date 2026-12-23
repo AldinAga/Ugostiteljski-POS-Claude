@@ -73,7 +73,16 @@ describe('402 -> lock store -> pre-flight text', () => {
     expect(await message(apiClient.patch('/settings', {}))).toBe(NO_LICENCE);
   });
 
-  it('a later 402 with an unknown code keeps what was known', async () => {
+  it('a later licence_blocked 402 without a reason keeps the cancelled sentence', async () => {
+    stub402({ code: 'licence_blocked', reason: 'cancelled' });
+    await message(apiClient.patch('/settings', {}));
+    stub402({ code: 'licence_blocked' }); // same code, no reason: nothing new to say
+    await message(apiClient.get('/orders'));
+    expect(getLicenceLockInfo()).toEqual({ code: 'licence_blocked', reason: 'cancelled' });
+    expect(await message(apiClient.patch('/settings', {}))).toBe(CANCELLED);
+  });
+
+  it('a later 402 without a code keeps what was known', async () => {
     stub402({ code: 'licence_blocked', reason: 'suspended' });
     await message(apiClient.patch('/settings', {}));
     stub402({ message: 'boom' });

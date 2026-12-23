@@ -47,7 +47,7 @@ interface KDSState {
   licenceLocked: LicenceLock | null;
   /**
    * Lock je došao od site gateway-a (423): to je njegova presuda (npr. sumnja na vraćen sat), pa ga
-   * oblačni /licence/status ne skida. Skida ga čitanje table koje gateway opet služi (useBoardSync).
+   * oblačni /licence/status ne skida. Skida ga čitanje koje gateway opet služi (useBoardSync, Expo).
    */
   licenceLockFromGateway: boolean;
   /** Broj montiranih useBoardSync-ova: bez njih niko ne skida gateway lock, pa se 423 tada upisuje kao oblačni. */
@@ -71,8 +71,6 @@ interface KDSState {
   boardRefreshSeq: number;
   /** Kada je bump ostao bez poznatog ishoda (504): za kratku tihu napomenu, null = nema je. */
   bumpOutcomeUnknownAt: number | null;
-  /** Short gateway-worded notice (503 KDS_MIRROR_BUMP_UNSUPPORTED); shown for BUMP_UNKNOWN_NOTICE_MS. */
-  bumpNotice: { text: string; at: number } | null;
 
   setStation: (station: {
     id: string;
@@ -87,6 +85,8 @@ interface KDSState {
   setLicenceLocked: (lock: LicenceLock | null, fromGateway?: boolean) => void;
   /** 402 od LicenceGuard-a (ili 423 gateway-a): postavi lock i zatraži ponovno čitanje statusa. */
   lockLicence: (lock: LicenceLock, fromGateway?: boolean) => void;
+  /** The gateway served again: its own lock (only) goes, to the lock it reports if any. */
+  liftGatewayLock: (lock?: LicenceLock | null) => void;
   /** Uspešan rad dok je lock aktivan: zatraži ponovno čitanje statusa (možda je obnovljena). */
   recheckLicenceIfLocked: () => void;
   setReadFailed: (failed: boolean) => void;
@@ -157,25 +157,6 @@ function bumpResultUnknown(err: unknown): boolean {
   return res?.status === 504 && res.data?.code === 'KDS_BUMP_RESULT_UNKNOWN';
 }
 
-const MIRROR_BUMP_FALLBACK = 'Dok nema veze sa oblakom ova stavka se ne može menjati.';
-
-/** Gateway refused a bump of a mirrored item while the cloud is cut off: its Serbian message, or null. */
-function mirrorBumpRefusal(err: unknown): string | null {
-  const res = (
-    err as {
-      response?: {
-        status?: unknown;
-        data?: { code?: unknown; message?: unknown; error?: { code?: unknown; message?: unknown } };
-      };
-    } | null
-  )?.response;
-  const d = res?.data;
-  if (res?.status !== 503 || (d?.code ?? d?.error?.code) !== 'KDS_MIRROR_BUMP_UNSUPPORTED')
-    return null;
-  const msg = typeof d?.message === 'string' ? d.message : d?.error?.message;
-  return typeof msg === 'string' && msg.trim() ? msg : MIRROR_BUMP_FALLBACK;
-}
-
 function finishBump(s: KDSState, itemId: string) {
   const pendingBumps = { ...s.pendingBumps };
   delete pendingBumps[itemId];
@@ -208,7 +189,6 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   boardLastSyncedAt: null,
   mirrorEmpty: false,
   bumpOutcomeUnknownAt: null,
-  bumpNotice: null,
 
   setStation: (station) =>
     set({
@@ -247,10 +227,16 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   lockLicence: (lock, fromGateway) =>
     set((s) => ({
-      ...lockState(lock, fromGateway),
+      // A refusal never softens a hard lock: the gateway's generic 423 says "expired" for a
+      // cancelled licence too. Only the status read (setLicenceLocked) may soften or lift it.
+      ...(isHardLock(s.licenceLocked) && !isHardLock(lock) ? {} : lockState(lock, fromGateway)),
       licenceRecheckSeq: s.licenceRecheckSeq + 1,
       licenceLockSeq: s.licenceLockSeq + 1,
     })),
+
+  liftGatewayLock: (lock = null) => {
+    if (get().licenceLockFromGateway) set(lockState(lock, true));
+  },
 
   recheckLicenceIfLocked: () => {
     if (get().licenceLocked) set((s) => ({ licenceRecheckSeq: s.licenceRecheckSeq + 1 }));
@@ -396,8 +382,6 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
         return;
       }
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
-      const refusal = mirrorBumpRefusal(err);
-      if (refusal) set({ bumpNotice: { text: refusal, at: Date.now() } });
       const lock = licenceLockOf(err);
       if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).

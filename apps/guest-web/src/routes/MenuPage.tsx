@@ -112,6 +112,7 @@ export function MenuPage() {
     isSubmitting,
     error: cartError,
     errorKey: cartErrorKey,
+    orderLocked,
     lastOrderId,
     addProduct,
     setNote,
@@ -122,6 +123,19 @@ export function MenuPage() {
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  // Shown on the page, or inside the cart sheet while it is open: the sheet's backdrop covers the page.
+  const cartBanner = cartError ? (
+    <div className="banner banner--error" role="alert">
+      {cartErrorKey ? t(cartErrorKey) : cartError}
+      <button type="button" className="banner-dismiss" onClick={clearError}>
+        {t('menu.ok')}
+      </button>
+    </div>
+  ) : orderLocked ? (
+    <div className="banner banner--error" role="status">
+      {t('unavailable.order')}
+    </div>
+  ) : null;
   // Product whose options sheet is open (only products that have modifier groups).
   const [optionsProduct, setOptionsProduct] = useState<Product | null>(null);
   // Transient "just happened" flags, cleared on a timer -- not cart state, so they don't
@@ -250,14 +264,7 @@ export function MenuPage() {
           {catalogErrorKey ? t(catalogErrorKey) : catalogError}
         </div>
       )}
-      {cartError && (
-        <div className="banner banner--error" role="alert">
-          {cartErrorKey ? t(cartErrorKey) : cartError}
-          <button type="button" className="banner-dismiss" onClick={clearError}>
-            {t('menu.ok')}
-          </button>
-        </div>
-      )}
+      {!cartOpen && cartBanner}
 
       <div className="category-scroll" role="tablist" aria-label={t('menu.categories')}>
         {categories.map((category) => {
@@ -436,10 +443,11 @@ export function MenuPage() {
               ))}
             </div>
 
+            {cartBanner}
             <button
               type="button"
               className="guest-submit-button"
-              disabled={isSubmitting}
+              disabled={isSubmitting || orderLocked}
               onClick={() => void submitOrder()}
             >
               {isSubmitting

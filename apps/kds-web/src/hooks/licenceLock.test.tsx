@@ -129,8 +129,72 @@ describe('licence lock contract (cloud-api LicenceGuard)', () => {
     expect(licenceLockOf(gwLock({ error: 'Locked', reasonCode }))).toBe(lock);
   });
 
+  // Gateway #416: every 423 body carries plainExpiry under ENTITLEMENT_EXPIRED (lock-body.ts).
+  // The KDS gate has already judged: its code decides, whatever plainExpiry says or omits (a
+  // gateway before #416 sends no field for a cancelled subscription).
+  it.each([false, true, undefined])(
+    'the KDS gate body under ENTITLEMENT_EXPIRED with plainExpiry %s is a block',
+    (plainExpiry) => {
+      const body = {
+        statusCode: 423,
+        code: 'KDS_LICENCE_LOCKED',
+        message: 'x',
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        ...(plainExpiry === undefined ? {} : { plainExpiry }),
+      };
+      expect(licenceLockOf(gwLock(body))).toBe('blocked');
+    }
+  );
+
+  it.each([
+    [false, 'blocked'],
+    [true, 'expired'],
+  ])(
+    'gateway middleware 423 under ENTITLEMENT_EXPIRED with plainExpiry %s is lock %s',
+    (plainExpiry, lock) => {
+      expect(
+        licenceLockOf(gwLock({ error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry }))
+      ).toBe(lock);
+    }
+  );
+
   it('a 423 without a body is a block', () => {
     expect(licenceLockOf({ response: { status: 423 } })).toBe('blocked');
+  });
+});
+
+describe('lockLicence never softens a hard lock (only the status read may)', () => {
+  beforeEach(() =>
+    useKDSStore.setState({
+      licenceLocked: null,
+      licenceLockFromGateway: false,
+      licenceRecheckSeq: 0,
+      licenceLockSeq: 0,
+    })
+  );
+
+  it.each(['blocked', 'none'] as const)('%s stays when an error says expired', (hard) => {
+    useKDSStore.getState().setLicenceLocked(hard);
+    useKDSStore.getState().lockLicence('expired', true);
+    const s = useKDSStore.getState();
+    expect(s.licenceLocked).toBe(hard);
+    // A gateway flag would stop the status read from ever changing or lifting it.
+    expect(s.licenceLockFromGateway).toBe(false);
+    expect(s.licenceRecheckSeq).toBe(1);
+    expect(s.licenceLockSeq).toBe(1);
+    useKDSStore.getState().setLicenceLocked(null);
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
+  });
+
+  it.each([
+    [null, 'expired', 'expired'],
+    ['expired', 'blocked', 'blocked'],
+    ['blocked', 'none', 'none'],
+    ['none', 'blocked', 'blocked'],
+  ] as const)('from %s an error saying %s locks %s', (before, lock, after) => {
+    useKDSStore.getState().setLicenceLocked(before);
+    useKDSStore.getState().lockLicence(lock);
+    expect(useKDSStore.getState().licenceLocked).toBe(after);
   });
 });
 
