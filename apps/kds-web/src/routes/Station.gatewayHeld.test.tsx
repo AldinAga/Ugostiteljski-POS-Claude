@@ -21,6 +21,8 @@ describe('Station with the gateway held-item board (contract with site-gateway #
   beforeEach(() => {
     useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
     useKDSStore.setState({
+      // The route's station: another one would be a first load and clear the board set below.
+      stationId: 'grill',
       orders: [],
       pendingBumps: {},
       queuedBumps: {},
