@@ -50,6 +50,20 @@ export interface LocalKdsRouteDeps {
     body: unknown
   ) => Promise<CloudBoardAnswer>;
   /**
+   * Asks the cloud for the station list (GET /kds/stations, same query), as the terminal. Absent =
+   * the stations route is not served here and goes to the cloud like every other call.
+   */
+  fetchCloudStations?: (request: FastifyRequest) => Promise<CloudBoardAnswer>;
+  /**
+   * Sends a recall to the cloud as the terminal, unchanged. Absent = the recall route is not served
+   * here and goes to the cloud like every other call.
+   */
+  forwardCloudRecall?: (
+    request: FastifyRequest,
+    itemId: string,
+    body: unknown
+  ) => Promise<CloudBoardAnswer>;
+  /**
    * One selector per kitchen screen (key: tenant|location|device): the failure run that drives the
    * hysteresis is that screen's own, so one screen failing twice does not push another to the
    * local board, and a good answer to one does not reset another's run. A seam for tests.
@@ -617,4 +631,141 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         return refuse(reply, 404, 'KDS_ITEM_NOT_FOUND', 'Stavka nije pronađena.');
     }
   });
+
+  // GET /kds/stations: the cloud's answer while it answers, the last good one when it does not, so a
+  // screen can still choose its station. The body is the cloud's own array (no field can be added to
+  // it), so where it came from travels in headers.
+  if (deps.fetchCloudStations) {
+    const fetchStations = deps.fetchCloudStations;
+    scope.get('/api/backend/kds/stations', async (request, reply) => {
+      const kds = localScope(request);
+      if (!kds) return refuse(reply, 400, 'KDS_LOCATION_REQUIRED', 'Uređaj nema lokaciju.');
+      const raw = (request.query as { includeInactive?: unknown } | undefined)?.includeInactive;
+      const includeInactive = raw === 'true' || raw === '1' || raw === true;
+
+      const verdict = judgeKdsLicence(await deps.getLicenceState(), { kind: 'read' });
+      if (!verdict.allow) return reply.status(verdict.status).send(verdict.body);
+      const selector = selectorOf(kds);
+
+      const readCache = () => {
+        try {
+          return deps.service.cloudStations(kds, includeInactive);
+        } catch (err) {
+          request.log.warn?.({ err }, 'Could not read the cached KDS station list');
+          return null;
+        }
+      };
+      const fromCache = () => {
+        const cached = readCache();
+        if (!cached) {
+          return refuse(
+            reply,
+            503,
+            'KDS_LOCAL_UNAVAILABLE',
+            'Lista stanica nije dostupna bez veze sa oblakom. Pokušajte kad se veza vrati.'
+          );
+        }
+        return reply
+          .header('x-kds-source', 'local')
+          .header('x-kds-last-synced-at', cached.lastSyncedAt)
+          .send(cached.stations);
+      };
+
+      // A real expiry reads from the cache; with nothing cached it asks the cloud as before, which
+      // is the only place the list can come from. A cloud already known to be down is not waited
+      // for on every poll.
+      if (verdict.licenceLock === 'expired' && readCache()) return fromCache();
+      if (selector.source() === 'local' && !selector.shouldProbe()) return fromCache();
+
+      let answer: CloudBoardAnswer;
+      try {
+        answer = await fetchStations(request);
+      } catch {
+        selector.report(false);
+        return fromCache();
+      }
+      if (answer.status >= 500) {
+        selector.report(false);
+        return fromCache();
+      }
+      selector.report(true);
+      if (answer.status === 402 && /"code"\s*:\s*"subscription_expired"/.test(answer.body)) {
+        return fromCache();
+      }
+      try {
+        if (answer.status === 401 || answer.status === 403) {
+          // The cloud refuses this terminal: its cached lists must not outlive that. A request with an
+          // employee session was judged by that session, which says nothing about the terminal.
+          if (!carriesEmployeeSession(request)) deps.service.forgetCloudStations(kds);
+        } else if (answer.status === 200) {
+          deps.service.mirrorCloudStations(kds, includeInactive, answer.body);
+        }
+      } catch (err) {
+        request.log.warn?.({ err }, 'Could not cache the KDS station list');
+      }
+      if (answer.contentType) reply.header('content-type', answer.contentType);
+      return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
+    });
+  }
+
+  // PATCH /kds/items/:itemId/recall: never done on the gateway. Undoing a finish is the cloud's call
+  // (it moves the item back and re-opens the ticket), and a recall sent while the `ready` it undoes
+  // is still queued here would reach the cloud first. So: forward when the cloud is reachable and
+  // nothing for this item is waiting in the queue, otherwise say the truth (409) and change nothing.
+  if (deps.forwardCloudRecall) {
+    const forwardRecall = deps.forwardCloudRecall;
+    const needsCloud = (reply: FastifyReply) =>
+      refuse(reply, 409, 'KDS_RECALL_NEEDS_CLOUD', 'Vraćanje stavke radi kad se veza vrati.');
+    scope.patch('/api/backend/kds/items/:itemId/recall', async (request, reply) => {
+      if (request.device?.deviceType !== 'kds') {
+        return refuse(
+          reply,
+          403,
+          'KDS_DEVICE_REQUIRED',
+          'Samo kuhinjski ekran može da vraća stavke.'
+        );
+      }
+      const kds = localScope(request);
+      if (!kds) return refuse(reply, 400, 'KDS_LOCATION_REQUIRED', 'Uređaj nema lokaciju.');
+      const { itemId } = request.params as { itemId: string };
+
+      // The cloud keeps recall locked after a real expiry (it is not on its lapsed-licence list), so
+      // an item that "does not exist" for the licence gate gives the same 402 here.
+      const verdict = judgeKdsLicence(await deps.getLicenceState(), {
+        kind: 'bump',
+        itemExists: false,
+      });
+      if (!verdict.allow) return reply.status(verdict.status).send(verdict.body);
+
+      if (deps.service.hasUndeliveredBump(kds, itemId)) return needsCloud(reply);
+      if (selectorOf(kds).source() === 'local') return needsCloud(reply);
+
+      let answer: CloudBoardAnswer;
+      try {
+        answer = await forwardRecall(request, itemId, request.body);
+      } catch (err) {
+        // Sent, no answer in time: the cloud may have applied it. A recall is not idempotent, so the
+        // screen is told to look at the board instead of tapping again.
+        request.log.warn?.({ err, itemId }, 'Forwarded KDS recall got no answer from the cloud');
+        selectorOf(kds).report(false);
+        return reply.status(504).send({
+          statusCode: 504,
+          code: 'KDS_RECALL_RESULT_UNKNOWN',
+          message: 'Nije poznato da li je promena primljena. Osvežite tablu pa proverite stavku.',
+          refreshBoard: true,
+        });
+      }
+      selectorOf(kds).report(answer.status < 500);
+      if (answer.status >= 200 && answer.status < 300) {
+        try {
+          deps.service.applyRecallFromCloud(kds, itemId);
+        } catch (err) {
+          // The cloud has it; the next board answer carries the state. Never turn its 2xx into a failure.
+          request.log.warn?.({ err, itemId }, 'Could not mirror a recall the cloud accepted');
+        }
+      }
+      if (answer.contentType) reply.header('content-type', answer.contentType);
+      return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
+    });
+  }
 }

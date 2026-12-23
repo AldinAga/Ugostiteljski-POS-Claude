@@ -60,7 +60,10 @@ export interface CloudProxyOptions {
    * The gateway's own kitchen board and bump (api/kds-local-routes.ts). Absent means the kitchen
    * routes go to the cloud like every other `/api/backend/*` call.
    */
-  localKds?: Omit<LocalKdsRouteDeps, 'fetchCloudBoard' | 'forwardCloudBump'> & {
+  localKds?: Omit<
+    LocalKdsRouteDeps,
+    'fetchCloudBoard' | 'forwardCloudBump' | 'fetchCloudStations' | 'forwardCloudRecall'
+  > & {
     /** How long the cloud may take to answer a board request before the local one is served. */
     cloudBoardTimeoutMs?: number;
     /**
@@ -392,6 +395,24 @@ export async function registerCloudProxy(
             cloudBoardTimeoutMs
           );
         },
+        fetchCloudStations: (request) => {
+          const query = request.url.includes('?')
+            ? request.url.slice(request.url.indexOf('?'))
+            : '';
+          return callCloud(
+            request,
+            `/api/v1/kds/stations${query}`,
+            { method: 'GET' },
+            cloudBoardTimeoutMs
+          );
+        },
+        forwardCloudRecall: (request, itemId, body) =>
+          callCloud(
+            request,
+            `/api/v1/kds/items/${encodeURIComponent(itemId)}/recall`,
+            { method: 'PATCH', body: JSON.stringify(body ?? {}) },
+            cloudBumpTimeoutMs
+          ),
         forwardCloudBump: (request, itemId, body) =>
           callCloud(
             request,

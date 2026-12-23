@@ -344,6 +344,126 @@ export function forgetCloudBoard(
   })();
 }
 
+/** A cached station list not refreshed for this long is not served (same bound as the board copy). */
+export const STATIONS_MAX_AGE_HOURS = MIRROR_MAX_AGE_HOURS;
+/** Cap on one station answer, so a broken answer cannot grow the table without bound. */
+export const MAX_STATIONS = 200;
+
+/** A station as kds-web reads it (KDSStation); anything else the cloud sent is dropped. */
+export interface CachedStation {
+  id: string;
+  tenantId: string;
+  locationId: string;
+  code: string;
+  name: string;
+  displayOrder: number;
+  settings: Record<string, unknown>;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function stationOf(v: unknown): CachedStation | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const s = v as Record<string, unknown>;
+  const id = str(s.id);
+  const code = str(s.code);
+  if (!id || !code) return null;
+  const settings =
+    s.settings && typeof s.settings === 'object' && !Array.isArray(s.settings)
+      ? (s.settings as Record<string, unknown>)
+      : {};
+  return {
+    id,
+    tenantId: str(s.tenantId) ?? '',
+    locationId: str(s.locationId) ?? '',
+    code,
+    name: str(s.name) ?? code,
+    displayOrder: int(s.displayOrder) ?? 0,
+    settings,
+    isActive: s.isActive !== false,
+    createdAt: str(s.createdAt) ?? '',
+    updatedAt: str(s.updatedAt) ?? '',
+  };
+}
+
+/**
+ * Stores the cloud's answer to GET /kds/stations for one tenant, location and includeInactive flag.
+ * Returns false (and writes nothing) when the body is not an array of stations; the previous copy
+ * and its time stay, because an old time is the honest "not live since". A throw means "the cache
+ * is unavailable" and never fails the request the screen is waiting for.
+ */
+export function writeCloudStations(
+  db: Database.Database,
+  scope: MirrorScope,
+  includeInactive: boolean,
+  body: string,
+  nowIso: string
+): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(parsed) || parsed.length > MAX_STATIONS) return false;
+  const stations: CachedStation[] = [];
+  for (const raw of parsed) {
+    const station = stationOf(raw);
+    if (!station) return false;
+    stations.push(station);
+  }
+  db.prepare(
+    `INSERT INTO kds_cloud_mirror_stations
+       (tenant_id, location_id, include_inactive, stations_json, last_synced_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (tenant_id, location_id, include_inactive)
+     DO UPDATE SET stations_json = excluded.stations_json, last_synced_at = excluded.last_synced_at`
+  ).run(
+    scope.tenantId,
+    scope.locationId,
+    includeInactive ? '1' : '0',
+    JSON.stringify(stations),
+    nowIso
+  );
+  return true;
+}
+
+/** The cached station list, or null when there is none or it is older than STATIONS_MAX_AGE_HOURS. */
+export function readCloudStations(
+  db: Database.Database,
+  scope: MirrorScope,
+  includeInactive: boolean,
+  nowIso: string
+): { stations: CachedStation[]; lastSyncedAt: string } | null {
+  const row = db
+    .prepare(
+      `SELECT stations_json, last_synced_at FROM kds_cloud_mirror_stations
+       WHERE tenant_id = ? AND location_id = ? AND include_inactive = ?`
+    )
+    .get(scope.tenantId, scope.locationId, includeInactive ? '1' : '0') as
+    { stations_json: string; last_synced_at: string } | undefined;
+  if (!row) return null;
+  const oldest = new Date(Date.parse(nowIso) - STATIONS_MAX_AGE_HOURS * 3_600_000).toISOString();
+  if (row.last_synced_at < oldest) return null;
+  try {
+    return {
+      stations: JSON.parse(row.stations_json) as CachedStation[],
+      lastSyncedAt: row.last_synced_at,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The cloud refused this terminal: its station lists must not outlive that. */
+export function forgetCloudStations(db: Database.Database, scope: MirrorScope): void {
+  db.prepare(`DELETE FROM kds_cloud_mirror_stations WHERE tenant_id = ? AND location_id = ?`).run(
+    scope.tenantId,
+    scope.locationId
+  );
+}
+
 /** Bounded cleanup, run inside every write. Exported for the tests that prove each bound. */
 export function pruneMirror(db: Database.Database, scope: MirrorScope, nowIso: string): void {
   const nowMs = Date.parse(nowIso);
