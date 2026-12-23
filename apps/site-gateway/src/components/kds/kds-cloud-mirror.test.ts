@@ -269,14 +269,18 @@ describe('cloud board mirror (service level)', () => {
       expect(count('kds_cloud_mirror_orders')).toBe(1);
     });
 
-    it('an item older than the board window is neither shown nor kept, even while the cloud still lists it', () => {
+    it('an item sent long ago is kept while the cloud board still lists it (the board has no age cut)', () => {
       svc.mirrorCloudBoard(
         A,
         'grill',
         body([order('o1', [item('i-old', { sentAt: at(-13 * HOUR) }), item('i-new')])])
       );
-      expect(count('kds_cloud_mirror_items')).toBe(1);
-      expect(board().orders[0].items.map((i) => i.id)).toEqual(['i-new']);
+      expect(count('kds_cloud_mirror_items')).toBe(2);
+      expect(
+        board()
+          .orders[0].items.map((i) => i.id)
+          .sort()
+      ).toEqual(['i-new', 'i-old']);
     });
 
     it('a finished item is deleted once it is past the retention, and its empty order with it', () => {
