@@ -218,6 +218,30 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
   };
 
+  // Copies a good cloud board into the gateway's SQLite (kds-cloud-mirror.ts) so the local board can
+  // show it when the cloud is gone. The key is the query as the screen sent it, so the copy is what
+  // THAT screen saw. A failure here must never fail or delay the board the screen is waiting for.
+  const mirrorBoard = (
+    request: FastifyRequest,
+    kds: KdsScope,
+    station: string | undefined,
+    answer: CloudBoardAnswer
+  ) => {
+    try {
+      if (answer.status === 401 || answer.status === 403) {
+        // The cloud refuses this terminal: its copy must not outlive that on the local board. A
+        // request that carried an employee session was judged by that session, so its refusal (an
+        // expired login) says nothing about the terminal and the copy stays.
+        if (!carriesEmployeeSession(request)) deps.service.forgetCloudBoard(kds, station ?? '');
+        return;
+      }
+      if (answer.status !== 200) return;
+      deps.service.mirrorCloudBoard(kds, station ?? '', answer.body);
+    } catch (err) {
+      request.log.warn?.({ err }, 'Could not mirror the cloud KDS board');
+    }
+  };
+
   // Screens whose last cloud answer was a 401/403: the cloud refuses this terminal, so a bump from it
   // goes to the cloud (which refuses it too) instead of being accepted on the local board.
   const refusedScreens = new Set<string>();
@@ -258,15 +282,20 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         );
       }
     }
-    const board = deps.service.board(kds, { stationId: keys });
+    const board = deps.service.board(kds, { stationId: keys, mirrorKey: stationId ?? '' });
     return reply.header('x-kds-source', 'local').send({
       station: { id: stationId ?? 'local', code: code ?? 'LOCAL', name: 'Lokalna tabla' },
       orders: board.orders.map((o) => ({
         ...o,
-        tableName: (o.tableId && tableNames.get(`${kds.tenantId}|${o.tableId}`)) || null,
+        tableName:
+          o.tableName ?? ((o.tableId && tableNames.get(`${kds.tenantId}|${o.tableId}`)) || null),
       })),
       source: 'local',
-      lastSyncedAt: null,
+      // When the cloud's board of THIS screen was last copied here; kds-web shows "Nije uživo od".
+      lastSyncedAt: board.lastSyncedAt,
+      // True = the gateway never saw this screen's cloud board and has no local order: an empty
+      // list then means "unknown", not "quiet".
+      mirrorEmpty: board.mirrorEmpty,
       pendingSyncCount: board.pendingSyncCount,
       unroutedCount: board.unroutedCount,
       otherStationCount: board.otherStationCount,
@@ -310,6 +339,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
           (answer) => {
             learnStation(answer, station);
             learnTables(kds, answer);
+            mirrorBoard(request, kds, station, answer);
             // Any answer below 500 is a reachable cloud, a 401/403 included: it is there and refuses
             // THIS terminal. The screen must go back to the cloud path so that refusal reaches it
             // (a revoked terminal kept on the local board would keep its orders and keep bumping).
@@ -365,6 +395,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
     learnStation(answer, station);
     learnTables(kds, answer);
+    mirrorBoard(request, kds, station, answer);
     if (answer.status === 200) {
       lastGoodBoard.set(cacheKey, { answer, at: now() });
       for (const [key, entry] of lastGoodBoard) {
@@ -441,6 +472,25 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         code: 'KDS_EMPLOYEE_SESSION_UNVERIFIABLE',
         message: 'Prava zaposlenog se ne mogu proveriti bez veze sa oblakom.',
       });
+    }
+    // A MIRRORED item (a copy of the cloud's board, kds-cloud-mirror.ts): the gateway has no row to
+    // bump and no way to say to the cloud which item a local event is about. While the cloud
+    // answers, the forward below is the right path; without it, the bump is refused honestly. It is
+    // never accepted, never queued, never a fake 2xx.
+    // TODO(blocked on chat 9 confirmation): whether the cloud accepts a kds.item.bumped.offline
+    // event for an item this gateway never sent (aggregate_id = the cloud order id). Until then
+    // there is no outbox event for a mirrored item.
+    if (
+      !known &&
+      deps.service.isMirroredItem(kds, itemId) &&
+      (selectorOf(kds).source() === 'local' || !deps.forwardCloudBump)
+    ) {
+      return refuse(
+        reply,
+        503,
+        'KDS_MIRROR_BUMP_UNSUPPORTED',
+        'Ova stavka stiže iz oblaka i bez veze se ne može označiti. Sačekajte da se veza vrati.'
+      );
     }
     // Unknown here: not an item this gateway sent (QR, pickup, sent before the upgrade). The cloud
     // owns it. Under a real expiry it never gets here (402 above). Without the cloud it stays an

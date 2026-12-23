@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -285,6 +285,11 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
   // IF NOT EXISTS), so no existing table changes and there is no ALTER step. A kitchen item that
   // was sent before this version simply has no row: it is not on the local board until the next
   // send, which is the honest answer, since its kitchen state was never recorded here.
+
+  // v29 -> v30: kds_cloud_mirror_state/_orders/_items are new tables (schema.sql creates them with
+  // IF NOT EXISTS), so no existing table changes and there is no ALTER step. Until the cloud has
+  // answered a board once after the upgrade the mirror is empty, which the local board reports as
+  // `mirrorEmpty` rather than as "no orders".
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {
