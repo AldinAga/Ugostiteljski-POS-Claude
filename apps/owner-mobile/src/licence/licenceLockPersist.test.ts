@@ -44,6 +44,14 @@ describe('a full licence lock survives a cold start', () => {
     expect(getLicenceLock()).toBe('licence_blocked');
     expect(readSnapshot('t:u:k')).toBeNull();
   });
+  it('no_entitlement (cancelled, state NONE) is persisted and restored hiding the cache', async () => {
+    writeSnapshot('t:u:k', { total: 99 }, 1000);
+    setLicenceLock('no_entitlement');
+    await flushLicenceLock();
+    await coldStart();
+    expect(getLicenceLock()).toBe('no_entitlement');
+    expect(readSnapshot('t:u:k')).toBeNull();
+  });
   it('a read-only lock is not persisted', async () => {
     setLicenceLock('subscription_expired');
     await flushLicenceLock();

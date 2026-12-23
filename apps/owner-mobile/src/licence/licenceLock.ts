@@ -14,7 +14,7 @@
 /**
  * Lock codes, each carrying a mode:
  *  - subscription_expired: the server said reason 'expired'. Changes locked, loaded reports stay readable.
- *  - no_entitlement: no licence activated. Same mode as above.
+ *  - no_entitlement: server state NONE (never licensed or cancelled). Everything locked, cache hidden.
  *  - licence_unconfirmed: the server refused but gave no reason (old servers answered
  *    subscription_expired without reason for suspended too). Changes locked, cache shown, cause not claimed.
  *  - licence_blocked: reason suspended / revoked / cancelled or any value we do not know. Everything locked.
@@ -28,7 +28,7 @@ export type LicenceLockMode = 'read_only' | 'unconfirmed' | 'full';
 
 const MODES: Record<LicenceLockCode, LicenceLockMode> = {
   subscription_expired: 'read_only',
-  no_entitlement: 'read_only',
+  no_entitlement: 'full',
   licence_unconfirmed: 'unconfirmed',
   licence_blocked: 'full',
 };
@@ -71,9 +71,7 @@ export function licenceLockMessage(code: LicenceLockCode): { title: string; body
     case 'no_entitlement':
       return {
         title: 'Licenca nije aktivirana',
-        body:
-          'Izmene su zaključane dok se licenca ne aktivira. Izveštaji i računi koje ste već učitali ostaju vidljivi.' +
-          BODY_TAIL,
+        body: 'Licenca nije aktivirana, pa su zaključani i izmene i pregled podataka.' + BODY_TAIL,
       };
     case 'licence_unconfirmed':
       return {
@@ -129,8 +127,9 @@ export async function hydrateLicenceLock(): Promise<void> {
   try {
     const raw = await durable.read(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as { version?: number; code?: string }) : null;
-    if (parsed?.version === 1 && parsed.code === 'licence_blocked' && current === null) {
-      setLicenceLock('licence_blocked');
+    const code = parsed?.code;
+    if (parsed?.version === 1 && (code === 'licence_blocked' || code === 'no_entitlement')) {
+      if (current === null) setLicenceLock(code);
     }
   } catch {
     // damaged blob: no lock
