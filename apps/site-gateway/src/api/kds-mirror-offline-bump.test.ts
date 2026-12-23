@@ -515,6 +515,48 @@ describe('offline bump of a mirrored cloud item', () => {
   });
   const outboxRow = (id: string) => db.prepare('SELECT * FROM outbox WHERE id = ?').get(id) as any;
 
+  describe('the overlay is scoped by tenant and location (read from kds_bump_log)', () => {
+    const MINE = { tenantId: 'tenant-a', locationId: 'loc-a' };
+    let n = 0;
+    /** A bump log row written directly, so the scope under test is the only thing that varies. */
+    const logRow = (tenant: string, location: string, syncResult: string | null, to = 'ready') =>
+      db
+        .prepare(
+          `INSERT INTO kds_bump_log
+             (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
+              base_revision, new_revision, dedupe_key, occurred_at, sync_result)
+           VALUES (?, ?, ?, 'kds-x', ?, ?, 'queued', ?, 0, 1, ?, ?, ?)`
+        )
+        .run(`ev-${++n}`, tenant, location, ORDER, ITEM_A, to, `k-${n}`, NOW_ISO, syncResult);
+
+    it('a control row of THIS tenant and location does show (the checks below are not vacuous)', () => {
+      logRow('tenant-a', 'loc-a', null);
+      expect(kds.pendingItems(MINE).map((p) => p.itemId)).toEqual([ITEM_A]);
+      expect(kds.pendingSyncCount(MINE)).toBe(1);
+    });
+
+    it.each([
+      ['another tenant, same location', 'tenant-b', 'loc-a'],
+      ['same tenant, another location', 'tenant-a', 'loc-b'],
+    ])('a pending bump of %s does not touch this board', async (_n, tenant, location) => {
+      logRow(tenant, location, null);
+      expect(kds.pendingItems(MINE)).toEqual([]);
+      expect(kds.pendingSyncCount(MINE)).toBe(0);
+      await goOffline();
+      expect(await localItem(ITEM_A)).toMatchObject({ status: 'sent', pendingSync: false });
+    });
+
+    it.each([
+      ['another tenant, same location', 'tenant-b', 'loc-a'],
+      ['same tenant, another location', 'tenant-a', 'loc-b'],
+    ])('a refused bump of %s does not flag this board', async (_n, tenant, location) => {
+      logRow(tenant, location, 'rejected:item_cancelled');
+      expect(kds.failedItems(MINE)).toEqual([]);
+      await goOffline();
+      expect(await localItem(ITEM_A)).toMatchObject({ syncFailed: false, syncFailedReason: null });
+    });
+  });
+
   describe('what the cloud answers (real worker, real hooks)', () => {
     it.each([
       ['accepted', { status: 'accepted' }],
@@ -585,6 +627,33 @@ describe('offline bump of a mirrored cloud item', () => {
         status: 'preparing',
         pendingSync: true,
         syncFailed: false,
+      });
+    });
+
+    it('ignored WITH snapshotRequired (what the cloud sends for a cancelled order) stays syncFailed after the snapshot marker is appended', async () => {
+      await goOffline();
+      await bump(ITEM_A, 'preparing');
+      const [ev] = events();
+      // The cloud sets snapshotRequired for ignored (sync.service.ts:303-314), so the hook appends
+      // ' | snapshot_applied:N' to sync_result once the snapshot has been read.
+      answer(ev.id, {
+        eventId: ev.id,
+        status: 'ignored',
+        reason: 'transition_not_allowed',
+        snapshotRequired: true,
+      });
+      await work();
+      const stored = db
+        .prepare('SELECT sync_result AS r FROM kds_bump_log WHERE id = ?')
+        .get(ev.id) as {
+        r: string;
+      };
+      expect(stored.r).toMatch(/^delivered:transition_not_allowed \| snapshot_applied:\d+$/);
+      expect(await localItem(ITEM_A)).toMatchObject({
+        status: 'sent',
+        pendingSync: false,
+        syncFailed: true,
+        syncFailedReason: 'transition_not_allowed',
       });
     });
 

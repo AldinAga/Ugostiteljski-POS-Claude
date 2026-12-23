@@ -29,7 +29,7 @@ import {
   type CloudOrderClient,
 } from '../orders/cloud-order-client.js';
 import type { SyncAnswerContext } from '../outbox-worker.js';
-import { KDS_BUMP_EVENT_TYPE } from './local-kds.service.js';
+import { KDS_BUMP_EVENT_TYPE, answerPart } from './local-kds.service.js';
 
 export interface KdsSyncHooks {
   /** For OutboxWorkerConfig.isFinalRejection: a retryable-looking `rejected` that will never change. */
@@ -87,7 +87,7 @@ export function createKdsSyncHooks(deps: {
       .prepare(`SELECT sync_result AS r FROM kds_bump_log WHERE id = ?`)
       .get(eventId) as { r: string | null } | undefined;
     if (!row || row.r === null) return;
-    const answer = row.r.split(' | snapshot_')[0];
+    const answer = answerPart(row.r)!;
     const marker = ` | ${text.replace(/\s+/g, ' ')}`;
     db.prepare(`UPDATE kds_bump_log SET sync_result = ? WHERE id = ?`).run(
       answer.slice(0, Math.max(0, MAX_RESULT_CHARS - marker.length)) +

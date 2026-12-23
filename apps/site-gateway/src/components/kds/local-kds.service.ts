@@ -137,15 +137,19 @@ class StaleBumpKey extends Error {}
  * kds-sync-hooks). Null for anything else. The ` | snapshot_` marker the hooks append is not part
  * of the reason.
  */
+/** A sync_result without the ` | snapshot_...` marker kds-sync-hooks appends after the answer. */
+export function answerPart(syncResult: string | null | undefined): string | null {
+  return syncResult == null ? null : syncResult.split(' | snapshot_')[0];
+}
+
 export function syncFailureReason(syncResult: string | null | undefined): string | null {
   const prefix = ['dead_lettered:', 'rejected:'].find((p) => syncResult?.startsWith(p));
   if (!prefix || !syncResult) return null;
   // The outbox's own wording for a refused row ("Rejected by the cloud: <code>") is dropped, so the
   // board gets the cloud's short code (item_cancelled, not_found, ...). A "Quarantine: ..." text
   // and any other last_error stay as they are.
-  return syncResult
+  return answerPart(syncResult)!
     .slice(prefix.length)
-    .split(' | snapshot_')[0]
     .replace(/^Rejected by the cloud: /, '')
     .slice(0, 120);
 }
@@ -163,7 +167,10 @@ export interface MirrorOverlay {
 
 /** Why the cloud will never apply a mirrored bump: the local reasons, plus an `ignored` answer. */
 function mirrorFailureReason(syncResult: string | null): string | null {
-  if (syncResult === 'delivered:transition_not_allowed') return 'transition_not_allowed';
+  // Compare the answer only: the hooks append ' | snapshot_...' after reading the order's snapshot,
+  // and the cloud asks for one on every `ignored`.
+  if (answerPart(syncResult) === 'delivered:transition_not_allowed')
+    return 'transition_not_allowed';
   return syncFailureReason(syncResult);
 }
 
