@@ -15,6 +15,120 @@ export interface ProductionGuardEnv {
   NODE_ENV?: string;
   LEGACY_PIN_LOGIN_ENABLED?: string;
   DEMO_ADMIN_TOKEN?: string;
+  DATABASE_URL?: string;
+  REDIS_URL?: string;
+  JWT_SECRET?: string;
+  CSRF_SECRET?: string;
+  GUEST_QR_SECRET?: string;
+  PIN_LOOKUP_KEY?: string;
+}
+
+/**
+ * Substrings that mark a value as a placeholder this repo's own files ship with (dev defaults,
+ * .env.example, compose files). Compared after lower-casing and turning "_" and spaces into "-", so
+ * change_me, CHANGE-ME and ugpos_dev_secret are all caught. Anything that is only SHORT is caught by
+ * the length rules instead.
+ */
+const PLACEHOLDER_MARKERS = [
+  'dev-only',
+  'change-in-production',
+  'change-me',
+  'changeme',
+  'replace-me',
+  'your-secret',
+  'example',
+  'ugpos-dev',
+  'ugpos-redis',
+  'dev-secret',
+  'redis-secret',
+  'default-password',
+  'password',
+  'passwort',
+  'lozinka',
+  'secret-key',
+];
+
+export function looksLikePlaceholder(value: string): boolean {
+  const v = value
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, '-');
+  return PLACEHOLDER_MARKERS.some((m) => v.includes(m));
+}
+const MIN_SECRET_LENGTH = 32;
+
+/**
+ * Names (never values) of the dev/demo/test settings found in a production environment: a weak or
+ * placeholder secret, and a database that is local, a test database, or has a weak password.
+ */
+export function findWeakProductionSettings(env: ProductionGuardEnv): string[] {
+  const bad: string[] = [];
+  for (const name of ['JWT_SECRET', 'CSRF_SECRET', 'GUEST_QR_SECRET', 'PIN_LOOKUP_KEY'] as const) {
+    const value = env[name];
+    // Unset: the source-visible dev fallback would be used (a deploy that sets only NODE_ENV never
+    // reached the APP_ENV-only checks), so unset counts as refused too.
+    if (value === undefined || value === '') {
+      if (name !== 'PIN_LOOKUP_KEY') bad.push(`${name} (unset)`);
+      continue;
+    }
+    if (value.trim().length < MIN_SECRET_LENGTH || looksLikePlaceholder(value)) {
+      bad.push(`${name} (weak or placeholder)`);
+    }
+  }
+  bad.push(...weakDatabaseUrl(env.DATABASE_URL));
+  bad.push(...weakRedisUrl(env.REDIS_URL));
+  return bad;
+}
+
+/** Redis is optional in the API; a URL that IS set must not be a local or password-less one. */
+export function weakRedisUrl(raw: string | undefined): string[] {
+  if (!raw?.trim()) return [];
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return ['REDIS_URL (not a valid URL)'];
+  }
+  const out: string[] = [];
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(host) || host.endsWith('.localhost')) {
+    out.push('REDIS_URL (local host)');
+  }
+  const password = decodeURIComponent(url.password);
+  if (!password) out.push('REDIS_URL (no password)');
+  else if (password.length < 12 || looksLikePlaceholder(password))
+    out.push('REDIS_URL (weak password)');
+  return out;
+}
+
+/** Same checks for a connection string, shared by the API and the worker's copy of this file. */
+export function weakDatabaseUrl(raw: string | undefined): string[] {
+  if (!raw?.trim()) return [];
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    // Not a URL we can read: do not guess, and never echo it.
+    return ['DATABASE_URL (not a valid URL)'];
+  }
+  const out: string[] = [];
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(host) || host.endsWith('.localhost')) {
+    out.push('DATABASE_URL (local host)');
+  }
+  const dbName = decodeURIComponent(url.pathname.replace(/^\//, '')).toLowerCase();
+  if (
+    /(^|[_-])test([_-]|$)/.test(dbName) ||
+    dbName.includes('_test') ||
+    dbName.startsWith('test')
+  ) {
+    out.push('DATABASE_URL (test database)');
+  }
+  const password = decodeURIComponent(url.password);
+  if (password.length < 12 || looksLikePlaceholder(password)) {
+    out.push('DATABASE_URL (weak or empty password)');
+  }
+  return out;
 }
 
 export function assertNoStagingSettingsInProduction(env: ProductionGuardEnv): void {
@@ -30,11 +144,12 @@ export function assertNoStagingSettingsInProduction(env: ProductionGuardEnv): vo
   if (env.DEMO_ADMIN_TOKEN?.trim()) {
     offending.push('DEMO_ADMIN_TOKEN (set)');
   }
+  offending.push(...findWeakProductionSettings(env));
   if (offending.length === 0) return;
 
   throw new Error(
     `Refusing to start: ${offending.join(', ')} with APP_ENV/NODE_ENV=production. ` +
-      'These are staging and demo settings (known demo credentials, guessable PIN login). ' +
-      'Remove them from the production environment.'
+      'These are staging, demo or test settings (known demo credentials, guessable PIN login, ' +
+      'weak secrets, a local or test database). Replace them in the production environment.'
   );
 }
