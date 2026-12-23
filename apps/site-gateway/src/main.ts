@@ -311,9 +311,8 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   await registerLocalWebSocket(gateway, logger);
 
   // snapshotWorker is created further down; its status is only read per request, after listen().
-  registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService, () =>
-    snapshotWorker.status()
-  );
+  const backup = () => snapshotWorker.status();
+  registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService, backup);
   // One instance: the approved credential it holds lives in its memory, so the routes and the
   // relay that fills it must share it.
   const pairingRequests = new PairingRequestStore(db);
