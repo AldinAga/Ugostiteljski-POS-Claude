@@ -98,6 +98,7 @@ MUTANTS=(
   'ukloni check-env iz cloud-api entrypoint-a|compose|s#sh /check-env.sh api && ##'
   'ukloni check-env iz cloud-worker entrypoint-a|compose|s#sh /check-env.sh worker && ##'
   'POSTGRES_PASSWORD sa podrazumevanom changeme|compose|s#\${POSTGRES_PASSWORD:?postavi u prod.env}#${POSTGRES_PASSWORD:-changeme}#g'
+  'ADMIN_WEB_ALLOW_INSECURE_STAGING u produkcijskom compose-u|compose|s#      CLOUD_API_INTERNAL_URL: http://api-gw:8080#&\n      ADMIN_WEB_ALLOW_INSECURE_STAGING: "true"#'
   'redis:latest|compose|s#image: redis:7-alpine#image: redis:latest#'
   'postgres bez taga|compose|s#image: postgres:16-alpine#image: postgres#'
   'ports pod navodnicima (flow) na redis|compose|s#^  redis:$#  redis:\n    "ports": ["6379:6379"]#'

@@ -419,6 +419,7 @@ for (const v of [
   'DEMO_ADMIN_TOKEN',
   'DEMO_MAIL_ALLOWLIST',
   'CENTRAL_ADMIN_ALLOW_INSECURE',
+  'ADMIN_WEB_ALLOW_INSECURE_STAGING',
 ])
   say(!raw.includes(v), `compose ne sadrzi ${v}`);
 say(!/^\s*FISCAL_PRODUCTION\s*:/m.test(rawNoComments), 'compose ne postavlja FISCAL_PRODUCTION');

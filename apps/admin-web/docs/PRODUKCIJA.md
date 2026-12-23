@@ -61,6 +61,18 @@ Greška se vidi u logu kontejnera (`docker logs`) kao `admin-web refuses to star
 `ADMIN_WEB_ALLOW_INSECURE_STAGING=true` (ili `1`; svaka druga vrednost, uključujući `disabled`, `yes`, `false`, prazno, znači isključeno) dopušta `http` i interne adrese (npr. `http://cloud-api:3000`)
 i upisuje upozorenje u log. Placeholder tajne se i dalje odbijaju. Ne postavljati u produkciji.
 
+### Interni http izuzetak (produkcijski compose)
+
+Produkcijski compose daje admin-webu `CLOUD_API_INTERNAL_URL=http://api-gw:8080`. To je nginx `api-gw` na compose
+mreži `edge` (adresa 172.30.100.17, `listen 8080` u `nginx-api-gw.conf`); TLS se završava na Cloudflare tunelu
+ispred, a ovaj skok ne napušta docker mrežu. Brana zato dozvoljava `http` samo za tačno `api-gw:8080`
+(fiksna lista u `lib/productionGuard.ts`): bez userinfo-a, bez putanje osim `/`, bez upita, bez drugog porta
+i bez sufiksa (`api-gw.evil.com`). Svaki drugi `http` ostaje odbijen.
+Lista je izabrana umesto prekidača da produkcija ne bi nosila `ADMIN_WEB_ALLOW_INSECURE_STAGING`, koji
+`infrastructure/production/compose-check.js` u produkcijskom compose-u zabranjuje.
+Rizik: ko može da preimenuje ili zameni servis `api-gw` na mreži ili da doda novi servis sa istim imenom, vidi saobraćaj
+u čistom tekstu; promena imena ili porta u compose-u traži izmenu liste.
+
 ### Rewrite: build ili runtime
 
 Za `output: 'standalone'` Next računa `rewrites()` u `next build` i zamrzava ih u `routes-manifest.json`
@@ -76,8 +88,7 @@ Brana proverava okruženje pri startu i ne vidi zamrznutu vrednost, zato build a
 5. Namerno pokvaren env (npr. prazan `PROXY_IDENTITY_ADMIN_WEB`) daje listu u logu. Next pri tome poziva `process.exit(1)`
    (izvor: `next/dist/server/lib/start-server.js`, hvata grešku iz `prepare()` koji čeka `register()`), ali compose ima
    `restart: unless-stopped`, pa se vidi petlja restartovanja koja nikad ne postane `healthy`, ne jedan izlaz.
-6. UPOZORENJE: `infrastructure/production/docker-compose.yml` postavlja za admin-web `NODE_ENV=production` i
-   `CLOUD_API_INTERNAL_URL=http://api-gw:8080`. Brana to odbija (http). Pre produkcijskog deploy-a odlučiti:
-   https adresa ili poseban prekidač.
+6. Produkcijski compose koristi `CLOUD_API_INTERNAL_URL=http://api-gw:8080` bez prekidača; brana to propušta
+   zbog fiksne liste (vidi gore). `ADMIN_WEB_ALLOW_INSECURE_STAGING` ne sme da se pojavi u tom compose-u.
 
 Napomena: ovaj dokument nije proveren na živom pos.ald1n.com; koraci su izvedeni iz koda.
