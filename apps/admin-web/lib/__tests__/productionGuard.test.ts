@@ -67,6 +67,23 @@ describe('assertProductionConfig', () => {
     expect(msg({ PROXY_IDENTITY_ADMIN_WEB: v })).toContain('PROXY_IDENTITY_ADMIN_WEB');
   });
 
+  it.each(['http://api-gw:8080', 'http://api-gw:8080/'])('allows internal %s', (u) => {
+    expect(() => run({ CLOUD_API_INTERNAL_URL: u })).not.toThrow();
+  });
+
+  it.each([
+    'http://api-gw:8081',
+    'http://api-gw.evil.com:8080',
+    'http://evil@api-gw:8080',
+    'http://localhost:8080',
+    'http://api-gw',
+    'http://api-gw:8080/api',
+    'http://api-gw:8080/?x=1',
+    'http://evil.com:8080#api-gw:8080',
+  ])('rejects http %s', (u) => {
+    expect(msg({ CLOUD_API_INTERNAL_URL: u })).toContain('CLOUD_API_INTERNAL_URL');
+  });
+
   it('reports everything at once', () => {
     const m = msg({
       CLOUD_API_INTERNAL_URL: undefined,
