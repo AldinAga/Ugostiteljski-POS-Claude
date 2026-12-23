@@ -87,6 +87,8 @@ interface KDSState {
   setLicenceLocked: (lock: LicenceLock | null, fromGateway?: boolean) => void;
   /** 402 od LicenceGuard-a (ili 423 gateway-a): postavi lock i zatraži ponovno čitanje statusa. */
   lockLicence: (lock: LicenceLock, fromGateway?: boolean) => void;
+  /** The gateway served again: its own lock (only) goes, to the lock it reports if any. */
+  liftGatewayLock: (lock?: LicenceLock | null) => void;
   /** Uspešan rad dok je lock aktivan: zatraži ponovno čitanje statusa (možda je obnovljena). */
   recheckLicenceIfLocked: () => void;
   setReadFailed: (failed: boolean) => void;
@@ -247,10 +249,16 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   lockLicence: (lock, fromGateway) =>
     set((s) => ({
-      ...lockState(lock, fromGateway),
+      // A refusal never softens a hard lock: the gateway's generic 423 says "expired" for a
+      // cancelled licence too. Only the status read (setLicenceLocked) may soften or lift it.
+      ...(isHardLock(s.licenceLocked) && !isHardLock(lock) ? {} : lockState(lock, fromGateway)),
       licenceRecheckSeq: s.licenceRecheckSeq + 1,
       licenceLockSeq: s.licenceLockSeq + 1,
     })),
+
+  liftGatewayLock: (lock = null) => {
+    if (get().licenceLockFromGateway) set(lockState(lock, true));
+  },
 
   recheckLicenceIfLocked: () => {
     if (get().licenceLocked) set((s) => ({ licenceRecheckSeq: s.licenceRecheckSeq + 1 }));

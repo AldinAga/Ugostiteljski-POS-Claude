@@ -68,8 +68,7 @@ export function useBoardSync(): { readRefused: boolean } {
     useKDSStore.getState().addStationMount(1);
     return () => {
       useKDSStore.getState().addStationMount(-1);
-      if (useKDSStore.getState().licenceLockFromGateway)
-        useKDSStore.getState().setLicenceLocked(null);
+      useKDSStore.getState().liftGatewayLock();
     };
   }, []);
 
@@ -83,9 +82,7 @@ export function useBoardSync(): { readRefused: boolean } {
       if (seq !== snapshotSeqRef.current) return;
       // A gateway lock is the gateway's verdict, so only its own served board lifts it, to the lock
       // that board reports (a plain expiry keeps 'expired'). First, or a hard lock drops the board.
-      if (useKDSStore.getState().licenceLockFromGateway) {
-        useKDSStore.getState().setLicenceLocked(board.licenceLock ?? null, true);
-      }
+      useKDSStore.getState().liftGatewayLock(board.licenceLock);
       setBoardRef.current(board);
       setReadRefused(false);
       useKDSStore.getState().setReadFailed(false);

@@ -134,6 +134,41 @@ describe('licence lock contract (cloud-api LicenceGuard)', () => {
   });
 });
 
+describe('lockLicence never softens a hard lock (only the status read may)', () => {
+  beforeEach(() =>
+    useKDSStore.setState({
+      licenceLocked: null,
+      licenceLockFromGateway: false,
+      licenceRecheckSeq: 0,
+      licenceLockSeq: 0,
+    })
+  );
+
+  it.each(['blocked', 'none'] as const)('%s stays when an error says expired', (hard) => {
+    useKDSStore.getState().setLicenceLocked(hard);
+    useKDSStore.getState().lockLicence('expired', true);
+    const s = useKDSStore.getState();
+    expect(s.licenceLocked).toBe(hard);
+    // A gateway flag would stop the status read from ever changing or lifting it.
+    expect(s.licenceLockFromGateway).toBe(false);
+    expect(s.licenceRecheckSeq).toBe(1);
+    expect(s.licenceLockSeq).toBe(1);
+    useKDSStore.getState().setLicenceLocked(null);
+    expect(useKDSStore.getState().licenceLocked).toBeNull();
+  });
+
+  it.each([
+    [null, 'expired', 'expired'],
+    ['expired', 'blocked', 'blocked'],
+    ['blocked', 'none', 'none'],
+    ['none', 'blocked', 'blocked'],
+  ] as const)('from %s an error saying %s locks %s', (before, lock, after) => {
+    useKDSStore.getState().setLicenceLocked(before);
+    useKDSStore.getState().lockLicence(lock);
+    expect(useKDSStore.getState().licenceLocked).toBe(after);
+  });
+});
+
 describe('KDS under an expired licence', () => {
   afterEach(() => localStorage.clear());
 

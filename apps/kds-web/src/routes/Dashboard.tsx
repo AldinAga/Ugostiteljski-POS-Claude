@@ -7,6 +7,8 @@ import { useDeviceLivenessPoll } from '@/hooks/useDeviceLivenessPoll';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { logger } from '@/utils/logger';
 import { cloudFailureMessage } from '@/utils/deviceRejected';
+import { isGatewayLock, licenceLockMessage, licenceLockOf } from '@/utils/licenceLock';
+import { useKDSStore } from '@/stores/kdsStore';
 import styles from './Dashboard.module.css';
 
 export function Dashboard() {
@@ -47,7 +49,18 @@ export function Dashboard() {
         }
       } catch (err) {
         logger.warn('Učitavanje stanica nije uspjelo', err);
-        if (!cancelled) setError(cloudFailureMessage(err) ?? 'Nije moguće učitati stanice.');
+        // A licence refusal (402, or the gateway's 423 under a blocked licence) goes through the
+        // shared lock and says why; the store keeps a hard lock the status read already set.
+        const lock = licenceLockOf(err);
+        const store = useKDSStore.getState();
+        if (lock) store.lockLicence(lock, isGatewayLock(err) && store.stationMounts > 0);
+        const held = useKDSStore.getState().licenceLocked;
+        if (!cancelled)
+          setError(
+            lock && held
+              ? licenceLockMessage(held, false)
+              : (cloudFailureMessage(err) ?? 'Nije moguće učitati stanice.')
+          );
       } finally {
         if (!cancelled) setLoading(false);
       }

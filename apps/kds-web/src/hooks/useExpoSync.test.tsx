@@ -84,6 +84,53 @@ describe('useExpoSync under the licence lock (402)', () => {
     useAuthStore.setState({ user: null });
   });
 
+  const gatewayRefused = (data: Record<string, unknown>) => ({ response: { status: 423, data } });
+  const slowPoll = () =>
+    act(async () => {
+      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    });
+
+  describe('gateway lock vs cloud lock', () => {
+    beforeEach(() => useKDSStore.setState({ licenceLockFromGateway: false, stationMounts: 0 }));
+
+    it("a gateway block lifts on the gateway's next served read and shows its orders", async () => {
+      get.mockRejectedValueOnce(
+        gatewayRefused({ error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' })
+      );
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+
+      get.mockResolvedValue(feed('A'));
+      await slowPoll();
+      expect(useKDSStore.getState().licenceLocked).toBeNull();
+      expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+    });
+
+    it('a cloud block (402) stays after a served read; the status read decides', async () => {
+      get.mockRejectedValueOnce(refused('licence_blocked'));
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+
+      get.mockResolvedValue(feed('A'));
+      await slowPoll();
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      expect(result.current.orders).toEqual([]);
+    });
+
+    it("the generic 423's expired does not soften a gateway block", async () => {
+      useKDSStore.getState().lockLicence('blocked', true);
+      get.mockRejectedValue(gatewayRefused({ error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED' }));
+      renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+    });
+  });
+
   it('keeps the orders, raises the licence banner instead of "Nema veze", and slows to 60 s', async () => {
     get.mockResolvedValueOnce(feed('A'));
     const { result } = renderHook(() => useExpoSync('loc-1'));
