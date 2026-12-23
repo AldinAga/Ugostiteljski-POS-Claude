@@ -71,8 +71,6 @@ interface KDSState {
   boardRefreshSeq: number;
   /** Kada je bump ostao bez poznatog ishoda (504): za kratku tihu napomenu, null = nema je. */
   bumpOutcomeUnknownAt: number | null;
-  /** Short gateway-worded notice (503 KDS_MIRROR_BUMP_UNSUPPORTED); shown for BUMP_UNKNOWN_NOTICE_MS. */
-  bumpNotice: { text: string; at: number } | null;
 
   setStation: (station: {
     id: string;
@@ -157,25 +155,6 @@ function bumpResultUnknown(err: unknown): boolean {
   return res?.status === 504 && res.data?.code === 'KDS_BUMP_RESULT_UNKNOWN';
 }
 
-const MIRROR_BUMP_FALLBACK = 'Dok nema veze sa oblakom ova stavka se ne može menjati.';
-
-/** Gateway refused a bump of a mirrored item while the cloud is cut off: its Serbian message, or null. */
-function mirrorBumpRefusal(err: unknown): string | null {
-  const res = (
-    err as {
-      response?: {
-        status?: unknown;
-        data?: { code?: unknown; message?: unknown; error?: { code?: unknown; message?: unknown } };
-      };
-    } | null
-  )?.response;
-  const d = res?.data;
-  if (res?.status !== 503 || (d?.code ?? d?.error?.code) !== 'KDS_MIRROR_BUMP_UNSUPPORTED')
-    return null;
-  const msg = typeof d?.message === 'string' ? d.message : d?.error?.message;
-  return typeof msg === 'string' && msg.trim() ? msg : MIRROR_BUMP_FALLBACK;
-}
-
 function finishBump(s: KDSState, itemId: string) {
   const pendingBumps = { ...s.pendingBumps };
   delete pendingBumps[itemId];
@@ -208,7 +187,6 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   boardLastSyncedAt: null,
   mirrorEmpty: false,
   bumpOutcomeUnknownAt: null,
-  bumpNotice: null,
 
   setStation: (station) =>
     set({
@@ -396,8 +374,6 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
         return;
       }
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
-      const refusal = mirrorBumpRefusal(err);
-      if (refusal) set({ bumpNotice: { text: refusal, at: Date.now() } });
       const lock = licenceLockOf(err);
       if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).

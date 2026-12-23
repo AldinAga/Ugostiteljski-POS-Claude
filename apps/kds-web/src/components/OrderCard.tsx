@@ -9,8 +9,6 @@ interface OrderCardProps {
   order: BoardOrder;
 }
 
-const MIRROR_LOCK_TEXT = 'Dok nema veze sa oblakom ova stavka se ne može menjati.';
-
 function nextBump(status: BoardItem['status']): BumpTarget | null {
   if (status === 'sent') return 'preparing';
   if (status === 'preparing') return 'ready';
@@ -47,6 +45,10 @@ export function syncFailedText(reason: string | null | undefined): string {
   const r = (reason ?? '').toLowerCase();
   if (r.includes('item_cancelled')) return 'stavka je otkazana';
   if (r.includes('not_found')) return 'oblak ne zna za narudžbu';
+  // Codes a bump of a mirrored item can end with (site-gateway #420); the gateway sends no text.
+  if (r.includes('transition_not_allowed')) return 'oblak ne dozvoljava ovu promenu';
+  if (r.includes('no_kitchen_ticket')) return 'oblak nema kuhinjski nalog';
+  if (r.includes('invalid_payload')) return 'oblak nije razumeo promenu';
   if (r.startsWith('quarantine')) return 'nejasan odgovor oblaka';
   return 'razlog nije poznat';
 }
@@ -91,11 +93,10 @@ const ItemRow = memo(
     const isBumping = useKDSStore((s) => s.bumpingIds.includes(item.id));
     const target = nextBump(item.status);
     const ready = item.status === 'ready';
-    // A mirrored item cannot be bumped while the board is the gateway's local copy.
-    const mirrorLocked = useKDSStore((s) => s.boardSource === 'local') && item.mirrored === true;
 
+    // A mirrored item on the local board is bumped like any other: the gateway queues it (202).
     const onBump = () => {
-      if (!target || isBumping || mirrorLocked) return;
+      if (!target || isBumping) return;
       void bumpItem(orderId, item.id, target);
     };
 
@@ -143,14 +144,11 @@ const ItemRow = memo(
           <button
             className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
             onClick={onBump}
-            disabled={!target || isBumping || mirrorLocked}
-            aria-disabled={mirrorLocked || undefined}
-            title={mirrorLocked ? MIRROR_LOCK_TEXT : undefined}
+            disabled={!target || isBumping}
             aria-label={
-              (ready
+              ready
                 ? `Stavka gotova: ${item.productName}`
-                : `${bumpLabel(item.status)} stavku ${item.productName}`) +
-              (mirrorLocked ? `. ${MIRROR_LOCK_TEXT}` : '')
+                : `${bumpLabel(item.status)} stavku ${item.productName}`
             }
           >
             {isBumping ? '…' : ready ? '✓' : bumpLabel(item.status)}
