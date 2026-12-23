@@ -31,12 +31,35 @@ describe('outcomeFromError with a licence lock', () => {
 
   it('an advance under required mode blocks, and still says why', () => {
     const outcome = outcomeFromError(
-      locked({ reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true }),
+      locked({
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        plainExpiry: true,
+        requestedAction: 'create_fiscal',
+      }),
       'required',
       'advance'
     );
     expect(outcome.kind).toBe('blocked');
     expect(outcome.message).toContain('Licenca je istekla');
+  });
+
+  it('an advance the lock refused BEFORE the fiscal service ran stays unknown (its key is kept)', () => {
+    const outcome = outcomeFromError(
+      locked({ reasonCode: 'ENTITLEMENT_SUSPENDED', requestedAction: 'close_order' }),
+      'required',
+      'advance'
+    );
+    expect(outcome.kind).toBe('unknown');
+    expect(outcome.message).toContain('ne znamo da li je fiskalni račun već izdat');
+  });
+
+  it('a body without requestedAction (an older gateway) is treated as refused before the check', () => {
+    const outcome = outcomeFromError(
+      locked({ reasonCode: 'ENTITLEMENT_SUSPENDED' }),
+      'optional',
+      'advance'
+    );
+    expect(outcome.kind).toBe('unknown');
   });
 
   it('a 423 that is not the licence lock keeps the gateway reason', () => {
