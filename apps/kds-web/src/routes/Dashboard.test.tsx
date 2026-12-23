@@ -99,6 +99,26 @@ describe('kitchen screen station (gateway mode)', () => {
       expect(useKDSStore.getState().licenceLockFromGateway).toBe(false);
     });
 
+    it('the KDS gate 423 of a cancelled subscription says blokirana', async () => {
+      stations.getAll.mockRejectedValue({
+        response: {
+          status: 423,
+          data: {
+            statusCode: 423,
+            code: 'KDS_LICENCE_LOCKED',
+            message: 'x',
+            reasonCode: 'ENTITLEMENT_EXPIRED',
+            plainExpiry: false,
+          },
+        },
+      });
+      renderDashboard();
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Licenca je blokirana. Obratite se podršci.'
+      );
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    });
+
     it('under a block the status read already set it says blokirana', async () => {
       useKDSStore.getState().setLicenceLocked('blocked');
       stations.getAll.mockRejectedValue(locked);

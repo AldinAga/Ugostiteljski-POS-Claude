@@ -121,6 +121,30 @@ describe('useExpoSync under the licence lock (402)', () => {
       expect(result.current.orders).toEqual([]);
     });
 
+    it('the KDS gate 423 of a cancelled subscription blocks and hides the saved snapshot', async () => {
+      useAuthStore.setState({ user: { tenantId: 't1' } as never });
+      get.mockResolvedValueOnce(feed('A'));
+      const first = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      first.unmount();
+
+      get.mockRejectedValue(
+        gatewayRefused({
+          statusCode: 423,
+          code: 'KDS_LICENCE_LOCKED',
+          message: 'x',
+          reasonCode: 'ENTITLEMENT_EXPIRED',
+          plainExpiry: false,
+        })
+      );
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+      expect(result.current.orders).toEqual([]);
+      expect(result.current.cachedAt).toBeNull();
+    });
+
     it("the generic 423's expired does not soften a gateway block", async () => {
       useKDSStore.getState().lockLicence('blocked', true);
       get.mockRejectedValue(gatewayRefused({ error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED' }));

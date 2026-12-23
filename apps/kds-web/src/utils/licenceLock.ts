@@ -51,7 +51,7 @@ const responseOf = (err: unknown) =>
     err as {
       response?: {
         status?: unknown;
-        data?: { code?: unknown; reason?: unknown; reasonCode?: unknown };
+        data?: { code?: unknown; reason?: unknown; reasonCode?: unknown; plainExpiry?: unknown };
       };
     } | null
   )?.response;
@@ -64,14 +64,17 @@ export const isGatewayLock = (err: unknown): boolean =>
  * A gateway 423. The local KDS routes (`code: KDS_LICENCE_LOCKED`) have already judged the licence:
  * every such answer is a block. The generic hard-lock middleware (`error: 'Locked'`) also refuses
  * unlisted writes under a plain expiry, with reasonCode ENTITLEMENT_EXPIRED: that must not hide a
- * board the gateway still serves. A cancelled subscription shares the code, but the next board read
- * then answers KDS_LICENCE_LOCKED and blocks. Anything else, or nothing, is a block.
+ * board the gateway still serves. A cancelled subscription shares the code; the gateway marks it
+ * with plainExpiry: false (#416, lock-body.ts), an older one sends no field and the next board read
+ * answers KDS_LICENCE_LOCKED. Anything else, or nothing, is a block.
  */
-function gatewayLockOf(data: { code?: unknown; reasonCode?: unknown } | undefined): LicenceLock {
+function gatewayLockOf(
+  data: { code?: unknown; reasonCode?: unknown; plainExpiry?: unknown } | undefined
+): LicenceLock {
   if (data?.code === 'KDS_LICENCE_LOCKED') return 'blocked';
   switch (data?.reasonCode) {
     case 'ENTITLEMENT_EXPIRED':
-      return 'expired';
+      return data.plainExpiry === false ? 'blocked' : 'expired';
     case 'ENTITLEMENT_MISSING':
     case 'ENTITLEMENT_MISSING_OFFLINE':
       return 'none';
