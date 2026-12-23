@@ -37,7 +37,7 @@ export interface CloudBoardAnswer {
 export interface LocalKdsRouteDeps {
   service: LocalKdsService;
   /** The licence state, as the hard lock computes it (offline, from the signed licence). */
-  getLicenceState: () => Promise<Pick<HardLockState, 'isLocked' | 'reasonCode'>>;
+  getLicenceState: () => Promise<Pick<HardLockState, 'isLocked' | 'reasonCode' | 'plainExpiry'>>;
   fetchCloudBoard: (request: FastifyRequest) => Promise<CloudBoardAnswer>;
   /**
    * Sends a bump to the cloud as the terminal, unchanged. Used for an item this gateway has no row
