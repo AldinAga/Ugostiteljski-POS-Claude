@@ -45,8 +45,9 @@ export const KDS_BUMP_EVENT_TYPE = 'kds.item.bumped.offline';
 
 /** How long a finished (ready) item stays on the board, as the cloud's RECALL_WINDOW_SECONDS. */
 export const READY_WINDOW_SECONDS = 300;
-/** An order sent longer ago than this is not a live ticket any more. */
-export const BOARD_WINDOW_HOURS = 12;
+// There is deliberately no age cut on an open item: the cloud board has none, so a ticket sent
+// yesterday and never bumped is still on this board. Only the cloud COPY has a 12 h bound, and that
+// is "not refreshed for 12 h" (kds-cloud-mirror.ts MIRROR_MAX_AGE_HOURS), never the item's own age.
 
 /** The authenticated terminal a call comes from. Never read from a body or a query. */
 export interface KdsScope {
@@ -559,7 +560,6 @@ export class LocalKdsService {
     this.reconcileDeadLettered(scope);
     const now = this.now();
     const nowMs = now.getTime();
-    const oldestSent = new Date(nowMs - BOARD_WINDOW_HOURS * 3_600_000).toISOString();
     const readyAfter = new Date(nowMs - READY_WINDOW_SECONDS * 1000).toISOString();
 
     // The order's payment state is deliberately absent from this query (V3): a paid order is on
@@ -581,11 +581,10 @@ export class LocalKdsService {
          WHERE k.tenant_id = ? AND k.location_id = ?
            AND k.status IN ('queued', 'preparing', 'ready')
            AND oi.status <> 'voided'
-           AND k.sent_at >= ?
            AND (k.status <> 'ready' OR k.ready_at >= ?)
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
-      .all(scope.tenantId, scope.locationId, oldestSent, readyAfter) as BoardRow[];
+      .all(scope.tenantId, scope.locationId, readyAfter) as BoardRow[];
 
     let unroutedCount = 0;
     let otherStationCount = 0;
