@@ -1,6 +1,14 @@
 import type Database from 'better-sqlite3';
 import { parseSqliteUtcMs } from './outbox-status.js';
-import { HELD_PREFIX, QUARANTINE_PREFIX, earlierBlocksSql } from './outbox-lanes.js';
+import {
+  HELD_PREFIX,
+  KDS_SYNC_EVENT_TYPES,
+  QUARANTINE_PREFIX,
+  earlierBlocksSql,
+} from './outbox-lanes.js';
+
+const PAYMENT_EVENT = 'order.payment_recorded.offline';
+const KDS_IN = KDS_SYNC_EVENT_TYPES.map((t) => `'${t}'`).join(', ');
 
 /**
  * Read-only "what is stuck in the outbox, and why" for the operator (GET /api/outbox/overview).
@@ -82,6 +90,23 @@ export const OVERVIEW_SQL = {
                             WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL
                             GROUP BY aggregate_type, aggregate_id
                             LIMIT ${OVERVIEW_MAX_AGGREGATES}) g`,
+  // A dead-lettered NON-KDS row (order, item, payment...) with a later payment that was not
+  // dead-lettered. The cloud has no sequence check and records such a payment in full, with an
+  // `order.overpaid` audit row when the dead event was a line the cloud never got.
+  deadWithLaterPayment: `SELECT COUNT(*) AS n FROM (
+                           SELECT 1
+                             FROM (SELECT aggregate_type, aggregate_id, MIN(rowid) AS r
+                                     FROM outbox
+                                    WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL
+                                      AND event_type NOT IN (${KDS_IN})
+                                    GROUP BY aggregate_type, aggregate_id
+                                    LIMIT ${OVERVIEW_MAX_AGGREGATES}) g
+                            WHERE EXISTS (
+                              SELECT 1 FROM outbox p
+                               WHERE p.aggregate_type = g.aggregate_type
+                                 AND p.aggregate_id = g.aggregate_id
+                                 AND p.event_type = '${PAYMENT_EVENT}'
+                                 AND p.dead_lettered_at IS NULL AND p.rowid > g.r))`,
 } as const;
 
 /**
@@ -95,8 +120,10 @@ export function scrubReasonText(text: string): string {
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f]+/g, ' ')
       .replace(/\bBearer\s+\S+/gi, 'Bearer <redacted>')
+      // key=value, key: value and the JSON shapes {"password":"a b"} / "pin":"1234" (quoted key,
+      // quoted value that may hold spaces).
       .replace(
-        /\b(token|secret|password|passwd|api[_-]?key|authorization|credential)\b\s*[:=]\s*\S+/gi,
+        /\b(token|secret|password|passwd|pwd|pin|api[_-]?key|authorization|credential)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
         '$1=<redacted>'
       )
       .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '<token>')
@@ -171,6 +198,12 @@ export interface OutboxOverview {
   deadLetteredAggregates: number;
   /** Of those, aggregates where a later non-dead-lettered event exists (sent or queued). */
   deadLetteredAggregatesWithLaterEvents: number;
+  /**
+   * Aggregates with a dead-lettered non-KDS row AND a later payment that was not dead-lettered:
+   * the cloud took the payment without the dead event (e.g. the till charged a line the cloud
+   * never got), so its order total can be below what was paid. Counts only, no ids.
+   */
+  deadLetteredAggregatesWithLaterPayment: number;
 }
 
 interface StateRow {
@@ -265,6 +298,8 @@ export function getOutboxOverview(db: Database.Database, now = Date.now()): Outb
     overtaken: number;
   };
 
+  const deadPayment = db.prepare(OVERVIEW_SQL.deadWithLaterPayment).get() as { n: number };
+
   return {
     generatedAt: new Date(now).toISOString(),
     counts: { ...counts, processedLast24h: processed.n },
@@ -279,5 +314,6 @@ export function getOutboxOverview(db: Database.Database, now = Date.now()): Outb
     blockedAggregates: blocked.n,
     deadLetteredAggregates: dead.total,
     deadLetteredAggregatesWithLaterEvents: dead.overtaken,
+    deadLetteredAggregatesWithLaterPayment: deadPayment.n,
   };
 }

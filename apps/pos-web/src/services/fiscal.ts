@@ -412,6 +412,25 @@ export async function listRecentFiscalDocuments(limit = 50): Promise<FiscalDocum
 }
 
 /**
+ * How many accepted fiscal documents of this till's location still wait for the PFR, how many gave
+ * up, and whether the gateway counts that as an outage (3 failed attempts, 5 minutes, or one that
+ * gave up). Counts and a category only; the gateway scopes by the paired till, so no ids are sent.
+ */
+export interface FiscalQueueStatus {
+  waiting: number;
+  failedTerminal: number;
+  oldestWaitingSince?: string;
+  lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
+  /** Receipts wait for the PFR and it has been long enough to call it an outage. */
+  outage: boolean;
+  degraded: boolean;
+}
+
+export async function getFiscalQueueStatus(): Promise<FiscalQueueStatus> {
+  return gatewayClient.get<FiscalQueueStatus>('/fiscal/queue');
+}
+
+/**
  * Full storno of document `id`. The gateway builds items, payments and the referent from the
  * stored original, so the till sends only the id plus the acting employee (the gateway also
  * requires the cloud-signed X-Employee-Assertion, which gatewayClient attaches as for voids): a sum mismatch cannot be expressed.

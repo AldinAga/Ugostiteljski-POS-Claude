@@ -299,6 +299,15 @@ export function registerFiscalRoutes(
     }
   );
 
+  // The till's PFR-outage banner: how many accepted documents of THIS location still wait to be
+  // sent, how many gave up, and whether the queue counts as degraded. Counts only; no document
+  // content and no PFR message (lastError is a category). Scoped by tenant and location in SQL.
+  gateway.get('/fiscal/queue', async (request, reply) => {
+    const scope = resolveTenantScope(request, reply, {});
+    if (!scope) return reply;
+    return reply.send(fiscalService.queueStatus(scope));
+  });
+
   // Refund and Copy are built by the gateway from the stored original; the till sends no body.
   // Cross-tenant and cross-location ids 404 (never 403) like GET /fiscal/invoices/:id; a document
   // that exists but cannot be refunded/copied is a 409 with a Serbian reason and a stable code.

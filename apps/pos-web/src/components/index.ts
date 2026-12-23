@@ -15,3 +15,4 @@ export { TableQrModal } from './TableQrModal';
 export { AddDeviceDialog, canAddDevice } from './AddDeviceDialog';
 export { ThemeToggle } from './ThemeToggle';
 export { LicenceLockBanner } from './LicenceLockBanner';
+export { LicenceGraceNotice } from './LicenceGraceNotice';

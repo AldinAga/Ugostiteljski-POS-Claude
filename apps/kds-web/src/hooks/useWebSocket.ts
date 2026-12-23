@@ -126,8 +126,14 @@ export function useWebSocket(options: UseWebSocketOptions) {
     reconnectTimerRef.current = null;
     const ws = wsRef.current;
     wsRef.current = null;
-    ws?.close();
-  }, []);
+    if (!ws) return;
+    // A browser fires `close` only after the closing handshake, which on a dying link can land
+    // after a remount's socket is live: detach first so it cannot mark that socket down.
+    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+    ws.close();
+    setConnected(false);
+    setWsConnected(false);
+  }, [setConnected, setWsConnected]);
 
   const send = useCallback((type: string, payload?: unknown) => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
