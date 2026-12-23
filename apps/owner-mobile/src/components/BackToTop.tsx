@@ -76,7 +76,7 @@ function BackToTopButton({ visible, onPress }: { visible: boolean; onPress: () =
           right: 16 + insets.right,
           bottom: 16 + insets.bottom,
           backgroundColor: theme.colors.primary,
-          borderColor: focused ? theme.colors.text : theme.colors.border,
+          borderColor: focused ? theme.colors.text : theme.colors.inputBorder,
           borderWidth: focused ? 3 : 1,
         },
         Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : null,
