@@ -122,10 +122,15 @@ const CLOUD_RANK: Record<string, number> = { sent: 0, queued: 0, preparing: 1, r
 function overlayPendingBumps(
   answer: CloudBoardAnswer,
   pending: ReturnType<LocalKdsService['pendingItems']>,
-  failed: ReturnType<LocalKdsService['failedItems']>
+  failed: ReturnType<LocalKdsService['failedItems']>,
+  held: ReturnType<LocalKdsService['heldOrders']> = []
 ): string {
-  if (answer.status !== 200 || (pending.length === 0 && failed.length === 0)) return answer.body;
-  let board: { orders?: Array<{ items?: CloudBoardItem[]; readyItems?: CloudBoardItem[] }> };
+  if (answer.status !== 200 || (pending.length === 0 && failed.length === 0 && held.length === 0)) {
+    return answer.body;
+  }
+  let board: {
+    orders?: Array<{ orderId?: unknown; items?: CloudBoardItem[]; readyItems?: CloudBoardItem[] }>;
+  };
   try {
     board = JSON.parse(answer.body);
   } catch {
@@ -162,6 +167,28 @@ function overlayPendingBumps(
       }
     }
     order.items = stay;
+  }
+  // Items the cloud board no longer lists (cancelled there) whose tap the cloud refused: the kitchen
+  // still sees them, flagged, in their order (or as an order of their own). Never one the cloud
+  // board lists itself: that one is flagged in place above.
+  const listed = new Set(
+    board.orders.flatMap((o) => [...(o.items ?? []), ...(o.readyItems ?? [])].map((i) => i.id))
+  );
+  for (const extra of held) {
+    const items = extra.items.filter((i) => !listed.has(i.id));
+    const readyItems = extra.readyItems.filter((i) => !listed.has(i.id));
+    if (items.length === 0 && readyItems.length === 0) continue;
+    changed = true;
+    const home = board.orders.find((o) => o.orderId === extra.orderId);
+    if (home) {
+      home.items = [...(home.items ?? []), ...(items as unknown as CloudBoardItem[])];
+      home.readyItems = [
+        ...(home.readyItems ?? []),
+        ...(readyItems as unknown as CloudBoardItem[]),
+      ];
+    } else {
+      board.orders.push({ ...extra, items, readyItems } as never);
+    }
   }
   return changed ? JSON.stringify(board) : answer.body;
 }
@@ -262,18 +289,12 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     else refusedScreens.delete(screenKey(kds));
   };
 
-  const serveLocal = (
-    request: FastifyRequest,
-    reply: FastifyReply,
-    kds: KdsScope,
-    stationId: string | undefined,
-    licenceLock: 'expired' | null
-  ) => {
-    // kds-web asks by the station's UUID, but a local row carries the station CODE (as the cloud's
-    // items do). A UUID has to be mapped to the code the rows carry. Unmapped (no board of that
-    // station was answered by the cloud since this process started) it must NOT filter: an empty
-    // board in a kitchen is the worst answer, so every routed local item is shown and the answer
-    // says so.
+  // kds-web asks by the station's UUID, but a local row carries the station CODE (as the cloud's
+  // items do). A UUID has to be mapped to the code the rows carry. Unmapped (no board of that
+  // station was answered by the cloud since this process started) it must NOT filter: an empty
+  // board in a kitchen is the worst answer, so every routed local item is shown and the answer
+  // says so.
+  const resolveStation = (stationId: string | undefined) => {
     let keys: string[] | undefined;
     let code: string | undefined;
     let stationFilter: 'none' | 'applied' | 'unresolved' = 'none';
@@ -288,11 +309,24 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         stationFilter = 'applied';
       } else {
         stationFilter = 'unresolved';
-        request.log.warn?.(
-          { stationId },
-          'Local KDS board: station id is not known here yet, showing every routed item'
-        );
       }
+    }
+    return { keys, code, stationFilter };
+  };
+
+  const serveLocal = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    kds: KdsScope,
+    stationId: string | undefined,
+    licenceLock: 'expired' | null
+  ) => {
+    const { keys, code, stationFilter } = resolveStation(stationId);
+    if (stationFilter === 'unresolved') {
+      request.log.warn?.(
+        { stationId },
+        'Local KDS board: station id is not known here yet, showing every routed item'
+      );
     }
     const board = deps.service.board(kds, { stationId: keys, mirrorKey: stationId ?? '' });
     return reply.header('x-kds-source', 'local').send({
@@ -320,14 +354,29 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     reply: FastifyReply,
     kds: KdsScope,
     answer: CloudBoardAnswer,
-    source: 'cloud' | 'cloud-stale'
+    source: 'cloud' | 'cloud-stale',
+    station: string | undefined
   ) => {
     if (answer.contentType) reply.header('content-type', answer.contentType);
+    let held: ReturnType<LocalKdsService['heldOrders']> = [];
+    try {
+      held = deps.service.heldOrders(kds, {
+        stationId: resolveStation(station).keys,
+        mirrorKey: station ?? '',
+      });
+    } catch {
+      // The extras are a courtesy on top of the cloud's own board: never a reason to fail it.
+    }
     return reply
       .header('x-kds-source', source)
       .status(answer.status)
       .send(
-        overlayPendingBumps(answer, deps.service.pendingItems(kds), deps.service.failedItems(kds))
+        overlayPendingBumps(
+          answer,
+          deps.service.pendingItems(kds),
+          deps.service.failedItems(kds),
+          held
+        )
       );
   };
 
@@ -376,7 +425,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       if (selector.source() === 'local') return serveLocal(request, reply, kds, station, null);
       const hit = lastGoodBoard.get(cacheKey);
       if (hit && now() - hit.at <= staleBoardMs) {
-        return sendCloudBoard(reply, kds, hit.answer, 'cloud-stale');
+        return sendCloudBoard(reply, kds, hit.answer, 'cloud-stale', station);
       }
       return reply.status(503).header('retry-after', String(RETRY_AFTER_SECONDS)).send({
         statusCode: 503,
@@ -414,7 +463,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         if (now() - entry.at > staleBoardMs) lastGoodBoard.delete(key);
       }
     }
-    return sendCloudBoard(reply, kds, answer, 'cloud');
+    return sendCloudBoard(reply, kds, answer, 'cloud', station);
   });
 
   scope.patch('/api/backend/kds/items/:itemId/bump', async (request, reply) => {

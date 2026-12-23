@@ -14,7 +14,9 @@
  * 2. Tenant AND location on every statement. The station key is part of the primary key because the
  *    cloud's board is per station: the mirror of one screen is what that screen's board showed.
  * 3. A good answer replaces the key's copy as a whole: an order or item that left the cloud board
- *    leaves the mirror. Only a 200 with a readable `orders` array is written; anything else leaves
+ *    leaves the mirror, EXCEPT an item whose latest kitchen tap is unanswered or was refused (the
+ *    cloud cancelled it while the gateway was offline): it stays, marked off-board in item_json, for
+ *    MIRROR_HELD_FAILURE_HOURS after the tap, so the kitchen sees the tap did not take. Only a 200 with a readable `orders` array is written; anything else leaves
  *    the previous copy and its `last_synced_at` alone (an old time is the honest "not live since").
  * 4. Bounded. Finished items past MIRROR_FINISHED_RETENTION and whole copies not refreshed for
  *    MIRROR_MAX_AGE are deleted on every write, a bounded batch at a time; reading hides them even
@@ -31,6 +33,14 @@ import type Database from 'better-sqlite3';
 export const MIRROR_MAX_AGE_HOURS = 12;
 /** A finished (ready) item stays in the table this long, then it is deleted on the next write. */
 export const MIRROR_FINISHED_RETENTION_MINUTES = 15;
+/**
+ * An item the cloud board no longer lists stays in the copy while the LATEST bump the kitchen
+ * tapped on it is unanswered or was refused (an item cancelled in the cloud while the gateway was
+ * offline), for this long after the tap. There is no acknowledge call: the bound is the way out.
+ */
+export const MIRROR_HELD_FAILURE_HOURS = MIRROR_MAX_AGE_HOURS;
+/** Marks such a kept row inside item_json (no schema change): it is not on the cloud board. */
+export const OFF_BOARD_KEY = 'offBoard';
 /** Caps on one board answer, so a hostile or broken answer cannot grow the table without bound. */
 export const MIRROR_MAX_ORDERS_PER_BOARD = 300;
 export const MIRROR_MAX_ITEMS_PER_BOARD = 2000;
@@ -72,6 +82,26 @@ function modifiers(v: unknown): Array<Record<string, unknown>> {
       priceDeltaMinor: Number(m?.priceDeltaMinor ?? 0),
     }));
 }
+
+/**
+ * SQL condition (one `?` = the oldest tap that still counts) on a mirror item row aliased `a`: no
+ * local row, and its latest logged bump is unanswered, held, refused, dead-lettered or ignored.
+ * The unanswered case matters too: a board can replace the copy before the refusal arrives.
+ */
+const heldBumpSql = (a: string) => `
+  NOT EXISTS (SELECT 1 FROM local_kds_items lk
+               WHERE lk.tenant_id = ${a}.tenant_id AND lk.item_id = ${a}.item_id)
+  AND EXISTS (SELECT 1 FROM kds_bump_log b
+               WHERE b.tenant_id = ${a}.tenant_id AND b.location_id = ${a}.location_id
+                 AND b.item_id = ${a}.item_id AND b.occurred_at >= ?
+                 AND b.new_revision = (SELECT MAX(x.new_revision) FROM kds_bump_log x
+                                        WHERE x.tenant_id = b.tenant_id AND x.item_id = b.item_id)
+                 AND (b.sync_result IS NULL OR b.sync_result LIKE 'held:%'
+                      OR b.sync_result LIKE 'rejected:%' OR b.sync_result LIKE 'dead_lettered:%'
+                      OR b.sync_result LIKE 'delivered:transition_not_allowed%'))`;
+
+const heldSince = (nowIso: string): string =>
+  new Date(Date.parse(nowIso) - MIRROR_HELD_FAILURE_HOURS * 3_600_000).toISOString();
 
 interface OrderRow {
   id: string;
@@ -181,13 +211,6 @@ export function writeCloudBoard(
         upsertOrder.run(tenantId, locationId, stationKey, o.id, o.json);
     }
     const keepOrders = new Set(orderRows.map((o) => o.id));
-    const dropOrder = db.prepare(
-      `DELETE FROM kds_cloud_mirror_orders
-       WHERE tenant_id = ? AND location_id = ? AND station_key = ? AND order_id = ?`
-    );
-    for (const id of haveOrders.keys()) {
-      if (!keepOrders.has(id)) dropOrder.run(tenantId, locationId, stationKey, id);
-    }
 
     const haveItems = new Map(
       (
@@ -246,12 +269,47 @@ export function writeCloudBoard(
       );
     }
     const keepItems = new Set(itemRows.map((i) => i.id));
+    // Items this answer no longer lists but whose latest tap is still open or was refused (the
+    // cloud cancelled them while the gateway was offline): kept, marked off-board, with their
+    // order (its row is already stored). The kitchen must see that its tap did not take.
+    const held = db
+      .prepare(
+        `SELECT i.item_id FROM kds_cloud_mirror_items i
+         WHERE i.tenant_id = ? AND i.location_id = ? AND i.station_key = ? AND ${heldBumpSql('i')}`
+      )
+      .all(tenantId, locationId, stationKey, heldSince(nowIso)) as Array<{ item_id: string }>;
+    for (const { item_id } of held) {
+      const old = haveItems.get(item_id);
+      if (!old || keepItems.has(item_id)) continue;
+      keepItems.add(item_id);
+      keepOrders.add(old.order_id);
+      const json = JSON.parse(old.item_json) as Record<string, unknown>;
+      if (json[OFF_BOARD_KEY] !== true) {
+        db.prepare(
+          `UPDATE kds_cloud_mirror_items SET item_json = ?
+           WHERE tenant_id = ? AND location_id = ? AND station_key = ? AND item_id = ?`
+        ).run(
+          JSON.stringify({ ...json, [OFF_BOARD_KEY]: true }),
+          tenantId,
+          locationId,
+          stationKey,
+          item_id
+        );
+      }
+    }
     const dropItem = db.prepare(
       `DELETE FROM kds_cloud_mirror_items
        WHERE tenant_id = ? AND location_id = ? AND station_key = ? AND item_id = ?`
     );
     for (const id of haveItems.keys()) {
       if (!keepItems.has(id)) dropItem.run(tenantId, locationId, stationKey, id);
+    }
+    const dropOrder = db.prepare(
+      `DELETE FROM kds_cloud_mirror_orders
+       WHERE tenant_id = ? AND location_id = ? AND station_key = ? AND order_id = ?`
+    );
+    for (const id of haveOrders.keys()) {
+      if (!keepOrders.has(id)) dropOrder.run(tenantId, locationId, stationKey, id);
     }
 
     db.prepare(
@@ -422,6 +480,7 @@ export function isMirroredItem(
            AND NOT EXISTS (SELECT 1 FROM local_kds_items k
                             WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
                               AND k.item_id = i.item_id)
+           AND COALESCE(json_extract(i.item_json, '$.${OFF_BOARD_KEY}'), 0) = 0
          LIMIT 1`
       )
       .get(scope.tenantId, scope.locationId, itemId, oldest) !== undefined

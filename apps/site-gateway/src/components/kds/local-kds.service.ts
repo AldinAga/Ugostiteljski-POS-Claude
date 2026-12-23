@@ -25,7 +25,9 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import { clampOccurredAt } from '../../licensing/trusted-clock.js';
 import {
+  MIRROR_HELD_FAILURE_HOURS,
   MIRROR_MAX_AGE_HOURS,
+  OFF_BOARD_KEY,
   forgetCloudBoard,
   isMirroredItem,
   readMirror,
@@ -721,7 +723,8 @@ export class LocalKdsService {
            WHERE i.tenant_id = ? AND i.location_id = ? AND i.item_id = ? AND s.last_synced_at >= ?
              AND NOT EXISTS (SELECT 1 FROM local_kds_items k
                               WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
-                                AND k.item_id = i.item_id)`
+                                AND k.item_id = i.item_id)
+             AND COALESCE(json_extract(i.item_json, '$.${OFF_BOARD_KEY}'), 0) = 0`
         )
         .all(scope.tenantId, scope.locationId, itemId, oldest) as Array<{
         order_id: string;
@@ -795,6 +798,8 @@ export class LocalKdsService {
       stationId?: string | string[] | null;
       /** The board's `stationId` query as the screen sent it ('' = none): which cloud copy to add. */
       mirrorKey?: string;
+      /** Only the items HELD for a refused tap (see heldOrders), not the whole board. */
+      heldOnly?: boolean;
     } = {}
   ): LocalBoard {
     const stationKeys = [options.stationId ?? []].flat().filter(Boolean) as string[];
@@ -802,6 +807,7 @@ export class LocalKdsService {
     const now = this.now();
     const nowMs = now.getTime();
     const readyAfter = new Date(nowMs - READY_WINDOW_SECONDS * 1000).toISOString();
+    const heldSince = new Date(nowMs - MIRROR_HELD_FAILURE_HOURS * 3_600_000).toISOString();
 
     // The order's payment state is deliberately absent from this query (V3): a paid order is on
     // the board as long as its items are. Voided items are out.
@@ -812,6 +818,12 @@ export class LocalKdsService {
                 (SELECT b.sync_result FROM kds_bump_log b
                   WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
                   ORDER BY b.new_revision DESC LIMIT 1) AS last_sync_result,
+                (SELECT b.to_status FROM kds_bump_log b
+                  WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
+                  ORDER BY b.new_revision DESC LIMIT 1) AS last_to_status,
+                (SELECT b.occurred_at FROM kds_bump_log b
+                  WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
+                  ORDER BY b.new_revision DESC LIMIT 1) AS last_occurred_at,
                 oi.product_name, oi.quantity, oi.note AS item_note, oi.modifiers_json,
                 o.type AS order_type, o.guest_count, o.table_id, o.note AS order_note,
                 o.local_sequence
@@ -820,17 +832,34 @@ export class LocalKdsService {
          JOIN local_orders o ON o.id = k.local_order_id
               AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
          WHERE k.tenant_id = ? AND k.location_id = ?
-           AND k.status IN ('queued', 'preparing', 'ready')
            AND oi.status <> 'voided'
-           AND (k.status <> 'ready' OR k.ready_at >= ?)
+           AND ((k.status IN ('queued', 'preparing', 'ready')
+                 AND (k.status <> 'ready' OR k.ready_at >= ?))
+                -- Cancelled in the cloud (by its snapshot) after the kitchen tapped it, and that tap
+                -- was refused: the kitchen must still see it, flagged, until the hold runs out.
+                OR (k.status = 'cancelled'
+                    AND EXISTS (SELECT 1 FROM kds_bump_log b
+                                 WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
+                                   AND b.occurred_at >= ?
+                                   AND b.new_revision = (SELECT MAX(x.new_revision) FROM kds_bump_log x
+                                                          WHERE x.tenant_id = b.tenant_id
+                                                            AND x.item_id = b.item_id)
+                                   AND (b.sync_result LIKE 'rejected:%'
+                                        OR b.sync_result LIKE 'dead_lettered:%'))))
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
-      .all(scope.tenantId, scope.locationId, readyAfter) as BoardRow[];
+      .all(scope.tenantId, scope.locationId, readyAfter, heldSince) as BoardRow[];
 
     let unroutedCount = 0;
     let otherStationCount = 0;
     const orders = new Map<string, LocalBoardOrder>();
     for (const r of rows) {
+      const held = r.status === 'cancelled';
+      if (options.heldOnly && !held) continue;
+      // What the kitchen did with a held item is its last tap; the row itself says only "cancelled".
+      const kitchenStatus = held
+        ? ((r.last_to_status as 'preparing' | 'ready' | null) ?? 'preparing')
+        : r.status;
       // An item the till sent WITHOUT a station (null or empty) must never vanish from the kitchen:
       // it is on EVERY station's board, flagged `unrouted`, with kitchenStation null (kds-web's
       // BoardItem allows null and ignores the extra flag). Any screen can finish it.
@@ -874,7 +903,7 @@ export class LocalKdsService {
         variantName: null,
         quantity: r.quantity,
         // kds-web calls a not-yet-started item `sent`.
-        status: r.status === 'queued' ? 'sent' : (r.status as 'preparing' | 'ready'),
+        status: kitchenStatus === 'queued' ? 'sent' : (kitchenStatus as 'preparing' | 'ready'),
         kitchenStation: r.station_id || null,
         unrouted,
         note: r.item_note,
@@ -892,8 +921,12 @@ export class LocalKdsService {
         syncFailedReason: syncFailed,
         revision: r.local_revision,
       };
-      if (r.status === 'ready') {
-        order.readyItems.push({ ...item, status: 'ready', readyAt: r.ready_at });
+      if (kitchenStatus === 'ready') {
+        order.readyItems.push({
+          ...item,
+          status: 'ready',
+          readyAt: r.ready_at ?? r.last_occurred_at,
+        });
       } else {
         order.items.push(item);
       }
@@ -907,6 +940,8 @@ export class LocalKdsService {
     });
     const overlays = this.mirrorOverlays(scope);
     for (const m of mirror.items) {
+      const offBoard = m.item[OFF_BOARD_KEY] === true;
+      if (options.heldOnly && !offBoard) continue;
       let order = orders.get(m.orderId);
       if (!order) {
         const o = m.order;
@@ -938,7 +973,10 @@ export class LocalKdsService {
       const ahead =
         overlay?.pending !== undefined && RANK[overlay.pending.status] > mirrorRank(m.status);
       const refused =
-        overlay?.failed !== undefined && RANK[overlay.failed.status] > mirrorRank(m.status)
+        // An item the cloud board no longer lists (cancelled there) is flagged whatever its copy
+        // says: the cloud will never hear the tap, and there is no newer cloud status to defer to.
+        overlay?.failed !== undefined &&
+        (offBoard || RANK[overlay.failed.status] > mirrorRank(m.status))
           ? overlay.failed
           : null;
       const shownStatus: MirrorItemStatus = ahead ? overlay!.pending!.status : m.status;
@@ -996,6 +1034,19 @@ export class LocalKdsService {
     };
   }
 
+  /**
+   * Only the items the board holds for a refused tap (an item the cloud cancelled, see
+   * MIRROR_HELD_FAILURE_HOURS): the extras a CLOUD board does not list. The route lays them over
+   * the cloud's answer so they do not vanish while the cloud is up. There is no acknowledge call;
+   * an item leaves when its hold runs out.
+   */
+  heldOrders(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
+    options: { stationId?: string | string[] | null; mirrorKey?: string } = {}
+  ): LocalBoardOrder[] {
+    return this.board(scope, { ...options, heldOnly: true }).orders;
+  }
+
   /** Records the cloud's board answer for this screen. False = not a board, nothing written. */
   mirrorCloudBoard(
     scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
@@ -1024,6 +1075,8 @@ interface BoardRow {
   local_revision: number;
   pending_sync: number;
   last_sync_result: string | null;
+  last_to_status: string | null;
+  last_occurred_at: string | null;
   sent_at: string;
   ready_at: string | null;
   product_name: string;
