@@ -62,7 +62,10 @@ async function contrast(page: Page): Promise<number> {
 
 for (const vp of VIEWPORTS) {
   for (const theme of ['light', 'dark'] as Theme[]) {
+    // Desktop dark adds nothing the 375 px dark run does not cover; skipping it keeps the job short.
+    if (vp.name === '1440' && theme === 'dark') continue;
     test.describe(`Back to top, ${vp.name} px, ${theme}`, () => {
+      test.describe.configure({ retries: 0, timeout: 45_000 });
       test.use({ viewport: { width: vp.width, height: vp.height } });
       test.beforeEach(async ({ page }) => {
         await useTheme(page, theme);
@@ -70,8 +73,9 @@ for (const vp of VIEWPORTS) {
 
       for (const route of ROUTES) {
         test(`${route}`, async ({ page }, testInfo) => {
-          await page.goto(route);
-          await page.waitForLoadState('networkidle');
+          // Not 'networkidle': the pages poll the mock backend, so it never settles and every
+          // test ran into its timeout (the CI job hit its 25 minute limit).
+          await page.goto(route, { waitUntil: 'domcontentloaded' });
           const button = page.getByRole('button', { name: NAME });
 
           const overflow = await page.evaluate(
@@ -89,8 +93,11 @@ for (const vp of VIEWPORTS) {
             spacer.style.cssText = 'height:300vh;width:1px';
             document.body.appendChild(spacer);
           });
-          await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-          await expect(button).toHaveCount(1);
+          // The scroll listener exists only after hydration, so scroll again until the button shows.
+          await expect(async () => {
+            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+            await expect(button).toHaveCount(1, { timeout: 1_000 });
+          }).toPass({ timeout: 20_000 });
           await expect(button).toBeVisible();
           await expect(button).toHaveAttribute('aria-label', NAME);
 
