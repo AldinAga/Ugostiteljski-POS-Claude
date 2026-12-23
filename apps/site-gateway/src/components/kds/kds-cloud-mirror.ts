@@ -421,6 +421,10 @@ export function readMirror(
         AND o.station_key = i.station_key AND o.order_id = i.order_id
        WHERE i.tenant_id = ? AND i.location_id = ? AND i.station_key = ?
          AND (i.status <> 'ready' OR i.ready_at >= ?)
+         AND (json_extract(i.item_json, '$.${OFF_BOARD_KEY}') IS NOT 1
+              OR EXISTS (SELECT 1 FROM kds_bump_log b
+                          WHERE b.tenant_id = i.tenant_id AND b.location_id = i.location_id
+                            AND b.item_id = i.item_id AND b.occurred_at >= ?))
          AND NOT EXISTS (SELECT 1 FROM local_kds_items k
                           WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
                             AND k.item_id = i.item_id)
@@ -430,7 +434,9 @@ export function readMirror(
                             AND lo.tenant_id = i.tenant_id AND lo.location_id = i.location_id)
        ORDER BY i.sent_at ASC, i.item_id ASC`
     )
-    .all(tenantId, locationId, stationKey, window.readyAfterIso) as Array<{
+    // A refused/cancelled copy is held only 12 h after the tap (#442); checked on read too, because
+    // with the cloud down no board write ever re-applies the limit.
+    .all(tenantId, locationId, stationKey, window.readyAfterIso, heldSince(window.nowIso)) as Array<{
     item_id: string;
     order_id: string;
     status: MirrorItemStatus;

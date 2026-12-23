@@ -370,6 +370,18 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       expect(shown(await get(), ITEM_A)).toBeUndefined();
     });
 
+    it('the 12 h bound also holds on READ: the cloud stays down after the last board write', async () => {
+      await refusedMirroredBump(); // tap at T0
+      board = { orders: [cloudOrder([cloudItem(ITEM_B)])] }; // the cloud cancelled A
+      clock = T0 + 6 * HOUR;
+      goOnline();
+      expect(shown(await get(), ITEM_A)).toMatchObject({ offBoard: true }); // last write, A kept
+      goOffline();
+      clock = T0 + 12 * HOUR + 60_000; // the copy (written at 6 h) is still fresh; the hold is over
+      expect(shown(await get(), ITEM_A)).toBeUndefined();
+      expect(shown(await get(), ITEM_B)).toBeDefined();
+    });
+
     it('control: a bump the cloud ACCEPTED does not keep an item the board no longer lists', async () => {
       board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
       await get();
