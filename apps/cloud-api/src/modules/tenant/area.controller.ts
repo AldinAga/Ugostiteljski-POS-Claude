@@ -50,7 +50,6 @@ export class AreaController {
 
   @Get(':id')
   @AllowLapsedLicence()
-  @AllowBlockedLicence()
   @RequirePermission('venue.view')
   @ApiOperation({ summary: 'Get area by ID' })
   @ApiResponse({ status: 200, description: 'Area found' })
