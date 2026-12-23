@@ -9,6 +9,8 @@ interface OrderCardProps {
   order: BoardOrder;
 }
 
+const MIRROR_LOCK_TEXT = 'Dok nema veze sa oblakom ova stavka se ne može menjati.';
+
 function nextBump(status: BoardItem['status']): BumpTarget | null {
   if (status === 'sent') return 'preparing';
   if (status === 'preparing') return 'ready';
@@ -89,9 +91,11 @@ const ItemRow = memo(
     const isBumping = useKDSStore((s) => s.bumpingIds.includes(item.id));
     const target = nextBump(item.status);
     const ready = item.status === 'ready';
+    // A mirrored item cannot be bumped while the board is the gateway's local copy.
+    const mirrorLocked = useKDSStore((s) => s.boardSource === 'local') && item.mirrored === true;
 
     const onBump = () => {
-      if (!target || isBumping) return;
+      if (!target || isBumping || mirrorLocked) return;
       void bumpItem(orderId, item.id, target);
     };
 
@@ -139,11 +143,14 @@ const ItemRow = memo(
           <button
             className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
             onClick={onBump}
-            disabled={!target || isBumping}
+            disabled={!target || isBumping || mirrorLocked}
+            aria-disabled={mirrorLocked || undefined}
+            title={mirrorLocked ? MIRROR_LOCK_TEXT : undefined}
             aria-label={
-              ready
+              (ready
                 ? `Stavka gotova: ${item.productName}`
-                : `${bumpLabel(item.status)} stavku ${item.productName}`
+                : `${bumpLabel(item.status)} stavku ${item.productName}`) +
+              (mirrorLocked ? `. ${MIRROR_LOCK_TEXT}` : '')
             }
           >
             {isBumping ? '…' : ready ? '✓' : bumpLabel(item.status)}

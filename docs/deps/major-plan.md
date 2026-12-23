@@ -78,9 +78,10 @@ function`). It must move to 7.1.1, and `eslint-plugin-react-refresh` to 0.5.8 (i
 ## Expo SDK upgrade (owner-mobile)
 
 This one has a deadline: before the owner app's first store release (see the exception in
-`docs/security/audit-exceptions.md`). It must remove both allowlist rows: CVE-2026-144291 (glob 7) and
-CVE-2026-124078 (plist 3.1.1 through `xcode > simple-plist`; whether the new SDK's toolchain still pulls
-plist below 5.0.1 is not checked, so run `pnpm audit --prod` with the allowlist emptied after the upgrade).
+`docs/security/audit-exceptions.md`). It must remove the allowlist row CVE-2026-124078 (plist 3.1.1 through
+`xcode > simple-plist`; whether the new SDK's toolchain still pulls plist below 5.0.1 is not checked, so run
+`pnpm audit --prod` with the allowlist emptied after the upgrade). The glob row (CVE-2026-144291) is already
+gone: GitHub narrowed that advisory on 2026-12-21 to glob 14.0.0 through 14.0.5 only.
 
 - Needs: SDK 51 to the SDK that is current when it starts (the target is not chosen here). The Expo CLI
   moves off glob 7 with it. What breaks is unmeasured: `react-native`, `metro` and every native Expo

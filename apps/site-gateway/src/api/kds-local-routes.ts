@@ -221,6 +221,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
   // Copies a good cloud board into the gateway's SQLite (kds-cloud-mirror.ts) so the local board can
   // show it when the cloud is gone. The key is the query as the screen sent it, so the copy is what
   // THAT screen saw. A failure here must never fail or delay the board the screen is waiting for.
+  const notBoardWarnedAt = new Map<string, number>();
   const mirrorBoard = (
     request: FastifyRequest,
     kds: KdsScope,
@@ -236,7 +237,18 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         return;
       }
       if (answer.status !== 200) return;
-      deps.service.mirrorCloudBoard(kds, station ?? '', answer.body);
+      if (!deps.service.mirrorCloudBoard(kds, station ?? '', answer.body)) {
+        // A 200 that is not a board is ignored, and the copy stays as it was. Say so (once a minute
+        // per screen) so an empty mirror can be told apart from a body the parser could not read.
+        const key = screenKey(kds);
+        if (now() - (notBoardWarnedAt.get(key) ?? -Infinity) >= 60_000) {
+          notBoardWarnedAt.set(key, now());
+          request.log.warn?.(
+            { status: answer.status, bytes: answer.body.length, station },
+            'KDS mirror: the cloud answered 200 but not with a board (no "orders" array); copy left as it was'
+          );
+        }
+      }
     } catch (err) {
       request.log.warn?.({ err }, 'Could not mirror the cloud KDS board');
     }

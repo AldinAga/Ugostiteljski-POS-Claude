@@ -1201,6 +1201,51 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(JSON.stringify(body)).not.toContain('Petar'); // no guest data from the answer
     });
 
+    it('live probe: 2 orders / 4 items still open since yesterday survive the outage (state AND rows)', async () => {
+      // A kitchen ticket nobody bumped is still on the cloud board a day later; the copy of it was
+      // cut by sent_at, which left a synced-but-empty mirror: "Nema aktivnih narudžbi".
+      const STATION = '/api/backend/kds/board?stationId=2943fda2-625d-4c51-9b03-6bdd2dd53587';
+      // 37 h before the test clock (2026-12-22T10:00Z): past the old 12 h cut and past a day, so a
+      // boundary value cannot let an age cut through. (22:00 the evening before was exactly 12 h.)
+      const SENT = '2026-12-20T21:00:00.000Z';
+      const old = (id: string, status = 'sent') => ({ ...cloudItem(id, status), sentAt: SENT });
+      cloud.board = {
+        orders: [
+          { ...cloudOrder('qr-1', 61, [old('a'), old('b')]), openedAt: SENT },
+          { ...cloudOrder('qr-2', 62, [old('c'), old('d')]), openedAt: SENT },
+        ],
+      };
+      expect((await get(STATION)).headers['x-kds-source']).toBe('cloud');
+
+      const local = await cloudGoesDown(STATION);
+      expect(local.headers['x-kds-source']).toBe('local');
+      const mirrored = local.json().orders.filter((o: any) => o.mirrored);
+      expect(mirrored.map((o: any) => o.orderNumber).sort()).toEqual([61, 62]);
+      expect(mirrored.flatMap((o: any) => o.items)).toHaveLength(4);
+    });
+
+    it('an item sent through the gateway and still open 25 h later stays on the local board once, from the local row', async () => {
+      // item-1 (grill) was sent at 10:00 on the 22nd by the till behind this gateway. The cloud board
+      // lists it too (it syncs), and nobody bumped it. The local row used to be cut at 12 h, and the
+      // mirror copy of it is left out because a local row exists: the item was on neither.
+      cloud.board = {
+        orders: [cloudOrder('order-1', 60, [{ ...cloudItem('item-1'), sentAt: nowIso }])],
+      };
+      nowIso = '2026-12-23T09:00:00.000Z';
+      expect((await get(BOARD)).headers['x-kds-source']).toBe('cloud'); // a fresh copy, 23 h on
+
+      nowIso = '2026-12-23T11:00:00.000Z'; // 25 h after the send
+      const local = await cloudGoesDown();
+      expect(local.headers['x-kds-source']).toBe('local');
+      const shown = local
+        .json()
+        .orders.flatMap((o: any) => o.items)
+        .filter((i: any) => i.id === 'item-1');
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).toMatchObject({ status: 'sent', elapsedSeconds: 25 * 3600, slaState: 'ok' });
+      expect(shown[0].mirrored).toBeUndefined();
+    });
+
     it('the probe in local mode mirrors too, so the copy follows a cloud that is back before the screen switches', async () => {
       await cloudGoesDown(); // mirrorEmpty so far for the grill board; order-1 is local
       cloud.board = { orders: qrBoard() };
