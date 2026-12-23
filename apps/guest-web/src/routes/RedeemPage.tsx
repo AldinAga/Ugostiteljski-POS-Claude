@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
 import { Logo } from '@/components';
+import { UnavailableNotice } from '@/components/UnavailableNotice';
+import { isServiceUnavailable } from '@/api/unavailable';
 import { useT } from '@/i18n';
 import { useSessionStore, type GuestSession } from '@/stores/session';
 
@@ -20,6 +22,9 @@ export function RedeemPage() {
     'redeem.invalid' | 'redeem.tableUnavailable' | 'redeem.failed' | null
   >(null);
 
+  // Licence blocked / never activated / module off: a retry cannot help, so say so instead of 'scan failed'.
+  const [unavailable, setUnavailable] = useState(false);
+
   useEffect(() => {
     if (!token) {
       setError('redeem.invalid');
@@ -36,12 +41,15 @@ export function RedeemPage() {
       .catch((err) => {
         if (cancelled) return;
         const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-        setError(status === 404 ? 'redeem.tableUnavailable' : 'redeem.failed');
+        if (isServiceUnavailable(err)) setUnavailable(true);
+        else setError(status === 404 ? 'redeem.tableUnavailable' : 'redeem.failed');
       });
     return () => {
       cancelled = true;
     };
   }, [token, setSession, navigate]);
+
+  if (unavailable) return <UnavailableNotice />;
 
   return (
     <main className="redeem-page">
