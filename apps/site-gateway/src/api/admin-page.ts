@@ -49,6 +49,10 @@ function describeCloudStatus(s) {
         (lic.activationError ? lic.activationError + ' ' : '') + NEXT,
       kind: 'err'
     };
+  } else if (lic && lic.clockWrong) {
+    // Centralni admin answered, so this is not a lost connection: the device clock is the cause.
+    badge = { text: 'Sat uređaja nije tačan', kind: lic.state === 'INVALID' || lic.state === 'EXPIRED' ? 'err' : 'warn' };
+    message = { text: 'Sat uređaja nije tačan, pa Centralni admin odbija zahteve gateway-a. Podesite tačno vreme na uređaju; gateway nastavlja sam čim se sat podesi.', kind: 'err' };
   } else if (lic && lic.state === 'INVALID') {
     badge = { text: 'Zaključan', kind: 'err' };
     message = { text: 'Licenca nije važeća (' + (lic.reason || 'nepoznato') + '), gateway je zaključan. Proverite pretplatu u Upravljanju lokalom.', kind: 'err' };
@@ -78,6 +82,9 @@ function describeCloudStatus(s) {
   if (s.tenantId) details.push(['ID restorana', s.tenantId]);
   details.push(['Način povezivanja', s.source === 'env' ? 'ručno (podešavanja servera)' : s.source === 'admin' ? 'čarobnjak' : '\u2013']);
   if (lic) details.push(['Stanje licence', lic.state + (lic.reason ? ' (' + lic.reason + ')' : '')]);
+  if (lic && lic.clockWrong && typeof lic.clockSkewSeconds === 'number') {
+    details.push(['Odstupanje sata (uređaj minus Centralni admin)', Math.round(lic.clockSkewSeconds / 60) + ' min']);
+  }
   return { badge: badge, message: message, facts: facts, details: details };
 }
 `;

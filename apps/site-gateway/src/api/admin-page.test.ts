@@ -111,6 +111,30 @@ describe('cloud status: honest badge and one next step', () => {
     expect(d.message?.text).toMatch(/zaključan/i);
   });
 
+  it('a wrong device clock says so in Serbian with a fix, and does not claim the connection is down', () => {
+    const d = describeCloudStatus(
+      status({ licence: { ...activated, clockWrong: true, clockSkewSeconds: 600 } })
+    );
+    expect(d.badge).toEqual({ text: 'Sat uređaja nije tačan', kind: 'warn' });
+    expect(d.message?.text).toMatch(/Podesite tačno vreme na uređaju/);
+    expect(d.message?.text).not.toMatch(/nije dostupan|nema veze/i);
+    expect(d.details).toContainEqual(['Odstupanje sata (uređaj minus Centralni admin)', '10 min']);
+  });
+
+  it('a wrong clock never reads as "Povezan", and stays a lock-coloured badge on a locked licence', () => {
+    const d = describeCloudStatus(
+      status({
+        licence: { ...activated, state: 'INVALID', clockWrong: true, clockSkewSeconds: -600 },
+      })
+    );
+    expect(d.badge).toEqual({ text: 'Sat uređaja nije tačan', kind: 'err' });
+  });
+
+  it('without the clock flag the card is unchanged', () => {
+    const d = describeCloudStatus(status({ licence: { ...activated, clockWrong: false } }));
+    expect(d.badge).toEqual({ text: 'Povezan', kind: 'ok' });
+  });
+
   it('an EXPIRED licence is also "Zaključan", never a success badge', () => {
     const d = describeCloudStatus(status({ licence: { ...activated, state: 'EXPIRED' } }));
     expect(d.badge).toEqual({ text: 'Zaključan', kind: 'err' });

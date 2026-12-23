@@ -65,6 +65,13 @@ export interface LicenceSnapshot extends LicenceState {
   lastContactAt: string | null;
   /** Did the last call to Centralni admin get an answer? Null before any call this process. */
   centralAdminReachable: boolean | null;
+  /**
+   * True while the last refused call was a signature refusal that the Center's own Date header
+   * traces to this device's clock. A diagnosis only: it never changes the licence state or the lock.
+   */
+  clockWrong: boolean;
+  /** Device clock minus the Center's, in seconds (positive = the device is ahead); null unless clockWrong. */
+  clockSkewSeconds: number | null;
 }
 
 export type ActivationOutcome = { ok: true } | { ok: false; retryable: boolean; message: string };
@@ -108,6 +115,11 @@ const MSG_UNAVAILABLE =
 const MSG_UNAUTHENTICATED =
   'Centralni admin nije prihvatio potpis gateway-a. Proverite da li sat gateway-a tačno ' +
   'pokazuje vreme (dozvoljeno odstupanje je 5 minuta).';
+const MSG_CLOCK_WRONG =
+  'Sat uređaja nije tačan. Podesite tačno vreme na uređaju; Centralni admin odbija potpisane ' +
+  'zahteve kada sat odstupa više od 5 minuta. Veza sa Centralnim adminom postoji; gateway nastavlja sam čim se sat podesi.';
+/** Below the Center's 5-minute window, so a diagnosis is never made on the edge of it. */
+const CLOCK_WRONG_MIN_SKEW_MS = 4 * 60 * 1000;
 const MSG_REVOKED = 'Instalacija je opozvana u Centralnom adminu.';
 const MSG_REVOKED_UNCONFIRMED =
   'Centralni admin javlja da je instalacija opozvana. Gateway se zaključava tek ako se to ' +
@@ -255,6 +267,8 @@ export class LicenceManager {
   private readonly heartbeatIntervalMs: number;
   private readonly licenceIntervalMs: number;
   private reachable: boolean | null = null;
+  /** Device clock minus the Center's Date at the last skew refusal; null = no clock diagnosis. */
+  private clockSkewMs: number | null = null;
   private activating = false;
   private lastLicenceFetchAt = 0;
   private lastKeySyncAt = 0;
@@ -436,6 +450,8 @@ export class LicenceManager {
       lastRefreshError: record.lastRefreshError,
       lastContactAt: record.lastContactAt,
       centralAdminReachable: this.reachable,
+      clockWrong: this.clockSkewMs !== null,
+      clockSkewSeconds: this.clockSkewMs === null ? null : Math.round(this.clockSkewMs / 1000),
     };
   }
 
@@ -725,7 +741,23 @@ export class LicenceManager {
     }
   }
 
+  /**
+   * Device clock minus the Center's, when this refusal is a signature refusal (401
+   * request_unauthenticated) whose HTTP Date is more than 4 minutes from our own clock; else null.
+   * A missing or unreadable Date proves nothing, so it is null as well.
+   */
+  private clockSkewFromRefusal(err: ParentRefusal): number | null {
+    if (err.status !== 401 || err.code !== 'request_unauthenticated' || !err.serverDate)
+      return null;
+    const server = Date.parse(err.serverDate);
+    if (Number.isNaN(server)) return null;
+    const skew = this.now().getTime() - server;
+    return Math.abs(skew) > CLOCK_WRONG_MIN_SKEW_MS ? skew : null;
+  }
+
   private handleCallError(err: unknown, at: string): void {
+    // Re-derived from this call alone: any other outcome means "no clock diagnosis".
+    this.clockSkewMs = null;
     if (err instanceof ParentRefusal) {
       this.reachable = true;
       if (err.code === 'installation_revoked') {
@@ -761,6 +793,16 @@ export class LicenceManager {
         return;
       }
       this.clearVerdicts();
+      const skewMs = this.clockSkewFromRefusal(err);
+      if (skewMs !== null) {
+        this.clockSkewMs = skewMs;
+        this.store.recordRefresh(at, MSG_CLOCK_WRONG, true);
+        this.logger.warn(
+          { skewSeconds: Math.round(skewMs / 1000) },
+          'Centralni admin refused the signature and its Date shows this device clock is off'
+        );
+        return;
+      }
       const message =
         err.code === 'request_unauthenticated'
           ? MSG_UNAUTHENTICATED
@@ -813,6 +855,7 @@ export class LicenceManager {
     try {
       const answer = await this.client.heartbeat(auth, this.version);
       this.reachable = true;
+      this.clockSkewMs = null;
       this.clearVerdicts();
       const serverTime = normalizeServerTime(answer.serverTime);
       if (serverTime) this.recordServerTime(serverTime);
@@ -855,6 +898,7 @@ export class LicenceManager {
       const held = this.store.getEnvelope()?.payload?.revision ?? null;
       const answer = await this.client.getLicence(auth, held);
       this.reachable = true;
+      this.clockSkewMs = null;
       this.clearVerdicts();
       this.lastLicenceFetchAt = this.now().getTime();
       if (answer.status === 'not_modified') {
