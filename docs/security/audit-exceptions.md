@@ -15,19 +15,18 @@ deprecated but not flagged; the Expo SDK upgrade still retires them (see
 [`../deps/major-plan.md`](../deps/major-plan.md#expo-sdk-upgrade-owner-mobile)). If the advisory is widened
 again, the gate turns red and the row has to come back.
 
-One exception to the December deadline, relayed on 2026-12-21 by the orchestrator session as the owner's
-decision (chat answer "move the deadline to the Expo upgrade"; not confirmed by the owner in this session):
-CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp), added 2026-12-22 after it
-turned the CI gate red on master. The advisory was published 2026-11-06; it reached the gate later.
-Why it is safe to allow: the only path is build tooling (owner-mobile, through expo, `@expo/cli`,
-`@expo/config-plugins`, xcode and `simple-plist`), so it never ships in the app or runs on the server, and
-it parses only the project's own Expo plist files during a build. The bug is uncontrolled recursion in the
-binary plist parser. Why not fix it now: the fix is plist 5, which is ESM-only, while `simple-plist` (latest
-1.3.1; 1.4.0 and 2.0.0-rc.0 still ask for `^3.0.5`) loads it with `require()` and expects the plist 3 API,
-so an override would break `expo prebuild` (not run; read from the package manifests). Deadline: the same
-Expo SDK upgrade, before the owner app's first store release; that upgrade must drop this row too (see
-[`../owner-mobile/expo-upgrade-plan.md`](../owner-mobile/expo-upgrade-plan.md)). Relayed by the orchestrator
-session as the owner's decision; not confirmed by the owner in this session.
+CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp, high, build tooling only) was on this list from
+2026-12-22 and is removed on 2026-12-23 by the scoped override `simple-plist>plist` to `^5.0.1`. It was
+deferred to the Expo SDK upgrade because plist 5 is ESM-only and `simple-plist` (latest 1.3.1) loads it with
+`require()`. That reading was too cautious: on Node 20.19 and newer `require()` can load an ES module that has
+no top-level await, and plist 5 is one. Checked on 2026-12-23 in a scratch project with Node 24: with
+`simple-plist` 1.3.1 and plist 5.2.2 (the version the lockfile now holds), `stringify` and `parse` round-trip
+an object (nested arrays, booleans, dates), a 50-level nested array parses, and files written and read with
+`writeFileSync`, `writeBinaryFileSync` and `readFileSync` come back equal (the binary one starts with `bplist`). The only consumer of plist in the lockfile is `simple-plist`,
+reached through `xcode` and `@expo/config-plugins`. `expo prebuild` itself was not run (no iOS project here),
+so the first prebuild after this change is the real test; if it fails, revert the override and the id goes
+back on `ignoreCves`. Drop the override with the Expo SDK upgrade when `simple-plist` asks for plist 5 itself
+(see [`../owner-mobile/expo-upgrade-plan.md`](../owner-mobile/expo-upgrade-plan.md)).
 
 CVE-2026-133245 (parse5 7.3.0, GHSA-wp8c-jm64-5g84, high, test tooling only) was on this list from 2026-12-22
 and is removed by the `jsdom` 29.1.1 move (admin-web, guest-web, kds-web, pos-web), which brings parse5 8.1.1.
@@ -41,8 +40,9 @@ exception, that no cron pattern may come from user input, stays good practice: e
 string literal in `apps/cloud-worker/src/workers/index.ts`. Owner decision 2026-12-22, relayed by the
 orchestrator session: "Da, izuzetak do bullmq 6", deadline before production.
 
-- Source: `pnpm audit --json` with `pnpm.auditConfig.ignoreCves` emptied, on the lockfile of branch ci/nas-runner.
-- Allowed by CVE: the `ignoreCves` list in the root `package.json`.
+- Source: `pnpm audit --json` on the lockfile of master.
+- Allowed by CVE: nothing. `pnpm.auditConfig.ignoreCves` is gone from the root `package.json`; if a new
+  advisory without a fix turns the gate red, add the block back with the owner's decision and a dated expiry.
 - Allowed by step: the "Audit development dependencies" step in `.github/workflows/ci.yml` runs with
   `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id (the two esbuild rows).
 - Expo toolchain (tar, image-size, zod in `apps/owner-mobile`): fixed with scoped overrides in the root
@@ -58,15 +58,9 @@ orchestrator session: "Da, izuzetak do bullmq 6", deadline before production.
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-23: 1 advisory in production dependencies, plist, only through the Expo build toolchain.
-Measured with `pnpm audit --prod --json` and the allowlist emptied on master `6c35a661` (cron-parser was
-still listed there and went with the bullmq 6 move); it was 77 on 2026-12-09, 61 of them in production
-dependencies. Rows are removed as the upgrades in [`major-upgrades-plan.md`](./major-upgrades-plan.md) land,
-so the table below is the current list.
-
-| Package | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                               |
-| ------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ------------------------------------------------------------------- |
-| plist   | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1   | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser |
+Total on 2026-12-23: 0 advisories in production dependencies and no CVE id on the allowlist. Measured with
+`pnpm audit --prod --json` on this branch; it was 77 on 2026-12-09, 61 of them in production dependencies.
+What is still listed by `pnpm audit` is the development-only advisories without a CVE id below.
 
 ### Development-only advisories without a CVE id (plan, nothing upgraded yet)
 

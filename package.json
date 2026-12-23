@@ -49,6 +49,7 @@
       "rimraf@^5>glob": "^14.0.6",
       "cacache>glob": "^14.0.6",
       "babel-plugin-react-compiler>zod": "^4.6.7",
+      "simple-plist>plist": "^5.0.1",
       "@react-native-community/cli-platform-android>fast-xml-parser": "^5.12.1",
       "@react-native-community/cli-platform-apple>fast-xml-parser": "^5.12.1",
       "@platform/fiscal-rs": "file:vendor/platform/platform-fiscal-rs-0.1.2.tgz",
@@ -105,11 +106,6 @@
       "semver@>=7.0.0 <7.8.6": ">=7.8.6 <8.0.0",
       "semver@>=6.0.0 <6.3.2": ">=6.3.2 <7.0.0",
       "semver@<5.7.3": ">=5.7.3 <6.0.0"
-    },
-    "auditConfig": {
-      "ignoreCves": [
-        "CVE-2026-124078"
-      ]
     },
     "patchedDependencies": {
       "metro@0.80.12": "patches/metro@0.80.12.patch"
