@@ -547,6 +547,69 @@ describe('lokalni broj narudžbe (V2) i neusklađena stavka', () => {
     expect(screen.queryByText(/čeka oblak/)).not.toBeInTheDocument();
   });
 
+  describe('posle povratka veze (vežba ispada, T-019 i T-023)', () => {
+    const announced = () => {
+      const seen: string[][] = [];
+      const on = (e: Event) =>
+        seen.push(
+          (e as CustomEvent<{ incoming: BoardOrder[] }>).detail.incoming.map((o) => o.orderId)
+        );
+      window.addEventListener('kds:board-changed', on);
+      return { seen, stop: () => window.removeEventListener('kds:board-changed', on) };
+    };
+
+    it('an order already shown as L-3 is not announced again under its cloud number', () => {
+      const local = order('local-3', [item('i1', 'sent'), item('i2', 'sent')], {
+        orderNumber: 'L-3',
+        orderNumberPending: true,
+        localOnly: true,
+      });
+      useKDSStore.getState().setBoard(board(local));
+      const { seen, stop } = announced();
+
+      // The cloud's board: same items, the order now has its own id and number.
+      useKDSStore
+        .getState()
+        .setBoard(
+          board(order('cloud-4', [item('i1', 'sent'), item('i2', 'sent')], { orderNumber: '4' }))
+        );
+      stop();
+      expect(seen.flat()).not.toContain('cloud-4');
+    });
+
+    it('a genuinely new order (new items) is still announced', () => {
+      useKDSStore.getState().setBoard(board(order('o-a', [item('i1', 'sent')])));
+      const { seen, stop } = announced();
+      useKDSStore
+        .getState()
+        .setBoard(board(order('o-a', [item('i1', 'sent')]), order('o-b', [item('i9', 'sent')])));
+      stop();
+      expect(seen.flat()).toEqual(['o-b']);
+    });
+
+    it('a held cancelled item loses "čeka oblak" and the L- number', () => {
+      const held = {
+        ...item('i1', 'sent', {
+          offBoard: true,
+          syncFailed: true,
+          syncFailedReason: 'item_cancelled',
+        }),
+        status: 'cancelled' as const,
+      };
+      useKDSStore
+        .getState()
+        .setBoard(
+          board(
+            order('o-a', [held], { orderNumber: 'L-2', orderNumberPending: true, localOnly: true })
+          )
+        );
+      renderStation();
+      expect(screen.getByText('Jelo i1')).toBeInTheDocument();
+      expect(screen.queryByText(/čeka oblak/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/L-2/)).not.toBeInTheDocument();
+    });
+  });
+
   it('marks an item the cloud has not confirmed with text, not only colour', () => {
     useKDSStore
       .getState()
