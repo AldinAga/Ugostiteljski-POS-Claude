@@ -184,14 +184,6 @@ describe('production worker refuses dev and test settings (names only, never val
       'DATABASE_URL (no host',
     ],
     [
-      'a ?dbname= test database',
-      {
-        DATABASE_URL:
-          'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?dbname=pos_test',
-      },
-      'DATABASE_URL (test database)',
-    ],
-    [
       'a weak ?password= that overrides the URL password',
       {
         DATABASE_URL:
@@ -216,6 +208,34 @@ describe('production worker refuses dev and test settings (names only, never val
         REDIS_PASSWORD: 'An0ther-Strong-Value',
       })
     ).not.toThrow();
+  });
+
+  const GOOD = 'S7rong-Passw0rd-Value';
+  it.each([
+    [
+      'the last duplicate ?host= (localhost last)',
+      `postgresql://u:${GOOD}@db.internal/pos?host=db2.internal&host=localhost`,
+    ],
+    ['a unix socket host in the URL', `postgresql://u:${GOOD}@%2Fvar%2Frun%2Fpostgresql/pos`],
+    ['the socket: URL form', 'socket:/var/run/postgresql?db=pos'],
+  ])('refuses %s', (_label, url) => {
+    expect(() => run({ DATABASE_URL: url })).toThrow(
+      /DATABASE_URL \((local host|unix socket|weak)/
+    );
+  });
+
+  it.each([
+    [
+      'the last duplicate ?host= wins, a real host last',
+      `postgresql://u:${GOOD}@localhost/pos?host=localhost&host=db.internal`,
+    ],
+    ['?hostaddr= is ignored by pg', `postgresql://u:${GOOD}@db.internal/pos?hostaddr=127.0.0.1`],
+    [
+      '?database= is ignored (the path is the database)',
+      `postgresql://u:${GOOD}@db.internal/pos?database=pos_test`,
+    ],
+  ])('accepts %s, as pg does', (_label, url) => {
+    expect(() => run({ DATABASE_URL: url })).not.toThrow();
   });
 
   it('does not print a password or a host from the URL', () => {

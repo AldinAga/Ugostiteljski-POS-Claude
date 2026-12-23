@@ -152,11 +152,6 @@ describe('production refuses weak secrets and a local or test database (names on
       'DATABASE_URL (no host',
     ],
     [
-      'a ?dbname= test database',
-      'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?dbname=pos_test',
-      'DATABASE_URL (test database)',
-    ],
-    [
       'a weak ?password= that overrides the URL password',
       'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?password=short',
       'DATABASE_URL (weak or empty password)',
@@ -190,6 +185,47 @@ describe('production refuses weak secrets and a local or test database (names on
     expect(() =>
       prod({ REDIS_URL: 'redis:///0?host=redis.internal&password=An0ther-Strong-Value' })
     ).not.toThrow();
+  });
+
+  const GOOD = 'S7rong-Passw0rd-Value';
+  it.each([
+    [
+      'the last duplicate ?host= (localhost last)',
+      `postgresql://u:${GOOD}@db.internal/pos?host=db2.internal&host=localhost`,
+    ],
+    ['a unix socket host in the URL', `postgresql://u:${GOOD}@%2Fvar%2Frun%2Fpostgresql/pos`],
+    ['a unix socket in ?host=', `postgresql://u:${GOOD}@db.internal/pos?host=/var/run/postgresql`],
+    ['the socket: URL form', 'socket:/var/run/postgresql?db=pos'],
+    ['the socket path form', '/var/run/postgresql pos'],
+  ])('refuses %s', (_label, url) => {
+    expect(() => prod({ DATABASE_URL: url })).toThrow(
+      /DATABASE_URL \((local host|unix socket|weak)/
+    );
+  });
+
+  it.each([
+    [
+      'the last duplicate ?host= wins, a real host last',
+      `postgresql://u:${GOOD}@localhost/pos?host=localhost&host=db.internal`,
+    ],
+    ['an empty ?host= falls back to the URL host', `postgresql://u:${GOOD}@db.internal/pos?host=`],
+    ['?hostaddr= is ignored by pg', `postgresql://u:${GOOD}@db.internal/pos?hostaddr=127.0.0.1`],
+    [
+      '?database= is ignored (the path is the database)',
+      `postgresql://u:${GOOD}@db.internal/pos?database=pos_test`,
+    ],
+    [
+      '?dbname= is ignored (the path is the database)',
+      `postgresql://u:${GOOD}@db.internal/pos?dbname=pos_test`,
+    ],
+  ])('accepts %s, as pg does', (_label, url) => {
+    expect(() => prod({ DATABASE_URL: url })).not.toThrow();
+  });
+
+  it('judges the database from the path even when a decoy ?database= is real', () => {
+    expect(() =>
+      prod({ DATABASE_URL: `postgresql://u:${GOOD}@db.internal/pos_test?database=pos` })
+    ).toThrow('DATABASE_URL (test database)');
   });
 
   it('does not print a secret, a password or a host', () => {
