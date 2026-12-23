@@ -283,6 +283,9 @@ services:
       PORT: '3000'
       HOSTNAME: 0.0.0.0
       CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      # Staging talks to cloud-api over plain http inside the docker network; without this the
+      # production start gate (apps/admin-web/lib/productionGuard.ts) refuses to start.
+      ADMIN_WEB_ALLOW_INSECURE_STAGING: 'true'
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?set in staging.env}
     healthcheck: &next-health
       test:

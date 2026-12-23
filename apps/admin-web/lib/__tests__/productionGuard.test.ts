@@ -74,6 +74,19 @@ describe('assertProductionConfig', () => {
     expect(m).not.toContain('leak.example.com');
   });
 
+  it.each(['1', 'true', ' TRUE ', 'True'])('staging switch %j is on', (v) => {
+    const env = { ...good, CLOUD_API_INTERNAL_URL: 'http://cloud-api:3000', [STAGING_SWITCH]: v };
+    expect(() => assertProductionConfig(env, () => {})).not.toThrow();
+  });
+
+  it.each(['disabled', 'false', '0', 'no', '', '  ', 'yes', 'on'])(
+    'staging switch %j is off',
+    (v) => {
+      const env = { ...good, CLOUD_API_INTERNAL_URL: 'http://cloud-api:3000', [STAGING_SWITCH]: v };
+      expect(() => assertProductionConfig(env, () => {})).toThrow('CLOUD_API_INTERNAL_URL');
+    }
+  );
+
   it('staging switch allows http/internal, warns, still rejects placeholders', () => {
     const warn = vi.fn();
     const env = {

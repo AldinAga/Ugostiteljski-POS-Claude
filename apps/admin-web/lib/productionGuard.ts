@@ -65,7 +65,8 @@ export function assertProductionConfig(
     (v) => v?.trim().toLowerCase() === 'production'
   );
   if (!prod) return;
-  const staging = isOn(env[STAGING_SWITCH]);
+  // Only an explicit '1' or 'true' enables staging; anything else (disabled, no, typos) is off.
+  const staging = /^(1|true)$/i.test((env[STAGING_SWITCH] ?? '').trim());
   if (staging)
     warn(`[admin-web] ${STAGING_SWITCH} is on: http and internal addresses are allowed.`);
   const problems = productionProblems(env, staging);

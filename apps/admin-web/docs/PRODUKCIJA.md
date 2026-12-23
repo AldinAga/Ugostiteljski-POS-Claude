@@ -58,7 +58,7 @@ Greška se vidi u logu kontejnera (`docker logs`) kao `admin-web refuses to star
 
 ### Staging prekidač
 
-`ADMIN_WEB_ALLOW_INSECURE_STAGING=true` (ili `1`) dopušta `http` i interne adrese (npr. `http://cloud-api:3000`)
+`ADMIN_WEB_ALLOW_INSECURE_STAGING=true` (ili `1`; svaka druga vrednost, uključujući `disabled`, `yes`, `false`, prazno, znači isključeno) dopušta `http` i interne adrese (npr. `http://cloud-api:3000`)
 i upisuje upozorenje u log. Placeholder tajne se i dalje odbijaju. Ne postavljati u produkciji.
 
 ### Rewrite: build ili runtime
