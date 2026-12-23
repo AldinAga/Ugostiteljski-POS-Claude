@@ -7,7 +7,7 @@ import {
   warningLevel,
   type Banner,
 } from '@/lib/licence';
-import { lockedAfterExpiryText } from '@/lib/licenceCapabilities';
+import { lockedAfterGraceText } from '@/lib/licenceCapabilities';
 import { RENEWAL_WARN_DAYS } from '@/lib/licenceScreen';
 import type { LicenceStatus } from '@/types/licence';
 
@@ -36,12 +36,14 @@ export function deadlineFor(status: LicenceStatus, now: Date): Deadline | null {
   if (!date || days === null) return null;
   const label = periodEndLabel(status.state);
   if (status.state === 'EXPIRED') {
-    const ago = days < 0 ? `pre ${-days} ${dayWord(-days)}` : 'danas';
-    return { label, date, countdown: ago, tone: 'danger', after: null };
+    // Calendar days in Belgrade, the same zone as the printed date: 23 h ago can be yesterday.
+    const ago = calendarDaysAgo(iso as string, now);
+    const text = ago > 0 ? `pre ${ago} ${dayWord(ago)}` : 'danas';
+    return { label, date, countdown: text, tone: 'danger', after: null };
   }
   const left = days > 0 ? `još ${days} ${dayWord(days)}` : null;
   if (grace) {
-    return { label, date, countdown: left, tone: 'warn', after: lockedAfterExpiryText() };
+    return { label, date, countdown: left, tone: 'warn', after: lockedAfterGraceText() };
   }
   const level = warningLevel(days);
   const tone =
@@ -51,6 +53,30 @@ export function deadlineFor(status: LicenceStatus, now: Date): Deadline | null {
     date,
     countdown: left,
     tone,
-    after: days > 0 && days <= RENEWAL_WARN_DAYS ? lockedAfterExpiryText() : null,
+    after: days > 0 && days <= RENEWAL_WARN_DAYS ? afterPeriodText(status.graceUntil) : null,
   };
+}
+
+/** After the paid period comes the grace period (everything works), and only then the lock. */
+function afterPeriodText(graceUntil: string | null | undefined): string {
+  const until = formatDate(graceUntil);
+  const grace = `Posle isteka sledi prelazni rok${until ? ` do ${until}` : ''}, u kojem sve i dalje radi.`;
+  return `${grace} ${lockedAfterGraceText()}`;
+}
+
+const BELGRADE_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Belgrade',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const dayIndex = (d: Date) => {
+  const [y, m, day] = BELGRADE_DAY.format(d).split('-').map(Number);
+  return Date.UTC(y, m - 1, day) / 86_400_000;
+};
+
+/** Whole Belgrade calendar days from `iso` to `now`; 0 when the same day or in the future. */
+function calendarDaysAgo(iso: string, now: Date): number {
+  return Math.max(0, dayIndex(now) - dayIndex(new Date(iso)));
 }

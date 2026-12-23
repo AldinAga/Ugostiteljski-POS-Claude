@@ -24,6 +24,7 @@ const EXPIRED_GENUINE: Capability[] = [
   { works: true, text: 'Prikaz i označavanje stavki u kuhinji.' },
   { works: false, text: 'Nove porudžbine i dodavanje stavki.' },
   { works: false, text: 'Izmene jelovnika, cena i podešavanja.' },
+  { works: false, text: 'Izveštaji, analitika, magacin i osoblje.' },
 ];
 
 const BLOCKED: Capability[] = [
@@ -31,6 +32,7 @@ const BLOCKED: Capability[] = [
   { works: false, text: 'Kuhinja i prikaz porudžbina u kuhinji.' },
   { works: false, text: 'Nove porudžbine i dodavanje stavki.' },
   { works: false, text: 'Izmene jelovnika, cena i podešavanja.' },
+  { works: false, text: 'Izveštaji, analitika, magacin i osoblje.' },
 ];
 
 // shortcut: NONE may be a cancelled subscription (till open) or never licensed (all locked);
@@ -38,6 +40,7 @@ const BLOCKED: Capability[] = [
 const NONE: Capability[] = [
   { works: false, text: 'Nove porudžbine i dodavanje stavki.' },
   { works: false, text: 'Izmene jelovnika, cena i podešavanja.' },
+  { works: false, text: 'Izveštaji, analitika, magacin i osoblje.' },
 ];
 
 export function capabilitiesFor(status: LicenceStatus): Capability[] {
@@ -54,10 +57,15 @@ export function capabilitiesFor(status: LicenceStatus): Capability[] {
   }
 }
 
-/** One sentence from the same list as "Šta radi, a šta ne": what a genuine expiry locks. */
-export function lockedAfterExpiryText(): string {
-  const locked = EXPIRED_GENUINE.filter((c) => !c.works).map(
-    (c) => c.text.charAt(0).toLowerCase() + c.text.slice(1).replace(/\.$/, '')
-  );
-  return `Posle isteka je zaključano: ${locked.join('; ')}.`;
+const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1).replace(/\.$/, '');
+
+/**
+ * What stays after the grace period ends, from the same list as "Šta radi, a šta ne". After a
+ * genuine expiry only the @AllowLapsedLicence routes work; every other route is refused
+ * (licence.guard.ts:77-95), so the locked part is "everything else", with the list as examples.
+ */
+export function lockedAfterGraceText(): string {
+  const works = EXPIRED_GENUINE.filter((c) => c.works).map((c) => lower(c.text));
+  const locked = EXPIRED_GENUINE.filter((c) => !c.works).map((c) => lower(c.text));
+  return `Kad prelazni rok istekne, radi samo: ${works.join('; ')}. Sve ostalo je zaključano, među ostalim: ${locked.join('; ')}.`;
 }

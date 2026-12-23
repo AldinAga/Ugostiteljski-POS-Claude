@@ -20,7 +20,8 @@ describe('LicenceDeadline', () => {
   it('VALID within 14 days: date, count and what locks, as text', () => {
     render(<LicenceDeadline status={st({ state: 'VALID', currentPeriodEnd: at(10) })} now={NOW} />);
     expect(text()).toContain('Licenca važi do: 25.06.2030. · još 10 dana');
-    expect(text()).toContain('Posle isteka je zaključano: nove porudžbine');
+    expect(text()).toContain('Posle isteka sledi prelazni rok');
+    expect(text()).toContain('Sve ostalo je zaključano');
   });
 
   it('VALID with a month left: date and count, no lock sentence', () => {
@@ -37,7 +38,8 @@ describe('LicenceDeadline', () => {
       />
     );
     expect(text()).toContain('Prelazni rok traje do: 20.06.2030. · još 5 dana');
-    expect(text()).toContain('Posle isteka je zaključano');
+    expect(text()).toContain('Kad prelazni rok istekne, radi samo');
+    expect(text()).not.toContain('Posle isteka sledi');
   });
 
   it('EXPIRED: how long ago', () => {
@@ -50,9 +52,22 @@ describe('LicenceDeadline', () => {
     expect(text()).toContain('Licenca je istekla: 26.05.2030. · pre 20 dana');
   });
 
-  it('a block renders nothing', () => {
+  it('a block renders nothing, even with a usable date', () => {
     const { container } = render(
-      <LicenceDeadline status={st({ state: 'EXPIRED', reason: 'suspended' })} now={NOW} />
+      <LicenceDeadline
+        status={st({ state: 'EXPIRED', reason: 'suspended', currentPeriodEnd: at(-3) })}
+        now={NOW}
+      />
+    );
+    expect(container.textContent).toBe('');
+  });
+
+  it('no licence renders nothing, even with dates', () => {
+    const { container } = render(
+      <LicenceDeadline
+        status={st({ state: 'NONE', currentPeriodEnd: at(10), graceUntil: at(17) })}
+        now={NOW}
+      />
     );
     expect(container.textContent).toBe('');
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deadlineFor } from '@/lib/licenceDeadline';
-import { lockedAfterExpiryText } from '@/lib/licenceCapabilities';
+import { lockedAfterGraceText } from '@/lib/licenceCapabilities';
 import type { LicenceStatus } from '@/types/licence';
 
 const NOW = new Date('2030-06-15T10:00:00.000Z');
@@ -16,7 +16,7 @@ const st = (o: Record<string, unknown>) =>
     ...o,
   }) as unknown as LicenceStatus;
 
-const AFTER = lockedAfterExpiryText();
+const AFTER = lockedAfterGraceText();
 
 describe('deadlineFor', () => {
   it.each([
@@ -29,17 +29,28 @@ describe('deadlineFor', () => {
     [2, 'još 2 dana', 'warn', true],
     [1, 'još 1 dan', 'danger', true],
   ])('VALID with %i days left', (days, countdown, tone, after) => {
-    const d = deadlineFor(st({ state: 'VALID', currentPeriodEnd: at(days) }), NOW)!;
+    const d = deadlineFor(
+      st({ state: 'VALID', currentPeriodEnd: at(days), graceUntil: at(days + 7) }),
+      NOW
+    )!;
     expect(d.label).toBe('Licenca važi do: ');
     expect(d.countdown).toBe(countdown);
     expect(d.tone).toBe(tone);
-    expect(d.after).toBe(after ? AFTER : null);
+    if (!after) return expect(d.after).toBeNull();
+    // Before anything locks there is a grace period, with its own end date.
+    expect(d.after).toContain('Posle isteka sledi prelazni rok do ');
+    expect(d.after).toContain('u kojem sve i dalje radi');
+    expect(d.after).toContain(AFTER);
+    expect(d.after!.indexOf('prelazni rok')).toBeLessThan(d.after!.indexOf(AFTER));
   });
 
-  it('VALID: the date is the Belgrade date of the period end', () => {
-    expect(deadlineFor(st({ state: 'VALID', currentPeriodEnd: at(14) }), NOW)!.date).toBe(
-      '29.06.2030.'
-    );
+  it('VALID: the date is the Belgrade date of the period end, not the UTC one', () => {
+    // 22:30 UTC on 29 June is 00:30 on 30 June in Belgrade (summer time, UTC+2).
+    const d = deadlineFor(
+      st({ state: 'VALID', currentPeriodEnd: '2030-06-29T22:30:00.000Z' }),
+      NOW
+    )!;
+    expect(d.date).toBe('30.06.2030.');
   });
 
   it('VALID: 25 hours left rounds up to 2 dana (known rounding of daysLeft)', () => {
@@ -83,11 +94,31 @@ describe('deadlineFor', () => {
     expect(d.after).toBeNull();
   });
 
-  it('EXPIRED a few hours ago reads "danas"', () => {
+  it('EXPIRED a few hours ago on the same Belgrade day reads "danas"', () => {
     const d = deadlineFor(
       st({ state: 'EXPIRED', reason: 'expired', currentPeriodEnd: at(0, -3) }),
       NOW
     )!;
+    expect(d.countdown).toBe('danas');
+    expect(d.date).toBe('15.06.2030.');
+  });
+
+  it('EXPIRED 23 hours ago, on yesterday\'s date, never reads "danas"', () => {
+    const d = deadlineFor(
+      st({ state: 'EXPIRED', reason: 'expired', currentPeriodEnd: at(0, -23) }),
+      NOW
+    )!;
+    expect(d.date).toBe('14.06.2030.');
+    expect(d.countdown).toBe('pre 1 dan');
+  });
+
+  it('EXPIRED counts Belgrade calendar days, not UTC ones', () => {
+    // Ended 22:30 UTC on 14 June = 00:30 on 15 June in Belgrade; "now" is 15 June 12:00 there.
+    const d = deadlineFor(
+      st({ state: 'EXPIRED', reason: 'expired', currentPeriodEnd: '2030-06-14T22:30:00.000Z' }),
+      NOW
+    )!;
+    expect(d.date).toBe('15.06.2030.');
     expect(d.countdown).toBe('danas');
   });
 
@@ -97,14 +128,20 @@ describe('deadlineFor', () => {
     ).toBeNull();
   });
 
-  it('NONE and a missing date have no deadline', () => {
-    expect(deadlineFor(st({ state: 'NONE', currentPeriodEnd: null }), NOW)).toBeNull();
+  it('NONE has no deadline even when the server sent dates', () => {
+    expect(
+      deadlineFor(st({ state: 'NONE', currentPeriodEnd: at(10), graceUntil: at(17) }), NOW)
+    ).toBeNull();
+  });
+
+  it('a missing date has no deadline', () => {
     expect(deadlineFor(st({ state: 'VALID', currentPeriodEnd: null }), NOW)).toBeNull();
   });
 
-  it('the lock sentence is built from the "Šta radi, a šta ne" list', () => {
+  it('the lock sentence is built from the "Šta radi, a šta ne" list and covers everything else', () => {
     expect(AFTER).toBe(
-      'Posle isteka je zaključano: nove porudžbine i dodavanje stavki; izmene jelovnika, cena i podešavanja.'
+      'Kad prelazni rok istekne, radi samo: pregled i naplata već otvorenih računa na kasi; prikaz i označavanje stavki u kuhinji. ' +
+        'Sve ostalo je zaključano, među ostalim: nove porudžbine i dodavanje stavki; izmene jelovnika, cena i podešavanja; izveštaji, analitika, magacin i osoblje.'
     );
   });
 });

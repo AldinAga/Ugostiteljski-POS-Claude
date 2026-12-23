@@ -12,24 +12,25 @@ const KDS_OK = 'DA Prikaz i označavanje stavki u kuhinji.';
 const KDS_NO = 'NE Kuhinja i prikaz porudžbina u kuhinji.';
 const NEW = 'NE Nove porudžbine i dodavanje stavki.';
 const EDIT = 'NE Izmene jelovnika, cena i podešavanja.';
+const REPORTS = 'NE Izveštaji, analitika, magacin i osoblje.';
 const ALL = 'DA Kasa, kuhinja i administracija rade u okviru uključenih modula i limita.';
 
 describe('capabilitiesFor (state to items)', () => {
   it.each([
     ['VALID', null, [ALL]],
     ['GRACE', null, [ALL]],
-    ['EXPIRED', 'expired', [TILL, KDS_OK, NEW, EDIT]],
-    ['EXPIRED', 'suspended', [TILL, KDS_NO, NEW, EDIT]],
-    ['EXPIRED', 'revoked', [TILL, KDS_NO, NEW, EDIT]],
-    ['EXPIRED', 'cancelled', [TILL, KDS_NO, NEW, EDIT]],
-    ['EXPIRED', 'unknown', [TILL, KDS_NO, NEW, EDIT]],
-    ['EXPIRED', 'nesto-novo', [TILL, KDS_NO, NEW, EDIT]],
-    ['NONE', null, [NEW, EDIT]],
+    ['EXPIRED', 'expired', [TILL, KDS_OK, NEW, EDIT, REPORTS]],
+    ['EXPIRED', 'suspended', [TILL, KDS_NO, NEW, EDIT, REPORTS]],
+    ['EXPIRED', 'revoked', [TILL, KDS_NO, NEW, EDIT, REPORTS]],
+    ['EXPIRED', 'cancelled', [TILL, KDS_NO, NEW, EDIT, REPORTS]],
+    ['EXPIRED', 'unknown', [TILL, KDS_NO, NEW, EDIT, REPORTS]],
+    ['EXPIRED', 'nesto-novo', [TILL, KDS_NO, NEW, EDIT, REPORTS]],
+    ['NONE', null, [NEW, EDIT, REPORTS]],
   ])('%s / %s', (state, reason, expected) => {
     expect(lines(st(state, reason))).toEqual(expected);
   });
 
   it('an unrecognised state promises nothing', () => {
-    expect(lines(st('WEIRD'))).toEqual([NEW, EDIT]);
+    expect(lines(st('WEIRD'))).toEqual([NEW, EDIT, REPORTS]);
   });
 });
