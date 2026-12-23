@@ -37,6 +37,11 @@ function describeCloudStatus(s) {
   var NEXT = 'Otvorite Upravljanje lokalom \u2192 Povezivanje restorana i kliknite Otvori gateway.';
   var byHand = !!(s.linked && s.source === 'env' && s.canLink);
   var lic = s.licence || null;
+  // A wrong device clock is a diagnosis, not a licence verdict: when the licence is itself locked,
+  // expired or in grace, that verdict keeps the headline and the clock becomes a second sentence.
+  // Only clock_rollback is the clock's own lock, so there the clock leads.
+  var licenceProblem = !!lic && (lic.state === 'EXPIRED' || lic.state === 'GRACE' || (lic.state === 'INVALID' && lic.reason !== 'clock_rollback'));
+  var clockNote = lic && lic.clockWrong ? ' Sat uređaja nije tačan, pa Centralni admin odbija zahteve gateway-a. Podesite tačno vreme na uređaju.' : '';
   var badge;
   var message = null;
   if (s.pendingRestart) {
@@ -49,19 +54,19 @@ function describeCloudStatus(s) {
         (lic.activationError ? lic.activationError + ' ' : '') + NEXT,
       kind: 'err'
     };
-  } else if (lic && lic.clockWrong) {
+  } else if (lic && lic.clockWrong && !licenceProblem) {
     // Centralni admin answered, so this is not a lost connection: the device clock is the cause.
     badge = { text: 'Sat uređaja nije tačan', kind: lic.state === 'INVALID' || lic.state === 'EXPIRED' ? 'err' : 'warn' };
     message = { text: 'Sat uređaja nije tačan, pa Centralni admin odbija zahteve gateway-a. Podesite tačno vreme na uređaju; gateway nastavlja sam čim se sat podesi.', kind: 'err' };
   } else if (lic && lic.state === 'INVALID') {
     badge = { text: 'Zaključan', kind: 'err' };
-    message = { text: 'Licenca nije važeća (' + (lic.reason || 'nepoznato') + '), gateway je zaključan. Proverite pretplatu u Upravljanju lokalom.', kind: 'err' };
+    message = { text: 'Licenca nije važeća (' + (lic.reason || 'nepoznato') + '), gateway je zaključan. Proverite pretplatu u Upravljanju lokalom.' + clockNote, kind: 'err' };
   } else if (lic && lic.state === 'EXPIRED') {
     badge = { text: 'Zaključan', kind: 'err' };
-    message = { text: 'Licenca je istekla, gateway je zaključan. Proverite pretplatu u Upravljanju lokalom.', kind: 'err' };
+    message = { text: 'Licenca je istekla, gateway je zaključan. Proverite pretplatu u Upravljanju lokalom.' + clockNote, kind: 'err' };
   } else if (lic && lic.state === 'GRACE') {
     badge = { text: 'Licenca ističe', kind: 'warn' };
-    message = { text: 'Licenca je istekla, ali gateway još radi u prelaznom periodu. Proverite pretplatu u Upravljanju lokalom.', kind: 'err' };
+    message = { text: 'Licenca je istekla, ali gateway još radi u prelaznom periodu. Proverite pretplatu u Upravljanju lokalom.' + clockNote, kind: 'err' };
   } else if (!lic) {
     badge = { text: 'Licenca nije proverena', kind: 'warn' };
   } else if (!s.employeeAssertionKeyConfigured) {

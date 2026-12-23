@@ -33,6 +33,8 @@ let gwMs: number;
 /** Set to answer the next GET /v1/license with this exact 401 instead of asking the double. */
 let forced401: { body: unknown; date: string | null } | null;
 let clockReads: number;
+/** How many licence GETs the forced 401 answered. */
+let forcedHits: number;
 
 const gwNow = () => {
   clockReads++;
@@ -47,6 +49,7 @@ beforeEach(() => {
   gwMs = realMs;
   forced401 = null;
   clockReads = 0;
+  forcedHits = 0;
   double = new ParentDouble(new Date(realMs));
   double.now = () => new Date(realMs);
 });
@@ -58,6 +61,7 @@ afterEach(() => {
 const fetchImpl = (async (input: any, init?: any) => {
   const url = new URL(String(input));
   if (forced401 && url.pathname === '/v1/license') {
+    forcedHits++;
     const { body, date } = forced401;
     return new Response(JSON.stringify(body), {
       status: 401,
@@ -128,15 +132,25 @@ describe('clock-wrong diagnosis on a signature refusal', () => {
     expect(snap.lastRefreshError).toMatch(/potpis/);
   });
 
-  it('a skew of exactly 4 minutes is not enough; just over it is', async () => {
+  it('a skew the Center would still accept (4:30, inside its 5-minute window) is never blamed on the clock', async () => {
+    const g = await activated();
+    skewGateway(10); // the Center refuses for some other reason ...
+    double.dateHeader = new Date(gwMs - (4 * MIN + 30_000)).toUTCString(); // ... Date says 4:30 off
+    await g.licence.heartbeat();
+    const snap = g.licence.evaluate();
+    expect(snap.clockWrong).toBe(false);
+    expect(snap.lastRefreshError).not.toMatch(CLOCK_WRONG);
+  });
+
+  it('the bar is the Center window plus the request latency margin: 5:15 is not enough, 5:30 is', async () => {
     const g = await activated();
     skewGateway(10);
-    double.dateHeader = new Date(gwMs - 4 * MIN).toUTCString();
+    double.dateHeader = new Date(gwMs - (5 * MIN + 15_000)).toUTCString();
     await g.licence.heartbeat();
     expect(g.licence.evaluate().clockWrong).toBe(false);
-    double.dateHeader = new Date(gwMs - 4 * MIN - 2000).toUTCString();
+    double.dateHeader = new Date(gwMs - (5 * MIN + 30_000)).toUTCString();
     await g.licence.heartbeat();
-    expect(g.licence.evaluate().clockWrong).toBe(true);
+    expect(g.licence.evaluate()).toMatchObject({ clockWrong: true, clockSkewSeconds: 330 });
   });
 
   it.each([
@@ -185,16 +199,28 @@ describe('clock-wrong diagnosis on a signature refusal', () => {
     expect(g.licence.evaluate()).toMatchObject({ clockWrong: true, clockSkewSeconds: 600 });
   });
 
-  it('while the rollback lock pulls the licence every cycle, a skew 401 on that GET is diagnosed too', async () => {
+  it('inside the clock-rollback lock the every-cycle licence pull is refused for skew: diagnosed, lock unchanged', async () => {
     const g = await activated();
-    // Heartbeat succeeds (clock inside the window), then the licence GET is refused for skew.
+    // The rollback scenario of licence-rollback-refresh.test.ts: the Center accepts the gateway's
+    // signatures (its checking clock follows the gateway), serverTime is the true time.
+    realMs += 5 * MIN;
+    gwMs = realMs - 30 * MIN;
+    double.now = () => new Date(gwMs);
+    double.serverTimeOverride = new Date(realMs).toISOString();
+    // Only the licence GET is refused, with a Date 30 minutes ahead of the gateway clock.
     forced401 = {
       body: { code: 'request_unauthenticated', message: 'x' },
-      date: new Date(gwMs + 10 * MIN).toUTCString(),
+      date: new Date(realMs).toUTCString(),
     };
-    await g.licence.heartbeat();
-    await g.licence.refreshLicence(); // what the every-cycle pull does
-    expect(g.licence.evaluate()).toMatchObject({ clockWrong: true, clockSkewSeconds: -600 });
+
+    await g.licence.heartbeat(); // heartbeat succeeds, the rollback lock pulls the licence at once
+
+    expect(forcedHits).toBe(1); // the pull really happened in this very cycle
+    const snap = g.licence.evaluate();
+    expect(snap).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' }); // the lock is on
+    expect(snap).toMatchObject({ clockWrong: true, clockSkewSeconds: -1800 });
+    expect(snap.lastRefreshError).toMatch(CLOCK_WRONG);
+    expect(await g.hardLock.forceRefresh()).toMatchObject({ reasonCode: 'CLOCK_TAMPER_SUSPECTED' });
   });
 });
 
@@ -247,12 +273,35 @@ describe('the flag is a diagnosis only', () => {
     expect(snap.revoked).toBe(false);
     expect((await g.hardLock.forceRefresh()).isLocked).toBe(false);
     expect(clockReads).toBeGreaterThan(0);
+    // A skew refusal is not a revocation verdict: no count towards the lock, nothing stored.
+    expect(g.store.getRevocationVerdicts()).toBeNull();
   });
 
-  it('a revocation verdict is still counted as before (nothing diagnosed away)', async () => {
+  it('a real revocation verdict is still counted (so the "no count on skew" check above bites)', async () => {
     const g = await activated();
     double.revoke(g.store.getInstallationId()!);
     await g.licence.heartbeat();
-    expect(g.licence.evaluate()).toMatchObject({ clockWrong: false });
+    expect(g.store.getRevocationVerdicts()).toMatchObject({ count: 1 });
+    expect(g.licence.evaluate()).toMatchObject({ clockWrong: false, revoked: false });
+  });
+
+  it('a successful licence GET clears the flag by itself, without a heartbeat', async () => {
+    const g = await activated();
+    skewGateway(10);
+    await g.licence.heartbeat();
+    expect(g.licence.evaluate().clockWrong).toBe(true);
+    skewGateway(0);
+    await g.licence.refreshLicence();
+    expect(double.calls.at(-1)).toMatchObject({ path: '/v1/license', status: 304 });
+    expect(g.licence.evaluate()).toMatchObject({ clockWrong: false, clockSkewSeconds: null });
+  });
+
+  it('a revoked installation never reports a stale clock diagnosis', async () => {
+    const g = await activated();
+    skewGateway(10);
+    await g.licence.heartbeat();
+    expect(g.licence.evaluate().clockWrong).toBe(true);
+    g.store.markRevoked(gwNow().toISOString());
+    expect(g.licence.evaluate()).toMatchObject({ revoked: true, clockWrong: false });
   });
 });

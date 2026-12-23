@@ -1,6 +1,7 @@
 import { createPrivateKey } from 'node:crypto';
 import {
   EMPTY_MEMORY,
+  MAX_CLOCK_SKEW_MS,
   acceptKeySet,
   createAccessResolver,
   evaluateLicense,
@@ -118,8 +119,15 @@ const MSG_UNAUTHENTICATED =
 const MSG_CLOCK_WRONG =
   'Sat uređaja nije tačan. Podesite tačno vreme na uređaju; Centralni admin odbija potpisane ' +
   'zahteve kada sat odstupa više od 5 minuta. Veza sa Centralnim adminom postoji; gateway nastavlja sam čim se sat podesi.';
-/** Below the Center's 5-minute window, so a diagnosis is never made on the edge of it. */
-const CLOCK_WRONG_MIN_SKEW_MS = 4 * 60 * 1000;
+/**
+ * The clock is blamed only when the offset is beyond what the Center itself accepts (its window,
+ * MAX_CLOCK_SKEW_MS = 5 minutes) PLUS a margin for the time between signing and reading the
+ * response (the request timeout, 15 s). The Date header and our clock are read after the request,
+ * not at signing, so inside the window a 401 means something else (nonce, key, signature) and
+ * saying "clock" would be a false diagnosis; beyond window + margin the Center certainly refused
+ * for the clock. A skew in between stays the generic refusal text, which already mentions the clock.
+ */
+const CLOCK_WRONG_MIN_SKEW_MS = MAX_CLOCK_SKEW_MS + 15_000;
 const MSG_REVOKED = 'Instalacija je opozvana u Centralnom adminu.';
 const MSG_REVOKED_UNCONFIRMED =
   'Centralni admin javlja da je instalacija opozvana. Gateway se zaključava tek ako se to ' +
@@ -427,6 +435,8 @@ export class LicenceManager {
       secret = null;
     }
     const payload = evaluation && evaluation.state !== 'INVALID' ? evaluation.payload : null;
+    // A revoked installation sends nothing, so an older diagnosis would never clear: hide it.
+    const clockSkewMs = record.revokedAt ? null : this.clockSkewMs;
     return {
       state: evaluation ? evaluation.state : 'INVALID',
       reason: evaluation
@@ -450,8 +460,8 @@ export class LicenceManager {
       lastRefreshError: record.lastRefreshError,
       lastContactAt: record.lastContactAt,
       centralAdminReachable: this.reachable,
-      clockWrong: this.clockSkewMs !== null,
-      clockSkewSeconds: this.clockSkewMs === null ? null : Math.round(this.clockSkewMs / 1000),
+      clockWrong: clockSkewMs !== null,
+      clockSkewSeconds: clockSkewMs === null ? null : Math.round(clockSkewMs / 1000),
     };
   }
 
@@ -743,7 +753,7 @@ export class LicenceManager {
 
   /**
    * Device clock minus the Center's, when this refusal is a signature refusal (401
-   * request_unauthenticated) whose HTTP Date is more than 4 minutes from our own clock; else null.
+   * request_unauthenticated) whose HTTP Date is further from our own clock than CLOCK_WRONG_MIN_SKEW_MS; else null.
    * A missing or unreadable Date proves nothing, so it is null as well.
    */
   private clockSkewFromRefusal(err: ParentRefusal): number | null {
