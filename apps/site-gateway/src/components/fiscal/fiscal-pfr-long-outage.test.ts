@@ -213,7 +213,7 @@ describe('PFR down for a long time (characterisation of today, not desired behav
   });
 
   describe('what the operator sees', () => {
-    it('logs one warn per failed attempt (4) and one error when it gives up; nothing else is logged', async () => {
+    it('logs one warn per failed attempt (4), one "PFR nedostupan" error once the outage is clear, and one error when it gives up', async () => {
       const g = build();
       seedPaidOrder(g.db, 'o-1');
       await g.service.issue(sale('o-1'));
@@ -227,10 +227,11 @@ describe('PFR down for a long time (characterisation of today, not desired behav
       expect(warns.map((c: any[]) => c[0].attemptCount)).toEqual([1, 2, 3, 4]);
 
       const errors = g.logger.error.mock.calls;
-      expect(errors).toHaveLength(1);
-      expect(errors[0][1]).toBe('Fiscal document failed terminally');
-      expect(errors[0][0]).toMatchObject({ attemptCount: 5 });
-      // Gap: no "PFR has been down for N minutes" line and no per-document escalation before the 5th.
+      expect(errors).toHaveLength(2);
+      // The outage line comes after the third failed attempt, once, not on every tick.
+      expect(errors[0][1]).toBe('PFR nedostupan: 1 fiskalnih računa čeka slanje');
+      expect(errors[1][1]).toBe('Fiscal document failed terminally');
+      expect(errors[1][0]).toMatchObject({ attemptCount: 5 });
     });
 
     it('tells the cloud once, through the outbox, that the document will never be issued', async () => {
@@ -245,7 +246,7 @@ describe('PFR down for a long time (characterisation of today, not desired behav
       expect(events.map((e) => e.event_type)).toEqual(['fiscal.document.failed']);
     });
 
-    it('gap: /health fiscalDrain says nothing while the PFR is down and the gateway is not locked', async () => {
+    it('gap: drainStatus() alone says nothing while the PFR is down and the gateway is not locked (queueStatus() and /health cover it, see fiscal-pfr-visibility.test.ts)', async () => {
       const g = build();
       seedPaidOrder(g.db, 'o-1');
       await g.service.issue(sale('o-1'));
@@ -259,7 +260,7 @@ describe('PFR down for a long time (characterisation of today, not desired behav
       expect(g.service.drainStatus()).toEqual({ locked: false, waiting: 0 });
     });
 
-    it('gap: under a licence lock /health counts waiting receipts, but a given-up one drops out of the count', async () => {
+    it('gap: under a licence lock drainStatus() counts waiting receipts, but a given-up one drops out of the count (queueStatus().failedTerminal keeps it)', async () => {
       const g = build();
       seedPaidOrder(g.db, 'o-1');
       await g.service.issue(sale('o-1'));
