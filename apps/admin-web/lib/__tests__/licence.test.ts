@@ -5,6 +5,7 @@ import {
   formatDate,
   limitRowLabel,
   limitRows,
+  NO_LICENCE_TEXT,
   stateExplanation,
   stateLabel,
   usageLabel,
@@ -134,5 +135,9 @@ describe('bannerFor', () => {
       'Licenca ističe u roku od 24 sata. Obnovite je danas.'
     );
   });
-  it('NONE shows nothing', () => expect(bannerFor(status({ state: 'NONE' }), NOW)).toBeNull());
+  it('NONE is fully locked: alert with the no-licence text', () =>
+    expect(bannerFor(status({ state: 'NONE' }), NOW)).toMatchObject({
+      role: 'alert',
+      text: NO_LICENCE_TEXT,
+    }));
 });

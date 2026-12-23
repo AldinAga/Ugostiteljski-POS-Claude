@@ -14,6 +14,8 @@ vi.mock('../DashboardSidebar', () => ({ default: () => null }));
 vi.mock('../DashboardHeader', () => ({ default: () => null }));
 vi.mock('../BackToTop', () => ({ default: () => null }));
 vi.mock('../licence/LicenceBanner', () => ({ default: () => null }));
+const licence: { data: unknown } = { data: undefined };
+vi.mock('@/hooks/useLicenceStatus', () => ({ useLicenceStatus: () => licence }));
 
 import DashboardShell from '../DashboardShell';
 import { setLicenceLockLevel } from '@/lib/licenceLock';
@@ -45,6 +47,21 @@ describe('DashboardShell with a licence block', () => {
     expect(screen.getByRole('alert').textContent).toContain(
       'Licenca je blokirana. Obratite se podršci.'
     );
+  });
+
+  it.each([
+    [{ state: 'EXPIRED', reason: 'suspended' }, 'Licenca je suspendovana', /Rad je blokiran/],
+    [{ state: 'EXPIRED', reason: 'revoked' }, 'Licenca je opozvana', /Rad je blokiran/],
+    [{ state: 'EXPIRED', reason: 'cancelled' }, 'Pretplata je otkazana', /ponovno aktiviranje/],
+    [{ state: 'NONE' }, 'Nema licence', /Nema aktivne licence/],
+  ])('names the reason under a full block: %j', (status, heading, text) => {
+    licence.data = status;
+    shell();
+    act(() => setLicenceLockLevel('full'));
+    expect(screen.getByRole('heading', { name: heading })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(text);
+    expect(screen.getByRole('alert').textContent).not.toMatch(/nije aktivirana|istekla/);
+    licence.data = undefined;
   });
 
   it('keeps /pretplata reachable under a full block', () => {

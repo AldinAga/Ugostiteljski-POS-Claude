@@ -66,7 +66,7 @@ export default function LicenceBanner() {
         <span className="break-words py-2">{banner.text}</span>
         <Link
           href="/pretplata"
-          className="inline-flex min-h-10 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="inline-flex min-h-11 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           Licenca
         </Link>
@@ -76,7 +76,7 @@ export default function LicenceBanner() {
           type="button"
           onClick={close}
           aria-label="Zatvori obaveštenje"
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>

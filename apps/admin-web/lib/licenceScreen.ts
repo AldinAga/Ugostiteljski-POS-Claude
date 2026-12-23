@@ -25,7 +25,7 @@ export function renewalMessage(status: LicenceStatus, now: Date): string | null 
     case 'GRACE':
       return 'Radite u prelaznom roku. Obnovite licencu pre njegovog isteka; za obnovu se obratite podršci.';
     case 'NONE':
-      return 'Licenca nije aktivirana. Za aktivaciju se obratite podršci.';
+      return 'Za aktivaciju ili ponovno aktiviranje se obratite podršci.';
     case 'VALID': {
       const days = daysLeft(status.currentPeriodEnd, now);
       return days !== null && days <= RENEWAL_WARN_DAYS

@@ -13,11 +13,9 @@
  * 3. A good answer replaces the key's copy as a whole: an order or item that left the cloud board
  *    leaves the mirror. Only a 200 with a readable `orders` array is written; anything else leaves
  *    the previous copy and its `last_synced_at` alone (an old time is the honest "not live since").
- * 4. Bounded. Finished items past MIRROR_FINISHED_RETENTION and whole copies not refreshed for
- *    MIRROR_MAX_AGE are deleted on every write, a bounded batch at a time; reading hides them even
- *    before they are deleted. An item's own age is NOT a bound: the cloud board has no age cut, so
- *    a ticket still open there (sent yesterday, never bumped) is on the mirror too. Cutting by
- *    sent_at emptied the copy of a board that was full (state written, zero rows).
+ * 4. Bounded. Rows older than the board window, finished items past MIRROR_FINISHED_RETENTION and
+ *    whole copies not refreshed for MIRROR_MAX_AGE are deleted on every write, a bounded batch at
+ *    a time; reading hides them even before they are deleted.
  * 5. Allow-listed fields only. What the board shows (names, quantities, notes, modifiers, table) is
  *    stored; anything else the cloud's answer carries is dropped.
  */
@@ -296,9 +294,9 @@ export function pruneMirror(db: Database.Database, scope: MirrorScope, nowIso: s
     `DELETE FROM kds_cloud_mirror_items WHERE rowid IN (
        SELECT rowid FROM kds_cloud_mirror_items
        WHERE tenant_id = ? AND location_id = ?
-         AND ((status = 'ready' AND ready_at < ?) OR ${staleKey})
+         AND (sent_at < ? OR (status = 'ready' AND ready_at < ?) OR ${staleKey})
        LIMIT ${PRUNE_BATCH})`
-  ).run(tenantId, locationId, finished, tenantId, locationId, oldest);
+  ).run(tenantId, locationId, oldest, finished, tenantId, locationId, oldest);
   db.prepare(
     `DELETE FROM kds_cloud_mirror_orders WHERE rowid IN (
        SELECT o.rowid FROM kds_cloud_mirror_orders o
@@ -336,7 +334,7 @@ export function readMirror(
   db: Database.Database,
   scope: MirrorScope,
   stationKey: string,
-  window: { nowIso: string; readyAfterIso: string }
+  window: { nowIso: string; oldestSentIso: string; readyAfterIso: string }
 ): MirrorRead {
   const { tenantId, locationId } = scope;
   const state = db
@@ -359,6 +357,7 @@ export function readMirror(
          ON o.tenant_id = i.tenant_id AND o.location_id = i.location_id
         AND o.station_key = i.station_key AND o.order_id = i.order_id
        WHERE i.tenant_id = ? AND i.location_id = ? AND i.station_key = ?
+         AND i.sent_at >= ?
          AND (i.status <> 'ready' OR i.ready_at >= ?)
          AND NOT EXISTS (SELECT 1 FROM local_kds_items k
                           WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
@@ -369,7 +368,7 @@ export function readMirror(
                             AND lo.tenant_id = i.tenant_id AND lo.location_id = i.location_id)
        ORDER BY i.sent_at ASC, i.item_id ASC`
     )
-    .all(tenantId, locationId, stationKey, window.readyAfterIso) as Array<{
+    .all(tenantId, locationId, stationKey, window.oldestSentIso, window.readyAfterIso) as Array<{
     item_id: string;
     order_id: string;
     status: MirrorItemStatus;

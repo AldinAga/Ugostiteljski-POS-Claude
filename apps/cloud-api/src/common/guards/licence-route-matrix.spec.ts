@@ -12,12 +12,9 @@
  *   - never licensed (no row): everything locked.
  *   - routes that bypass the licence (login, health, GET /licence/status, GET /auth/me) answer always.
  *
- * Limits: a route's class is read from the same decorators the guard reads, so this file does
- * NOT prove a marker sits on the right route (the recorded list in
- * lapsed-licence-locked-routes.json, checked below and by lapsed-licence-routes.spec.ts, is what
- * pins that). It proves the guard chain answers each class as the table says in every state, so a
- * change to the guards cannot slip by. Routes marked @SkipAuth skip the licence guard, so
- * checks made inside a service (for example the offline KDS bump) are not covered here.
+ * A route that is in none of the three recorded decisions (locked / bypass / readable) fails the
+ * route scan in lapsed-licence-routes.spec.ts; this file then proves each decision behaves as the
+ * contract says in every state, so a marker on the wrong route or a guard change cannot slip by.
  */
 import { HttpException, RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
