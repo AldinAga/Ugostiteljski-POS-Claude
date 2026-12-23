@@ -197,7 +197,7 @@ export class SnapshotWorker {
       const result = await this.takeSnapshot();
       // Pruning only follows a good backup: while the disk is failing, the older recovery points
       // are all there is, and they must not be eaten to make room for nothing.
-      if (result.ok) await this.pruneOldSnapshots();
+      if (result.ok) await this.pruneOldSnapshots(path.basename(result.file));
       return result;
     } catch (error) {
       // takeSnapshot and the prune handle their own errors; this is a bug, never "fine".
@@ -297,7 +297,7 @@ export class SnapshotWorker {
     );
   }
 
-  private async pruneOldSnapshots(): Promise<void> {
+  private async pruneOldSnapshots(keepName: string): Promise<void> {
     let entries: string[];
     try {
       entries = await this.fsOps.readdir(this.cfg.snapshotDir);
@@ -311,7 +311,10 @@ export class SnapshotWorker {
     const excess = snapshots.length - this.cfg.retentionCount;
     if (excess <= 0) return;
 
-    const toDelete = snapshots.slice(0, excess);
+    // The copy this very run just took is never a candidate. Names sort by the wall clock, so
+    // after the clock was set back the new copy sorts FIRST and would be deleted at once while
+    // the run reports success; the oldest of the OTHER copies goes instead.
+    const toDelete = snapshots.filter((name) => name !== keepName).slice(0, excess);
     for (const name of toDelete) {
       const filePath = path.join(this.cfg.snapshotDir, name);
       try {

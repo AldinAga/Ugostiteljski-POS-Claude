@@ -156,40 +156,62 @@ export function restoreDatabase(opts: RestoreOptions): RestoreResult {
     removeIfPresent(`${tmp}-shm`);
 
     let keptAs: string | null = null;
-    if (fs.existsSync(targetPath)) {
+    const hadMain = fs.existsSync(targetPath);
+    // Files moved aside so far, so a failure at any later step can put every one of them back.
+    const moved: Array<{ from: string; to: string }> = [];
+    const putBack = () => {
+      for (const m of moved.reverse()) {
+        if (fs.existsSync(m.to)) fs.renameSync(m.to, m.from);
+      }
+    };
+
+    if (hadMain) {
       // 2. Nobody else may have it open.
       assertNotInUse(targetPath);
-
+    }
+    const stamp = now().toISOString().replace(/[:.]/g, '-');
+    const bak = `${targetPath}.${stamp}.bak`;
+    if (hadMain || fs.existsSync(`${targetPath}-wal`) || fs.existsSync(`${targetPath}-shm`)) {
       // 3. Keep it: main file first (fails while another process holds it open on Windows),
-      // then its WAL/SHM so no committed row is separated from its file.
-      const stamp = now().toISOString().replace(/[:.]/g, '-');
-      const bak = `${targetPath}.${stamp}.bak`;
-      if (fs.existsSync(bak)) {
+      // then its WAL/SHM so no committed row is separated from its file. A -wal/-shm left behind
+      // WITHOUT a main file (a crashed gateway, a deleted database) is moved aside too: SQLite
+      // would otherwise apply that old log to the database restored below.
+      if (hadMain && fs.existsSync(bak)) {
         throw new RestoreError('RESTORE_FAILED', 'Rezervni fajl za staru bazu već postoji.');
       }
-      try {
-        fs.renameSync(targetPath, bak);
-      } catch {
-        throw new RestoreError(
-          'TARGET_IN_USE',
-          'Bazu nije moguće premestiti jer je neko drugi koristi. Zaustavite gateway.'
-        );
+      if (hadMain) {
+        try {
+          fs.renameSync(targetPath, bak);
+        } catch {
+          throw new RestoreError(
+            'TARGET_IN_USE',
+            'Bazu nije moguće premestiti jer je neko drugi koristi. Zaustavite gateway.'
+          );
+        }
+        moved.push({ from: targetPath, to: bak });
+        keptAs = bak;
       }
       for (const s of ['-wal', '-shm']) {
-        if (fs.existsSync(`${targetPath}${s}`)) fs.renameSync(`${targetPath}${s}`, `${bak}${s}`);
+        if (!fs.existsSync(`${targetPath}${s}`)) continue;
+        try {
+          fs.renameSync(`${targetPath}${s}`, `${bak}${s}`);
+          moved.push({ from: `${targetPath}${s}`, to: `${bak}${s}` });
+        } catch {
+          // The old database must not be left half moved: the next start would create an empty one.
+          putBack();
+          throw new RestoreError(
+            'RESTORE_FAILED',
+            'Prateće fajlove stare baze nije moguće premestiti; stara baza je vraćena.'
+          );
+        }
       }
-      keptAs = bak;
     }
 
     // 4. Put the verified copy in place; on failure hand the old database back.
     try {
       fs.renameSync(tmp, targetPath);
     } catch {
-      if (keptAs) {
-        for (const s of ['', '-wal', '-shm']) {
-          if (fs.existsSync(`${keptAs}${s}`)) fs.renameSync(`${keptAs}${s}`, `${targetPath}${s}`);
-        }
-      }
+      putBack();
       throw new RestoreError(
         'RESTORE_FAILED',
         'Kopiju nije moguće postaviti; stara baza je vraćena.'

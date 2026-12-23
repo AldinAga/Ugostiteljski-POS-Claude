@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RestoreError, assertNotInUse, restoreDatabase } from './restore.js';
 import { SCHEMA_VERSION } from './migrate.js';
-import { runRestoreCli } from './restore-cli.js';
+import { pathToFileURL } from 'node:url';
+import { isMainModule, runRestoreCli } from './restore-cli.js';
 import {
   corruptMidFile,
   countRows,
@@ -220,6 +221,57 @@ describe('restoreDatabase', () => {
     expect(countRows(result.keptAs!, 'backup_pair')).toBe(7); // the WAL rows are in the .bak
   });
 
+  /** A target database plus a real, uncheckpointed -wal of a crashed gateway beside it. */
+  function leaveCrashedWal(into: string, rows: number): void {
+    const crashed = openGatewayDb(path.join(dir, 'crashed.db'), 10);
+    for (let i = 0; i < rows; i++) insertPair(crashed);
+    fs.copyFileSync(path.join(dir, 'crashed.db'), into);
+    fs.copyFileSync(path.join(dir, 'crashed.db-wal'), `${into}-wal`);
+    crashed.close();
+  }
+
+  it('moves aside a -wal/-shm left WITHOUT a database, so the old log is not applied to the restored one', async () => {
+    await seed(10);
+    leaveCrashedWal(path.join(dir, 'other.db'), 7);
+    fs.rmSync(target); // the database is gone but a crashed gateway's log is still there
+    fs.copyFileSync(path.join(dir, 'other.db-wal'), `${target}-wal`);
+    fs.writeFileSync(`${target}-shm`, 'shm');
+
+    const result = await restoreDatabase({
+      backupPath: backup,
+      targetPath: target,
+      now: () => new Date('2026-12-23T10:20:30.456Z'),
+    });
+
+    expect(result.keptAs).toBeNull(); // there was no database to keep
+    expect(fs.existsSync(`${target}-wal`)).toBe(false);
+    expect(fs.existsSync(`${target}-shm`)).toBe(false);
+    expect(leftovers().filter((n) => n.endsWith('.bak-wal'))).toHaveLength(1); // kept, not deleted
+    expect(countRows(target, 'backup_pair')).toBe(5);
+  });
+
+  it('puts every moved file back when a later one cannot be moved aside (nothing is left half parked)', async () => {
+    await seed(10);
+    // No database, only a crashed gateway's -wal and -shm: no lock probe runs (and a healthy
+    // database's probe would fold and delete both files, leaving nothing to move).
+    fs.rmSync(target);
+    fs.writeFileSync(`${target}-wal`, 'old log');
+    fs.writeFileSync(`${target}-shm`, 'old shm');
+    const now = () => new Date('2026-12-23T10:20:30.456Z');
+    // The -wal moves fine; the -shm's destination is an existing folder, so that rename fails.
+    fs.mkdirSync(`${target}.2026-12-23T10-20-30-456Z.bak-shm`);
+
+    const err = await restoreError(() =>
+      restoreDatabase({ backupPath: backup, targetPath: target, now })
+    );
+
+    expect(err.code).toBe('RESTORE_FAILED');
+    // The -wal that was already moved is back where the next start expects it.
+    expect(fs.readFileSync(`${target}-wal`, 'utf8')).toBe('old log');
+    expect(fs.readFileSync(`${target}-shm`, 'utf8')).toBe('old shm');
+    expect(leftovers().filter((n) => n.endsWith('.bak-wal'))).toEqual([]);
+  });
+
   it('the lock probe alone (POSIX renames open files, so the rename is no safety net there): busy while an idle connection exists, free after', async () => {
     await seed(10);
     const gateway = new Database(target);
@@ -246,5 +298,37 @@ describe('restoreDatabase', () => {
     expect(runRestoreCli(['--', backup, '--target', target], {}, out)).toBe(0);
     expect(countRows(target, 'backup_pair')).toBe(5);
     expect(lines.join('\n')).toMatch(/\.bak/);
+  });
+
+  it('CLI: without --target the database is DATA_DIR from the environment, else from .env in the working folder (BOM included)', async () => {
+    await seed(10);
+    const out = () => undefined;
+    const slashed = dir.replace(/\\/g, '/');
+    // A Notepad-saved .env: BOM before the first key.
+    const bom = String.fromCharCode(0xfeff);
+    fs.writeFileSync(path.join(dir, '.env'), `${bom}DATA_DIR=${slashed}\nOTHER=1\n`);
+    expect(runRestoreCli([backup], {}, out, dir)).toBe(0);
+    expect(countRows(target, 'backup_pair')).toBe(5);
+
+    // The environment wins over the file, like for the service: the restore goes THERE.
+    const elsewhere = path.join(dir, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    expect(runRestoreCli([backup], { DATA_DIR: elsewhere }, out, dir)).toBe(0);
+    expect(countRows(path.join(elsewhere, 'site-gateway.db'), 'backup_pair')).toBe(5);
+  });
+
+  it('isMainModule: true through a directory junction/symlink to the script (the installer current link), false for another file', () => {
+    const real = path.join(dir, 'real-dist');
+    fs.mkdirSync(real);
+    const script = path.join(real, 'restore-cli.js');
+    fs.writeFileSync(script, '');
+    const link = path.join(dir, 'current-dist');
+    fs.symlinkSync(real, link, 'junction');
+    const metaUrl = pathToFileURL(fs.realpathSync(script)).href;
+
+    expect(isMainModule(metaUrl, path.join(link, 'restore-cli.js'))).toBe(true);
+    expect(isMainModule(metaUrl, script)).toBe(true);
+    expect(isMainModule(metaUrl, path.join(real, 'other.js'))).toBe(false);
+    expect(isMainModule(metaUrl, undefined)).toBe(false);
   });
 });

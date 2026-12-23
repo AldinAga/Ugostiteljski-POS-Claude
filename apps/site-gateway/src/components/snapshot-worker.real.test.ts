@@ -251,6 +251,29 @@ describe('SnapshotWorker (real SQLite files)', () => {
       expect(left.filter((n) => NAME.test(n))).toHaveLength(3);
     });
 
+    it('never deletes the copy it just took, even when the clock went back and it sorts first', async () => {
+      db = openGatewayDb(dbFile, 5);
+      fs.mkdirSync(snapDir, { recursive: true });
+      // Copies stamped by a clock that was set far AHEAD, then corrected: today's name sorts first.
+      const future = [old('2099-01-01'), old('2099-01-02'), old('2099-01-03')];
+      for (const f of future) fs.writeFileSync(path.join(snapDir, f), 'x');
+      const worker = new SnapshotWorker(db, makeLogger(), {
+        snapshotDir: snapDir,
+        retentionCount: 3,
+      });
+
+      const result = await worker.snapshotOnce();
+
+      expect(result.ok).toBe(true);
+      const taken = path.basename((result as { file: string }).file);
+      // The reported success is real: the file it names is there and is a sound database.
+      expect(snapshots()).toContain(taken);
+      expect(integrityCheck(path.join(snapDir, taken)).ok).toBe(true);
+      // One went to make room: the oldest by name among the OTHERS.
+      expect(snapshots()).not.toContain(old('2099-01-01'));
+      expect(snapshots().filter((n) => NAME.test(n))).toHaveLength(3);
+    });
+
     it('does not prune when the new backup failed (a failing disk must not eat the good ones)', async () => {
       db = openGatewayDb(dbFile, 5);
       fs.mkdirSync(snapDir, { recursive: true });
