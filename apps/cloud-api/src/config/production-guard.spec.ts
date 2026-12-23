@@ -135,6 +135,63 @@ describe('production refuses weak secrets and a local or test database (names on
     expect(() => prod({})).not.toThrow();
   });
 
+  it.each([
+    [
+      'a ?host= query that points at localhost',
+      'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?host=127.0.0.1',
+      'DATABASE_URL (local host)',
+    ],
+    [
+      'the last of two ?host= values',
+      'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?host=db2.internal&host=localhost',
+      'DATABASE_URL (local host)',
+    ],
+    [
+      'an empty host, which pg sends to PGHOST or localhost',
+      'postgres:///pos?user=pos_app&password=S7rong-Passw0rd-Value',
+      'DATABASE_URL (no host',
+    ],
+    [
+      'a ?dbname= test database',
+      'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?dbname=pos_test',
+      'DATABASE_URL (test database)',
+    ],
+    [
+      'a weak ?password= that overrides the URL password',
+      'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?password=short',
+      'DATABASE_URL (weak or empty password)',
+    ],
+  ])('refuses a DATABASE_URL with %s', (_label, url, named) => {
+    expect(() => prod({ DATABASE_URL: url })).toThrow(named);
+  });
+
+  it('accepts a real ?host= and a strong ?password= in the query', () => {
+    expect(() =>
+      prod({ DATABASE_URL: 'postgres:///pos?host=db.internal&password=S7rong-Passw0rd-Value' })
+    ).not.toThrow();
+  });
+
+  it.each([
+    [
+      'an empty host (ioredis then connects to localhost)',
+      'redis:///0?password=An0ther-Strong-Value',
+      'REDIS_URL (no host',
+    ],
+    [
+      'an empty host with a ?host= that is local',
+      'redis:///0?host=127.0.0.1&password=An0ther-Strong-Value',
+      'REDIS_URL (local host)',
+    ],
+  ])('refuses a REDIS_URL with %s', (_label, url, named) => {
+    expect(() => prod({ REDIS_URL: url })).toThrow(named);
+  });
+
+  it('accepts an empty Redis hostname when ?host= names a real host (ioredis uses it)', () => {
+    expect(() =>
+      prod({ REDIS_URL: 'redis:///0?host=redis.internal&password=An0ther-Strong-Value' })
+    ).not.toThrow();
+  });
+
   it('does not print a secret, a password or a host', () => {
     let message = '';
     try {

@@ -50,6 +50,8 @@ function weakPassword(raw: string): boolean {
 }
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '0.0.0.0'];
+const isLocalHost = (h: string) => LOCAL_HOSTS.includes(h) || h.endsWith('.localhost');
+const bareHost = (h: string) => h.replace(/^\[|\]$/g, '').toLowerCase();
 
 function parsedUrl(raw: string | undefined): URL | 'invalid' | null {
   if (!raw?.trim()) return null;
@@ -60,45 +62,61 @@ function parsedUrl(raw: string | undefined): URL | 'invalid' | null {
   }
 }
 
-/** Names (never values) of the dev/test settings a production worker must not carry. */
+/** The last value of a query parameter, the way pg reads it (later wins). */
+function lastParam(url: URL, ...names: string[]): string | undefined {
+  let found: string | undefined;
+  url.searchParams.forEach((value, key) => {
+    if (names.includes(key)) found = value;
+  });
+  return found;
+}
+
+/**
+ * Names (never values) of the dev/test settings a production worker must not carry.
+ * PostgreSQL: pg lets ?host=, ?dbname=, ?database= and ?password= override the URL (last wins) and
+ * sends an empty host to PGHOST or localhost. Redis: this worker (config/index.ts) reads only the
+ * URL's hostname and password and takes the rest from REDIS_HOST (default localhost) and
+ * REDIS_PASSWORD, so a URL with an empty host is judged by REDIS_HOST.
+ */
 export function findWeakWorkerProductionSettings(env: WorkerProductionGuardEnv): string[] {
   const bad: string[] = [];
   const db = parsedUrl(env.DATABASE_URL);
   if (db === 'invalid') {
     bad.push('DATABASE_URL (not a valid URL)');
   } else if (db) {
-    const host = db.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (LOCAL_HOSTS.includes(host) || host.endsWith('.localhost'))
-      bad.push('DATABASE_URL (local host)');
-    const name = decodeURIComponent(db.pathname.replace(/^\//, '')).toLowerCase();
+    const host = bareHost(lastParam(db, 'host') ?? db.hostname);
+    if (!host) bad.push('DATABASE_URL (no host, falls back to PGHOST or localhost)');
+    else if (isLocalHost(host)) bad.push('DATABASE_URL (local host)');
+    const name = (
+      lastParam(db, 'dbname', 'database') ?? decodeURIComponent(db.pathname.replace(/^\//, ''))
+    ).toLowerCase();
     if (/(^|[_-])test([_-]|$)/.test(name) || name.includes('_test') || name.startsWith('test')) {
       bad.push('DATABASE_URL (test database)');
     }
-    if (weakPassword(decodeURIComponent(db.password)))
+    if (weakPassword(lastParam(db, 'password') ?? decodeURIComponent(db.password))) {
       bad.push('DATABASE_URL (weak or empty password)');
+    }
   }
 
   const redis = parsedUrl(env.REDIS_URL);
   if (redis === 'invalid') {
     bad.push('REDIS_URL (not a valid URL)');
   } else if (redis) {
-    const host = redis.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (LOCAL_HOSTS.includes(host) || host.endsWith('.localhost'))
-      bad.push('REDIS_URL (local host)');
+    const host = bareHost(redis.hostname || env.REDIS_HOST || 'localhost');
+    if (isLocalHost(host)) bad.push('REDIS_URL (local host)');
     // The worker uses the URL's password and falls back to REDIS_PASSWORD (config/index.ts).
     const pw = decodeURIComponent(redis.password) || env.REDIS_PASSWORD || '';
     if (!pw) bad.push('REDIS_URL (no password)');
     else if (weakPassword(pw)) bad.push('REDIS_URL (weak password)');
   } else {
     // No URL: the worker would use REDIS_HOST, whose default is localhost, with REDIS_PASSWORD.
-    const host = (env.REDIS_HOST ?? 'localhost').replace(/^\[|\]$/g, '').toLowerCase();
-    if (LOCAL_HOSTS.includes(host)) bad.push('REDIS_URL (unset, falls back to local Redis)');
+    const host = bareHost(env.REDIS_HOST ?? 'localhost');
+    if (isLocalHost(host)) bad.push('REDIS_URL (unset, falls back to local Redis)');
     if (!env.REDIS_PASSWORD) bad.push('REDIS_PASSWORD (unset)');
     else if (weakPassword(env.REDIS_PASSWORD)) bad.push('REDIS_PASSWORD (weak)');
   }
   return bad;
 }
-
 export function assertNoDemoMailInProduction(env: WorkerProductionGuardEnv): void {
   if (env.NODE_ENV !== 'production' && env.APP_ENV !== 'production') return;
 

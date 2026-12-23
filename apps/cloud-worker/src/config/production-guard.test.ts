@@ -169,6 +169,55 @@ describe('production worker refuses dev and test settings (names only, never val
     ).not.toThrow();
   });
 
+  it.each([
+    [
+      'a ?host= query that points at localhost',
+      {
+        DATABASE_URL:
+          'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?host=127.0.0.1',
+      },
+      'DATABASE_URL (local host)',
+    ],
+    [
+      'an empty database host (pg uses PGHOST or localhost)',
+      { DATABASE_URL: 'postgres:///pos?password=S7rong-Passw0rd-Value' },
+      'DATABASE_URL (no host',
+    ],
+    [
+      'a ?dbname= test database',
+      {
+        DATABASE_URL:
+          'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?dbname=pos_test',
+      },
+      'DATABASE_URL (test database)',
+    ],
+    [
+      'a weak ?password= that overrides the URL password',
+      {
+        DATABASE_URL:
+          'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?password=short',
+      },
+      'DATABASE_URL (weak or empty password)',
+    ],
+    [
+      'an empty Redis host, judged by the default REDIS_HOST (localhost)',
+      { REDIS_URL: 'redis:///0', REDIS_PASSWORD: 'An0ther-Strong-Value' },
+      'REDIS_URL (local host)',
+    ],
+  ])('refuses %s', (_label, over, named) => {
+    expect(() => run(over)).toThrow(named);
+  });
+
+  it('accepts an empty Redis host when REDIS_HOST names a real host (the worker uses it)', () => {
+    expect(() =>
+      run({
+        REDIS_URL: 'redis:///0',
+        REDIS_HOST: 'redis.internal',
+        REDIS_PASSWORD: 'An0ther-Strong-Value',
+      })
+    ).not.toThrow();
+  });
+
   it('does not print a password or a host from the URL', () => {
     let message = '';
     try {
