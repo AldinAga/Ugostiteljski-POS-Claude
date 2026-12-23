@@ -46,8 +46,12 @@ const tabEl = () =>
     />
   );
 
-beforeEach(() => vi.clearAllMocks());
-afterEach(() => setLicenceLockLevel('none'));
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  setLicenceLockLevel('none');
+});
 
 describe.each(CASES_402)('stock count screen, $name', (c) => {
   it('read: detail and levels both refused, the text appears once', async () => {

@@ -30,8 +30,12 @@ const row = {
   updatedBy: null,
 };
 
-beforeEach(() => vi.clearAllMocks());
-afterEach(() => setLicenceLockLevel('none'));
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  setLicenceLockLevel('none');
+});
 
 describe.each(CASES_402)('storno threshold, $name', (c) => {
   it('read: the licence text is on screen exactly once, in one alert', () => {
