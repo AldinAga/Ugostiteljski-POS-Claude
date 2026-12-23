@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { OutboxWorker } from './outbox-worker.js';
 import { syncAck } from '../test-support/sync-ack.js';
-import { OVERVIEW_SQL, getOutboxOverview, reasonCode, scrubReasonText } from './outbox-overview.js';
+import {
+  OVERVIEW_MAX_AGGREGATES,
+  OVERVIEW_SQL,
+  getOutboxOverview,
+  reasonCode,
+  scrubReasonText,
+} from './outbox-overview.js';
 
 /**
  * The overview runs against a REAL SQLite file and rows written by the REAL OutboxWorker (its
@@ -249,6 +255,42 @@ describe('outbox overview (real SQLite file, real OutboxWorker)', () => {
       expect(count()).toBe(0);
     });
 
+    it('counts from the EARLIEST dead row: a dead row after the payment does not hide it', () => {
+      insert(db, 'm-1', 'm', 'order.item_added.offline');
+      mark('m-1', DEAD);
+      insert(db, 'm-pay', 'm', PAYMENT);
+      insert(db, 'm-2', 'm', 'order.item_added.offline');
+      mark('m-2', DEAD);
+      expect(count()).toBe(1);
+    });
+
+    it('counts a payment that is still queued, not only a delivered one', () => {
+      insert(db, 'q-item', 'q', 'order.item_added.offline');
+      mark('q-item', DEAD);
+      insert(db, 'q-pay', 'q', PAYMENT); // never sent: processed_at stays NULL
+      expect(db.prepare("SELECT processed_at FROM outbox WHERE id = 'q-pay'").get()).toEqual({
+        processed_at: null,
+      });
+      expect(count()).toBe(1);
+    });
+
+    it('is not cut off by dead-lettered aggregates that have no payment', () => {
+      const ins = db.prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, dead_lettered_at)
+         VALUES (?, 'order', ?, 'order.item_added.offline', '{}', '2026-12-22T00:00:00.000Z')`
+      );
+      db.transaction(() => {
+        // More dead aggregates than the cap, all sorting BEFORE the one that has a payment.
+        for (let i = 0; i < OVERVIEW_MAX_AGGREGATES + 5; i++) ins.run(`n-${i}`, `a-${i}`);
+        ins.run('z-item', 'zzz');
+        db.prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES ('z-pay', 'order', 'zzz', '${PAYMENT}', '{}')`
+        ).run();
+      })();
+      expect(count()).toBe(1);
+    });
+
     it('carries no aggregate id in the answer', () => {
       insert(db, 'g-item', 'g', 'order.item_added.offline');
       mark('g-item', DEAD);
@@ -395,6 +437,19 @@ describe('reasonCode and scrubReasonText', () => {
     ['pin=4821', '4821'],
     ['PIN: 4821', '4821'],
     ['pwd=abc', 'abc'],
+    // Nested JSON: the cloud body is itself a JSON string holding escaped JSON.
+    ['{"body":"{\\"pin\\":\\"4821\\"}"}', '4821'],
+    ['{"body":"{\\"password\\":\\"hunter2\\"}"}', 'hunter2'],
+    // The nested value holds spaces: only the escaped-quote form keeps the whole of it together.
+    ['{"body":"{\\"password\\":\\"odd leaked words\\"}"}', 'words'],
+    // Key prefixes: a word boundary before the key would let these through.
+    ['{"managerPin":"4821"}', '4821'],
+    ['{"access_token":"abc-123-def"}', 'abc-123-def'],
+    ['{"refreshToken":"r-777"}', 'r-777'],
+    ['x_api_key=k9', 'k9'],
+    // An escaped quote inside the value must not end it early.
+    ['{"password":"pa\\"ss-word-leak"}', 'word-leak'],
+    ['{"password":"a\\\\"}, "pin":"4821"', '4821'],
   ])('redacts the JSON and key=value shape %s', (text, leak) => {
     const out = scrubReasonText(text);
     expect(out).not.toContain(leak);
