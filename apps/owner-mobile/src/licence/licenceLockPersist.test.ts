@@ -69,12 +69,59 @@ describe('a full licence lock survives a cold start', () => {
     await coldStart();
     expect(getLicenceLock()).toBeNull();
   });
+  describe('the status answer is authoritative and eases a full lock for good', () => {
+    const status = (data: unknown) => ({ config: { url: '/licence/status', method: 'get' }, data });
+    it.each([
+      ['licence_blocked', 'EXPIRED'],
+      ['no_entitlement', 'EXPIRED'],
+    ] as const)(
+      '%s then status %s with reason expired is read-only, also after a restart',
+      async (from, state) => {
+        const { handleResponseSuccess } = await import('../api/client');
+        setLicenceLock(from);
+        await flushLicenceLock();
+        handleResponseSuccess(status({ state, reason: 'expired' }));
+        expect(getLicenceLock()).toBe('subscription_expired');
+        await flushLicenceLock();
+        await coldStart();
+        expect(getLicenceLock()).toBeNull();
+      }
+    );
+    it('NONE after a full licence_blocked lock becomes no_entitlement (also full), restart keeps it', async () => {
+      const { handleResponseSuccess } = await import('../api/client');
+      setLicenceLock('licence_blocked');
+      handleResponseSuccess(status({ state: 'NONE' }));
+      await flushLicenceLock();
+      await coldStart();
+      expect(getLicenceLock()).toBe('no_entitlement');
+    });
+    it('a 402 body still never eases a full lock', async () => {
+      const { handleResponseError } = await import('../api/client');
+      setLicenceLock('licence_blocked');
+      handleResponseError(
+        {
+          isAxiosError: true,
+          response: { status: 402, data: { code: 'subscription_expired', reason: 'expired' } },
+        },
+        vi.fn()
+      );
+      expect(getLicenceLock()).toBe('licence_blocked');
+    });
+  });
   it('sign-out forgets the lock on disk too, so the next tenant starts clean', async () => {
     raiseLicenceLock('licence_blocked');
     await flushLicenceLock();
     await clearSessionData();
     await coldStart();
     expect(getLicenceLock()).toBeNull();
+  });
+  it('hydrate does not overwrite a lock the server already set this session', async () => {
+    setLicenceLock('subscription_expired');
+    await flushLicenceLock();
+    // The slow disk still holds the old full lock when hydrate finally reads it.
+    await disk.write('licenceLock.v1', JSON.stringify({ version: 1, code: 'licence_blocked' }));
+    await hydrateLicenceLock();
+    expect(getLicenceLock()).toBe('subscription_expired');
   });
   it('a damaged blob is ignored', async () => {
     await disk.write('licenceLock.v1', '{not json');

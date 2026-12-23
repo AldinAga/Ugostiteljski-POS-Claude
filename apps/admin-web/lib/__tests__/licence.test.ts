@@ -132,7 +132,7 @@ describe('bannerFor', () => {
       'Licenca ističe za 14 dana, 03.01.2027. Obnovite je na vreme.'
     );
     expect(bannerFor(status({ currentPeriodEnd: inDays(1) }), NOW)!.text).toBe(
-      'Licenca ističe u roku od 24 sata. Obnovite je danas.'
+      'Licenca ističe u roku od 24 sata, 21.12.2026. Obnovite je danas.'
     );
   });
   it('NONE is fully locked: alert with the no-licence text', () =>

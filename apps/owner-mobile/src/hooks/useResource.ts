@@ -4,6 +4,7 @@ import { readSnapshot } from '../utils/snapshotCache';
 import { CommitGate, runResource } from '../utils/resourceRun';
 import { snapshotKey } from '../utils/snapshotScope';
 import { useAuth } from '../stores/AuthContext';
+import { checkLicenceStatus } from '../licence/checkLicenceStatus';
 import { isFullLicenceLock, subscribeLicenceLock } from '../licence/licenceLock';
 
 /**
@@ -114,7 +115,13 @@ export function useResource<T>({
 
   const run = useCallback(
     async (mode: 'initial' | 'refresh' | 'background') => {
-      if (!enabled || isFullLicenceLock()) return;
+      if (!enabled) return;
+      if (isFullLicenceLock()) {
+        // Retry / pull-to-refresh under a full lock asks the licence, not the resource; a lifted
+        // lock flips `locked` and the loading effect reloads. Silent background ticks stay quiet.
+        if (mode !== 'background') await checkLicenceStatus();
+        return;
+      }
       await runResource<T>({
         key,
         mode,

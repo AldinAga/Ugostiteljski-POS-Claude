@@ -88,10 +88,10 @@ export function handleResponseSuccess(response: {
     const state = body?.state;
     if (state === 'VALID' || state === 'GRACE') setLicenceLock(null);
     // The backend sends EXPIRED for suspended and revoked too, so only the server's reason can
-    // say which one this is. No reason means unconfirmed. Dates and the phone clock are never evidence.
-    else if (state === 'EXPIRED') raiseLicenceLock(lockFromReason(body?.reason));
+    // say which one this is. The status answer is authoritative, so it may also ease a lock (suspended, then only expired); a 402 never does. No reason means unconfirmed. Dates and the phone clock are never evidence.
+    else if (state === 'EXPIRED') setLicenceLock(lockFromReason(body?.reason));
     // NONE (never licensed or cancelled) is the same full lock as a 402 no_entitlement.
-    else if (state === 'NONE') raiseLicenceLock('no_entitlement');
+    else if (state === 'NONE') setLicenceLock('no_entitlement');
     return;
   }
   if (url.startsWith('/auth')) return;

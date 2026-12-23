@@ -46,6 +46,8 @@ export function startLicenceStatusPoll(deps: LicencePollDeps): () => void {
     sync();
   });
   sync();
+  // Cold start with a remembered lock: ask now, a renewed account must not wait one interval.
+  if (deps.isLocked() && deps.isForeground()) fire();
 
   return () => {
     stop();

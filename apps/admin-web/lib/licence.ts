@@ -218,16 +218,18 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
     const days = daysLeft(status.currentPeriodEnd, now);
     const level = warningLevel(days);
     if (days === null || level === 'none' || level === 'expired') return null;
+    const until = formatDate(status.currentPeriodEnd);
     if (level === 'd1') {
       return {
         tone: 'danger',
         level,
         role: 'status',
         dismissible: false,
-        text: 'Licenca ističe u roku od 24 sata. Obnovite je danas.',
+        text: until
+          ? `Licenca ističe u roku od 24 sata, ${until} Obnovite je danas.`
+          : 'Licenca ističe u roku od 24 sata. Obnovite je danas.',
       };
     }
-    const until = formatDate(status.currentPeriodEnd);
     return {
       tone: level === 'd7' ? 'warn' : 'info',
       level,
