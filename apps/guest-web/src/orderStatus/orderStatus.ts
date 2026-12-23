@@ -85,7 +85,10 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
         `/guest/orders/${orderId}/status`
       );
       if (get().epoch !== epoch) return;
-      set(deriveProgress(response));
+      const progress = deriveProgress(response);
+      // A finished order is not worth restoring after a reload or a re-scan.
+      if (progress.finished) clearLastOrder();
+      set(progress);
     } catch (err) {
       if (get().epoch !== epoch) return;
       const code = httpStatus(err);
