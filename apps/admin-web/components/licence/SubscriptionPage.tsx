@@ -16,6 +16,7 @@ import {
   formatDate,
   limitRowLabel,
   limitRows,
+  periodEndLabel,
   stateExplanation,
   stateLabel,
   usageRatio,
@@ -149,7 +150,7 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
         </p>
         {end && (
           <p className="mt-2 text-sm text-gray-900 dark:text-gray-100">
-            {status.state === 'GRACE' ? 'Prelazni rok traje do: ' : 'Licenca važi do: '}
+            {periodEndLabel(status.state)}
             <strong>{end}</strong>
             {status.state === 'VALID' && days !== null && days > 0 && ` (još ${days} d.)`}
           </p>

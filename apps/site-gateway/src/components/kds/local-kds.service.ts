@@ -24,6 +24,12 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import { clampOccurredAt } from '../../licensing/trusted-clock.js';
+import {
+  forgetCloudBoard,
+  isMirroredItem,
+  readMirror,
+  writeCloudBoard,
+} from './kds-cloud-mirror.js';
 
 export type KdsItemStatus = 'queued' | 'preparing' | 'ready' | 'cancelled';
 export type KdsBumpTarget = 'preparing' | 'ready';
@@ -39,8 +45,9 @@ export const KDS_BUMP_EVENT_TYPE = 'kds.item.bumped.offline';
 
 /** How long a finished (ready) item stays on the board, as the cloud's RECALL_WINDOW_SECONDS. */
 export const READY_WINDOW_SECONDS = 300;
-/** An order sent longer ago than this is not a live ticket any more. */
-export const BOARD_WINDOW_HOURS = 12;
+// There is deliberately no age cut on an open item: the cloud board has none, so a ticket sent
+// yesterday and never bumped is still on this board. Only the cloud COPY has a 12 h bound, and that
+// is "not refreshed for 12 h" (kds-cloud-mirror.ts MIRROR_MAX_AGE_HOURS), never the item's own age.
 
 /** The authenticated terminal a call comes from. Never read from a body or a query. */
 export interface KdsScope {
@@ -543,13 +550,16 @@ export class LocalKdsService {
    */
   board(
     scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
-    options: { stationId?: string | string[] | null } = {}
+    options: {
+      stationId?: string | string[] | null;
+      /** The board's `stationId` query as the screen sent it ('' = none): which cloud copy to add. */
+      mirrorKey?: string;
+    } = {}
   ): LocalBoard {
     const stationKeys = [options.stationId ?? []].flat().filter(Boolean) as string[];
     this.reconcileDeadLettered(scope);
     const now = this.now();
     const nowMs = now.getTime();
-    const oldestSent = new Date(nowMs - BOARD_WINDOW_HOURS * 3_600_000).toISOString();
     const readyAfter = new Date(nowMs - READY_WINDOW_SECONDS * 1000).toISOString();
 
     // The order's payment state is deliberately absent from this query (V3): a paid order is on
@@ -571,11 +581,10 @@ export class LocalKdsService {
          WHERE k.tenant_id = ? AND k.location_id = ?
            AND k.status IN ('queued', 'preparing', 'ready')
            AND oi.status <> 'voided'
-           AND k.sent_at >= ?
            AND (k.status <> 'ready' OR k.ready_at >= ?)
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
-      .all(scope.tenantId, scope.locationId, oldestSent, readyAfter) as BoardRow[];
+      .all(scope.tenantId, scope.locationId, readyAfter) as BoardRow[];
 
     let unroutedCount = 0;
     let otherStationCount = 0;
@@ -649,12 +658,107 @@ export class LocalKdsService {
       }
     }
 
+    // What the CLOUD board of this screen showed at its last good answer (QR and cloud-till orders,
+    // which no local row exists for). Items that have a local row are not in it: the local row wins.
+    const mirror = readMirror(this.db, scope, options.mirrorKey ?? '', {
+      nowIso: now.toISOString(),
+      readyAfterIso: readyAfter,
+    });
+    for (const m of mirror.items) {
+      let order = orders.get(m.orderId);
+      if (!order) {
+        const o = m.order;
+        order = {
+          orderId: m.orderId,
+          orderNumber: o.orderNumber ?? m.orderId.slice(0, 8),
+          orderNumberPending: false,
+          localOnly: false,
+          mirrored: true,
+          status: o.status,
+          type: o.type,
+          guestCount: o.guestCount,
+          tableId: o.tableId,
+          tableName: o.tableName,
+          areaName: o.areaName,
+          note: o.note,
+          openedAt: o.openedAt,
+          elapsedSeconds: secondsBetween(o.openedAt, nowMs),
+          slaState: 'ok',
+          items: [],
+          readyItems: [],
+          cancelledItems: [],
+        };
+        orders.set(m.orderId, order);
+      }
+      const item: LocalBoardItem = {
+        id: m.itemId,
+        productName: m.item.productName,
+        variantName: m.item.variantName,
+        quantity: m.item.quantity,
+        status: m.status,
+        kitchenStation: m.item.kitchenStation,
+        unrouted: !m.item.kitchenStation,
+        note: m.item.note,
+        seatNumber: m.item.seatNumber,
+        course: m.item.course,
+        displayOrder: m.item.displayOrder,
+        sentAt: m.sentAt,
+        elapsedSeconds: secondsBetween(m.sentAt, nowMs),
+        // The cloud's SLA thresholds are not known here, and a frozen "warning" would lie.
+        slaState: 'ok',
+        modifiers: m.item.modifiers,
+        pendingSync: false,
+        syncFailed: false,
+        syncFailedReason: null,
+        revision: 0,
+        mirrored: true,
+      };
+      if (m.status === 'ready') {
+        order.readyItems.push({ ...item, status: 'ready', readyAt: m.readyAt });
+      } else {
+        order.items.push(item);
+      }
+    }
+    // The cloud board lists an order's items by course, then display order; the mirror reads by sent
+    // time, so re-sort the orders it fed (stable: ties keep sent order, local rows have null = 0).
+    const byCourse = (a: LocalBoardItem, b: LocalBoardItem) =>
+      (a.course ?? 0) - (b.course ?? 0) || (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+    for (const id of new Set(mirror.items.map((m) => m.orderId))) {
+      const o = orders.get(id)!;
+      o.items.sort(byCourse);
+      o.readyItems.sort(byCourse);
+    }
+    const merged = [...orders.values()];
+    if (mirror.items.length > 0) merged.sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+
     return {
-      orders: [...orders.values()],
+      orders: merged,
       unroutedCount,
       otherStationCount,
       pendingSyncCount: this.countPending(scope),
+      lastSyncedAt: mirror.lastSyncedAt,
+      // Nothing mirrored for this screen yet AND nothing local: "no orders" would be a guess.
+      mirrorEmpty: mirror.lastSyncedAt === null && merged.length === 0,
     };
+  }
+
+  /** Records the cloud's board answer for this screen. False = not a board, nothing written. */
+  mirrorCloudBoard(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
+    stationKey: string,
+    body: string
+  ): boolean {
+    return writeCloudBoard(this.db, scope, stationKey, body, this.now().toISOString());
+  }
+
+  /** Deletes this screen's copy (the cloud refused the terminal), including its sync time. */
+  forgetCloudBoard(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, stationKey: string): void {
+    forgetCloudBoard(this.db, scope, stationKey);
+  }
+
+  /** The item is a cloud-owned ticket this gateway mirrored but never sent: no local row to bump. */
+  isMirroredItem(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, itemId: string): boolean {
+    return isMirroredItem(this.db, scope, itemId, this.now().toISOString());
   }
 }
 
@@ -701,13 +805,18 @@ export interface LocalBoardItem {
   syncFailed: boolean;
   syncFailedReason: string | null;
   revision: number;
+  /** Copied from the cloud's board (see kds-cloud-mirror.ts): the gateway cannot bump it itself. */
+  mirrored?: boolean;
 }
 
 export interface LocalBoardOrder {
   orderId: string;
-  orderNumber: string;
+  /** `L-<n>` for a local order, the cloud's integer (as the cloud board sends it) for a mirrored one. */
+  orderNumber: string | number;
   orderNumberPending: boolean;
   localOnly: boolean;
+  /** Copied from the cloud's board; absent on an order the gateway holds itself. */
+  mirrored?: boolean;
   status: string;
   type: string;
   guestCount: number | null;
@@ -730,6 +839,10 @@ export interface LocalBoard {
   /** Items routed to a station other than the one asked for: hidden from this board, counted. */
   otherStationCount: number;
   pendingSyncCount: number;
+  /** When the cloud's board of this screen was last copied here (ISO UTC); null = never. */
+  lastSyncedAt: string | null;
+  /** Never mirrored AND no local order: the board is empty because it never saw the cloud's. */
+  mirrorEmpty: boolean;
 }
 
 function secondsBetween(iso: string, nowMs: number): number {

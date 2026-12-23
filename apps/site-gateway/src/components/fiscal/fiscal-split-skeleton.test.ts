@@ -176,7 +176,7 @@ describe('fiscal_documents.split_index', () => {
     runMigrations(db);
 
     expect((db.prepare('SELECT split_index AS s FROM fiscal_documents').get() as any).s).toBe(0);
-    expect((db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as any).v).toBe(29);
+    expect((db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as any).v).toBe(30);
     expect(() => insert(db, 'dup')).toThrow(/UNIQUE/);
     expect(() => insert(db, 'second', 2)).not.toThrow();
     db.close();

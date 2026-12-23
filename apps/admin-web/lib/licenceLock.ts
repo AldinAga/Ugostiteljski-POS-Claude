@@ -44,6 +44,14 @@ export const subscribeLicenceLock = (l: () => void) => {
 export const lockLevelForCode = (code: unknown): LockLevel =>
   code === 'subscription_expired' ? 'writes' : 'full';
 
+/** The lock a fetched GET /licence/status asks for; same rule as lockLevelForCode. */
+export const lockLevelForStatus = (s: { state: string; reason?: string | null }): LockLevel =>
+  s.state === 'VALID' || s.state === 'GRACE'
+    ? 'none'
+    : s.state === 'EXPIRED' && s.reason === 'expired'
+      ? 'writes'
+      : 'full';
+
 // Registered by useLicenceStatus (one per mounted instance): a refused write means our status may
 // be stale, so refetch it.
 const refusedHandlers = new Set<() => void>();

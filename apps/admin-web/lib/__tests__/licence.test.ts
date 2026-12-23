@@ -122,7 +122,7 @@ describe('bannerFor', () => {
     expect(bannerFor(status({ state: 'EXPIRED', reason: 'expired' }), NOW)).toMatchObject({
       tone: 'danger',
       role: 'alert',
-      text: 'Licenca je istekla. Pregled radi, izmene su zaključane.',
+      text: 'Licenca je istekla. Izmene su zaključane, a deo pregleda može biti nedostupan.',
     });
   });
   it('VALID warns only within 14 days', () => {
@@ -131,7 +131,7 @@ describe('bannerFor', () => {
       'Licenca ističe za 14 dana, 03.01.2027. Obnovite je na vreme.'
     );
     expect(bannerFor(status({ currentPeriodEnd: inDays(1) }), NOW)!.text).toBe(
-      'Sutra ističe licenca. Obnovite je danas.'
+      'Licenca ističe u roku od 24 sata. Obnovite je danas.'
     );
   });
   it('NONE shows nothing', () => expect(bannerFor(status({ state: 'NONE' }), NOW)).toBeNull());

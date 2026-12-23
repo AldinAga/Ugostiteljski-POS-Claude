@@ -75,7 +75,14 @@ export function writeSnapshot<T>(key: string, data: T, fetchedAt: number = Date.
   schedulePersist();
 }
 
+/** Bumped on every wipe; lets an in-flight request detect it began before a sign-out. */
+let wipeEpoch = 0;
+export function snapshotWipeEpoch(): number {
+  return wipeEpoch;
+}
+
 export function clearSnapshots(): void {
+  wipeEpoch += 1;
   store.clear();
   schedulePersist();
 }

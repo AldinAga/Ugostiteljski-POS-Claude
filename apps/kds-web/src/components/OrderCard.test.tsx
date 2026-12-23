@@ -73,6 +73,18 @@ function makeReadyItem(overrides: Partial<BoardOrder['readyItems'][number]> = {}
   };
 }
 
+describe('order number on the card', () => {
+  it('shows #61 when the board sends the number as a number', () => {
+    render(<OrderCard order={makeOrder({ orderNumber: 61 })} />);
+    expect(screen.getByText('#61')).toBeInTheDocument();
+  });
+
+  it('shows #61 when the board sends the number as a string', () => {
+    render(<OrderCard order={makeOrder({ orderNumber: '61' })} />);
+    expect(screen.getByText('#61')).toBeInTheDocument();
+  });
+});
+
 describe('table on the card', () => {
   it('shows the table name the board sends', () => {
     render(<OrderCard order={makeOrder({ tableName: 'Sto 4', guestCount: 12 })} />);

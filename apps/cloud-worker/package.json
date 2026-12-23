@@ -19,7 +19,7 @@
     "@pos/event-contracts": "workspace:*",
     "@pos/logging": "workspace:*",
     "@pos/config": "workspace:*",
-    "bullmq": "^5.8.0",
+    "bullmq": "^6.9.0",
     "ioredis": "^5.4.1",
     "pino": "^9.0.0",
     "pino-pretty": "^11.0.0",

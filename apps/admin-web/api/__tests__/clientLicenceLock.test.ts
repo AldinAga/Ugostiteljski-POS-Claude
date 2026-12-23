@@ -21,7 +21,7 @@ describe('apiClient with an expired licence', () => {
     await expect(call()).rejects.toMatchObject({
       code: 'subscription_expired',
       status: 402,
-      message: expect.stringMatching(/Licenca je istekla ili je suspendovana/),
+      message: expect.stringMatching(/Licenca je istekla. Ova radnja nije dostupna/),
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });

@@ -538,3 +538,46 @@ CREATE TABLE IF NOT EXISTS kds_bump_log (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_kds_bump_log_key
   ON kds_bump_log(tenant_id, device_id, item_id, to_status, base_revision);
 CREATE INDEX IF NOT EXISTS idx_kds_bump_log_item ON kds_bump_log(tenant_id, item_id);
+
+-- v30: a copy of the CLOUD kitchen board, written whenever the cloud answers a board request, so a
+-- kitchen screen still shows the orders the cloud had (QR guest orders, a till that works through
+-- the cloud) after the connection drops. Separate from local_kds_items on purpose: those rows are
+-- the gateway's own, carry bumps and outbox events, and must never be overwritten by a cloud copy.
+-- The key is tenant + location + station_key, where station_key is the board's `stationId` query
+-- exactly as the screen sent it ('' = no filter), so the local board of a screen shows what the
+-- cloud board of the SAME screen showed. Rows are replaced as a whole on every good answer, so a
+-- row that left the cloud board leaves the mirror. New tables, so there is no ALTER step.
+CREATE TABLE IF NOT EXISTS kds_cloud_mirror_state (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  station_key TEXT NOT NULL,
+  last_synced_at TEXT NOT NULL, -- ISO UTC of the last good cloud board answer for this key
+  PRIMARY KEY (tenant_id, location_id, station_key)
+);
+
+CREATE TABLE IF NOT EXISTS kds_cloud_mirror_orders (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  station_key TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  order_json TEXT NOT NULL, -- allow-listed board fields only (number, type, table, note), no guest data
+  PRIMARY KEY (tenant_id, location_id, station_key, order_id)
+);
+
+CREATE TABLE IF NOT EXISTS kds_cloud_mirror_items (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  station_key TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('sent', 'preparing', 'ready')),
+  item_json TEXT NOT NULL, -- allow-listed board fields only (name, quantity, note, modifiers)
+  sent_at TEXT NOT NULL,
+  ready_at TEXT,
+  PRIMARY KEY (tenant_id, location_id, station_key, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_kds_cloud_mirror_items_item
+  ON kds_cloud_mirror_items(tenant_id, location_id, item_id);
+CREATE INDEX IF NOT EXISTS idx_kds_cloud_mirror_items_order
+  ON kds_cloud_mirror_items(tenant_id, location_id, station_key, order_id);

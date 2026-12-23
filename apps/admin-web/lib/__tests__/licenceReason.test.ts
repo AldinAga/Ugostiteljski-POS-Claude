@@ -26,7 +26,7 @@ describe('reason-specific licence text', () => {
 
   it('EXPIRED + reason expired is a real expiry and says reading works', () => {
     expect(bannerFor(expired('expired'), NOW)!.text).toBe(
-      'Licenca je istekla. Pregled radi, izmene su zaključane.'
+      'Licenca je istekla. Izmene su zaključane, a deo pregleda može biti nedostupan.'
     );
     expect(stateLabel('EXPIRED', 'expired')).toBe('Licenca je istekla');
   });

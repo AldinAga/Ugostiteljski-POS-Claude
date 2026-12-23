@@ -475,9 +475,80 @@ describe('LocalKdsService', () => {
       expect(kds.board(SCOPE, { stationId: 'grill' }).orders).toEqual([]);
     });
 
-    it('an order sent more than 12 hours ago is not a live ticket', () => {
-      clock = T0 + 12 * 3_600_000 + 1000;
-      expect(kds.board(SCOPE).orders).toEqual([]);
+    it.each([
+      ['a queued item', null, 'sent'],
+      ['a preparing item', 'preparing', 'preparing'],
+    ])(
+      'an item still open is on the board however long ago it was sent: %s, 30 h later, cloud gone',
+      (_name, bumpTo, shown) => {
+        if (bumpTo)
+          kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: bumpTo as 'preparing' });
+        clock = T0 + 30 * 3_600_000; // the cloud board has no age cut, and neither has this one
+        const grill = kds
+          .board(SCOPE, { stationId: 'grill' })
+          .orders[0].items.find((i) => i.id === 'order-1-grill')!;
+        expect(grill).toMatchObject({ status: shown, elapsedSeconds: 30 * 3600, slaState: 'ok' });
+        expect(kds.board(SCOPE).orders).toHaveLength(1);
+      }
+    );
+
+    it('a ready item stays for its short window: 299 s on the board, 301 s gone, however old the ticket', () => {
+      clock = T0 + 30 * 3_600_000;
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' }); // ready_at = now
+      const readyIds = () =>
+        kds
+          .board(SCOPE, { stationId: 'grill' })
+          .orders.flatMap((o) => o.readyItems.map((i) => i.id));
+      clock += 299_000;
+      expect(readyIds()).toEqual(['order-1-grill']);
+      clock += 2_000;
+      expect(readyIds()).toEqual([]);
+    });
+
+    it('an open item that also sits in the cloud copy is shown once, from the local row, however old', () => {
+      const sentAt = new Date(T0).toISOString();
+      const cloud = JSON.stringify({
+        orders: [
+          {
+            orderId: 'order-1',
+            orderNumber: 61,
+            status: 'in_progress',
+            type: 'dine_in',
+            guestCount: 1,
+            tableId: null,
+            tableName: null,
+            areaName: null,
+            note: null,
+            openedAt: sentAt,
+            items: [
+              {
+                id: 'order-1-grill',
+                productName: 'Pljeskavica',
+                variantName: null,
+                quantity: 2,
+                status: 'sent',
+                kitchenStation: 'grill',
+                note: null,
+                seatNumber: null,
+                course: null,
+                displayOrder: 0,
+                sentAt,
+                modifiers: [],
+              },
+            ],
+            readyItems: [],
+          },
+        ],
+      });
+      clock = T0 + 29 * 3_600_000;
+      expect(kds.mirrorCloudBoard(SCOPE, 'grill', cloud)).toBe(true); // fresh copy, ticket 29 h old
+      clock = T0 + 30 * 3_600_000;
+      const grill = kds
+        .board(SCOPE, { stationId: 'grill', mirrorKey: 'grill' })
+        .orders.flatMap((o) => o.items)
+        .filter((i) => i.id === 'order-1-grill');
+      expect(grill).toHaveLength(1);
+      expect(grill[0].mirrored).toBeUndefined(); // the local row won
     });
   });
 

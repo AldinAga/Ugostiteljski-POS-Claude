@@ -68,6 +68,22 @@ describe('Licenca screen extras', () => {
     expect(screen.queryByText(/se obratite podršci/)).toBeNull();
   });
 
+  it('an expired period end is not worded as "važi do"', () => {
+    licenceQuery.mockReturnValue(
+      ok(
+        data({
+          state: 'EXPIRED',
+          reason: 'expired',
+          currentPeriodEnd: '2026-12-01T00:00:00Z',
+        }),
+        Date.now()
+      )
+    );
+    render(<SubscriptionPage />);
+    expect(screen.queryByText(/važi do/)).toBeNull();
+    expect(screen.getByText(/Licenca je istekla:/)).toBeTruthy();
+  });
+
   it('the page heading is Licenca', () => {
     licenceQuery.mockReturnValue(ok(data(), Date.now()));
     render(<SubscriptionPage />);
