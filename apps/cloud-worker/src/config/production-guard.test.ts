@@ -169,6 +169,81 @@ describe('production worker refuses dev and test settings (names only, never val
     ).not.toThrow();
   });
 
+  it.each([
+    [
+      'a ?host= query that points at localhost',
+      {
+        DATABASE_URL:
+          'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?host=127.0.0.1',
+      },
+      'DATABASE_URL (local host)',
+    ],
+    [
+      'an empty database host (pg uses PGHOST or localhost)',
+      { DATABASE_URL: 'postgres:///pos?password=S7rong-Passw0rd-Value' },
+      'DATABASE_URL (no host',
+    ],
+    [
+      'a weak ?password= that overrides the URL password',
+      {
+        DATABASE_URL:
+          'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?password=short',
+      },
+      'DATABASE_URL (weak or empty password)',
+    ],
+    [
+      'an empty Redis host, judged by the default REDIS_HOST (localhost)',
+      { REDIS_URL: 'redis:///0', REDIS_PASSWORD: 'An0ther-Strong-Value' },
+      'REDIS_URL (local host)',
+    ],
+  ])('refuses %s', (_label, over, named) => {
+    expect(() => run(over)).toThrow(named);
+  });
+
+  it('accepts an empty Redis host when REDIS_HOST names a real host (the worker uses it)', () => {
+    expect(() =>
+      run({
+        REDIS_URL: 'redis:///0',
+        REDIS_HOST: 'redis.internal',
+        REDIS_PASSWORD: 'An0ther-Strong-Value',
+      })
+    ).not.toThrow();
+  });
+
+  const GOOD = 'S7rong-Passw0rd-Value';
+  it.each([
+    [
+      'the last duplicate ?host= (localhost last)',
+      `postgresql://u:${GOOD}@db.internal/pos?host=db2.internal&host=localhost`,
+    ],
+    ['a unix socket host in the URL', `postgresql://u:${GOOD}@%2Fvar%2Frun%2Fpostgresql/pos`],
+    ['the socket: URL form', 'socket:/var/run/postgresql?db=pos'],
+  ])('refuses %s', (_label, url) => {
+    expect(() => run({ DATABASE_URL: url })).toThrow(
+      /DATABASE_URL \((local host|unix socket|weak)/
+    );
+  });
+
+  it.each([
+    [
+      'the last duplicate ?host= wins, a real host last',
+      `postgresql://u:${GOOD}@localhost/pos?host=localhost&host=db.internal`,
+    ],
+    ['?hostaddr= is ignored by pg', `postgresql://u:${GOOD}@db.internal/pos?hostaddr=127.0.0.1`],
+    [
+      '?database= is ignored (the path is the database)',
+      `postgresql://u:${GOOD}@db.internal/pos?database=pos_test`,
+    ],
+  ])('accepts %s, as pg does', (_label, url) => {
+    expect(() => run({ DATABASE_URL: url })).not.toThrow();
+  });
+
+  it('decodes a percent-encoded host before judging it (%6Cocalhost is localhost)', () => {
+    expect(() => run({ DATABASE_URL: `postgresql://u:${GOOD}@%6Cocalhost/pos` })).toThrow(
+      'DATABASE_URL (local host)'
+    );
+  });
+
   it('does not print a password or a host from the URL', () => {
     let message = '';
     try {

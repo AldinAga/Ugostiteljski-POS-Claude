@@ -54,3 +54,18 @@ describe('app.config.ts', () => {
     expect(pkg.dependencies['@ugostiteljski/ui-mobile']).toBeUndefined();
   });
 });
+
+describe('app.config.ts u produkciji', () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+  it('pada kada API URL nije podešen (nema localhost fallback-a)', async () => {
+    process.env.EXPO_PUBLIC_APP_ENV = 'production';
+    delete process.env.EXPO_PUBLIC_API_URL;
+    process.env.EXPO_PUBLIC_EAS_PROJECT_ID = '11111111-2222-3333-4444-555555555555';
+    const mod = await import('../app.config');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(() => mod.default({ config: {} } as any)).toThrow(/EXPO_PUBLIC_API_URL/);
+  });
+});

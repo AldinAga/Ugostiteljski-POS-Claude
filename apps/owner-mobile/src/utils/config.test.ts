@@ -23,3 +23,12 @@ describe('licence feature flag', () => {
     expect((await load()).features.license).toBe(true);
   });
 });
+
+describe('produkcijski build', () => {
+  it('ruši učitavanje kada API URL nije podešen', async () => {
+    vi.stubEnv('EXPO_PUBLIC_APP_ENV', 'production');
+    vi.stubEnv('EXPO_PUBLIC_API_URL', '');
+    vi.stubEnv('EXPO_PUBLIC_EAS_PROJECT_ID', '11111111-2222-3333-4444-555555555555');
+    await expect(load()).rejects.toThrow(/EXPO_PUBLIC_API_URL/);
+  });
+});

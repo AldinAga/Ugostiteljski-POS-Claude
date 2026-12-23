@@ -57,6 +57,8 @@ const sr = {
   'offline.banner': 'Nema internet veze. Meni možete da pregledate, a korpa ostaje sačuvana.',
   'order.retry.network':
     'Nema veze sa serverom. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
+  'order.retry.server':
+    'Server trenutno ne odgovara. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
 
   'options.pickOne': 'Izaberite jedno',
   'options.optional': 'Opciono',
@@ -110,6 +112,8 @@ const sr = {
   'unavailable.callWaiter': 'Poziv konobara trenutno nije dostupan. Obratite se osoblju.',
   'unavailable.requestBill': 'Traženje računa trenutno nije dostupno. Obratite se osoblju.',
   'unavailable.status': 'Status narudžbine trenutno ne možemo da prikažemo. Obratite se osoblju.',
+  'orderStatus.stale':
+    'Status trenutno ne možemo da osvežimo. Prikazano je poslednje poznato stanje. Ako dugo traje, obratite se osoblju.',
 
   backToTop: 'Nazad na vrh',
   'footer.developedBy': 'Izrada:',
@@ -174,6 +178,8 @@ const en: Record<MessageKey, string> = {
     'No internet connection. You can keep browsing the menu and your cart stays saved.',
   'order.retry.network':
     'Could not reach the server. Your cart is saved. Try again; the order will not be duplicated.',
+  'order.retry.server':
+    'The server is not responding right now. Your cart is saved. Try again; the order will not be duplicated.',
 
   'options.pickOne': 'Choose one',
   'options.optional': 'Optional',
@@ -228,6 +234,8 @@ const en: Record<MessageKey, string> = {
   'unavailable.requestBill':
     'Requesting the bill is not available right now. Please ask the staff.',
   'unavailable.status': 'We cannot show your order status right now. Please ask a member of staff.',
+  'orderStatus.stale':
+    'We cannot refresh the status right now. The last known state is shown. If this lasts, please ask a member of staff.',
 
   backToTop: 'Back to top',
   'footer.developedBy': 'Developed by:',
@@ -293,6 +301,8 @@ const de: Record<MessageKey, string> = {
     'Keine Internetverbindung. Sie können die Speisekarte weiter ansehen, der Warenkorb bleibt gespeichert.',
   'order.retry.network':
     'Server nicht erreichbar. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
+  'order.retry.server':
+    'Der Server antwortet derzeit nicht. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
 
   'options.pickOne': 'Eine Option wählen',
   'options.optional': 'Optional',
@@ -350,6 +360,8 @@ const de: Record<MessageKey, string> = {
     'Die Rechnung anzufordern ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
   'unavailable.status':
     'Den Bestellstatus können wir derzeit nicht anzeigen. Bitte wenden Sie sich an das Personal.',
+  'orderStatus.stale':
+    'Den Status können wir gerade nicht aktualisieren. Angezeigt wird der zuletzt bekannte Stand. Wenn das länger dauert, wenden Sie sich bitte an das Personal.',
 
   backToTop: 'Nach oben',
   'footer.developedBy': 'Entwickelt von:',
