@@ -285,7 +285,12 @@ useSessionStore.subscribe((state) => {
   } else {
     // A different table/tenant gets an empty cart; the same one gets its saved lines back.
     // A new session may belong to a restaurant whose licence is back, so a refusal does not carry over.
-    useCartStore.setState({ items: loadCart(cartSource(state.session)), ...CLEAN_REFUSAL });
+    useCartStore.setState({
+      items: loadCart(cartSource(state.session)),
+      // The previous guest's order must not follow a new QR scan to /poslato.
+      lastOrderId: loadLastOrder(state.session.accessToken),
+      ...CLEAN_REFUSAL,
+    });
   }
 });
 
