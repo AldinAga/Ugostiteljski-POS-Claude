@@ -288,7 +288,12 @@ for (const n of names) {
       : adds.length === 0,
     `${n}: cap_add ${NGINX_SVC.includes(n) ? 'samo ' + NGINX_CAPS.join('/') : 'prazan'}`
   );
-  say(!!s.mem_limit && !!s.cpus && !!s.pids_limit, `${n}: ima mem_limit, cpus i pids_limit`);
+  say(
+    !!s.mem_limit && !!s.cpu_shares && !!s.pids_limit,
+    `${n}: ima mem_limit, cpu_shares i pids_limit`
+  );
+  // `cpus:` trazi CFS kvotu koju Synology DSM jezgro nema: compose up pada pri pokretanju (nalaz sa NAS probe).
+  say(s.cpus === undefined, `${n}: nema cpus (Synology ga ne podrzava, koristi cpu_shares)`);
   if (READONLY.includes(n)) say(s.read_only === true, `${n}: read_only`);
 }
 if (process.env.STRICT_DIGESTS && todo)
@@ -393,6 +398,7 @@ const REQUIRED = [
   'PIN_LOOKUP_KEY',
   'INTERNAL_JOB_TOKEN',
   'EMPLOYEE_ASSERTION_PRIVATE_KEY',
+  'DELIVERY_SECRET_ENCRYPTION_KEY',
   'TUNNEL_TOKEN',
   'IMAGE_TAG',
   'TRUST_PROXY_HOPS',
