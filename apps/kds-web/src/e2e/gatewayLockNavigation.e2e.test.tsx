@@ -8,10 +8,11 @@ import { Expo } from '@/routes/Expo';
 import { useAuthStore } from '@/stores/authStore';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { LICENCE_STATUS_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 
-// A gateway 423 on the station screen, then the cook opens Expo. Only useBoardSync lifts a gateway
-// lock, and Expo's GET never gets a gateway 423, so without the lift on leaving the station screen
-// "Licenca je blokirana" would stay on Expo for good. Only the network is faked.
+// A gateway 423 on the station screen, then the cook opens Expo: without the lift on leaving the
+// station screen "Licenca je blokirana" would stay on Expo for good. Then Expo under the gateway's
+// generic 423 (a blocked licence refuses every unlisted GET). Only the network is faked.
 vi.mock('@/utils/wsAuth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/wsAuth')>()),
   openAuthenticatedWebSocket: vi.fn(async () => {
@@ -32,6 +33,12 @@ const gatewayLocked: Reply = {
 let boardReply: Reply = gatewayLocked;
 // The cloud's verdict; an unknown body changes nothing (useLicenceStatus).
 let statusReply: Reply = { status: 200, data: { state: 'VALID', reason: null } };
+let expoReply: Reply = { status: 200, data: { orders: [] } };
+// The gateway's generic hard lock on an unlisted GET under a cancelled subscription.
+const genericLocked: Reply = {
+  status: 423,
+  data: { error: 'Locked', reason: 'cancelled', reasonCode: 'ENTITLEMENT_EXPIRED' },
+};
 const originalAdapter = client.defaults.adapter;
 
 const adapter: AxiosAdapter = async (config) => {
@@ -41,7 +48,9 @@ const adapter: AxiosAdapter = async (config) => {
       ? statusReply
       : url === '/kds/board'
         ? boardReply
-        : { status: 200, data: { orders: [] } };
+        : url === '/kds/expo'
+          ? expoReply
+          : { status: 200, data: { orders: [] } };
   const response = { data: reply.data, status: reply.status, statusText: '', headers: {}, config };
   if (reply.status >= 400) {
     throw new AxiosError(`status ${reply.status}`, 'ERR_BAD_RESPONSE', config, null, response);
@@ -55,9 +64,9 @@ function Nav() {
   return null;
 }
 
-function renderApp() {
+function renderApp(at = '/station/s1') {
   return render(
-    <MemoryRouter initialEntries={['/station/s1']}>
+    <MemoryRouter initialEntries={[at]}>
       <Nav />
       <Routes>
         <Route path="/station/:stationId" element={<Station />} />
@@ -79,6 +88,7 @@ beforeEach(() => {
   localStorage.clear();
   boardReply = gatewayLocked;
   statusReply = { status: 200, data: { state: 'VALID', reason: null } };
+  expoReply = { status: 200, data: { orders: [] } };
   client.defaults.adapter = adapter;
   useAuthStore.setState({ user: { tenantId: 't1' } as never });
   useSettingsStore.setState({ locationId: 'l1', fullscreen: false, soundEnabled: false });
@@ -121,6 +131,36 @@ describe('a gateway lock does not follow the cook off the station screen', () =>
 
     await act(async () => navigate('/expo'));
     await tick(0);
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(blockedBanner()).toBeInTheDocument();
+  });
+});
+
+describe("Expo under the gateway's generic 423 (blocked licence)", () => {
+  const suspended: Reply = { status: 200, data: { state: 'EXPIRED', reason: 'suspended' } };
+  const expiredBanner = () => screen.queryByText(/Licenca je istekla/);
+
+  it('the 423 does not soften a block the status read set', async () => {
+    useKDSStore.getState().setLicenceLocked('blocked');
+    statusReply = suspended;
+    expoReply = genericLocked;
+    renderApp('/expo');
+    await tick(0);
+    expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+    expect(blockedBanner()).toBeInTheDocument();
+    expect(expiredBanner()).toBeNull();
+  });
+
+  it('a 423 that arrives before the status read still lets the status block', async () => {
+    statusReply = { status: 200, data: {} };
+    expoReply = genericLocked;
+    renderApp('/expo');
+    await tick(0);
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+
+    // Expo has no board read to lift a gateway lock, so the status read must stay in charge.
+    statusReply = suspended;
+    await tick(LICENCE_STATUS_POLL_INTERVAL_MS + 1000);
     expect(useKDSStore.getState().licenceLocked).toBe('blocked');
     expect(blockedBanner()).toBeInTheDocument();
   });

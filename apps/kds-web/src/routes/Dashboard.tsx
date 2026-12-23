@@ -7,6 +7,14 @@ import { useDeviceLivenessPoll } from '@/hooks/useDeviceLivenessPoll';
 import { servedByGateway } from '@/utils/gatewayMode';
 import { logger } from '@/utils/logger';
 import { cloudFailureMessage } from '@/utils/deviceRejected';
+import {
+  isGatewayLock,
+  isHardLock,
+  licenceLockMessage,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
+import { useKDSStore } from '@/stores/kdsStore';
 import styles from './Dashboard.module.css';
 
 export function Dashboard() {
@@ -30,24 +38,44 @@ export function Dashboard() {
   useEffect(() => {
     if (skipList) return;
     let cancelled = false;
-    const load = async () => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = async (again = false) => {
       if (!locationId) {
         setLoading(false);
         setStations([]);
         return;
       }
-      setLoading(true);
+      // A re-read under the lock keeps the lock message up instead of flashing "Učitavanje…".
+      if (!again) setLoading(true);
       try {
         // Behind the gateway the cloud scopes this list to the screen's own location; the id is
         // only there to satisfy the request shape.
         const list = await stationApi.getAll(locationId);
         if (!cancelled) {
+          // Served again: the gateway's own lock goes; a cloud lock waits for the status read.
+          useKDSStore.getState().liftGatewayLock();
           setStations(list);
           setError(null);
         }
       } catch (err) {
         logger.warn('Učitavanje stanica nije uspjelo', err);
-        if (!cancelled) setError(cloudFailureMessage(err) ?? 'Nije moguće učitati stanice.');
+        // A licence refusal (402, or the gateway's 423 under a blocked licence) goes through the
+        // shared lock and says why; the store keeps a hard lock the status read already set.
+        const lock = licenceLockOf(err);
+        // As on Expo: only a hard gateway lock is the gateway's own (the served retry lifts it); a
+        // soft one is left to the status read, which may block.
+        if (lock) useKDSStore.getState().lockLicence(lock, isGatewayLock(err) && isHardLock(lock));
+        const held = useKDSStore.getState().licenceLocked;
+        if (!cancelled)
+          setError(
+            lock && held
+              ? licenceLockMessage(held, false)
+              : (cloudFailureMessage(err) ?? 'Nije moguće učitati stanice.')
+          );
+        // Nothing else re-reads the list here, so a renewal would never show without this slow
+        // retry. A plain failure is not retried, as before.
+        if (lock && !cancelled)
+          retry = setTimeout(() => void load(true), LICENCE_LOCK_POLL_INTERVAL_MS);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -55,6 +83,7 @@ export function Dashboard() {
     void load();
     return () => {
       cancelled = true;
+      clearTimeout(retry);
     };
   }, [locationId, skipList]);
 
