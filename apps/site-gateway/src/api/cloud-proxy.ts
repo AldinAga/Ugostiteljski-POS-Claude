@@ -136,6 +136,70 @@ export function judgeOrigin(
   return origin.toLowerCase() === `http://${host.toLowerCase()}` ? 'ok' : 'forbidden';
 }
 
+const TIMEOUT_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'ETIMEDOUT',
+  'FST_REPLY_FROM_TIMEOUT',
+  'FST_REPLY_FROM_GATEWAY_TIMEOUT',
+  'FST_REPLY_FROM_HTTP_REQUEST_TIMEOUT',
+]);
+const RESET_CODES = new Set(['ECONNRESET', 'UND_ERR_SOCKET', 'EPIPE']);
+const UNREACHABLE_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EAI_AGAIN',
+]);
+
+/**
+ * A failure of the connection to the cloud, as opposed to anything the gateway's own code threw.
+ * A request WITH a body (the PIN login is one) is piped to the cloud, and a transport error on that
+ * pipe reaches Fastify's error handler raw instead of reply-from's onError, so both need this.
+ */
+function isUpstreamTransportError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code !== 'string') return false;
+  return (
+    TIMEOUT_CODES.has(code) ||
+    RESET_CODES.has(code) ||
+    UNREACHABLE_CODES.has(code) ||
+    code.startsWith('UND_ERR_') ||
+    code.startsWith('FST_REPLY_FROM_')
+  );
+}
+
+/**
+ * The status for a forward that never got an answer from the cloud. @fastify/reply-from answers 500
+ * for a refused connection, a reset socket and an unreachable network, and a till reads a 500 as
+ * "the cloud broke" (a PIN that failed) instead of "no internet" (work offline). 504 = no answer in
+ * time, 502 = the connection broke, 503 = nothing to connect to (refused, DNS, no route). Exported
+ * so the rule is stated once.
+ */
+export function upstreamFailureStatus(error: unknown): 502 | 503 | 504 {
+  const e = error as { code?: unknown; cause?: { code?: unknown } } | null;
+  for (const code of [e?.cause?.code, e?.code]) {
+    if (typeof code !== 'string') continue;
+    if (TIMEOUT_CODES.has(code)) return 504;
+    if (RESET_CODES.has(code)) return 502;
+  }
+  return 503;
+}
+
+/** Answers a forward that failed in transport. The body names no address and no internal error. */
+function replyUpstreamUnreachable(reply: FastifyReply, { error }: { error: unknown }) {
+  const status = upstreamFailureStatus(error);
+  reply.log.warn?.({ err: error }, 'Forwarded call did not reach the cloud');
+  return reply.status(status).send({
+    error: {
+      code: 'CLOUD_UNREACHABLE',
+      message: 'Veza sa oblakom trenutno ne radi.',
+    },
+  });
+}
+
 function refuseOrigin(reply: FastifyReply) {
   return reply.status(403).send({
     error: {
@@ -199,6 +263,11 @@ export async function registerCloudProxy(
   };
 
   await gateway.register(async (scope) => {
+    scope.setErrorHandler((error, _request, reply) => {
+      if (isUpstreamTransportError(error)) return replyUpstreamUnreachable(reply, { error });
+      // Anything else is not the connection's fault: Fastify's own handler answers it as before.
+      return reply.send(error);
+    });
     scope.addHook('onRequest', async (request, reply) => {
       if (linkRevoked()) {
         // First, before anything else: forwarding would send the dead gateway credential to the
@@ -338,6 +407,8 @@ export async function registerCloudProxy(
       prefix: '/api/backend',
       rewritePrefix: '/api/v1',
       replyOptions: {
+        // reply-from types the reply for any server (http2 too); this gateway's is plain http.
+        onError: (reply, ctx) => void replyUpstreamUnreachable(reply as FastifyReply, ctx),
         rewriteRequestHeaders: (request, headers) => {
           const forwarded: Record<string, string | string[] | undefined> = { ...headers };
           for (const name of STRIPPED_CLIENT_HEADERS) delete forwarded[name];
