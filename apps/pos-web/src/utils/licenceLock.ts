@@ -100,18 +100,21 @@ const BLOCKED_BY: Readonly<Record<string, string>> = {
 const CONSEQUENCE =
   'Postojeći račun možete otvoriti i naplatiti; novi račun i dodavanje artikala nisu dostupni.';
 
+/** What is wrong with the licence, without what the lock leaves open (a refusal says its own). */
+export function licenceLockHeadline(lock: LicenceLock): string {
+  if (lock.code === 'subscription_expired') {
+    return 'Licenca je istekla. Obratite se menadžeru da je obnovi.';
+  }
+  if (lock.code === 'no_entitlement') {
+    return 'Ovaj restoran nema aktivnu licencu. Obratite se menadžeru.';
+  }
+  const why = lock.reason ? BLOCKED_BY[lock.reason] : undefined;
+  return why
+    ? `Licenca je blokirana: ${why}. Pozovite vlasnika.`
+    : 'Licenca je blokirana. Obratite se menadžeru.';
+}
+
 /** Serbian text for the cashier. Built from code and reason only. */
 export function licenceLockMessage(lock: LicenceLock): string {
-  let headline: string;
-  if (lock.code === 'subscription_expired') {
-    headline = 'Licenca je istekla. Obratite se menadžeru da je obnovi.';
-  } else if (lock.code === 'no_entitlement') {
-    headline = 'Ovaj restoran nema aktivnu licencu. Obratite se menadžeru.';
-  } else {
-    const why = lock.reason ? BLOCKED_BY[lock.reason] : undefined;
-    headline = why
-      ? `Licenca je blokirana: ${why}. Pozovite vlasnika.`
-      : 'Licenca je blokirana. Obratite se menadžeru.';
-  }
-  return `${headline} ${CONSEQUENCE}`;
+  return `${licenceLockHeadline(lock)} ${CONSEQUENCE}`;
 }
