@@ -1205,14 +1205,14 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       // A kitchen ticket nobody bumped is still on the cloud board a day later; the copy of it was
       // cut by sent_at, which left a synced-but-empty mirror: "Nema aktivnih narudžbi".
       const STATION = '/api/backend/kds/board?stationId=2943fda2-625d-4c51-9b03-6bdd2dd53587';
-      const old = (id: string, status = 'sent') => ({
-        ...cloudItem(id, status),
-        sentAt: '2026-12-21T22:00:00.000Z',
-      });
+      // 37 h before the test clock (2026-12-22T10:00Z): past the old 12 h cut and past a day, so a
+      // boundary value cannot let an age cut through. (22:00 the evening before was exactly 12 h.)
+      const SENT = '2026-12-20T21:00:00.000Z';
+      const old = (id: string, status = 'sent') => ({ ...cloudItem(id, status), sentAt: SENT });
       cloud.board = {
         orders: [
-          { ...cloudOrder('qr-1', 61, [old('a'), old('b')]), openedAt: '2026-12-21T22:00:00.000Z' },
-          { ...cloudOrder('qr-2', 62, [old('c'), old('d')]), openedAt: '2026-12-21T22:00:00.000Z' },
+          { ...cloudOrder('qr-1', 61, [old('a'), old('b')]), openedAt: SENT },
+          { ...cloudOrder('qr-2', 62, [old('c'), old('d')]), openedAt: SENT },
         ],
       };
       expect((await get(STATION)).headers['x-kds-source']).toBe('cloud');
