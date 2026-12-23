@@ -1,4 +1,5 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
+import { assertProductionConfig } from './src/utils/productionConfig';
 
 /**
  * Dynamic config so build-specific values come from the environment, never a
@@ -8,6 +9,8 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
  * could never be delivered.
  */
 export default ({ config }: ConfigContext): ExpoConfig => {
+  // EAS build pada ovde, pre bundlovanja, ako produkcijska konfiguracija nije ispravna.
+  assertProductionConfig(process.env);
   const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID;
   return {
     ...config,

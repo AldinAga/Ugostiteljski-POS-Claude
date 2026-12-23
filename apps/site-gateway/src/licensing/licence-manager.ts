@@ -886,21 +886,30 @@ export class LicenceManager {
     const held = this.store.getEnvelope()?.payload?.revision ?? null;
     const stale = this.now().getTime() - this.lastLicenceFetchAt >= this.licenceIntervalMs;
     // The Centralni admin re-signs a licence only on a GET and a revision rises only then, so a
-    // heartbeat never announces it. While the clock-rollback lock is on, ask every cycle (once per
-    // heartbeat; a 304 just keeps the lock) instead of waiting out the hourly interval.
+    // heartbeat never announces it. While the till is locked for a reason a new licence ends (the
+    // clock-rollback lock, an expired licence), ask every cycle (once per heartbeat; a 304 just
+    // keeps the lock) instead of waiting out the hourly interval: the owner who has just paid
+    // should not stand at a locked till for up to an hour.
     if (
       (latestRevision !== null && (held === null || latestRevision > held)) ||
       stale ||
-      this.isClockRollbackLocked()
+      this.isLockedUntilNewLicence()
     ) {
       await this.refreshLicence();
     }
   }
 
-  /** The licence verifier's own clock_rollback verdict on the stored licence (local, no network). */
-  private isClockRollbackLocked(): boolean {
+  /**
+   * The stored licence, judged locally (no network), is one a renewal would end: the verifier's
+   * clock_rollback verdict, or EXPIRED (past grace_until, or a suspended/cancelled status).
+   */
+  private isLockedUntilNewLicence(): boolean {
     const { evaluation } = this.runEvaluation();
-    return evaluation?.state === 'INVALID' && evaluation.reason === 'clock_rollback';
+    if (!evaluation) return false;
+    return (
+      evaluation.state === 'EXPIRED' ||
+      (evaluation.state === 'INVALID' && evaluation.reason === 'clock_rollback')
+    );
   }
 
   /** GET /v1/license with If-None-Match: the revision held. */

@@ -273,6 +273,66 @@ describe('retry with idempotency keys', () => {
     expect(sessionStorage.getItem('guest-order-attempt')).not.toBeNull();
   });
 
+  // cloud-api's ErrorFilter answers an unhandled failure with Nest's English default; the guest
+  // must get our own sentence, in their language, with the promise that a retry is safe.
+  it.each(LANGS)(
+    'a 5xx shows our own retry sentence in %s, never the server text',
+    async (lang) => {
+      setLang(lang);
+      const boom = Object.assign(new Error('500'), {
+        response: { status: 500, data: { statusCode: 500, message: 'Internal server error' } },
+      });
+      post.mockRejectedValueOnce(boom);
+      await useCartStore.getState().submitOrder();
+      const s = useCartStore.getState();
+      expect(s.error).toBe(MESSAGES[lang]['order.retry.server']);
+      expect(s.errorKey).toBe('order.retry.server');
+      expect(s.error).not.toMatch(/internal server error/i);
+      expect(s.lastOrderId).toBeNull();
+      expect(s.items.length).toBe(1);
+    }
+  );
+
+  it("a 4xx still shows the server's own Serbian sentence in sr only", async () => {
+    const refuse = Object.assign(new Error('400'), {
+      response: { status: 400, data: { message: 'Porudžbinu sada vodi konobar.' } },
+    });
+    post.mockRejectedValueOnce(refuse);
+    await useCartStore.getState().submitOrder();
+    expect(useCartStore.getState().error).toBe('Porudžbinu sada vodi konobar.');
+  });
+
+  it('retrying after a 5xx on send replays the same keys and creates one order', async () => {
+    const boom = Object.assign(new Error('503'), { response: { status: 503, data: {} } });
+    post.mockResolvedValueOnce({ id: 'o1' }).mockResolvedValueOnce({}).mockRejectedValueOnce(boom);
+    await useCartStore.getState().submitOrder();
+    post.mockResolvedValue({});
+    await useCartStore.getState().submitOrder();
+    const creates = post.mock.calls.filter((c) => c[0] === '/orders');
+    expect(creates).toHaveLength(1);
+    const sends = post.mock.calls.filter((c) => String(c[0]).endsWith('/send-to-kitchen'));
+    expect(sends).toHaveLength(2);
+    expect(keyOf(sends[0])).toBe(keyOf(sends[1]));
+    expect(useCartStore.getState().lastOrderId).toBe('o1');
+  });
+
+  // saveLastOrder after a successful send is keyed by table: a re-scan (new token, same table)
+  // keeps the order, another table does not. Keyed by accessToken this fails.
+  it('remembers the sent order for the table, not for the token', async () => {
+    post.mockResolvedValueOnce({ id: 'o7' }).mockResolvedValue({});
+    await useCartStore.getState().submitOrder();
+    expect(useCartStore.getState().lastOrderId).toBe('o7');
+    expect(JSON.parse(sessionStorage.getItem('guest-last-order')!)).toMatchObject({
+      orderId: 'o7',
+      source: 'ten:A',
+    });
+    const rescan = { ...(session('A') as object), accessToken: 'brand-new-token' } as never;
+    useSessionStore.setState({ session: rescan });
+    expect(useCartStore.getState().lastOrderId).toBe('o7');
+    useSessionStore.setState({ session: session('B') });
+    expect(useCartStore.getState().lastOrderId).toBeNull();
+  });
+
   it('a double tap sends one request chain', async () => {
     post.mockResolvedValue({ id: 'o1' });
     const first = useCartStore.getState().submitOrder();
