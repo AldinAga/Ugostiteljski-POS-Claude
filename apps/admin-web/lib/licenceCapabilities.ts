@@ -53,3 +53,11 @@ export function capabilitiesFor(status: LicenceStatus): Capability[] {
       return NONE;
   }
 }
+
+/** One sentence from the same list as "Šta radi, a šta ne": what a genuine expiry locks. */
+export function lockedAfterExpiryText(): string {
+  const locked = EXPIRED_GENUINE.filter((c) => !c.works).map(
+    (c) => c.text.charAt(0).toLowerCase() + c.text.slice(1).replace(/\.$/, '')
+  );
+  return `Posle isteka je zaključano: ${locked.join('; ')}.`;
+}
