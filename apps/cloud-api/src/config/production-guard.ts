@@ -15,6 +15,94 @@ export interface ProductionGuardEnv {
   NODE_ENV?: string;
   LEGACY_PIN_LOGIN_ENABLED?: string;
   DEMO_ADMIN_TOKEN?: string;
+  DATABASE_URL?: string;
+  JWT_SECRET?: string;
+  CSRF_SECRET?: string;
+  GUEST_QR_SECRET?: string;
+  PIN_LOOKUP_KEY?: string;
+}
+
+const WEAK_VALUES = new Set([
+  'postgres',
+  'password',
+  'passwort',
+  'lozinka',
+  'admin',
+  'root',
+  'test',
+  'secret',
+  'changeme',
+  'change-me',
+  '123456',
+  '12345678',
+  'qwerty',
+  'pos',
+]);
+
+/** Placeholders this repo's own files ship with; none of them may be a live secret. */
+function looksLikePlaceholder(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  return (
+    WEAK_VALUES.has(v) ||
+    v.startsWith('dev-only') ||
+    v.includes('change-in-production') ||
+    v.includes('change-me') ||
+    v.includes('changeme') ||
+    v.includes('replace-me') ||
+    v.includes('your-secret') ||
+    v.includes('example')
+  );
+}
+
+const MIN_SECRET_LENGTH = 32;
+
+/**
+ * Names (never values) of the dev/demo/test settings found in a production environment: a weak or
+ * placeholder secret, and a database that is local, a test database, or has a weak password.
+ */
+export function findWeakProductionSettings(env: ProductionGuardEnv): string[] {
+  const bad: string[] = [];
+  for (const name of ['JWT_SECRET', 'CSRF_SECRET', 'GUEST_QR_SECRET', 'PIN_LOOKUP_KEY'] as const) {
+    const value = env[name];
+    // Unset is another guard's business (resolve-secrets requires them); only a PRESENT weak
+    // value is reported here.
+    if (value === undefined || value === '') continue;
+    if (value.trim().length < MIN_SECRET_LENGTH || looksLikePlaceholder(value)) {
+      bad.push(`${name} (weak or placeholder)`);
+    }
+  }
+  bad.push(...weakDatabaseUrl(env.DATABASE_URL));
+  return bad;
+}
+
+/** Same checks for a connection string, shared by the API and the worker's copy of this file. */
+export function weakDatabaseUrl(raw: string | undefined): string[] {
+  if (!raw?.trim()) return [];
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    // Not a URL we can read: do not guess, and never echo it.
+    return ['DATABASE_URL (not a valid URL)'];
+  }
+  const out: string[] = [];
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(host) || host.endsWith('.localhost')) {
+    out.push('DATABASE_URL (local host)');
+  }
+  const dbName = decodeURIComponent(url.pathname.replace(/^\//, '')).toLowerCase();
+  if (
+    /(^|[_-])test([_-]|$)/.test(dbName) ||
+    dbName.includes('_test') ||
+    dbName.startsWith('test')
+  ) {
+    out.push('DATABASE_URL (test database)');
+  }
+  const password = decodeURIComponent(url.password);
+  if (password.length < 12 || looksLikePlaceholder(password)) {
+    out.push('DATABASE_URL (weak or empty password)');
+  }
+  return out;
 }
 
 export function assertNoStagingSettingsInProduction(env: ProductionGuardEnv): void {
@@ -30,11 +118,12 @@ export function assertNoStagingSettingsInProduction(env: ProductionGuardEnv): vo
   if (env.DEMO_ADMIN_TOKEN?.trim()) {
     offending.push('DEMO_ADMIN_TOKEN (set)');
   }
+  offending.push(...findWeakProductionSettings(env));
   if (offending.length === 0) return;
 
   throw new Error(
     `Refusing to start: ${offending.join(', ')} with APP_ENV/NODE_ENV=production. ` +
-      'These are staging and demo settings (known demo credentials, guessable PIN login). ' +
-      'Remove them from the production environment.'
+      'These are staging, demo or test settings (known demo credentials, guessable PIN login, ' +
+      'weak secrets, a local or test database). Replace them in the production environment.'
   );
 }
