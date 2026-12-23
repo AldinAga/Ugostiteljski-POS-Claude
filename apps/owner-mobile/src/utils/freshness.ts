@@ -86,6 +86,20 @@ export function formatClockShort(timestamp: number): string {
   return formatClock(timestamp).slice(0, 5);
 }
 
+/**
+ * "14:20" za danas, "20.12. 14:20" za raniji dan, da "Podaci od 14:20" ne
+ * zavara kad su podaci stari dane. Sat uređaja pomeren unazad (now manji od
+ * timestamp-a) računa se kao "danas": starost se ne prikazuje negativna.
+ */
+export function formatStamp(timestamp: number, now: number): string {
+  const at = new Date(timestamp);
+  const cur = new Date(Math.max(now, timestamp));
+  if (Number.isNaN(at.getTime())) return formatClockShort(timestamp);
+  if (at.toDateString() === cur.toDateString()) return formatClockShort(timestamp);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(at.getDate())}.${p(at.getMonth() + 1)}. ${formatClockShort(timestamp)}`;
+}
+
 export interface DescribeFreshnessOptions {
   /** Epoch-ms of the last SUCCESSFUL fetch, or null if nothing loaded yet. */
   lastUpdatedAt: number | null;
@@ -121,7 +135,7 @@ export function describeFreshness({
     }
     return {
       state: 'offline',
-      label: `Podaci od ${formatClockShort(lastUpdatedAt)}`,
+      label: `Podaci od ${formatStamp(lastUpdatedAt, now)}`,
       detail: 'Prikazani su poslednji učitani podaci, do sledećeg uspešnog osvežavanja.',
     };
   }
@@ -134,7 +148,7 @@ export function describeFreshness({
     return {
       state: 'delayed',
       label: 'Podaci kasne',
-      detail: `Poslednja sinhronizacija: ${formatClock(lastUpdatedAt)}`,
+      detail: `Poslednja sinhronizacija: ${formatStamp(lastUpdatedAt, now)}`,
     };
   }
 

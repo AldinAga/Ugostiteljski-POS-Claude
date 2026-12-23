@@ -49,6 +49,7 @@
       "rimraf@^5>glob": "^14.0.6",
       "cacache>glob": "^14.0.6",
       "babel-plugin-react-compiler>zod": "^4.6.7",
+      "@esbuild-kit/core-utils>esbuild": "^0.25.12",
       "simple-plist>plist": "^5.0.1",
       "@react-native-community/cli-platform-android>fast-xml-parser": "^5.12.1",
       "@react-native-community/cli-platform-apple>fast-xml-parser": "^5.12.1",

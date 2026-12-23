@@ -1,3 +1,4 @@
+import { licenceLockHeadline, type LicenceLock } from '@/utils/licenceLock';
 import type { FiscalComplianceMode, FiscalDocument } from './fiscal';
 
 /**
@@ -150,4 +151,21 @@ export function resolveFiscalUiOutcomeForError(
   }
   const text = action === 'sale' ? null : ACTION_MESSAGES[action];
   return { kind: 'unknown', message: text?.unknown ?? CALL_FAILED_UNKNOWN_MESSAGE, blocked: false };
+}
+
+/**
+ * Outcome when the gateway answered 423 (its licence lock refused the document). Unlike a call
+ * that threw, this is a verdict: nothing was issued and nothing will be, so it is never 'unknown'
+ * and never promises a later receipt. The text says WHY (expired vs cancelled, from plainExpiry),
+ * not the gateway's technical label. Under 'required' a sale or advance still blocks, which keeps
+ * the retry button up for after the licence is renewed.
+ */
+export function resolveFiscalUiOutcomeForLicenceLock(
+  mode: FiscalComplianceMode,
+  action: FiscalAction,
+  lock: LicenceLock
+): FiscalUiOutcome {
+  const message = `${licenceLockHeadline(lock)} Fiskalni račun nije izdat.`;
+  if (mode === 'required' && mayBlock(action)) return { kind: 'blocked', message, blocked: true };
+  return { kind: 'not-issued', message, blocked: false };
 }

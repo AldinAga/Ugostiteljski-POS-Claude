@@ -44,7 +44,7 @@ orchestrator session: "Da, izuzetak do bullmq 6", deadline before production.
 - Allowed by CVE: nothing. `pnpm.auditConfig.ignoreCves` is gone from the root `package.json`; if a new
   advisory without a fix turns the gate red, add the block back with the owner's decision and a dated expiry.
 - Allowed by step: the "Audit development dependencies" step in `.github/workflows/ci.yml` runs with
-  `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id (the two esbuild rows).
+  `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id (the esbuild row).
 - Expo toolchain (tar, image-size, zod in `apps/owner-mobile`): fixed with scoped overrides in the root
   `package.json` (`@expo/cli>tar`, `cacache>tar`, `metro>image-size`, `babel-plugin-react-compiler>zod`) and
   `patches/metro@0.80.12.patch`. image-size 2 no longer accepts a file path, which metro 0.80 passes, so
@@ -66,12 +66,20 @@ What is still listed by `pnpm audit` is the development-only advisories without 
 
 Measured 2026-12-23 with `pnpm audit --dev --json` and the allowlist emptied. pnpm 9.6 cannot allowlist an
 advisory without a CVE id, so these stay visible and the CI development step runs with `--audit-level=high`;
-neither is high.
+it is not high.
 
-| Package | Severity | Have    | Fixed in | Who pulls it in                                                      | What blocks it                                                                                                                                              | Plan                                                                                                                                |
-| ------- | -------- | ------- | -------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| esbuild | moderate | 0.18.20 | >=0.25.0 | `@esbuild-kit/core-utils` and `esm-loader`, from drizzle-kit 0.31.11 | drizzle-kit 0.31.11 is the latest stable and still depends on `@esbuild-kit`; the newest line is 1.0.0-beta.22 (read with `npm view`, not installed or run) | Move drizzle-kit to 1.x when it is stable and the hand-written migrations (see CLAUDE.md) still apply; then re-run the audit        |
-| esbuild | low      | 0.27.7  | >=0.28.1 | tsup 8.5.1 (and `bundle-require`), and ts-jest through `ui-mobile`   | tsup 9.0.0 asks for esbuild `^0.28.2` (read with `npm view`), but it is a major move of the package build and was not tried                                 | Move tsup to 9 in its own pull request with a build of every package that uses it; no override, since one already broke Vite 5 once |
+The esbuild 0.18.20 row (GHSA-67mh-4wv8-2f99, moderate) was on this list until 2026-12-23. It came from
+`@esbuild-kit/core-utils` 3.3.2, which drizzle-kit 0.31.11 still depends on. The scoped override
+`@esbuild-kit/core-utils>esbuild` to `^0.25.12` moves it to the esbuild copy vite 6 already uses, so
+the 0.18.20 package is gone from the lockfile. `@esbuild-kit/core-utils` only calls esbuild's `transformSync`
+and `build`, which 0.25 keeps. Checked on 2026-12-23 in a scratch project: drizzle-kit 0.31.11 with esbuild 0.25.12
+loaded a TypeScript schema through `@esbuild-kit` and `drizzle-kit export` printed the right SQL. The repo's
+`db:migrate` was not run here (it needs a database).
+Drop the override when drizzle-kit 1.x is stable and no longer depends on `@esbuild-kit`.
+
+| Package | Severity | Have   | Fixed in | Who pulls it in                                                    | What blocks it                                                                                                              | Plan                                                                                                                                |
+| ------- | -------- | ------ | -------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| esbuild | low      | 0.27.7 | >=0.28.1 | tsup 8.5.1 (and `bundle-require`), and ts-jest through `ui-mobile` | tsup 9.0.0 asks for esbuild `^0.28.2` (read with `npm view`), but it is a major move of the package build and was not tried | Move tsup to 9 in its own pull request with a build of every package that uses it; no override, since one already broke Vite 5 once |
 
 ## Plan to zero: what blocks each package and by when
 
