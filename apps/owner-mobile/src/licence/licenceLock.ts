@@ -20,6 +20,7 @@
  *  - licence_blocked: reason suspended / revoked / cancelled or any value we do not know. Everything locked.
  * The decision never looks at the phone clock or at dates.
  */
+import { REASON_TEXTS, normalizeReason, type LicenceReason } from './reasonTexts';
 import { createDurableStore, type DurableStore } from '../utils/durableStore';
 
 export type LicenceLockCode =
@@ -66,12 +67,28 @@ export function licenceLockCode(err: unknown): LicenceLockCode | null {
 
 const BODY_TAIL = ' Obratite se podršci ili agenciji koja vam održava sistem.';
 
-export function licenceLockMessage(code: LicenceLockCode): { title: string; body: string } {
+/** Reason as the server sent it on a 402 body, normalised; unknown when absent or new. */
+export function licenceLockReason(err: unknown): LicenceReason {
+  return normalizeReason(
+    (err as { response?: { data?: { reason?: unknown } } } | null)?.response?.data?.reason
+  );
+}
+
+export function licenceLockMessage(
+  code: LicenceLockCode,
+  reason?: LicenceReason
+): { title: string; body: string } {
+  // A full lock never promises a preview: licence_blocked with reason expired (not sent by the server) or
+  // an unknown reason uses the full-lock text below, not the read-only expiry text.
+  const fullLockNoCause =
+    code === 'licence_blocked' && (reason === 'expired' || reason === 'unknown');
+  if (reason && (code === 'subscription_expired' || code === 'licence_blocked') && !fullLockNoCause)
+    return REASON_TEXTS[reason];
   switch (code) {
     case 'no_entitlement':
       return {
-        title: 'Licenca nije aktivirana',
-        body: 'Licenca nije aktivirana, pa su zaključani i izmene i pregled podataka.' + BODY_TAIL,
+        title: 'Licenca nije aktivna',
+        body: 'Licenca nije aktivna, pa su zaključani i izmene i pregled podataka.' + BODY_TAIL,
       };
     case 'licence_unconfirmed':
       return {
@@ -98,6 +115,7 @@ export function licenceLockMessage(code: LicenceLockCode): { title: string; body
 }
 
 let current: LicenceLockCode | null = null;
+let currentReason: LicenceReason = 'unknown';
 let durable: DurableStore = createDurableStore();
 let writeChain: Promise<unknown> = Promise.resolve();
 const STORAGE_KEY = 'licenceLock.v1';
@@ -113,7 +131,11 @@ function persist(): void {
   const store = durable;
   const op =
     current !== null && MODES[current] === 'full'
-      ? () => store.write(STORAGE_KEY, JSON.stringify({ version: 1, code: current }))
+      ? () =>
+          store.write(
+            STORAGE_KEY,
+            JSON.stringify({ version: 1, code: current, reason: currentReason })
+          )
       : () => store.remove(STORAGE_KEY);
   writeChain = writeChain.then(op).catch(() => undefined);
 }
@@ -126,10 +148,12 @@ export function flushLicenceLock(): Promise<unknown> {
 export async function hydrateLicenceLock(): Promise<void> {
   try {
     const raw = await durable.read(STORAGE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as { version?: number; code?: string }) : null;
+    const parsed = raw
+      ? (JSON.parse(raw) as { version?: number; code?: string; reason?: unknown })
+      : null;
     const code = parsed?.code;
     if (parsed?.version === 1 && (code === 'licence_blocked' || code === 'no_entitlement')) {
-      if (current === null) setLicenceLock(code);
+      if (current === null) setLicenceLock(code, normalizeReason(parsed.reason));
     }
   } catch {
     // damaged blob: no lock
@@ -147,9 +171,15 @@ export function getLicenceLock(): LicenceLockCode | null {
   return current;
 }
 
-export function setLicenceLock(code: LicenceLockCode | null): void {
-  if (current === code) return;
+export function getLicenceReason(): LicenceReason {
+  return currentReason;
+}
+
+export function setLicenceLock(code: LicenceLockCode | null, reason?: LicenceReason): void {
+  const r = reason ?? (code === 'subscription_expired' ? 'expired' : 'unknown');
+  if (current === code && currentReason === r) return;
   current = code;
+  currentReason = r;
   persist();
   listeners.forEach((l) => l());
 }
@@ -161,10 +191,10 @@ export function licenceRaiseEpoch(): number {
 }
 
 /** Sets a lock but never weakens a stricter one already shown (a bare 402 must not undo a known suspension). */
-export function raiseLicenceLock(code: LicenceLockCode): void {
+export function raiseLicenceLock(code: LicenceLockCode, reason?: LicenceReason): void {
   raiseCount += 1;
   if (current && SEVERITY[MODES[current]] > SEVERITY[MODES[code]]) return;
-  setLicenceLock(code);
+  setLicenceLock(code, reason);
 }
 
 export function subscribeLicenceLock(listener: () => void): () => void {

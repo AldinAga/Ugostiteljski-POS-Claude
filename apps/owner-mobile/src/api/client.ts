@@ -12,11 +12,13 @@ import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
 import {
   licenceLockCode,
+  licenceLockReason,
   licenceRaiseEpoch,
   lockFromReason,
   raiseLicenceLock,
   setLicenceLock,
 } from '../licence/licenceLock';
+import { normalizeReason } from '../licence/reasonTexts';
 import { sessionEpoch } from '../utils/sessionEpoch';
 
 // Web storage polyfill - use a safe approach that works in all environments
@@ -54,7 +56,8 @@ export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure
   const lock = licenceLockCode(error);
   // A refusal to a request sent before the last sign-out belongs to the old session.
   const sent = err?.config?.sessionEpoch;
-  if (lock && (sent === undefined || sent === sessionEpoch())) raiseLicenceLock(lock);
+  if (lock && (sent === undefined || sent === sessionEpoch()))
+    raiseLicenceLock(lock, licenceLockReason(error));
   if (status === 401) {
     setLicenceLock(null);
     onAuthFailure?.();
@@ -97,7 +100,8 @@ export function handleResponseSuccess(response: {
     // which one this is. Unlike a 402 (raiseLicenceLock never weakens a lock), a current status
     // answer is authoritative and may ease a lock, e.g. suspended, then only expired. No reason
     // means unconfirmed. Dates and the phone clock are never evidence.
-    else if (state === 'EXPIRED') setLicenceLock(lockFromReason(body?.reason));
+    else if (state === 'EXPIRED')
+      setLicenceLock(lockFromReason(body?.reason), normalizeReason(body?.reason));
     // NONE (never licensed or cancelled) is the same full lock as a 402 no_entitlement.
     else if (state === 'NONE') setLicenceLock('no_entitlement');
     return;

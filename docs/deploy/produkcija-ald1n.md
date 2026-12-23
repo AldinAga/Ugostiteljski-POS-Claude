@@ -312,9 +312,44 @@ prolazi sve brane. Produkcijski stack je `infrastructure/production/` (Cloudflar
 baze koji nije `postgres`. Ne smeju biti postavljeni: `DEMO_ADMIN_TOKEN`, `DEMO_MAIL_ALLOWLIST`,
 `CENTRAL_ADMIN_ALLOW_INSECURE`; `LEGACY_PIN_LOGIN_ENABLED` ne sme biti `true`.
 
-Posle spajanja PR #437 istu granicu od 32 znaka za `JWT_SECRET`, `CSRF_SECRET`, `GUEST_QR_SECRET` i
-`PIN_LOOKUP_KEY` proverava i sama aplikacija. Ona odbija i probne reči u vrednosti (npr. `password`,
-`changeme`, `example`), lokalnu ili test bazu, kratku lozinku baze i Redis bez lozinke.
+#### Šta cloud-api i cloud-worker sami odbijaju pri startu (kod posle PR #437)
+
+Provera važi kad je `APP_ENV` ili `NODE_ENV` jednak `production`. Greška navodi samo ime promenljive i
+razlog, nikad vrednost. Dužine ispod su iz koda; `check-env.sh` je strožiji (32 znaka za lozinke) i ostaje
+prva brana, a aplikacija je druga.
+
+Probne reči su, bez obzira na velika slova (`_` i razmak se računaju kao `-`): `password`, `passwort`,
+`lozinka`, `changeme`, `change-me`, `replace-me`, `example`, `dev-secret`, `secret-key`, `your-secret`,
+`dev-only`, `change-in-production`, `default-password`, `ugpos-dev`, `ugpos-redis`, `redis-secret`.
+Nasumičan hex od 48 znakova ne sadrži nijednu od njih.
+
+cloud-api (`apps/cloud-api/src/config/production-guard.ts`, `bootstrap/resolve-secrets.ts`):
+
+| Promenljiva                                    | Odbija se kad                                                                                               |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `JWT_SECRET`, `CSRF_SECRET`, `GUEST_QR_SECRET` | nije postavljena, kraća je od 32 znaka ili sadrži probnu reč                                                |
+| `PIN_LOOKUP_KEY`                               | kraća je od 32 znaka ili sadrži probnu reč; nepostavljenu odbija `parseConfig` u svakom okruženju           |
+| `EMPLOYEE_ASSERTION_PRIVATE_KEY`               | nije postavljena (dužinu i oblik ključa proverava samo `check-env.sh`)                                      |
+| `DATABASE_URL`                                 | nije postavljena, nije čitljiva adresa, lokalni host, test baza, lozinka kraća od 12 znakova ili probna reč |
+| `REDIS_URL`                                    | opciona; ako je postavljena: lokalni host, bez lozinke, lozinka kraća od 12 znakova ili probna reč          |
+| `LEGACY_PIN_LOGIN_ENABLED`                     | `true` (bilo koja veličina slova)                                                                           |
+| `DEMO_ADMIN_TOKEN`                             | postavljena, ma koliko kratka                                                                               |
+
+Test baza je ona čije ime počinje sa `test` ili ima `test` kao deo odvojen sa `_` ili `-`.
+
+cloud-worker (`apps/cloud-worker/src/config/production-guard.ts`):
+
+| Promenljiva                    | Odbija se kad                                                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `DEMO_MAIL_ALLOWLIST`          | postavljena, ma koliko kratka                                                                                                  |
+| `DATABASE_URL`                 | ako je postavljena: ista pravila kao u cloud-api                                                                               |
+| `REDIS_URL`                    | lokalni host, bez lozinke (u adresi ili u `REDIS_PASSWORD`), lozinka kraća od 12 znakova ili probna reč                        |
+| `REDIS_HOST`, `REDIS_PASSWORD` | kad `REDIS_URL` nije postavljen: host je lokalni ili nepostavljen (podrazumevano `localhost`), lozinka nepostavljena ili slaba |
+
+Guard workera ne proverava `JWT_SECRET`, `CSRF_SECRET`, `GUEST_QR_SECRET` ni `PIN_LOOKUP_KEY`.
+
+Još nisu spojeni i njihove liste se dodaju ovde kad uđu: admin-web (PR #451, start u produkciji) i
+owner-mobile (PR #453, produkcijski build odbija http, localhost i razvojnu konfiguraciju).
 
 ### Gateway u restoranu
 

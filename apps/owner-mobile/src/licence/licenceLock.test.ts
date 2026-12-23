@@ -49,7 +49,7 @@ describe('licenceLockCode / classifyApiError', () => {
     const m = licenceLockMessage('subscription_expired');
     expect(m.title).toContain('istekla');
     expect(m.body).toMatch(/Obratite se podršci/);
-    expect(licenceLockMessage('no_entitlement').title).toContain('nije aktivirana');
+    expect(licenceLockMessage('no_entitlement').title).toContain('nije aktivna');
   });
 });
 
@@ -126,6 +126,17 @@ describe(
       expect(getLicenceLock()).toBe('licence_blocked');
       expect(licenceLockMode(getLicenceLock()!)).toBe('full');
     });
+    it.each(['suspended', 'revoked', 'cancelled'] as const)(
+      'a /licence/status EXPIRED answer with reason %s keeps that reason after a 402',
+      async (reason) => {
+        const { handleResponseSuccess } = await import('../api/client');
+        const { raiseLicenceLock, getLicenceReason } = await import('./licenceLock');
+        raiseLicenceLock('licence_blocked', reason);
+        handleResponseSuccess(status({ state: 'EXPIRED', reason }));
+        expect(getLicenceLock()).toBe('licence_blocked');
+        expect(getLicenceReason()).toBe(reason);
+      }
+    );
     it('status reason expired is a confirmed read-only expiry; any other reason locks everything', async () => {
       const { handleResponseSuccess } = await import('../api/client');
       handleResponseSuccess(status({ state: 'EXPIRED', reason: 'expired' }));
@@ -136,7 +147,7 @@ describe(
         expect(licenceLockMode(getLicenceLock()!)).toBe('full');
       }
     });
-    it('a 402 maps by reason: expired read-only, absent unconfirmed, suspended/revoked/cancelled/unknown full', () => {
+    it('a 402 maps by reason: expired read-only, absent reason full, suspended/revoked/cancelled/unknown full', () => {
       expect(licenceLockCode(refusal({ reason: 'expired' }))).toBe('subscription_expired');
       expect(licenceLockCode(refusal({}))).toBe('licence_blocked');
       for (const reason of ['suspended', 'revoked', 'cancelled', 'new_thing', 3]) {
@@ -207,12 +218,10 @@ describe(
       handleResponseSuccess({ config: sent, data: { state: 'EXPIRED', reason: 'expired' } });
       expect(getLicenceLock()).toBeNull();
     });
-    it('banner texts: read-only keeps reports, unconfirmed names no cause, full locks viewing', () => {
+    it('banner texts: read-only keeps reports, full locks viewing', () => {
       expect(licenceLockMessage('subscription_expired').body).toMatch(
         /Izveštaji .* ostaju vidljivi/
       );
-      expect(licenceLockMessage('licence_unconfirmed').body).toMatch(/Izmene su zaključane/);
-      expect(licenceLockMessage('licence_unconfirmed').body).not.toMatch(/ostaju vidljivi|istekla/);
       expect(licenceLockMessage('licence_blocked').body).toMatch(/pregled podataka/);
       expect(licenceLockMessage('licence_blocked').body).not.toMatch(/ostaju vidljivi/);
       expect(licenceLockMessage('no_entitlement').body).toMatch(/pregled podataka/);
