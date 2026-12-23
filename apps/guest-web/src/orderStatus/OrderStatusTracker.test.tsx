@@ -6,10 +6,31 @@ vi.hoisted(() => localStorage.setItem('guest-lang', 'sr'));
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { OrderStatusView } from './OrderStatusTracker';
-import { LANGS, translate } from '@/i18n';
+import { LANGS, MESSAGES, translate } from '@/i18n';
 import { STEPS, announceKey, stepLabelKey } from './orderStatus';
 
 describe('OrderStatusView', () => {
+  it('says the step may be out of date when stale, in a status region', () => {
+    const withStep = renderToStaticMarkup(<OrderStatusView step="preparing" stale />);
+    expect(withStep).toContain('role="status"');
+    expect(withStep).toContain(translate('sr', 'orderStatus.stale'));
+    // never got a step at all: still says so instead of rendering nothing
+    expect(renderToStaticMarkup(<OrderStatusView step={null} stale />)).toContain(
+      translate('sr', 'orderStatus.stale')
+    );
+    expect(renderToStaticMarkup(<OrderStatusView step="preparing" />)).not.toContain(
+      'role="status"'
+    );
+  });
+
+  // The markup above is Serbian only (the store snapshot is fixed), so the other languages are
+  // checked on the dictionary itself: present, and really translated, not a copy of the Serbian.
+  it.each(LANGS.filter((l) => l !== 'sr'))('has its own orderStatus.stale text in %s', (lang) => {
+    const text = MESSAGES[lang]['orderStatus.stale'];
+    expect(text.length).toBeGreaterThan(20);
+    expect(text).not.toBe(MESSAGES.sr['orderStatus.stale']);
+  });
+
   it('renders nothing when there is no tracked order', () => {
     expect(renderToStaticMarkup(<OrderStatusView step={null} />)).toBe('');
   });

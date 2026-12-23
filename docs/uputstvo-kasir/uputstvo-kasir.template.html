@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="sr-Latn" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="author" content="Ald1n">
+<title>Uputstvo za kasira — Ugostiteljski POS</title>
+<meta name="description" content="Kasa korak po korak: prijava PIN-om, plan stolova, račun, kuhinja, naplata, fiskalni račun i šta znače poruke o licenci.">
+<style>
+:root{
+  --bg:#f7f4ee; --surface:#ffffff; --surface-2:#f1ece2; --ink:#1d1a14; --ink-2:#55503f; --line:#e3dccb;
+  --accent:#b45f06; --accent-ink:#ffffff; --accent-soft:#fbe9cf; --ok:#14683a; --ok-soft:#dff3e6;
+  --warn:#8a5a00; --warn-soft:#fff1cc; --bad:#9b1c1c; --bad-soft:#fbe0df; --info:#1b4f8f; --info-soft:#e0ecfb;
+  --shadow:0 1px 2px rgba(40,30,10,.06),0 10px 30px -12px rgba(40,30,10,.25);
+  --radius:16px; --maxw:1080px;
+  --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+html[data-theme="dark"]{
+  --bg:#12100c; --surface:#1c1913; --surface-2:#252118; --ink:#f3eee2; --ink-2:#b9b1a0; --line:#35301f;
+  --accent:#f5a524; --accent-ink:#1d1300; --accent-soft:#3a2a0b; --ok:#6bd39a; --ok-soft:#12301f;
+  --warn:#f2c14e; --warn-soft:#3a2d0a; --bad:#ff8f8a; --bad-soft:#3a1514; --info:#8dbcff; --info-soft:#14283f;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 14px 36px -14px rgba(0,0,0,.7);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:84px;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 var(--font);overflow-x:clip;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{animation:none!important;transition:none!important}}
+a{color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
+.frame img.th-dark{display:none}
+html[data-theme="dark"] .frame img.th-light{display:none}
+html[data-theme="dark"] .frame img.th-dark{display:block}
+
+/* Zaglavlje */
+.top{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.top-in{max-width:var(--maxw);margin:0 auto;padding:10px max(16px,env(safe-area-inset-left)) 10px max(16px,env(safe-area-inset-right));display:flex;align-items:center;gap:12px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em;text-decoration:none;color:var(--ink)}
+.brand-mark{width:34px;height:34px;border-radius:10px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center}
+.brand small{display:block;font-weight:500;color:var(--ink-2);font-size:12px;line-height:1.1}
+.spacer{flex:1}
+.tbtn{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;width:44px;height:44px;display:grid;place-items:center;cursor:pointer}
+.tbtn:hover{border-color:var(--accent)}
+.tbtn svg{width:20px;height:20px}
+.sun{display:none} html[data-theme="dark"] .sun{display:block} html[data-theme="dark"] .moon{display:none}
+
+/* Raspored */
+.wrap{max-width:var(--maxw);margin:0 auto;padding:0 max(16px,env(safe-area-inset-left)) 120px max(16px,env(safe-area-inset-right));display:grid;grid-template-columns:minmax(0,1fr);gap:32px}
+@media (min-width:1000px){.wrap{grid-template-columns:230px minmax(0,1fr);gap:48px}}
+nav.toc{display:none}
+@media (min-width:1000px){nav.toc{display:block;position:sticky;top:96px;align-self:start;padding-top:24px}}
+nav.toc ol{list-style:none;margin:0;padding:0;border-left:2px solid var(--line)}
+nav.toc a{display:block;padding:7px 14px;color:var(--ink-2);text-decoration:none;font-size:15px;border-left:2px solid transparent;margin-left:-2px}
+nav.toc a:hover{color:var(--ink)}
+nav.toc a.on{color:var(--accent);border-left-color:var(--accent);font-weight:650}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:thin}
+@media (min-width:1000px){.chips{display:none}}
+.chips a{flex:none;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);text-decoration:none;font-size:14px;white-space:nowrap}
+
+/* Hero */
+.hero{padding:32px 0 8px}
+.hero h1{font-size:clamp(32px,6vw,52px);line-height:1.05;letter-spacing:-.03em;margin:0 0 14px}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.lead{font-size:clamp(18px,2.4vw,21px);color:var(--ink-2);max-width:60ch;margin:0}
+.demo{margin:22px 0 0;display:flex;gap:12px;align-items:flex-start;background:var(--info-soft);color:var(--ink);border:1px solid color-mix(in srgb,var(--info) 35%,transparent);border-radius:var(--radius);padding:14px 16px}
+.demo b{color:var(--info)}
+.demo svg{flex:none;width:22px;height:22px;color:var(--info);margin-top:2px}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:26px 0 0;padding:0;list-style:none;counter-reset:f}
+.flow li{counter-increment:f;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.35}
+.flow li::before{content:counter(f);display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:700;margin-right:8px}
+.flow a{color:var(--ink);text-decoration:none;font-weight:600}
+
+/* Poglavlja */
+section.ch{padding-top:44px}
+section.ch>h2{font-size:clamp(25px,4vw,34px);letter-spacing:-.02em;line-height:1.15;margin:0 0 8px;display:flex;gap:12px;align-items:baseline}
+section.ch>h2 .no{color:var(--accent);font-variant-numeric:tabular-nums}
+.sub{color:var(--ink-2);margin:0 0 22px;max-width:62ch}
+ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:22px;counter-reset:s}
+.step{counter-increment:s;display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px;position:relative}
+.step::before{content:counter(s);width:40px;height:40px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-weight:750;font-size:17px;z-index:1}
+.step:not(:last-child)::after{content:"";position:absolute;left:19px;top:44px;bottom:-22px;width:2px;background:var(--line)}
+.step .t{margin:6px 0 12px;font-size:18px;max-width:64ch}
+.step .t b{font-weight:700}
+kbd,.k{font:600 .86em/1 var(--font);background:var(--surface);border:1px solid var(--line);border-bottom-width:2px;border-radius:8px;padding:3px 8px;white-space:nowrap;color:var(--ink)}
+
+/* Slike */
+figure.shot{margin:0}
+.frame{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface);box-shadow:var(--shadow)}
+.frame .bar{display:flex;gap:6px;padding:9px 12px;background:var(--surface-2);border-bottom:1px solid var(--line)}
+.frame .bar i{width:10px;height:10px;border-radius:50%;background:var(--line)}
+.frame img{display:block;width:100%;height:auto}
+figcaption{font-size:14px;color:var(--ink-2);margin-top:8px}
+.pair{display:grid;gap:16px;grid-template-columns:1fr}
+@media (min-width:760px){.pair{grid-template-columns:1fr 1fr}}
+
+.frame img{cursor:zoom-in}
+dialog.lb{border:0;padding:0;background:transparent;max-width:100vw;max-height:100dvh;width:100vw;height:100dvh;overflow:auto}
+dialog.lb::backdrop{background:rgba(0,0,0,.8)}
+dialog.lb .lbin{min-width:min(1100px,200vw);width:max-content;max-width:none;margin:56px auto 24px;padding:0 12px}
+dialog.lb img{display:block;width:min(1400px,100%);min-width:900px;height:auto;border-radius:10px;background:#fff}
+dialog.lb button{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));z-index:2;min-width:44px;height:44px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:600 15px var(--font);padding:0 16px;cursor:pointer}
+/* Poruke i tabele */
+.note{display:flex;gap:12px;border-radius:14px;padding:13px 16px;margin:14px 0 0;border:1px solid transparent;max-width:68ch}
+.note svg{flex:none;width:22px;height:22px;margin-top:2px}
+.note p{margin:0}
+.note.tip{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 30%,transparent)} .note.tip svg{color:var(--ok)}
+.note.warn{background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 35%,transparent)} .note.warn svg{color:var(--warn)}
+.note.info{background:var(--info-soft);border-color:color-mix(in srgb,var(--info) 30%,transparent)} .note.info svg{color:var(--info)}
+.msg{display:block;font-weight:650;border-left:4px solid var(--bad);background:var(--bad-soft);padding:8px 12px;border-radius:8px;margin:6px 0 0}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:8px;vertical-align:-1px}
+table.t2{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:16px}
+table.t2 th,table.t2 td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+table.t2 tr:last-child td{border-bottom:0}
+table.t2 th{background:var(--surface-2);font-size:14px;color:var(--ink-2);font-weight:650}
+.tw{overflow-x:auto;border-radius:14px}
+details{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin:10px 0;overflow:hidden}
+summary{cursor:pointer;padding:14px 16px;font-weight:650;list-style:none;display:flex;justify-content:space-between;gap:12px;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:22px;color:var(--accent);line-height:1}
+details[open] summary::after{content:"–"}
+details .in{padding:0 16px 16px}
+footer.end{margin-top:56px;padding-top:24px;border-top:1px solid var(--line);color:var(--ink-2);font-size:14px}
+
+/* Nazad na vrh */
+.btt{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));z-index:40;width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;cursor:pointer;box-shadow:var(--shadow);opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .2s,transform .2s}
+.btt.show{opacity:1;transform:none;pointer-events:auto}
+.btt svg{width:24px;height:24px}
+.btt:hover{filter:brightness(1.07)}
+.btt:active{transform:scale(.96)}
+
+@media print{.top,.btt,nav.toc,.chips{display:none}.wrap{display:block}details{break-inside:avoid}details>*{display:block}section.ch{break-before:page}figure.shot{break-inside:avoid}.frame img.th-dark{display:none!important}.frame img.th-light{display:block!important}}
+</style>
+</head>
+<body>
+<a class="sr" href="#sadrzaj" style="position:absolute;left:-999px">Preskoči na sadržaj</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#vrh" aria-label="Uputstvo za kasira, na početak">
+      <span class="brand-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8M4 3v5a3 3 0 0 0 6 0V3M7 11v10M17 3c-2 2-3 5-3 8h3v10"/></svg></span>
+      <span>Uputstvo za kasira<small>Ugostiteljski POS</small></span>
+    </a>
+    <span class="spacer"></span>
+    <button class="tbtn" id="themeBtn" type="button" aria-label="Promeni temu (svetla ili tamna)">
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="wrap" id="vrh">
+  <nav class="toc" aria-label="Poglavlja"><ol id="toc"></ol></nav>
+  <main id="sadrzaj" style="min-width:0">
+    <div class="chips" id="chips" aria-label="Poglavlja"></div>
+
+    <div class="hero">
+      <h1>Kasa, <em>korak po korak</em></h1>
+      <p class="lead">Od prijave do zatvorenog računa. Svaki korak je jedna rečenica i jedan ekran.</p>
+      <div class="demo" role="note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+        <p style="margin:0"><b>Ekrani su sa probnim podacima.</b> Stolovi, artikli, cene i oznaka kasira na slikama su izmišljeni, u probnom restoranu. Vaš jelovnik i vaš plan stolova izgledaju drugačije, ali dugmad i koraci su isti.</p>
+      </div>
+      <ol class="flow" aria-label="Kratak pregled">
+        <li><a href="#prijava">Prijava PIN-om</a></li>
+        <li><a href="#stolovi">Izaberite sto</a></li>
+        <li><a href="#racun">Dodajte artikle</a></li>
+        <li><a href="#kuhinja">Pošaljite u kuhinju</a></li>
+        <li><a href="#naplata">Naplatite</a></li>
+        <li><a href="#zatvaranje">Račun je zatvoren</a></li>
+      </ol>
+    </div>
+
+    <!-- 1 -->
+    <section class="ch" id="prijava" data-title="Prijava PIN-om">
+      <h2><span class="no">1</span>Prijava PIN-om</h2>
+      <p class="sub">Svako ima svoj PIN. Kasa po njemu zna ko radi.</p>
+      <ol class="steps">
+        <li class="step"><div>
+          <p class="t">Ukucajte svoj <b>PIN</b> na dodirnoj tastaturi i dodirnite <kbd>Prijava</kbd>.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="prijava-light" alt="Ekran za prijavu: natpis Unesite PIN, prazno polje PIN i tastatura sa ciframa.">
+            <img class="th-dark" data-img="prijava-dark" alt="Ekran za prijavu u tamnoj temi: natpis Unesite PIN, prazno polje PIN i tastatura sa ciframa.">
+          </div><figcaption>Slika 1.1 Ekran za prijavu. Polje čeka PIN, a cifre se vide kao tačke.</figcaption></figure>
+          <div class="note tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
+          <p>Dodirnite <kbd>⌫</kbd> da obrišete poslednju cifru, a <kbd>C</kbd> da obrišete sve.</p></div>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Ako PIN nije dobar, kasa pokaže <b>Pogrešan PIN.</b> i obriše polje. Ukucajte ga ponovo. PIN ne dajite drugima.</p>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Prijava traži vezu sa internetom. Bez nje kasa javi da nema veze, a PIN se briše sa ekrana.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="prijava-nema-veze-light" alt="Ekran za prijavu sa crvenom porukom: Nema veze sa oblakom. Prijava PIN-om radi čim se internet vrati.">
+            <img class="th-dark" data-img="prijava-nema-veze-dark" alt="Isti ekran u tamnoj temi sa porukom da nema veze sa oblakom.">
+          </div><figcaption>Slika 1.2 Poruka kad prijava ne može da dopre do interneta.</figcaption></figure>
+          <div class="note info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+          <p>Sačekajte da se internet vrati pa probajte ponovo. Ako ste već prijavljeni, rad se nastavlja, vidi <a href="#internet">poglavlje o internetu</a>.</p></div>
+        </div></li>
+      </ol>
+    </section>
+
+    <!-- 2 -->
+    <section class="ch" id="stolovi" data-title="Plan stolova">
+      <h2><span class="no">2</span>Plan stolova</h2>
+      <p class="sub">Posle prijave vidite sve stolove. Boja pokazuje da li je sto slobodan.</p>
+      <ol class="steps">
+        <li class="step"><div>
+          <p class="t">Pogledajte brojeve gore: koliko je stolova <b>slobodno</b>, <b>zauzeto</b>, <b>rezervisano</b> i <b>nedostupno</b>. </p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="stolovi-light" alt="Izbor stola: gore pregled po statusu, kartice Sala i Bašta, a ispod krugovi sa brojevima stolova. Slobodni su zeleni, zauzeti narandžasti, rezervisan plav.">
+            <img class="th-dark" data-img="stolovi-dark" alt="Izbor stola u tamnoj temi sa slobodnim, zauzetim i rezervisanim stolovima.">
+          </div><figcaption>Slika 2.1 Izbor stola. Kartice <b>Sala</b> i <b>Bašta</b> menjaju prostoriju.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Dodirnite <b>slobodan sto</b> da otvorite novi račun. Dodirom na <b>zauzet sto</b> otvarate račun koji već traje.</p>
+          <div class="tw"><table class="t2">
+            <tr><th>Boja</th><th>Znači</th></tr>
+            <tr><td><span class="dot" style="background:#1f6b3f"></span>Zeleni krug</td><td>Slobodan</td></tr>
+            <tr><td><span class="dot" style="background:#b8720a"></span>Narandžasti krug</td><td>Zauzet</td></tr>
+            <tr><td><span class="dot" style="background:#2f6fd0"></span>Plava</td><td>Rezervisan (plavi pravougaonik)</td></tr>
+            <tr><td><span class="dot" style="background:#7a7a85"></span>Siva</td><td>Nedostupan (siva oznaka)</td></tr>
+          </table></div>
+        </div></li>
+      </ol>
+    </section>
+
+    <!-- 3 -->
+    <section class="ch" id="racun" data-title="Račun i artikli">
+      <h2><span class="no">3</span>Račun i artikli</h2>
+      <p class="sub">Levo je jelovnik po kategorijama, desno je račun stola.</p>
+      <ol class="steps">
+        <li class="step"><div>
+          <p class="t">Izaberite kategoriju (<b>Pića</b>, <b>Hrana</b>…), pa dodirnite artikal. Desno stoji račun stola, a dok je prazan piše <b>Korpa je prazna.</b></p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="racun-prazan-light" alt="Ekran Narudžba za Sto 1: kategorije Pića, Hrana, Deserti, pločice sa artiklima i cenama, a desno prazan račun.">
+            <img class="th-dark" data-img="racun-prazan-dark" alt="Ekran Narudžba za Sto 1 u tamnoj temi sa praznim računom.">
+          </div><figcaption>Slika 3.1 Novi račun za sto 1.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Artikal bez opcija pita samo za <b>količinu</b>. Dodirnite cifru ili <kbd>+</kbd> i <kbd>−</kbd>, a ispod su brze napomene za šank ili kuhinju. Dodirnite <kbd>Dodaj</kbd>.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="artikal-kolicina-light" alt="Prozor za artikal Espreso: količina 2, tastatura i brze napomene Bez šećera, Sa mlekom, Bez leda, Sa limunom, Za poneti.">
+            <img class="th-dark" data-img="artikal-kolicina-dark" alt="Prozor za artikal Espreso u tamnoj temi sa količinom 2.">
+          </div><figcaption>Slika 3.2 Količina i napomena za šank. Dugme na dnu pokazuje količinu, na primer <b>Dodaj (2)</b>.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Artikal sa <b>opcijama</b> otvara izbor. Grupa sa oznakom <b>obavezno</b> traži jedan izbor, a ostale su dodaci. Cena dodatka je pored imena. Dugme na dnu odmah pokazuje novu cenu.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="artikal-opcije-light" alt="Prozor za Pljeskavicu: obavezan prilog, dodaci Kajmak i Ajvar sa cenama, izabrani Pečeni krompir, Kajmak i Bez luka, napomena za kuhinju.">
+            <img class="th-dark" data-img="artikal-opcije-dark" alt="Prozor za Pljeskavicu u tamnoj temi sa izabranim opcijama.">
+          </div><figcaption>Slika 3.3 Izabrane opcije su obojene. Napomena za kuhinju ide ispod.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Artikli se pojave na računu sa oznakom <b>Novo</b>. Pogrešan artikal koji još nije poslat uklonite dugmetom <kbd>Ukloni</kbd>.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="racun-stavke-light" alt="Račun stola 1 sa stavkama Espreso i Pljeskavica sa dodacima, oznakom Novo i ukupnim iznosom.">
+            <img class="th-dark" data-img="racun-stavke-dark" alt="Račun stola 1 u tamnoj temi sa stavkama i ukupnim iznosom.">
+          </div><figcaption>Slika 3.4 Račun sa dve stavke. Dodaci i napomena stoje ispod imena artikla.</figcaption></figure>
+        </div></li>
+      </ol>
+    </section>
+
+    <!-- 4 -->
+    <section class="ch" id="kuhinja" data-title="Slanje u kuhinju">
+      <h2><span class="no">4</span>Slanje u kuhinju</h2>
+      <p class="sub">Dok ne pošaljete, kuhinja i šank ne vide ništa.</p>
+      <ol class="steps">
+        <li class="step"><div>
+          <p class="t">Dodirnite <kbd>Pošalji u kuhinju</kbd>. Broj u zagradi je broj novih stavki. Posle slanja stavke dobijaju oznaku <b>Poslato</b>.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="racun-poslato-light" alt="Račun stola 1 posle slanja: stavke imaju oznaku Poslato.">
+            <img class="th-dark" data-img="racun-poslato-dark" alt="Račun stola 1 u tamnoj temi posle slanja, stavke imaju oznaku Poslato.">
+          </div><figcaption>Slika 4.1 Poslate stavke.</figcaption></figure>
+          <div class="note info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+          <p>Gost naruči još nešto? Dodajte artikal i opet dodirnite dugme. Šalju se samo stavke sa oznakom <b>Novo</b>.</p></div>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Strelica gore levo vraća vas na plan stolova. Račun ostaje otvoren na stolu.</p>
+        </div></li>
+      </ol>
+    </section>
+
+    <!-- 5 -->
+    <section class="ch" id="naplata" data-title="Naplata">
+      <h2><span class="no">5</span>Naplata</h2>
+      <p class="sub">Gost plaća gotovinom ili karticom. Račun može da se podeli na više delova.</p>
+      <ol class="steps">
+        <li class="step"><div>
+          <p class="t">Dodirnite <kbd>Naplati</kbd> na računu. Gore je ukupan iznos, a desno je način plaćanja: <b>Gotovina</b> ili <b>Kartica</b>.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="naplata-light" alt="Ekran Naplata: stavke računa levo, desno izbor Gotovina ili Kartica, iznos Za naplatu i dugme Naplati gotovinom.">
+            <img class="th-dark" data-img="naplata-dark" alt="Ekran Naplata u tamnoj temi.">
+          </div><figcaption>Slika 5.1 Ekran za naplatu.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Gost plaća ceo račun odjednom? Ostavite <b>Ceo ostatak</b>. Plaćaju u više ljudi? Dodirnite <kbd>Podeli na 3</kbd>. Kasa predloži jednake delove, a <kbd>+</kbd> i <kbd>−</kbd> menjaju njihov broj. <b>Drugi iznos</b> je za ručno upisanu sumu.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="naplata-podeli-light" alt="Naplata podeljena na tri dela: piše Deo 1 od 3 i iznos tog dela od 300,00 din.">
+            <img class="th-dark" data-img="naplata-podeli-dark" alt="Naplata podeljena na tri dela u tamnoj temi.">
+          </div><figcaption>Slika 5.2 Podela na tri dela. Kasa računa iznos svakog dela.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t"><b>Gotovina:</b> polje <b>Primljeno (gotovina)</b> je već popunjeno iznosom dela. Gost je dao više? Dodirnite <kbd>C</kbd> pa ukucajte koliko je dao. Kasa pokaže <b>Kusur</b>. Dodirnite <kbd>Naplati gotovinom</kbd>.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="naplata-gotovina-light" alt="Naplata gotovinom: primljeno 500,00 din. za deo od 300,00 din., kusur 200,00 din.">
+            <img class="th-dark" data-img="naplata-gotovina-dark" alt="Naplata gotovinom u tamnoj temi sa izračunatim kusurom.">
+          </div><figcaption>Slika 5.3 Primljeni novac i kusur.</figcaption></figure>
+          <div class="note tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
+          <p>Ništa ne kucate ako je gost dao tačan iznos.</p></div>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Posle uplate kasa pokaže <b>Vratite kusur</b> sa iznosom koji vraćate gostu.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="naplata-kusur-light" alt="Naplata posle prvog dela: zeleno polje Vratite kusur sa iznosom i traka Preostalo 600,00 din.">
+            <img class="th-dark" data-img="naplata-kusur-dark" alt="Obaveštenje Vratite kusur u tamnoj temi.">
+          </div><figcaption>Slika 5.4 Kusur i preostali deo računa.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t"><b>Kartica:</b> gost plaća na kartičnom terminalu. Kasa ne naplaćuje karticu. Kad terminal potvrdi, dodirnite <kbd>Plaćeno na terminalu</kbd>. Poslednje 4 cifre kartice i autorizacioni kod mogu da se upišu, ali nisu obavezni.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="naplata-kartica-light" alt="Naplata karticom: polja za poslednje 4 cifre i autorizacioni kod, dugme Plaćeno na terminalu.">
+            <img class="th-dark" data-img="naplata-kartica-dark" alt="Naplata karticom u tamnoj temi.">
+          </div><figcaption>Slika 5.5 Kartica, drugi deo računa. Prvi deo je plaćen gotovinom, vidi se i kusur od prvog dela.</figcaption></figure>
+        </div></li>
+      </ol>
+    </section>
+
+    <!-- 6 -->
+    <section class="ch" id="zatvaranje" data-title="Fiskalni račun i zatvaranje">
+      <h2><span class="no">6</span>Fiskalni račun i zatvaranje</h2>
+      <p class="sub">Kad je ceo iznos plaćen, kasa izda račun i zatvori sto.</p>
+      <ol class="steps">
+        <li class="step"><div>
+          <p class="t">Kad je <b>Preostalo</b> 0,00 din., račun je plaćen. Kad je fiskalizacija podešena u vašem lokalu, kasa izda račun: piše <b>Fiskalni račun izdat.</b> i broj računa. Račun ide na štampu.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="naplata-fiskalni-light" alt="Ekran posle plaćanja: tri uplate (gotovina, kartica, gotovina), Preostalo 0,00 din., zelena poruka Fiskalni račun izdat sa brojem računa, Račun poslat na štampu i dugme Nastavi.">
+            <img class="th-dark" data-img="naplata-fiskalni-dark" alt="Ekran posle plaćanja u tamnoj temi.">
+          </div><figcaption>Slika 6.1 Račun je plaćen i izdat. Probni broj računa na slici nije pravi.</figcaption></figure>
+          <div class="note info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+          <p>Ako vaš lokal nema podešenu fiskalizaciju ili štampač, ovaj ekran izgleda drugačije. Pitajte vlasnika šta je podešeno.</p></div>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Dodirnite <kbd>Nastavi</kbd>. Kasa se posle nekoliko sekundi sama vrati na plan stolova. Sto je opet slobodan.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="stolovi-posle-naplate-light" alt="Plan stolova posle naplate: sto 1 je ponovo slobodan.">
+            <img class="th-dark" data-img="stolovi-posle-naplate-dark" alt="Plan stolova u tamnoj temi posle naplate, sto 1 je slobodan.">
+          </div><figcaption>Slika 6.2 Sto 1 je opet zelen.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Kad završite, dodirnite <kbd>Odjava</kbd> gore desno, da niko drugi ne radi pod vašim imenom.</p>
+        </div></li>
+      </ol>
+    </section>
+
+    <!-- 7 -->
+    <section class="ch" id="licenca" data-title="Poruke o licenci">
+      <h2><span class="no">7</span>Poruke o licenci</h2>
+      <p class="sub">Kad licenca restorana ne važi, crvena traka na vrhu kaže zašto. Vi ne možete to da popravite: javite menadžeru ili vlasniku.</p>
+      <ol class="steps">
+        <li class="step"><div>
+          <p class="t"><b>Licenca je istekla.</b> Pretplata restorana je istekla.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="licenca-istekla-light" alt="Crvena traka: Licenca je istekla. Obratite se menadžeru da je obnovi. Artikli su zasivljeni.">
+            <img class="th-dark" data-img="licenca-istekla-dark" alt="Crvena traka o isteklog licenci u tamnoj temi.">
+          </div><figcaption>Slika 7.1 Licenca je istekla.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t"><b>Licenca je blokirana.</b> Traka kaže i razlog.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="licenca-blokirana-light" alt="Crvena traka: Licenca je blokirana, pretplata je suspendovana. Pozovite vlasnika.">
+            <img class="th-dark" data-img="licenca-blokirana-dark" alt="Crvena traka o blokiranoj licenci u tamnoj temi.">
+          </div><figcaption>Slika 7.2 Licenca je blokirana.</figcaption></figure>
+          <div class="tw" style="margin-top:14px"><table class="t2">
+            <tr><th>Piše na traci</th><th>Šta je</th><th>Šta vi radite</th></tr>
+            <tr><td><span class="k">Licenca je istekla.</span></td><td>Pretplata je istekla</td><td>Javite menadžeru da je obnovi</td></tr>
+            <tr><td><span class="k">Licenca je blokirana: pretplata je suspendovana.</span></td><td>Vlasnik ili pružalac je zaustavio pretplatu</td><td>Pozovite vlasnika</td></tr>
+            <tr><td><span class="k">Licenca je blokirana: pretplata je otkazana.</span></td><td>Pretplata je otkazana</td><td>Pozovite vlasnika</td></tr>
+            <tr><td><span class="k">Licenca je blokirana: ova kasa je opozvana.</span></td><td>Ova kasa više nije ovlašćena</td><td>Pozovite vlasnika</td></tr>
+            <tr><td><span class="k">Licenca je blokirana.</span></td><td>Razlog nije poznat kasi</td><td>Obratite se menadžeru</td></tr>
+            <tr><td><span class="k">Ovaj restoran nema aktivnu licencu.</span></td><td>Restoran nema licencu</td><td>Obratite se menadžeru</td></tr>
+          </table></div>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Svaka traka završava istom rečenicom: <span class="msg">Postojeći račun možete otvoriti i naplatiti; novi račun i dodavanje artikala nisu dostupni.</span> Zato su artikli zasivljeni, a <kbd>Naplati</kbd> radi.</p>
+          <div class="note info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+          <p>Kad vlasnik obnovi licencu, dodirnite <kbd>Proveri ponovo</kbd> na traci. Ako je sve u redu, traka nestaje. Ako nije, ostaje i dalje.</p></div>
+        </div></li>
+        <li class="step"><div>
+          <p class="t"><b>Odloženi istek (grace).</b> Kasa nema posebnu traku za taj period. Traka sa ovog poglavlja se pojavi tek kad se licenca zaista zaključa.</p>
+        </div></li>
+      </ol>
+    </section>
+
+    <!-- 8 -->
+    <section class="ch" id="internet" data-title="Kad nema interneta">
+      <h2><span class="no">8</span>Kad nema interneta</h2>
+      <p class="sub">Kasa i lokalni uređaj u restoranu rade i bez interneta. Neke stvari ipak traže vezu.</p>
+      <ol class="steps">
+        <li class="step"><div>
+          <p class="t">Kad nema interneta, <b>dodavanje artikala i slanje u kuhinju</b> rade kao i inače. Te stvari idu preko uređaja u restoranu, a ne preko interneta.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="nema-interneta-racun-light" alt="Račun stola dok nema interneta: dva artikla sa oznakom Poslato.">
+            <img class="th-dark" data-img="nema-interneta-racun-dark" alt="Račun dok nema interneta u tamnoj temi.">
+          </div><figcaption>Slika 8.1 Račun bez interneta: artikli su poslati u kuhinju.</figcaption></figure>
+        </div></li>
+        <li class="step"><div>
+          <p class="t">Na ekranu za naplatu kasa može da javi <b>Provera smene nije uspela: Nema veze sa serverom.</b> Dodirnite <kbd>Proveri ponovo</kbd> kad se internet vrati. Ako ne možete da naplatite, javite menadžeru.</p>
+          <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i></div>
+            <img class="th-light" data-img="nema-interneta-naplata-light" alt="Ekran naplate dok nema interneta, sa porukom Provera smene nije uspela i dugmetom Proveri ponovo.">
+            <img class="th-dark" data-img="nema-interneta-naplata-dark" alt="Ekran naplate dok nema interneta, tamna tema.">
+          </div><figcaption>Slika 8.2 Naplata kad nema interneta.</figcaption></figure>
+        </div></li>
+      </ol>
+    </section>
+
+    <footer class="end">
+      <p>Ekrani u ovom uputstvu su snimljeni u probnom restoranu sa izmišljenim podacima. Ako se nešto na vašoj kasi razlikuje od slika, pitajte menadžera pre nego što nastavite.</p>
+      <p>Izradio <a href="https://ald1n.com" rel="noopener">Ald1n</a>.</p>
+    </footer>
+  </main>
+</div>
+
+<dialog class="lb" id="lb" aria-label="Uvećana slika ekrana"><button type="button" id="lbx" aria-label="Zatvori sliku">Zatvori</button><div class="lbin"><img id="lbimg" alt=""></div></dialog>
+
+<button class="btt" id="btt" type="button" aria-label="Nazad na vrh">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+</button>
+
+{{IMG_REGISTRY}}
+<script>
+(function(){
+  var reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var root=document.documentElement;
+  // Slike: svaka je ugradjena jednom u window.__IMG.
+  document.querySelectorAll('img[data-img]').forEach(function(im){var s=(window.__IMG||{})[im.dataset.img];if(s)im.src=s;});
+
+  // Tema: pamti se, a bez izbora prati sistem.
+  var saved=null;try{saved=localStorage.getItem('uputstvo-tema')}catch(e){}
+  function apply(t){root.setAttribute('data-theme',t);}
+  apply(saved||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+  document.getElementById('themeBtn').addEventListener('click',function(e){
+    var next=root.getAttribute('data-theme')==='dark'?'light':'dark';
+    try{localStorage.setItem('uputstvo-tema',next)}catch(x){}
+    if(!document.startViewTransition||reduce){apply(next);return;}
+    var r=e.currentTarget.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+    var rad=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y));
+    var t=document.startViewTransition(function(){apply(next)});
+    t.ready.then(function(){root.animate({clipPath:['circle(0 at '+x+'px '+y+'px)','circle('+rad+'px at '+x+'px '+y+'px)']},{duration:520,easing:'cubic-bezier(.23,1,.32,1)',pseudoElement:'::view-transition-new(root)'});}).catch(function(){});
+  });
+
+  // Sadrzaj iz naslova poglavlja.
+  var secs=[].slice.call(document.querySelectorAll('section.ch'));
+  var toc=document.getElementById('toc'),chips=document.getElementById('chips');
+  secs.forEach(function(s,i){
+    var li=document.createElement('li'),a=document.createElement('a');a.href='#'+s.id;a.textContent=(i+1)+'. '+s.dataset.title;li.appendChild(a);toc.appendChild(li);
+    var c=document.createElement('a');c.href='#'+s.id;c.textContent=(i+1)+'. '+s.dataset.title;chips.appendChild(c);
+  });
+  function spy(){
+    var y=scrollY+120,cur=secs[0];
+    secs.forEach(function(s){if(s.offsetTop<=y)cur=s;});
+    toc.querySelectorAll('a').forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+cur.id);});
+  }
+
+  // Uvecanje slike (na telefonu su ekrani sitni): dodir otvara veliku sliku.
+  var lb=document.getElementById("lb"),lbi=document.getElementById("lbimg");
+  document.querySelectorAll(".frame img").forEach(function(im){
+    im.tabIndex=0;im.setAttribute("role","button");
+    function open(){lbi.src=im.src;lbi.alt=im.alt;if(lb.showModal)lb.showModal();}
+    im.addEventListener("click",open);
+    im.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();open();}});
+  });
+  document.getElementById("lbx").addEventListener("click",function(){lb.close();});
+  lb.addEventListener("click",function(e){if(e.target===lb)lb.close();});
+
+  // Nazad na vrh: pojavljuje se posle prvog ekrana skrola.
+  var btt=document.getElementById('btt');
+  function onScroll(){btt.classList.toggle('show',scrollY>innerHeight*0.9);spy();}
+  addEventListener('scroll',onScroll,{passive:true});addEventListener('resize',onScroll);onScroll();
+  btt.addEventListener('click',function(){scrollTo({top:0,behavior:reduce?'auto':'smooth'});var h=document.querySelector('.brand');if(h)h.focus({preventScroll:true});});
+})();
+</script>
+</body>
+</html>
