@@ -11,6 +11,7 @@
     "dev": "tsx watch src/boot.ts",
     "dev:inspect": "tsx watch --inspect src/boot.ts",
     "migrate": "tsx src/database/migrate.ts",
+    "db:restore": "tsx src/database/restore-cli.ts",
     "migrate:create": "tsx src/database/create-migration.ts",
     "test": "vitest run",
     "test:watch": "vitest",

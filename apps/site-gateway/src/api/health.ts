@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Config } from '../config/index.js';
 import type { HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
+import type { BackupStatus } from '../components/snapshot-worker.js';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -53,7 +54,8 @@ export function registerHealthRoutes(
       outage: boolean;
       degraded: boolean;
     };
-  }
+  },
+  backupStatus?: () => BackupStatus
 ): void {
   gateway.get('/live', async (_request, reply) => {
     reply.send({ status: 'alive', timestamp: new Date().toISOString() });
@@ -97,6 +99,9 @@ export function registerHealthRoutes(
       cloudReachable: hardLock.cloudReachable,
       // Locked gateway still sending already accepted fiscal documents: how many are waiting.
       ...(fiscalDrain ? { fiscalDrain } : {}),
+      // Database backup: monitoring alerts on lastBackupOk=false or a stale lastBackupAt. The
+      // route is public, so only the code and a fixed Serbian sentence are exposed, no paths.
+      ...(backupStatus ? { backup: backupStatus() } : {}),
       // Monitoring reads this: on a production gateway it must be 'on'.
       mockProfileGuard: config.FISCAL_PRODUCTION === '1' ? 'on' : 'off',
       timestamp: new Date().toISOString(),
