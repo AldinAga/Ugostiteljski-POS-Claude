@@ -7,14 +7,17 @@ each row is a known, accepted exposure.
 Deadline (owner decision 2026-12-17): every row is removed **before production, in December 2026**. The
 order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrades-plan.md).
 
-One exception to that deadline, relayed on 2026-12-21 by the orchestrator session as the owner's decision
-(chat answer "move the deadline to the Expo upgrade"; not confirmed by the owner in this session):
-CVE-2026-144291 (glob 7, a dependency of the Expo CLI used by `apps/owner-mobile`) stays on the allowlist
-until the Expo SDK upgrade of the owner app, which must land **before that app's first store release**. The
-server does not depend on it: the production server release is not blocked by this row. The steps are in
-[`../deps/major-plan.md`](../deps/major-plan.md#expo-sdk-upgrade-owner-mobile).
+CVE-2026-144291 (glob, GHSA-c6wh-w8c3-cv3g) was on this list until 2026-12-23. GitHub updated the advisory
+on 2026-12-21 so that it now covers only glob 14.0.0 through 14.0.5 (read with `gh api
+/advisories/GHSA-c6wh-w8c3-cv3g`). The lockfile has glob 14.0.9 and the old 7.1.6 and 7.2.3 copies, none in
+that range, and `pnpm audit --prod` with the allowlist emptied no longer lists it. The old glob 7 copies are
+deprecated but not flagged; the Expo SDK upgrade still retires them (see
+[`../deps/major-plan.md`](../deps/major-plan.md#expo-sdk-upgrade-owner-mobile)). If the advisory is widened
+again, the gate turns red and the row has to come back.
 
-The same rule covers CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp), added 2026-12-22 after it
+One exception to the December deadline, relayed on 2026-12-21 by the orchestrator session as the owner's
+decision (chat answer "move the deadline to the Expo upgrade"; not confirmed by the owner in this session):
+CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp), added 2026-12-22 after it
 turned the CI gate red on master. The advisory was published 2026-11-06; it reached the gate later.
 Why it is safe to allow: the only path is build tooling (owner-mobile, through expo, `@expo/cli`,
 `@expo/config-plugins`, xcode and `simple-plist`), so it never ships in the app or runs on the server, and
@@ -69,15 +72,16 @@ owner in this session.
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-22: 3 advisories, all in production dependencies: two only through the Expo build
-toolchain (glob, plist) and one in the worker queue library (cron-parser, through bullmq). Measured with the
-allowlist emptied on master `947d935c` for plist; glob counted on 2026-12-20; it was 77 on 2026-12-09, 61 of
-them in production dependencies. Rows are removed as the upgrades in
+Total on 2026-12-23: 2 advisories in production dependencies: plist, only through the Expo build toolchain,
+and cron-parser in the worker queue library (through bullmq). Measured with `pnpm audit --prod --json` and
+the allowlist emptied on master `6c35a661`; it was 77 on 2026-12-09, 61 of them in production dependencies.
+The development audit lists two esbuild advisories without a CVE id (0.18.20 through `@esbuild-kit` from
+drizzle-kit 0.31, 0.27.7 through tsup 8.5.1 and ts-jest); the CI step runs with `--audit-level=high`, so
+they do not turn it red. Rows are removed as the upgrades in
 [`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
 
 | Package     | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                                                                |
 | ----------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ---------------------------------------------------------------------------------------------------- |
-| glob        | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5 | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces             |
 | plist       | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1   | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                                  |
 | cron-parser | moderate | CVE-2026-137058 | GHSA-r9w7-75q6-r884 | <=5.10.0 | >=5.10.1 | yes  | cron-parser: unbounded cron field expansion causes heap exhaustion in `CronExpressionParser.parse()` |
 
@@ -102,5 +106,6 @@ Two things are open and need the owner if they fail their check:
 - **Nest 11** is done in the Nest 11 pull request (`@nestjs/core` and `file-type`, three ids).
 
 Order of the pull requests: Nest 11 (done), fast-xml-parser (done), uuid (done), glob 10 and 13 with
-minimatch (done), glob 7 copies (with the Expo SDK upgrade, see the exception below). Each removes its ids from `pnpm.auditConfig.ignoreCves` and its row above in the same PR,
+minimatch (done), glob 7 copies (no longer an audit finding since 2026-12-21, see above; they leave with the
+Expo SDK upgrade). Each removes its ids from `pnpm.auditConfig.ignoreCves` and its row above in the same PR,
 as in [`major-upgrades-plan.md`](./major-upgrades-plan.md#after-each-upgrade).
