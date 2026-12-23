@@ -19,6 +19,7 @@ import { formatMinor } from '@/utils/money';
 import { prepAreaOf, type SelectedModifier } from '@/utils/modifierSelection';
 import { readableTextColor } from '@/utils/color';
 import { appPath } from '@/utils/gatewayMode';
+import { licenceLockMessage } from '@/utils/licenceLock';
 
 const FALLBACK_CATEGORY_COLOR = '#f5a524';
 
@@ -99,6 +100,15 @@ export function OrdersPage() {
     // Close only on success: a failed add keeps the dialog (and its choices) open for a retry.
     if (await addProduct(pendingProduct, quantity, user.id, options)) {
       setPendingProduct(null);
+      return;
+    }
+    // A licence refusal is already said, word for word, by the banner at the top. Repeating it in
+    // the dialog and in the bill would show one message three times, so the dialog closes and the
+    // banner stays the only place that says it. Any other failure keeps the dialog for a retry.
+    const lock = useLicenceLockStore.getState().lock;
+    if (lock && useCartStore.getState().error === licenceLockMessage(lock)) {
+      setPendingProduct(null);
+      clearError();
     }
   }
 
