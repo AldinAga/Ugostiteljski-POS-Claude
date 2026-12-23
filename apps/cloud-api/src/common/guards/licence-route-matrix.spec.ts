@@ -37,7 +37,7 @@ interface Route {
   id: string;
   cls: RouteClass;
   controller: any;
-  handler: Function;
+  handler: (...args: unknown[]) => unknown;
   module?: string;
 }
 
@@ -168,7 +168,7 @@ function routes(): Route[] {
             id: `${verb} /${join.join('/')}`,
             cls,
             controller: ctrl,
-            handler: fn,
+            handler: fn as Route['handler'],
             module,
           });
         }
