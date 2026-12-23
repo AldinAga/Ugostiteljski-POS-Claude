@@ -5,9 +5,12 @@
  *
  * THE RULES THAT MATTER
  * ---------------------
- * 1. Never the local rows. The mirror lives in its own tables (schema v30) and never writes to
- *    local_kds_items, kds_bump_log or the outbox. A local bump therefore cannot be overwritten by a
- *    cloud answer, and a mirrored row can never queue an event.
+ * 1. Never the local rows. The mirror lives in its own tables (schema v30) and this file never
+ *    writes to local_kds_items, kds_bump_log or the outbox. A local bump therefore cannot be
+ *    overwritten by a cloud answer. A tap on a mirrored item is queued by
+ *    LocalKdsService.bumpMirrored (kds_bump_log + outbox) and laid over the copy at read time, so
+ *    the replacement below cannot erase it; the one write INTO the copy is kds-sync-hooks moving an
+ *    item forward once the cloud has answered its bump.
  * 2. Tenant AND location on every statement. The station key is part of the primary key because the
  *    cloud's board is per station: the mirror of one screen is what that screen's board showed.
  * 3. A good answer replaces the key's copy as a whole: an order or item that left the cloud board
