@@ -4,7 +4,7 @@ import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library
 const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock('@/api/client', () => ({ api, default: {} }));
 
-import { ManagerPinDialog } from './ManagerPinDialog';
+import { ManagerPinDialog, PIN_LICENCE_EXPIRED_MESSAGE } from './ManagerPinDialog';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
 import {
@@ -125,9 +125,10 @@ describe('ManagerPinDialog', () => {
 
     enter('1234');
 
-    // A dialog cannot know whether the board is served: no promise of reading.
+    // The PIN guards station change and unpairing, never finishing: it says so, and that reading
+    // and finishing keep working, so the banner behind the dialog does not seem to contradict it.
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      /^Licenca je istekla\. Obratite se podršci\.$/
+      /^Licenca je istekla, ova radnja nije moguća\. Pregled i završavanje postojećih narudžbi i dalje rade\.$/
     );
     expect(useKDSStore.getState().licenceLocked).toBe('expired');
   });
@@ -159,7 +160,9 @@ describe('ManagerPinDialog', () => {
       enter('1234');
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
-        licenceLockMessage(lock as LicenceLock, false)
+        lock === 'expired'
+          ? PIN_LICENCE_EXPIRED_MESSAGE
+          : licenceLockMessage(lock as LicenceLock, false)
       );
       const st = useKDSStore.getState();
       expect(st.licenceLocked).toBe(lock);

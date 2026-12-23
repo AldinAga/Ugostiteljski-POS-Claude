@@ -120,6 +120,8 @@
 .warningText {
   color: var(--color-pending);
   font-weight: 600;
+  /* A token, not the 16px body size: the lock text follows "Veliki fontovi" like the summary bar. */
+  font-size: var(--font-size-md);
 }
 
 .board {
