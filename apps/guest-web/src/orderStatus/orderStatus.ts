@@ -4,6 +4,7 @@ import { apiClient } from '@/api/client';
 import { isServiceUnavailable } from '@/api/unavailable';
 import { useSessionStore } from '@/stores/session';
 import { clearLastOrder } from '@/stores/lastOrder';
+import { isRateLimited, retryAfterMs } from '@/api/rateLimit';
 
 /** Guest-visible order progress. User-facing text lives in the i18n catalog (`orderStatus.*`). */
 export type OrderStep = 'received' | 'preparing' | 'ready';
@@ -73,6 +74,8 @@ interface OrderStatusState {
   leftoverOrderId: string | null;
   /** Bumped by reset() so an answer to an older poll cannot land on a newer order. */
   epoch: number;
+  /** Set by a 429: the polling loop waits at least this long before the next ask. */
+  backoffMs: number;
   refresh: (orderId: string) => Promise<void>;
   reset: () => void;
 }
@@ -89,6 +92,7 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
   answered: false,
   leftoverOrderId: null,
   epoch: 0,
+  backoffMs: 0,
 
   refresh: async (orderId) => {
     const epoch = get().epoch;
@@ -105,6 +109,7 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
       set({
         ...progress,
         failedPolls: 0,
+        backoffMs: 0,
         answered: true,
         // A cancelled order is shown to the guest with its message, never dropped silently.
         leftoverOrderId:
@@ -113,6 +118,11 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
     } catch (err) {
       if (get().epoch !== epoch) return;
       const code = httpStatus(err);
+      // Rate limited: not a lost connection, so no stale warning; just wait as told and ask again.
+      if (isRateLimited(err)) {
+        set({ backoffMs: retryAfterMs(err) });
+        return;
+      }
       if (code === 401) {
         useSessionStore.getState().clearSession();
         set({ finished: true, failedPolls: 0 });
@@ -137,6 +147,7 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
       finished: false,
       unavailable: false,
       failedPolls: 0,
+      backoffMs: 0,
       answered: false,
       leftoverOrderId: null,
       epoch: get().epoch + 1,
@@ -160,7 +171,10 @@ export function startOrderStatusPolling(
   const tick = async () => {
     await useOrderStatusStore.getState().refresh(orderId);
     if (stopped || useOrderStatusStore.getState().finished) return;
-    timer = setTimeout(() => void tick(), intervalMs);
+    timer = setTimeout(
+      () => void tick(),
+      Math.max(intervalMs, useOrderStatusStore.getState().backoffMs)
+    );
   };
   void tick();
   return () => {
