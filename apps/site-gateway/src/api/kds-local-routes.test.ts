@@ -45,6 +45,9 @@ interface Cloud {
     headers: http.IncomingHttpHeaders;
     body: string;
   }>;
+  /** In 'slow' mode the bump is answered when this resolves; `releaseBump` resolves it. */
+  bumpGate: Promise<void>;
+  releaseBump: () => void;
   close: () => Promise<void>;
 }
 
@@ -55,8 +58,11 @@ async function startCloud(): Promise<Cloud> {
     board: { orders: [] },
     stationCode: 'grill',
     seen: [],
+    bumpGate: Promise.resolve(),
+    releaseBump: () => {},
     close: async () => {},
   };
+  cloud.bumpGate = new Promise<void>((resolve) => (cloud.releaseBump = resolve));
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c) => chunks.push(c));
@@ -87,8 +93,9 @@ async function startCloud(): Promise<Cloud> {
         return void res.writeHead(401).end(JSON.stringify({ statusCode: 401, message: 'revoked' }));
       }
       if (cloud.mode === 'slow' && req.method === 'PATCH') {
-        // The cloud APPLIES the bump (it is in `seen`), but answers after the gateway gave up.
-        return void setTimeout(() => res.end(JSON.stringify({ from: 'cloud-bump' })), 400);
+        // The cloud APPLIES the bump (it is in `seen`), but answers only when the test releases the
+        // latch, i.e. after the gateway gave up. An ordering, not a wall-clock race.
+        return void cloud.bumpGate.then(() => res.end(JSON.stringify({ from: 'cloud-bump' })));
       }
       if (req.method === 'PATCH') return void res.end(JSON.stringify({ from: 'cloud-bump' }));
       const asked = new URL(req.url ?? '', 'http://x').searchParams.get('stationId');
@@ -654,9 +661,22 @@ describe('local KDS routes (through the real cloud proxy)', () => {
 
     it('a SLOW cloud that applies the bump after the gateway gave up is never reported as 403/503', async () => {
       await app.close();
-      await build({ cloudBumpTimeoutMs: 100 });
+      await build();
       cloud.mode = 'slow';
-      const res = await bump('cloud-item', { orderId: 'cloud-order', toStatus: 'ready' });
+      // The gateway's give-up moment is the test's to choose: it fires only once the cloud has the
+      // PATCH (a real 100 ms timer can expire before the request is even sent on a loaded runner).
+      const giveUp = new AbortController();
+      const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(giveUp.signal);
+      let res;
+      try {
+        const pending = bump('cloud-item', { orderId: 'cloud-order', toStatus: 'ready' });
+        await vi.waitFor(() => expect(cloudPatches()).toHaveLength(1), { timeout: 10_000 });
+        giveUp.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+        res = await pending;
+      } finally {
+        timeoutSpy.mockRestore();
+      }
+      cloud.releaseBump(); // only now does the cloud answer: the gateway has already given up
       expect(cloudPatches()).toHaveLength(1); // the cloud did get it (and applies it)
       expect(res.statusCode).toBe(504);
       expect(res.statusCode).not.toBe(403);
@@ -666,7 +686,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
 
       // Within the longer window the same slow answer is simply the cloud's answer.
       await app.close();
-      await build({ cloudBumpTimeoutMs: 2000 });
+      await build();
       const ok = await bump('cloud-item', { orderId: 'cloud-order', toStatus: 'ready' });
       expect(ok.statusCode).toBe(200);
       expect(ok.json()).toEqual({ from: 'cloud-bump' });
