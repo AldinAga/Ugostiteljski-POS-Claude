@@ -663,7 +663,6 @@ export class LocalKdsService {
     // which no local row exists for). Items that have a local row are not in it: the local row wins.
     const mirror = readMirror(this.db, scope, options.mirrorKey ?? '', {
       nowIso: now.toISOString(),
-      oldestSentIso: oldestSent,
       readyAfterIso: readyAfter,
     });
     for (const m of mirror.items) {

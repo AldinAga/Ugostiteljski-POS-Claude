@@ -1201,6 +1201,29 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       expect(JSON.stringify(body)).not.toContain('Petar'); // no guest data from the answer
     });
 
+    it('live probe: 2 orders / 4 items still open since yesterday survive the outage (state AND rows)', async () => {
+      // A kitchen ticket nobody bumped is still on the cloud board a day later; the copy of it was
+      // cut by sent_at, which left a synced-but-empty mirror: "Nema aktivnih narudžbi".
+      const STATION = '/api/backend/kds/board?stationId=2943fda2-625d-4c51-9b03-6bdd2dd53587';
+      const old = (id: string, status = 'sent') => ({
+        ...cloudItem(id, status),
+        sentAt: '2026-12-21T22:00:00.000Z',
+      });
+      cloud.board = {
+        orders: [
+          { ...cloudOrder('qr-1', 61, [old('a'), old('b')]), openedAt: '2026-12-21T22:00:00.000Z' },
+          { ...cloudOrder('qr-2', 62, [old('c'), old('d')]), openedAt: '2026-12-21T22:00:00.000Z' },
+        ],
+      };
+      expect((await get(STATION)).headers['x-kds-source']).toBe('cloud');
+
+      const local = await cloudGoesDown(STATION);
+      expect(local.headers['x-kds-source']).toBe('local');
+      const mirrored = local.json().orders.filter((o: any) => o.mirrored);
+      expect(mirrored.map((o: any) => o.orderNumber).sort()).toEqual([61, 62]);
+      expect(mirrored.flatMap((o: any) => o.items)).toHaveLength(4);
+    });
+
     it('the probe in local mode mirrors too, so the copy follows a cloud that is back before the screen switches', async () => {
       await cloudGoesDown(); // mirrorEmpty so far for the grill board; order-1 is local
       cloud.board = { orders: qrBoard() };
