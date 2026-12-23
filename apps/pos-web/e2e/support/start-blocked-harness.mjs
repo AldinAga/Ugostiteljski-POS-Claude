@@ -6,6 +6,7 @@
  * The build is repeated on every run on purpose: a stale dist would test yesterday's till.
  */
 import { spawn } from 'node:child_process';
+import console from 'node:console';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -15,7 +16,8 @@ import { build } from 'vite';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const posWeb = path.resolve(here, '..', '..');
 const gatewayDir = path.resolve(posWeb, '..', 'site-gateway');
-const dist = path.join(posWeb, 'e2e', '.blocked-dist');
+// Under dist/, which ESLint and git already ignore: a bundle left behind must not be linted.
+const dist = path.join(posWeb, 'dist', 'e2e-blocked-licence');
 
 const tsx = path.join(gatewayDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 if (!existsSync(tsx)) {
