@@ -84,7 +84,7 @@ export interface ReadyBoardItem extends Omit<BoardItem, 'status'> {
 /** Narudžba na board-u (aktivne: sent / in_progress). */
 export interface BoardOrder {
   orderId: string;
-  orderNumber: string;
+  orderNumber: string | number; // the cloud and the gateway mirror may send a number
   status: string;
   type: string;
   guestCount: number | null;
