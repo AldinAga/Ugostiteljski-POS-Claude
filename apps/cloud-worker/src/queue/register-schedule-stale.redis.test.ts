@@ -1,17 +1,17 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import IORedis from 'ioredis';
-import { Queue, Worker } from 'bullmq';
+import { Queue } from 'bullmq';
 import { registerSchedule } from './schedules.js';
 
 /**
  * Real-Redis proof that registerSchedule() leaves exactly its own scheduler behind at start-up,
- * when the queue still holds a legacy chain from an older release.
+ * when the queue still holds a stale chain from an older release.
  *
- * Seen on staging: crash-report-prune had `crash-report-prune-daily` plus an md5 key from the old
- * `queue.add(..., { repeat })` form, and two delayed jobs. BullMQ 5 turns an md5 legacy key into a
- * job scheduler (it gets an iteration count) as soon as any worker picks the chain up, so the
- * "no iteration count means legacy" filter in removeLegacyRepeatables() kept it, and the chain
- * outlived every restart.
+ * Seen on staging under BullMQ 5: crash-report-prune had `crash-report-prune-daily` plus an md5 key
+ * from the old `queue.add(..., { repeat })` form, and two delayed jobs. BullMQ 5 turns an md5 legacy
+ * key into a job scheduler as soon as any worker picks the chain up, and the chain outlived every
+ * restart. BullMQ 6 can no longer create a legacy repeat, so the test seeds that scheduler directly.
  *
  * Skips without Redis; fails instead when REQUIRE_REDIS=1 (see schedules.redis.test.ts).
  */
@@ -42,15 +42,6 @@ function makeQueue(suffix: string): Queue {
   return queue;
 }
 
-async function waitFor(check: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    if (await check()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return false;
-}
-
 beforeAll(async () => {
   const probe = new IORedis(REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
   try {
@@ -75,54 +66,27 @@ afterAll(async () => {
   connections.forEach((connection) => connection.disconnect());
 });
 
-describe('registerSchedule against a queue that still holds a legacy chain', () => {
-  it('removes an md5 legacy chain that a worker already turned into a scheduler', async (ctx) => {
+describe('registerSchedule against a queue that still holds a stale md5 scheduler', () => {
+  it('removes an md5-named scheduler BullMQ 5 made from a legacy chain, with its delayed job', async (ctx) => {
     if (!redisAvailable) {
       ctx.skip();
       return;
     }
     const queue = makeQueue('md5');
-    // The old release: legacy repeat, md5 key.
-    await queue.add('prune', { n: 1 }, { repeat: { every: 200 } });
-    const [legacy] = await queue.getRepeatableJobs();
-    expect(legacy?.key).toMatch(/^[0-9a-f]{32}$/);
-
-    // A worker (the old container, or this one before its restart) picks it up once. From then on
-    // BullMQ holds the md5 key as a job scheduler with an iteration count.
-    const worker = new Worker(`${BASE}-md5`, async () => undefined, { connection: connect() });
-    const converted = await waitFor(async () => {
-      const found = (await queue.getJobSchedulers()).find((s) => s.key === legacy!.key);
-      return found?.iterationCount !== undefined;
-    }, 8000);
-    await worker.close();
-    expect(converted).toBe(true);
+    // What BullMQ 5 left in Redis for a legacy md5 repeat once a worker picked it up: a scheduler
+    // named by the hash. BullMQ 6 cannot write a legacy repeat, so it is seeded as the scheduler.
+    const staleKey = createHash('md5')
+      .update('prune:crash-report-prune-daily:::0 3 * * *')
+      .digest('hex');
+    await queue.upsertJobScheduler(staleKey, { every: 200 }, { name: 'prune', data: { n: 1 } });
+    expect((await queue.getJobSchedulers()).map((s) => s.key)).toEqual([staleKey]);
 
     await registerSchedule(queue, SPEC);
 
-    expect((await queue.getRepeatableJobs()).map((entry) => entry.key)).toEqual([SCHEDULER_ID]);
+    expect((await queue.getJobSchedulers()).map((s) => s.key)).toEqual([SCHEDULER_ID]);
     const delayed = await queue.getDelayed();
     expect(delayed.map((job) => job.repeatJobKey)).toEqual([SCHEDULER_ID]);
   }, 30_000);
-
-  it('removes a concat-key legacy chain together with its delayed job', async (ctx) => {
-    if (!redisAvailable) {
-      ctx.skip();
-      return;
-    }
-    const queue = makeQueue('concat');
-    const concat = 'prune:legacy-id::UTC:every3600000';
-    await queue.add(
-      'prune',
-      { n: 1 },
-      { repeat: { every: 3_600_000, startDate: Date.now() + 600_000, key: concat } }
-    );
-    expect((await queue.getDelayed()).map((job) => job.repeatJobKey)).toEqual([concat]);
-
-    await registerSchedule(queue, SPEC);
-
-    expect((await queue.getRepeatableJobs()).map((entry) => entry.key)).toEqual([SCHEDULER_ID]);
-    expect((await queue.getDelayed()).map((job) => job.repeatJobKey)).toEqual([SCHEDULER_ID]);
-  }, 20_000);
 
   it('keeps a sibling scheduler on the same queue and is idempotent', async (ctx) => {
     if (!redisAvailable) {
@@ -135,7 +99,7 @@ describe('registerSchedule against a queue that still holds a legacy chain', () 
     await registerSchedule(queue, { ...SPEC, id: 'parent-licence-sweep' });
     await registerSchedule(queue, { ...SPEC, id: 'parent-feed-poll' });
 
-    expect((await queue.getRepeatableJobs()).map((entry) => entry.key).sort()).toEqual([
+    expect((await queue.getJobSchedulers()).map((entry) => entry.key).sort()).toEqual([
       'parent-feed-poll',
       'parent-licence-sweep',
     ]);
