@@ -184,8 +184,15 @@ export function setLicenceLock(code: LicenceLockCode | null, reason?: LicenceRea
   listeners.forEach((l) => l());
 }
 
+let raiseCount = 0;
+/** Counts raiseLicenceLock calls, so a request can tell whether a 402 arrived while it was in flight. */
+export function licenceRaiseEpoch(): number {
+  return raiseCount;
+}
+
 /** Sets a lock but never weakens a stricter one already shown (a bare 402 must not undo a known suspension). */
 export function raiseLicenceLock(code: LicenceLockCode, reason?: LicenceReason): void {
+  raiseCount += 1;
   if (current && SEVERITY[MODES[current]] > SEVERITY[MODES[code]]) return;
   setLicenceLock(code, reason);
 }
