@@ -220,14 +220,19 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   bumpOutcomeUnknownAt: null,
 
   setStation: (station) =>
-    set({
+    set((s) => ({
+      // Another station is a first load: without this the old board stayed on screen and the new
+      // station's whole board was announced (and beeped) as new orders.
+      ...(s.stationId !== station.id
+        ? { orders: [], lastUpdatedAt: null, cachedAt: null }
+        : {}),
       stationId: station.id,
       stationName: station.name ?? null,
       stationCode: station.code ?? null,
       locationId: station.locationId,
       error: null,
       readFailed: false,
-    }),
+    })),
 
   clearStation: () =>
     set({
