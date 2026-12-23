@@ -238,6 +238,12 @@ describe('production worker refuses dev and test settings (names only, never val
     expect(() => run({ DATABASE_URL: url })).not.toThrow();
   });
 
+  it('decodes a percent-encoded host before judging it (%6Cocalhost is localhost)', () => {
+    expect(() => run({ DATABASE_URL: `postgresql://u:${GOOD}@%6Cocalhost/pos` })).toThrow(
+      'DATABASE_URL (local host)'
+    );
+  });
+
   it('does not print a password or a host from the URL', () => {
     let message = '';
     try {

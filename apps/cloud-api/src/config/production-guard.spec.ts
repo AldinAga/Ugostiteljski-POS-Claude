@@ -228,6 +228,12 @@ describe('production refuses weak secrets and a local or test database (names on
     ).toThrow('DATABASE_URL (test database)');
   });
 
+  it('decodes a percent-encoded host before judging it (%6Cocalhost is localhost)', () => {
+    expect(() => prod({ DATABASE_URL: `postgresql://u:${GOOD}@%6Cocalhost/pos` })).toThrow(
+      'DATABASE_URL (local host)'
+    );
+  });
+
   it('does not print a secret, a password or a host', () => {
     let message = '';
     try {
