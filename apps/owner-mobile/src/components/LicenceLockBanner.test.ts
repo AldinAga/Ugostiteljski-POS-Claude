@@ -79,6 +79,17 @@ describe('LicenceLockBanner', () => {
     }
   );
 
+  it.each(['suspended', 'revoked', 'cancelled'] as const)(
+    'the banner shows the %s text, not the generic locked text',
+    async (reason) => {
+      const { REASON_TEXTS } = await import('../licence/reasonTexts');
+      setLicenceLock('licence_blocked', reason);
+      const shown = texts(LicenceLockBanner());
+      expect(shown).toContain(REASON_TEXTS[reason].title);
+      expect(shown).not.toContain('Pristup je zaključan');
+    }
+  );
+
   it('has no button: a retry cannot lift a licence lock', () => {
     setLicenceLock('subscription_expired');
     expect(

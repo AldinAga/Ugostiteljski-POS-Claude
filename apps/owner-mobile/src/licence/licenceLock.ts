@@ -87,8 +87,8 @@ export function licenceLockMessage(
   switch (code) {
     case 'no_entitlement':
       return {
-        title: 'Licenca nije aktivirana',
-        body: 'Licenca nije aktivirana, pa su zaključani i izmene i pregled podataka.' + BODY_TAIL,
+        title: 'Licenca nije aktivna',
+        body: 'Licenca nije aktivna, pa su zaključani i izmene i pregled podataka.' + BODY_TAIL,
       };
     case 'licence_unconfirmed':
       return {

@@ -49,7 +49,7 @@ describe('licenceLockCode / classifyApiError', () => {
     const m = licenceLockMessage('subscription_expired');
     expect(m.title).toContain('istekla');
     expect(m.body).toMatch(/Obratite se podršci/);
-    expect(licenceLockMessage('no_entitlement').title).toContain('nije aktivirana');
+    expect(licenceLockMessage('no_entitlement').title).toContain('nije aktivna');
   });
 });
 
@@ -126,6 +126,17 @@ describe(
       expect(getLicenceLock()).toBe('licence_blocked');
       expect(licenceLockMode(getLicenceLock()!)).toBe('full');
     });
+    it.each(['suspended', 'revoked', 'cancelled'] as const)(
+      'a /licence/status EXPIRED answer with reason %s keeps that reason after a 402',
+      async (reason) => {
+        const { handleResponseSuccess } = await import('../api/client');
+        const { raiseLicenceLock, getLicenceReason } = await import('./licenceLock');
+        raiseLicenceLock('licence_blocked', reason);
+        handleResponseSuccess(status({ state: 'EXPIRED', reason }));
+        expect(getLicenceLock()).toBe('licence_blocked');
+        expect(getLicenceReason()).toBe(reason);
+      }
+    );
     it('status reason expired is a confirmed read-only expiry; any other reason locks everything', async () => {
       const { handleResponseSuccess } = await import('../api/client');
       handleResponseSuccess(status({ state: 'EXPIRED', reason: 'expired' }));
