@@ -11,6 +11,7 @@ vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 import { OrdersPage } from './OrdersPage';
 import { useAuthStore, useCartStore, useCatalogStore, type Product } from '@/stores';
 import { useLicenceLockStore } from '@/stores/licenceLock';
+import { licenceLockMessage } from '@/utils/licenceLock';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -98,6 +99,90 @@ describe('OrdersPage under a locked licence', () => {
 
     expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
     expect(tiles()[0].disabled).toBe(false);
+  });
+
+  it('says a licence refusal once: the dialog closes and only the banner keeps the message', async () => {
+    await mount();
+    // The lock arrives while the quantity dialog is open: the cart reports it exactly as the real
+    // store does (the lock into the licence store, its message as the cart error).
+    useCartStore.setState({
+      addProduct: async () => {
+        useLicenceLockStore.getState().report({
+          isAxiosError: true,
+          response: { status: 423, data: { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' } },
+        });
+        const lock = useLicenceLockStore.getState().lock;
+        useCartStore.setState({ error: lock ? licenceLockMessage(lock) : null });
+        return false;
+      },
+    });
+    await act(async () => {
+      tiles()[0].click();
+    });
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.startsWith('Dodaj ('))
+        ?.click();
+    });
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    const message = licenceLockMessage(useLicenceLockStore.getState().lock!);
+    expect(host.textContent?.split(message).length).toBe(2); // exactly one occurrence
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')?.textContent).toContain(
+      message
+    );
+    expect(useCartStore.getState().error).toBeNull();
+  });
+
+  it('keeps the dialog open for a failure that is not a licence refusal', async () => {
+    await mount();
+    useCartStore.setState({
+      addProduct: async () => {
+        useCartStore.setState({ error: 'Mreža nije dostupna.' });
+        return false;
+      },
+    });
+    await act(async () => {
+      tiles()[0].click();
+    });
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.startsWith('Dodaj ('))
+        ?.click();
+    });
+
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('Mreža nije dostupna.');
+  });
+
+  it('keeps the dialog open for a network error even while a licence lock is already active', async () => {
+    await mount();
+    await act(async () => {
+      tiles()[0].click();
+    });
+    // The lock is already on (another call reported it) when this add fails for another reason.
+    await act(async () => {
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: { status: 423, data: { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' } },
+      });
+    });
+    useCartStore.setState({
+      addProduct: async () => {
+        useCartStore.setState({ error: 'Mreža nije dostupna.' });
+        return false;
+      },
+    });
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.startsWith('Dodaj ('))
+        ?.click();
+    });
+
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('Mreža nije dostupna.');
   });
 
   it('closes the product tiles, says why, and keeps "Naplati" for the open bill', async () => {
