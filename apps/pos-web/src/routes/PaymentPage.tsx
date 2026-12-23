@@ -15,7 +15,9 @@ import {
 import {
   resolveFiscalUiOutcome,
   resolveFiscalUiOutcomeForError,
+  resolveFiscalUiOutcomeForLicenceLock,
 } from '@/services/fiscalComplianceUi';
+import { licenceLockOf } from '@/utils/licenceLock';
 import { printReceipt } from '@/services/print';
 import { AddPaymentPanel, type AddPaymentSubmission } from '@/features/payment/AddPaymentPanel';
 import { PaymentLedger } from '@/features/payment/PaymentLedger';
@@ -237,11 +239,16 @@ export function PaymentPage() {
         }
       );
       outcome = resolveFiscalUiOutcome(mode, document);
-    } catch {
+    } catch (error) {
       // Also a cancelled wait: the last answer was "gateway could not read its lock state", which
       // writes nothing, so this reads as a failed call.
       cancelledByCashier = controller.signal.aborted;
-      outcome = resolveFiscalUiOutcomeForError(mode);
+      // A 423 from the licence lock is a verdict, not a failed call: nothing was issued, and the
+      // cashier is told whether the licence expired or the subscription was cancelled.
+      const lock = licenceLockOf(error);
+      outcome = lock
+        ? resolveFiscalUiOutcomeForLicenceLock(mode, 'sale', lock)
+        : resolveFiscalUiOutcomeForError(mode);
     } finally {
       if (fiscalAbort.current === controller) fiscalAbort.current = null;
       setFiscalRetry(null);

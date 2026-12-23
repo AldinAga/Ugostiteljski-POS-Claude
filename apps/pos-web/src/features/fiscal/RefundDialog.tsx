@@ -14,7 +14,12 @@ import { clearApprovalAssertion, setApprovalAssertion } from '@/utils/approvalAs
 import { formatMinor } from '@/utils/money';
 import { CashOutAction } from './CashOutAction';
 import { DialogShell } from './DialogShell';
-import { outcomeFromError, refundEligibility, useListCheck, useSingleFlight } from './fiscalFlow';
+import {
+  outcomeAfterEarlierUnknown,
+  refundEligibility,
+  useListCheck,
+  useSingleFlight,
+} from './fiscalFlow';
 import { OutcomeNotice } from './OutcomeNotice';
 
 interface RefundDialogProps {
@@ -111,7 +116,8 @@ export function RefundDialog({
           setForceApproval(true);
           setAttempted(false);
         }
-        setOutcome(outcomeFromError(error, mode, 'refund'));
+        // An earlier attempt that ended unknown may exist: this refusal does not say it did not.
+        setOutcome(outcomeAfterEarlierUnknown(error, mode, 'refund', warnPossiblyIssued));
       } finally {
         clearApprovalAssertion();
       }
