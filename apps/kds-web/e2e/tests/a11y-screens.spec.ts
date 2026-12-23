@@ -158,6 +158,51 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
+// A reloaded kiosk nobody touched: the browser holds sound, and the cook must see it at tablet size.
+test('zakljucan zvuk, tablet 1024x768 sa velikim fontom', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await mock(page);
+  await page.addInitScript(() => {
+    // largeFonts stays at its default (on); sound on, as a kitchen would run it.
+    localStorage.setItem(
+      'kds_settings',
+      JSON.stringify({ state: { locationId: 'loc-mock', soundEnabled: true }, version: 0 })
+    );
+    // A context the autoplay policy holds until a tap, whatever headless Chromium would allow.
+    class LockedCtx {
+      state = 'suspended';
+      resume() {
+        // As the real policy: resume() outside a user activation leaves it suspended.
+        if (navigator.userActivation.isActive) this.state = 'running';
+        return Promise.resolve();
+      }
+    }
+    (window as unknown as { AudioContext: unknown }).AudioContext = LockedCtx;
+  });
+  await page.goto('/kuhinja/station/st-0');
+  await expect(page.getByText('Pljeskavica')).toBeVisible();
+  await expect(page.locator('html')).toHaveClass(/kds-large-fonts/);
+
+  const hint = page.getByText('Zvuk je zaključan: dodirnite ekran za zvuk');
+  await expect(hint).toBeVisible();
+  const fit = await hint.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const bar = el.parentElement!;
+    return {
+      right: r.right,
+      bar: bar.scrollWidth - bar.clientWidth,
+      page: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+  expect(fit.right).toBeLessThanOrEqual(1024);
+  expect(fit.bar, 'summary bar overflows').toBeLessThanOrEqual(0);
+  expect(fit.page, 'page scrolls sideways').toBeLessThanOrEqual(0);
+
+  // The first tap unlocks it and the hint goes (the clock re-renders every second).
+  await page.mouse.click(5, 740);
+  await expect(hint).toBeHidden({ timeout: 3000 });
+});
+
 // Station and Expo at wall-screen and tablet sizes; tablet buttons must be at least 44px.
 const SIZES = [
   { name: '1920x1080', width: 1920, height: 1080 },

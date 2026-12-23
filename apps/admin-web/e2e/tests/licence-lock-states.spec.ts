@@ -162,7 +162,12 @@ async function expectReadable(el: Locator) {
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
     const s = getComputedStyle(node);
-    const [a, b] = [lum(s.color), lum(s.backgroundColor)].sort((x, y) => y - x);
+    // Plain list items have no background of their own: use the nearest painted ancestor.
+    let bg = s.backgroundColor;
+    for (let p = node.parentElement; p && /rgba\(.*,\s*0\)$/.test(bg); p = p.parentElement) {
+      bg = getComputedStyle(p).backgroundColor;
+    }
+    const [a, b] = [lum(s.color), lum(bg)].sort((x, y) => y - x);
     return (a + 0.05) / (b + 0.05);
   });
   expect(ratio, 'kontrast teksta i pozadine trake').toBeGreaterThanOrEqual(4.5);
@@ -204,6 +209,10 @@ for (const width of [1440, 375]) {
           await expect(banner).toHaveAttribute('role', s.role);
           // The /pretplata page itself stays reachable and readable under a block.
           await expect(page.getByTestId('licence-refreshed-at')).toContainText('Podaci osveženi:');
+          const caps = page.getByTestId('licence-capabilities');
+          await expect(caps.getByRole('heading', { name: 'Šta radi, a šta ne' })).toBeVisible();
+          expect(await caps.getByRole('listitem').count()).toBeGreaterThan(0);
+          await expectReadable(caps.getByRole('listitem').first());
           if (s.blocked) {
             await expect(page.getByText(/važi do|Licenca je istekla:/)).toHaveCount(0);
           }

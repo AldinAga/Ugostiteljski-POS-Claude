@@ -50,6 +50,8 @@ function weakPassword(raw: string): boolean {
 }
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '0.0.0.0'];
+const isLocalHost = (h: string) => LOCAL_HOSTS.includes(h) || h.endsWith('.localhost');
+const bareHost = (h: string) => h.replace(/^\[|\]$/g, '').toLowerCase();
 
 function parsedUrl(raw: string | undefined): URL | 'invalid' | null {
   if (!raw?.trim()) return null;
@@ -60,45 +62,78 @@ function parsedUrl(raw: string | undefined): URL | 'invalid' | null {
   }
 }
 
-/** Names (never values) of the dev/test settings a production worker must not carry. */
+interface PgParts {
+  host: string;
+  database: string;
+  password: string;
+}
+
+/**
+ * What the pg driver would connect with, read by the same parser pg uses (pg-connection-string,
+ * resolved through pg so the version matches): the last duplicate query value wins, ?host= and
+ * ?password= override the URL when non-empty, ?database=, ?dbname= and ?hostaddr= are ignored (the
+ * database comes from the path), and a socket form carries its own shape. 'invalid' = unreadable.
+ */
+function readPgUrl(raw: string): PgParts | 'invalid' {
+  try {
+    if (!raw.trim().startsWith('/')) new URL(raw); // pg's parser would accept garbage as a path
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { parse } = require(
+      require.resolve('pg-connection-string', { paths: [require.resolve('pg')] })
+    ) as { parse: (s: string) => Record<string, string | null | undefined> };
+    const cfg = parse(raw.trim());
+    return {
+      host: String(cfg.host ?? ''),
+      database: String(cfg.database ?? ''),
+      password: String(cfg.password ?? ''),
+    };
+  } catch {
+    return 'invalid';
+  }
+}
+/**
+ * Names (never values) of the dev/test settings a production worker must not carry.
+ * PostgreSQL: judged by pg's own parser (readPgUrl). Redis: this worker (config/index.ts) reads only the
+ * URL's hostname and password and takes the rest from REDIS_HOST (default localhost) and
+ * REDIS_PASSWORD, so a URL with an empty host is judged by REDIS_HOST.
+ */
 export function findWeakWorkerProductionSettings(env: WorkerProductionGuardEnv): string[] {
   const bad: string[] = [];
-  const db = parsedUrl(env.DATABASE_URL);
-  if (db === 'invalid') {
-    bad.push('DATABASE_URL (not a valid URL)');
-  } else if (db) {
-    const host = db.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (LOCAL_HOSTS.includes(host) || host.endsWith('.localhost'))
-      bad.push('DATABASE_URL (local host)');
-    const name = decodeURIComponent(db.pathname.replace(/^\//, '')).toLowerCase();
-    if (/(^|[_-])test([_-]|$)/.test(name) || name.includes('_test') || name.startsWith('test')) {
-      bad.push('DATABASE_URL (test database)');
+  if (env.DATABASE_URL?.trim()) {
+    const parts = readPgUrl(env.DATABASE_URL);
+    if (parts === 'invalid') {
+      bad.push('DATABASE_URL (not a valid URL)');
+    } else {
+      const host = bareHost(parts.host);
+      if (!host) bad.push('DATABASE_URL (no host, falls back to PGHOST or localhost)');
+      else if (host.startsWith('/')) bad.push('DATABASE_URL (unix socket)');
+      else if (isLocalHost(host)) bad.push('DATABASE_URL (local host)');
+      const name = parts.database.toLowerCase();
+      if (/(^|[_-])test([_-]|$)/.test(name) || name.includes('_test') || name.startsWith('test')) {
+        bad.push('DATABASE_URL (test database)');
+      }
+      if (weakPassword(parts.password)) bad.push('DATABASE_URL (weak or empty password)');
     }
-    if (weakPassword(decodeURIComponent(db.password)))
-      bad.push('DATABASE_URL (weak or empty password)');
   }
-
   const redis = parsedUrl(env.REDIS_URL);
   if (redis === 'invalid') {
     bad.push('REDIS_URL (not a valid URL)');
   } else if (redis) {
-    const host = redis.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (LOCAL_HOSTS.includes(host) || host.endsWith('.localhost'))
-      bad.push('REDIS_URL (local host)');
+    const host = bareHost(redis.hostname || env.REDIS_HOST || 'localhost');
+    if (isLocalHost(host)) bad.push('REDIS_URL (local host)');
     // The worker uses the URL's password and falls back to REDIS_PASSWORD (config/index.ts).
     const pw = decodeURIComponent(redis.password) || env.REDIS_PASSWORD || '';
     if (!pw) bad.push('REDIS_URL (no password)');
     else if (weakPassword(pw)) bad.push('REDIS_URL (weak password)');
   } else {
     // No URL: the worker would use REDIS_HOST, whose default is localhost, with REDIS_PASSWORD.
-    const host = (env.REDIS_HOST ?? 'localhost').replace(/^\[|\]$/g, '').toLowerCase();
-    if (LOCAL_HOSTS.includes(host)) bad.push('REDIS_URL (unset, falls back to local Redis)');
+    const host = bareHost(env.REDIS_HOST ?? 'localhost');
+    if (isLocalHost(host)) bad.push('REDIS_URL (unset, falls back to local Redis)');
     if (!env.REDIS_PASSWORD) bad.push('REDIS_PASSWORD (unset)');
     else if (weakPassword(env.REDIS_PASSWORD)) bad.push('REDIS_PASSWORD (weak)');
   }
   return bad;
 }
-
 export function assertNoDemoMailInProduction(env: WorkerProductionGuardEnv): void {
   if (env.NODE_ENV !== 'production' && env.APP_ENV !== 'production') return;
 

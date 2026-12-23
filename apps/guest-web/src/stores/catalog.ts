@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { isServiceUnavailable } from '@/api/unavailable';
+import { isRateLimited, retryAfterMs } from '@/api/rateLimit';
 import { t, type MessageKey } from '@/i18n';
 
 export interface Category {
@@ -68,6 +69,8 @@ interface CatalogState {
   fetchCatalog: () => Promise<void>;
 }
 
+const CATALOG_RATE_LIMIT_RETRIES = 3;
+
 export const useCatalogStore = create<CatalogState>((set, get) => ({
   categories: [],
   products: [],
@@ -80,22 +83,31 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   fetchCatalog: async () => {
     if (get().isLoading) return;
     set({ isLoading: true, error: null, errorKey: null, unavailable: false });
-    try {
-      const [categories, productsPage] = await Promise.all([
-        apiClient.get<Category[]>('/catalog/categories', { params: { activeOnly: 'true' } }),
-        apiClient.get<ProductsPage>('/catalog/products', {
-          params: { activeOnly: 'true', limit: 500 },
-        }),
-      ]);
-      set({ categories, products: productsPage.data, isLoading: false, loaded: true });
-    } catch (err) {
-      // Module off / licence lapsed: a full-page notice, not a retryable error banner.
-      if (isServiceUnavailable(err)) {
-        set({ isLoading: false, unavailable: true });
+    // 429: wait Retry-After quietly and ask again, a few times, before showing the usual error.
+    for (let rateLimitedTries = 0; ; rateLimitedTries++) {
+      try {
+        const [categories, productsPage] = await Promise.all([
+          apiClient.get<Category[]>('/catalog/categories', { params: { activeOnly: 'true' } }),
+          apiClient.get<ProductsPage>('/catalog/products', {
+            params: { activeOnly: 'true', limit: 500 },
+          }),
+        ]);
+        set({ categories, products: productsPage.data, isLoading: false, loaded: true });
+        return;
+      } catch (err) {
+        if (isRateLimited(err) && rateLimitedTries < CATALOG_RATE_LIMIT_RETRIES) {
+          await new Promise((resolve) => setTimeout(resolve, retryAfterMs(err)));
+          continue;
+        }
+        // Module off / licence lapsed: a full-page notice, not a retryable error banner.
+        if (isServiceUnavailable(err)) {
+          set({ isLoading: false, unavailable: true });
+          return;
+        }
+        // Axios's own message is English and not for guests; show the translated generic one.
+        set({ isLoading: false, error: t('menu.loadFailed'), errorKey: 'menu.loadFailed' });
         return;
       }
-      // Axios's own message is English and not for guests; show the translated generic one.
-      set({ isLoading: false, error: t('menu.loadFailed'), errorKey: 'menu.loadFailed' });
     }
   },
 }));

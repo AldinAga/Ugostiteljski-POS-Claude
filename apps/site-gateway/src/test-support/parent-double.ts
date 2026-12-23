@@ -68,6 +68,12 @@ export class ParentDouble {
    * (Express always sets it); a string = that exact header value; null = no Date header at all.
    */
   dateHeader: string | null | undefined = undefined;
+  /**
+   * Does the heartbeat announce the newest revision? The real Center does not (it re-signs a
+   * licence only on GET /v1/license, see LicenceManager.heartbeat), so a test of renewal timing
+   * sets this false; true keeps the older tests' behaviour.
+   */
+  announceRevision = true;
   /** Awaited before answering the n-th GET /v1/keys (0-based). */
   keysHook: ((n: number) => Promise<void>) | null = null;
   private keysCalls = 0;
@@ -206,7 +212,7 @@ export class ParentDouble {
         }
         return json(200, {
           serverTime: this.serverTimeOverride ?? iso(this.now()),
-          latestRevision: this.licence?.payload.revision ?? null,
+          latestRevision: this.announceRevision ? (this.licence?.payload.revision ?? null) : null,
         });
       }
     }

@@ -12,8 +12,14 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
   licenceApi: { status: () => new Promise(() => {}) },
 }));
 
+vi.mock('@/utils/sound', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/sound')>()),
+  isAudioLocked: vi.fn(() => false),
+}));
+
 import { Station } from './Station';
 import { useBoardSync } from '@/hooks/useBoardSync';
+import { isAudioLocked } from '@/utils/sound';
 
 function renderStation() {
   return render(
@@ -28,6 +34,8 @@ function renderStation() {
 describe('Station offline', () => {
   beforeEach(() => {
     useKDSStore.setState({
+      // The route's station: a different one would make Station's setStation clear the board.
+      stationId: 'st-1',
       orders: [],
       isConnected: false,
       lastUpdatedAt: null,
@@ -291,6 +299,30 @@ describe('Station', () => {
     renderStation();
     expect(screen.getByText('#1')).toBeInTheDocument();
     expect(screen.queryByRole('main')).toBeNull();
+  });
+
+  it('tells the cook to tap while the browser still blocks the sound, only when sound is on', () => {
+    const HINT = 'Zvuk je zaključan: dodirnite ekran za zvuk';
+    vi.mocked(isAudioLocked).mockReturnValue(true);
+    useSettingsStore.setState({ soundEnabled: true });
+    const { unmount } = renderStation();
+    // Text with a mute sign, outside the announcer's live region: not colour alone, not spoken per tick.
+    const hint = screen.getByText(new RegExp(HINT));
+    expect(hint.textContent).toBe(`🔇 ${HINT}`);
+    expect(hint.closest('[aria-live]')).toBeNull();
+    unmount();
+
+    // Control: switched off, a locked context is no news.
+    useSettingsStore.setState({ soundEnabled: false });
+    const second = renderStation();
+    expect(screen.queryByText(new RegExp(HINT))).toBeNull();
+    second.unmount();
+
+    // Control: unlocked, nothing to say.
+    vi.mocked(isAudioLocked).mockReturnValue(false);
+    useSettingsStore.setState({ soundEnabled: true });
+    renderStation();
+    expect(screen.queryByText(new RegExp(HINT))).toBeNull();
   });
 });
 

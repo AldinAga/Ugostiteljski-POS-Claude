@@ -42,6 +42,11 @@ describe('hard lock: lockedAt is the last moment the till was known to be unlock
 
   const open = () => {
     const db = new Database(file);
+    // No journal file and no fsync per commit: nothing here tests crash durability, and with the
+    // defaults the 240-tick test below needs 4-18 s (every tick is a committed write to a real file)
+    // and timed out on a loaded CI runner (5 s default, CI run 51168837750).
+    db.pragma('journal_mode = MEMORY');
+    db.pragma('synchronous = OFF');
     runMigrations(db);
     opened.push(db);
     return db;
@@ -158,7 +163,9 @@ describe('hard lock: lockedAt is the last moment the till was known to be unlock
       const stored = Date.parse(row(db, UNLOCKED)!);
       expect(stored).toBeLessThanOrEqual(real + 60_000);
       expect(stored).toBeGreaterThan(real); // it did follow the elapsed time
-    });
+      // 240 real commits: still 4-6 s on a busy machine after the pragmas above, so the 5 s default
+      // is too tight for this one test (the others stay on the default).
+    }, 20_000);
 
     it('a clock that lags behind real time keeps it older, never newer', async () => {
       const db = open();

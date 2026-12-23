@@ -66,3 +66,26 @@ describe.each(['light', 'dark'] as const)('FilterChips outline, %s theme', (mode
     }
   });
 });
+
+describe.each(['light', 'dark'] as const)('Back to top button colours, %s theme', (mode) => {
+  const c = THEME_CONFIG[mode].colors;
+  it('arrow passes 3:1 on the fill, outline and focus ring pass 3:1 on the background', () => {
+    expect(contrastRatio(c.onPrimary, c.primary)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(c.inputBorder, c.background)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(c.text, c.background)).toBeGreaterThanOrEqual(3);
+  });
+  it('the resting outline uses inputBorder, not the decorative border', () => {
+    expect(read('components/BackToTop.tsx')).toMatch(
+      /focused \? theme\.colors\.text : theme\.colors\.inputBorder/
+    );
+  });
+});
+
+describe('web document', () => {
+  it('sets lang "sr" and a title, and App installs it', () => {
+    const web = read('utils/webFonts.ts');
+    expect(web).toMatch(/documentElement\.lang = 'sr'/);
+    expect(web).toMatch(/document\.title = /);
+    expect(read('App.tsx')).toMatch(/installWebDocument\(\);/);
+  });
+});

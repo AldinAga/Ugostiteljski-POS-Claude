@@ -16,6 +16,7 @@ import {
   requeueFailedOutbox,
   skipOutboxEvent,
 } from '../components/outbox-status.js';
+import { getOutboxOverview } from '../components/outbox-overview.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 import { PROTECTED_CONFIG_KEYS } from '../licensing/licence-store.js';
 import type { PairingRequestStore } from '../components/pairing-requests.js';
@@ -309,6 +310,12 @@ export function registerApiRoutes(
       held: listHeldOutbox(db),
       snapshotRequests: listPendingSnapshotRequests(db),
     });
+  });
+
+  // What is stuck and why, grouped (counts by state, reasons, oldest ages). Read-only, no
+  // payloads. Admin token ONLY, like /failed. Not on the blocked-lock read list: 423 when blocked.
+  gateway.get('/api/outbox/overview', async (_request, reply) => {
+    return reply.send(getOutboxOverview(db));
   });
 
   // Escape hatch for a stuck head: dead-letters that one event so its order's later events
