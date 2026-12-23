@@ -43,6 +43,12 @@ const navButton = () =>
   );
 
 beforeEach(() => {
+  cloud.get.mockReset();
+  // The tables screen reads the licence once (LicenceGraceNotice); a valid one shows no warning.
+  cloud.get.mockImplementation(async (url: string) => {
+    if (url === '/licence/status') return { state: 'VALID', graceUntil: null };
+    throw new Error(`unexpected cloud GET ${url}`);
+  });
   gateway.get.mockReset();
   gateway.get.mockImplementation(async (url: string) => {
     if (url === '/fiscal/profiles') return { profiles: [], effectiveComplianceMode: 'optional' };

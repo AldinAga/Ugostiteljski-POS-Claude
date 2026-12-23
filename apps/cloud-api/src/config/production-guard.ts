@@ -80,7 +80,24 @@ export function findWeakProductionSettings(env: ProductionGuardEnv): string[] {
   return bad;
 }
 
-/** Redis is optional in the API; a URL that IS set must not be a local or password-less one. */
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '0.0.0.0'];
+const isLocalHost = (h: string) => LOCAL_HOSTS.includes(h) || h.endsWith('.localhost');
+const bareHost = (h: string) => h.replace(/^\[|\]$/g, '').toLowerCase();
+
+/** The last value of a query parameter, the way both pg and ioredis read it (later wins). */
+function lastParam(url: URL, ...names: string[]): string | undefined {
+  let found: string | undefined;
+  url.searchParams.forEach((value, key) => {
+    if (names.includes(key)) found = value;
+  });
+  return found;
+}
+
+/**
+ * Redis is optional in the API; a URL that IS set must not be a local or password-less one.
+ * ioredis takes the host from the URL's hostname and only falls back to a ?host= query value when
+ * the hostname is empty (redis:///0?host=127.0.0.1); with neither it connects to localhost.
+ */
 export function weakRedisUrl(raw: string | undefined): string[] {
   if (!raw?.trim()) return [];
   let url: URL;
@@ -90,33 +107,30 @@ export function weakRedisUrl(raw: string | undefined): string[] {
     return ['REDIS_URL (not a valid URL)'];
   }
   const out: string[] = [];
-  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(host) || host.endsWith('.localhost')) {
-    out.push('REDIS_URL (local host)');
-  }
-  const password = decodeURIComponent(url.password);
+  const host = bareHost(url.hostname || lastParam(url, 'host') || '');
+  if (!host) out.push('REDIS_URL (no host, connects to localhost)');
+  else if (isLocalHost(host)) out.push('REDIS_URL (local host)');
+  // The URL's own credentials win; a ?password= query value is used only when they are missing.
+  const password = decodeURIComponent(url.password) || lastParam(url, 'password') || '';
   if (!password) out.push('REDIS_URL (no password)');
-  else if (password.length < 12 || looksLikePlaceholder(password))
+  else if (password.length < 12 || looksLikePlaceholder(password)) {
     out.push('REDIS_URL (weak password)');
+  }
   return out;
 }
 
-/** Same checks for a connection string, shared by the API and the worker's copy of this file. */
+/** Same checks for a PostgreSQL connection string, judged as the pg driver reads it. */
 export function weakDatabaseUrl(raw: string | undefined): string[] {
   if (!raw?.trim()) return [];
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    // Not a URL we can read: do not guess, and never echo it.
-    return ['DATABASE_URL (not a valid URL)'];
-  }
+  const parts = readPgUrl(raw);
+  // Not a URL we can read: do not guess, and never echo it.
+  if (parts === 'invalid') return ['DATABASE_URL (not a valid URL)'];
   const out: string[] = [];
-  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(host) || host.endsWith('.localhost')) {
-    out.push('DATABASE_URL (local host)');
-  }
-  const dbName = decodeURIComponent(url.pathname.replace(/^\//, '')).toLowerCase();
+  const host = bareHost(parts.host);
+  if (!host) out.push('DATABASE_URL (no host, falls back to PGHOST or localhost)');
+  else if (host.startsWith('/')) out.push('DATABASE_URL (unix socket)');
+  else if (isLocalHost(host)) out.push('DATABASE_URL (local host)');
+  const dbName = parts.database.toLowerCase();
   if (
     /(^|[_-])test([_-]|$)/.test(dbName) ||
     dbName.includes('_test') ||
@@ -124,13 +138,41 @@ export function weakDatabaseUrl(raw: string | undefined): string[] {
   ) {
     out.push('DATABASE_URL (test database)');
   }
-  const password = decodeURIComponent(url.password);
-  if (password.length < 12 || looksLikePlaceholder(password)) {
+  if (parts.password.length < 12 || looksLikePlaceholder(parts.password)) {
     out.push('DATABASE_URL (weak or empty password)');
   }
   return out;
 }
 
+interface PgParts {
+  host: string;
+  database: string;
+  password: string;
+}
+
+/**
+ * What the pg driver would connect with, read by the same parser pg uses (pg-connection-string,
+ * resolved through pg so the version matches): the last duplicate query value wins, ?host= and
+ * ?password= override the URL when non-empty, ?database=, ?dbname= and ?hostaddr= are ignored (the
+ * database comes from the path), and a socket form carries its own shape. 'invalid' = unreadable.
+ */
+function readPgUrl(raw: string): PgParts | 'invalid' {
+  try {
+    if (!raw.trim().startsWith('/')) new URL(raw); // pg's parser would accept garbage as a path
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { parse } = require(
+      require.resolve('pg-connection-string', { paths: [require.resolve('pg')] })
+    ) as { parse: (s: string) => Record<string, string | null | undefined> };
+    const cfg = parse(raw.trim());
+    return {
+      host: String(cfg.host ?? ''),
+      database: String(cfg.database ?? ''),
+      password: String(cfg.password ?? ''),
+    };
+  } catch {
+    return 'invalid';
+  }
+}
 export function assertNoStagingSettingsInProduction(env: ProductionGuardEnv): void {
   if (env.APP_ENV !== 'production' && env.NODE_ENV !== 'production') return;
 

@@ -54,14 +54,19 @@ const logger = {
 } as never;
 
 // ---- the licence verdict the test flips -----------------------------------
-type LockMode = 'open' | 'suspended' | 'cancelled' | 'revoked' | 'expired';
+type LockMode = 'open' | 'grace' | 'suspended' | 'cancelled' | 'revoked' | 'expired';
 let lockMode: LockMode = 'open';
 let lockedAt = new Date().toISOString();
+/** In grace the paid period is over but the gateway keeps working until this instant. */
+const GRACE_UNTIL = '2099-01-05T10:00:00.000Z';
 
 function currentState(): HardLockState {
   const allowlistedActions = ['close_order', 'print_receipt', 'login', 'logout'];
-  if (lockMode === 'open') return { isLocked: false, reason: '', allowlistedActions: [] };
-  const byMode: Record<Exclude<LockMode, 'open'>, Partial<HardLockState>> = {
+  // GRACE is unlocked, exactly like VALID: the gateway's own promise to keep working.
+  if (lockMode === 'open' || lockMode === 'grace') {
+    return { isLocked: false, reason: '', allowlistedActions: [] };
+  }
+  const byMode: Record<Exclude<LockMode, 'open' | 'grace'>, Partial<HardLockState>> = {
     suspended: { reason: 'Pretplata je suspendovana.', reasonCode: 'ENTITLEMENT_SUSPENDED' },
     cancelled: {
       reason: 'Pretplata je otkazana.',
@@ -88,23 +93,27 @@ db.prepare(
 ).run(DEVICE_ID, sha256Hex(DEVICE_CREDENTIAL), TENANT_ID, LOCATION_ID);
 
 const orders = new LocalOrderService(db, logger);
-orders.createOrder({
-  id: OPEN_ORDER_ID,
-  tenantId: TENANT_ID,
-  locationId: LOCATION_ID,
-  tableId: TABLE_OCCUPIED_ID,
-  areaId: AREA_ID,
-  employeeId: EMPLOYEE_ID,
-  currency: 'RSD',
-});
-orders.addItem(OPEN_ORDER_ID, {
-  id: '99999999-9999-4999-8999-999999990002',
-  productId: '55555555-5555-4555-8555-555555555501',
-  productName: 'Espreso',
-  quantity: 1,
-  unitPriceMinor: 12000,
-  employeeId: EMPLOYEE_ID,
-});
+/** Opens one bill on table 1 with one Espreso (120,00 din.), as a waiter did before any lock. */
+function openBill(orderId: string, itemId: string): void {
+  orders.createOrder({
+    id: orderId,
+    tenantId: TENANT_ID,
+    locationId: LOCATION_ID,
+    tableId: TABLE_OCCUPIED_ID,
+    areaId: AREA_ID,
+    employeeId: EMPLOYEE_ID,
+    currency: 'RSD',
+  });
+  orders.addItem(orderId, {
+    id: itemId,
+    productId: '55555555-5555-4555-8555-555555555501',
+    productName: 'Espreso',
+    quantity: 1,
+    unitPriceMinor: 12000,
+    employeeId: EMPLOYEE_ID,
+  });
+}
+openBill(OPEN_ORDER_ID, '99999999-9999-4999-8999-999999990002');
 
 // ---- the fake cloud ---------------------------------------------------------
 const json = (res: http.ServerResponse, status: number, body: unknown, headers = {}) => {
@@ -127,6 +136,18 @@ const cloud = http.createServer((req, res) => {
     lockedAt = new Date().toISOString();
     return json(res, 200, { mode });
   }
+  // A fresh open bill on table 1 (the first one is spent once a test has paid it).
+  if (url.pathname === '/__ctl/bill' && method === 'POST') {
+    const id = url.searchParams.get('id') ?? '';
+    const item = `${id.slice(0, 24)}${(Date.now() % 1e12).toString(16).padStart(12, '0')}`;
+    openBill(id, item);
+    // Opened an hour ago: the fiscal service only receipts a bill created before the lock began
+    // (second precision), and a test flips the licence moments after calling this.
+    db.prepare(`UPDATE local_orders SET created_at = datetime('now', '-1 hour') WHERE id = ?`).run(
+      id
+    );
+    return json(res, 200, { id });
+  }
   if (url.pathname === '/__ctl/seen') return json(res, 200, seen);
 
   if (method === 'POST' && path === '/employees/verify-pin') {
@@ -148,6 +169,46 @@ const cloud = http.createServer((req, res) => {
       tenant: { isDemo: false },
       csrfToken: CSRF,
     });
+  }
+  if (method === 'GET' && path === '/licence/status') {
+    // Same shape as cloud-api's LicenceStatusService: only a plain expiry carries dates.
+    const state = lockMode === 'open' ? 'VALID' : lockMode === 'grace' ? 'GRACE' : 'EXPIRED';
+    return json(res, 200, {
+      state,
+      reason: state === 'EXPIRED' ? (lockMode === 'expired' ? 'expired' : lockMode) : null,
+      currentPeriodEnd: null,
+      graceUntil: state === 'GRACE' ? GRACE_UNTIL : null,
+      modules: [],
+      limits: {},
+      usage: { locations: 1, devices: 1, users: 1 },
+    });
+  }
+  // The menu: only reachable while the lock lets reads through (open, grace, plain expiry).
+  if (method === 'GET' && path === '/catalog/categories') {
+    return json(res, 200, [
+      {
+        id: '44444444-4444-4444-8444-444444444401',
+        name: 'Pića',
+        displayOrder: 1,
+        color: null,
+        icon: null,
+        isActive: true,
+      },
+    ]);
+  }
+  if (method === 'GET' && path === '/catalog/products') {
+    const data = [
+      {
+        id: '55555555-5555-4555-8555-555555555501',
+        categoryId: '44444444-4444-4444-8444-444444444401',
+        name: 'Espreso',
+        basePriceMinor: 12000,
+        currency: 'RSD',
+        isActive: true,
+        displayOrder: 1,
+      },
+    ];
+    return json(res, 200, { data, meta: { page: 1, limit: 500, total: data.length } });
   }
   if (method === 'GET' && path === '/locations') {
     return json(res, 200, [

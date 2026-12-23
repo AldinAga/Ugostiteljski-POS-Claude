@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import { normalizeNote, type PrepArea } from '@/utils/modifierSelection';
+import { DialogShell } from '@/features/fiscal/DialogShell';
+import { BackToTop } from './BackToTop';
 import { ItemNoteField } from './ItemNoteField';
 import { NumericKeypad } from './NumericKeypad';
 import { TouchButton } from './TouchButton';
@@ -48,6 +50,7 @@ export function QuantityModal({
    * handler, so it wins that race and the second tap becomes a no-op.
    */
   const confirming = useRef(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   function handleConfirm() {
     if (confirming.current) return;
@@ -60,7 +63,7 @@ export function QuantityModal({
   }
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true">
+    <DialogShell label={productName} onEscape={isSubmitting ? undefined : onCancel}>
       {/* Head / scrolling body / pinned actions (index.css: .item-dialog): "Dodaj" never
           leaves the screen, and on a landscape till the note sits beside the keypad. */}
       <div className="modal-card item-dialog quantity-modal">
@@ -68,7 +71,7 @@ export function QuantityModal({
           <h2 className="modal-title">{productName}</h2>
           <p className="modal-subtitle">Unesite količinu (podrazumevano 1)</p>
         </div>
-        <div className="item-dialog-body quantity-modal__body">
+        <div className="item-dialog-body quantity-modal__body" ref={bodyRef}>
           <div className="quantity-modal__entry">
             <div className="quantity-stepper">
               {quantity >= 2 ? (
@@ -132,6 +135,7 @@ export function QuantityModal({
           </TouchButton>
         </div>
       </div>
-    </div>
+      <BackToTop scrollRef={bodyRef} inDialog />
+    </DialogShell>
   );
 }

@@ -24,26 +24,40 @@ function ensureCtx(): AudioContext | null {
   }
 }
 
+/** A context the browser lets play now; null while the autoplay policy still holds it suspended. */
+function runningCtx(): AudioContext | null {
+  const ctx = ensureCtx();
+  return ctx?.state === 'running' ? ctx : null;
+}
+
+/** True while sound is blocked until the next tap (a reloaded kiosk nobody has touched yet). */
+export function isAudioLocked(): boolean {
+  return audioCtx !== null && audioCtx.state !== 'running';
+}
+
 /**
  * Browser autoplay policy: an AudioContext made (or resumed) outside a user gesture stays
- * suspended, so the first new-order beep after a cold start would be silent. Unlock it on the
- * first tap/key press; the cook always touches the screen once before a ticket arrives.
+ * suspended, so new-order beeps after a reload would be silent. The context is made at install,
+ * so isAudioLocked() can tell the cook; every tap/key press resumes it until it runs. A touch
+ * pointerdown/touchstart is no user activation, so click/touchend/pointerup are listened too.
  * Returns the cleanup that removes the listeners.
  */
 export function installAudioUnlock(): () => void {
-  const events = ['pointerdown', 'keydown', 'touchstart'] as const;
+  const events = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
   const unlock = () => {
-    ensureCtx();
-    remove();
+    const ctx = ensureCtx();
+    if (!ctx || ctx.state === 'running') remove();
   };
   const remove = () => events.forEach((e) => window.removeEventListener(e, unlock));
+  ensureCtx();
   events.forEach((e) => window.addEventListener(e, unlock, { passive: true }));
   return remove;
 }
 
 /** Kratki dvotonski "bip" za novu narudžbu. */
 export function playNewOrderSound(): void {
-  const ctx = ensureCtx();
+  // Beeps scheduled on a suspended context would all sound at once on the first tap.
+  const ctx = runningCtx();
   if (!ctx) return;
   beep(ctx, 880, 0, 0.18);
   beep(ctx, 1174.66, 0.2, 0.22);
@@ -51,14 +65,14 @@ export function playNewOrderSound(): void {
 
 /** Nizak ton za bump (preparing → ready). */
 export function playBumpSound(): void {
-  const ctx = ensureCtx();
+  const ctx = runningCtx();
   if (!ctx) return;
   beep(ctx, 523.25, 0, 0.12);
 }
 
 /** Kratki upozoravajući ton. */
 export function playAlertSound(): void {
-  const ctx = ensureCtx();
+  const ctx = runningCtx();
   if (!ctx) return;
   beep(ctx, 659.25, 0, 0.15);
   beep(ctx, 659.25, 0.2, 0.15);
