@@ -223,6 +223,8 @@ export interface FiscalLockState {
   isLocked: boolean;
   reasonCode?: string;
   lockedAt?: string;
+  /** Same field as HardLockState.plainExpiry: how a till tells an expiry from a cancelled subscription. */
+  plainExpiry?: boolean;
 }
 
 /**
@@ -233,7 +235,8 @@ export interface FiscalLockState {
 export class FiscalLockedError extends Error {
   constructor(
     readonly reasonCode: string | undefined,
-    readonly why: string
+    readonly why: string,
+    readonly plainExpiry?: boolean
   ) {
     super(`Fiscal document refused while the gateway is locked: ${why}`);
   }
@@ -457,7 +460,7 @@ export class FiscalizationService {
     const state = await this.readLockState();
     if (!state.isLocked) return;
     const refuse = (why: string): never => {
-      throw new FiscalLockedError(state.reasonCode, why);
+      throw new FiscalLockedError(state.reasonCode, why, state.plainExpiry);
     };
     if (input.invoiceType !== 'Normal' || input.transactionType !== 'Sale') {
       refuse('only a Normal sale for an already accepted order may be issued');

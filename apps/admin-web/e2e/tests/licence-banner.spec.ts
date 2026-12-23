@@ -69,7 +69,7 @@ const SCENARIOS: Scenario[] = [
   {
     name: '1 dan',
     status: valid(1),
-    text: 'Licenca ističe u roku od 24 sata. Obnovite je danas.',
+    text: 'Licenca ističe u roku od 24 sata, 16.06.2030. Obnovite je danas.',
     role: 'status',
     tone: /bg-red-100/,
     dismissible: false,
