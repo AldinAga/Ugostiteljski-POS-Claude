@@ -391,6 +391,8 @@ export function registerApiRoutes(
         activationError: licence.activationError,
         lastRefreshAt: licence.lastRefreshAt,
         lastRefreshError: licence.lastRefreshError,
+        clockWrong: licence.clockWrong,
+        clockSkewSeconds: licence.clockSkewSeconds,
       },
       hardLock: {
         isLocked: hl.isLocked,

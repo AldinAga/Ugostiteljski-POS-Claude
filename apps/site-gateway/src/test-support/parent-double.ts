@@ -63,6 +63,11 @@ export class ParentDouble {
   offline = false;
   /** Heartbeat answers with this serverTime instead of the double's clock (a glitch or MITM). */
   serverTimeOverride: string | null = null;
+  /**
+   * The HTTP Date header on a 401. undefined = the double's own clock, like the real Center
+   * (Express always sets it); a string = that exact header value; null = no Date header at all.
+   */
+  dateHeader: string | null | undefined = undefined;
   /** Awaited before answering the n-th GET /v1/keys (0-based). */
   keysHook: ((n: number) => Promise<void>) | null = null;
   private keysCalls = 0;
@@ -276,11 +281,16 @@ export class ParentDouble {
     body: string,
     headers: Headers
   ): DoubleInstallation | Response {
+    const date = this.dateHeader === undefined ? this.now().toUTCString() : this.dateHeader;
     const unauthenticated = () =>
-      json(401, {
-        code: 'request_unauthenticated',
-        message: 'Zahtev nije potpisan ispravno ili je istekao.',
-      });
+      json(
+        401,
+        {
+          code: 'request_unauthenticated',
+          message: 'Zahtev nije potpisan ispravno ili je istekao.',
+        },
+        date === null ? {} : { date }
+      );
     const inst = this.installations.get(headers.get('x-installation-id') ?? '');
     if (!inst) return unauthenticated();
     const ts = Date.parse(headers.get('x-timestamp') ?? '');

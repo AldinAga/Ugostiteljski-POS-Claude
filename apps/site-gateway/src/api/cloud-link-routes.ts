@@ -42,6 +42,8 @@ export interface CloudLinkRouteDeps {
     activated: boolean;
     state: string;
     reason?: string;
+    clockWrong?: boolean;
+    clockSkewSeconds?: number | null;
     activationError: string | null;
   };
 }
@@ -92,6 +94,8 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
         state: s.state,
         reason: s.reason ?? null,
         activationError: s.activationError,
+        clockWrong: s.clockWrong ?? false,
+        clockSkewSeconds: s.clockSkewSeconds ?? null,
       };
     } catch {
       return null;
