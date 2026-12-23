@@ -109,6 +109,14 @@ describe('a full licence lock survives a cold start', () => {
     await coldStart();
     expect(getLicenceLock()).toBeNull();
   });
+  it('hydrate does not overwrite a lock the server already set this session', async () => {
+    setLicenceLock('subscription_expired');
+    await flushLicenceLock();
+    // The slow disk still holds the old full lock when hydrate finally reads it.
+    await disk.write('licenceLock.v1', JSON.stringify({ version: 1, code: 'licence_blocked' }));
+    await hydrateLicenceLock();
+    expect(getLicenceLock()).toBe('subscription_expired');
+  });
   it('a damaged blob is ignored', async () => {
     await disk.write('licenceLock.v1', '{not json');
     await coldStart();

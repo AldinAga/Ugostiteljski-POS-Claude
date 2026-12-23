@@ -62,8 +62,9 @@ vi.mock('react', () => ({
   },
   useSyncExternalStore: (_s: unknown, get: () => unknown) => get(),
 }));
+const addListener = vi.hoisted(() => vi.fn(() => ({ remove: () => {} })));
 vi.mock('react-native', () => ({
-  AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) },
+  AppState: { currentState: 'active', addEventListener: addListener },
 }));
 vi.mock('../stores/AuthContext', () => ({
   useAuth: () => ({ user: { tenantId: 't1', id: 'u1' } }),
@@ -77,9 +78,9 @@ import { MemoryDurableStore } from '../utils/durableStore';
 import { setLicenceLock } from '../licence/licenceLock';
 
 const load = vi.fn(async () => ({ n: 1 }));
-function render() {
+function render(extra: { enabled?: boolean; refreshIntervalMs?: number } = {}) {
   h.begin();
-  const r = useResource<{ n: number }>({ key: 'k', load, errorMessage: 'x' });
+  const r = useResource<{ n: number }>({ key: 'k', load, errorMessage: 'x', ...extra });
   h.box.pending.forEach((f) => f());
   return r;
 }
@@ -90,6 +91,7 @@ beforeEach(() => {
   h.reset();
   load.mockClear();
   check.mockClear();
+  addListener.mockClear();
   setLicenceLock(null);
   __setSnapshotStorage(new MemoryDurableStore());
   clearSnapshots();
@@ -142,5 +144,24 @@ describe('useResource under a full licence lock', () => {
     await settle();
     expect(load).toHaveBeenCalledTimes(1);
     expect(render().data).toEqual({ n: 1 });
+  });
+
+  it('a disabled resource sends nothing on refresh, reload or retry, locked or not', async () => {
+    const r = render({ enabled: false });
+    await r.refresh();
+    await r.reload();
+    setLicenceLock('licence_blocked');
+    await render({ enabled: false }).refresh();
+    expect(load).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('polling subscribes to AppState only when enabled and an interval is set', () => {
+    render({ enabled: false, refreshIntervalMs: 1000 });
+    render({ refreshIntervalMs: 0 });
+    expect(addListener).not.toHaveBeenCalled();
+    h.reset();
+    render({ refreshIntervalMs: 1000 });
+    expect(addListener).toHaveBeenCalledTimes(1);
   });
 });
