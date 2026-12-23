@@ -4,6 +4,7 @@ import { resolveGatewaySecrets } from './bootstrap/resolve-secrets.js';
 import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
+import { registerBackupRoutes } from './api/backup-routes.js';
 import { registerApiRoutes } from './api/routes.js';
 import { registerAdminPage } from './api/admin-page.js';
 import { registerStickerPage } from './api/sticker-page.js';
@@ -309,7 +310,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // wired up with devicePairing here.
   await registerLocalWebSocket(gateway, logger);
 
-  registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService);
+  // snapshotWorker is created further down; its status is only read per request, after listen().
+  const backup = () => snapshotWorker.status();
+  registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService, backup);
   // One instance: the approved credential it holds lives in its memory, so the routes and the
   // relay that fills it must share it.
   const pairingRequests = new PairingRequestStore(db);
@@ -425,6 +428,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     intervalMs: config.SNAPSHOT_INTERVAL_MS,
     retentionCount: config.SNAPSHOT_RETENTION_COUNT,
   });
+  registerBackupRoutes(gateway, snapshotWorker);
 
   // The LAN address handed to tills goes first when it is the one on the route to the cloud: a
   // Docker bridge or a VPN sorts before the shop LAN and would send a till nowhere. Refreshed now

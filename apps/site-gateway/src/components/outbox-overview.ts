@@ -90,23 +90,27 @@ export const OVERVIEW_SQL = {
                             WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL
                             GROUP BY aggregate_type, aggregate_id
                             LIMIT ${OVERVIEW_MAX_AGGREGATES}) g`,
-  // A dead-lettered NON-KDS row (order, item, payment...) with a later payment that was not
-  // dead-lettered. The cloud has no sequence check and records such a payment in full, with an
-  // `order.overpaid` audit row when the dead event was a line the cloud never got.
+  // A dead-lettered NON-KDS row (order, item, payment...) with a later payment that is not
+  // dead-lettered, delivered OR still queued. If the payment is delivered, the cloud has no
+  // sequence check and records it in full, with an `order.overpaid` audit row when the dead event
+  // was a line it never got; if it is still queued, the same will happen when it is sent.
+  // MIN(rowid) is the earliest dead row: any live payment after it is out of order. The LIMIT sits
+  // AFTER the EXISTS filter, so the cap counts matching aggregates and cannot hide any behind
+  // dead-lettered aggregates that have no payment.
   deadWithLaterPayment: `SELECT COUNT(*) AS n FROM (
                            SELECT 1
                              FROM (SELECT aggregate_type, aggregate_id, MIN(rowid) AS r
                                      FROM outbox
                                     WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL
                                       AND event_type NOT IN (${KDS_IN})
-                                    GROUP BY aggregate_type, aggregate_id
-                                    LIMIT ${OVERVIEW_MAX_AGGREGATES}) g
+                                    GROUP BY aggregate_type, aggregate_id) g
                             WHERE EXISTS (
                               SELECT 1 FROM outbox p
                                WHERE p.aggregate_type = g.aggregate_type
                                  AND p.aggregate_id = g.aggregate_id
                                  AND p.event_type = '${PAYMENT_EVENT}'
-                                 AND p.dead_lettered_at IS NULL AND p.rowid > g.r))`,
+                                 AND p.dead_lettered_at IS NULL AND p.rowid > g.r)
+                            LIMIT ${OVERVIEW_MAX_AGGREGATES})`,
 } as const;
 
 /**
@@ -120,10 +124,16 @@ export function scrubReasonText(text: string): string {
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f]+/g, ' ')
       .replace(/\bBearer\s+\S+/gi, 'Bearer <redacted>')
-      // key=value, key: value and the JSON shapes {"password":"a b"} / "pin":"1234" (quoted key,
-      // quoted value that may hold spaces).
+      // key=value, key: value and the JSON shapes {"password":"a b"} / "pin":"1234". The key's
+      // quotes may be backslash-escaped, and the value may be a nested, escaped JSON string
+      // ({"body":"{\"pin\":\"two words\"}"}, which may itself hold an escaped quote: the nested
+      // value ends only at a backslash-quote followed by , } ] or the end) or hold an escaped
+      // quote ("pa\"ss"). There is
+      // deliberately no \b before the key: a word boundary would let managerPin and access_token
+      // through. The cost is that a harmless word ending in a secret word followed by ':' or '='
+      // (spin: 3) is redacted too; over-redaction is the safe side for an operator screen.
       .replace(
-        /\b(token|secret|password|passwd|pwd|pin|api[_-]?key|authorization|credential)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
+        /(token|secret|password|passwd|pwd|pin|api[_-]?key|authorization|credential)(?:\\*["'])?\s*[:=]\s*(?:\\+"[\s\S]*?\\+"(?=\s*(?:[,}\]]|$))|"(?:\\.|[^"\\])*"|'[^']*'|\S+)/gi,
         '$1=<redacted>'
       )
       .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '<token>')
@@ -199,9 +209,11 @@ export interface OutboxOverview {
   /** Of those, aggregates where a later non-dead-lettered event exists (sent or queued). */
   deadLetteredAggregatesWithLaterEvents: number;
   /**
-   * Aggregates with a dead-lettered non-KDS row AND a later payment that was not dead-lettered:
-   * the cloud took the payment without the dead event (e.g. the till charged a line the cloud
-   * never got), so its order total can be below what was paid. Counts only, no ids.
+   * Aggregates with a dead-lettered non-KDS row AND a later payment that was not dead-lettered,
+   * whether that payment was already delivered or is still queued. The cloud has no sequence
+   * check, so it takes (or will take) the payment without the dead event (e.g. the till charged a
+   * line the cloud never got) and its order total can be below what was paid. Counts only, no
+   * ids; capped at OVERVIEW_MAX_AGGREGATES.
    */
   deadLetteredAggregatesWithLaterPayment: number;
 }

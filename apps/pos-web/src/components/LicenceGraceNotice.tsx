@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/api/client';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 
 /** "5. 1. 2027." in the till's language; empty when the date is missing or not a date. */
 function formatGraceDate(iso: unknown): string {
@@ -18,6 +19,8 @@ function formatGraceDate(iso: unknown): string {
  */
 export function LicenceGraceNotice() {
   const [until, setUntil] = useState<string | null>(null);
+  // A refusal under way (gateway 423) outranks a GRACE read from the cloud: never both messages.
+  const lock = useLicenceLockStore((s) => s.lock);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,7 +38,7 @@ export function LicenceGraceNotice() {
     };
   }, []);
 
-  if (until === null) return null;
+  if (until === null || lock) return null;
   return (
     <div className="banner banner--warning" role="status" data-testid="licence-grace-notice">
       {until

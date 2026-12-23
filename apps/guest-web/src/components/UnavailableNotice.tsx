@@ -10,11 +10,11 @@ export function UnavailableNotice() {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   return (
-    <section className="redeem-page" data-testid="unavailable-notice">
+    <main className="redeem-page" data-testid="unavailable-notice">
       <h1 ref={heading} tabIndex={-1} className="confirmation-title">
         {t('unavailable.title')}
       </h1>
       <p>{t('unavailable.body')}</p>
-    </section>
+    </main>
   );
 }

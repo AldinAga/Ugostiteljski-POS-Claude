@@ -156,7 +156,9 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
           readOnly={!canEdit}
-          aria-describedby="storno-threshold-hint"
+          aria-describedby={
+            error ? 'storno-threshold-error storno-threshold-hint' : 'storno-threshold-hint'
+          }
           aria-invalid={error ? true : undefined}
           className="min-h-11 max-w-xs rounded border px-3 py-2 text-sm read-only:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:read-only:bg-gray-800"
         />
@@ -166,7 +168,11 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
       </div>
 
       {error && (
-        <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+        <p
+          id="storno-threshold-error"
+          role="alert"
+          className="text-sm text-red-700 dark:text-red-400"
+        >
           {error}
         </p>
       )}

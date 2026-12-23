@@ -6,7 +6,8 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 31;
+/** Exported so restore.ts can refuse a backup written by a newer gateway than this one. */
+export const SCHEMA_VERSION = 31;
 
 /**
  * Add a column to an existing table if it isn't already there.
