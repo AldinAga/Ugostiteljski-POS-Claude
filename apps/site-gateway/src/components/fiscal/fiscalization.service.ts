@@ -156,9 +156,41 @@ const DEFAULT_POLL_INTERVAL_MS = 2000;
 const DEFAULT_BATCH_SIZE = 5;
 const DEFAULT_COPY_DEDUPE_SECONDS = 30;
 
+/** A document retried this many times, or waiting this long, means the PFR is down, not slow. */
+const OUTAGE_AFTER_ATTEMPTS = 3;
+const OUTAGE_AFTER_MS = 5 * 60 * 1000;
+/** A document that gave up keeps the queue degraded for a day: it is a receipt nobody will send. */
+const FAILED_TERMINAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export interface FiscalScope {
   tenantId: string;
   locationId: string;
+}
+
+/** The PFR outage picture for /health and for the till (see FiscalizationService.queueStatus). */
+export interface FiscalQueueStatus {
+  waiting: number;
+  failedTerminal: number;
+  oldestWaitingSince?: string;
+  /** A category, never the PFR's own message. */
+  lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
+  degraded: boolean;
+}
+
+/**
+ * Reduces a stored error message to a category that is safe to publish. The PFR's own text can
+ * carry device and tax-number details, so none of it leaves the gateway through these fields.
+ */
+export function classifyFiscalError(message: string): NonNullable<FiscalQueueStatus['lastError']> {
+  const m = message.toLowerCase();
+  if (/timeout|timed out|abort/.test(m)) return 'timeout';
+  if (
+    /econnrefused|econnreset|enotfound|ehostunreach|fetch failed|network|socket|nedostupan/.test(m)
+  )
+    return 'no_connection';
+  if (/http 4\d\d|rejected|odbij|invalid|not_configured|payload_unavailable/.test(m))
+    return 'rejected';
+  return 'other';
 }
 
 /** A document as listed for the till: no image, QR or request payload. */
@@ -282,6 +314,8 @@ export class FiscalizationService {
   private drain: { locked: boolean; reasonCode?: string; unknown?: boolean } = { locked: false };
   private lockNote: Promise<void> | null = null;
   private drainWarned: string | null = null;
+  /** True once this outage has been logged, so a long one is one error line, not one per tick. */
+  private outageLogged = false;
   private readonly providerCache = new Map<
     string,
     { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
@@ -1173,6 +1207,7 @@ export class FiscalizationService {
       for (const doc of due) {
         await this.attemptById(doc.id);
       }
+      this.noteOutage();
     } catch (error) {
       this.logger.error({ err: error }, 'Fiscalization tick failed');
     } finally {
@@ -1253,6 +1288,87 @@ export class FiscalizationService {
   drainStatus(): { locked: boolean; reasonCode?: string; unknown?: boolean; waiting: number } {
     return { ...this.drain, waiting: this.drain.locked ? this.countWaiting() : 0 };
   }
+  /**
+   * What an operator needs to see while the PFR is down, whether or not the gateway is locked:
+   * how many accepted documents are still waiting, how many gave up, how long the oldest has
+   * waited and why. `degraded` is the one switch the till and /health act on: a document has been
+   * retried 3 times, or the oldest has waited 5 minutes, or one gave up in the last 24 hours (that
+   * receipt is not fiscalized and nothing will send it, so staying silent about it is wrong).
+   *
+   * `lastError` is a category, never the PFR's own message: those carry device and tax-number
+   * text, and /health is read by monitoring that has no business with it.
+   * Scoped by tenant and location when `scope` is given (the till), gateway-wide when not.
+   */
+  queueStatus(scope?: FiscalScope, nowMs: number = Date.now()): FiscalQueueStatus {
+    const where = scope ? ' AND tenant_id = ? AND location_id = ?' : '';
+    const params = scope ? [scope.tenantId, scope.locationId] : [];
+    const waiting = this.db
+      .prepare(
+        `SELECT COUNT(*) AS c, MIN(created_at) AS oldest, MAX(attempt_count) AS maxAttempts
+           FROM fiscal_documents WHERE status IN ('pending', 'failed_retryable')${where}`
+      )
+      .get(...params) as { c: number; oldest: string | null; maxAttempts: number | null };
+    // created_at is SQLite's 'YYYY-MM-DD HH:MM:SS' (UTC), so the bound has to be in that shape too.
+    const sinceIso = new Date(nowMs - FAILED_TERMINAL_WINDOW_MS)
+      .toISOString()
+      .slice(0, 19)
+      .replace('T', ' ');
+    const failedTerminal = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM fiscal_documents
+            WHERE status = 'failed_terminal' AND created_at >= ?${where}`
+        )
+        .get(sinceIso, ...params) as { c: number }
+    ).c;
+    const last = this.db
+      .prepare(
+        `SELECT last_error FROM fiscal_documents
+          WHERE status IN ('failed_retryable', 'failed_terminal') AND last_error IS NOT NULL${where}
+          ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      )
+      .get(...params) as { last_error: string } | undefined;
+
+    // SQLite stores created_at as 'YYYY-MM-DD HH:MM:SS' in UTC; Date needs the T and the Z.
+    const oldestMs = waiting.oldest ? Date.parse(`${waiting.oldest.replace(' ', 'T')}Z`) : NaN;
+    const waitedMs = Number.isNaN(oldestMs) ? 0 : nowMs - oldestMs;
+    const outage =
+      waiting.c > 0 &&
+      ((waiting.maxAttempts ?? 0) >= OUTAGE_AFTER_ATTEMPTS || waitedMs >= OUTAGE_AFTER_MS);
+    return {
+      waiting: waiting.c,
+      failedTerminal,
+      ...(waiting.oldest && !Number.isNaN(oldestMs)
+        ? { oldestWaitingSince: new Date(oldestMs).toISOString() }
+        : {}),
+      ...(last ? { lastError: classifyFiscalError(last.last_error) } : {}),
+      degraded: outage || failedTerminal > 0,
+    };
+  }
+
+  /**
+   * One error line per outage, not one per tick: the first tick that sees the queue in outage
+   * says so, and it stays quiet until the queue has fully drained and a new outage starts.
+   */
+  private noteOutage(): void {
+    const status = this.queueStatus();
+    if (status.waiting === 0) {
+      this.outageLogged = false;
+      return;
+    }
+    if (this.outageLogged || !status.degraded) return;
+    this.outageLogged = true;
+    this.logger.error(
+      {
+        waiting: status.waiting,
+        failedTerminal: status.failedTerminal,
+        oldestWaitingSince: status.oldestWaitingSince,
+        lastError: status.lastError,
+      },
+      `PFR nedostupan: ${status.waiting} fiskalnih računa čeka slanje`
+    );
+  }
+
   private async attemptById(id: string): Promise<void> {
     const doc = this.getById(id);
     if (!doc) return;

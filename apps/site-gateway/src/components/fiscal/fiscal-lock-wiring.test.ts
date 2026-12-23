@@ -166,7 +166,7 @@ describe('the hard lock wired to fiscalization', () => {
     await service.lockNoteSettled();
     let health = (await app.inject({ method: 'GET', url: '/health' })).json();
     // Not due yet, so not sent, but still counted as waiting.
-    expect(health.fiscalDrain).toEqual({
+    expect(health.fiscalDrain).toMatchObject({
       locked: true,
       reasonCode: 'INSTALLATION_REVOKED',
       waiting: 1,
