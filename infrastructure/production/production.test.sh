@@ -29,10 +29,14 @@ rm -f "${TMPDIR:-/tmp}/cc.$$"
 # ---------- 2. check-env.sh ----------
 # SENT je sentinel koji nikad ne sme da procuri u izlaz; dug je i raznovrstan da prodje politiku duzine i entropije.
 SENT="sentinel-9f3a7c-vrednost-0123456789abcdef"
+# DKEY je ispravan oblik kljuca za dostavljacke tajne (64 hex znaka) i takodje nikad ne sme da procuri u izlaz.
+# Sastavljen u hodu (4 x 16 hex znakova, 16 razlicitih), da u fajlu ne stoji doslovan 64-znakovni hex niz koji skeneri tajni prijavljuju.
+HEX16=0123456789abcdef
+DKEY="${HEX16}${HEX16}${HEX16}${HEX16}"
 PROXIES=("PROXY_IDENTITY_ADMIN_WEB=$SENT" "PROXY_IDENTITY_KDS_WEB=$SENT")
 GOOD_API=(NODE_ENV=production APP_ENV=production "DATABASE_URL=postgresql://pos_app:$SENT@postgres:5432/db"
   "REDIS_URL=redis://:$SENT@redis:6379/0" "JWT_SECRET=$SENT" "CSRF_SECRET=$SENT" "GUEST_QR_SECRET=$SENT"
-  "PIN_LOOKUP_KEY=$SENT" "INTERNAL_JOB_TOKEN=$SENT" "EMPLOYEE_ASSERTION_PRIVATE_KEY=$SENT" TRUST_PROXY_HOPS=1 "${PROXIES[@]}")
+  "PIN_LOOKUP_KEY=$SENT" "INTERNAL_JOB_TOKEN=$SENT" "EMPLOYEE_ASSERTION_PRIVATE_KEY=$SENT" "DELIVERY_SECRET_ENCRYPTION_KEY=$DKEY" TRUST_PROXY_HOPS=1 "${PROXIES[@]}")
 GOOD_WORKER=(NODE_ENV=production APP_ENV=production "DATABASE_URL=postgresql://pos_app:$SENT@postgres:5432/db"
   "REDIS_URL=redis://:$SENT@redis:6379/0" "INTERNAL_JOB_TOKEN=$SENT")
 OUT=""; OUTARR=()
@@ -41,7 +45,7 @@ run() { # ime ocekivani_rc uloga [VAR=vrednost ...]; izlaz u $OUT
   OUT="$(env -i PATH="$PATH" "$@" sh "$CHECK_ENV" "$role" 2>&1)"; local rc=$?
   local good=1
   [ "$rc" -eq "$want" ] || good=0
-  case "$OUT" in *"$SENT"*) good=0; echo "     vrednost je procurila u izlaz" ;; esac
+  case "$OUT" in *"$SENT"* | *"$DKEY"*) good=0; echo "     vrednost je procurila u izlaz" ;; esac
   if [ "$good" = 1 ]; then ok "(c) $name (rc=$rc)"; else bad "(c) $name (rc=$rc, ocekivano $want)"; echo "$OUT" | sed 's/^/     /'; fi
 }
 named() { case "$OUT" in *"$1"*) ;; *) bad "(c) poruka ne imenuje $1"; echo "$OUT" | sed 's/^/     /' ;; esac; }
@@ -68,6 +72,13 @@ env_cases() {
   run "api: CSRF_SECRET od 40 istih znakova odbijen (entropija)" 1 api "${GOOD_API[@]}" CSRF_SECRET=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; named CSRF_SECRET
   run "api: PIN_LOOKUP_KEY changeme... odbijen (slaba vrednost)" 1 api "${GOOD_API[@]}" PIN_LOOKUP_KEY=changeme-0123456789-abcdefghij-klmnopqr; named PIN_LOOKUP_KEY
   run "api: INTERNAL_JOB_TOKEN sa password odbijen" 1 api "${GOOD_API[@]}" INTERNAL_JOB_TOKEN=my-password-0123456789-abcdefghij-klmnop; named INTERNAL_JOB_TOKEN
+  omit DELIVERY_SECRET_ENCRYPTION_KEY "${GOOD_API[@]}"; run "api: fali DELIVERY_SECRET_ENCRYPTION_KEY" 1 api "${OUTARR[@]}"; named DELIVERY_SECRET_ENCRYPTION_KEY
+  run "api: DELIVERY_SECRET_ENCRYPTION_KEY prazan odbijen" 1 api "${GOOD_API[@]}" DELIVERY_SECRET_ENCRYPTION_KEY=; named DELIVERY_SECRET_ENCRYPTION_KEY
+  run "api: DELIVERY_SECRET_ENCRYPTION_KEY od 32 hex znaka odbijen (kratak)" 1 api "${GOOD_API[@]}" "DELIVERY_SECRET_ENCRYPTION_KEY=${DKEY:0:32}"; named DELIVERY_SECRET_ENCRYPTION_KEY
+  run "api: DELIVERY_SECRET_ENCRYPTION_KEY od 63 znaka odbijen" 1 api "${GOOD_API[@]}" "DELIVERY_SECRET_ENCRYPTION_KEY=${DKEY:0:63}"; named DELIVERY_SECRET_ENCRYPTION_KEY
+  run "api: DELIVERY_SECRET_ENCRYPTION_KEY od 66 znakova odbijen" 1 api "${GOOD_API[@]}" "DELIVERY_SECRET_ENCRYPTION_KEY=${DKEY}ab"; named DELIVERY_SECRET_ENCRYPTION_KEY
+  run "api: DELIVERY_SECRET_ENCRYPTION_KEY od 64 znaka ali ne hex odbijen" 1 api "${GOOD_API[@]}" "DELIVERY_SECRET_ENCRYPTION_KEY=${DKEY:0:30}zz${DKEY:32}"; named DELIVERY_SECRET_ENCRYPTION_KEY
+  run "worker: DELIVERY_SECRET_ENCRYPTION_KEY nije potreban" 0 worker "${GOOD_WORKER[@]}"
   run "api: NODE_ENV=development odbijen" 1 api "${GOOD_API[@]}" NODE_ENV=development; named NODE_ENV
   omit APP_ENV "${GOOD_API[@]}"; run "api: fali APP_ENV" 1 api "${OUTARR[@]}"; named APP_ENV
   run "api: DATABASE_URL kao superkorisnik postgres odbijen" 1 api "${GOOD_API[@]}" "DATABASE_URL=postgresql://postgres:$SENT@postgres:5432/db"; named DATABASE_URL
@@ -160,6 +171,12 @@ MUTANTS=(
   'nginx-spa: metrics se prosledjuje|spa|s#central|metrics#central#'
   'check-env: REDIS_URL nije obavezan|env|s#\[ -n "\$(val REDIS_URL)" \] || fail "REDIS_URL is required and is empty or unset"#true#'
   'check-env: fail() ne postavlja izlazni kod|env|s#bad=1; }#true; }#'
+  'check-env: DELIVERY kljuc nije obavezan|env|s# DELIVERY_SECRET_ENCRYPTION_KEY" ;;#" ;;#'
+  'check-env: DELIVERY kljuc bez provere duzine 64|env|s#\[ "\${\#dk}" -eq 64 \] || fail#true || fail#'
+  'check-env: DELIVERY kljuc bez provere hex znakova|env|s#\*\[!0-9a-fA-F\]\*) fail#*[!0-9a-fA-F]x) fail#'
+  'DELIVERY kljuc opcion u compose-u|compose|s#\${DELIVERY_SECRET_ENCRYPTION_KEY:?[^}]*}#${DELIVERY_SECRET_ENCRYPTION_KEY:-}#'
+  'cpus vracen na cloud-api (Synology ga odbija)|compose|0,/cpu_shares: 2048/s//cpu_shares: 2048\n    cpus: 2/'
+  'cpu_shares uklonjen sa nginx servisa|compose|s#cpu_shares: 512#cpu_x: 512#'
 )
 if [ -z "${SKIP_MUTANTS:-}" ] && [ -z "${FAILFAST:-}" ]; then
   T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
