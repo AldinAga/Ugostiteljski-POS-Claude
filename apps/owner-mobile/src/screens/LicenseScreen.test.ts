@@ -2,12 +2,28 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
 // No renderer in this repo: the screen is called as a plain function with hooks mocked.
+const ui = vi.hoisted(() => ({
+  now: null as Date | null,
+  effects: [] as Array<() => unknown>,
+}));
 vi.mock('react', async (orig) => ({
   ...(await orig<typeof import('react')>()),
   useCallback: (f: unknown) => f,
   useMemo: (f: () => unknown) => f(),
-  useState: (i: unknown) => [typeof i === 'function' ? (i as () => unknown)() : i, () => {}],
-  useEffect: () => {},
+  // The only state is the minute clock: setNow writes ui.now, the next render reads it.
+  // Frozen after the first render like real state: only setNow can move it.
+  useState: (i: unknown) => {
+    ui.now ??= (i as () => Date)();
+    return [
+      ui.now,
+      (v: Date) => {
+        ui.now = v;
+      },
+    ];
+  },
+  useEffect: (f: () => unknown) => {
+    ui.effects.push(f);
+  },
 }));
 vi.mock('react-native', () => ({
   View: 'View',
@@ -66,7 +82,63 @@ const texts = (tree: El) =>
     .flatMap((e) => (typeof e.props.children === 'string' ? [e.props.children] : []))
     .join('|');
 
-beforeEach(() => setLicenceLock(null));
+beforeEach(() => {
+  setLicenceLock(null);
+  ui.now = null;
+  ui.effects = [];
+});
+
+describe('LicenseScreen, cached VALID that expires tomorrow', () => {
+  it('passes res.offline to the view: warning and date stay, marked unconfirmed, not green', () => {
+    resource.mockReturnValue({
+      data: { state: 'VALID', currentPeriodEnd: day(0.5), modules: ['orders'], limits: {} },
+      loading: false,
+      refreshing: false,
+      error: null,
+      offline: true,
+      lastUpdatedAt: NOW - 3_600_000,
+      reload: vi.fn(),
+      refresh: vi.fn(),
+    });
+    const t = texts(LicenseScreen() as El);
+    expect(t).toContain('Licenca ističe sutra');
+    expect(t).toContain('nije potvrđeno');
+    expect(t).toMatch(/Važi do \d{2}\.\d{2}\.\d{4}\. \(nepotvrđeno\)/);
+    expect(t).not.toContain('Licenca je aktivna|');
+  });
+});
+
+describe('LicenseScreen, minute tick', () => {
+  it('re-renders with a new time after one minute (warning moves from days to tomorrow)', () => {
+    vi.useFakeTimers();
+    try {
+      const t0 = Date.now();
+      resource.mockReturnValue({
+        data: {
+          state: 'VALID',
+          currentPeriodEnd: new Date(t0 + 86_400_000 + 30_000).toISOString(),
+          modules: [],
+          limits: {},
+        },
+        loading: false,
+        refreshing: false,
+        error: null,
+        offline: false,
+        lastUpdatedAt: t0,
+        reload: vi.fn(),
+        refresh: vi.fn(),
+      });
+      expect(texts(LicenseScreen() as El)).toContain('Licenca ističe za 2 dana');
+      ui.effects.forEach((f) => f());
+      vi.advanceTimersByTime(59_000);
+      expect(texts(LicenseScreen() as El)).toContain('Licenca ističe za 2 dana');
+      vi.advanceTimersByTime(1_000);
+      expect(texts(LicenseScreen() as El)).toContain('Licenca ističe sutra');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('LicenseScreen', () => {
   it('shows exactly one alert after a 402 with an EXPIRED answer', () => {

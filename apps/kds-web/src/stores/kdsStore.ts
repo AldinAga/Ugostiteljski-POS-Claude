@@ -361,9 +361,17 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     const newOrderIds = new Set(live(sorted).map((o) => o.orderId));
 
     // Novi (pridošli) order → signal za zvuk (radi u UI sloju).
+    // After a link outage the cloud gives an order shown as "L-3" its own id and number. Its items
+    // keep their ids, so an order whose item the screen already showed is not new work.
+    const prevItemIds = new Set(
+      live(prev.orders).flatMap((o) => [...o.items, ...(o.readyItems ?? [])].map((i) => i.id))
+    );
     const incoming: BoardOrder[] = [];
     for (const order of live(sorted)) {
-      if (!prevOrderIds.has(order.orderId)) incoming.push(order);
+      const alreadyShown = [...order.items, ...(order.readyItems ?? [])].some((i) =>
+        prevItemIds.has(i.id)
+      );
+      if (!prevOrderIds.has(order.orderId) && !alreadyShown) incoming.push(order);
     }
     const removedCount = [...prevOrderIds].filter((id) => !newOrderIds.has(id)).length;
 

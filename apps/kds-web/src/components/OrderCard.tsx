@@ -297,7 +297,11 @@ export const OrderCard = memo(
       >
         <header className={styles.header}>
           <div className={styles.headerLeft}>
-            {order.orderNumberPending ? (
+            {heldOnly && order.orderNumberPending ? (
+              // Only cancelled items left: no work waits for the cloud, so the gateway's stale local
+              // number and "čeka oblak" are not shown; the cloud number is not known here.
+              <span className={styles.orderNumber}>Otkazano</span>
+            ) : order.orderNumberPending ? (
               // Local number until the cloud's arrives; the card is keyed by orderId, so the swap
               // changes this text in place.
               <span className={styles.orderNumber}>
