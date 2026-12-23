@@ -874,6 +874,48 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(document.activeElement).toBe(button('Pokušaj ponovo (fiskalizacija)'));
     });
 
+    // The gateway's 423 is a verdict (nothing issued), and plainExpiry tells the cashier whether the
+    // licence ran out or the subscription was cancelled. The generic "service unavailable" text
+    // would be wrong for both: it invites retrying something that only a renewal can fix.
+    it.each([
+      ['a plain expiry', true, 'Licenca je istekla', 'pretplata je otkazana'],
+      ['a cancelled subscription', false, 'pretplata je otkazana', 'Licenca je istekla'],
+    ])('a 423 licence lock on the sale receipt says %s', async (_n, plainExpiry, shown, hidden) => {
+      requireFiscal();
+      fiscalAnswers(() => {
+        throw Object.assign(new Error('423'), {
+          isAxiosError: true,
+          response: {
+            status: 423,
+            data: { error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry },
+          },
+        });
+      });
+      await closeBillWithCard();
+      expect(host.textContent).toContain(shown);
+      expect(host.textContent).not.toContain(hidden);
+      expect(host.textContent).toContain('Fiskalni račun nije izdat');
+      expect(host.textContent).not.toContain('Fiskalizacija trenutno nije dostupna');
+      // Under 'required' the screen holds and offers the retry for after the renewal.
+      expect(button('Pokušaj ponovo (fiskalizacija)')).toBeTruthy();
+      expect(fiscalCalls()).toHaveLength(1); // a 423 is final: no automatic retries
+    });
+
+    it('in optional mode a 423 licence lock is reported as not issued, not as unknown', async () => {
+      fiscalAnswers(() => {
+        throw Object.assign(new Error('423'), {
+          isAxiosError: true,
+          response: {
+            status: 423,
+            data: { error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true },
+          },
+        });
+      });
+      await closeBillWithCard(); // compliance mode is 'optional' here
+      expect(host.textContent).toContain('Licenca je istekla');
+      expect(host.textContent).not.toContain('Ne znamo da li je fiskalni račun izdat');
+    });
+
     it('in optional mode a cancelled wait still offers the retry and does not move on by itself', async () => {
       vi.useFakeTimers();
       fiscalAnswers(() => {
