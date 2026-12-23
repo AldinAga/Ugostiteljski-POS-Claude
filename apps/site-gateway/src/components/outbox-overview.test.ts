@@ -195,6 +195,67 @@ describe('outbox overview (real SQLite file, real OutboxWorker)', () => {
       blockedAggregates: 0,
       deadLetteredAggregates: 0,
       deadLetteredAggregatesWithLaterEvents: 0,
+      deadLetteredAggregatesWithLaterPayment: 0,
+    });
+  });
+
+  describe('deadLetteredAggregatesWithLaterPayment', () => {
+    const DEAD = "dead_lettered_at = '2026-12-22T00:00:00.000Z'";
+    const mark = (id: string, set: string) =>
+      db.prepare(`UPDATE outbox SET ${set} WHERE id = ?`).run(id);
+    const count = () => getOutboxOverview(db, NOW).deadLetteredAggregatesWithLaterPayment;
+
+    it('counts an aggregate whose dead-lettered order row is followed by a live payment', () => {
+      insert(db, 'a-item', 'a', 'order.item_added.offline');
+      mark('a-item', DEAD);
+      insert(db, 'a-pay', 'a', PAYMENT);
+      expect(count()).toBe(1);
+      // The payment already delivered counts too: the cloud has taken it.
+      mark('a-pay', "processed_at = '2026-12-22 10:00:00'");
+      expect(count()).toBe(1);
+    });
+
+    it('counts each aggregate once, however many dead rows and payments it has', () => {
+      insert(db, 'b-1', 'b', CREATED);
+      insert(db, 'b-2', 'b', 'order.item_added.offline');
+      mark('b-1', DEAD);
+      mark('b-2', DEAD);
+      insert(db, 'b-p1', 'b', PAYMENT);
+      insert(db, 'b-p2', 'b', PAYMENT);
+      expect(count()).toBe(1);
+    });
+
+    it('does not count a dead KDS bump, a dead payment, a payment before the dead row or no payment', () => {
+      insert(db, 'k-bump', 'k', BUMP); // KDS lane: the cloud rejects it with a contract reason
+      mark('k-bump', DEAD);
+      insert(db, 'k-pay', 'k', PAYMENT);
+
+      insert(db, 'd-item', 'd', 'order.item_added.offline');
+      insert(db, 'd-pay', 'd', PAYMENT);
+      mark('d-pay', DEAD); // the later payment itself is dead: nothing was taken by the cloud
+      mark('d-item', DEAD);
+
+      insert(db, 'e-pay', 'e', PAYMENT); // payment BEFORE the dead row
+      insert(db, 'e-item', 'e', 'order.item_added.offline');
+      mark('e-item', DEAD);
+
+      insert(db, 'f-item', 'f', 'order.item_added.offline'); // dead, nothing after it
+      mark('f-item', DEAD);
+
+      insert(db, 'h-item', 'h', 'order.item_added.offline'); // dead, only a later non-payment row
+      mark('h-item', DEAD);
+      insert(db, 'h-next', 'h', 'order.sent_to_kitchen.offline');
+
+      expect(count()).toBe(0);
+    });
+
+    it('carries no aggregate id in the answer', () => {
+      insert(db, 'g-item', 'g', 'order.item_added.offline');
+      mark('g-item', DEAD);
+      insert(db, 'g-pay', 'g', PAYMENT);
+      const wire = JSON.stringify(getOutboxOverview(db, NOW));
+      expect(wire).toContain('"deadLetteredAggregatesWithLaterPayment":1');
+      expect(wire).not.toContain(ID_MARK);
     });
   });
 
@@ -253,7 +314,7 @@ describe('outbox overview (real SQLite file, real OutboxWorker)', () => {
         }>;
         const details = plan.map((p) => p.detail);
         const fullScans = details.filter((d) =>
-          /^SCAN (outbox|o|l|earlier|later|d)\b(?! USING)/.test(d)
+          /^SCAN (outbox|o|l|p|earlier|later|d)\b(?! USING)/.test(d)
         );
         expect(fullScans, `${name}: ${details.join(' | ')}`).toEqual([]);
         if (name !== 'blocked' && name !== 'deadAggregates') {
@@ -322,5 +383,27 @@ describe('reasonCode and scrubReasonText', () => {
       expect(out).not.toContain(leak);
     }
     expect(scrubReasonText('ab '.repeat(200))).toHaveLength(200);
+  });
+
+  it.each([
+    ['{"password":"hunter2"}', 'hunter2'],
+    ['{"password": "two words here"}', 'words'],
+    ['body {"pin":"4821"} end', '4821'],
+    ['{"pin":4821,"x":1}', '4821'],
+    ["{'secret':'s3cr3t-value'}", 's3cr3t-value'],
+    ['{"api_key":"k-1"}', 'k-1'],
+    ['pin=4821', '4821'],
+    ['PIN: 4821', '4821'],
+    ['pwd=abc', 'abc'],
+  ])('redacts the JSON and key=value shape %s', (text, leak) => {
+    const out = scrubReasonText(text);
+    expect(out).not.toContain(leak);
+    expect(out).toContain('<redacted>');
+  });
+
+  it('keeps ordinary words that only contain a secret word', () => {
+    expect(scrubReasonText('Cloud sync endpoint returned 500: pinned to spinning')).toBe(
+      'Cloud sync endpoint returned 500: pinned to spinning'
+    );
   });
 });

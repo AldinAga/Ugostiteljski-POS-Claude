@@ -7,6 +7,7 @@ import {
   GuestRequestIcon,
   GuestRequestsPanel,
   LicenceLockBanner,
+  LicenceGraceNotice,
   Logo,
   TableQrModal,
   ThemeToggle,
@@ -272,6 +273,7 @@ export function TablesPage() {
       )}
 
       <LicenceLockBanner />
+      <LicenceGraceNotice />
 
       {notice?.kind === 'error' && (
         <div className="banner banner--error" role="alert">

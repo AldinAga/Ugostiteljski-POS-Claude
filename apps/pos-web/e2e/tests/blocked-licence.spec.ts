@@ -13,12 +13,14 @@
  */
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { DEVICE_CREDENTIAL, DEVICE_ID, EMPLOYEE_PIN, TENANT_ID } from '../fixtures/seed';
-import { pos, tapDigits } from '../support/pos';
+import { addProduct, pos, tapDigits } from '../support/pos';
 
 const BLOCKED_PORT = Number(process.env.BLOCKED_E2E_GATEWAY_PORT ?? 3180);
 const CONTROL = `http://127.0.0.1:${BLOCKED_PORT + 1}`;
 /** The bill the harness opened on table 1 before the lock: one Espreso, 120,00 din. */
 const OPEN_ORDER_ID = '99999999-9999-4999-8999-999999990001';
+const LOCATION_ID = '22222222-2222-4222-8222-222222222222';
+const PRODUCT_ID = '55555555-5555-4555-8555-555555555501';
 const AUTH_HEADERS = { 'x-device-id': DEVICE_ID, 'x-device-credential': DEVICE_CREDENTIAL };
 
 async function setLicence(request: APIRequestContext, mode: string): Promise<void> {
@@ -123,7 +125,12 @@ test.describe('Kasa pod blokiranom licencom, pravi gateway', () => {
   test('nova stavka i novi račun na gateway-u dobijaju 423 sa razlogom', async ({ request }) => {
     const item = await request.post(`/orders/${OPEN_ORDER_ID}/items`, {
       headers: AUTH_HEADERS,
-      data: { productName: 'Šljivovica', quantity: 1, unitPriceMinor: 24000 },
+      data: {
+        productId: PRODUCT_ID,
+        productName: 'Šljivovica',
+        quantity: 1,
+        unitPriceMinor: 24000,
+      },
     });
     expect(item.status()).toBe(423);
     expect(await item.json()).toMatchObject({
@@ -144,5 +151,138 @@ test.describe('Kasa pod blokiranom licencom, pravi gateway', () => {
     // The menu is not readable either (no new items without a menu).
     const menu = await request.get('/api/backend/catalog/products', { headers: AUTH_HEADERS });
     expect(menu.status()).toBe(423);
+  });
+});
+
+/** A second open bill on table 1, made through the harness (the first is paid by the tests above). */
+async function openAnotherBill(request: APIRequestContext): Promise<string> {
+  const id = crypto.randomUUID();
+  const res = await request.post(`${CONTROL}/__ctl/bill?id=${id}`);
+  expect(res.ok()).toBe(true);
+  return id;
+}
+
+/** View, pay in cash and close the bill on table 1, then ask the real gateway whether it closed. */
+async function settleBill(page: Page, orderId: string): Promise<void> {
+  await page.getByRole('button', { name: /^Sto 1, .*Zauzet$/ }).click();
+  await expect(pos.ordersHeading(page)).toBeVisible();
+  await expect(pos.cart(page)).toContainText(/Ukupno\s*120,00 din\./);
+  await pos.goToPayment(page).click();
+  await expect(pos.paymentHeading(page)).toBeVisible();
+  await tapDigits(page, '120');
+  await pos.payCash(page).click();
+  await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.');
+  const summary = await page.request.get(`/orders/${orderId}/payments`, { headers: AUTH_HEADERS });
+  expect(summary.status()).toBe(200);
+  expect(await summary.json()).toMatchObject({ closed: true, paidMinor: 12000 });
+}
+
+// Grace and a plain expiry are not a block. Grace: keep working and say so. Plain expiry: settle
+// what is already open, start nothing new, and say that the licence has to be renewed.
+test.describe('Kasa u grejsu i posle isteka licence, pravi gateway', () => {
+  test.beforeEach(async ({ page }) => {
+    await pairTill(page);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await setLicence(request, 'open');
+  });
+
+  test('grejs: sve radi, uz vidljivo upozorenje sa datumom', async ({ page, request }) => {
+    await setLicence(request, 'grace');
+    await loginWithPin(page);
+    await expect(pos.tablesHeading(page)).toBeVisible();
+
+    const notice = page.getByTestId('licence-grace-notice');
+    await expect(notice).toContainText('Licenca je istekla, ali kasa radi do 5. 1. 2099.');
+    await expect(notice).toContainText('Obratite se menadžeru da je obnovi.');
+    // Nothing is locked: no lock banner, and the gateway takes a new bill and a new item.
+    await expect(page.getByTestId('licence-lock-banner')).toHaveCount(0);
+    const orderId = crypto.randomUUID();
+    const created = await request.post('/orders', {
+      headers: AUTH_HEADERS,
+      data: { id: orderId, tenantId: TENANT_ID, locationId: LOCATION_ID },
+    });
+    expect(created.status()).toBeLessThan(300);
+    const item = await request.post(`/orders/${orderId}/items`, {
+      headers: AUTH_HEADERS,
+      data: { productId: PRODUCT_ID, productName: 'Sok', quantity: 1, unitPriceMinor: 15000 },
+    });
+    expect(item.status()).toBeLessThan(300);
+  });
+
+  test('licenca na snazi: nema upozorenja o isteku', async ({ page, request }) => {
+    await setLicence(request, 'open');
+    await loginWithPin(page);
+    await expect(pos.tablesHeading(page)).toBeVisible();
+    // The notice reads the status once on mount: wait for that read before claiming silence.
+    await expect
+      .poll(async () => {
+        const seen = (await (await request.get(`${CONTROL}/__ctl/seen`)).json()) as string[];
+        return seen.filter((s) => s === 'GET /licence/status').length;
+      })
+      .toBeGreaterThan(0);
+    await expect(page.getByTestId('licence-grace-notice')).toHaveCount(0);
+  });
+
+  test('istekla licenca: novi račun se odbija jasnom porukom, otvoren se naplaćuje', async ({
+    page,
+    request,
+  }) => {
+    // The bill is opened first: only a bill that existed before the lock may still be fiscalised.
+    const orderId = await openAnotherBill(request);
+    await setLicence(request, 'expired');
+    await loginWithPin(page);
+    await expect(pos.tablesHeading(page)).toBeVisible();
+
+    // Reads stay open, so the menu loads; the first item is what starts a new bill, and is refused.
+    await page.getByRole('button', { name: /^Sto 2, .*Slobodan$/ }).click();
+    await addProduct(page, 'Espreso');
+    const banner = page.getByTestId('licence-lock-banner');
+    await expect(banner).toContainText('Licenca je istekla. Obratite se menadžeru da je obnovi.');
+    await expect(banner).toContainText('novi račun i dodavanje artikala nisu dostupni');
+    await expect(banner).not.toContainText(/423|402|ENTITLEMENT|Locked/);
+
+    // The refusal is also said inside the quantity dialog the cashier is looking at.
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Licenca je istekla. Obratite se menadžeru da je obnovi.');
+    await expect(dialog).not.toContainText(/423|402|ENTITLEMENT|Locked/);
+    await dialog.getByRole('button', { name: 'Otkaži' }).click();
+    await page.getByRole('button', { name: 'Nazad na izbor stola' }).click();
+    await settleBill(page, orderId);
+  });
+
+  for (const mode of ['cancelled', 'revoked'] as const) {
+    test(`licenca ${mode}: otvoren račun se i dalje naplaćuje i zatvara`, async ({
+      page,
+      request,
+    }) => {
+      const orderId = await openAnotherBill(request);
+      await setLicence(request, mode);
+      await loginWithPin(page);
+      await expect(pos.tablesHeading(page)).toBeVisible();
+      await settleBill(page, orderId);
+    });
+  }
+
+  test('istekla licenca: gateway odbija novu stavku i novi račun sa 423', async ({ request }) => {
+    await setLicence(request, 'expired');
+    const orderId = await openAnotherBill(request);
+    const item = await request.post(`/orders/${orderId}/items`, {
+      headers: AUTH_HEADERS,
+      data: {
+        productId: PRODUCT_ID,
+        productName: 'Šljivovica',
+        quantity: 1,
+        unitPriceMinor: 24000,
+      },
+    });
+    expect(item.status()).toBe(423);
+    expect(await item.json()).toMatchObject({ error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED' });
+    const created = await request.post('/orders', {
+      headers: AUTH_HEADERS,
+      data: { id: crypto.randomUUID(), tenantId: TENANT_ID, locationId: LOCATION_ID },
+    });
+    expect(created.status()).toBe(423);
   });
 });

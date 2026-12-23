@@ -15,6 +15,22 @@ function isOn(v: string | undefined): boolean {
   return !OFF.test((v ?? '').trim());
 }
 
+// Plain http is allowed only for these exact docker-network host:port pairs (production compose
+// api-gw, nginx on the internal edge network). Exact match: no wildcards, suffixes or other ports.
+const INTERNAL_HTTP_HOSTS = new Set(['api-gw:8080']);
+
+function isInternalHttp(u: URL): boolean {
+  return (
+    u.protocol === 'http:' &&
+    INTERNAL_HTTP_HOSTS.has(u.host) &&
+    !u.username &&
+    !u.password &&
+    u.pathname === '/' &&
+    !u.search &&
+    !u.hash
+  );
+}
+
 function parseUrl(v: string): URL | null {
   try {
     return new URL(v);
@@ -30,7 +46,7 @@ export function productionProblems(env: Env, staging = false): string[] {
   else {
     const u = parseUrl(api);
     if (!u) out.push('CLOUD_API_INTERNAL_URL: not a valid URL');
-    else if (!staging) {
+    else if (!staging && !isInternalHttp(u)) {
       if (LOCAL_HOST.test(u.hostname))
         out.push('CLOUD_API_INTERNAL_URL: points at a local address');
       else if (u.protocol !== 'https:') out.push('CLOUD_API_INTERNAL_URL: must use https');
