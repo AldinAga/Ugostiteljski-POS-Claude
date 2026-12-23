@@ -6,7 +6,7 @@ import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import { runMigrations } from '../../database/migrate.js';
 import { makeKeyPair } from '../../test-support/employee-assertion.js';
 import { HardLockManager, hardLockAllowlist, installHardLock } from '../hard-lock.js';
-import type { HardLockState } from '../hard-lock.js';
+import type { HardLockDeps, HardLockState } from '../hard-lock.js';
 import { fiscalLockState } from './fiscal-lock-wiring.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
 import { FiscalizationService } from './fiscalization.service.js';
@@ -104,7 +104,8 @@ async function build(state: (allowlist: string[]) => HardLockState, actions?: st
             .get(orderId) as { c: number }
         ).c > 0,
       isLocationPrinter: (_scope, printerId) => printerId === 'printer-1',
-    } as any,
+      // licence and clock are never read here: the lock state itself is mocked below.
+    } satisfies Partial<HardLockDeps> as unknown as HardLockDeps,
     logger
   );
   vi.spyOn(manager, 'getHardLockState').mockResolvedValue(state(allowlist));
