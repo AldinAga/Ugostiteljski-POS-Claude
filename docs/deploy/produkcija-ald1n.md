@@ -294,19 +294,20 @@ prolazi sve brane. Produkcijski stack je `infrastructure/production/` (Cloudflar
 
 ### POS cloud (`prod.env`)
 
-| Promenljiva                                    | Pravilo                                                |
-| ---------------------------------------------- | ------------------------------------------------------ |
-| `IMAGE_TAG`                                    | SHA izdanja                                            |
-| `TUNNEL_TOKEN`                                 | iz Cloudflare Zero Trust                               |
-| `POSTGRES_PASSWORD`, `POS_APP_PASSWORD`        | najmanje 32 znaka, međusobno različite                 |
-| `REDIS_PASSWORD`                               | najmanje 32 znaka                                      |
-| `JWT_SECRET`, `CSRF_SECRET`, `GUEST_QR_SECRET` | najmanje 32 znaka                                      |
-| `PIN_LOOKUP_KEY`                               | najmanje 32 znaka; pravi se jednom i nikad se ne menja |
-| `INTERNAL_JOB_TOKEN`                           | najmanje 32 znaka                                      |
-| `EMPLOYEE_ASSERTION_PRIVATE_KEY`               | Ed25519 privatni ključ, najmanje 32 znaka              |
-| `PROXY_IDENTITY_ADMIN_WEB`, `_KDS_WEB`         | najmanje 32 znaka                                      |
-| `TRUST_PROXY_HOPS`                             | tačno `1`                                              |
-| `CENTRAL_ADMIN_SERVICE_TOKEN`                  | token iz Centralnog admina; prazno znači da veze nema  |
+| Promenljiva                                    | Pravilo                                                           |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| `IMAGE_TAG`                                    | SHA izdanja                                                       |
+| `TUNNEL_TOKEN`                                 | iz Cloudflare Zero Trust                                          |
+| `POSTGRES_PASSWORD`, `POS_APP_PASSWORD`        | najmanje 32 znaka, međusobno različite                            |
+| `REDIS_PASSWORD`                               | najmanje 32 znaka                                                 |
+| `JWT_SECRET`, `CSRF_SECRET`, `GUEST_QR_SECRET` | najmanje 32 znaka                                                 |
+| `PIN_LOOKUP_KEY`                               | najmanje 32 znaka; pravi se jednom i nikad se ne menja            |
+| `INTERNAL_JOB_TOKEN`                           | najmanje 32 znaka                                                 |
+| `EMPLOYEE_ASSERTION_PRIVATE_KEY`               | Ed25519 privatni ključ, najmanje 32 znaka                         |
+| `PROXY_IDENTITY_ADMIN_WEB`, `_KDS_WEB`         | najmanje 32 znaka                                                 |
+| `TRUST_PROXY_HOPS`                             | tačno `1`                                                         |
+| `CENTRAL_ADMIN_SERVICE_TOKEN`                  | token iz Centralnog admina; prazno znači da veze nema             |
+| `DELIVERY_SECRET_ENCRYPTION_KEY`               | 64 hex znaka; obavezna (bez nje se cloud-api restartuje u petlji) |
 
 `check-env.sh` traži i najmanje 10 različitih znakova, `NODE_ENV` i `APP_ENV` jednake `production` i korisnika
 baze koji nije `postgres`. Ne smeju biti postavljeni: `DEMO_ADMIN_TOKEN`, `DEMO_MAIL_ALLOWLIST`,
