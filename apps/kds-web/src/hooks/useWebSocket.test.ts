@@ -284,6 +284,33 @@ describe('useWebSocket', () => {
     unmount();
   });
 
+  it('a close event that lands after a remount does not mark the new socket down', async () => {
+    const cloud = { data: '{"type":"board:sync","payload":{}}' } as MessageEvent;
+    const first = renderHook(() => useWebSocket({ url: 'ws://app/ws/kds' }));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const old = FakeWebSocket.instances[0]!;
+    act(() => {
+      old.open();
+      old.onmessage?.(cloud);
+    });
+    // A browser fires `close` only after the closing handshake; on a dying link that is late.
+    old.close = () => {
+      old.readyState = 2;
+    };
+    first.unmount();
+    expect(useKDSStore.getState().wsConnected).toBe(false); // no socket is left
+
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds' }));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    const fresh = FakeWebSocket.instances[1]!;
+    act(() => {
+      fresh.open();
+      fresh.onmessage?.(cloud);
+    });
+    act(() => old.onclose?.());
+    expect(useKDSStore.getState().wsConnected).toBe(true);
+  });
+
   it('guards duplicate close triggers from issuing concurrent ticket fetches', async () => {
     vi.useFakeTimers();
     renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 }));
