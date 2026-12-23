@@ -804,7 +804,8 @@ export interface LocalBoardItem {
 
 export interface LocalBoardOrder {
   orderId: string;
-  orderNumber: string;
+  /** `L-<n>` for a local order, the cloud's integer (as the cloud board sends it) for a mirrored one. */
+  orderNumber: string | number;
   orderNumberPending: boolean;
   localOnly: boolean;
   /** Copied from the cloud's board; absent on an order the gateway holds itself. */

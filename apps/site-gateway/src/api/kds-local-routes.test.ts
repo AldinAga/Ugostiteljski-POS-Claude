@@ -1111,7 +1111,8 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       slaState: 'warning',
       modifiers: [{ id: 'm1', name: 'Kajmak', quantity: 1, priceDeltaMinor: 100 }],
     });
-    const cloudOrder = (id: string, number: string, items: unknown[]) => ({
+    // The cloud's order_number is an integer column: it arrives as a JSON number.
+    const cloudOrder = (id: string, number: number, items: unknown[]) => ({
       orderId: id,
       orderNumber: number,
       status: 'in_progress',
@@ -1129,8 +1130,8 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       readyItems: [],
     });
     const qrBoard = () => [
-      cloudOrder('qr-1', '61', [cloudItem('qi-1')]),
-      cloudOrder('qr-2', '62', [cloudItem('qi-2', 'preparing')]),
+      cloudOrder('qr-1', 61, [cloudItem('qi-1')]),
+      cloudOrder('qr-2', 62, [cloudItem('qi-2', 'preparing')]),
     ];
     /** Two failures in a row: the outage, per the selector's rule. */
     const cloudGoesDown = async (url = BOARD, who = screen) => {
@@ -1162,7 +1163,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       const byId = new Map<string, any>(body.orders.map((o: any) => [o.orderId, o]));
       expect([...byId.keys()].sort()).toEqual(['order-1', 'qr-1', 'qr-2']);
       expect(byId.get('qr-1')).toMatchObject({
-        orderNumber: '61',
+        orderNumber: 61,
         tableName: 'Sto 61',
         mirrored: true,
         localOnly: false,
@@ -1268,7 +1269,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
     it("never leaks across tenants: tenant-b's screen sees none of tenant-a's mirrored orders, and the reverse", async () => {
       cloud.board = { orders: qrBoard() };
       await get(BOARD); // tenant-a mirrored
-      cloud.board = { orders: [cloudOrder('b-1', '77', [cloudItem('bi-1')])] };
+      cloud.board = { orders: [cloudOrder('b-1', 77, [cloudItem('bi-1')])] };
       await get(BOARD, otherTenant); // tenant-b mirrored, a different board
 
       const b = await cloudGoesDown(BOARD, otherTenant);
@@ -1283,7 +1284,7 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       const res = await bump('item-1', { orderId: 'order-1', toStatus: 'preparing' });
       expect(res.statusCode).toBe(202);
       cloud.board = {
-        orders: [cloudOrder('order-1', '50', [cloudItem('item-1', 'sent')]), ...qrBoard()],
+        orders: [cloudOrder('order-1', 50, [cloudItem('item-1', 'sent')]), ...qrBoard()],
       };
       await get(BOARD); // the cloud has not heard the bump yet
       const local = await cloudGoesDown();

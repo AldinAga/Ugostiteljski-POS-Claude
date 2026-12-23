@@ -42,7 +42,8 @@ function item(id: string, over: Record<string, unknown> = {}) {
 function order(id: string, items: unknown[], readyItems: unknown[] = []) {
   return {
     orderId: id,
-    orderNumber: `N-${id}`,
+    // The cloud's order_number is an integer column and goes out as a JSON number.
+    orderNumber: Number(id.replace(/\D/g, '') || 1) + 60,
     status: 'in_progress',
     type: 'dine_in',
     guestCount: 2,
@@ -82,11 +83,12 @@ describe('cloud board mirror (service level)', () => {
     expect(b.orders).toHaveLength(1);
     expect(b.orders[0]).toMatchObject({
       orderId: 'o1',
-      orderNumber: 'N-o1',
+      orderNumber: 61, // the same type the cloud board sent, not a UUID prefix
       mirrored: true,
       localOnly: false,
       tableName: 'Sto 3',
     });
+    expect(b.orders[0].orderNumber).not.toBe('o1');
     expect(b.orders[0].items[0]).toMatchObject({
       id: 'i1',
       productName: 'Jelo i1',

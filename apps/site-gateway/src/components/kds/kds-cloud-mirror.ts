@@ -111,7 +111,9 @@ export function writeCloudBoard(
     orderRows.push({
       id: orderId,
       json: JSON.stringify({
-        orderNumber: str(o.orderNumber),
+        // The cloud's order_number is an integer and goes out as a JSON number; kept as sent so the
+        // screen gets the same type from the mirror as from the cloud board.
+        orderNumber: int(o.orderNumber) ?? str(o.orderNumber),
         status: str(o.status) ?? 'sent',
         type: str(o.type) ?? 'dine_in',
         guestCount: int(o.guestCount),
