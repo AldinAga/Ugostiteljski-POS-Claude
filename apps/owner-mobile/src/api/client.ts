@@ -17,7 +17,6 @@ import {
   raiseLicenceLock,
   setLicenceLock,
 } from '../licence/licenceLock';
-import { normalizeReason } from '../licence/reasonTexts';
 import { sessionEpoch } from '../utils/sessionEpoch';
 
 // Web storage polyfill - use a safe approach that works in all environments
