@@ -135,6 +135,105 @@ describe('production refuses weak secrets and a local or test database (names on
     expect(() => prod({})).not.toThrow();
   });
 
+  it.each([
+    [
+      'a ?host= query that points at localhost',
+      'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?host=127.0.0.1',
+      'DATABASE_URL (local host)',
+    ],
+    [
+      'the last of two ?host= values',
+      'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?host=db2.internal&host=localhost',
+      'DATABASE_URL (local host)',
+    ],
+    [
+      'an empty host, which pg sends to PGHOST or localhost',
+      'postgres:///pos?user=pos_app&password=S7rong-Passw0rd-Value',
+      'DATABASE_URL (no host',
+    ],
+    [
+      'a weak ?password= that overrides the URL password',
+      'postgresql://pos_app:S7rong-Passw0rd-Value@db.internal:5432/pos?password=short',
+      'DATABASE_URL (weak or empty password)',
+    ],
+  ])('refuses a DATABASE_URL with %s', (_label, url, named) => {
+    expect(() => prod({ DATABASE_URL: url })).toThrow(named);
+  });
+
+  it('accepts a real ?host= and a strong ?password= in the query', () => {
+    expect(() =>
+      prod({ DATABASE_URL: 'postgres:///pos?host=db.internal&password=S7rong-Passw0rd-Value' })
+    ).not.toThrow();
+  });
+
+  it.each([
+    [
+      'an empty host (ioredis then connects to localhost)',
+      'redis:///0?password=An0ther-Strong-Value',
+      'REDIS_URL (no host',
+    ],
+    [
+      'an empty host with a ?host= that is local',
+      'redis:///0?host=127.0.0.1&password=An0ther-Strong-Value',
+      'REDIS_URL (local host)',
+    ],
+  ])('refuses a REDIS_URL with %s', (_label, url, named) => {
+    expect(() => prod({ REDIS_URL: url })).toThrow(named);
+  });
+
+  it('accepts an empty Redis hostname when ?host= names a real host (ioredis uses it)', () => {
+    expect(() =>
+      prod({ REDIS_URL: 'redis:///0?host=redis.internal&password=An0ther-Strong-Value' })
+    ).not.toThrow();
+  });
+
+  const GOOD = 'S7rong-Passw0rd-Value';
+  it.each([
+    [
+      'the last duplicate ?host= (localhost last)',
+      `postgresql://u:${GOOD}@db.internal/pos?host=db2.internal&host=localhost`,
+    ],
+    ['a unix socket host in the URL', `postgresql://u:${GOOD}@%2Fvar%2Frun%2Fpostgresql/pos`],
+    ['a unix socket in ?host=', `postgresql://u:${GOOD}@db.internal/pos?host=/var/run/postgresql`],
+    ['the socket: URL form', 'socket:/var/run/postgresql?db=pos'],
+    ['the socket path form', '/var/run/postgresql pos'],
+  ])('refuses %s', (_label, url) => {
+    expect(() => prod({ DATABASE_URL: url })).toThrow(
+      /DATABASE_URL \((local host|unix socket|weak)/
+    );
+  });
+
+  it.each([
+    [
+      'the last duplicate ?host= wins, a real host last',
+      `postgresql://u:${GOOD}@localhost/pos?host=localhost&host=db.internal`,
+    ],
+    ['an empty ?host= falls back to the URL host', `postgresql://u:${GOOD}@db.internal/pos?host=`],
+    ['?hostaddr= is ignored by pg', `postgresql://u:${GOOD}@db.internal/pos?hostaddr=127.0.0.1`],
+    [
+      '?database= is ignored (the path is the database)',
+      `postgresql://u:${GOOD}@db.internal/pos?database=pos_test`,
+    ],
+    [
+      '?dbname= is ignored (the path is the database)',
+      `postgresql://u:${GOOD}@db.internal/pos?dbname=pos_test`,
+    ],
+  ])('accepts %s, as pg does', (_label, url) => {
+    expect(() => prod({ DATABASE_URL: url })).not.toThrow();
+  });
+
+  it('judges the database from the path even when a decoy ?database= is real', () => {
+    expect(() =>
+      prod({ DATABASE_URL: `postgresql://u:${GOOD}@db.internal/pos_test?database=pos` })
+    ).toThrow('DATABASE_URL (test database)');
+  });
+
+  it('decodes a percent-encoded host before judging it (%6Cocalhost is localhost)', () => {
+    expect(() => prod({ DATABASE_URL: `postgresql://u:${GOOD}@%6Cocalhost/pos` })).toThrow(
+      'DATABASE_URL (local host)'
+    );
+  });
+
   it('does not print a secret, a password or a host', () => {
     let message = '';
     try {
