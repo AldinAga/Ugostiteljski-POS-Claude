@@ -32,6 +32,8 @@ import type { SyncAnswerContext } from '../outbox-worker.js';
 import { KDS_BUMP_EVENT_TYPE } from './local-kds.service.js';
 
 export interface KdsSyncHooks {
+  /** For OutboxWorkerConfig.isFinalRejection: a retryable-looking `rejected` that will never change. */
+  isFinalRejection(eventId: string, reason: string): boolean;
   onSyncAnswer(ctx: SyncAnswerContext): void;
   onSnapshotRequired(ctx: SyncAnswerContext): Promise<void>;
 }
@@ -94,7 +96,29 @@ export function createKdsSyncHooks(deps: {
     );
   };
 
+  /** A bump of a MIRRORED item: it has a log row and no local_kds_items row. */
+  const isMirroredBump = (eventId: string): boolean =>
+    db
+      .prepare(
+        `SELECT 1 FROM kds_bump_log b
+         WHERE b.id = ? AND NOT EXISTS (SELECT 1 FROM local_kds_items k
+                                         WHERE k.tenant_id = b.tenant_id AND k.item_id = b.item_id)`
+      )
+      .get(eventId) !== undefined;
+
   return {
+    isFinalRejection(eventId, reason) {
+      // The order of a mirrored item is on the cloud already (the mirror is the cloud's own board),
+      // so `order_not_found` is not "its order has not arrived yet" but "not yours / not there":
+      // final. A local item keeps the retry: its order.created may still be on its way.
+      if (reason !== 'order_not_found') return false;
+      try {
+        return isMirroredBump(eventId);
+      } catch {
+        return false;
+      }
+    },
+
     onSyncAnswer(ctx) {
       if (ctx.eventType !== KDS_BUMP_EVENT_TYPE) return;
       const outcome = ctx.outcome === 'held-licence' ? 'held' : ctx.outcome;
@@ -107,6 +131,37 @@ export function createKdsSyncHooks(deps: {
             ctx.eventId
           );
           if (outcome === 'held') return;
+          // The cloud applied a bump of a mirrored item: its copy here is stale until the next cloud
+          // board, and the overlay (which only lasts while the bump is unanswered) is gone. Move the
+          // copy forward so the local board does not jump back in between. Forward only.
+          if (
+            ctx.outcome === 'delivered' &&
+            ctx.status !== 'ignored' &&
+            isMirroredBump(ctx.eventId)
+          ) {
+            const p = ctx.payload as {
+              orderItemId?: unknown;
+              toStatus?: unknown;
+              occurredAt?: unknown;
+            };
+            const to = p?.toStatus;
+            if (typeof p?.orderItemId === 'string' && (to === 'preparing' || to === 'ready')) {
+              const below = to === 'ready' ? `'sent', 'preparing'` : `'sent'`;
+              db.prepare(
+                `UPDATE kds_cloud_mirror_items
+                 SET status = ?, ready_at = CASE WHEN ? = 'ready' THEN ? ELSE ready_at END
+                 WHERE item_id = ? AND status IN (${below})
+                   AND (tenant_id, location_id) IN
+                       (SELECT tenant_id, location_id FROM kds_bump_log WHERE id = ?)`
+              ).run(
+                to,
+                to,
+                typeof p.occurredAt === 'string' ? p.occurredAt : now().toISOString(),
+                p.orderItemId,
+                ctx.eventId
+              );
+            }
+          }
           // The cloud is done with this bump (applied or refused): the item is no longer "pending"
           // unless another of its bumps is still waiting for an answer. "Waiting" is a NULL result
           // or a `held:` one (a licence hold: the row is still in the queue and will be sent again).

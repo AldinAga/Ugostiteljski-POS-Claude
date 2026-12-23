@@ -121,6 +121,13 @@ export interface OutboxWorkerConfig {
   snapshotReplayPerPass?: number;
   /** Called once per parsed answer, e.g. to write kds_bump_log.sync_result. Same error rule. */
   onSyncAnswer?: (ctx: SyncAnswerContext) => void | Promise<void>;
+  /**
+   * Asked for a `rejected` answer whose reason is normally retried (`order_not_found`,
+   * `stale_base_revision`): true = it will never change for THIS event, settle it as a permanent
+   * refusal instead. The KDS hooks say so for a bump of a mirrored (cloud-owned) item and never
+   * throw. Absent = every such answer is retried, as before.
+   */
+  isFinalRejection?: (eventId: string, reason: string) => boolean;
 }
 
 export type FetchLike = typeof fetch;
@@ -418,7 +425,10 @@ const DEFAULTS = {
 export class OutboxWorker {
   private db: Database.Database;
   private logger: Logger;
-  private cfg: Required<Omit<OutboxWorkerConfig, 'bodyContractEventTypes' | 'onSnapshotRequired'>>;
+  private cfg: Required<
+    Omit<OutboxWorkerConfig, 'bodyContractEventTypes' | 'onSnapshotRequired' | 'isFinalRejection'>
+  >;
+  private isFinalRejection: ((eventId: string, reason: string) => boolean) | undefined;
   private bodyContractTypes: ReadonlySet<string>;
   private fetchFn: FetchLike;
   private running = false;
@@ -472,6 +482,7 @@ export class OutboxWorker {
     };
     ensureUnknownAnswerColumn(this.db);
     this.snapshotHook = config.onSnapshotRequired;
+    this.isFinalRejection = config.isFinalRejection;
     this.bodyContractTypes = new Set(config.bodyContractEventTypes ?? KDS_SYNC_EVENT_TYPES);
     // Created here, not in schema.sql: schema.sql only runs on a SCHEMA_VERSION bump, and this
     // branch must not take a version number another branch (the KDS board, v29) already holds.
@@ -733,7 +744,10 @@ export class OutboxWorker {
               nowIso
             );
           }
-          if (RETRYABLE_REJECTION_REASONS.has(answer.reason)) {
+          if (
+            RETRYABLE_REJECTION_REASONS.has(answer.reason) &&
+            !this.isFinalRejection?.(message.id, answer.reason)
+          ) {
             // The snapshot the cloud asks for is stored with the failure record, so it is not
             // lost although the row stays queued.
             return this.recordFailure(
