@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { reportCrash } from '@/lib/report-crash';
+import BackToTop from '@/components/BackToTop';
 
 /**
  * Route-segment error boundary (App Router convention). Catches throws in the
@@ -35,6 +36,7 @@ export default function Error({
           Pokušaj ponovo
         </button>
       </div>
+      <BackToTop />
     </div>
   );
 }
