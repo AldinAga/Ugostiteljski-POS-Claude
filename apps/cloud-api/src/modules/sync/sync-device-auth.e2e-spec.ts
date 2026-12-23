@@ -29,6 +29,7 @@ import { PaymentService } from '../payments/payment.service';
 import { OrderAdoptionService } from './order-adoption.service';
 import { FiscalMirrorService } from '../fiscal/fiscal-mirror.service';
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
+import { KdsOfflineSyncService } from './kds-offline-sync.service';
 import { APP_FILTER } from '@nestjs/core';
 import { ErrorFilter } from '../../common/filters/error.filter';
 import {
@@ -313,6 +314,8 @@ describe('POST /sync/events — device-credential authentication (real app + in-
         { provide: OrderAdoptionService, useValue: orderAdoption },
         // Fiscal events are covered in sync.service.spec.ts and the Postgres tier.
         { provide: FiscalMirrorService, useValue: { apply: jest.fn() } },
+        // The KDS mirror routes are covered in kds-sync-mirror.postgres.spec.ts.
+        { provide: KdsOfflineSyncService, useValue: {} },
         // The production error envelope (AppModule registers it the same way), so the wire shape
         // of a refusal is what the gateway's outbox actually classifies.
         { provide: APP_FILTER, useClass: ErrorFilter },
