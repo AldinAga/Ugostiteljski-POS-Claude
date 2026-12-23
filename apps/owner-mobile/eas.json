@@ -15,7 +15,10 @@
     "production": {
       "autoIncrement": true,
       "android": { "buildType": "app-bundle" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://api.ugostiteljskipos.com/api/v1" }
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "production",
+        "EXPO_PUBLIC_API_URL": "https://api.ugostiteljskipos.com/api/v1"
+      }
     }
   },
   "submit": { "production": {} }
