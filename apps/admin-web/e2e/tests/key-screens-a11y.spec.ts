@@ -123,7 +123,9 @@ async function expectFocusOrder(page: Page, scope: Locator, stops: number) {
   await scope.first().scrollIntoViewIfNeeded();
   await page.keyboard.press('Tab');
   let lastY = -1;
+  let lastX = -1;
   let checked = 0;
+  const trail: string[] = [];
   for (let i = 0; i < 60 && checked < stops; i++) {
     const info = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement;
@@ -141,6 +143,7 @@ async function expectFocusOrder(page: Page, scope: Locator, stops: number) {
         revisit,
         pinned,
         what: `${el.tagName} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}"`,
+        x: r.left,
         y: r.top + window.scrollY,
         ring: s.boxShadow !== 'none' || s.outlineStyle !== 'none',
       };
@@ -151,11 +154,16 @@ async function expectFocusOrder(page: Page, scope: Locator, stops: number) {
     );
     if (inside) {
       expect(info.ring, 'fokus nije vidljiv').toBe(true);
+      trail.push(
+        `${info.what} x=${Math.round(info.x)} y=${Math.round(info.y)} pinned=${info.pinned}`
+      );
       if (!info.pinned) {
-        expect(info.y, `redosled fokusa ne prati čitanje: ${info.what}`).toBeGreaterThanOrEqual(
-          lastY - 1
-        );
+        // Down the page, or further right (a row whose text wrapped, e.g. the licence banner's
+        // close button sits top-right while its link wrapped to the line below): both read left to right.
+        const ok = info.y >= lastY - 1 || info.x > lastX;
+        expect(ok, `redosled fokusa ne prati čitanje:\n${trail.join('\n')}`).toBe(true);
         lastY = info.y;
+        lastX = info.x;
       }
       checked++;
     }
