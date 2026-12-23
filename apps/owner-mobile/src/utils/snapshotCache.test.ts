@@ -84,6 +84,7 @@ describe('snapshotCache', () => {
   });
 
   it('round-trips data with its fetch timestamp', () => {
+    vi.setSystemTime(1_700_000_000_000); // a timestamp in the future would now count as expired
     writeSnapshot('alerts', [{ id: 1 }], 1_700_000_000_000);
     expect(readSnapshot<Array<{ id: number }>>('alerts')).toEqual({
       data: [{ id: 1 }],
@@ -131,6 +132,7 @@ describe('snapshotCache', () => {
 
 describe('snapshotCache durability', () => {
   it('SURVIVES A COLD START: a snapshot written before restart is readable after it', async () => {
+    vi.setSystemTime(1_700_000_000_000);
     writeSnapshot('analytics:daily:loc-1', [{ revenueMinor: 12_345 }], 1_700_000_000_000);
     await flushSnapshots();
 

@@ -55,7 +55,7 @@ describe('the status poll lifts the lock through the client', () => {
   it.each([
     ['VALID', null],
     ['GRACE', null],
-    ['EXPIRED', 'subscription_expired'],
+    ['EXPIRED', 'licence_blocked'],
   ] as const)('a %s answer leaves lock %s', async (state, expected) => {
     const { setLicenceLock, getLicenceLock } = await import('../licence/licenceLock');
     setLicenceLock('subscription_expired');

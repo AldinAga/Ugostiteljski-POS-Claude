@@ -21,7 +21,7 @@ import type { DurableStore } from './durableStore';
 // Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži ovde zadate male timestamp-ove svežim.
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(1000);
+  vi.setSystemTime(1_700_000_100_000);
 });
 
 /**

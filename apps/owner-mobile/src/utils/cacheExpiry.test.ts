@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  CLOCK_SKEW_TOLERANCE_MS,
   MAX_SNAPSHOT_AGE_MS,
   __setSnapshotStorage,
   flushSnapshots,
@@ -10,6 +11,7 @@ import {
   writeSnapshot,
 } from './snapshotCache';
 import { MemoryDurableStore } from './durableStore';
+import { setLicenceLock } from '../licence/licenceLock';
 import { CommitGate, runResource, type ResourceSink } from './resourceRun';
 import { describeFreshness, formatStamp } from './freshness';
 
@@ -18,6 +20,7 @@ const DAY = 24 * 60 * 60 * 1000;
 
 beforeEach(() => {
   __setSnapshotStorage(new MemoryDurableStore());
+  setLicenceLock(null);
 });
 
 describe('istek keša (MAX_SNAPSHOT_AGE_MS)', () => {
@@ -29,6 +32,15 @@ describe('istek keša (MAX_SNAPSHOT_AGE_MS)', () => {
     expect(isSnapshotExpired('b', NOW)).toBe(true);
     expect(isSnapshotExpired('a', NOW)).toBe(false);
     expect(isSnapshotExpired('nema', NOW)).toBe(false);
+  });
+
+  it('sat unazad: snimak iz budućnosti preko tolerancije je istekao, u toleranciji nije', () => {
+    writeSnapshot('ok', 1, NOW + CLOCK_SKEW_TOLERANCE_MS);
+    writeSnapshot('bad', 2, NOW + CLOCK_SKEW_TOLERANCE_MS + 1);
+    expect(readSnapshot('ok', NOW)?.data).toBe(1);
+    expect(readSnapshot('bad', NOW)).toBeNull();
+    expect(isSnapshotExpired('bad', NOW)).toBe(true);
+    expect(isSnapshotExpired('ok', NOW)).toBe(false);
   });
 
   it('prestar snimak se ne upisuje na disk', async () => {
@@ -76,6 +88,77 @@ describe('runResource sa prestarim snimkom', () => {
     });
     expect(s.data).toBeNull();
     expect(s.at).toBeNull();
+    expect(s.error).toBe('Podaci su prestari, potrebna je veza.');
+  });
+});
+
+describe('runResource: puna blokada i prestar keš', () => {
+  const fail = () => Promise.reject({ code: 'ERR_NETWORK' });
+  const go = async () => {
+    const { s, out } = sink();
+    await runResource<string>({
+      key: 'k',
+      mode: 'refresh',
+      gate: new CommitGate(),
+      sink: out,
+      errorMessage: 'greška',
+      now: () => NOW,
+      load: fail,
+    });
+    return s;
+  };
+
+  it('puna blokada + prestar keš: poruka je o blokadi, ne o starosti, i ekran je prazan', async () => {
+    writeSnapshot('k', 'staro', NOW - 8 * DAY);
+    setLicenceLock('licence_blocked');
+    const s = await go();
+    expect(s.error).toBe('Pristup je zaključan.');
+    expect(s.data).toBeNull();
+    expect(s.at).toBeNull();
+  });
+
+  it('402 licence_blocked bez globalne blokade: svež keš se ne prikazuje, stari ne dobija poruku o starosti', async () => {
+    const blocked = {
+      isAxiosError: true,
+      response: { status: 402, data: { statusCode: 402, message: 'x', code: 'licence_blocked' } },
+    };
+    for (const at of [NOW - 1000, NOW - 8 * DAY]) {
+      writeSnapshot('k', 'keš', at);
+      const { s, out } = sink();
+      await runResource<string>({
+        key: 'k',
+        mode: 'refresh',
+        gate: new CommitGate(),
+        sink: out,
+        errorMessage: 'greška',
+        now: () => NOW,
+        load: () => Promise.reject(blocked),
+      });
+      expect(s.data).toBeNull();
+      expect(s.at).toBeNull();
+      expect(s.error).toBe('Pristup je zaključan.');
+    }
+  });
+
+  it('puna blokada + svež keš: keš se ne prikazuje', async () => {
+    writeSnapshot('k', 'sveže', NOW - 1000);
+    setLicenceLock('licence_blocked');
+    const s = await go();
+    expect(s.data).toBeNull();
+    expect(s.at).toBeNull();
+  });
+
+  it('istekla licenca (samo čitanje) + prestar keš: i dalje "prestari"', async () => {
+    writeSnapshot('k', 'staro', NOW - 8 * DAY);
+    setLicenceLock('subscription_expired');
+    const s = await go();
+    expect(s.error).toBe('Podaci su prestari, potrebna je veza.');
+  });
+
+  it('sat unazad: keš iz budućnosti preko tolerancije se ne prikazuje', async () => {
+    writeSnapshot('k', 'iz budućnosti', NOW + CLOCK_SKEW_TOLERANCE_MS + 1);
+    const s = await go();
+    expect(s.data).toBeNull();
     expect(s.error).toBe('Podaci su prestari, potrebna je veza.');
   });
 });
