@@ -117,6 +117,24 @@ describe('production refuses weak secrets and a local or test database (names on
     }
   );
 
+  it.each([
+    ['a local host', 'redis://:An0ther-Strong-Value@localhost:6379/0', 'REDIS_URL (local host)'],
+    ['an IPv6 loopback', 'redis://:An0ther-Strong-Value@[::1]:6379/0', 'REDIS_URL (local host)'],
+    ['no password', 'redis://redis:6379/0', 'REDIS_URL (no password)'],
+    [
+      'a placeholder password',
+      'redis://:ugpos_redis_secret@redis:6379/0',
+      'REDIS_URL (weak password)',
+    ],
+  ])('refuses a REDIS_URL with %s', (_label, url, named) => {
+    expect(() => prod({ REDIS_URL: url })).toThrow(named);
+  });
+
+  it('accepts a good REDIS_URL and an unset one (Redis is optional here)', () => {
+    expect(() => prod({ REDIS_URL: 'redis://:An0ther-Strong-Value@redis:6379/0' })).not.toThrow();
+    expect(() => prod({})).not.toThrow();
+  });
+
   it('does not print a secret, a password or a host', () => {
     let message = '';
     try {

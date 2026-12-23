@@ -151,6 +151,18 @@ describe('production worker refuses dev and test settings (names only, never val
     expect(() => run(over)).toThrow(named);
   });
 
+  it('accepts a password-less URL when REDIS_PASSWORD is strong (the worker uses it)', () => {
+    expect(() =>
+      run({ REDIS_URL: 'redis://redis:6379/0', REDIS_PASSWORD: 'An0ther-Strong-Value' })
+    ).not.toThrow();
+  });
+
+  it('still refuses a password-less URL when REDIS_PASSWORD is a placeholder', () => {
+    expect(() =>
+      run({ REDIS_URL: 'redis://redis:6379/0', REDIS_PASSWORD: 'ugpos_redis_secret' })
+    ).toThrow('REDIS_URL (weak password)');
+  });
+
   it('accepts no URL when REDIS_HOST is a real host and REDIS_PASSWORD is strong', () => {
     expect(() =>
       run({ REDIS_URL: undefined, REDIS_HOST: 'redis', REDIS_PASSWORD: 'An0ther-Strong-Value' })

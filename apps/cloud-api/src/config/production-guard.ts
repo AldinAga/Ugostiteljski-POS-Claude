@@ -16,6 +16,7 @@ export interface ProductionGuardEnv {
   LEGACY_PIN_LOGIN_ENABLED?: string;
   DEMO_ADMIN_TOKEN?: string;
   DATABASE_URL?: string;
+  REDIS_URL?: string;
   JWT_SECRET?: string;
   CSRF_SECRET?: string;
   GUEST_QR_SECRET?: string;
@@ -75,7 +76,29 @@ export function findWeakProductionSettings(env: ProductionGuardEnv): string[] {
     }
   }
   bad.push(...weakDatabaseUrl(env.DATABASE_URL));
+  bad.push(...weakRedisUrl(env.REDIS_URL));
   return bad;
+}
+
+/** Redis is optional in the API; a URL that IS set must not be a local or password-less one. */
+export function weakRedisUrl(raw: string | undefined): string[] {
+  if (!raw?.trim()) return [];
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return ['REDIS_URL (not a valid URL)'];
+  }
+  const out: string[] = [];
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(host) || host.endsWith('.localhost')) {
+    out.push('REDIS_URL (local host)');
+  }
+  const password = decodeURIComponent(url.password);
+  if (!password) out.push('REDIS_URL (no password)');
+  else if (password.length < 12 || looksLikePlaceholder(password))
+    out.push('REDIS_URL (weak password)');
+  return out;
 }
 
 /** Same checks for a connection string, shared by the API and the worker's copy of this file. */

@@ -27,6 +27,7 @@ describe('resolveRequiredSecrets', () => {
     delete process.env.EMPLOYEE_ASSERTION_PRIVATE_KEY;
     delete process.env.CENTRAL_ADMIN_SERVICE_TOKEN;
     delete process.env.APP_ENV;
+    process.env.NODE_ENV = originalEnv.NODE_ENV;
     delete process.env.SECRETS_PROVIDER;
   });
 
@@ -93,6 +94,15 @@ describe('resolveRequiredSecrets', () => {
 
   it('requires JWT_SECRET/CSRF_SECRET/GUEST_QR_SECRET in production', async () => {
     process.env.APP_ENV = 'production';
+    getMany.mockResolvedValue({ DATABASE_URL: 'postgres://prod' });
+
+    await expect(resolveRequiredSecrets(logger as any)).rejects.toThrow(
+      /JWT_SECRET.*CSRF_SECRET.*GUEST_QR_SECRET/
+    );
+  });
+
+  it('requires the production secrets with NODE_ENV=production alone (no APP_ENV, as the image sets it)', async () => {
+    process.env.NODE_ENV = 'production';
     getMany.mockResolvedValue({ DATABASE_URL: 'postgres://prod' });
 
     await expect(resolveRequiredSecrets(logger as any)).rejects.toThrow(

@@ -85,7 +85,8 @@ export function findWeakWorkerProductionSettings(env: WorkerProductionGuardEnv):
     const host = redis.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     if (LOCAL_HOSTS.includes(host) || host.endsWith('.localhost'))
       bad.push('REDIS_URL (local host)');
-    const pw = decodeURIComponent(redis.password);
+    // The worker uses the URL's password and falls back to REDIS_PASSWORD (config/index.ts).
+    const pw = decodeURIComponent(redis.password) || env.REDIS_PASSWORD || '';
     if (!pw) bad.push('REDIS_URL (no password)');
     else if (weakPassword(pw)) bad.push('REDIS_URL (weak password)');
   } else {
