@@ -253,11 +253,21 @@ export const useCartStore = create<CartState>((set, get) => ({
         attempt = null;
         persistAttempt();
       }
-      const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
+      const httpStatus = (err as { response?: { status?: number } } | null)?.response?.status;
+      // Only a 4xx carries a sentence meant for the guest. A 5xx body is Nest's English default
+      // ("Internal server error") or a proxy page, so it never reaches the screen.
+      const fromServer =
+        useLangStore.getState().lang === 'sr' && !(httpStatus && httpStatus >= 500)
+          ? serverMessage(err)
+          : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
       const noResponse = !(err as { response?: unknown } | null)?.response;
-      const errorKey: MessageKey = noResponse ? 'order.retry.network' : 'cart.submitFailed';
+      const errorKey: MessageKey = noResponse
+        ? 'order.retry.network'
+        : httpStatus && httpStatus >= 500
+          ? 'order.retry.server'
+          : 'cart.submitFailed';
       set({
         isSubmitting: false,
         error: fromServer ?? t(errorKey),

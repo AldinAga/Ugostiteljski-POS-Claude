@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { assertProductionConfig } from './productionConfig';
 
 /**
  * Runtime configuration for owner-mobile. A two-tier lookup:
@@ -25,6 +26,16 @@ function fromExtra(key: string): string {
  */
 const flag = (env: string | undefined, extraKey: string) =>
   env === 'true' || fromExtra(extraKey) === 'true';
+
+// Produkcija: srušimo bundle na startu umesto tihog localhost fallback-a. Metro inline-uje samo
+// doslovne process.env.EXPO_PUBLIC_* pristupe, pa ih navodimo eksplicitno.
+assertProductionConfig(
+  {
+    EXPO_PUBLIC_APP_ENV: process.env.EXPO_PUBLIC_APP_ENV,
+    EXPO_PUBLIC_EAS_PROJECT_ID: process.env.EXPO_PUBLIC_EAS_PROJECT_ID,
+  },
+  process.env.EXPO_PUBLIC_API_URL || fromExtra('apiUrl')
+);
 
 export const config = {
   features: {

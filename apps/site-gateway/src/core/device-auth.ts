@@ -342,6 +342,8 @@ const UNLINKED_ONLY_ROUTES = new Set<string>(['POST /api/cloud-link']);
  */
 const ADMIN_ONLY_ROUTES = new Set<string>([
   'GET /api/outbox/failed',
+  // Read-only summary of the same rows (reasons grouped, never a payload); same audience.
+  'GET /api/outbox/overview',
   'POST /api/outbox/requeue',
   'POST /api/outbox/skip',
   // A paired till must never be able to read or re-point the link.
