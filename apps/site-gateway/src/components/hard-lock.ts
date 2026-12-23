@@ -701,12 +701,26 @@ export class HardLockManager {
    */
   private blockedUnderClock(licence: LicenceSnapshot): boolean {
     const base = this.classify(licence, false);
-    return isBlockedLock({
-      ...base,
-      plainExpiry:
-        base.reasonCode === 'ENTITLEMENT_EXPIRED' &&
-        PLAIN_EXPIRY_STATUSES.includes(licence.subscriptionStatus ?? ''),
-    });
+    if (
+      isBlockedLock({
+        ...base,
+        plainExpiry:
+          base.reasonCode === 'ENTITLEMENT_EXPIRED' &&
+          PLAIN_EXPIRY_STATUSES.includes(licence.subscriptionStatus ?? ''),
+      })
+    ) {
+      return true;
+    }
+    // The SDK refused the licence because the clock was set back (INVALID/clock_rollback, more than
+    // ~10 minutes) and dropped its status. The last signed status of the stored licence still says
+    // whether it was suspended or cancelled; only that signed evidence locks. Anything else
+    // (active, a plain expiry, unknown, nothing stored) stays as it was: not blocked.
+    return (
+      licence.state === 'INVALID' &&
+      licence.reason === 'clock_rollback' &&
+      (licence.lastSignedSubscriptionStatus === 'suspended' ||
+        licence.lastSignedSubscriptionStatus === 'cancelled')
+    );
   }
 
   async getHardLockState(): Promise<HardLockState> {

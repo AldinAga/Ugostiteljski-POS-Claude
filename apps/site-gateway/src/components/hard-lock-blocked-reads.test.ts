@@ -492,6 +492,70 @@ describe('the 423 bodies tell a cancelled subscription from an expiry (plainExpi
   );
 });
 
+describe('a clock set back more than ten minutes over a stored licence, through the gateway', () => {
+  // The SDK answers INVALID clock_rollback before it looks at the subscription, so the live
+  // licence has no status; the lock then reads the status signed into the stored licence.
+  const base = {
+    activated: true,
+    revoked: false,
+    state: 'INVALID',
+    reason: 'clock_rollback',
+    subscriptionStatus: null,
+    centralAdminReachable: true,
+    graceUntil: null,
+  };
+  const CASES: Array<[string, Record<string, unknown>, boolean]> = [
+    ['suspended', { lastSignedSubscriptionStatus: 'suspended' }, true],
+    ['cancelled', { lastSignedSubscriptionStatus: 'cancelled' }, true],
+    ['revoked', { revoked: true, lastSignedSubscriptionStatus: 'active' }, true],
+    ['a plain expiry (active)', { lastSignedSubscriptionStatus: 'active' }, false],
+    ['no stored licence', { lastSignedSubscriptionStatus: null }, false],
+    ['a status field this code does not know', {}, false],
+  ];
+
+  describe.each(CASES)('%s', (_name, over, blocked) => {
+    let app: FastifyInstance;
+    let reached: string[];
+    beforeEach(async () => {
+      reached = [];
+      const lock = new HardLockManager(
+        {} as Config,
+        {
+          licence: { evaluate: () => ({ ...base, ...over }) as any },
+          clock: { isRollbackSuspected: () => false, getLastTrustedTime: () => null },
+        } as any,
+        logger
+      );
+      app = Fastify();
+      installHardLock(app, lock);
+      app.get('/api/backend/*', async (request) => {
+        reached.push(request.url);
+        return { ok: true };
+      });
+      app.get('/api/pairing/self', async (request) => {
+        reached.push(request.url);
+        return { ok: true };
+      });
+      await app.ready();
+    });
+    afterEach(async () => {
+      await app.close();
+    });
+
+    it(
+      blocked ? 'the menu is refused, the open-bill path stays' : 'reads stay open as before',
+      async () => {
+        const menu = await app.inject({ method: 'GET', url: '/api/backend/catalog/products' });
+        expect(menu.statusCode).toBe(blocked ? 423 : 200);
+        for (const url of ['/api/backend/tables', '/api/backend/areas', '/api/pairing/self']) {
+          expect((await app.inject({ method: 'GET', url })).statusCode, url).toBe(200);
+        }
+        expect(reached.includes('/api/backend/catalog/products')).toBe(!blocked);
+      }
+    );
+  });
+});
+
 describe('isBlockedReadAllowed: the admin-token and static pages the device matrix cannot reach', () => {
   it.each([
     '/api/cloud-link',
@@ -586,8 +650,39 @@ describe('isBlockedLock: which locks are "blocked"', () => {
     expect(await verdict({ subscriptionStatus: 'active' }, true)).toBe(false);
     expect(await verdict({ state: 'VALID', subscriptionStatus: 'active' }, true)).toBe(false);
     expect(await verdict({ state: 'GRACE', subscriptionStatus: 'active' }, true)).toBe(false);
+    // The SDK itself refused (INVALID clock_rollback, a clock set back more than ~10 minutes): it
+    // drops the status of the licence it refused, so the last SIGNED status the gateway stored
+    // when it accepted that licence decides. Only a signed block keeps the reads locked.
+    const refused = (lastSigned: string | null, extra: Record<string, unknown> = {}) =>
+      verdict(
+        {
+          state: 'INVALID',
+          reason: 'clock_rollback',
+          subscriptionStatus: null,
+          lastSignedSubscriptionStatus: lastSigned,
+          ...extra,
+        },
+        true
+      );
+    expect(await refused('suspended')).toBe(true);
+    expect(await refused('cancelled')).toBe(true);
+    expect(await refused(null, { revoked: true })).toBe(true);
+    expect(await refused('active')).toBe(false);
+    expect(await refused('trial')).toBe(false);
+    expect(await refused('past_due')).toBe(false);
+    expect(await refused(null)).toBe(false);
+    expect(await refused('something-new')).toBe(false);
+    // Only the clock refusal reads the stored status: another INVALID reason is not widened.
     expect(
-      await verdict({ state: 'INVALID', reason: 'clock_rollback', subscriptionStatus: null }, true)
+      await verdict(
+        {
+          state: 'INVALID',
+          reason: 'bad_signature',
+          subscriptionStatus: null,
+          lastSignedSubscriptionStatus: 'suspended',
+        },
+        true
+      )
     ).toBe(false);
     expect(await verdict({ activated: false, subscriptionStatus: null }, true)).toBe(false);
     expect(await verdict({ subscriptionStatus: 'suspended' })).toBe(true);
