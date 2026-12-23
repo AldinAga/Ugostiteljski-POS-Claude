@@ -77,7 +77,11 @@ const MODULES = [
     )
   ),
 ] as string[];
-const paid = (periodEndMs: number, graceMs: number, subscriptionStatus = 'active'): LicenceVerdict => ({
+const paid = (
+  periodEndMs: number,
+  graceMs: number,
+  subscriptionStatus = 'active'
+): LicenceVerdict => ({
   status: 'active',
   subscriptionStatus,
   modules: MODULES,
@@ -228,7 +232,8 @@ describe('Licence behaviour of the classified routes (real guards, controllers, 
       const tenantId = randomUUID();
       await db.execute(
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        (require('drizzle-orm') as typeof import('drizzle-orm')).sql`insert into tenants (id, name, slug) values (${tenantId}, ${'Behaviour ' + name}, ${'behaviour-' + tenantId})`
+        (require('drizzle-orm') as typeof import('drizzle-orm'))
+          .sql`insert into tenants (id, name, slug) values (${tenantId}, ${'Behaviour ' + name}, ${'behaviour-' + tenantId})`
       );
       const [le] = await db
         .insert(schema.legalEntities)
@@ -412,13 +417,16 @@ describe('Licence behaviour of the classified routes (real guards, controllers, 
       expect(await orderStatus(id)).toBe('in_progress');
     });
 
-    it.each(refusedIn(ALL, KITCHEN))('%s: refused with 402, the bill is unchanged', async (state) => {
-      const id = await newOrder(state, 'sent');
-      await expect(
-        call(R.status, state, (r) => [id, { status: 'in_progress' }, r])
-      ).rejects.toMatchObject(refusal(state));
-      expect(await orderStatus(id)).toBe('sent');
-    });
+    it.each(refusedIn(ALL, KITCHEN))(
+      '%s: refused with 402, the bill is unchanged',
+      async (state) => {
+        const id = await newOrder(state, 'sent');
+        await expect(
+          call(R.status, state, (r) => [id, { status: 'in_progress' }, r])
+        ).rejects.toMatchObject(refusal(state));
+        expect(await orderStatus(id)).toBe('sent');
+      }
+    );
 
     it('EXPIRED: starting new work is refused with subscription_expired (open to sent, draft to open)', async () => {
       const open = await newOrder('EXPIRED', 'open');
@@ -470,7 +478,9 @@ describe('Licence behaviour of the classified routes (real guards, controllers, 
       '%s: refused with 402 no_entitlement, the bill stays open',
       async (state) => {
         const id = await newOrder(state, 'sent', { paidMinor: 10000 });
-        await expect(call(R.close, state, (r) => [id, {}, r])).rejects.toMatchObject(refusal(state));
+        await expect(call(R.close, state, (r) => [id, {}, r])).rejects.toMatchObject(
+          refusal(state)
+        );
         expect(await orderStatus(id)).toBe('sent');
       }
     );
@@ -497,7 +507,14 @@ describe('Licence behaviour of the classified routes (real guards, controllers, 
       }
     );
 
-    it.each(['EXPIRED', 'suspended', 'revoked', 'cancelled', 'parent-none', 'never-licensed'] as StateName[])(
+    it.each([
+      'EXPIRED',
+      'suspended',
+      'revoked',
+      'cancelled',
+      'parent-none',
+      'never-licensed',
+    ] as StateName[])(
       '%s: the manager force-close (ends a bill with no money) is locked',
       async (state) => {
         expect((await chain(R.forceClose, state)).error).toMatchObject(refusal(state));
@@ -514,10 +531,7 @@ describe('Licence behaviour of the classified routes (real guards, controllers, 
         .values({
           tenantId: t.tenantId,
           legalEntityId: (
-            await db
-              .select()
-              .from(schema.locations)
-              .where(eq(schema.locations.id, t.locationId))
+            await db.select().from(schema.locations).where(eq(schema.locations.id, t.locationId))
           )[0].legalEntityId,
           name: `L ${randomUUID().slice(0, 6)}`,
           code: `s-${randomUUID()}`,
@@ -549,7 +563,10 @@ describe('Licence behaviour of the classified routes (real guards, controllers, 
         call(R.cashOpen, state, (r) => [{ locationId, openingFloatMinor: 1000 }, r])
       ).rejects.toMatchObject(refusal(state));
       expect(
-        await db.select().from(schema.cashSessions).where(eq(schema.cashSessions.locationId, locationId))
+        await db
+          .select()
+          .from(schema.cashSessions)
+          .where(eq(schema.cashSessions.locationId, locationId))
       ).toHaveLength(0);
       const [row] = await db
         .insert(schema.cashSessions)
@@ -646,11 +663,14 @@ describe('Licence behaviour of the classified routes (real guards, controllers, 
           .where(and(eq(schema.employees.tenantId, tenants[state].tenantId)))
       ).length;
 
-    it.each(KITCHEN)('%s: the guest gets a session (a genuine expiry still reads the menu)', async (state) => {
-      const session = await redeem(state);
-      expect(session.accessToken).toBe('jwt');
-      expect(await guestEmployees(state)).toBe(1);
-    });
+    it.each(KITCHEN)(
+      '%s: the guest gets a session (a genuine expiry still reads the menu)',
+      async (state) => {
+        const session = await redeem(state);
+        expect(session.accessToken).toBe('jwt');
+        expect(await guestEmployees(state)).toBe(1);
+      }
+    );
 
     it.each(refusedIn(ALL, KITCHEN))(
       '%s: 402 licence_blocked with no reason, and no guest employee is created',
