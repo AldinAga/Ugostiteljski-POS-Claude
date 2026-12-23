@@ -224,6 +224,8 @@
     "GET /metrics",
     "GET /platform/login-background",
     "GET /platform/turnstile",
+    "GET /sync/kds/boards",
+    "GET /sync/kds/mirror",
     "GET /sync/orders/:orderId/snapshot",
     "GET /updates/:channel/site-gateway/:version/:file",
     "GET /updates/:channel/site-gateway/:version/manifest.json",

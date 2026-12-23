@@ -235,6 +235,28 @@ describe('review followups: what cannot be confirmed is not green', () => {
     expect(v.statusLabel).toBe('Stanje se ne može potvrditi');
   });
 
+  it.each([
+    ['offline', { offline: true, fetchedAt: NOW.getTime() - 3_600_000 }],
+    ['5xx cache, 3 days old', { offline: true, fetchedAt: NOW.getTime() - 3 * 86_400_000 }],
+    ['older than 7 days', { offline: false, fetchedAt: NOW.getTime() - 8 * 86_400_000 }],
+  ])('cached VALID expiring tomorrow keeps warning and date, not green (%s)', (_n, c) => {
+    const v = buildLicenseView({ ...base, currentPeriodEnd: endIn(1) }, NOW, c);
+    expect(v.banner?.title).toBe('Licenca ističe sutra');
+    expect(v.banner?.message).toContain('nije potvrđen');
+    expect(v.expiryText).toBe('Važi do 21.12.2026. (nepotvrđeno)');
+    expect(v.unconfirmed).toBe(true);
+    expect(v.active).toBe(false);
+  });
+
+  it('cached VALID with a untrusted phone clock shows no warning or date', () => {
+    const v = buildLicenseView({ ...base, currentPeriodEnd: endIn(1) }, NOW, {
+      offline: true,
+      fetchedAt: NOW.getTime() + 86_400_000,
+    });
+    expect(v.banner).toBeNull();
+    expect(v.expiryText).toBe('');
+  });
+
   it('offline VALID within 7 days is not green: last check age, not confirmed', () => {
     const at = (ms: number) =>
       buildLicenseView(base, NOW, { offline: true, fetchedAt: NOW.getTime() - ms });
