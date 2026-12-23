@@ -73,6 +73,10 @@ const ALLOWED_WHEN_BLOCKED = [
   '/api/backend/orders?tableId=t1',
   // login and the licence banner
   '/api/backend/auth/me',
+  // the floor plan, to reach the table of an open bill (the till resolves its location first)
+  '/api/backend/tables?areaId=a-1&activeOnly=true',
+  '/api/backend/areas?locationId=l1',
+  '/api/backend/locations?activeOnly=true',
   '/api/backend/licence/status',
   // licence, lock state, pairing handshake, health
   '/hard-lock/status',
@@ -104,9 +108,17 @@ const LOCKED_WHEN_BLOCKED = [
   // new orders, the menu and the floor plan
   '/api/backend/catalog/products',
   '/api/backend/catalog/categories',
-  '/api/backend/tables',
-  '/api/backend/areas',
-  '/api/backend/locations',
+  // the floor plan's per-id reads and the menu that cloud-api allows but the open-bill path never uses
+  '/api/backend/tables/t-1',
+  '/api/backend/areas/a-1',
+  '/api/backend/locations/l-1',
+  '/api/backend/tables/t-1/qr-token',
+  '/api/backend/catalog/tax-profiles',
+  '/api/backend/catalog/modifier-groups',
+  '/api/backend/catalog/products/p-1',
+  '/api/backend/payments/methods',
+  '/api/backend/payments/p-1',
+  '/api/backend/orders/o-1/item-balances',
   '/api/backend/tenants/me/branding',
   '/api/backend/guest-requests',
   // history and reports

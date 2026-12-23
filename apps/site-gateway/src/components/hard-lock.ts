@@ -325,6 +325,11 @@ const BLOCKED_READ_ROUTES: ReadonlyArray<{
   { path: /^\/api\/backend\/payments\/cash-sessions$/ },
   { path: /^\/api\/backend\/orders$/ },
   { path: /^\/api\/backend\/auth\/me$/ },
+  // The floor plan, to reach the table of an open bill; the till resolves its location first.
+  // Exact lists only: the per-id reads and the menu stay locked.
+  { path: /^\/api\/backend\/tables$/ },
+  { path: /^\/api\/backend\/areas$/ },
+  { path: /^\/api\/backend\/locations$/ },
   { path: /^\/api\/backend\/licence\/status$/ },
   // The kitchen board is NOT readable under a blocked licence, but it is refused by its own route
   // (judgeKdsLicence: 423 KDS_LICENCE_LOCKED), not here: kds-web tells a blocked board from an
