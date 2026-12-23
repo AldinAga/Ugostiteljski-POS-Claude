@@ -45,3 +45,30 @@ describe('lastOrder persistence', () => {
     expect(fresh.getState().lastOrderId).toBeNull();
   });
 });
+
+describe('cart store follows the session for the remembered order', () => {
+  it('a new session in the same tab does not inherit the previous order', async () => {
+    const { useCartStore } = await import('@/stores/cart');
+    const { useSessionStore } = await import('@/stores/session');
+    const base = {
+      accessToken: 'tok-1',
+      tenantId: 'ten',
+      locationId: 'loc',
+      currency: 'RSD',
+      tableId: 'tab',
+      tableLabel: 'Sto 1',
+      employeeId: 'emp',
+    };
+    useSessionStore.setState({ session: base });
+    saveLastOrder('order-1', 'tok-1');
+    useCartStore.setState({ lastOrderId: 'order-1' });
+
+    useSessionStore.setState({ session: { ...base, accessToken: 'tok-2' } });
+    expect(useCartStore.getState().lastOrderId).toBeNull();
+
+    // Same guest session again keeps the order it owns.
+    saveLastOrder('order-2', 'tok-2');
+    useSessionStore.setState({ session: { ...base, accessToken: 'tok-2' } });
+    expect(useCartStore.getState().lastOrderId).toBe('order-2');
+  });
+});
