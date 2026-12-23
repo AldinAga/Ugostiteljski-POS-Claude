@@ -114,6 +114,26 @@ export function outcomeFromError(
 }
 
 /**
+ * `outcomeFromError` for a request that follows an earlier one that ended unknown (same advance
+ * key, or the same document). A refusal of THIS request (401, 423, a licence lock, ...) says
+ * nothing about the earlier one, which may have been issued: any "not issued" or "blocked" answer
+ * would be a false claim, so it stays unknown and the earlier warning, and for an advance its key,
+ * are kept.
+ */
+export function outcomeAfterEarlierUnknown(
+  error: unknown,
+  mode: FiscalComplianceMode,
+  action: FiscalAction,
+  earlierUnknown: boolean
+): FiscalUiOutcome {
+  const outcome = outcomeFromError(error, mode, action);
+  if (earlierUnknown && (outcome.kind === 'not-issued' || outcome.kind === 'blocked')) {
+    return resolveFiscalUiOutcomeForError(mode, action);
+  }
+  return outcome;
+}
+
+/**
  * "Proveri listu" after an unknown copy/storno: re-read the list and say whether a matching
  * document now exists. It cannot prove absence (the gateway may still be retrying), so the
  * not-found text does not claim nothing was issued.

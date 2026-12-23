@@ -7,7 +7,12 @@ import {
 } from '@/services/fiscal';
 import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
 import { DialogShell } from './DialogShell';
-import { copyEligibility, outcomeFromError, useListCheck, useSingleFlight } from './fiscalFlow';
+import {
+  copyEligibility,
+  outcomeAfterEarlierUnknown,
+  useListCheck,
+  useSingleFlight,
+} from './fiscalFlow';
 import { OutcomeNotice } from './OutcomeNotice';
 
 interface CopyDialogProps {
@@ -51,7 +56,8 @@ export function CopyDialog({
           resolveFiscalUiOutcome(mode, await copyFiscalInvoice(document.id, employeeId), 'copy')
         );
       } catch (error) {
-        setOutcome(outcomeFromError(error, mode, 'copy'));
+        // An earlier attempt that ended unknown may exist: this refusal does not say it did not.
+        setOutcome(outcomeAfterEarlierUnknown(error, mode, 'copy', warnPossiblyIssued));
       }
     });
   }
