@@ -6,6 +6,10 @@ import { useKDSStore } from '@/stores/kdsStore';
 import styles from './ManagerPinDialog.module.css';
 
 export const PIN_REFUSED_MESSAGE = 'Ovaj PIN nema dozvolu za ovu radnju.';
+// The PIN guards changing the station and unpairing, never finishing orders, so on an expiry the
+// dialog says this action is locked while the banner behind it keeps promising reading and finishing.
+export const PIN_LICENCE_EXPIRED_MESSAGE =
+  'Licenca je istekla, ova radnja nije moguća. Pregled i završavanje postojećih narudžbi i dalje rade.';
 const PIN_CHECK_FAILED_MESSAGE = 'Provera PIN-a nije uspela. Pokušajte ponovo.';
 const MAX_PIN_LENGTH = 12;
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -95,7 +99,9 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
           );
       setError(
         licenceLock
-          ? licenceLockMessage(licenceLock, false)
+          ? licenceLock === 'expired'
+            ? PIN_LICENCE_EXPIRED_MESSAGE
+            : licenceLockMessage(licenceLock, false)
           : locked && message
             ? message
             : (cloudFailureMessage(err, PIN_CLOUD_UNREACHABLE_MESSAGE) ?? PIN_CHECK_FAILED_MESSAGE)

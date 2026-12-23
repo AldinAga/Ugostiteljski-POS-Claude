@@ -280,12 +280,11 @@ for (const s of STATES) {
   }
 }
 
-// OPEN FINDING, not fixed here (needs a wording decision): a PIN check refused with 402 under an
-// expiry fills two licence regions at once. The dialog's alert says "Licenca je istekla. Obratite se
-// podršci." while the banner behind it promises reading and finishing. Measured with the status
-// EXPIRED and with GRACE (both fill in the same moment then). aria-modal does not silence a live
-// region outside the dialog in every screen reader. Un-fixme once one region carries the licence.
-test.fixme('PIN menadžera odbijen sa 402 pod isteklom licencom: jedan region o licenci', async ({
+// Decided: a PIN check refused with 402 under an expiry fills two live regions, so their words must
+// agree. The banner keeps promising reading and finishing; the dialog says this action is locked
+// and that reading and finishing still work. Both regions stay (aria-modal does not silence a
+// region outside the dialog in every screen reader), but they no longer contradict each other.
+test('PIN menadžera odbijen sa 402 pod isteklom licencom: dijalog ne protivreči baneru', async ({
   page,
 }, info) => {
   test.skip(info.project.name !== '1920x1080', 'viewport set in the test');
@@ -307,8 +306,8 @@ test.fixme('PIN menadžera odbijen sa 402 pod isteklom licencom: jedan region o 
   await page.getByRole('button', { name: 'Promeni stanicu' }).click();
   await page.getByRole('dialog').locator('input').fill('1234');
   await page.getByRole('dialog').locator('input').press('Enter');
-  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
-  await expect(
-    page.locator('[role=status],[role=alert],[aria-live]').filter({ hasText: /Licenc/ })
-  ).toHaveCount(1);
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(
+    'Licenca je istekla, ova radnja nije moguća. Pregled i završavanje postojećih narudžbi i dalje rade.'
+  );
+  await expect(page.getByTestId('licence-banner')).toHaveText(STATES[1].text!);
 });
