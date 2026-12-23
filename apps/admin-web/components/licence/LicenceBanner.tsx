@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AlertTriangle, Clock, Info, ShieldAlert, X } from 'lucide-react';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
-import { bannerFor, TONE_CLASS, type BannerLevel } from '@/lib/licence';
+import { bannerFor, TONE_CLASS } from '@/lib/licence';
+import { dismissBanner, useBannerDismissed } from '@/lib/licenceBannerDismiss';
 
 const ICON = {
   d14: Info,
@@ -14,15 +14,6 @@ const ICON = {
   grace: AlertTriangle,
   expired: ShieldAlert,
 };
-const dismissKey = (level: BannerLevel) => `licence-banner-dismissed:${level}`;
-const wasDismissed = (level: BannerLevel) => {
-  try {
-    return sessionStorage.getItem(dismissKey(level)) === '1';
-  } catch {
-    return false;
-  }
-};
-
 /**
  * Strip in normal flow under the fixed header (never position:fixed, so it cannot cover the till).
  * No data: renders nothing (no invented state).
@@ -30,8 +21,8 @@ const wasDismissed = (level: BannerLevel) => {
 export default function LicenceBanner() {
   const { data, isError, error } = useLicenceStatus();
   const pathname = usePathname();
-  const [closed, setClosed] = useState<Set<BannerLevel>>(new Set());
   const banner = bannerFor(data, new Date());
+  const dismissed = useBannerDismissed(banner?.level);
 
   if (!banner) {
     // A failed check says nothing about the licence: show a quiet note, and only on /pretplata.
@@ -45,17 +36,10 @@ export default function LicenceBanner() {
       </div>
     );
   }
-  if (banner.dismissible && (closed.has(banner.level) || wasDismissed(banner.level))) return null;
+  if (banner.dismissible && dismissed) return null;
 
   const Icon = ICON[banner.level];
-  const close = () => {
-    try {
-      sessionStorage.setItem(dismissKey(banner.level), '1');
-    } catch {
-      /* storage blocked: closing still works for this render */
-    }
-    setClosed(new Set(closed).add(banner.level));
-  };
+  const close = () => dismissBanner(banner.level);
   return (
     <div
       role={banner.role}

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { BUMP_UNKNOWN_NOTICE_MS, useKDSStore } from '@/stores/kdsStore';
+import {
+  BUMP_UNKNOWN_NOTICE_MS,
+  hostsOnlyHeldItems,
+  isHeldItem,
+  useKDSStore,
+} from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useBoardSync } from '@/hooks/useBoardSync';
 import { useFullscreen } from '@/hooks/useFullscreen';
@@ -94,7 +99,12 @@ export function Station() {
         })
       : [];
 
-  const totalItems = liveOrders.reduce((acc, o) => acc + o.items.length, 0);
+  // Items the cloud cancelled stay on screen (struck through) but are no work (#442).
+  const orderCount = liveOrders.filter((o) => !hostsOnlyHeldItems(o)).length;
+  const totalItems = liveOrders.reduce(
+    (acc, o) => acc + o.items.filter((i) => !isHeldItem(i)).length,
+    0
+  );
 
   return (
     <div className={styles.page}>
@@ -146,7 +156,7 @@ export function Station() {
         {!blocked && (
           <>
             <span className={styles.summaryItem}>
-              Narudžbe: <strong>{liveOrders.length}</strong>
+              Narudžbe: <strong>{orderCount}</strong>
             </span>
             <span className={styles.summaryItem}>
               Stavke: <strong>{totalItems}</strong>

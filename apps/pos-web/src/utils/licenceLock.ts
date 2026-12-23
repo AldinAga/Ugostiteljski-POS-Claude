@@ -14,6 +14,13 @@ export interface LicenceLock {
   code: LicenceLockCode;
   /** expired | suspended | revoked | cancelled | unknown, when the cloud said why. */
   reason: string | null;
+  /**
+   * The gateway's own label for what a 423 refused (`requestedAction`), when it sent one. For
+   * POST /fiscal/invoices it tells WHO decided: `create_fiscal` is the fiscal service's verdict
+   * (it looked at the bill and refused), anything else is the lock refusing the route before the
+   * service ran, so a document that already exists was never looked up.
+   */
+  requestedAction?: string;
 }
 
 const KNOWN_CODES: ReadonlySet<string> = new Set([
@@ -42,6 +49,7 @@ export function licenceLockOf(error: unknown): LicenceLock | null {
           reason?: unknown;
           reasonCode?: unknown;
           plainExpiry?: unknown;
+          requestedAction?: unknown;
           error?: unknown;
         })
       : {};
@@ -55,7 +63,13 @@ export function licenceLockOf(error: unknown): LicenceLock | null {
   }
   // 423 is also what other gateway refusals could use; only the hard lock's own body counts.
   if (response.status === 423 && data.error === 'Locked') {
-    return { source: 'gateway', ...gatewayVerdict(data.reasonCode, data.plainExpiry) };
+    return {
+      source: 'gateway',
+      ...gatewayVerdict(data.reasonCode, data.plainExpiry),
+      ...(typeof data.requestedAction === 'string'
+        ? { requestedAction: data.requestedAction }
+        : {}),
+    };
   }
   return null;
 }
@@ -100,18 +114,21 @@ const BLOCKED_BY: Readonly<Record<string, string>> = {
 const CONSEQUENCE =
   'Postojeći račun možete otvoriti i naplatiti; novi račun i dodavanje artikala nisu dostupni.';
 
+/** What is wrong with the licence, without what the lock leaves open (a refusal says its own). */
+export function licenceLockHeadline(lock: LicenceLock): string {
+  if (lock.code === 'subscription_expired') {
+    return 'Licenca je istekla. Obratite se menadžeru da je obnovi.';
+  }
+  if (lock.code === 'no_entitlement') {
+    return 'Ovaj restoran nema aktivnu licencu. Obratite se menadžeru.';
+  }
+  const why = lock.reason ? BLOCKED_BY[lock.reason] : undefined;
+  return why
+    ? `Licenca je blokirana: ${why}. Pozovite vlasnika.`
+    : 'Licenca je blokirana. Obratite se menadžeru.';
+}
+
 /** Serbian text for the cashier. Built from code and reason only. */
 export function licenceLockMessage(lock: LicenceLock): string {
-  let headline: string;
-  if (lock.code === 'subscription_expired') {
-    headline = 'Licenca je istekla. Obratite se menadžeru da je obnovi.';
-  } else if (lock.code === 'no_entitlement') {
-    headline = 'Ovaj restoran nema aktivnu licencu. Obratite se menadžeru.';
-  } else {
-    const why = lock.reason ? BLOCKED_BY[lock.reason] : undefined;
-    headline = why
-      ? `Licenca je blokirana: ${why}. Pozovite vlasnika.`
-      : 'Licenca je blokirana. Obratite se menadžeru.';
-  }
-  return `${headline} ${CONSEQUENCE}`;
+  return `${licenceLockHeadline(lock)} ${CONSEQUENCE}`;
 }

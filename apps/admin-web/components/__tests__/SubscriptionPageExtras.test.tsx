@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { dismissBanner } from '@/lib/licenceBannerDismiss';
 
 vi.mock('@/lib/licenceStatusFlag', () => ({ LICENCE_STATUS_ENABLED: true }));
 const licenceQuery = vi.fn();
@@ -36,7 +37,10 @@ const ok = (d: unknown, dataUpdatedAt: number) => ({
   dataUpdatedAt,
 });
 
-beforeEach(() => licenceQuery.mockReset());
+beforeEach(() => {
+  licenceQuery.mockReset();
+  sessionStorage.clear();
+});
 
 describe('Licenca screen extras', () => {
   it('shows the time of the last successful check', () => {
@@ -82,6 +86,68 @@ describe('Licenca screen extras', () => {
     render(<SubscriptionPage />);
     expect(screen.queryByText(/važi do/)).toBeNull();
     expect(screen.getByText(/Licenca je istekla:/)).toBeTruthy();
+  });
+
+  it.each([
+    [data({ currentPeriodEnd: new Date(Date.now() + 3 * 86_400_000).toISOString() }), /ističe za/],
+    [data({ state: 'EXPIRED', reason: 'expired' }), /Licenca je istekla\. Izmene/],
+    [data({ state: 'EXPIRED', reason: 'suspended' }), /suspendovana\. Rad/],
+  ])('the card does not announce the strip text a second time (live regions)', (d, text) => {
+    licenceQuery.mockReturnValue(ok(d, Date.now()));
+    render(<SubscriptionPage />);
+    const announced = [...screen.queryAllByRole('status'), ...screen.queryAllByRole('alert')];
+    expect(announced.filter((el) => text.test(el.textContent ?? ''))).toHaveLength(0);
+    // The text is still on screen for sighted users.
+    expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+  });
+
+  describe('card copy of the warning follows the strip', () => {
+    const threeDays = () =>
+      data({ currentPeriodEnd: new Date(Date.now() + 3 * 86_400_000).toISOString() });
+    const cardCopy = () => screen.getByText(/Licenca ističe za 3 dana/).closest('p')!;
+
+    it('strip on screen: the card copy is hidden from assistive tech', () => {
+      licenceQuery.mockReturnValue(ok(threeDays(), Date.now()));
+      render(<SubscriptionPage />);
+      expect(cardCopy().getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it('strip closed: the card copy is the only one left and is exposed', () => {
+      sessionStorage.setItem('licence-banner-dismissed:d7', '1');
+      licenceQuery.mockReturnValue(ok(threeDays(), Date.now()));
+      render(<SubscriptionPage />);
+      expect(cardCopy().hasAttribute('aria-hidden')).toBe(false);
+    });
+
+    it('closing the strip while the page is open exposes the card copy at once', () => {
+      licenceQuery.mockReturnValue(ok(threeDays(), Date.now()));
+      render(<SubscriptionPage />);
+      expect(cardCopy().getAttribute('aria-hidden')).toBe('true');
+      act(() => dismissBanner('d7'));
+      expect(cardCopy().hasAttribute('aria-hidden')).toBe(false);
+    });
+
+    it('a strip that cannot be closed (expiry) keeps the card copy hidden', () => {
+      sessionStorage.setItem('licence-banner-dismissed:expired', '1');
+      licenceQuery.mockReturnValue(ok(data({ state: 'EXPIRED', reason: 'expired' }), Date.now()));
+      render(<SubscriptionPage />);
+      const p = screen.getByText(/Licenca je istekla\. Izmene/).closest('p')!;
+      expect(p.getAttribute('aria-hidden')).toBe('true');
+    });
+  });
+
+  it('the card dates are Belgrade days (23:30 UTC is already the next day)', () => {
+    licenceQuery.mockReturnValue(
+      ok(data({ currentPeriodEnd: '2030-06-29T23:30:00Z' }), Date.now())
+    );
+    const { unmount } = render(<SubscriptionPage />);
+    expect(screen.getByText('30.06.2030.')).toBeTruthy();
+    unmount();
+    licenceQuery.mockReturnValue(
+      ok(data({ state: 'GRACE', graceUntil: '2030-12-31T23:30:00Z' }), Date.now())
+    );
+    render(<SubscriptionPage />);
+    expect(screen.getByText('01.01.2031.')).toBeTruthy();
   });
 
   it('the page heading is Licenca', () => {
