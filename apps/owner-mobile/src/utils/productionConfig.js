@@ -1,16 +1,19 @@
-type Env = Record<string, string | undefined>;
+// CJS/JS namerno: Expo ucitava app.config.ts bez transpajlovanja uvezenih .ts fajlova.
+/** @typedef {Record<string, string | undefined>} Env */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NIL_UUID = /^0{8}-0{4}-0{4}-0{4}-0{12}$/;
 
 /** Produkcijski build: EAS profil ili EXPO_PUBLIC_APP_ENV (eas.json production ga postavlja). */
-export function isProductionBuild(env: Env): boolean {
+/** @param {Env} env @returns {boolean} */
+function isProductionBuild(env) {
   return env.EXPO_PUBLIC_APP_ENV === 'production' || env.EAS_BUILD_PROFILE === 'production';
 }
 
-function apiUrlProblem(raw: string | undefined): string | null {
+/** @param {string | undefined} raw @returns {string | null} */
+function apiUrlProblem(raw) {
   if (!raw) return 'nije podešen';
-  let u: URL;
+  let u;
   try {
     u = new URL(raw);
   } catch {
@@ -38,12 +41,11 @@ function apiUrlProblem(raw: string | undefined): string | null {
  * Baca grešku (na srpskom, bez vrednosti iz okruženja) ako produkcijski build
  * ima neispravnu konfiguraciju. Van produkcije ne radi ništa.
  */
-export function assertProductionConfig(
-  env: Env,
-  apiUrl: string | undefined = env.EXPO_PUBLIC_API_URL
-): void {
+/** @param {Env} env @param {string | undefined} [apiUrl] @returns {void} */
+function assertProductionConfig(env, apiUrl = env.EXPO_PUBLIC_API_URL) {
   if (!isProductionBuild(env)) return;
-  const problems: string[] = [];
+  /** @type {string[]} */
+  const problems = [];
   const api = apiUrlProblem(apiUrl);
   if (api) problems.push(`EXPO_PUBLIC_API_URL ${api}`);
   const pid = env.EXPO_PUBLIC_EAS_PROJECT_ID?.trim();
@@ -54,3 +56,5 @@ export function assertProductionConfig(
     throw new Error(`Neispravna produkcijska konfiguracija: ${problems.join('; ')}.`);
   }
 }
+
+module.exports = { isProductionBuild, assertProductionConfig };

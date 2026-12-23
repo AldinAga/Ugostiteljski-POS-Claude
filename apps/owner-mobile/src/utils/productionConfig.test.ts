@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertProductionConfig } from './productionConfig';
+import { assertProductionConfig, isProductionBuild } from './productionConfig';
 
 const PID = '11111111-2222-3333-4444-555555555555';
 const good = 'https://api-pos.ald1n.com/api/v1';
@@ -68,5 +68,14 @@ describe('assertProductionConfig', () => {
       assertProductionConfig({ EXPO_PUBLIC_API_URL: 'http://localhost:3000/api/v1' })
     ).not.toThrow();
     expect(() => assertProductionConfig({ EAS_BUILD_PROFILE: 'preview' })).not.toThrow();
+  });
+  it('samo NODE_ENV=production (CI build, expo export) ne aktivira guard', () => {
+    expect(() =>
+      assertProductionConfig({
+        NODE_ENV: 'production',
+        EXPO_PUBLIC_API_URL: 'http://localhost:3000/api/v1',
+      })
+    ).not.toThrow();
+    expect(isProductionBuild({ NODE_ENV: 'production' })).toBe(false);
   });
 });
