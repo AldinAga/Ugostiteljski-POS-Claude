@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { licenceRefusal } from '../licence/licence-refusal';
+import type { RequestLicence } from '../licence/licence-state.service';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
@@ -201,6 +203,13 @@ export class PaymentService {
      * already taken at the till, so recording it beats losing it.
      */
     enforceRemaining?: boolean;
+    /**
+     * Set while the licence is genuinely expired: the till may still take the money for a bill that
+     * was already sent to the kitchen, but not for a new one (draft/open would start new work).
+     */
+    lapsedFinish?: boolean;
+    /** The licence behind lapsedFinish, so the 402 names the real reason (expired vs blocked). */
+    licence?: Pick<RequestLicence, 'state' | 'reason'>;
   }) {
     // Idempotency short-circuit: a redelivered/retried capture with the same
     // client id must resolve to exactly one payment — but ONLY if that
@@ -263,6 +272,14 @@ export class PaymentService {
     // plaćanja za lokaciju drugog tenanta).
     await this.assertLocationBelongsToTenant(this.db, data.locationId, data.tenantId);
     const order = await this.ensureOrder(data.orderId, data.tenantId);
+    // 'open' is an existing bill whose items were not sent (e.g. drinks only): it may be paid and
+    // closed, but not sent to the kitchen. 'draft' is a bill not yet started and stays locked.
+    if (
+      data.lapsedFinish &&
+      !['open', 'sent', 'in_progress', 'ready', 'served'].includes(order.status)
+    ) {
+      throw licenceRefusal(data.licence ?? { state: 'EXPIRED', reason: 'expired' });
+    }
     if (data.paymentMethodId) {
       // paymentMethodId comes from the body: verify the owner before writing it.
       const [method] = await this.db

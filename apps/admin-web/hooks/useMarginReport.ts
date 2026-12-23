@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
+import { licenceErrorText } from '@/lib/licenceError';
 import { cogsErrorMessage, parseCogsReport } from '@/lib/cogs';
 import type { CogsGroupBy, CogsReportDto, CogsReportState } from '@/types/cogs';
 
@@ -32,7 +33,10 @@ export function useCogsReport(params: CogsReportParams): CogsReportState {
   if (query.isError) {
     return {
       status: 'error',
-      message: cogsErrorMessage((query.error as { status?: number }).status),
+      message: licenceErrorText(
+        query.error,
+        cogsErrorMessage((query.error as { status?: number }).status)
+      ),
     };
   }
   if (query.data) return { status: 'ready', report: query.data };

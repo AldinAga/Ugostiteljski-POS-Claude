@@ -757,7 +757,7 @@ describe('fiscal till flows (gateway)', () => {
       expect(index?.sql).toContain('tenant_id, location_id, created_at');
       expect(
         (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
-      ).toBe(28);
+      ).toBe(30);
       db.close();
     });
   });
@@ -952,7 +952,17 @@ describe('fiscal till flows (gateway)', () => {
       });
       expect(
         (db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v
-      ).toBe(28);
+      ).toBe(30);
+      // The v29 KDS tables must also arrive on a database that only had v24.
+      const tables = (
+        db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
+          name: string;
+        }>
+      ).map((t) => t.name);
+      expect(tables).toEqual(expect.arrayContaining(['local_kds_items', 'kds_bump_log']));
+      expect(db.prepare("SELECT id FROM fiscal_documents WHERE id = 'old-1'").get()).toEqual({
+        id: 'old-1',
+      });
       expect(() => runMigrations(db)).not.toThrow();
       db.close();
     });

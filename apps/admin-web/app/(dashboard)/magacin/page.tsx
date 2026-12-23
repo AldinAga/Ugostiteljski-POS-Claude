@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useMemo, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useWarehouses,
@@ -107,7 +108,7 @@ export default function MagacinPage() {
           warehouses={warehouses}
           products={products}
           productsLoading={productsQuery.isLoading}
-          productsError={productsQuery.isError}
+          productsError={productsQuery.isError ? (productsQuery.error ?? new Error()) : null}
         />
       )}
       {tab === 'movements' && (
@@ -272,9 +273,11 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
             Učitavanje…
           </p>
         ) : warehousesQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
-            Nije moguće učitati skladišta.
-          </p>
+          <QueryErrorNotice error={warehousesQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+              Nije moguće učitati skladišta.
+            </p>
+          </QueryErrorNotice>
         ) : warehouses.length === 0 ? (
           <p role="status" className={`p-6 ${stateClass}`}>
             Nema skladišta. Kreirajte prvo.
@@ -555,9 +558,11 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
             Učitavanje…
           </p>
         ) : suppliersQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
-            Nije moguće učitati dobavljače.
-          </p>
+          <QueryErrorNotice error={suppliersQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+              Nije moguće učitati dobavljače.
+            </p>
+          </QueryErrorNotice>
         ) : suppliers.length === 0 ? (
           <p role="status" className={`p-6 ${stateClass}`}>
             Nema dobavljača. Kreirajte prvog.
@@ -666,7 +671,7 @@ function ProductsTab({
   warehouses: Warehouse[];
   products: InventoryProduct[];
   productsLoading: boolean;
-  productsError: boolean;
+  productsError: Error | null;
 }) {
   const canCreate = usePermission(PERMISSIONS.INVENTORY_ITEM_CREATE);
   const canUpdate = usePermission(PERMISSIONS.INVENTORY_ITEM_UPDATE);
@@ -915,9 +920,11 @@ function ProductsTab({
             Učitavanje…
           </p>
         ) : productsError ? (
-          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
-            Nije moguće učitati artikle.
-          </p>
+          <QueryErrorNotice error={productsError}>
+            <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+              Nije moguće učitati artikle.
+            </p>
+          </QueryErrorNotice>
         ) : products.length === 0 ? (
           <p role="status" className={`p-6 ${stateClass}`}>
             Nema artikala. Kreirajte prvi.
@@ -1410,9 +1417,11 @@ function MovementsTab({
             Učitavanje…
           </p>
         ) : movementsQuery.isError ? (
-          <p role="alert" className="py-6 text-center text-red-700 dark:text-red-400">
-            Nije moguće učitati promet zaliha.
-          </p>
+          <QueryErrorNotice error={movementsQuery.error}>
+            <p role="alert" className="py-6 text-center text-red-700 dark:text-red-400">
+              Nije moguće učitati promet zaliha.
+            </p>
+          </QueryErrorNotice>
         ) : movements.length === 0 ? (
           <p role="status" className={`py-6 ${stateClass}`}>
             Nema zabeleženog prometa.

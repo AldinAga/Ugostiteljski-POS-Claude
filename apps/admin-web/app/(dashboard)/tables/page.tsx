@@ -1,4 +1,5 @@
 'use client';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 
 import {
   FormEvent,
@@ -129,11 +130,13 @@ export default function TablesLayoutPage() {
       </div>
 
       {(locationsQuery.isError || areasQuery.isError) && (
-        <p role="alert" className="py-8 text-center text-red-700 dark:text-red-400">
-          {locationsQuery.isError
-            ? 'Nije moguće učitati lokacije.'
-            : 'Nije moguće učitati prostorije.'}
-        </p>
+        <QueryErrorNotice error={locationsQuery.error ?? areasQuery.error}>
+          <p role="alert" className="py-8 text-center text-red-700 dark:text-red-400">
+            {locationsQuery.isError
+              ? 'Nije moguće učitati lokacije.'
+              : 'Nije moguće učitati prostorije.'}
+          </p>
+        </QueryErrorNotice>
       )}
       {tablesQuery.isLoading && (
         <p role="status" className="py-8 text-center text-gray-500 dark:text-gray-400">
@@ -141,9 +144,11 @@ export default function TablesLayoutPage() {
         </p>
       )}
       {tablesQuery.isError && (
-        <p role="alert" className="py-8 text-center text-red-700 dark:text-red-400">
-          Nije moguće učitati stolove.
-        </p>
+        <QueryErrorNotice error={tablesQuery.error}>
+          <p role="alert" className="py-8 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati stolove.
+          </p>
+        </QueryErrorNotice>
       )}
 
       {activeAreaId && !tablesQuery.isLoading && !tablesQuery.isError && (

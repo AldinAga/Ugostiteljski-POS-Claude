@@ -1,7 +1,11 @@
 import { useRef, useState } from 'react';
 import { TouchButton } from '@/components';
 import { issueAdvance, type FiscalComplianceMode, type PaymentType } from '@/services/fiscal';
-import { resolveFiscalUiOutcome, type FiscalUiOutcome } from '@/services/fiscalComplianceUi';
+import {
+  resolveFiscalUiOutcome,
+  resolveFiscalUiOutcomeForError,
+  type FiscalUiOutcome,
+} from '@/services/fiscalComplianceUi';
 import { config } from '@/utils/config';
 import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
@@ -16,6 +20,10 @@ interface AdvanceDialogProps {
   employeeId: string | undefined;
   /** Set when an earlier attempt ended unknown: the SAME key and amount are re-sent. */
   initial?: AdvanceDraft;
+  /** The key to keep: called with the draft BEFORE each request is sent. The owner persists it. */
+  onDraft(draft: AdvanceDraft): void;
+  /** A definitive answer arrived (or the cashier discarded the attempt): free exactly this key. */
+  onRelease(key: string): void;
   /** A draft is returned only while the outcome is unknown; null once it is definitive. */
   onClose(unresolved: AdvanceDraft | null): void;
 }
@@ -46,6 +54,8 @@ export function AdvanceDialog({
   locationId,
   employeeId,
   initial,
+  onDraft,
+  onRelease,
   onClose,
 }: AdvanceDialogProps) {
   const issue = useSingleFlight();
@@ -61,10 +71,16 @@ export function AdvanceDialog({
   // also after closing and reopening -- cannot become a second advance.
   const [advanceKey] = useState(() => initial?.key ?? crypto.randomUUID());
   const resuming = !!initial && !attempted;
+  // True once any request with this key ended unknown (or the dialog resumed one that did).
+  const everUnknown = useRef(!!initial);
 
   const amountMinor = parseAmountMinor(amountText);
-  const close = () =>
-    onClose(outcome?.kind === 'unknown' ? { key: advanceKey, amountText, paymentType } : null);
+  // The key is kept while the advance is unresolved: an unknown outcome, or a resumed draft the
+  // cashier has not sent yet (closing that one with "Odustani" must not throw the key away, the
+  // earlier request may have been issued). Only a definitive answer, or a fresh dialog nothing was
+  // sent from, releases it.
+  const unresolved = outcome ? outcome.kind === 'unknown' : resuming;
+  const close = () => onClose(unresolved ? { key: advanceKey, amountText, paymentType } : null);
 
   async function handleIssue() {
     if (amountMinor === null || (attempted && outcome?.kind !== 'unknown')) return;
@@ -74,6 +90,10 @@ export function AdvanceDialog({
       setRetry(null);
       const controller = new AbortController();
       abortRef.current = controller;
+      // Stored BEFORE the request leaves: a reload, back or sign-out while it is in flight must
+      // still find the key, because that request may be issued without the till ever hearing.
+      onDraft({ key: advanceKey, amountText, paymentType });
+      let result: FiscalUiOutcome;
       try {
         const { document } = await issueAdvance({
           advanceKey,
@@ -90,15 +110,34 @@ export function AdvanceDialog({
             onResend: () => setRetry((r) => (r ? { ...r, cancellable: false } : r)),
           },
         });
-        setOutcome(resolveFiscalUiOutcome(mode, document, 'advance'));
+        result = resolveFiscalUiOutcome(mode, document, 'advance');
       } catch (error) {
         // A cancelled wait is an unknown outcome like any failed call: the same key can be sent again.
-        setOutcome(outcomeFromError(error, mode, 'advance'));
+        result = outcomeFromError(error, mode, 'advance');
+        // A refusal (401, 423, ...) of THIS request says nothing about an earlier unconfirmed one
+        // with the same key, which may have been issued: it stays unknown, never "Nije izdato".
+        if (everUnknown.current && result.kind === 'not-issued') {
+          result = resolveFiscalUiOutcomeForError(mode, 'advance');
+        }
       } finally {
         abortRef.current = null;
         setRetry(null);
       }
+      if (result.kind === 'unknown') everUnknown.current = true;
+      // Only a definitive answer releases the stored key.
+      else onRelease(advanceKey);
+      setOutcome(result);
     });
+  }
+
+  // The only way to give up an unconfirmed advance: a refusal never frees the key (the earlier
+  // request may be issued), so a draft the gateway keeps refusing needs the cashier's decision,
+  // made after looking at the receipt list.
+  const [discarding, setDiscarding] = useState(false);
+  const canDiscard = (resuming || outcome?.kind === 'unknown') && !issue.busy;
+  function discard() {
+    onRelease(advanceKey);
+    onClose(null);
   }
 
   const cancelWait = () => abortRef.current?.abort();
@@ -157,38 +196,61 @@ export function AdvanceDialog({
           )}
           {issue.busy && <p role="status">Fiskalizacija avansa…{retry ? ` ${retry.text}` : ''}</p>}
           {outcome && <OutcomeNotice outcome={outcome} />}
-        </div>
-        <div className="modal-actions item-dialog-actions">
-          {issue.busy && retry?.cancellable ? (
-            <TouchButton variant="secondary" size="lg" onClick={cancelWait}>
-              Otkaži
-            </TouchButton>
-          ) : (
-            <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={close}>
-              {attempted ? 'Zatvori' : 'Odustani'}
-            </TouchButton>
-          )}
-          {!attempted && !confirming && !resuming && (
-            <TouchButton
-              variant="primary"
-              size="lg"
-              disabled={amountMinor === null}
-              onClick={() => setConfirming(true)}
-            >
-              Dalje
-            </TouchButton>
-          )}
-          {((!attempted && confirming) || resuming || outcome?.kind === 'unknown') && (
-            <TouchButton
-              variant="primary"
-              size="lg"
-              disabled={issue.busy}
-              onClick={() => void handleIssue()}
-            >
-              {resuming || outcome?.kind === 'unknown' ? 'Pokušaj ponovo' : 'Izdaj avans'}
-            </TouchButton>
+          {discarding && (
+            <div className="banner banner--warning" role="alert">
+              Da li ste u „Nedavni računi“ proverili da ovaj avans (
+              {formatMinor(amountMinor ?? 0, currency)}) nije izdat? Ako odbacite pokušaj, sledeći
+              avans se šalje kao nov, a ovaj bi mogao ostati izdat.
+            </div>
           )}
         </div>
+        {discarding ? (
+          <div className="modal-actions item-dialog-actions">
+            <TouchButton variant="secondary" size="lg" onClick={() => setDiscarding(false)}>
+              Nazad
+            </TouchButton>
+            <TouchButton variant="danger" size="lg" onClick={discard}>
+              Da, odbaci pokušaj
+            </TouchButton>
+          </div>
+        ) : (
+          <div className="modal-actions item-dialog-actions">
+            {issue.busy && retry?.cancellable ? (
+              <TouchButton variant="secondary" size="lg" onClick={cancelWait}>
+                Otkaži
+              </TouchButton>
+            ) : (
+              <TouchButton variant="secondary" size="lg" disabled={issue.busy} onClick={close}>
+                {attempted ? 'Zatvori' : 'Odustani'}
+              </TouchButton>
+            )}
+            {!attempted && !confirming && !resuming && (
+              <TouchButton
+                variant="primary"
+                size="lg"
+                disabled={amountMinor === null}
+                onClick={() => setConfirming(true)}
+              >
+                Dalje
+              </TouchButton>
+            )}
+            {((!attempted && confirming) || resuming || outcome?.kind === 'unknown') && (
+              <TouchButton
+                variant="primary"
+                size="lg"
+                disabled={issue.busy}
+                onClick={() => void handleIssue()}
+              >
+                {resuming || outcome?.kind === 'unknown' ? 'Pokušaj ponovo' : 'Izdaj avans'}
+              </TouchButton>
+            )}
+            {canDiscard && (
+              <TouchButton variant="secondary" size="lg" onClick={() => setDiscarding(true)}>
+                Odbaci pokušaj
+              </TouchButton>
+            )}
+          </div>
+        )}
       </div>
     </DialogShell>
   );

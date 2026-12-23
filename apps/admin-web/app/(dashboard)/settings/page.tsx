@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useMemo, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useTenant,
@@ -105,10 +106,12 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
           Učitavanje…
         </p>
       ) : tenantQuery.isError ? (
-        <p role="alert" className="py-4 text-center text-red-600 dark:text-red-400">
-          Nije moguće učitati podatke o organizaciji
-          {tenantQuery.error instanceof Error ? `: ${tenantQuery.error.message}` : '.'}
-        </p>
+        <QueryErrorNotice error={tenantQuery.error}>
+          <p role="alert" className="py-4 text-center text-red-600 dark:text-red-400">
+            Nije moguće učitati podatke o organizaciji
+            {tenantQuery.error instanceof Error ? `: ${tenantQuery.error.message}` : '.'}
+          </p>
+        </QueryErrorNotice>
       ) : !tenant ? (
         <p className="py-4 text-center text-gray-500 dark:text-gray-400">
           Nema podataka o organizaciji.
@@ -435,6 +438,12 @@ function DeliverySettingsSection() {
         <p role="status" className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
           Učitavanje…
         </p>
+      ) : locationsQuery.isError ? (
+        <QueryErrorNotice error={locationsQuery.error} className="py-4 text-center text-sm">
+          <p role="alert" className="py-4 text-center text-sm text-red-700 dark:text-red-400">
+            Nije moguće učitati lokacije.
+          </p>
+        </QueryErrorNotice>
       ) : !activeLocationId ? (
         <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">Nema lokacija.</p>
       ) : (
@@ -712,6 +721,12 @@ function WebhookEndpointsSection() {
         <p role="status" className="py-4 text-sm text-gray-500 dark:text-gray-400">
           Učitavanje…
         </p>
+      ) : endpointsQuery.isError ? (
+        <QueryErrorNotice error={endpointsQuery.error} className="py-4 text-sm">
+          <p role="alert" className="py-4 text-sm text-red-700 dark:text-red-400">
+            Nije moguće učitati endpoint-e.
+          </p>
+        </QueryErrorNotice>
       ) : endpoints.length === 0 ? (
         <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">Nema podešenih endpoint-a.</p>
       ) : (

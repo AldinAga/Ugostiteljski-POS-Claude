@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import Link from 'next/link';
 import {
   Check,
@@ -444,6 +445,12 @@ export default function ConnectRestaurantPage() {
               <p className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Učitavam lokacije…
               </p>
+            ) : locationsQuery.isError ? (
+              <QueryErrorNotice error={locationsQuery.error}>
+                <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+                  Nije moguće učitati lokacije.
+                </p>
+              </QueryErrorNotice>
             ) : locations.length === 0 ? (
               <p className="text-sm text-gray-600 dark:text-gray-300">
                 Još nema aktivnih lokacija.{' '}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { ChefHat, Inbox, Loader2, Monitor, TriangleAlert } from 'lucide-react';
 import { useApproveTerminalRequest, useRejectTerminalRequest, useTerminalRequests } from '@/hooks';
 import { QrCode } from '@/components/QrCode';
@@ -100,12 +101,14 @@ export function PendingDevices({
       )}
 
       {requestsQuery.isError && (
-        <p
-          role="alert"
-          className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
-        >
-          Lista uređaja koji čekaju nije dostupna. Pokušavam ponovo…
-        </p>
+        <QueryErrorNotice error={requestsQuery.error}>
+          <p
+            role="alert"
+            className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+          >
+            Lista uređaja koji čekaju nije dostupna. Pokušavam ponovo…
+          </p>
+        </QueryErrorNotice>
       )}
 
       {requests === undefined ? (
