@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { dismissBanner } from '@/lib/licenceBannerDismiss';
 
 vi.mock('@/lib/licenceStatusFlag', () => ({ LICENCE_STATUS_ENABLED: true }));
 const licenceQuery = vi.fn();
@@ -36,7 +37,10 @@ const ok = (d: unknown, dataUpdatedAt: number) => ({
   dataUpdatedAt,
 });
 
-beforeEach(() => licenceQuery.mockReset());
+beforeEach(() => {
+  licenceQuery.mockReset();
+  sessionStorage.clear();
+});
 
 describe('Licenca screen extras', () => {
   it('shows the time of the last successful check', () => {
@@ -95,6 +99,41 @@ describe('Licenca screen extras', () => {
     expect(announced.filter((el) => text.test(el.textContent ?? ''))).toHaveLength(0);
     // The text is still on screen for sighted users.
     expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+  });
+
+  describe('card copy of the warning follows the strip', () => {
+    const threeDays = () =>
+      data({ currentPeriodEnd: new Date(Date.now() + 3 * 86_400_000).toISOString() });
+    const cardCopy = () => screen.getByText(/Licenca ističe za 3 dana/).closest('p')!;
+
+    it('strip on screen: the card copy is hidden from assistive tech', () => {
+      licenceQuery.mockReturnValue(ok(threeDays(), Date.now()));
+      render(<SubscriptionPage />);
+      expect(cardCopy().getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it('strip closed: the card copy is the only one left and is exposed', () => {
+      sessionStorage.setItem('licence-banner-dismissed:d7', '1');
+      licenceQuery.mockReturnValue(ok(threeDays(), Date.now()));
+      render(<SubscriptionPage />);
+      expect(cardCopy().hasAttribute('aria-hidden')).toBe(false);
+    });
+
+    it('closing the strip while the page is open exposes the card copy at once', () => {
+      licenceQuery.mockReturnValue(ok(threeDays(), Date.now()));
+      render(<SubscriptionPage />);
+      expect(cardCopy().getAttribute('aria-hidden')).toBe('true');
+      act(() => dismissBanner('d7'));
+      expect(cardCopy().hasAttribute('aria-hidden')).toBe(false);
+    });
+
+    it('a strip that cannot be closed (expiry) keeps the card copy hidden', () => {
+      sessionStorage.setItem('licence-banner-dismissed:expired', '1');
+      licenceQuery.mockReturnValue(ok(data({ state: 'EXPIRED', reason: 'expired' }), Date.now()));
+      render(<SubscriptionPage />);
+      const p = screen.getByText(/Licenca je istekla\. Izmene/).closest('p')!;
+      expect(p.getAttribute('aria-hidden')).toBe('true');
+    });
   });
 
   it('the card dates are Belgrade days (23:30 UTC is already the next day)', () => {
