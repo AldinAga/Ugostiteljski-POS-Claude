@@ -73,7 +73,7 @@ export function PermissionRequired({
         lokala.
       </p>
       {permissionsError && (
-        <p className="mt-2 text-sm text-red-600">
+        <p className="mt-2 text-sm text-red-600 dark:text-red-400">
           Ovlašćenja nije bilo moguće učitati: {permissionsError}
         </p>
       )}

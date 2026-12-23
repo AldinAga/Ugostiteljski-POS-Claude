@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useMemo, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useCreateInventoryProduct,
@@ -218,9 +219,11 @@ export default function ItemsPage() {
             Učitavanje…
           </p>
         ) : productsQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
-            Nije moguće učitati artikle.
-          </p>
+          <QueryErrorNotice error={productsQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati artikle.
+            </p>
+          </QueryErrorNotice>
         ) : products.length === 0 ? (
           <p className="p-6 text-center text-gray-500 dark:text-gray-400">
             Nema artikala. Dodajte prvi artikal.
@@ -230,14 +233,28 @@ export default function ItemsPage() {
             <caption className="sr-only">Popis artikala</caption>
             <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
               <tr>
-                <th className="px-4 py-3">Naziv</th>
-                <th className="px-4 py-3">SKU</th>
-                <th className="px-4 py-3">Kategorija</th>
-                <th className="px-4 py-3">JM</th>
-                <th className="px-4 py-3">Nabavna</th>
-                <th className="px-4 py-3">Min. zaliha</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">
+                <th scope="col" className="px-4 py-3">
+                  Naziv
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  SKU
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Kategorija
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  JM
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Nabavna
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Min. zaliha
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Status
+                </th>
+                <th scope="col" className="px-4 py-3">
                   <span className="sr-only">Radnje</span>
                 </th>
               </tr>

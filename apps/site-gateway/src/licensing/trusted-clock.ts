@@ -10,6 +10,31 @@ const FLOOR_KEY = 'last_trusted_central_time';
  */
 const ROLLBACK_SLACK_MS = 60 * 60 * 1000;
 
+/** How far past the wall clock a till-reported event time may lie (two boxes' clocks drift). */
+export const OCCURRED_AT_TOLERANCE_MS = 5 * 60 * 1000;
+
+/**
+ * Bounds the time a till says an event happened. Never later than the gateway's wall clock plus
+ * the tolerance, and never earlier than the trusted floor (the last time Centralni admin or the
+ * cloud vouched for): a till with its clock wrong cannot date an event in the future, or before
+ * the licence existed. A missing, non-finite or negative `occurredAtMs` means "now" (the wall
+ * clock, still raised to the floor); a missing or non-finite floor leaves no lower bound.
+ * Pure on purpose: it reads no clock of its own and nothing else (licence expiry, hard lock,
+ * assertions) depends on it. `nowWallMs` must be a finite number.
+ */
+export function clampOccurredAt(
+  occurredAtMs: number | null | undefined,
+  nowWallMs: number,
+  floorMs?: number | null,
+  toleranceMs: number = OCCURRED_AT_TOLERANCE_MS
+): number {
+  const floor = typeof floorMs === 'number' && Number.isFinite(floorMs) ? floorMs : -Infinity;
+  const usable =
+    typeof occurredAtMs === 'number' && Number.isFinite(occurredAtMs) && occurredAtMs >= 0;
+  const capped = usable ? Math.min(occurredAtMs, nowWallMs + toleranceMs) : nowWallMs;
+  return Math.max(capped, floor);
+}
+
 export interface TrustedClockOptions {
   /** The licence verifier's persisted memory: its lastServerTime and maxIssuedAt are trusted. */
   memory?: () => VerifierMemory | null;
@@ -72,6 +97,16 @@ export class TrustedClock {
       .filter((c) => !Number.isNaN(c.ms));
     if (candidates.length === 0) return null;
     return candidates.reduce((a, b) => (b.ms > a.ms ? b : a)).v;
+  }
+
+  /**
+   * The floor alone, in ms, or null before anything was ever trusted. Never mixed with the wall
+   * clock: pass this (not getTrustedNow) as the `floorMs` of clampOccurredAt, otherwise every
+   * earlier event time would be lifted to the wall clock.
+   */
+  getFloorMs(): number | null {
+    const floor = this.getLastTrustedTime();
+    return floor ? Date.parse(floor) : null;
   }
 
   /** max(local clock, trusted floor). */

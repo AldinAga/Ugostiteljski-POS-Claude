@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { formatMinor } from '@/utils/money';
@@ -13,7 +13,8 @@ vi.mock('@/api/client', () => ({ apiClient: cloud }));
 vi.mock('@/services/print', () => ({ printReceipt }));
 
 import { PaymentPage } from './PaymentPage';
-import { useAuthStore, useCartStore } from '@/stores';
+import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
+import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import { __resetCashSessionCacheForTests } from '@/features/payment/useOpenCashSession';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
 
@@ -783,6 +784,318 @@ describe('PaymentPage — several payments on one bill', () => {
     await click(button('Kartica'));
     await click(button('Plaćeno na terminalu'));
     expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(1);
+  });
+
+  // Leaving the screen while the till waits on the gateway's 503 LockStateUnknown must end the
+  // wait and must not schedule the 8 s auto-continue (reset() + navigate would pull the cashier
+  // out of wherever they went).
+  describe('leaving the screen during fiscal issuance', () => {
+    const unknown503 = () =>
+      Object.assign(new Error('503'), {
+        isAxiosError: true,
+        response: { status: 503, data: { error: 'LockStateUnknown', retryAfter: 5 } },
+      });
+    const fiscalCalls = () => gateway.post.mock.calls.filter((c) => c[0] === '/fiscal/invoices');
+
+    async function closeBillWithCard() {
+      await renderPage();
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Fiscal answers in order; the last one repeats. A function answer may return a pending promise. */
+    function fiscalAnswers(...answers: Array<() => unknown>) {
+      const original = gateway.post.getMockImplementation()!;
+      let n = 0;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url !== '/fiscal/invoices') return original(url, body);
+        const answer = answers[Math.min(n++, answers.length - 1)];
+        return answer();
+      });
+    }
+    const ok = () => ({
+      document: { id: 'doc-1', status: 'succeeded', invoice_number: 'INV-1' },
+    });
+
+    function requireFiscal() {
+      const original = gateway.get.getMockImplementation()!;
+      gateway.get.mockImplementation(async (url: string) =>
+        url === '/fiscal/profiles'
+          ? { profiles: [], effectiveComplianceMode: 'required' }
+          : original(url)
+      );
+    }
+
+    it('an unmount mid-wait does NOT stop the attempts (the sale is paid and needs its receipt)', async () => {
+      vi.useFakeTimers();
+      fiscalAnswers(
+        () => {
+          throw unknown503();
+        },
+        () => ok()
+      );
+      await closeBillWithCard();
+      expect(fiscalCalls()).toHaveLength(1);
+
+      await act(async () => root.unmount());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      // The second try went out although the screen is gone, and it was not cancelled.
+      expect(fiscalCalls()).toHaveLength(2);
+      // ... and the finished receipt did not schedule the auto-continue.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+    });
+
+    it('Otkaži during the wait stops the retries and lets the cashier retry by hand', async () => {
+      vi.useFakeTimers();
+      requireFiscal();
+      fiscalAnswers(() => {
+        throw unknown503();
+      });
+      await closeBillWithCard();
+      expect(host.textContent).toContain('Pokušavam ponovo 1/3');
+
+      await click(button('Otkaži'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(fiscalCalls()).toHaveLength(1);
+      expect(host.textContent).not.toContain('Pokušavam ponovo');
+      expect(button('Pokušaj ponovo (fiskalizacija)')).toBeTruthy();
+      // The keyboard lands on the retry action once the progress block (and Otkaži) is gone.
+      expect(document.activeElement).toBe(button('Pokušaj ponovo (fiskalizacija)'));
+    });
+
+    it('in optional mode a cancelled wait still offers the retry and does not move on by itself', async () => {
+      vi.useFakeTimers();
+      fiscalAnswers(() => {
+        throw unknown503();
+      });
+      await closeBillWithCard(); // compliance mode is 'optional' here
+      await click(button('Otkaži'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(button('Pokušaj ponovo (fiskalizacija)')).toBeTruthy();
+      expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+    });
+
+    it('a sale whose receipt fails after the screen was left leaves a warning behind', async () => {
+      vi.useFakeTimers();
+      useUnfiscalizedStore.setState({ sales: [] });
+      fiscalAnswers(() => {
+        throw unknown503();
+      });
+      await closeBillWithCard();
+      await act(async () => root.unmount());
+      // Still trying: the trace already exists (written before the first request), unconfirmed.
+      expect(useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual([ORDER_ID]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(fiscalCalls()).toHaveLength(4);
+      expect(useUnfiscalizedStore.getState().sales.map((s) => s.orderId)).toEqual([ORDER_ID]);
+    });
+
+    it('a reload in the middle of fiscalization still leaves a trace (written before the request)', async () => {
+      useUnfiscalizedStore.setState({ sales: [] });
+      fiscalAnswers(() => new Promise(() => {}) as never); // the request never answers
+      await closeBillWithCard();
+      const stored = JSON.parse(localStorage.getItem('pos.unfiscalized.sales') ?? '[]');
+      expect(stored.map((s: { orderId: string }) => s.orderId)).toEqual([ORDER_ID]);
+      expect(stored[0].tenantId).toBeDefined();
+    });
+
+    it('a receipt that succeeds clears an earlier warning for the same sale', async () => {
+      useUnfiscalizedStore.setState({ sales: [{ orderId: ORDER_ID, message: 'stara' }] });
+      await closeBillWithCard(); // the default gateway answer is a succeeded document
+      expect(useUnfiscalizedStore.getState().sales).toEqual([]);
+    });
+
+    it('the warning names the table, amount and location', async () => {
+      vi.useFakeTimers();
+      useUnfiscalizedStore.setState({ sales: [] });
+      const venueTable = (id: string, number: number) =>
+        ({
+          id,
+          areaId: 'a1',
+          number,
+          name: null,
+          capacity: 4,
+          status: 'occupied',
+          position: {},
+        }) as never;
+      useTablesStore.setState({ tables: [venueTable('t7', 7), venueTable('t8', 8)] });
+      useCartStore.setState({ tableId: 't7' });
+      fiscalAnswers(() => {
+        throw unknown503();
+      });
+      await closeBillWithCard();
+      await act(async () => root.unmount());
+      // The cashier went back and opened another table while the receipt was still being retried:
+      // the warning must still name the table that was PAID, not the one now in the cart.
+      useCartStore.setState({ tableId: 't8' });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(useUnfiscalizedStore.getState().sales[0]).toMatchObject({
+        orderId: ORDER_ID,
+        totalMinor: 10000,
+        currency: 'RSD',
+        locationId: LOCATION_ID,
+        tableLabel: 'Sto 7',
+      });
+    });
+
+    it('a receipt that succeeds after the screen was left leaves no warning', async () => {
+      vi.useFakeTimers();
+      useUnfiscalizedStore.setState({ sales: [] });
+      fiscalAnswers(
+        () => {
+          throw unknown503();
+        },
+        () => ok()
+      );
+      await closeBillWithCard();
+      await act(async () => root.unmount());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(fiscalCalls()).toHaveLength(2);
+      expect(useUnfiscalizedStore.getState().sales).toEqual([]);
+    });
+
+    it('offers no Otkaži once the next request is on its way, but keeps the progress text', async () => {
+      vi.useFakeTimers();
+      fiscalAnswers(
+        () => {
+          throw unknown503();
+        },
+        () => new Promise(() => {})
+      );
+      await closeBillWithCard();
+      expect(button('Otkaži')).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(fiscalCalls()).toHaveLength(2);
+      expect(host.textContent).toContain('Pokušavam ponovo 1/3');
+      expect([...host.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(
+        'Otkaži'
+      );
+    });
+
+    it('the manual retry shows its own progress and Otkaži, and hides the old failure text', async () => {
+      vi.useFakeTimers();
+      requireFiscal();
+      fiscalAnswers(
+        () => {
+          throw Object.assign(new Error('500'), { response: { status: 500, data: {} } });
+        },
+        () => {
+          throw unknown503();
+        }
+      );
+      await closeBillWithCard();
+      expect(button('Pokušaj ponovo (fiskalizacija)')).toBeTruthy();
+
+      await click(button('Pokušaj ponovo (fiskalizacija)'));
+      expect(host.textContent).toContain('Pokušavam ponovo 1/3');
+      expect(button('Otkaži')).toBeTruthy();
+      expect(host.querySelector('.banner--error')).toBeNull();
+      // While a manual try runs, "continue without a receipt" is off: the request on its way may
+      // still issue it, and a supervisor skip now invites a second receipt by hand.
+      expect(button('Nastavi bez fiskalizacije (supervizor)').disabled).toBe(true);
+
+      await click(button('Otkaži'));
+      expect(fiscalCalls()).toHaveLength(2);
+      expect(button('Pokušaj ponovo (fiskalizacija)')).toBeTruthy();
+    });
+
+    it('a manual retry that finishes after the screen was left does not auto-continue', async () => {
+      vi.useFakeTimers();
+      requireFiscal();
+      let finish!: () => void;
+      fiscalAnswers(
+        () => {
+          throw Object.assign(new Error('500'), { response: { status: 500, data: {} } });
+        },
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(ok());
+          })
+      );
+      await closeBillWithCard();
+      await click(button('Pokušaj ponovo (fiskalizacija)'));
+
+      await act(async () => root.unmount());
+      await act(async () => {
+        finish();
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+    });
+
+    it('still auto-continues under StrictMode (the cleanup/remount must reset the flag)', async () => {
+      vi.useFakeTimers();
+      fiscalAnswers(() => ok());
+      await act(async () => {
+        root.render(
+          <StrictMode>
+            <MemoryRouter initialEntries={['/payment']}>
+              <PaymentPage />
+            </MemoryRouter>
+          </StrictMode>
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+      expect(host.textContent).toContain('Broj računa: INV-1.');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(useCartStore.getState().orderId).toBeNull();
+    });
+
+    it('does not auto-continue after a screen that was left while the receipt was in flight', async () => {
+      vi.useFakeTimers();
+      let finish!: () => void;
+      const original = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        }
+        return original(url, body);
+      });
+      await closeBillWithCard();
+      expect(fiscalCalls()).toHaveLength(1);
+
+      await act(async () => root.unmount());
+      await act(async () => {
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // 8 s is the auto-continue delay; well past it, reset() must not have run.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+    });
   });
 
   // Final review C1 defence: the fiscal receipt is built from the cart's item lines and the

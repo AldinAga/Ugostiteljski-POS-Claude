@@ -18,7 +18,7 @@
 import { isOfflineError } from './freshness';
 import { classifyApiError } from '../api/apiErrors';
 import { licenceLockCode } from '../licence/licenceLock';
-import { isSnapshotExpired, readSnapshot, writeSnapshot } from './snapshotCache';
+import { isSnapshotExpired, readSnapshot, snapshotWipeEpoch, writeSnapshot } from './snapshotCache';
 
 /**
  * Decides which in-flight request is allowed to write to the screen.
@@ -108,6 +108,7 @@ export async function runResource<T>({
   now = Date.now,
 }: RunResourceOptions<T>): Promise<void> {
   const ticket = gate.begin();
+  const epoch = snapshotWipeEpoch();
   if (mode === 'refresh') sink.setRefreshing(true);
 
   try {
@@ -117,7 +118,9 @@ export async function runResource<T>({
     // correct and useful — it is the right answer for its own key, and the
     // user may well switch that filter back. Only an unmounted screen skips
     // the write, so a popped screen touches nothing at all.
-    if (gate.isOpen) writeSnapshot(key, result, at);
+    // A sign-out wipe since this request began means the response belongs to a
+    // session that no longer exists: do not resurrect it on disk.
+    if (gate.isOpen && epoch === snapshotWipeEpoch()) writeSnapshot(key, result, at);
     if (!gate.canCommit(ticket)) return;
     sink.setData(result);
     sink.setLastUpdatedAt(at);

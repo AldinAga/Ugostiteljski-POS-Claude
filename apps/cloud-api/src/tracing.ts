@@ -55,11 +55,10 @@ if (otlpEndpoint) {
 
   otelSdk.start();
 
-  const shutdown = () => {
-    otelSdk?.shutdown().catch((err) => {
-      console.error('Error shutting down OpenTelemetry SDK', err);
-    });
-  };
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  // No signal handlers here: main.ts installs the one shutdown path (graceful-shutdown.ts), which
+  // calls shutdownTracing() after the app has closed so the last spans are flushed before exit.
+}
+
+export async function shutdownTracing(): Promise<void> {
+  await otelSdk?.shutdown();
 }

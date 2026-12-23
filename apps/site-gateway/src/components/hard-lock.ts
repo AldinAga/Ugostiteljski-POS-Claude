@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
-import type { Config } from '../config/index.js';
+import { DEFAULT_HARD_LOCK_ACTIONS, type Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 
@@ -36,6 +36,13 @@ export interface HardLockState {
   allowlistedActions: string[];
   licence?: LicenceSnapshot;
   clockTamperSuspected?: boolean;
+  /**
+   * True only for a plain term expiry (ENTITLEMENT_EXPIRED under an active, trial or past_due
+   * subscription). A cancelled subscription also carries ENTITLEMENT_EXPIRED as its reasonCode, so
+   * a consumer that keeps something open after a REAL expiry must read this, not the code. Absent
+   * means false: consumers fail closed.
+   */
+  plainExpiry?: boolean;
 }
 
 /** What the hard lock reads: the licence, verified offline on every evaluation. */
@@ -181,19 +188,17 @@ export function isHardLockOwnedKey(key: string): boolean {
   return key === LOCKED_AT_KEY || key === LAST_UNLOCKED_KEY;
 }
 
-const DEFAULT_ALLOWLIST = [
-  'close_order',
-  'print_receipt',
-  'login',
-  'logout',
-  'refresh_entitlement',
-  'subscription_status',
-  'health',
-];
+export const DEFAULT_ALLOWLIST = DEFAULT_HARD_LOCK_ACTIONS.split(',');
 
 /**
  * The allow-list from ENTITLEMENT_HARD_LOCK_ACTIONS. Also the licence resolver's safe-mode set:
  * what must keep working when locked is a legal/operational list, the same either way.
+ *
+ * `kds_bump` (the kitchen finishing an item that already exists after a real expiry) is a
+ * default like the others. An EXPLICIT list is the operator's decision and is never widened here:
+ * one that leaves out kds_bump gives 423 on the kitchen's bump under a real expiry (the board is
+ * read through its own licence gate and stays readable). That is deliberate and pinned by a test;
+ * the operator who wants the kitchen to keep working lists kds_bump (see .env.example).
  */
 export function hardLockAllowlist(config: Pick<Config, 'ENTITLEMENT_HARD_LOCK_ACTIONS'>): string[] {
   const list = (config.ENTITLEMENT_HARD_LOCK_ACTIONS ?? DEFAULT_ALLOWLIST.join(','))
@@ -252,7 +257,7 @@ function isExemptRoute(method: string, path: string | null): boolean {
  * job whose type is unknown here, so they stay locked. The till never calls cloud-api's
  * POST /orders/:id/close (it pays through the gateway), so that route is not listed either.
  */
-const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
+export const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: string }> = [
   { method: 'POST', path: /^\/orders\/[^/]+\/payments$/, action: 'close_order' },
   { method: 'POST', path: /^\/print\/jobs$/, action: 'print_receipt' },
   // A bill accepted before the lock still needs its fiscal receipt. The middleware cannot read the
@@ -263,6 +268,11 @@ const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; action: 
   { method: 'POST', path: /^\/api\/backend\/employees\/verify-pin$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/login$/, action: 'login' },
   { method: 'POST', path: /^\/api\/backend\/auth\/logout$/, action: 'logout' },
+  // The kitchen must be able to finish an item that already exists after a real expiry. This only
+  // stops the lock from refusing the route: whether the item exists, which way it moves and which
+  // lock reason is in force are decided by the handler (api/kds-local-routes.ts, which answers 402
+  // for an unknown item and 423 for every lock that is not a plain expiry). It is listed nowhere else.
+  { method: 'PATCH', path: /^\/api\/backend\/kds\/items\/[^/]+\/bump$/, action: 'kds_bump' },
 ];
 
 function allowlistedRouteAction(method: string, path: string | null): string | undefined {
@@ -338,6 +348,7 @@ export class HardLockManager {
   /** The previous evaluation was locked, so the next unlocked one writes at once. */
   private wasLocked = false;
   private warnedBadRow = false;
+  private warnedAuditFailure = false;
   private lastWarnedReason: string | undefined;
   private lastWarnedMono: number | undefined;
 
@@ -400,8 +411,10 @@ export class HardLockManager {
         isLocked: true,
         reasonCode: 'CLOCK_TAMPER_SUSPECTED',
         reason:
-          'Sat gateway-a je vraćen unazad. Podesite tačno vreme i povežite gateway na internet ' +
-          'radi ponovne provere licence.',
+          'Sat gateway-a pokazuje vreme pre poslednjeg poznatog. Podesite tačno vreme. Ako je sat ' +
+          'ranije bio pomeran unapred, kasa se otključava kad stvarno vreme stigne do tog trenutka ' +
+          'ili kad preuzme novu licencu od Centralnog admina (za to kasa mora da ima internet ' +
+          'vezu); inače se obratite podršci.',
       };
     }
     const offline = licence.centralAdminReachable === false;
@@ -629,6 +642,10 @@ export class HardLockManager {
       allowlistedActions: this.hardLockConfig.allowlistedActions,
       licence,
       clockTamperSuspected: clockTamper,
+      plainExpiry:
+        isLocked &&
+        reasonCode === 'ENTITLEMENT_EXPIRED' &&
+        PLAIN_EXPIRY_STATUSES.includes(licence.subscriptionStatus ?? ''),
     };
 
     // The 30 s timer evaluates continuously, so log a lock when it appears, when its reason
@@ -658,6 +675,46 @@ export class HardLockManager {
     );
   }
 
+  /**
+   * One structured info line (the gateway's `audit:` convention) for every allowlisted request
+   * that gets through a lock. Only the table's action, the method, the clean pathname (no query),
+   * the lock reason, the device id and the time: never a body, header, token or assertion.
+   * Synchronous and never throws: a failed write is warned about once and the request still passes.
+   */
+  private auditAllowlistPass(
+    deviceId: string | undefined,
+    method: string,
+    path: string | null,
+    action: string,
+    state: HardLockState
+  ): void {
+    try {
+      const at = (this.deps.clock?.getTrustedNow?.() ?? new Date()).toISOString();
+      this.logger.info(
+        {
+          audit: 'hard_lock_allowlist_pass',
+          at,
+          action,
+          method,
+          path,
+          reasonCode: state.reasonCode,
+          locked: state.isLocked,
+          ...(deviceId ? { deviceId } : {}),
+        },
+        'hard_lock_allowlist_pass'
+      );
+    } catch (err) {
+      if (!this.warnedAuditFailure) {
+        this.warnedAuditFailure = true;
+        try {
+          this.logger.warn({ err }, 'Could not record a hard lock allowlist pass');
+        } catch {
+          /* the audit must never block the request */
+        }
+      }
+    }
+  }
+
   async hardLockMiddleware(
     request: {
       method?: string;
@@ -665,6 +722,7 @@ export class HardLockManager {
       headers?: Record<string, unknown>;
       body?: { action?: string };
       routeOptions?: { url?: string };
+      device?: { id?: string };
     },
     reply: {
       code: (n: number) => { send: (body: unknown) => void };
@@ -696,6 +754,7 @@ export class HardLockManager {
     const action = allowlistedRouteAction(method, path);
 
     if (action !== undefined && this.isActionAllowed(action)) {
+      this.auditAllowlistPass(request.device?.id, method, path, action, state);
       return;
     }
 

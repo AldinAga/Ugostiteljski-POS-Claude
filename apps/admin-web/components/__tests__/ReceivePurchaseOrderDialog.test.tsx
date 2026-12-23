@@ -64,3 +64,12 @@ describe('procurementErrorMessage', () => {
     );
   });
 });
+
+describe('ReceivePurchaseOrderDialog: tabela', () => {
+  it('ima ime tabele i zaglavlja kolona sa scope', () => {
+    setup();
+    expect(screen.getByRole('table', { name: 'Stavke narudžbenice' })).toBeTruthy();
+    for (const h of screen.getAllByRole('columnheader'))
+      expect(h.getAttribute('scope')).toBe('col');
+  });
+});

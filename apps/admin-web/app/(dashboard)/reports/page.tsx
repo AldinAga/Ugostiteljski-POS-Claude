@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useDailySalesReport,
@@ -445,9 +446,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : dailyQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={dailyQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : dailyRows.length === 0 ? (
             <p className="py-6 text-center text-gray-600 dark:text-gray-400">
               Nema podataka za odabrani period.
@@ -530,9 +533,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : itemQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={itemQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : itemRows.length === 0 ? (
             <p className="py-6 text-center text-gray-600 dark:text-gray-400">
               Nema podataka za odabrani period.
@@ -600,9 +605,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : employeeQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={employeeQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : employeeRows.length === 0 ? (
             <p className="py-6 text-center text-gray-600 dark:text-gray-400">
               Nema podataka za odabrani period.
@@ -661,9 +668,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : paymentsByMethodQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={paymentsByMethodQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : (
             <PaymentsByMethodReport
               rows={paymentsByMethodRows}
@@ -703,9 +712,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : cashSessionsQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={cashSessionsQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : cashSessionRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -810,9 +821,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : cashTrendQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={cashTrendQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : cashTrendRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -886,9 +899,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : kdsPerformanceQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={kdsPerformanceQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : kdsPerformanceRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -971,9 +986,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : kdsSlaBreachQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={kdsSlaBreachQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : kdsSlaBreachRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -1054,9 +1071,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : marginQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={marginQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : marginRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -1138,9 +1157,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : varianceQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={varianceQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : varianceRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema prijema robe za odabrani period.
@@ -1225,9 +1246,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : laborQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={laborQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : laborRows.length === 0 ? (
             <p className="py-6 text-center text-gray-600 dark:text-gray-400">
               Nema zatvorenih smena u periodu.

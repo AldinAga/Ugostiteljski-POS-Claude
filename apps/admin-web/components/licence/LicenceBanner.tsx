@@ -4,7 +4,6 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AlertTriangle, Clock, Info, ShieldAlert, X } from 'lucide-react';
-import { LICENCE_STATUS_ENABLED } from '@/lib/licenceStatusFlag';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
 import { bannerFor, TONE_CLASS, type BannerLevel } from '@/lib/licence';
 
@@ -26,15 +25,9 @@ const wasDismissed = (level: BannerLevel) => {
 
 /**
  * Strip in normal flow under the fixed header (never position:fixed, so it cannot cover the till).
- * Flag off or no data: renders nothing (no invented state).
+ * No data: renders nothing (no invented state).
  */
 export default function LicenceBanner() {
-  // The flag is a build-time constant, so the hook call below is never conditional at runtime.
-  if (!LICENCE_STATUS_ENABLED) return null;
-  return <LicenceBannerInner />;
-}
-
-function LicenceBannerInner() {
   const { data, isError, error } = useLicenceStatus();
   const pathname = usePathname();
   const [closed, setClosed] = useState<Set<BannerLevel>>(new Set());
@@ -73,9 +66,9 @@ function LicenceBannerInner() {
         <span className="break-words py-2">{banner.text}</span>
         <Link
           href="/pretplata"
-          className="inline-flex min-h-10 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="inline-flex min-h-11 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
-          Pretplata i moduli
+          Licenca
         </Link>
       </div>
       {banner.dismissible && (
@@ -83,7 +76,7 @@ function LicenceBannerInner() {
           type="button"
           onClick={close}
           aria-label="Zatvori obaveštenje"
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>

@@ -291,13 +291,81 @@ interface IssueFiscalInvoiceResponse {
  *
  * The gateway attempts delivery synchronously once: a 201 response means the
  * document is already `succeeded`, a 202 means it was accepted and will be
- * retried in the background (status `pending` / `failed_retryable`). Either
- * way this call must never block or roll back an already-completed payment —
- * callers are responsible for treating fiscal issuance as fire-and-handle.
+ * retried in the background (status `pending` / `failed_retryable`). It must never roll back an
+ * already-completed payment — callers treat fiscal issuance as fire-and-handle.
+ *
+ * Only one answer is retried here: the gateway's 503 `LockStateUnknown` (it could not read its
+ * lock state, for example just after a restart). It writes nothing on that answer, so asking again
+ * cannot create a second document. Up to 3 retries wait `retryAfter` seconds each (so the call can
+ * take about 15 s); `onRetry` reports each wait and `signal` ends the wait (never a request that
+ * is already sent: that one may still be issued). Every other failure,
+ * including a network error with no response (where the request may have landed), is thrown at
+ * once and never repeated: repeating that case is how a second receipt would be created.
  */
-export async function issueFiscalInvoice(input: IssueFiscalInvoiceInput): Promise<FiscalDocument> {
-  const response = await gatewayClient.post<IssueFiscalInvoiceResponse>('/fiscal/invoices', input);
-  return response.document;
+export async function issueFiscalInvoice(
+  input: IssueFiscalInvoiceInput,
+  options: IssueFiscalInvoiceOptions = {}
+): Promise<FiscalDocument> {
+  const { signal, onRetry, onResend } = options;
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      // The signal is deliberately NOT passed to the request: once it is on its way the gateway may
+      // issue the document, and cutting it off would leave a paid sale the till believes has none.
+      const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(
+        '/fiscal/invoices',
+        input
+      );
+      return response.document;
+    } catch (error) {
+      const wait = lockStateUnknownRetryMs(error);
+      // 423 (a real hard lock) and every other failure are final here.
+      if (wait === null || attempt >= LOCK_UNKNOWN_MAX_RETRIES) throw error;
+      onRetry?.(attempt + 1, LOCK_UNKNOWN_MAX_RETRIES);
+      await abortableDelay(wait, signal);
+      onResend?.();
+    }
+  }
+}
+
+export interface IssueFiscalInvoiceOptions {
+  /** Ends the wait between tries with an AbortError; a request already sent is never cut off. */
+  signal?: AbortSignal;
+  /** Called before each wait, with the retry number (1-based) and the most retries there will be. */
+  onRetry?: (retry: number, maxRetries: number) => void;
+  /** Called when a wait is over and the next request goes out (cancelling is no longer possible). */
+  onResend?: () => void;
+}
+
+/** Retries after the first call; each waits the gateway's retryAfter. */
+const LOCK_UNKNOWN_MAX_RETRIES = 3;
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function lockStateUnknownRetryMs(error: unknown): number | null {
+  const response = (
+    error as {
+      response?: { status?: number; data?: { error?: unknown; retryAfter?: unknown } };
+    } | null
+  )?.response;
+  if (response?.status !== 503 || response.data?.error !== 'LockStateUnknown') return null;
+  const seconds = response.data.retryAfter;
+  // The gateway asks for 5 s; clamp so a bad value can neither spin nor stall the counter.
+  const clamped = typeof seconds === 'number' && Number.isFinite(seconds) ? seconds : 5;
+  return Math.min(Math.max(clamped, 1), 10) * 1000;
 }
 
 /**
@@ -379,6 +447,8 @@ export interface IssueAdvanceInput {
    * once-per-order index answers with the same document, so an unknown outcome can be retried safely.
    */
   advanceKey?: string;
+  /** Progress and cancel for the 503 LockStateUnknown retries (see issueFiscalInvoice). */
+  options?: IssueFiscalInvoiceOptions;
 }
 
 /**
@@ -395,24 +465,27 @@ export async function issueAdvance(
     throw new Error('Iznos avansa mora biti ceo broj veći od nule (minor jedinice).');
   }
   const advanceKey = input.advanceKey ?? crypto.randomUUID();
-  const document = await issueFiscalInvoice({
-    tenantId: input.tenantId,
-    locationId: input.locationId,
-    orderId: advanceKey,
-    totalAmountMinor: input.amountMinor,
-    items: [
-      {
-        name: 'Avans',
-        taxLabel: input.taxLabel,
-        totalAmountMinor: input.amountMinor,
-        unitPriceMinor: input.amountMinor,
-        quantity: 1,
-      },
-    ],
-    payments: [{ amountMinor: input.amountMinor, paymentType: input.paymentType }],
-    transactionType: 'Sale',
-    invoiceType: 'Advance',
-    cashier: input.cashier,
-  });
+  const document = await issueFiscalInvoice(
+    {
+      tenantId: input.tenantId,
+      locationId: input.locationId,
+      orderId: advanceKey,
+      totalAmountMinor: input.amountMinor,
+      items: [
+        {
+          name: 'Avans',
+          taxLabel: input.taxLabel,
+          totalAmountMinor: input.amountMinor,
+          unitPriceMinor: input.amountMinor,
+          quantity: 1,
+        },
+      ],
+      payments: [{ amountMinor: input.amountMinor, paymentType: input.paymentType }],
+      transactionType: 'Sale',
+      invoiceType: 'Advance',
+      cashier: input.cashier,
+    },
+    input.options
+  );
   return { document, advanceKey };
 }

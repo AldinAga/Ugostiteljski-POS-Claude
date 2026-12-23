@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { Logo } from '@/components';
+import { GuestRequestBar, Logo } from '@/components';
 import { useT } from '@/i18n';
 import { useSessionStore } from '@/stores/session';
 import { useCartStore } from '@/stores/cart';
@@ -35,6 +35,9 @@ export function ConfirmationPage() {
       <button type="button" className="guest-submit-button" onClick={handleOrderMore}>
         {t('confirm.orderMore')}
       </button>
+      {/* The menu redirects here once an order exists, so without the bar a guest could never ask for
+          the bill (or the waiter) after ordering. */}
+      <GuestRequestBar />
     </main>
   );
 }

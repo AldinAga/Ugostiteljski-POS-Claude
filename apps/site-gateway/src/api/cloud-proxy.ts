@@ -34,6 +34,7 @@ import net from 'node:net';
 import httpProxy from '@fastify/http-proxy';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { OFFLINE_LINK_MAX_MISSES } from '../components/terminal-report.js';
+import { registerLocalKdsRoutes, type LocalKdsRouteDeps } from './kds-local-routes.js';
 
 export interface CloudProxyOptions {
   /** Cloud API origin without a path, e.g. `https://api.example.com`. */
@@ -55,6 +56,21 @@ export interface CloudProxyOptions {
    * so nothing is forwarded; every call is answered here. Absent means not revoked.
    */
   linkRevoked?: () => boolean;
+  /**
+   * The gateway's own kitchen board and bump (api/kds-local-routes.ts). Absent means the kitchen
+   * routes go to the cloud like every other `/api/backend/*` call.
+   */
+  localKds?: Omit<LocalKdsRouteDeps, 'fetchCloudBoard' | 'forwardCloudBump'> & {
+    /** How long the cloud may take to answer a board request before the local one is served. */
+    cloudBoardTimeoutMs?: number;
+    /**
+     * How long a forwarded bump may take. Longer than the board's: the cloud may well apply a bump
+     * slowly, and a gateway that gives up first can only say "result unknown" for a bump that did
+     * happen. The timeout is never reported as a refusal. Default 8 s: kds-web gives the gateway 10 s
+     * (gatewayClient.ts), so the gateway must answer first or the screen sees its own timeout.
+     */
+    cloudBumpTimeoutMs?: number;
+  };
 }
 
 /** Said to every till and kitchen screen of a gateway the cloud has unlinked. */
@@ -261,6 +277,61 @@ export async function registerCloudProxy(
         return refuseOrigin(reply);
       }
     });
+
+    // Static routes next to the wildcard below: the router prefers them, so only these two kitchen
+    // calls are answered here and every other `/api/backend/*` call is still forwarded.
+    if (options.localKds) {
+      const {
+        cloudBoardTimeoutMs = 2500,
+        cloudBumpTimeoutMs = 8_000,
+        ...kdsDeps
+      } = options.localKds;
+      const callCloud = async (
+        request: FastifyRequest,
+        path: string,
+        init: { method: string; body?: string },
+        timeoutMs: number
+      ) => {
+        const forwarded: Record<string, string> = { accept: 'application/json' };
+        if (init.body !== undefined) forwarded['content-type'] = 'application/json';
+        // As the proxy does: the kitchen session travels on, the terminal identity is replaced.
+        for (const name of ['cookie', 'authorization'] as const) {
+          const value = request.headers[name];
+          if (typeof value === 'string') forwarded[name] = value;
+        }
+        const response = await fetch(`${cloudApiUrl}${path}`, {
+          ...init,
+          headers: { ...forwarded, ...identityHeaders(request) },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        return {
+          status: response.status,
+          contentType: response.headers.get('content-type'),
+          body: await response.text(),
+        };
+      };
+      registerLocalKdsRoutes(scope, {
+        ...kdsDeps,
+        fetchCloudBoard: (request) => {
+          const query = request.url.includes('?')
+            ? request.url.slice(request.url.indexOf('?'))
+            : '';
+          return callCloud(
+            request,
+            `/api/v1/kds/board${query}`,
+            { method: 'GET' },
+            cloudBoardTimeoutMs
+          );
+        },
+        forwardCloudBump: (request, itemId, body) =>
+          callCloud(
+            request,
+            `/api/v1/kds/items/${encodeURIComponent(itemId)}/bump`,
+            { method: 'PATCH', body: JSON.stringify(body ?? {}) },
+            cloudBumpTimeoutMs
+          ),
+      });
+    }
 
     await scope.register(httpProxy, {
       upstream: cloudApiUrl,

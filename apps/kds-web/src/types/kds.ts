@@ -48,6 +48,18 @@ export interface BoardItem {
   elapsedSeconds: number;
   slaState: SlaState;
   modifiers: BoardItemModifier[];
+  /** Site gateway only: a local bump of this item is not yet confirmed by the cloud. */
+  pendingSync?: boolean;
+  /** Site gateway only: sent without a station, so it is on every station's board (kitchenStation null). */
+  unrouted?: boolean;
+  /** Site gateway only: the cloud refused this item's latest bump; the status shown is the kitchen's. */
+  syncFailed?: boolean;
+  /** Site gateway only: the gateway's raw reason (English, may hold JSON). Never shown as is. */
+  syncFailedReason?: string | null;
+  /** Site gateway only: item revision, informational; never sent back. */
+  revision?: number;
+  /** Site gateway, local source only: the item comes from the mirror and cannot be bumped offline. */
+  mirrored?: boolean;
 }
 
 export interface BoardItemModifier {
@@ -74,7 +86,7 @@ export interface ReadyBoardItem extends Omit<BoardItem, 'status'> {
 /** Narudžba na board-u (aktivne: sent / in_progress). */
 export interface BoardOrder {
   orderId: string;
-  orderNumber: string;
+  orderNumber: string | number; // the cloud and the gateway mirror may send a number
   status: string;
   type: string;
   guestCount: number | null;
@@ -89,10 +101,28 @@ export interface BoardOrder {
   items: BoardItem[];
   /** Nedavno-ready stavke (recall lane) — vidi `ReadyBoardItem`. */
   readyItems: ReadyBoardItem[];
+  /** Site gateway only: the cloud does not know this order yet. */
+  localOnly?: boolean;
+  /** Site gateway only: true while `orderNumber` is the local `L-<n>`, until the cloud number is known. */
+  orderNumberPending?: boolean;
+}
+
+/**
+ * Optional fields the site gateway adds to the board (docs/kds-offline-gateway-design.md 2.4).
+ * Absent from the cloud and from an older gateway, which reads as `source: 'cloud'`.
+ */
+export interface BoardSyncInfo {
+  source?: 'cloud' | 'local';
+  /** When the gateway last got this station's board from the cloud (ISO); null = never. */
+  lastSyncedAt?: string | null;
+  pendingSyncCount?: number;
+  /** Gateway only: its local copy was never filled from the cloud, so an empty board proves nothing. */
+  mirrorEmpty?: boolean;
+  licenceLock?: 'expired' | null;
 }
 
 /** Odgovor GET /kds/board. */
-export interface BoardResponse {
+export interface BoardResponse extends BoardSyncInfo {
   station: {
     id: string;
     code: string;
@@ -110,6 +140,22 @@ export interface BumpRequest {
   toStatus: BumpTarget;
   employeeId?: string;
   expectedRevision?: number;
+}
+
+/**
+ * Body of a 2xx PATCH /kds/items/:itemId/bump from the site gateway: 202 = queued locally,
+ * 200 with `noop` = the item was already at the target or further (`status` is its current one).
+ * The cloud's own answer carries none of these fields.
+ */
+export interface BumpResponse {
+  itemId?: string;
+  orderId?: string;
+  status?: string;
+  revision?: number;
+  pendingSync?: boolean;
+  noop?: boolean;
+  source?: 'cloud' | 'local';
+  licenceLock?: 'expired' | null;
 }
 
 /** Zahtjev PATCH /kds/items/:itemId/recall (FAZA 3 §27). */

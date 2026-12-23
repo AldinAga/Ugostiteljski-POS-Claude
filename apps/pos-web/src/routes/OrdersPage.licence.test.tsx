@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+
+const cloud = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock('@/api/client', () => ({ apiClient: cloud }));
+vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
+
+import { OrdersPage } from './OrdersPage';
+import { useAuthStore, useCartStore, useCatalogStore, type Product } from '@/stores';
+import { useLicenceLockStore } from '@/stores/licenceLock';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/**
+ * Owner's decision (2026-12-22): with the licence suspended or cancelled the till still takes
+ * payment for open bills, but opens no new bill and adds no item. The product tiles are the way
+ * in to both, so they are what this pins, and that "Naplati" stays.
+ */
+const PRODUCT: Product = {
+  id: 'p-kafa',
+  categoryId: 'cat-1',
+  name: 'Domaća kafa',
+  basePriceMinor: 19000,
+  currency: 'RSD',
+  isActive: true,
+  displayOrder: 0,
+  modifierGroups: [],
+};
+
+let host: HTMLDivElement;
+let root: Root;
+
+const tiles = () => [...host.querySelectorAll<HTMLButtonElement>('.product-tile')];
+const button = (label: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+    b.textContent?.includes(label)
+  );
+
+async function mount() {
+  await act(async () => {
+    root.render(
+      <MemoryRouter initialEntries={['/orders']}>
+        <OrdersPage />
+      </MemoryRouter>
+    );
+  });
+}
+
+beforeEach(() => {
+  cloud.get.mockReset();
+  gateway.post.mockReset();
+  useLicenceLockStore.getState().clear();
+  useAuthStore.setState({ user: { id: 'emp-1', tenantId: 't-1' } as never, isAuthenticated: true });
+  useCartStore.setState({
+    orderId: 'order-1',
+    status: 'open',
+    tableLabel: 'Sto 1',
+    error: null,
+    items: [
+      {
+        id: 'i1',
+        productId: 'p-kafa',
+        productName: 'Domaća kafa',
+        quantity: 1,
+        unitPriceMinor: 19000,
+        lineTotalMinor: 19000,
+        status: 'sent',
+        modifiers: [],
+        note: null,
+      },
+    ],
+  });
+  useCatalogStore.setState({
+    categories: [{ id: 'cat-1', name: 'Meni', displayOrder: 0, isActive: true }],
+    products: [PRODUCT],
+    loaded: true,
+    isLoading: false,
+    error: null,
+    fetchCatalog: async () => {},
+  });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  useLicenceLockStore.getState().clear();
+});
+
+describe('OrdersPage under a locked licence', () => {
+  it('lets a product be added, with no banner, while nothing is locked', async () => {
+    await mount();
+
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
+    expect(tiles()[0].disabled).toBe(false);
+  });
+
+  it('closes the product tiles, says why, and keeps "Naplati" for the open bill', async () => {
+    useLicenceLockStore.getState().report({
+      isAxiosError: true,
+      response: { status: 402, data: { code: 'licence_blocked', reason: 'cancelled' } },
+    });
+    await mount();
+
+    expect(tiles().every((t) => t.disabled)).toBe(true);
+    const banner = host.querySelector('[data-testid="licence-lock-banner"]');
+    expect(banner?.textContent).toContain('Licenca je blokirana');
+    expect(banner?.textContent).toContain('naplatiti');
+    expect(button('Naplati')?.disabled).toBe(false);
+  });
+
+  it('asks the gateway, not the cloud, to lift a gateway lock, and only its own answer lifts it', async () => {
+    useLicenceLockStore.getState().report({
+      isAxiosError: true,
+      response: { status: 423, data: { error: 'Locked', reasonCode: 'EXPIRED' } },
+    });
+    await mount();
+    expect(tiles()[0].disabled).toBe(true);
+
+    // The cloud being fine does not unlock the gateway: still locked while the gateway says so.
+    cloud.get.mockResolvedValue({ state: 'VALID', reason: null });
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: true } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(gateway.post).toHaveBeenCalledWith('/api/entitlement/refresh');
+    expect(cloud.get).not.toHaveBeenCalledWith('/licence/status');
+    expect(tiles()[0].disabled).toBe(true);
+
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: false } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(false);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
+  });
+
+  it('keeps a gateway lock on when the refresh says nothing about it, or is throttled', async () => {
+    useLicenceLockStore.getState().report({
+      isAxiosError: true,
+      response: { status: 423, data: { error: 'Locked' } },
+    });
+    await mount();
+
+    // An answer with no hardLock (an older gateway, an error body) must not count as unlocked.
+    gateway.post.mockResolvedValueOnce({});
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(true);
+
+    // 429: the refresh is throttled, nothing was re-evaluated.
+    gateway.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 429, data: {} } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(true);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).not.toBeNull();
+
+    gateway.post.mockResolvedValueOnce({ hardLock: { isLocked: false } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(false);
+  });
+
+  it('does not let the cloud lifting hide a gateway lock that is still on', async () => {
+    const refused = (status: number, data: unknown) => ({
+      isAxiosError: true,
+      response: { status, data },
+    });
+    useLicenceLockStore.getState().report(refused(423, { error: 'Locked' }));
+    useLicenceLockStore.getState().report(refused(402, { code: 'licence_blocked' }));
+    await mount();
+
+    cloud.get.mockResolvedValue({ state: 'VALID', reason: null });
+    gateway.post.mockResolvedValue({ hardLock: { isLocked: true } });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+
+    // The cloud side lifted, the gateway's did not: still closed, and the gateway's own say stays.
+    expect(useLicenceLockStore.getState().cloud).toBeNull();
+    expect(useLicenceLockStore.getState().gateway).not.toBeNull();
+    expect(tiles()[0].disabled).toBe(true);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).not.toBeNull();
+  });
+
+  it('opens the tiles again once "Proveri ponovo" finds the licence usable', async () => {
+    useLicenceLockStore.getState().report({
+      isAxiosError: true,
+      response: { status: 402, data: { code: 'subscription_expired', reason: 'expired' } },
+    });
+    await mount();
+    expect(tiles()[0].disabled).toBe(true);
+
+    cloud.get.mockResolvedValueOnce({ state: 'EXPIRED', reason: 'expired' });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(cloud.get).toHaveBeenCalledWith('/licence/status');
+    expect(tiles()[0].disabled).toBe(true);
+
+    cloud.get.mockResolvedValueOnce({ state: 'VALID', reason: null });
+    await act(async () => {
+      button('Proveri ponovo')?.click();
+    });
+    expect(tiles()[0].disabled).toBe(false);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
+  });
+});

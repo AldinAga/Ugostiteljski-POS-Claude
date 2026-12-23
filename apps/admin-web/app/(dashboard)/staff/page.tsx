@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useAssignEmployeeRole,
@@ -387,10 +388,12 @@ function StaffView() {
             Učitavanje…
           </p>
         ) : employeesQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
-            Nije moguće učitati radnike
-            {employeesQuery.error instanceof Error ? `: ${employeesQuery.error.message}` : '.'}
-          </p>
+          <QueryErrorNotice error={employeesQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati radnike
+              {employeesQuery.error instanceof Error ? `: ${employeesQuery.error.message}` : '.'}
+            </p>
+          </QueryErrorNotice>
         ) : employees.length === 0 ? (
           <p role="status" className="p-6 text-center text-gray-500 dark:text-gray-400">
             Nema radnika. Dodajte prvog radnika.
@@ -539,9 +542,11 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
           Učitavanje…
         </p>
       ) : rolesQuery.isError || assignedQuery.isError ? (
-        <p role="alert" className="py-4 text-center text-red-600 dark:text-red-400">
-          Nije moguće učitati uloge.
-        </p>
+        <QueryErrorNotice error={rolesQuery.error ?? assignedQuery.error}>
+          <p role="alert" className="py-4 text-center text-red-600 dark:text-red-400">
+            Nije moguće učitati uloge.
+          </p>
+        </QueryErrorNotice>
       ) : allRoles.length === 0 ? (
         <p role="status" className="py-4 text-center text-gray-500 dark:text-gray-400">
           Nema definiranih uloga.

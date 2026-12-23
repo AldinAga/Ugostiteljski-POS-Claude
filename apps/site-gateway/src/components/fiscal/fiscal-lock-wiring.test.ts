@@ -287,6 +287,26 @@ describe('the service as main.ts builds it (fiscalServiceOptions)', () => {
     db.close();
   });
 
+  // Both options in the returned object are load-bearing: dropping `lockState` makes every issue
+  // refuse on an unlocked gateway (lockStateRequired), dropping `now` compares with the wrong clock.
+  const unlockedManager = { getHardLockState: async () => ({ isLocked: false }) };
+
+  it('built from fiscalServiceOptions with an unlocked manager, an accepted sale is issued', async () => {
+    const { db, service } = build(fiscalServiceOptions(unlockedManager, false, () => new Date()));
+    expect((await service.issue(saleInput('any-order'))).status).toBe('succeeded');
+    db.close();
+  });
+
+  it('the clock passed in is the one the fallback uses (2027 clock, last_unlocked 1 min older)', async () => {
+    const NOW = Date.UTC(2027, 5, 1, 12, 0, 0);
+    const { db, service } = build(fiscalServiceOptions(neverAnswers, false, () => new Date(NOW)));
+    db.prepare(
+      `INSERT INTO local_config (key, value, updated_at) VALUES ('hard_lock_last_unlocked_at', ?, datetime('now'))`
+    ).run(new Date(NOW - 60_000).toISOString());
+    expect((await service.issue(saleInput('any-order'))).status).toBe('succeeded');
+    db.close();
+  });
+
   it('the stored lock key is the one the hard lock writes', async () => {
     const { HARD_LOCK_LOCKED_AT_KEY, HARD_LOCK_LAST_UNLOCKED_KEY } =
       await import('../hard-lock.js');

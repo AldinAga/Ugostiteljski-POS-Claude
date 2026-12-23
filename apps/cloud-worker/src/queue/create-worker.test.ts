@@ -12,7 +12,6 @@ const h = vi.hoisted(() => ({
     name: string;
     close: ReturnType<typeof vi.fn>;
     removeJobScheduler: ReturnType<typeof vi.fn>;
-    removeRepeatableByKey: ReturnType<typeof vi.fn>;
     getDelayed: ReturnType<typeof vi.fn>;
   }>,
   workerClose: vi.fn(async () => undefined),
@@ -24,7 +23,6 @@ vi.mock('bullmq', () => ({
     name: string;
     close = vi.fn(async () => undefined);
     removeJobScheduler = vi.fn(async () => true);
-    removeRepeatableByKey = vi.fn(async () => true);
     getDelayed = vi.fn(async () => []);
     constructor(name: string) {
       this.name = name;
@@ -57,17 +55,18 @@ vi.mock('../config/logger.js', () => {
   return { logger: { ...log, child: () => log } };
 });
 
+import { logger } from '../config/logger.js';
 import { createWorker } from './index.js';
 
 const process = vi.fn(async () => 'done');
 const processor = { process } as unknown as Parameters<typeof createWorker>[1];
 const known = new Set(['our-scheduler']);
 
-function job(repeatJobKey?: string, repeat?: unknown) {
+function job(repeatJobKey?: string) {
   return {
     name: 'tick',
     repeatJobKey,
-    opts: { repeat },
+    opts: {},
     attemptsMade: 0,
     data: {
       type: 'tick',
@@ -116,7 +115,6 @@ describe('createWorker with schedulerIds', () => {
     expect(process).not.toHaveBeenCalled();
     expect(result).toMatchObject({ success: true, skipped: expect.any(String) });
     expect(h.queues[0]!.removeJobScheduler).toHaveBeenCalledWith(stale);
-    expect(h.queues[0]!.removeRepeatableByKey).toHaveBeenCalledWith(stale);
   });
 
   it('runs a scheduler it does not know by name and never deletes its schedule', async () => {
@@ -126,7 +124,6 @@ describe('createWorker with schedulerIds', () => {
 
     expect(process).toHaveBeenCalledTimes(1);
     expect(h.queues[0]!.removeJobScheduler).not.toHaveBeenCalled();
-    expect(h.queues[0]!.removeRepeatableByKey).not.toHaveBeenCalled();
   });
 
   it('throws when the guard cannot reach Redis, so the job is retried and not run', async () => {
@@ -150,5 +147,34 @@ describe('createWorker with schedulerIds', () => {
     await worker.close();
 
     expect(order).toEqual(['worker', 'guard']);
+  });
+
+  it('still closes the guard queue when closing the worker fails, and reports that failure', async () => {
+    const worker = createWorker('q', processor, { schedulerIds: known });
+    h.workerClose.mockRejectedValueOnce(new Error('close failed'));
+
+    await expect(worker.close()).rejects.toThrow('close failed');
+
+    expect(h.queues[0]!.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the worker failure and logs the guard queue failure when both fail to close', async () => {
+    const worker = createWorker('q', processor, { schedulerIds: known });
+    h.workerClose.mockRejectedValueOnce(new Error('worker close failed'));
+    h.queues[0]!.close.mockRejectedValueOnce(new Error('guard close failed'));
+
+    await expect(worker.close()).rejects.toThrow('worker close failed');
+
+    expect(logger.error).toHaveBeenCalledWith(
+      { error: expect.objectContaining({ message: 'guard close failed' }) },
+      'Guard queue also failed to close'
+    );
+  });
+
+  it('reports the guard queue failure when only it fails to close', async () => {
+    const worker = createWorker('q', processor, { schedulerIds: known });
+    h.queues[0]!.close.mockRejectedValueOnce(new Error('guard close failed'));
+
+    await expect(worker.close()).rejects.toThrow('guard close failed');
   });
 });
