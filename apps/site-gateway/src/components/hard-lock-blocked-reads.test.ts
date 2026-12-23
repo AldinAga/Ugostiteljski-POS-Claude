@@ -21,6 +21,7 @@ import {
   isBlockedReadAllowed,
 } from './hard-lock.js';
 import type { HardLockState } from './hard-lock.js';
+import { judgeKdsLicence } from './kds/kds-licence-gate.js';
 
 /**
  * Owner decision: a BLOCKED licence (suspended, revoked, cancelled) locks reads as well as writes,
@@ -56,6 +57,24 @@ const BLOCKED: Array<[string, HardLockState]> = [
   ['cancelled', lockedWith('ENTITLEMENT_EXPIRED', false)],
   // An expiry the lock did not mark as a plain one is treated as blocked (fail closed).
   ['expired, plainExpiry absent', lockedWith('ENTITLEMENT_EXPIRED')],
+  // A clock rollback wins as the reason, but a suspended, revoked or cancelled licence under it
+  // is still blocked: the lock carries the base verdict as underlyingBlocked.
+  [
+    'suspended under a clock rollback',
+    { ...lockedWith('CLOCK_TAMPER_SUSPECTED', false), underlyingBlocked: true },
+  ],
+];
+
+/** A rolled-back clock over a licence that is not blocked: reads stay open, as before. */
+const PLAIN_CLOCK_TAMPER = lockedWith('CLOCK_TAMPER_SUSPECTED', false);
+
+/** Every KDS read that exists: the local board and the ones the proxy forwards to the cloud. */
+const KDS_READS = [
+  '/api/backend/kds/board?stationId=grill',
+  '/api/backend/kds/expo',
+  '/api/backend/kds/stations',
+  '/api/backend/kds/stations/s-1',
+  '/api/backend/kds/items/i-1/history',
 ];
 
 /** GETs a blocked till may still make: view, pay and close an open bill, licence, health, login. */
@@ -84,6 +103,8 @@ const ALLOWED_WHEN_BLOCKED = [
   '/api/entitlement/status',
   '/api/setup-status',
   '/api/device',
+  // the legacy shared credential asks who it belongs to before the till can pay (pos-web legacyCredential.ts)
+  '/api/pairing/self',
   '/api/pairing/requests',
   '/api/pairing/requests/r-1',
   '/live',
@@ -216,6 +237,7 @@ describe('hard lock: reads while the licence is blocked', () => {
       '/api/entitlement/status',
       '/api/setup-status',
       '/api/device',
+      '/api/pairing/self',
       '/api/pairing/requests',
       '/api/pairing/requests/:id',
       '/api/pairing/devices',
@@ -316,6 +338,26 @@ describe('hard lock: reads while the licence is blocked', () => {
       expect(cloudSeen).toEqual([]);
     });
 
+    it.each(KDS_READS)('KDS read %s answers KDS_LICENCE_LOCKED, as the board does', async (url) => {
+      const res = await read(url, 'GET', screen);
+      expect(res.statusCode).toBe(423);
+      // Same status and same body as the local board route gives, which is what kds-web reads.
+      const board = await read('/api/backend/kds/board?stationId=grill', 'GET', screen);
+      expect(res.json()).toEqual(board.json());
+      expect(res.json()).toMatchObject({
+        statusCode: 423,
+        code: 'KDS_LICENCE_LOCKED',
+        reasonCode: blockedState.reasonCode,
+      });
+      expect(touched()).toBe(0);
+    });
+
+    it('a KDS HEAD answers the same', async () => {
+      const res = await read('/api/backend/kds/expo', 'HEAD', screen);
+      expect(res.statusCode).toBe(423);
+      expect(touched()).toBe(0);
+    });
+
     it('the cloud proxy wildcard refuses a GET it would forward', async () => {
       const res = await read('/api/backend/catalog/products');
       expect(res.statusCode).toBe(423);
@@ -340,6 +382,27 @@ describe('hard lock: reads while the licence is blocked', () => {
       const res = await read('/api/backend/kds/board?stationId=grill', 'GET', screen);
       expect(res.statusCode).toBe(200);
     });
+
+    it('the other KDS reads still pass the door', async () => {
+      for (const url of KDS_READS) {
+        const res = await read(url, 'GET', screen);
+        expect(res.statusCode, url).toBe(200);
+      }
+    });
+  });
+
+  describe('a rolled-back clock over a licence that is not blocked', () => {
+    beforeEach(() => {
+      state = PLAIN_CLOCK_TAMPER;
+    });
+
+    it.each([...ALLOWED_WHEN_BLOCKED, ...LOCKED_WHEN_BLOCKED].filter((u) => !u.includes('%')))(
+      'GET %s is not refused by the lock (as before)',
+      async (url) => {
+        const res = await read(url);
+        expect(res.statusCode).not.toBe(423);
+      }
+    );
   });
 
   describe('an active licence', () => {
@@ -351,6 +414,82 @@ describe('hard lock: reads while the licence is blocked', () => {
       }
     );
   });
+});
+
+describe('the 423 bodies tell a cancelled subscription from an expiry (plainExpiry)', () => {
+  const CASES: Array<[string, HardLockState, boolean | undefined]> = [
+    ['plain expiry', EXPIRED, true],
+    ['cancelled', lockedWith('ENTITLEMENT_EXPIRED', false), false],
+    ['expiry without the marker', lockedWith('ENTITLEMENT_EXPIRED'), false],
+    ['suspended', lockedWith('ENTITLEMENT_SUSPENDED', false), undefined],
+    ['revoked', lockedWith('INSTALLATION_REVOKED', false), undefined],
+    ['clock tamper', lockedWith('CLOCK_TAMPER_SUSPECTED', false), undefined],
+  ];
+
+  function fakeReply() {
+    const sent: { status?: number; body?: any } = {};
+    const reply = {
+      code: (n: number) => {
+        sent.status = n;
+        return { send: (b: unknown) => void (sent.body = b) };
+      },
+    };
+    return { sent, reply };
+  }
+  const managerIn = (state: HardLockState) => {
+    const lock = new HardLockManager({} as Config, {} as any, logger);
+    vi.spyOn(lock, 'getHardLockState').mockResolvedValue(state);
+    return lock;
+  };
+
+  describe.each(CASES)('%s', (_name, state, expected) => {
+    const check = (body: any) => {
+      if (expected === undefined) expect(body).not.toHaveProperty('plainExpiry');
+      else expect(body.plainExpiry).toBe(expected);
+    };
+
+    it('a refused write (generic Locked)', async () => {
+      const { sent, reply } = fakeReply();
+      await managerIn(state).hardLockMiddleware({ method: 'POST', url: '/orders' }, reply as any);
+      expect(sent.status).toBe(423);
+      expect(sent.body.error).toBe('Locked');
+      check(sent.body);
+    });
+
+    it('a refused print (preHandler Locked)', async () => {
+      const { sent, reply } = fakeReply();
+      await managerIn(state).hardLockPreHandler(
+        { method: 'POST', url: '/print/jobs', body: {} },
+        reply as any
+      );
+      expect(sent.status).toBe(423);
+      check(sent.body);
+    });
+
+    it('the kitchen gate body', () => {
+      const verdict = judgeKdsLicence(state, { kind: 'read' });
+      if (verdict.allow) return void expect(expected).toBe(true); // a plain expiry keeps the kitchen open
+      expect(verdict.body.code).toBe('KDS_LICENCE_LOCKED');
+      check(verdict.body);
+    });
+  });
+
+  it.each(['/ws/kds', '/api/backend/kds/expo'])(
+    'the door answers a blocked read of %s with the kitchen body',
+    async (url) => {
+      const { sent, reply } = fakeReply();
+      await managerIn(lockedWith('ENTITLEMENT_EXPIRED', false)).hardLockMiddleware(
+        { method: 'GET', url },
+        reply as any
+      );
+      expect(sent.status).toBe(423);
+      expect(sent.body).toMatchObject({
+        code: 'KDS_LICENCE_LOCKED',
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        plainExpiry: false,
+      });
+    }
+  );
 });
 
 describe('isBlockedReadAllowed: the admin-token and static pages the device matrix cannot reach', () => {
@@ -383,6 +522,8 @@ describe('isBlockedReadAllowed: the admin-token and static pages the device matr
     '/api/config/some-key',
     '/api/pairing/devices',
     '/api/backend/kds/board/extra',
+    '/api/pairing/self/extra',
+    '/api/pairing/selfx',
   ])('%s is not', (url) => {
     expect(isBlockedReadAllowed(url)).toBe(false);
   });
@@ -400,6 +541,13 @@ describe('isBlockedLock: which locks are "blocked"', () => {
     ['not activated', lockedWith('ENTITLEMENT_MISSING', false), false],
     ['not activated, offline', lockedWith('ENTITLEMENT_MISSING_OFFLINE', false), false],
     ['clock tamper', lockedWith('CLOCK_TAMPER_SUSPECTED', false), false],
+    [
+      'clock tamper over a blocked licence',
+      { ...lockedWith('CLOCK_TAMPER_SUSPECTED', false), underlyingBlocked: true },
+      true,
+    ],
+    // underlyingBlocked means nothing while unlocked
+    ['unlocked with the flag', { ...OPEN, underlyingBlocked: true }, false],
   ] as Array<[string, HardLockState, boolean]>)('%s', (_name, s, expected) => {
     expect(isBlockedLock(s)).toBe(expected);
   });
@@ -415,17 +563,33 @@ describe('isBlockedLock: which locks are "blocked"', () => {
         graceUntil: null,
         ...over,
       }) as any;
-    const verdict = async (over: Record<string, unknown>) => {
+    const verdict = async (over: Record<string, unknown>, rollback = false) => {
       const lock = new HardLockManager(
         {} as Config,
         {
           licence: { evaluate: () => snapshot(over) },
-          clock: { isRollbackSuspected: () => false, getLastTrustedTime: () => null },
+          clock: { isRollbackSuspected: () => rollback, getLastTrustedTime: () => null },
         } as any,
         logger
       );
-      return isBlockedLock(await lock.getHardLockState());
+      const s = await lock.getHardLockState();
+      // A revoked installation keeps its own reason (it is checked before the clock).
+      if (rollback && !over.revoked) expect(s.reasonCode).toBe('CLOCK_TAMPER_SUSPECTED');
+      return isBlockedLock(s);
     };
+    // The clock reason wins as the reason, but what is blocked underneath stays blocked.
+    expect(await verdict({ subscriptionStatus: 'suspended' }, true)).toBe(true);
+    expect(await verdict({ revoked: true }, true)).toBe(true);
+    expect(await verdict({ subscriptionStatus: 'cancelled' }, true)).toBe(true);
+    // A rollback over a plain expiry, a valid licence, grace, or one the SDK itself could not
+    // verify has nothing blocked underneath: reads stay open, as before.
+    expect(await verdict({ subscriptionStatus: 'active' }, true)).toBe(false);
+    expect(await verdict({ state: 'VALID', subscriptionStatus: 'active' }, true)).toBe(false);
+    expect(await verdict({ state: 'GRACE', subscriptionStatus: 'active' }, true)).toBe(false);
+    expect(
+      await verdict({ state: 'INVALID', reason: 'clock_rollback', subscriptionStatus: null }, true)
+    ).toBe(false);
+    expect(await verdict({ activated: false, subscriptionStatus: null }, true)).toBe(false);
     expect(await verdict({ subscriptionStatus: 'suspended' })).toBe(true);
     expect(await verdict({ revoked: true })).toBe(true);
     expect(await verdict({ subscriptionStatus: 'cancelled' })).toBe(true);

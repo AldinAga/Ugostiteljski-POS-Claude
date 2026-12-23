@@ -14,12 +14,20 @@
  */
 
 import type { HardLockState } from '../hard-lock.js';
+import { plainExpiryField } from '../lock-body.js';
 
 export type KdsLicenceOperation = { kind: 'read' } | { kind: 'bump'; itemExists: boolean };
 
 export interface KdsLicenceRefusal {
   status: 402 | 423;
-  body: { statusCode: 402 | 423; code: string; message: string; reasonCode?: string };
+  body: {
+    statusCode: 402 | 423;
+    code: string;
+    message: string;
+    reasonCode?: string;
+    /** On a 423 under ENTITLEMENT_EXPIRED only: false for a cancelled subscription (lock-body.ts). */
+    plainExpiry?: boolean;
+  };
 }
 
 export type KdsLicenceVerdict =
@@ -39,7 +47,7 @@ export function judgeKdsLicence(
     case 'ENTITLEMENT_EXPIRED':
       // A cancelled subscription carries the same code; only a plain term expiry keeps the kitchen
       // open, so anything the hard lock did not mark as one is locked (fail closed).
-      if (state.plainExpiry !== true) return locked(state.reasonCode);
+      if (state.plainExpiry !== true) return locked(state);
       if (op.kind === 'bump' && !op.itemExists) {
         return {
           allow: false,
@@ -56,11 +64,11 @@ export function judgeKdsLicence(
         body: { statusCode: 402, code: 'no_entitlement', message: NO_ENTITLEMENT_MESSAGE },
       };
     default:
-      return locked(state.reasonCode);
+      return locked(state);
   }
 }
 
-function locked(reasonCode: string | undefined): KdsLicenceVerdict {
+function locked(state: Pick<HardLockState, 'reasonCode' | 'plainExpiry'>): KdsLicenceVerdict {
   return {
     allow: false,
     status: 423,
@@ -68,7 +76,8 @@ function locked(reasonCode: string | undefined): KdsLicenceVerdict {
       statusCode: 423,
       code: 'KDS_LICENCE_LOCKED',
       message: LOCKED_MESSAGE,
-      ...(reasonCode ? { reasonCode } : {}),
+      ...(state.reasonCode ? { reasonCode: state.reasonCode } : {}),
+      ...plainExpiryField(state),
     },
   };
 }
