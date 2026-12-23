@@ -3,6 +3,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { signKeySet } from '@platform/licensing';
+import { parseRootKeySet } from '../licensing/licence-manager.js';
 import { assertNoPublicTestTrustRoot, loadConfig } from './index.js';
 
 // The platform kit's licence test vectors are signed with fixed, published seeds, so anyone can
@@ -98,18 +100,148 @@ describe('a public test key as the licence trust root', () => {
     }
   });
 
-  it('does not touch a real production pin, an unset pin or one that is not a key set', () => {
-    for (const pin of [
-      bare(key('root-1', REAL_KEY)),
-      undefined,
-      '',
-      'not json at all',
-      '{"keys":5}',
-    ]) {
+  it('does not touch a real production pin or an unset one', () => {
+    for (const pin of [bare(key('root-1', REAL_KEY)), undefined, '', '  \n']) {
       expect(() =>
         assertNoPublicTestTrustRoot({ ...PROD, CENTRAL_ADMIN_ROOT_KEYSET: pin })
       ).not.toThrow();
     }
+  });
+
+  it('fails closed in production on a pin it cannot read, naming the variable and not the value', () => {
+    const pin = 'qq-secret-looking-garbage';
+    let message = '';
+    try {
+      assertNoPublicTestTrustRoot({ ...PROD, CENTRAL_ADMIN_ROOT_KEYSET: pin });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(/CENTRAL_ADMIN_ROOT_KEYSET/);
+    expect(message).not.toContain(pin);
+    // Outside production the gateway keeps its own behaviour: hard-locked, with the reason shown.
+    expect(() => assertNoPublicTestTrustRoot({ CENTRAL_ADMIN_ROOT_KEYSET: pin })).not.toThrow();
+  });
+});
+
+// The check must agree with the parser that builds the verifier. Every pin below goes through the
+// real parseRootKeySet (the gateway's own path, licence-manager.ts); the verdict of the check is
+// compared with what that parser extracts, not with what the check itself thinks a pin looks like.
+describe('the check agrees with parseRootKeySet', () => {
+  const NOW = new Date('2026-12-22T10:00:00Z');
+  const pemOfSeed = (offset: number): string =>
+    createPrivateKey({
+      key: Buffer.concat([
+        PKCS8_ED25519_PREFIX,
+        Buffer.from(Array.from({ length: 32 }, (_, i) => i + offset)),
+      ]),
+      format: 'der',
+      type: 'pkcs8',
+    })
+      .export({ type: 'pkcs8', format: 'pem' })
+      .toString();
+  const realSigned = (offset: number, publicKey: string) =>
+    JSON.stringify(
+      signKeySet(
+        {
+          type: 'keyset',
+          issued_at: '2026-12-01T00:00:00Z',
+          keys: [key('root-1', publicKey)],
+        } as never,
+        { keyId: 'root-1', privateKeyPem: pemOfSeed(offset) }
+      )
+    );
+  const BOM = '﻿';
+  const wrapped = (text: string) => (b64(text).match(/.{1,20}/g) ?? []).join('\r\n  ');
+
+  const testKeyed = bare(key('root-1', KIT_TEST_KEY));
+  const realKeyed = bare(key('root-1', REAL_KEY));
+  const TABLE: Array<[string, string]> = [
+    // The pin carries a published key in a shape parseRootKeySet accepts.
+    ['bare set', testKeyed],
+    [
+      'top-level keys with an empty payload.keys beside them',
+      JSON.stringify({
+        issued_at: '2026-12-01T00:00:00Z',
+        keys: [key('root-1', KIT_TEST_KEY)],
+        payload: { keys: [] },
+      }),
+    ],
+    ['signed set, signed with the published seed', realSigned(0, KIT_TEST_KEY)],
+    ['second published key, signed', realSigned(32, KIT_TEST_KEY_2)],
+    ['base64 of a bare set', b64(testKeyed)],
+    ['base64 of a signed set', b64(realSigned(0, KIT_TEST_KEY))],
+    ['base64 of BOM and a bare set', b64(BOM + testKeyed)],
+    ['base64 of BOM and a signed set', b64(BOM + realSigned(0, KIT_TEST_KEY))],
+    ['base64 with spaces and line breaks', wrapped(testKeyed)],
+    ['base64 of a set with leading white space', b64('  \n' + testKeyed)],
+    ['JSON behind a BOM', BOM + testKeyed],
+    // A real pin, in every shape and encoding parseRootKeySet accepts, must keep working.
+    ['real bare set', realKeyed],
+    ['real signed set', realSigned(100, REAL_KEY)],
+    ['real base64', b64(realKeyed)],
+    ['real base64 with BOM', b64(BOM + realKeyed)],
+    ['real base64 with line breaks', wrapped(realKeyed)],
+    ['real signed set, base64', b64(realSigned(100, REAL_KEY))],
+    // Not a pin parseRootKeySet can read at all.
+    ['text', 'not json at all'],
+    ['truncated JSON', '{"issued_at":"2026-12-01T00:00:00Z","keys":['],
+    ['characters outside base64', '!!!%%%***'],
+    ['a bare array', JSON.stringify([key('root-1', KIT_TEST_KEY)])],
+    ['keys without issued_at', JSON.stringify({ keys: [key('root-1', KIT_TEST_KEY)] })],
+    ['keys that are not a list', '{"keys":5}'],
+    [
+      'payload.keys only, no type keyset',
+      JSON.stringify({ payload: { keys: [key('root-1', KIT_TEST_KEY)] } }),
+    ],
+  ];
+
+  const verdicts = TABLE.map(([name, pin]) => {
+    let extracted: string[] | null = null;
+    try {
+      extracted = parseRootKeySet(pin, NOW)?.keys.map((k) => k.public_key) ?? null;
+    } catch {
+      extracted = null;
+    }
+    const guard = (() => {
+      try {
+        assertNoPublicTestTrustRoot({ ...PROD, CENTRAL_ADMIN_ROOT_KEYSET: pin });
+        return 'allows' as const;
+      } catch {
+        return 'refuses' as const;
+      }
+    })();
+    return { name, extracted, guard };
+  });
+
+  it.each(verdicts.map((v) => [v.name, v] as const))('%s', (_name, v) => {
+    if (v.extracted === null) {
+      expect(v.guard).toBe('refuses'); // unreadable: fail closed
+    } else if (v.extracted.some((k) => k === KIT_TEST_KEY || k === KIT_TEST_KEY_2)) {
+      expect(v.guard).toBe('refuses');
+    } else {
+      expect(v.guard).toBe('allows');
+    }
+  });
+
+  it('the table holds all three kinds, so none of the branches above is empty', () => {
+    const published = (v: (typeof verdicts)[number]) =>
+      v.extracted?.some((k) => k === KIT_TEST_KEY || k === KIT_TEST_KEY_2) === true;
+    expect(verdicts.filter(published).length).toBeGreaterThanOrEqual(8);
+    expect(
+      verdicts.filter((v) => v.extracted !== null && !published(v)).length
+    ).toBeGreaterThanOrEqual(5);
+    expect(verdicts.filter((v) => v.extracted === null).length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('also refuses a published key in the array parseRootKeySet does not pick', () => {
+    const pin = JSON.stringify({
+      issued_at: '2026-12-01T00:00:00Z',
+      keys: [key('root-1', KIT_TEST_KEY)],
+      payload: { type: 'keyset', keys: [key('root-1', REAL_KEY)] },
+    });
+    expect(() => assertNoPublicTestTrustRoot({ ...PROD, CENTRAL_ADMIN_ROOT_KEYSET: pin })).toThrow(
+      /CENTRAL_ADMIN_ROOT_KEYSET/
+    );
   });
 });
 

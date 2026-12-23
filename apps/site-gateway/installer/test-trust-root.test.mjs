@@ -52,6 +52,17 @@ const TEST_PINS = [
   ['a published key renamed', bare(key('prod-root', KIT_TEST_KEY))],
   ['a test-vector-key id on another key', bare(key('test-vector-key-3', REAL_KEY))],
   ['a published key next to a real one', bare(key('a', REAL_KEY), key('b', KIT_TEST_KEY))],
+  // parseRootKeySet reads the top-level keys of this one and ignores the empty payload.keys.
+  [
+    'top-level keys beside an empty payload.keys',
+    JSON.stringify({
+      issued_at: '2026-12-01T00:00:00Z',
+      keys: [key('root-1', KIT_TEST_KEY)],
+      payload: { keys: [] },
+    }),
+  ],
+  // parseRootKeySet trims after decoding, which drops a BOM.
+  ['base64 of a BOM and a set', b64('﻿' + bare(key('root-1', KIT_TEST_KEY)))],
 ];
 
 describe('a production build and a public test licence trust root', () => {
@@ -79,9 +90,13 @@ describe('a production build and a public test licence trust root', () => {
     expect(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBe(b64(bare(key('root-1', REAL_KEY))));
   });
 
-  it.each(TEST_PINS)('does not touch a staging build: %s', (_name, pin) => {
-    expect(readInputs(build('staging', pin)).defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBeTruthy();
-  });
+  // (build.mjs's own rootKeyset() refuses base64 with a BOM in any build, so that pin is left out.)
+  it.each(TEST_PINS.filter(([name]) => !name.includes('BOM')))(
+    'does not touch a staging build: %s',
+    (_name, pin) => {
+      expect(readInputs(build('staging', pin)).defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBeTruthy();
+    }
+  );
 
   it('gives the same verdict as the gateway start-up guard on every pin above', () => {
     for (const [, pin] of [...TEST_PINS, ['real', bare(key('root-1', REAL_KEY))]]) {

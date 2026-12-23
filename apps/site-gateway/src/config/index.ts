@@ -5,7 +5,7 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs';
 import * as util from 'util';
-import { holdsPublicTestKey } from '../installer/test-trust-root.js';
+import { classifyPin } from '../installer/test-trust-root.js';
 
 /**
  * What keeps working in hard lock when ENTITLEMENT_HARD_LOCK_ACTIONS is not set. The ONE list:
@@ -212,8 +212,10 @@ export function assertInsecureParentAllowed(env: {
 
 /**
  * CENTRAL_ADMIN_ROOT_KEYSET is the licence trust root and the pin is the only anchor the gateway
- * has (nothing is baked in), so it must not be a key whose private half is published. A set that
- * is not parseable is left to parseRootKeySet, which reports it at its own call. Refuses with the
+ * has (nothing is baked in). In production it must be neither a key whose private half is
+ * published nor something the verifier cannot be built from: an unreadable pin is refused too
+ * (fail closed), so a pin written in a form the check does not understand cannot slip through as
+ * "not a test key". classifyPin reads the pin the way parseRootKeySet does. Refuses with the
  * variable name only: the value is never put in the message.
  */
 export function assertNoPublicTestTrustRoot(env: {
@@ -224,12 +226,20 @@ export function assertNoPublicTestTrustRoot(env: {
 }): void {
   const production =
     env.NODE_ENV === 'production' || env.APP_ENV === 'production' || env.FISCAL_PRODUCTION === '1';
-  if (!production || !env.CENTRAL_ADMIN_ROOT_KEYSET) return;
-  if (holdsPublicTestKey(env.CENTRAL_ADMIN_ROOT_KEYSET)) {
+  if (!production) return;
+  const verdict = classifyPin(env.CENTRAL_ADMIN_ROOT_KEYSET);
+  if (verdict === 'test-key') {
     throw new Error(
       'CENTRAL_ADMIN_ROOT_KEYSET pins a publicly known test key while NODE_ENV/APP_ENV=production ' +
         '(or FISCAL_PRODUCTION=1). Anyone could sign a licence for it. Pin the key set of the ' +
         'production Centralni admin (GET /v1/keys) instead.'
+    );
+  }
+  if (verdict === 'unreadable') {
+    throw new Error(
+      'CENTRAL_ADMIN_ROOT_KEYSET is not a readable key set while NODE_ENV/APP_ENV=production ' +
+        '(or FISCAL_PRODUCTION=1). The gateway refuses to start rather than guess what it pins. ' +
+        'Pin the key set of the production Centralni admin (GET /v1/keys): JSON, or base64 of it.'
     );
   }
 }
