@@ -22,12 +22,12 @@ Dataset: 3 stanice, 2% porudžbina otvoreno, ostalo zatvoreno, 20 stavki na svak
 
 Indeks `sync_inbox_events_tenant_event_idx (tenant_id, event_id)` već postoji i pokriva sve upite.
 
-| upit | 5.000 porudžbina (10k redova) p50 / p95 | 50.000 porudžbina (100k redova) p50 / p95 |
-|---|---|---|
-| provera `seen` (bump) | 0,35 / 0,48 ms | 0,49 / 0,66 ms |
-| insert novi | 0,79 / 1,90 ms | 0,86 / 1,23 ms |
-| insert duplikat (conflict) | 0,36 / 0,60 ms | 0,35 / 0,46 ms |
-| bump lookup (ticket item po `source_order_item_id`) | 0,66 ms | 0,78 ms |
+| upit                                                | 5.000 porudžbina (10k redova) p50 / p95 | 50.000 porudžbina (100k redova) p50 / p95 |
+| --------------------------------------------------- | --------------------------------------- | ----------------------------------------- |
+| provera `seen` (bump)                               | 0,35 / 0,48 ms                          | 0,49 / 0,66 ms                            |
+| insert novi                                         | 0,79 / 1,90 ms                          | 0,86 / 1,23 ms                            |
+| insert duplikat (conflict)                          | 0,36 / 0,60 ms                          | 0,35 / 0,46 ms                            |
+| bump lookup (ticket item po `source_order_item_id`) | 0,66 ms                                 | 0,78 ms                                   |
 
 EXPLAIN na 100k: `Index Scan using sync_inbox_events_tenant_event_idx`, 0,043 ms. Predlog: nema indeksa za dodavanje. Jedini rast je veličina tabele (nema retencije/čišćenja inbox-a); to nije izmereno kao problem i nije rešavano.
 
@@ -48,11 +48,11 @@ CREATE INDEX IF NOT EXISTS order_items_station_status_sent_idx
 
 Izmereno na 50.000 porudžbina (PG 16.15, preopterećena mašina), p50 klijentski pre pa posle, i serverski EXPLAIN pre pa posle:
 
-| upit | pre p50 / p95 | posle p50 / p95 | EXPLAIN Execution Time pre -> posle |
-|---|---|---|---|
-| items bez filtera | 5945 / 18302 ms | 22,6 / 43,4 ms | 7730 -> 0,70 ms |
-| items `status='sent'` | 1511 / 4121 ms | 16,1 / 48,6 ms | 8482 -> 0,56 ms |
-| items stanica + status | 2660 / 16384 ms | 110 / 223 ms | 6240 -> 0,73 ms |
+| upit                   | pre p50 / p95   | posle p50 / p95 | EXPLAIN Execution Time pre -> posle |
+| ---------------------- | --------------- | --------------- | ----------------------------------- |
+| items bez filtera      | 5945 / 18302 ms | 22,6 / 43,4 ms  | 7730 -> 0,70 ms                     |
+| items `status='sent'`  | 1511 / 4121 ms  | 16,1 / 48,6 ms  | 8482 -> 0,56 ms                     |
+| items stanica + status | 2660 / 16384 ms | 110 / 223 ms    | 6240 -> 0,73 ms                     |
 
 Na 5.000 porudžbina (mirniji prolaz): 88,9 -> 11,2 ms, 22,1 -> 10,3 ms, 36,0 -> 17,4 ms (p50).
 
@@ -64,10 +64,10 @@ Plan posle: `Index Scan using order_items_sent_idx` sa `limit`, pa `orders_pkey`
 
 What-if (`BENCH_STALE_READY=1`: zatvorene porudžbine ostavljaju tikete u `ready`), 5.000 porudžbina, p50 / p95:
 
-| upit | stanje 'completed' | stale 'ready' |
-|---|---|---|
-| board.tickets | 2,1 / 3,6 ms (100 tiketa) | 86 / 130 ms (5.000 tiketa) |
-| board.total (tiketi + porudžbine + stavke) | 7,7 ms | 468 / 1287 ms |
+| upit                                       | stanje 'completed'        | stale 'ready'              |
+| ------------------------------------------ | ------------------------- | -------------------------- |
+| board.tickets                              | 2,1 / 3,6 ms (100 tiketa) | 86 / 130 ms (5.000 tiketa) |
+| board.total (tiketi + porudžbine + stavke) | 7,7 ms                    | 468 / 1287 ms              |
 
 Indeks ne pomaže: partial indeks `production_tickets (station_id) WHERE status IN (...)` je dao 86 -> 82 ms (board.tickets) i 468 -> 391 ms (board.total), u granicama šuma, jer su ti redovi stvarno u skupu. Predlog je izmena koda: postaviti `completed` kad se porudžbina zatvori/plati, ili u `getBoard` spojiti sa `orders` i filtrirati status porudžbine u SQL-u. To je odluka orkestratora/vlasnika modula.
 

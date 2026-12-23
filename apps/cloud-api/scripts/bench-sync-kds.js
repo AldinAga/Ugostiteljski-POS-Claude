@@ -75,18 +75,33 @@ async function migrate(db) {
 
 async function seed(db) {
   const ids = { tenant: randomUUID(), le: randomUUID(), loc: randomUUID() };
-  await db.query(`insert into tenants (id, name, slug) values ($1, 'Bench', $2)`, [ids.tenant, 'bench-' + Date.now()]);
-  await db.query(`insert into legal_entities (id, tenant_id, name) values ($1, $2, 'Bench LE')`, [ids.le, ids.tenant]).catch(async () => {
-    throw new Error('legal_entities insert failed - adjust seed()');
-  });
-  await db.query(`insert into locations (id, tenant_id, legal_entity_id, name, code) values ($1,$2,$3,'Bench','B1')`, [ids.loc, ids.tenant, ids.le]);
+  await db.query(`insert into tenants (id, name, slug) values ($1, 'Bench', $2)`, [
+    ids.tenant,
+    'bench-' + Date.now(),
+  ]);
+  await db
+    .query(`insert into legal_entities (id, tenant_id, name) values ($1, $2, 'Bench LE')`, [
+      ids.le,
+      ids.tenant,
+    ])
+    .catch(async () => {
+      throw new Error('legal_entities insert failed - adjust seed()');
+    });
+  await db.query(
+    `insert into locations (id, tenant_id, legal_entity_id, name, code) values ($1,$2,$3,'Bench','B1')`,
+    [ids.loc, ids.tenant, ids.le]
+  );
   ids.stations = [];
   for (const code of ['KUHINJA', 'SANK', 'PEKARA']) {
     const id = randomUUID();
     ids.stations.push(id);
-    await db.query(`insert into kitchen_stations (id, tenant_id, location_id, code, name) values ($1,$2,$3,$4,$4)`, [id, ids.tenant, ids.loc, code]);
+    await db.query(
+      `insert into kitchen_stations (id, tenant_id, location_id, code, name) values ($1,$2,$3,$4,$4)`,
+      [id, ids.tenant, ids.loc, code]
+    );
   }
-  const t = ids.tenant, l = ids.loc;
+  const t = ids.tenant,
+    l = ids.loc;
   // Orders: the first (100-OPEN_PCT)% are closed, the rest alternate sent / in_progress.
   await db.exec(`
     create temp table seed_o as
@@ -166,11 +181,25 @@ function queries(ids) {
     },
     'board.orders': {
       sql: `select * from orders where id = any($1::uuid[])`,
-      params: async (db) => [(await db.query(`select source_order_id from production_tickets where station_id=$1 and status = any(${BOARD_T}) and tenant_id=$2`, [st, t])).map((r) => r.source_order_id)],
+      params: async (db) => [
+        (
+          await db.query(
+            `select source_order_id from production_tickets where station_id=$1 and status = any(${BOARD_T}) and tenant_id=$2`,
+            [st, t]
+          )
+        ).map((r) => r.source_order_id),
+      ],
     },
     'board.items': {
       sql: `select * from production_ticket_items where production_ticket_id = any($1::uuid[])`,
-      params: async (db) => [(await db.query(`select id from production_tickets where station_id=$1 and status = any(${BOARD_T}) and tenant_id=$2`, [st, t])).map((r) => r.id)],
+      params: async (db) => [
+        (
+          await db.query(
+            `select id from production_tickets where station_id=$1 and status = any(${BOARD_T}) and tenant_id=$2`,
+            [st, t]
+          )
+        ).map((r) => r.id),
+      ],
     },
     // --- Expo (getExpo)
     'expo.orders': {
@@ -179,7 +208,14 @@ function queries(ids) {
     },
     'expo.tickets': {
       sql: `select * from production_tickets where source_order_id = any($1::uuid[])`,
-      params: async (db) => [(await db.query(`select id from orders where location_id=$1 and status = any(array['sent','in_progress']::order_status[]) and tenant_id=$2`, [l, t])).map((r) => r.id)],
+      params: async (db) => [
+        (
+          await db.query(
+            `select id from orders where location_id=$1 and status = any(array['sent','in_progress']::order_status[]) and tenant_id=$2`,
+            [l, t]
+          )
+        ).map((r) => r.id),
+      ],
     },
     // --- KdsService.listItems (limit 200, default and filtered)
     'items.nofilter': {
@@ -197,7 +233,15 @@ function queries(ids) {
     // --- offline KDS bump lookup (KdsOfflineSyncService)
     'bump.ticketItem': {
       sql: `select pti.id from production_ticket_items pti join production_tickets pt on pti.production_ticket_id = pt.id where pti.source_order_item_id = $1 and pt.tenant_id = $2 and pt.location_id = $3`,
-      params: async (db) => [(await db.query(`select source_order_item_id from production_ticket_items offset ${Math.floor(N / 2)} limit 1`))[0].source_order_item_id, t, l],
+      params: async (db) => [
+        (
+          await db.query(
+            `select source_order_item_id from production_ticket_items offset ${Math.floor(N / 2)} limit 1`
+          )
+        )[0].source_order_item_id,
+        t,
+        l,
+      ],
     },
     // --- inbox (SyncService.ingestEvent)
     'sync.seen': {
@@ -234,12 +278,27 @@ async function measureAll(db, ids, names) {
   // inbox writes: fresh insert and duplicate (conflict) insert
   const ins = `insert into sync_inbox_events (tenant_id, event_id, gateway_id, aggregate_type, aggregate_id, event_type, payload) values ($1,$2,'gw-1','order',$3,'order.created.offline',$4::jsonb) on conflict (tenant_id, event_id) do nothing returning id`;
   const payload = JSON.stringify({ note: 'x'.repeat(200) });
-  out['sync.insertFresh'] = await timeIt((i) => db.query(ins, [ids.tenant, `bench-${randomUUID()}`, randomUUID(), payload]));
-  out['sync.insertDup'] = await timeIt(() => db.query(ins, [ids.tenant, `evt-${Math.floor(N / 2)}-1`, 'x', payload]));
+  out['sync.insertFresh'] = await timeIt((i) =>
+    db.query(ins, [ids.tenant, `bench-${randomUUID()}`, randomUUID(), payload])
+  );
+  out['sync.insertDup'] = await timeIt(() =>
+    db.query(ins, [ids.tenant, `evt-${Math.floor(N / 2)}-1`, 'x', payload])
+  );
   return out;
 }
 
-const NAMES = ['board.tickets', 'board.orders', 'board.items', 'expo.orders', 'expo.tickets', 'items.nofilter', 'items.status=sent', 'items.station', 'bump.ticketItem', 'sync.seen'];
+const NAMES = [
+  'board.tickets',
+  'board.orders',
+  'board.items',
+  'expo.orders',
+  'expo.tickets',
+  'items.nofilter',
+  'items.status=sent',
+  'items.station',
+  'bump.ticketItem',
+  'sync.seen',
+];
 
 async function explainAll(db, ids) {
   const Q = queries(ids);
@@ -287,16 +346,29 @@ function row(name, r) {
 
 (async () => {
   const db = await connect();
-  console.log(`# engine: ${db.kind}; node ${process.version}; ${process.platform} ${require('node:os').cpus()[0].model}`);
+  console.log(
+    `# engine: ${db.kind}; node ${process.version}; ${process.platform} ${require('node:os').cpus()[0].model}`
+  );
   console.log(`# orders=${N} open%=${OPEN_PCT} stale_ready=${STALE} reps=${REPS}`);
   await migrate(db);
   const s0 = Date.now();
   const ids = await seed(db);
   const counts = {};
-  for (const tb of ['orders', 'order_items', 'production_tickets', 'production_ticket_items', 'sync_inbox_events'])
+  for (const tb of [
+    'orders',
+    'order_items',
+    'production_tickets',
+    'production_ticket_items',
+    'sync_inbox_events',
+  ])
     counts[tb] = Number((await db.query(`select count(*)::int c from ${tb}`))[0].c);
   console.log(`# seeded in ${((Date.now() - s0) / 1000).toFixed(1)} s:`, JSON.stringify(counts));
-  const open = (await db.query(`select count(*)::int c from production_tickets where station_id=$1 and status = any(${BOARD_T})`, [ids.stations[0]]))[0].c;
+  const open = (
+    await db.query(
+      `select count(*)::int c from production_tickets where station_id=$1 and status = any(${BOARD_T})`,
+      [ids.stations[0]]
+    )
+  )[0].c;
   console.log(`# board-visible tickets on station 1: ${open}`);
 
   const names = NAMES;
@@ -316,7 +388,9 @@ function row(name, r) {
     const after = await measureAll(db, ids, c.affects);
     console.log(`\n${c.ddl}`);
     for (const k of c.affects) {
-      console.log(`  ${k}: before p50 ${base[k].p50.toFixed(2)} / p95 ${base[k].p95.toFixed(2)} ms  ->  after p50 ${after[k].p50.toFixed(2)} / p95 ${after[k].p95.toFixed(2)} ms`);
+      console.log(
+        `  ${k}: before p50 ${base[k].p50.toFixed(2)} / p95 ${base[k].p95.toFixed(2)} ms  ->  after p50 ${after[k].p50.toFixed(2)} / p95 ${after[k].p95.toFixed(2)} ms`
+      );
     }
     if (EXPLAIN) {
       const Q = queries(ids);
