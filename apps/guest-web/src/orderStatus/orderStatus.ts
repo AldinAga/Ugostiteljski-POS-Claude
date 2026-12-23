@@ -115,14 +115,16 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
       const code = httpStatus(err);
       if (code === 401) {
         useSessionStore.getState().clearSession();
-        set({ finished: true });
+        set({ finished: true, failedPolls: 0 });
       } else if (isServiceUnavailable(err)) {
-        set({ unavailable: true, finished: true });
+        set({ unavailable: true, finished: true, failedPolls: 0 });
       } else if (code === 404) {
         // Not this table's order (or gone): nothing honest to show, and nothing to retry.
         clearLastOrder();
-        set({ step: null, finished: true });
+        set({ step: null, finished: true, failedPolls: 0 });
       }
+      // The three branches above are answers from the server and polling stops, so the failure
+      // count restarts: a stale note must not outlive them.
       // Anything else (offline, timeout, 5xx): keep the last known step; the next poll retries.
       // Counted so the page can say the step may be out of date instead of looking live.
       else set({ failedPolls: get().failedPolls + 1 });
