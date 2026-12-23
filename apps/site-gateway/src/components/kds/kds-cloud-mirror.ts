@@ -362,6 +362,10 @@ export function readMirror(
          AND NOT EXISTS (SELECT 1 FROM local_kds_items k
                           WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
                             AND k.item_id = i.item_id)
+         AND NOT EXISTS (SELECT 1 FROM local_order_items oi
+                           JOIN local_orders lo ON lo.id = oi.local_order_id
+                          WHERE oi.id = i.item_id AND oi.status = 'voided'
+                            AND lo.tenant_id = i.tenant_id AND lo.location_id = i.location_id)
        ORDER BY i.sent_at ASC, i.item_id ASC`
     )
     .all(tenantId, locationId, stationKey, window.oldestSentIso, window.readyAfterIso) as Array<{

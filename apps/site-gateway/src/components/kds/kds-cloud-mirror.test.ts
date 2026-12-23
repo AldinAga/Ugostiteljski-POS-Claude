@@ -201,6 +201,24 @@ describe('cloud board mirror (service level)', () => {
     expect(shown).toEqual(['cloud-only']);
   });
 
+  it('an item voided on the gateway is not shown from the mirror, even with no local kitchen row (adopted cloud item)', () => {
+    // A cloud (QR) order adopted by the till: local_order_items carry the cloud's item ids, there is
+    // no local_kds_items row, and the cloud board copy still lists the item until the void syncs.
+    db.prepare(
+      `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence)
+       VALUES ('o1', 'tenant-a', 'loc-a', '2026-12-22', 1)`
+    ).run();
+    const seed = db.prepare(
+      `INSERT INTO local_order_items (id, local_order_id, product_name, quantity, unit_price_minor,
+         line_total_minor, status) VALUES (?, 'o1', 'Jelo', 1, 100, 100, ?)`
+    );
+    seed.run('i-voided', 'voided');
+    seed.run('i-live', 'sent');
+    svc.mirrorCloudBoard(A, 'grill', body([order('o1', [item('i-voided'), item('i-live')])]));
+    const shown = board().orders.flatMap((o) => [...o.items, ...o.readyItems].map((i) => i.id));
+    expect(shown).toEqual(['i-live']);
+  });
+
   describe('bounds', () => {
     it('a copy not refreshed for the age limit is not shown, and its rows are deleted by the next write of that location', () => {
       svc.mirrorCloudBoard(A, 'grill', body([order('o1', [item('i1')])]));
