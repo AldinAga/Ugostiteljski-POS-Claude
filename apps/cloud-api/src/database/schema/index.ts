@@ -819,6 +819,19 @@ export const orderItems = pgTable(
     orderIdx: index('order_items_order_idx').on(table.orderId),
     statusIdx: index('order_items_status_idx').on(table.orderId, table.status),
     productIdx: index('order_items_product_idx').on(table.productId),
+    // 0066: KdsService.listItems sorts by sent_at, created_at (limit 200), optionally filtered.
+    sentIdx: index('order_items_sent_idx').on(table.sentAt, table.createdAt),
+    statusSentIdx: index('order_items_status_sent_idx').on(
+      table.status,
+      table.sentAt,
+      table.createdAt
+    ),
+    stationStatusSentIdx: index('order_items_station_status_sent_idx').on(
+      table.kitchenStation,
+      table.status,
+      table.sentAt,
+      table.createdAt
+    ),
   })
 );
 
