@@ -1223,7 +1223,8 @@ describe('local KDS routes (through the real cloud proxy)', () => {
     });
 
     describe('a 401 from the cloud', () => {
-      const mirroredIds = async () => (await cloudGoesDown()).json().orders.map((o: any) => o.orderId);
+      const mirroredIds = async () =>
+        (await cloudGoesDown()).json().orders.map((o: any) => o.orderId);
 
       it('on a request with no employee session the terminal is refused: its copy is deleted', async () => {
         cloud.board = { orders: qrBoard() };
