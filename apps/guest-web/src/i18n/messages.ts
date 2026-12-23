@@ -59,6 +59,8 @@ const sr = {
     'Nema veze sa serverom. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
   'order.retry.server':
     'Server trenutno ne odgovara. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
+  'order.retry.rateLimited':
+    'Previše zahteva, sačekajte trenutak i pokušajte ponovo. Korpa je sačuvana, narudžbina se neće duplirati.',
 
   'options.pickOne': 'Izaberite jedno',
   'options.optional': 'Opciono',
@@ -180,6 +182,8 @@ const en: Record<MessageKey, string> = {
     'Could not reach the server. Your cart is saved. Try again; the order will not be duplicated.',
   'order.retry.server':
     'The server is not responding right now. Your cart is saved. Try again; the order will not be duplicated.',
+  'order.retry.rateLimited':
+    'Too many requests, please wait a moment and try again. Your cart is saved and the order will not be duplicated.',
 
   'options.pickOne': 'Choose one',
   'options.optional': 'Optional',
@@ -303,6 +307,8 @@ const de: Record<MessageKey, string> = {
     'Server nicht erreichbar. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
   'order.retry.server':
     'Der Server antwortet derzeit nicht. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
+  'order.retry.rateLimited':
+    'Zu viele Anfragen, bitte warten Sie einen Moment und versuchen Sie es erneut. Ihr Warenkorb ist gespeichert, die Bestellung wird nicht doppelt aufgegeben.',
 
   'options.pickOne': 'Eine Option wählen',
   'options.optional': 'Optional',

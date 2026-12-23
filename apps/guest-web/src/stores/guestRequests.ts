@@ -3,6 +3,7 @@ import axios from 'axios';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
 import { isServiceUnavailable } from '@/api/unavailable';
+import { retryAfterHeaderMs } from '@/api/rateLimit';
 import { t, type MessageKey } from '@/i18n';
 
 export type GuestRequestType = 'call_waiter' | 'request_bill';
@@ -43,7 +44,10 @@ function cooldownSeconds(err: unknown): number {
     ? (err.response?.data as { retryAfterSeconds?: unknown })
     : null;
   const s = data?.retryAfterSeconds;
-  return typeof s === 'number' && s > 0 ? s : DEFAULT_COOLDOWN_S;
+  if (typeof s === 'number' && s > 0) return s;
+  // The throttle guard (no body field) sends only the Retry-After header.
+  const ms = retryAfterHeaderMs(err);
+  return ms ? ms / 1000 : DEFAULT_COOLDOWN_S;
 }
 
 /** No response at all (or the browser says offline) means the request never reached the server. */
