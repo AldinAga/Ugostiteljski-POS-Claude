@@ -78,6 +78,7 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
   let selector: KdsSourceSelector;
   let screen: Record<string, string>;
   let snapshotItems: Array<{ id: string; status: string }>;
+  let warns: Array<[unknown, string]>;
   let fetchMock: ReturnType<typeof vi.fn>;
   let answers: Map<string, () => Response>;
 
@@ -182,7 +183,19 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
     kds = new LocalKdsService(db, logger, { now: () => new Date(clock) });
     screen = pair('kds-1', 'kds');
 
-    app = Fastify();
+    warns = [];
+    const testLog: any = {
+      level: 'info',
+      fatal() {},
+      error() {},
+      warn: (o: unknown, msg: string) => void warns.push([o, msg]),
+      info() {},
+      debug() {},
+      trace() {},
+      silent() {},
+      child: () => testLog,
+    };
+    app = Fastify({ loggerInstance: testLog });
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
     await registerCloudProxy(app, {
       cloudApiUrl: cloudUrl,
@@ -214,7 +227,8 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       expect(shown(res, ITEM_B)).toBeDefined();
       expect(shown(res, ITEM_B).syncFailed).toBeUndefined(); // the cloud's own item, untouched
       expect(shown(res, ITEM_A)).toMatchObject({
-        status: 'sent',
+        status: 'cancelled', // never the stale copy's 'sent' (a live Start button)
+        offBoard: true,
         syncFailed: true,
         syncFailedReason: 'item_cancelled',
       });
@@ -249,9 +263,12 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
         )
       ).toBe(true);
       const [ev] = bumpEvents();
+      // Off the cloud board and not answered yet: nothing to flag, so nothing is shown.
+      expect(shown(await get(), ITEM_A)).toBeUndefined();
       answer(ev.id, { status: 'rejected', reason: 'item_cancelled' });
       await work();
       expect(shown(await get(), ITEM_A)).toMatchObject({
+        offBoard: true,
         syncFailed: true,
         syncFailedReason: 'item_cancelled',
       });
@@ -290,7 +307,8 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       await get();
       goOffline();
       expect(shown(await get(), ITEM_A)).toMatchObject({
-        status: 'preparing',
+        status: 'cancelled',
+        offBoard: true,
         syncFailed: true,
         syncFailedReason: 'item_cancelled',
       });
@@ -407,7 +425,8 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       const res = await get();
       expect(res.headers['x-kds-source']).toBe('local');
       expect(shown(res, LOCAL_ITEM)).toMatchObject({
-        status: 'preparing', // what the kitchen did with it
+        status: 'cancelled',
+        offBoard: true,
         syncFailed: true,
         syncFailedReason: 'item_cancelled',
       });
@@ -443,6 +462,117 @@ describe('an item cancelled in the cloud whose bump was refused', () => {
       );
       goOffline();
       expect(shown(await get(), LOCAL_ITEM)).toBeUndefined();
+    });
+
+    it('ignored (transition_not_allowed) on an item the snapshot cancelled: the reason says item_cancelled', async () => {
+      sendLocalOrder();
+      await bump(LOCAL_ITEM, 'preparing', LOCAL_ORDER);
+      const [ev] = bumpEvents();
+      snapshotItems = [{ id: LOCAL_ITEM, status: 'cancelled' }];
+      answer(ev.id, {
+        status: 'ignored',
+        reason: 'transition_not_allowed',
+        snapshotRequired: true,
+      });
+      await work();
+      goOffline();
+      expect(shown(await get(), LOCAL_ITEM)).toMatchObject({
+        status: 'cancelled',
+        offBoard: true,
+        syncFailed: true,
+        syncFailedReason: 'item_cancelled',
+      });
+    });
+  });
+
+  describe('the contract for kds-web (item fields on a held item)', () => {
+    /** Mirrored item A tapped, refused with `body`, then dropped by the cloud board. */
+    async function heldMirrored(to: 'preparing' | 'ready', body: Record<string, unknown>) {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get();
+      goOffline();
+      await bump(ITEM_A, to);
+      const [ev] = bumpEvents();
+      answer(ev.id, body);
+      await work();
+      board = { orders: [cloudOrder([cloudItem(ITEM_B)])] };
+      goOnline();
+    }
+    const orderOf = (res: { json: () => any }) =>
+      (res.json().orders as any[]).find((o) => o.orderId === ORDER);
+
+    it('a refused READY tap: inactive status and the flag, in items, never in readyItems', async () => {
+      await heldMirrored('ready', { status: 'rejected', reason: 'item_cancelled' });
+      const res = await get(); // cloud up: the overlay adds it
+      const order = orderOf(res);
+      expect(order.readyItems.map((i: any) => i.id)).toEqual([]);
+      expect(order.items.find((i: any) => i.id === ITEM_A)).toMatchObject({
+        status: 'cancelled',
+        offBoard: true,
+        syncFailed: true,
+        syncFailedReason: 'item_cancelled',
+        pendingSync: false,
+      });
+      goOffline();
+      const local = orderOf(await get());
+      expect(local.readyItems).toEqual([]);
+      expect(local.items.find((i: any) => i.id === ITEM_A)).toMatchObject({
+        status: 'cancelled',
+        offBoard: true,
+      });
+    });
+
+    it('ignored transition_not_allowed (a closed or cancelled order looks the same to the cloud)', async () => {
+      await heldMirrored('preparing', {
+        status: 'ignored',
+        reason: 'transition_not_allowed',
+        snapshotRequired: false,
+      });
+      expect(shown(await get(), ITEM_A)).toMatchObject({
+        status: 'cancelled',
+        offBoard: true,
+        syncFailed: true,
+        syncFailedReason: 'transition_not_allowed',
+      });
+    });
+
+    it('a reason that is not one of the contract codes is "unknown", never raw text', async () => {
+      await heldMirrored('preparing', { status: 'rejected', reason: 'Some {"json": "text"}' });
+      expect(shown(await get(), ITEM_A)).toMatchObject({
+        offBoard: true,
+        syncFailedReason: 'unknown',
+      });
+    });
+
+    it('a cloud item has no offBoard flag, and the item cannot be bumped: 409 KDS_ITEM_CANCELLED', async () => {
+      await heldMirrored('preparing', { status: 'rejected', reason: 'item_cancelled' });
+      expect(shown(await get(), ITEM_B).offBoard).toBeUndefined();
+      const before = bumpEvents().length;
+      for (const cloud of [true, false]) {
+        if (!cloud) goOffline();
+        await get();
+        const res = await bump(ITEM_A, 'ready');
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({ code: 'KDS_ITEM_CANCELLED' });
+      }
+      expect(bumpEvents()).toHaveLength(before);
+    });
+
+    it('a heldOrders failure is logged (code, message, station) and the board still answers', async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_B)])] };
+      vi.spyOn(kds, 'heldOrders').mockImplementation(() => {
+        throw Object.assign(new Error('disk I/O error'), { code: 'SQLITE_IOERR' });
+      });
+      const res = await get();
+      expect(res.statusCode).toBe(200);
+      expect(shown(res, ITEM_B)).toBeDefined();
+      const hit = warns.find(([, msg]) => /held/i.test(msg));
+      expect(hit).toBeDefined();
+      expect(hit![0]).toMatchObject({
+        errCode: 'SQLITE_IOERR',
+        errMessage: 'disk I/O error',
+        station: 'grill',
+      });
     });
   });
 });

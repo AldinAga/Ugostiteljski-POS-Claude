@@ -458,6 +458,23 @@ export function readMirror(
   return { lastSyncedAt: state.last_synced_at, items };
 }
 
+/** True when the mirror holds the item only as an off-board (cancelled, refused) copy. */
+export function isOffBoardItem(db: Database.Database, scope: MirrorScope, itemId: string): boolean {
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM kds_cloud_mirror_items i
+         WHERE i.tenant_id = ? AND i.location_id = ? AND i.item_id = ?
+           AND json_extract(i.item_json, '$.${OFF_BOARD_KEY}') = 1
+           AND NOT EXISTS (SELECT 1 FROM local_kds_items k
+                            WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
+                              AND k.item_id = i.item_id)
+         LIMIT 1`
+      )
+      .get(scope.tenantId, scope.locationId, itemId) !== undefined
+  );
+}
+
 /**
  * True when this tenant and location have a mirrored copy of the item that is NOT a local row, and
  * it is still within the age limit: the cloud owns it, the gateway cannot bump it on its own.

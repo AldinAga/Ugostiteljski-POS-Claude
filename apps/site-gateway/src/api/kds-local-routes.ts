@@ -364,8 +364,17 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         stationId: resolveStation(station).keys,
         mirrorKey: station ?? '',
       });
-    } catch {
-      // The extras are a courtesy on top of the cloud's own board: never a reason to fail it.
+    } catch (err) {
+      // The extras are a courtesy on top of the cloud's own board: never a reason to fail it, but
+      // never silent either. Code and message only, no row data.
+      reply.request.log.warn?.(
+        {
+          errCode: (err as { code?: unknown })?.code,
+          errMessage: err instanceof Error ? err.message : String(err),
+          station,
+        },
+        'KDS board: could not read the held items; the cloud board is sent without them'
+      );
     }
     return reply
       .header('x-kds-source', source)
@@ -533,6 +542,10 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         code: 'KDS_EMPLOYEE_SESSION_UNVERIFIABLE',
         message: 'Prava zaposlenog se ne mogu proveriti bez veze sa oblakom.',
       });
+    }
+    // An item the cloud cancelled (held on the board only to show the refusal): never live again.
+    if (!known && deps.service.isOffBoardItem(kds, itemId)) {
+      return refuse(reply, 409, 'KDS_ITEM_CANCELLED', 'Stavka je stornirana.');
     }
     // A MIRRORED item (a copy of the cloud's board, kds-cloud-mirror.ts): the gateway has no row to
     // bump. While the cloud answers, the forward below is the right path. Without it, the tap is
