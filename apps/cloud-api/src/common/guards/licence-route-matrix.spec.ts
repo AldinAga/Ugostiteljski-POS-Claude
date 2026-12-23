@@ -183,8 +183,12 @@ function routes(): Route[] {
 
 const all = routes();
 
-async function run(route: Route, licence: ReturnType<typeof resolveLicence>) {
-  const request: any = { tenantId: 't1', headers: {} };
+async function run(route: Route, licence: ReturnType<typeof resolveLicence>, guest = false) {
+  const request: any = {
+    tenantId: 't1',
+    headers: {},
+    ...(guest ? { guestTableId: 'tbl1' } : {}),
+  };
   const context = {
     getHandler: () => route.handler,
     getClass: () => route.controller,
@@ -242,6 +246,31 @@ describe('licence route matrix', () => {
     const known = new Set(all.map((r) => r.id));
     expect(recorded.locked.filter((id) => !known.has(id))).toEqual([]);
   });
+
+  // A QR guest token never gets the till set: under a block or no licence every non-bypass route
+  // answers it 402 with no reason; under a genuine expiry it reads like the other clients do.
+  it.each(states.map((s) => [s.name, s] as const))(
+    '%s, with a QR guest token',
+    async (_n, state) => {
+      const wrong: string[] = [];
+      for (const r of all) {
+        const err = await run(r, state.licence, true);
+        const guestLocked = state.lock && state.lock.reason !== 'expired';
+        if (r.cls === 'bypass' || !guestLocked) {
+          // Same as staff: expiry opens the marked routes only, valid opens everything.
+          const staffErr = await run(r, state.licence, false);
+          if (!!err !== !!staffErr) wrong.push(`${r.id}: guest and staff answer differently`);
+          continue;
+        }
+        if (!err || err.getStatus() !== 402) {
+          wrong.push(`${r.id}: guest expected 402, got ${err ? err.getStatus() : 'pass'}`);
+        } else if ('reason' in (err.getResponse() as object)) {
+          wrong.push(`${r.id}: guest 402 must carry no reason`);
+        }
+      }
+      expect(wrong).toEqual([]);
+    }
+  );
 
   it.each(states.map((s) => [s.name, s] as const))('%s', async (_name, state) => {
     const wrong: string[] = [];
