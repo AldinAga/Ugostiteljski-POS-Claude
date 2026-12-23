@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import { eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { KdsService } from '../../src/modules/kds/kds.service';
 import { KdsOfflineSyncService } from '../../src/modules/sync/kds-offline-sync.service';
@@ -13,11 +14,15 @@ describe('sync KDS mirror and boards (Postgres)', () => {
   let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
   let licenceState: { state: string; reason?: string };
   let svc: KdsOfflineSyncService;
+  let kds: KdsService;
+  const notifications = { raiseEvent: jest.fn(async () => undefined) };
 
   beforeAll(async () => {
     db = await getPostgresTestDb();
     const licence = { getForTenant: async () => licenceState } as any;
-    svc = new KdsOfflineSyncService(db, new KdsService(db), licence);
+    // A notifications stub is required: without one KdsService never claims an alert, which would make the readOnly test vacuous.
+    kds = new KdsService(db, undefined, notifications as any);
+    svc = new KdsOfflineSyncService(db, kds, licence);
     // First use of PGlite applies every migration, far over jest's 5 s hook default.
   }, 600_000);
   beforeEach(() => {
@@ -125,6 +130,103 @@ describe('sync KDS mirror and boards (Postgres)', () => {
         response: expect.objectContaining({ code }),
       });
     }
+  });
+
+  async function seedTicket(
+    tenantId: string,
+    locationId: string,
+    stationId: string,
+    orderNumber: number
+  ) {
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    const [order] = await db
+      .insert(schema.orders)
+      .values({
+        tenantId,
+        locationId,
+        orderNumber,
+        businessDate: '2026-12-23',
+        status: 'sent',
+        totalMinor: 1000,
+      })
+      .returning();
+    const [oi] = await db
+      .insert(schema.orderItems)
+      .values({
+        orderId: order.id,
+        productName: 'Pljeskavica',
+        quantity: 1,
+        unitPriceMinor: 1000,
+        lineTotalMinor: 1000,
+        status: 'sent',
+        sentAt: hourAgo,
+      })
+      .returning();
+    const [ticket] = await db
+      .insert(schema.productionTickets)
+      .values({
+        tenantId,
+        locationId,
+        stationId,
+        sourceOrderId: order.id,
+        sourceOrderNumber: orderNumber,
+        sourceRoundId: crypto.randomUUID(),
+        orderTypeSnapshot: 'dine_in',
+        status: 'queued',
+        sentAt: hourAgo,
+      } as any)
+      .returning();
+    const [ti] = await db
+      .insert(schema.productionTicketItems)
+      .values({
+        productionTicketId: ticket.id,
+        sourceOrderItemId: oi.id,
+        nameSnapshot: 'Pljeskavica',
+        quantitySnapshot: 1,
+        status: 'queued',
+        queuedAt: hourAgo,
+      } as any)
+      .returning();
+    return { orderId: order.id as string, ticketItemId: ti.id as string };
+  }
+
+  const alertLevel = async (ticketItemId: string) =>
+    (
+      await db
+        .select({ l: schema.productionTicketItems.slaAlertLevel })
+        .from(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.id, ticketItemId))
+    )[0].l;
+
+  it('boards read does not claim an SLA alert for a critical item; the normal board does', async () => {
+    const a = await seed('f');
+    const t = await seedTicket(a.tenantId, a.loc.id, a.station.id, 1);
+    const r = await svc.getBoards(a.tenantId, a.loc.id);
+    const items = (r.boards[a.station.id] as any).orders.flatMap((o: any) => o.items);
+    expect(items.map((i: any) => i.slaState)).toEqual(['critical']);
+    expect(await alertLevel(t.ticketItemId)).toBeNull();
+    expect(notifications.raiseEvent).not.toHaveBeenCalled();
+    // Control: without readOnly the same data claims the alert, so the assertion above bites.
+    notifications.raiseEvent.mockClear();
+    await kds.getBoard({
+      locationId: a.loc.id,
+      stationId: a.station.id,
+      tenantId: a.tenantId,
+    });
+    expect(await alertLevel(t.ticketItemId)).toBe('critical');
+  });
+
+  it('expo lists this location only, not a sibling location or another tenant', async () => {
+    const a = await seed('g');
+    const b = await seed('h');
+    const own = await seedTicket(a.tenantId, a.loc.id, a.station.id, 1);
+    const sib = await seedTicket(a.tenantId, a.sibling.id, a.siblingStation.id, 2);
+    const other = await seedTicket(b.tenantId, b.loc.id, b.station.id, 3);
+    const r = await svc.getBoards(a.tenantId, a.loc.id);
+    const ids = (r.expo as any).orders.map((o: any) => o.orderId ?? o.id);
+    expect(ids).toContain(own.orderId);
+    expect(ids).not.toContain(sib.orderId);
+    expect(ids).not.toContain(other.orderId);
   });
 
   it('a genuine expiry still reads (owner rule)', async () => {
