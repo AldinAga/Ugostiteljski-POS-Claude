@@ -23,7 +23,7 @@ export function useLicenceStatus(enabled = true) {
   useEffect(
     () =>
       addFullBlockHandler(() =>
-        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== LICENCE_STATUS_KEY[0] })
+        qc.resetQueries({ predicate: (q) => q.queryKey[0] !== LICENCE_STATUS_KEY[0] })
       ),
     [qc]
   );

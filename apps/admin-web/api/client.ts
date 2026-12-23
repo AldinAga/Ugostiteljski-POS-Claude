@@ -26,7 +26,9 @@ function httpError(
   // The machine-readable `code` (when the server sends one) rides along so a screen can show
   // its own wording instead of the raw message.
   return Object.assign(
-    new Error(licenceErrorMessage(status, error.code) || error.message || `HTTP ${status}`),
+    new Error(
+      licenceErrorMessage(status, error.code, error.reason) || error.message || `HTTP ${status}`
+    ),
     {
       code: typeof error.code === 'string' ? error.code : undefined,
       status,

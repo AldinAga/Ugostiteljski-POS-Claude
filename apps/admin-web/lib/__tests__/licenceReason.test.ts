@@ -15,7 +15,7 @@ const expired = (reason?: string | null): LicenceStatus => ({
 const BLOCK = 'Licenca je blokirana. Obratite se podršci.';
 
 describe('reason-specific licence text', () => {
-  it.each(['suspended', 'revoked', 'cancelled', 'unknown', 'something_else', null, undefined])(
+  it.each(['unknown', 'something_else', null, undefined])(
     'EXPIRED + reason %s is a block everywhere, never "istekla"',
     (reason) => {
       expect(bannerFor(expired(reason), NOW)!.text).toBe(BLOCK);

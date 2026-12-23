@@ -89,11 +89,55 @@ export const BLOCKED_TEXT = `${BLOCKED_LABEL}. Obratite se podršci.`;
 export const isBlocked = (state: LicenceState, reason?: string | null) =>
   state === 'EXPIRED' && reason !== 'expired';
 
+// Parent 'none' (what Central Admin sends for a cancelled subscription) reaches us as state NONE
+// with no reason, so NONE cannot be told apart from "never licensed": it says only what is known.
+export const NO_LICENCE_TEXT =
+  'Nema aktivne licence. Za aktivaciju ili ponovno aktiviranje se obratite podršci.';
+
+type Notice = { label: string; text: string };
+const GENERIC_BLOCK: Notice = { label: BLOCKED_LABEL, text: BLOCKED_TEXT };
+// One sentence per block reason (everything locked; only the till may still settle open bills).
+const BLOCK_BY_REASON = new Map<string, Notice>([
+  [
+    'suspended',
+    {
+      label: 'Licenca je suspendovana',
+      text: 'Licenca je suspendovana. Rad je blokiran. Obratite se podršci.',
+    },
+  ],
+  [
+    'revoked',
+    {
+      label: 'Licenca je opozvana',
+      text: 'Licenca je opozvana. Rad je blokiran. Obratite se podršci.',
+    },
+  ],
+  [
+    'cancelled',
+    {
+      label: 'Pretplata je otkazana',
+      text: 'Pretplata je otkazana. Za ponovno aktiviranje se obratite podršci.',
+    },
+  ],
+]);
+export const blockNotice = (reason?: string | null): Notice =>
+  BLOCK_BY_REASON.get(reason ?? '') ?? GENERIC_BLOCK;
+
+/** Label and text for a fully locked licence; status undefined (block known only from a 402) = generic. */
+export function lockNotice(
+  status: { state: LicenceState; reason?: string | null } | null | undefined
+): Notice {
+  if (status?.state === 'NONE') return { label: STATE_LABEL.NONE, text: NO_LICENCE_TEXT };
+  return status && isBlocked(status.state, status.reason)
+    ? blockNotice(status.reason)
+    : GENERIC_BLOCK;
+}
+
 export const stateLabel = (s: LicenceState, reason?: string | null) =>
-  isBlocked(s, reason) ? BLOCKED_LABEL : STATE_LABEL[s];
+  isBlocked(s, reason) ? blockNotice(reason).label : STATE_LABEL[s];
 
 export function stateExplanation(s: LicenceState, reason?: string | null): string {
-  if (isBlocked(s, reason)) return BLOCKED_TEXT;
+  if (isBlocked(s, reason)) return blockNotice(reason).text;
   switch (s) {
     case 'VALID':
       return 'Svi moduli iz vaše licence rade bez ograničenja.';
@@ -102,7 +146,7 @@ export function stateExplanation(s: LicenceState, reason?: string | null): strin
     case 'EXPIRED':
       return 'Licenca je istekla i rad je ograničen. Obratite se vlasniku licence.';
     case 'NONE':
-      return 'Za ovaj lokal nije aktivirana nijedna licenca.';
+      return 'Za ovaj lokal nema aktivne licence.';
   }
 }
 
@@ -136,6 +180,16 @@ export const TONE_CLASS: Record<Banner['tone'], string> = {
 /** The single header message for this status, or null (no data = no banner, nothing invented). */
 export function bannerFor(status: LicenceStatus | null | undefined, now: Date): Banner | null {
   if (!status) return null;
+  if (status.state === 'NONE') {
+    // Every request is refused with 402 no_entitlement, so the strip must say so too.
+    return {
+      tone: 'danger',
+      level: 'expired',
+      role: 'alert',
+      dismissible: false,
+      text: NO_LICENCE_TEXT,
+    };
+  }
   if (status.state === 'EXPIRED') {
     const blocked = isBlocked(status.state, status.reason);
     return {
@@ -144,7 +198,7 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
       role: 'alert',
       dismissible: false,
       text: blocked
-        ? BLOCKED_TEXT
+        ? blockNotice(status.reason).text
         : 'Licenca je istekla. Izmene su zaključane, a deo pregleda može biti nedostupan.',
     };
   }
@@ -186,8 +240,16 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
 }
 
 /** Serbian text for a 402 from the licence guard; undefined for anything else (keep the server text). */
-export function licenceErrorMessage(status: number, code: unknown): string | undefined {
+export function licenceErrorMessage(
+  status: number,
+  code: unknown,
+  reason?: unknown
+): string | undefined {
   if (status !== 402) return undefined;
+  if (code === 'no_entitlement') return NO_LICENCE_TEXT;
+  if (code === 'licence_blocked') {
+    return blockNotice(typeof reason === 'string' ? reason : null).text;
+  }
   if (code === 'subscription_expired') {
     return 'Licenca je istekla. Ova radnja nije dostupna dok se licenca ne obnovi. Pogledajte stranicu Licenca.';
   }

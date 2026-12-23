@@ -44,7 +44,15 @@ describe('402 licence_blocked', () => {
       const err = await rejection();
       expect(isLicenceLocked()).toBe(true);
       expect(err).toMatchObject({ status: 402, code: 'licence_blocked', reason });
-      expect(err.message).toBe('Licenca je blokirana. Obratite se podršci.');
+      const own: Record<string, string> = {
+        suspended: 'Licenca je suspendovana. Rad je blokiran. Obratite se podršci.',
+        revoked: 'Licenca je opozvana. Rad je blokiran. Obratite se podršci.',
+        cancelled: 'Pretplata je otkazana. Za ponovno aktiviranje se obratite podršci.',
+      };
+      expect(err.message).toBe(
+        (reason && Object.hasOwn(own, reason) ? own[reason] : undefined) ??
+          'Licenca je blokirana. Obratite se podršci.'
+      );
       expect(err.message).not.toMatch(/istekla/);
     }
   );
