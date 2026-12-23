@@ -47,7 +47,7 @@ interface KDSState {
   licenceLocked: LicenceLock | null;
   /**
    * Lock je došao od site gateway-a (423): to je njegova presuda (npr. sumnja na vraćen sat), pa ga
-   * oblačni /licence/status ne skida. Skida ga čitanje table koje gateway opet služi (useBoardSync).
+   * oblačni /licence/status ne skida. Skida ga čitanje koje gateway opet služi (useBoardSync, Expo).
    */
   licenceLockFromGateway: boolean;
   /** Broj montiranih useBoardSync-ova: bez njih niko ne skida gateway lock, pa se 423 tada upisuje kao oblačni. */

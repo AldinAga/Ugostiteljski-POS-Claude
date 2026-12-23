@@ -62,8 +62,9 @@ export function useBoardSync(): { readRefused: boolean } {
   // Bumped by every WS snapshot. A REST answer that was requested before one is older than it.
   const snapshotSeqRef = useRef(0);
 
-  // Only this hook's board read lifts a gateway lock, so leaving the station screen lifts it too:
-  // on Expo (no gateway 423 on its GET) it would stick for good. The next 423 sets it again.
+  // A served gateway read (this board, or Expo's feed) lifts a gateway lock, so leaving the station
+  // screen lifts it too: a screen whose reads are not refused would keep it for good. The next 423
+  // sets it again.
   useEffect(() => {
     useKDSStore.getState().addStationMount(1);
     return () => {

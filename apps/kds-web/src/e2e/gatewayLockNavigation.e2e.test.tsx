@@ -10,9 +10,9 @@ import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { LICENCE_STATUS_POLL_INTERVAL_MS } from '@/utils/licenceLock';
 
-// A gateway 423 on the station screen, then the cook opens Expo. Only useBoardSync lifts a gateway
-// lock, and Expo's GET never gets a gateway 423, so without the lift on leaving the station screen
-// "Licenca je blokirana" would stay on Expo for good. Only the network is faked.
+// A gateway 423 on the station screen, then the cook opens Expo: without the lift on leaving the
+// station screen "Licenca je blokirana" would stay on Expo for good. Then Expo under the gateway's
+// generic 423 (a blocked licence refuses every unlisted GET). Only the network is faked.
 vi.mock('@/utils/wsAuth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/wsAuth')>()),
   openAuthenticatedWebSocket: vi.fn(async () => {
