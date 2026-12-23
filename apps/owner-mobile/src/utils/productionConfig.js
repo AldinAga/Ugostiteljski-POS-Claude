@@ -10,6 +10,23 @@ function isProductionBuild(env) {
   return env.EXPO_PUBLIC_APP_ENV === 'production' || env.EAS_BUILD_PROFILE === 'production';
 }
 
+/** Dev/staging/test/demo oznaka kao ceo label ili deo labela razdvojen crticom (api-dev, staging-api, api-test). */
+const DEV_TOKENS = new Set([
+  'dev',
+  'develop',
+  'development',
+  'staging',
+  'stage',
+  'stg',
+  'test',
+  'testing',
+  'qa',
+  'demo',
+  'local',
+  'internal',
+  'sandbox',
+]);
+
 /** @param {string | undefined} raw @returns {string | null} */
 function apiUrlProblem(raw) {
   if (!raw) return 'nije podešen';
@@ -21,7 +38,8 @@ function apiUrlProblem(raw) {
   }
   if (u.protocol !== 'https:') return 'mora biti https';
   if (u.username || u.password || u.search || u.hash) return 'sadrži zabranjene delove';
-  const host = u.hostname.toLowerCase();
+  // Jedna završna tačka (FQDN zapis) se normalizuje; ostalo ide kroz proveru labela. URL već spušta velika slova i pretvara IDN u punycode.
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
   const labels = host.split('.');
   if (
     host === 'localhost' ||
@@ -29,9 +47,17 @@ function apiUrlProblem(raw) {
     host.startsWith('[') ||
     /\.(local|test|localhost|internal)$/.test(host) ||
     /(^|\.)(ngrok[\w-]*|loca\.lt|trycloudflare)\.\w+$/.test(host) ||
-    labels.some((l) => /^(dev|staging|stage|test|demo)$/.test(l))
+    labels.some((l) => l.split('-').some((t) => DEV_TOKENS.has(t)))
   ) {
     return 'pokazuje na lokalni, razvojni ili test host';
+  }
+  // Provera po granici labela: samo ald1n.com ili njegov poddomen; svaki label ASCII (bez xn-- i bez praznih).
+  const inZone = labels.length >= 2 && labels.slice(-2).join('.') === 'ald1n.com';
+  if (
+    !inZone ||
+    !labels.every((l) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l) && !l.startsWith('xn--'))
+  ) {
+    return 'mora biti ald1n.com ili njegov poddomen';
   }
   if (u.pathname.replace(/\/+$/, '') !== '/api/v1') return 'putanja mora biti /api/v1';
   return null;
