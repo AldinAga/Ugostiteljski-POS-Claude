@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useCreateStockCount, useStockCounts } from '@/hooks';
+import { licenceErrorText } from '@/lib/licenceError';
 import type { StockCount, Warehouse } from '@/types';
 import StockCountScreen from './StockCountScreen';
 
@@ -84,7 +85,8 @@ export default function StockCountsTab({
           </button>
         </form>
       )}
-      {error && (
+      {/* A refused list read and a refused start carry the same licence text: show it once. */}
+      {error && error !== (counts.isError ? licenceErrorText(counts.error, null) : null) && (
         <p role="alert" className="text-red-700 dark:text-red-300">
           {error}
         </p>

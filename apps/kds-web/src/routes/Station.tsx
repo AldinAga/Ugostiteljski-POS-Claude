@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   BUMP_UNKNOWN_NOTICE_MS,
+  RECALL_NEEDS_CLOUD_MESSAGE,
+  RECALL_NOTICE_MS,
   hostsOnlyHeldItems,
   isHeldItem,
   useKDSStore,
@@ -40,6 +42,7 @@ export function Station() {
   const mirrorEmpty = useKDSStore((s) => s.mirrorEmpty);
   const licenceLocked = useKDSStore((s) => s.licenceLocked);
   const bumpOutcomeUnknownAt = useKDSStore((s) => s.bumpOutcomeUnknownAt);
+  const recallNeedsCloudAt = useKDSStore((s) => s.recallNeedsCloudAt);
   // When the server's elapsed times were taken: the live sync, or the saved snapshot after a restart.
   const elapsedBase = lastUpdatedAt ?? cachedAt;
 
@@ -170,6 +173,9 @@ export function Station() {
         <span className={styles.summaryItem} aria-live="polite">
           {bumpOutcomeUnknownAt !== null && now - bumpOutcomeUnknownAt < BUMP_UNKNOWN_NOTICE_MS
             ? 'Ishod nije poznat, osvežavamo'
+            : ''}
+          {recallNeedsCloudAt !== null && now - recallNeedsCloudAt < RECALL_NOTICE_MS
+            ? RECALL_NEEDS_CLOUD_MESSAGE
             : ''}
         </span>
         {/* After a reload the browser blocks sound until a tap; new orders would arrive silently.

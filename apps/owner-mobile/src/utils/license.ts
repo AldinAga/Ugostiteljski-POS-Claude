@@ -4,6 +4,8 @@
  * apps tell the owner the same thing about the same licence.
  */
 
+import { REASON_TEXTS, normalizeReason, type LicenceReason } from '../licence/reasonTexts';
+
 export type LicenseState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
 export interface LicenseStatus {
@@ -12,6 +14,8 @@ export interface LicenseStatus {
   /** ISO-8601 UTC end of the paid period. */
   currentPeriodEnd: string | null;
   graceUntil: string | null;
+  /** Why an EXPIRED state is EXPIRED (expired, suspended, revoked, cancelled). Untrusted wire value. */
+  reason?: unknown;
   /** Module keys. No names are sent, so the screen shows the key as is. */
   modules: string[];
   /** Free-form keys; `null` = unlimited, an absent key = unknown. */
@@ -85,6 +89,9 @@ export interface LicenseContext {
   fetchedAt?: number | null;
 }
 
+const reasonOf = (s: LicenseStatus): LicenceReason =>
+  s.state === 'EXPIRED' ? normalizeReason(s.reason) : 'unknown';
+
 function bannerFor(
   s: LicenseStatus,
   days: number | null,
@@ -108,9 +115,17 @@ function bannerFor(
     };
   }
   if (s.state === 'EXPIRED' || s.state === 'NONE') {
-    return s.state === 'NONE'
-      ? { ...expired, title: 'Nema licence', message: 'Za ovaj restoran nije aktivirana licenca.' }
-      : expired;
+    if (s.state === 'NONE')
+      return {
+        ...expired,
+        title: 'Nema licence',
+        message: 'Za ovaj restoran nije aktivirana licenca.',
+      };
+    // Only the server's reason names the cause; without one the generic text stays.
+    const why = reasonOf(s);
+    return why === 'unknown'
+      ? expired
+      : { ...expired, title: REASON_TEXTS[why].title, message: REASON_TEXTS[why].body };
   }
   if (s.state === 'GRACE') {
     const until = formatDay(s.graceUntil);
@@ -243,7 +258,7 @@ export function buildLicenseView(
           : graceOver
             ? 'Licenca je istekla'
             : lapsed
-              ? 'Licenca nije aktivna'
+              ? (banner?.title ?? 'Licenca nije aktivna')
               : s.state === 'GRACE'
                 ? 'Prelazni rok'
                 : 'Licenca je aktivna',
