@@ -158,7 +158,15 @@ export function Expo() {
           <h2>Nema narudžbi u pripremi</h2>
         </div>
       ) : (
-        <div className={styles.grid} data-no-select="true" ref={gridRef}>
+        // Expo cards hold no control: a focusable, named region lets the keyboard scroll the grid.
+        <div
+          className={styles.grid}
+          data-no-select="true"
+          ref={gridRef}
+          tabIndex={0}
+          role="region"
+          aria-label="Narudžbe"
+        >
           {sorted.map((order) => (
             <ExpoCard key={order.orderId} order={order} now={now} />
           ))}
