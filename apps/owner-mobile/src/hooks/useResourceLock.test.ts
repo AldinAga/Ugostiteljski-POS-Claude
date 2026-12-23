@@ -134,6 +134,24 @@ describe('useResource under a full licence lock', () => {
     void r0;
   });
 
+  it('the first render under a lock reports loading false, not the initial true', () => {
+    setLicenceLock('licence_blocked');
+    expect(render().loading).toBe(false);
+  });
+
+  it('silent background ticks and returning to the app stay quiet under the lock', async () => {
+    render({ refreshIntervalMs: 1000 });
+    await settle();
+    setLicenceLock('licence_blocked');
+    load.mockClear();
+    check.mockClear();
+    const onChange = (addListener.mock.calls as unknown as [string, (s: string) => void][])[0][1];
+    onChange('active');
+    await settle();
+    expect(check).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it('lifting the lock reloads the resource', async () => {
     setLicenceLock('licence_blocked');
     render();
