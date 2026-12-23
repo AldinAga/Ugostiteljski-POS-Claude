@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { BUMP_UNKNOWN_NOTICE_MS, QUEUED_BUMP_HOLD_MS, useKDSStore } from '@/stores/kdsStore';
+import {
+  BUMP_UNKNOWN_NOTICE_MS,
+  QUEUED_BUMP_HOLD_MS,
+  RECALL_NOTICE_MS,
+  useKDSStore,
+} from '@/stores/kdsStore';
 import { clearBoardCaches } from '@/utils/clearBoardCaches';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { boardApi } from '@/api/endpoints';
@@ -437,6 +442,61 @@ describe('504 KDS_BUMP_RESULT_UNKNOWN (sent, no answer from the cloud)', () => {
     now.mockReturnValue(5_000_000 + BUMP_UNKNOWN_NOTICE_MS);
     renderStation();
     expect(screen.queryByText('Ishod nije poznat, osvežavamo')).not.toBeInTheDocument();
+  });
+});
+
+describe('recall 409 KDS_RECALL_NEEDS_CLOUD (the gateway will not undo a ready item offline)', () => {
+  const needsCloud = {
+    response: { status: 409, data: { statusCode: 409, code: 'KDS_RECALL_NEEDS_CLOUD' } },
+  };
+  const NOTICE = 'Vraćanje stavke radi kad se veza vrati.';
+  const recall = vi.mocked(boardApi.recall);
+
+  beforeEach(() => {
+    recall.mockReset();
+    useKDSStore.setState({ recallNeedsCloudAt: null } as never);
+  });
+
+  it('keeps the item as it is and says so, with no outage, error or lock', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'preparing')])));
+    recall.mockRejectedValue(needsCloud);
+
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    const st = useKDSStore.getState();
+    expect(st.recallNeedsCloudAt).not.toBeNull();
+    expect(st.bumpingIds).toEqual([]);
+    expect(st.error).toBeNull();
+    expect(st.readFailed).toBe(false);
+    expect(st.licenceLocked).toBeNull();
+  });
+
+  it('any other recall failure raises no such notice', async () => {
+    recall.mockRejectedValue({ response: { status: 409, data: { code: 'SOMETHING_ELSE' } } });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('a successful recall clears an old notice', async () => {
+    useKDSStore.setState({ recallNeedsCloudAt: 1 } as never);
+    recall.mockResolvedValue({});
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('shows the Serbian notice politely, then lets it go', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(7_000_000);
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'preparing')])));
+    recall.mockRejectedValue(needsCloud);
+    await useKDSStore.getState().recallItem('o1', 'i1');
+
+    const { unmount } = renderStation();
+    const notice = screen.getByText(NOTICE);
+    expect(notice.closest('[aria-live="polite"]')).not.toBeNull();
+    unmount();
+
+    now.mockReturnValue(7_000_000 + RECALL_NOTICE_MS);
+    renderStation();
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
 });
 
