@@ -86,7 +86,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   errorKey: null,
   orderLocked: false,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
-  lastOrderId: loadLastOrder(useSessionStore.getState().session?.accessToken),
+  lastOrderId: loadLastOrder(cartSource(useSessionStore.getState().session)),
 
   // Tapping a product tile adds one, or increments the existing line for that product --
   // merged by productId so the cart reads as "2x Espresso," not two separate 1x lines, the
@@ -227,7 +227,8 @@ export const useCartStore = create<CartState>((set, get) => ({
 
       attempt = null;
       persistAttempt();
-      saveLastOrder(orderId, session.accessToken);
+      const source = cartSource(session);
+      if (source) saveLastOrder(orderId, source);
       set({ items: [], isSubmitting: false, lastOrderId: orderId });
     } catch (err) {
       // The server's own (Serbian) sentence when it gave one -- e.g. „Porudžbinu sada vodi
@@ -287,8 +288,9 @@ useSessionStore.subscribe((state) => {
     // A new session may belong to a restaurant whose licence is back, so a refusal does not carry over.
     useCartStore.setState({
       items: loadCart(cartSource(state.session)),
-      // The previous guest's order must not follow a new QR scan to /poslato.
-      lastOrderId: loadLastOrder(state.session.accessToken),
+      // Same table in this tab: the guest scanned again and keeps their own unfinished order;
+      // another table or tenant starts clean.
+      lastOrderId: loadLastOrder(cartSource(state.session)),
       ...CLEAN_REFUSAL,
     });
   }

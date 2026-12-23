@@ -4,16 +4,21 @@ export const LAST_ORDER_TTL_MS = 2 * 60 * 60 * 1000;
 
 interface Stored {
   orderId: string;
-  /** Ties the id to one guest session: a new session (other table, re-scan) never inherits it. */
-  accessToken: string;
+  /**
+   * tenantId:tableId (cartSource). Tied to the TABLE, not the access token: every scan of a QR issues
+   * a new token, so a token key lost the guest's own order on a re-scan. The server also decides
+   * ownership by table, and sessionStorage is per tab, so this is still one guest's tab. Another
+   * table or tenant never inherits it.
+   */
+  source: string;
   at: number;
 }
 
-export function saveLastOrder(orderId: string, accessToken: string): void {
+export function saveLastOrder(orderId: string, source: string): void {
   try {
     sessionStorage.setItem(
       KEY,
-      JSON.stringify({ orderId, accessToken, at: Date.now() } satisfies Stored)
+      JSON.stringify({ orderId, source, at: Date.now() } satisfies Stored)
     );
   } catch {
     // Storage unavailable (private mode): the tracker just will not survive a reload.
@@ -28,14 +33,14 @@ export function clearLastOrder(): void {
   }
 }
 
-export function loadLastOrder(accessToken: string | undefined): string | null {
-  if (!accessToken) return null;
+export function loadLastOrder(source: string | null | undefined): string | null {
+  if (!source) return null;
   try {
     const raw = sessionStorage.getItem(KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as Partial<Stored>;
     if (
-      s.accessToken !== accessToken ||
+      s.source !== source ||
       typeof s.orderId !== 'string' ||
       typeof s.at !== 'number' ||
       Date.now() - s.at > LAST_ORDER_TTL_MS
