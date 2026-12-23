@@ -6,8 +6,10 @@
 # Sta aplikacija vec proverava sama (ovde se ne duplira, a ostaje kao druga linija odbrane):
 #   - PIN_LOOKUP_KEY (>= 32 znaka) i JWT_SECRET: config.schema.ts i auth.module.ts;
 #   - CSRF_SECRET, GUEST_QR_SECRET, EMPLOYEE_ASSERTION_PRIVATE_KEY (neprazni u produkciji): bootstrap/resolve-secrets.ts;
-#   - CENTRAL_ADMIN_ALLOW_INSECURE=1 uz NODE_ENV/APP_ENV=production: parent-link.config.ts.
-# Aplikacija NE proverava REDIS_URL (bez njega radi sa noop redom), LEGACY_PIN_LOGIN_ENABLED, DEMO_*, duzinu ni
+#   - CENTRAL_ADMIN_ALLOW_INSECURE=1 uz NODE_ENV/APP_ENV=production: parent-link.config.ts;
+#   - LEGACY_PIN_LOGIN_ENABLED=true i neprazan DEMO_ADMIN_TOKEN uz NODE_ENV/APP_ENV=production: cloud-api,
+#     config/production-guard.ts (poziva se iz parseConfig, pa pada svaki start).
+# Aplikacija NE proverava REDIS_URL (bez njega radi sa noop redom), DEMO_MAIL_ALLOWLIST, duzinu ni
 # slabost tajni, a cloud-worker nema nijednu proveru. Zato je ova skripta potrebna.
 # Imena su proverena u kodu (origin/master): DEMO_ADMIN_TOKEN, DEMO_MAIL_ALLOWLIST, LEGACY_PIN_LOGIN_ENABLED i
 # CENTRAL_ADMIN_ALLOW_INSECURE postoje. REQUIRE_REDIS postoji samo u testovima radnika, a BILLING_* i SEF_* nema

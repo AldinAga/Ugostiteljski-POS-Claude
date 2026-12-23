@@ -101,7 +101,7 @@ Superkorisnik `postgres` (lozinka `POSTGRES_PASSWORD`) postoji samo za odrzavanj
 - lozinke iz `DATABASE_URL` (`POS_APP_PASSWORD`) i `REDIS_URL` (`REDIS_PASSWORD`) ili `PROXY_IDENTITY_ADMIN_WEB` / `_KDS_WEB` (i `_POS_WEB` ako je postavljen) ne prolaze istu politiku;
 - `TRUST_PROXY_HOPS` nije tacno `1`. 0 daje jedan zajednicki throttle bucket, a 2 i vise dopusta klijentu da sam bira `request.ip`; po tabeli gore druga vrednost trazi promenu koda, ne broja.
 
-Duzina i raznovrsnost su politika ovog stacka (tajne se prave kao hex od 48 znakova), ne zahtev koda. Aplikacija sama vec odbija start bez `PIN_LOOKUP_KEY` (>= 32) i `JWT_SECRET` i sa `CENTRAL_ADMIN_ALLOW_INSECURE=1` u produkciji. Imena su proverena u kodu (`origin/master`): `DEMO_ADMIN_TOKEN`, `DEMO_MAIL_ALLOWLIST`, `LEGACY_PIN_LOGIN_ENABLED`, `CENTRAL_ADMIN_ALLOW_INSECURE` postoje; `REQUIRE_REDIS` postoji samo u testovima radnika, a `BILLING_*` i `SEF_*` ne postoje nigde u `apps/` i `packages/`, pa se ne proveravaju.
+Duzina i raznovrsnost su politika ovog stacka (tajne se prave kao hex od 48 znakova), ne zahtev koda. Aplikacija sama vec odbija start bez `PIN_LOOKUP_KEY` (>= 32) i `JWT_SECRET` i sa `CENTRAL_ADMIN_ALLOW_INSECURE=1`, `LEGACY_PIN_LOGIN_ENABLED=true` ili neprazno `DEMO_ADMIN_TOKEN` u produkciji (cloud-api, `config/production-guard.ts`). Imena su proverena u kodu (`origin/master`): `DEMO_ADMIN_TOKEN`, `DEMO_MAIL_ALLOWLIST`, `LEGACY_PIN_LOGIN_ENABLED`, `CENTRAL_ADMIN_ALLOW_INSECURE` postoje; `REQUIRE_REDIS` postoji samo u testovima radnika, a `BILLING_*` i `SEF_*` ne postoje nigde u `apps/` i `packages/`, pa se ne proveravaju.
 
 ### Demo tenant u produkciji
 
