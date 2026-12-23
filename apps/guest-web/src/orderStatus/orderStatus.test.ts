@@ -115,6 +115,22 @@ describe('order status store', () => {
     expect(useOrderStatusStore.getState().leftoverOrderId).toBeNull();
   });
 
+  // Three failed polls raise the stale note; a definitive answer after them ends the tracking and
+  // must clear the count, or the page keeps saying "last known state" with no state at all.
+  it.each([
+    [404, 'not this table order'],
+    [401, 'session ended'],
+    [402, 'service unavailable'],
+  ])('a %i after failed polls clears the failure count (%s)', async (status) => {
+    get.mockRejectedValue(httpError(503));
+    for (let i = 0; i < 3; i += 1) await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().failedPolls).toBe(3);
+    get.mockRejectedValue(httpError(status));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().finished).toBe(true);
+    expect(useOrderStatusStore.getState().failedPolls).toBe(0);
+  });
+
   it('a cancelled order on the first answer is not flagged as a leftover', async () => {
     get.mockResolvedValueOnce(resp({ cancelled: 2 }, 'cancelled'));
     await useOrderStatusStore.getState().refresh('o1');
