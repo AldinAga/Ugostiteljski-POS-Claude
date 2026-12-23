@@ -27,23 +27,23 @@ import { makeKeyPair } from '../../test-support/employee-assertion.js';
 
 const PFR_TEXT = 'PFR nedostupan (ECONNREFUSED 10.1.2.3:8080) PIB 123456789';
 
-function seedPaidOrder(db: Database.Database, id: string, location = 'l'): void {
+function seedPaidOrder(db: Database.Database, id: string, location = 'l', tenant = 't'): void {
   db.prepare(
     `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, created_at)
-     VALUES (?, 't', ?, '2026-12-23', 1, '2026-12-23 09:00:00')`
-  ).run(id, location);
+     VALUES (?, ?, ?, '2026-12-23', 1, '2026-12-23 09:00:00')`
+  ).run(id, tenant, location);
   db.prepare(
     `INSERT INTO local_order_items (id, local_order_id, product_name, quantity, unit_price_minor, line_total_minor)
      VALUES (?, ?, 'Kafa', 1, 100, 100)`
   ).run(`item-${id}`, id);
   db.prepare(
     `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
-     VALUES (?, ?, 't', ?, 100, 'captured')`
-  ).run(`pay-${id}`, id, location);
+     VALUES (?, ?, ?, ?, 100, 'captured')`
+  ).run(`pay-${id}`, id, tenant, location);
 }
 
-const sale = (orderId: string, locationId = 'l') => ({
-  tenantId: 't',
+const sale = (orderId: string, locationId = 'l', tenantId = 't') => ({
+  tenantId,
   locationId,
   orderId,
   totalAmountMinor: 100,
@@ -55,10 +55,12 @@ function build() {
   const db = new Database(':memory:');
   runMigrations(db);
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
-  let pfrUp = false;
+  // 'down' fails like a refused connection (retried), 'reject' like a 4xx (never retried).
+  let pfr: 'down' | 'up' | 'reject' = 'down';
   const provider: FiscalizationProvider = {
     issueInvoice: async () => {
-      if (!pfrUp) throw new FiscalProviderError(PFR_TEXT, true);
+      if (pfr === 'reject') throw new FiscalProviderError('PFR returned HTTP 400', false);
+      if (pfr === 'down') throw new FiscalProviderError(PFR_TEXT, true);
       return {
         invoiceNumber: 'REAL-1',
         verificationUrl: 'https://example.invalid/v',
@@ -75,10 +77,14 @@ function build() {
     provider,
     lockState: async () => ({ isLocked: false }),
   });
-  for (const location of ['l', 'other']) {
+  for (const [tenant, location] of [
+    ['t', 'l'],
+    ['t', 'other'],
+    ['other-t', 'l'],
+  ] as const) {
     service.upsertProfile({
-      id: `p-${location}`,
-      tenant_id: 't',
+      id: `p-${tenant}-${location}`,
+      tenant_id: tenant,
       location_id: location,
       provider: 'mock',
       base_url: null,
@@ -96,7 +102,15 @@ function build() {
     ).run();
     await service.tick();
   };
-  return { db, service, logger, tickDue, pfrUp: () => (pfrUp = true) };
+  return {
+    db,
+    service,
+    logger,
+    tickDue,
+    pfrUp: () => (pfr = 'up'),
+    pfrDown: () => (pfr = 'down'),
+    pfrRejects: () => (pfr = 'reject'),
+  };
 }
 
 async function app(g: ReturnType<typeof build>) {
@@ -216,11 +230,67 @@ describe('PFR outage visibility', () => {
     // The log context carries the category, not the PFR's text.
     expect(JSON.stringify(outageLines()[0][0])).not.toContain('ECONNREFUSED');
 
-    // The PFR comes back, the queue drains, a later outage is reported afresh.
+    // The PFR comes back and the queue drains: nothing more is logged for the first outage.
     g.pfrUp();
     await g.tickDue();
     expect(g.service.queueStatus().waiting).toBe(0);
     expect(outageLines()).toHaveLength(1);
+
+    // It goes down again: the second outage is reported afresh, once.
+    g.pfrDown();
+    seedPaidOrder(g.db, 'o-2');
+    await g.service.issue(sale('o-2'));
+    await g.tickDue();
+    await g.tickDue();
+    await g.tickDue();
+    await g.tickDue();
+    expect(outageLines()).toHaveLength(2);
+    expect(outageLines()[1][0]).toMatchObject({ waiting: 1 });
+  });
+
+  it('a rejected receipt next to a fresh waiting one is a degraded queue but not an outage, and is not logged as one', async () => {
+    const g = build();
+    g.pfrRejects();
+    seedPaidOrder(g.db, 'o-1');
+    await g.service.issue(sale('o-1'));
+    expect(
+      (g.db.prepare(`SELECT status FROM fiscal_documents`).get() as { status: string }).status
+    ).toBe('failed_terminal');
+
+    // The PFR is fine, a later receipt is merely waiting its turn (one failed attempt).
+    g.pfrDown();
+    seedPaidOrder(g.db, 'o-2');
+    await g.service.issue(sale('o-2'));
+    await g.tickDue();
+
+    const status = g.service.queueStatus();
+    expect(status).toMatchObject({ waiting: 1, failedTerminal: 1, outage: false, degraded: true });
+    const outageLines = g.logger.error.mock.calls.filter((c: any[]) =>
+      String(c[1]).startsWith('PFR nedostupan')
+    );
+    expect(outageLines).toHaveLength(0);
+  });
+
+  it('counts the 24 hours from the moment a receipt gave up, not from when it was created', async () => {
+    const g = build();
+    seedPaidOrder(g.db, 'o-1');
+    await g.service.issue(sale('o-1'));
+    // An old receipt, waiting for days, finally gives up now.
+    g.db.prepare(`UPDATE fiscal_documents SET created_at = datetime('now', '-3 days')`).run();
+    for (let i = 0; i < 6; i++) await g.tickDue();
+    expect(
+      (g.db.prepare(`SELECT status FROM fiscal_documents`).get() as { status: string }).status
+    ).toBe('failed_terminal');
+    expect(g.service.queueStatus()).toMatchObject({ failedTerminal: 1, degraded: true });
+
+    // 24 hours after it gave up (not after it was created) the loss stops colouring the queue.
+    g.db
+      .prepare(
+        `UPDATE outbox SET created_at = datetime('now', '-25 hours')
+          WHERE event_type = 'fiscal.document.failed'`
+      )
+      .run();
+    expect(g.service.queueStatus()).toMatchObject({ failedTerminal: 0, degraded: false });
   });
 
   it('a document that gave up keeps the queue degraded and is counted, so the loss is not silent', async () => {
@@ -311,18 +381,26 @@ describe('PFR outage visibility', () => {
     }
   );
 
-  it("the till's route counts only its own location", async () => {
+  it("the till's route counts only its own tenant and location", async () => {
     const g = build();
     seedPaidOrder(g.db, 'o-1');
     seedPaidOrder(g.db, 'o-2', 'other');
+    // Another tenant, the SAME location id: location ids come from the client and are not
+    // authorization, so only the tenant predicate keeps this one out of the till's count.
+    seedPaidOrder(g.db, 'o-3', 'l', 'other-t');
     await g.service.issue(sale('o-1'));
     await g.service.issue(sale('o-2', 'other'));
+    await g.service.issue(sale('o-3', 'l', 'other-t'));
+    // A given-up receipt of the other tenant must not show either.
+    g.pfrRejects();
+    seedPaidOrder(g.db, 'o-4', 'l', 'other-t');
+    await g.service.issue(sale('o-4', 'l', 'other-t'));
     const a = await app(g);
     const queue = (await a.inject({ method: 'GET', url: '/fiscal/queue' })).json();
-    expect(queue.waiting).toBe(1);
+    expect(queue).toMatchObject({ waiting: 1, failedTerminal: 0, degraded: false });
     // /health is gateway-wide.
     const health = (await a.inject({ method: 'GET', url: '/health' })).json();
-    expect(health.fiscalDrain.waiting).toBe(2);
+    expect(health.fiscalDrain).toMatchObject({ waiting: 3, failedTerminal: 1 });
     await a.close();
   });
 });
