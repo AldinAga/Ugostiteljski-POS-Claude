@@ -31,26 +31,12 @@ and is removed by the `jsdom` 29.1.1 move (admin-web, guest-web, kds-web, pos-we
 `pnpm audit --audit-level=high` and `pnpm audit --prod` both exit 0 with the id taken off `ignoreCves`.
 `jsdom` 29 needs Node 20.19 or newer, so the root `engines.node` is now `>=20.19.0`.
 
-CVE-2026-137058 (cron-parser 4.9.0, GHSA-r9w7-75q6-r884, moderate, CVSS 5.3) is added 2026-12-22. The
-advisory was published 2026-12-21 and turned the production audit red on master `63b294a1`, with no change
-in our code. The reported "high" in the audit summary is plist, which is allowed above and still counted
-there; cron-parser is the only advisory the audit lists. It is a production dependency: `bullmq` 5.81.3 in
-`apps/cloud-api` and `apps/cloud-worker` depends on `cron-parser` `^4.9.0`. Why it is not reachable from
-outside: the bug is heap exhaustion when `CronExpressionParser.parse()` expands a crafted cron field, and
-every pattern we pass to BullMQ is a string literal in `apps/cloud-worker/src/workers/index.ts` (`0 3 * * *`,
-`*/15 * * * *`, `* * * * *`, `0 * * * *`); no pattern comes from a request, a tenant setting or the database
-(checked by reading the worker and by grepping `repeat` and `pattern` in the two apps; not run). Why not fix
-it now: only cron-parser 5.10.1 and later are patched, and `bullmq` 5.x calls the cron-parser 4 API
-(`parseExpression`, seen in `bullmq/dist/cjs/classes/repeat.js`), so an override to 5.x breaks repeatable
-jobs; no bullmq 5.x release (up to 5.81.6) takes cron-parser 5. bullmq 6.0.0 depends on cron-parser 5.6.1 and
-6.7.15 on 5.10.7, so the fix comes with the bullmq 6 move, see
-[`../deps/major-plan.md`](../deps/major-plan.md). Deadline: before production, with the bullmq 6 move. Until
-then no cron pattern may come from user input, and a pull request that adds one has to remove this
-exception first. Owner decision 2026-12-22, relayed by the orchestrator session: the owner answered "Da,
-izuzetak do bullmq 6" to its question (exception for this one advisory only, deadline before production).
-This conflicts with the earlier plan that postponed bullmq 6 until after production: the deadline now means
-bullmq 6 has to land before production, or the owner has to move the deadline again. Not confirmed by the
-owner in this session.
+CVE-2026-137058 (cron-parser 4.9.0, GHSA-r9w7-75q6-r884, moderate, CVSS 5.3) was on this list from
+2026-12-22 and is removed by the bullmq 6 move (`apps/cloud-api` and `apps/cloud-worker`, bullmq 6.9.0), which
+brings cron-parser 5.10.7 (fixed from 5.10.1). The id is taken off `ignoreCves`. The rule that went with the
+exception, that no cron pattern may come from user input, stays good practice: every pattern is still a
+string literal in `apps/cloud-worker/src/workers/index.ts`. Owner decision 2026-12-22, relayed by the
+orchestrator session: "Da, izuzetak do bullmq 6", deadline before production.
 
 - Source: `pnpm audit --json` with `pnpm.auditConfig.ignoreCves` emptied, on the lockfile of branch ci/nas-runner.
 - Allowed by CVE: the `ignoreCves` list in the root `package.json`.
@@ -69,17 +55,16 @@ owner in this session.
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-22: 3 advisories, all in production dependencies: two only through the Expo build
-toolchain (glob, plist) and one in the worker queue library (cron-parser, through bullmq). Measured with the
-allowlist emptied on master `947d935c` for plist; glob counted on 2026-12-20; it was 77 on 2026-12-09, 61 of
-them in production dependencies. Rows are removed as the upgrades in
+Total on 2026-12-22: 2 advisories, both in production dependencies and both only through the Expo build
+toolchain (glob, plist). The third, cron-parser through bullmq, went with the bullmq 6 move (see above).
+Measured with the allowlist emptied on master `947d935c` for plist; glob counted on 2026-12-20; it was 77 on
+2026-12-09, 61 of them in production dependencies. Rows are removed as the upgrades in
 [`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
 
-| Package     | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                                                                |
-| ----------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ---------------------------------------------------------------------------------------------------- |
-| glob        | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5 | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces             |
-| plist       | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1   | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                                  |
-| cron-parser | moderate | CVE-2026-137058 | GHSA-r9w7-75q6-r884 | <=5.10.0 | >=5.10.1 | yes  | cron-parser: unbounded cron field expansion causes heap exhaustion in `CronExpressionParser.parse()` |
+| Package | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                                                    |
+| ------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ---------------------------------------------------------------------------------------- |
+| glob    | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5 | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces |
+| plist   | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1   | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                      |
 
 ## Plan to zero: what blocks each package and by when
 

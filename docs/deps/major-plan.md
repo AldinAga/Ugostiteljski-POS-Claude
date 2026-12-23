@@ -6,14 +6,11 @@ master and the Dependabot pull request text; nothing here was installed or run.
 
 ## bullmq 5 to 6 (cloud-api, Dependabot #17 and #258)
 
-This move also removes the allowlist row CVE-2026-137058 (cron-parser 4.9.0, a production dependency of
-bullmq 5; see `docs/security/audit-exceptions.md`). bullmq 6.0.0 takes cron-parser 5.6.1, which is still
-below the fix (5.10.1), so install a bullmq 6 release that resolves cron-parser 5.10.1 or later (6.7.15 takes
-5.10.7) and confirm with `pnpm audit --prod` with the allowlist emptied.
+Done: bullmq 6.9.0 in both apps, with cron-parser 5.10.7 and the allowlist row CVE-2026-137058 removed (see
+`docs/security/audit-exceptions.md`). The rest of this section is the plan it was done from; it is kept for the
+list of what changed in 6.0.0.
 
-Deadline: before production, with the bullmq 6 move (owner decision 2026-12-22, relayed by the orchestrator).
-Earlier text in this file treats bullmq 6 as postponed until after production; that no longer holds while the
-exception stands. Until the move lands, no cron pattern may come from user input.
+Deadline was: before production, with the bullmq 6 move (owner decision 2026-12-22, relayed by the orchestrator).
 
 - Needs: the 6.0.0 breaking changes below, then the real-Redis tests
   (`notification-worker.redis.test.ts` in cloud-worker and the queue tests in cloud-api) against the
