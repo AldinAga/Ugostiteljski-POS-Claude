@@ -132,6 +132,50 @@ describe('LicenceGuard under a blocked licence (owner: the till still sees, pays
     };
     expect(await run(expired, handlerWith(ALLOW_LAPSED_LICENCE_KEY))).toBe(true);
   });
+
+  describe('a QR guest token (request.guestTableId)', () => {
+    const runGuest = async (licence: any, handler: any) => {
+      const guard = new LicenceGuard(new Reflector(), {
+        getForTenant: jest.fn().mockResolvedValue(licence),
+      } as any);
+      const context = {
+        getHandler: () => handler,
+        getClass: () => ({}),
+        switchToHttp: () => ({
+          getRequest: () => ({ tenantId: 't1', guestTableId: 'tbl1' }),
+        }),
+      } as unknown as ExecutionContext;
+      return guard.canActivate(context).catch((e) => e);
+    };
+
+    it.each(['suspended', 'revoked', 'cancelled', 'unknown'])(
+      '%s: the menu (@AllowBlockedLicence) is refused with 402 and no reason',
+      async (reason) => {
+        const err = await runGuest(blocked(reason), handlerWith(ALLOW_BLOCKED_LICENCE_KEY));
+        expect(err.getStatus()).toBe(402);
+        expect(err.getResponse()).toMatchObject({ code: 'licence_blocked' });
+        expect(err.getResponse()).not.toHaveProperty('reason');
+      }
+    );
+
+    it("the parent's own 'none' also refuses the guest, while the till set stays open for staff", async () => {
+      const cancelledAsNone = { state: 'NONE', parentNone: true, modules: new Set(), limits: {} };
+      const err = await runGuest(cancelledAsNone, handlerWith(ALLOW_BLOCKED_LICENCE_KEY));
+      expect(err.getStatus()).toBe(402);
+      expect(await run(cancelledAsNone, handlerWith(ALLOW_BLOCKED_LICENCE_KEY))).toBe(true);
+    });
+
+    it('a genuine expiry still lets the guest read the menu', async () => {
+      const expired = {
+        state: 'EXPIRED',
+        reason: 'expired',
+        lapsedReadable: true,
+        modules: new Set(),
+        limits: {},
+      };
+      expect(await runGuest(expired, handlerWith(ALLOW_BLOCKED_LICENCE_KEY))).toBe(true);
+    });
+  });
 });
 
 describe('resolveLicence: parent none versus no row', () => {
