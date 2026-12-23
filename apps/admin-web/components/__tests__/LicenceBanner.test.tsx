@@ -52,7 +52,7 @@ describe('LicenceBanner', () => {
     query.mockReturnValue(data({ state: 'EXPIRED', reason: 'expired' }));
     render(<LicenceBanner />);
     expect(screen.getByRole('alert').textContent).toContain(
-      'Licenca je istekla. Pregled radi, izmene su zaključane'
+      'Licenca je istekla. Izmene su zaključane, a deo pregleda može biti nedostupan'
     );
   });
 
@@ -77,10 +77,10 @@ describe('expiry messages', () => {
     expect(t).toMatch(/\d\d\.\d\d\.\d{4}\. Obnovite je na vreme\./);
   });
 
-  it('1 day left: "Sutra ističe licenca."', () => {
+  it('1 day left: "Licenca ističe u roku od 24 sata."', () => {
     query.mockReturnValue(data({ currentPeriodEnd: inDays(1) }));
     render(<LicenceBanner />);
-    expect(screen.getByRole('status').textContent).toContain('Sutra ističe licenca.');
+    expect(screen.getByRole('status').textContent).toContain('Licenca ističe u roku od 24 sata.');
   });
 
   it('15 days, 0 and negative produce no expiry warning', () => {
