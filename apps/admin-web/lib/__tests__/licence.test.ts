@@ -95,7 +95,8 @@ describe('usage', () => {
 });
 
 describe('formatDate', () => {
-  it('is dd.mm.yyyy. in UTC', () => expect(formatDate('2026-01-05T23:59:00Z')).toBe('05.01.2026.'));
+  it('is dd.mm.yyyy. in Belgrade time', () =>
+    expect(formatDate('2026-01-05T23:59:00Z')).toBe('06.01.2026.'));
   it('is null for empty or invalid', () => {
     expect(formatDate(null)).toBeNull();
     expect(formatDate('x')).toBeNull();

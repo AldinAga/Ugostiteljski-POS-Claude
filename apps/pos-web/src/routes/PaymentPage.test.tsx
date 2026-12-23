@@ -887,7 +887,13 @@ describe('PaymentPage — several payments on one bill', () => {
           isAxiosError: true,
           response: {
             status: 423,
-            data: { error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry },
+            // create_fiscal: the fiscal service looked at the bill and refused it.
+            data: {
+              error: 'Locked',
+              reasonCode: 'ENTITLEMENT_EXPIRED',
+              plainExpiry,
+              requestedAction: 'create_fiscal',
+            },
           },
         });
       });
@@ -907,14 +913,46 @@ describe('PaymentPage — several payments on one bill', () => {
           isAxiosError: true,
           response: {
             status: 423,
-            data: { error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true },
+            data: {
+              error: 'Locked',
+              reasonCode: 'ENTITLEMENT_EXPIRED',
+              plainExpiry: true,
+              requestedAction: 'create_fiscal',
+            },
           },
         });
       });
       await closeBillWithCard(); // compliance mode is 'optional' here
       expect(host.textContent).toContain('Licenca je istekla');
-      expect(host.textContent).not.toContain('Ne znamo da li je fiskalni račun izdat');
+      expect(host.textContent).not.toContain('Ne znamo da li je fiskalni račun');
     });
+
+    // The lock refused the route before the fiscal service ran (an operator list without
+    // close_order): a receipt issued earlier was never looked up, so "nije izdat" would be a claim
+    // nobody checked. Say so, and point at the list, whichever compliance mode is on.
+    it.each([['required'], ['optional']])(
+      'a 423 from the lock itself (%s mode) does not claim the receipt was not issued',
+      async (mode) => {
+        if (mode === 'required') requireFiscal();
+        fiscalAnswers(() => {
+          throw Object.assign(new Error('423'), {
+            isAxiosError: true,
+            response: {
+              status: 423,
+              data: {
+                error: 'Locked',
+                reasonCode: 'ENTITLEMENT_SUSPENDED',
+                requestedAction: 'close_order',
+              },
+            },
+          });
+        });
+        await closeBillWithCard();
+        expect(host.textContent).toContain('Licenca je blokirana');
+        expect(host.textContent).toContain('ne znamo da li je fiskalni račun već izdat');
+        expect(host.textContent).not.toContain('Fiskalni račun nije izdat');
+      }
+    );
 
     it('in optional mode a cancelled wait still offers the retry and does not move on by itself', async () => {
       vi.useFakeTimers();

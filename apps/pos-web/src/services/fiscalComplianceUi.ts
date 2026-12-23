@@ -165,7 +165,21 @@ export function resolveFiscalUiOutcomeForLicenceLock(
   action: FiscalAction,
   lock: LicenceLock
 ): FiscalUiOutcome {
-  const message = `${licenceLockHeadline(lock)} Fiskalni račun nije izdat.`;
+  const headline = licenceLockHeadline(lock);
+  // Sale and advance go through POST /fiscal/invoices, which the lock lets through when
+  // close_order is on the list and the fiscal service then decides (requestedAction
+  // 'create_fiscal'). Without it (an operator list that leaves close_order out) the lock refuses
+  // BEFORE the service runs, so a receipt that was issued earlier was never looked up: "not
+  // issued" would be a claim nobody checked, and a manual receipt after it a duplicate.
+  const refusedBeforeCheck =
+    mayBlock(action) && lock.source === 'gateway' && lock.requestedAction !== 'create_fiscal';
+  if (refusedBeforeCheck) {
+    const message = `${headline} Zahtev je odbijen pre provere, pa ne znamo da li je fiskalni račun već izdat. Proverite listu računa pre nego što ga izdate ručno.`;
+    if (mode === 'required' && action === 'sale')
+      return { kind: 'blocked', message, blocked: true };
+    return { kind: 'unknown', message, blocked: false };
+  }
+  const message = `${headline} Fiskalni račun nije izdat.`;
   if (mode === 'required' && mayBlock(action)) return { kind: 'blocked', message, blocked: true };
   return { kind: 'not-issued', message, blocked: false };
 }

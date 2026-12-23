@@ -14,6 +14,13 @@ export interface LicenceLock {
   code: LicenceLockCode;
   /** expired | suspended | revoked | cancelled | unknown, when the cloud said why. */
   reason: string | null;
+  /**
+   * The gateway's own label for what a 423 refused (`requestedAction`), when it sent one. For
+   * POST /fiscal/invoices it tells WHO decided: `create_fiscal` is the fiscal service's verdict
+   * (it looked at the bill and refused), anything else is the lock refusing the route before the
+   * service ran, so a document that already exists was never looked up.
+   */
+  requestedAction?: string;
 }
 
 const KNOWN_CODES: ReadonlySet<string> = new Set([
@@ -42,6 +49,7 @@ export function licenceLockOf(error: unknown): LicenceLock | null {
           reason?: unknown;
           reasonCode?: unknown;
           plainExpiry?: unknown;
+          requestedAction?: unknown;
           error?: unknown;
         })
       : {};
@@ -55,7 +63,13 @@ export function licenceLockOf(error: unknown): LicenceLock | null {
   }
   // 423 is also what other gateway refusals could use; only the hard lock's own body counts.
   if (response.status === 423 && data.error === 'Locked') {
-    return { source: 'gateway', ...gatewayVerdict(data.reasonCode, data.plainExpiry) };
+    return {
+      source: 'gateway',
+      ...gatewayVerdict(data.reasonCode, data.plainExpiry),
+      ...(typeof data.requestedAction === 'string'
+        ? { requestedAction: data.requestedAction }
+        : {}),
+    };
   }
   return null;
 }
