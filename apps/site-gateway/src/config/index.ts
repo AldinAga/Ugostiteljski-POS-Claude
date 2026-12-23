@@ -5,6 +5,7 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs';
 import * as util from 'util';
+import { holdsPublicTestKey } from '../installer/test-trust-root.js';
 
 /**
  * What keeps working in hard lock when ENTITLEMENT_HARD_LOCK_ACTIONS is not set. The ONE list:
@@ -210,32 +211,6 @@ export function assertInsecureParentAllowed(env: {
 }
 
 /**
- * Public keys of the platform kit's licence test vectors. Their seeds are fixed and published in
- * the kit repository, so anyone can sign a licence these keys verify. Public values, not secrets.
- */
-const PUBLIC_TEST_KEYS = new Set([
-  'A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg', // seed 0..31, key_id test-vector-key
-  'Kay64UG8yvCyLhqU000LxzYeUm0L_hLIl5S8kyKWbdc', // seed 32..63, key_id test-vector-key-2
-]);
-// The kit's own warning: never trust these key ids in production. Catches a regenerated vector
-// file (other seeds) as well as a published key under a new name.
-const PUBLIC_TEST_KEY_ID = /^test-vector-key/;
-
-/** The keys of a pinned set (JSON or base64 of it, bare or signed); [] when it is not one. */
-function pinnedKeys(raw: string): Array<{ key_id?: unknown; public_key?: unknown }> {
-  try {
-    const text = raw.trim();
-    const parsed = JSON.parse(
-      text.startsWith('{') ? text : Buffer.from(text, 'base64').toString('utf8')
-    );
-    const keys = parsed?.payload?.keys ?? parsed?.keys;
-    return Array.isArray(keys) ? keys.filter((k) => k && typeof k === 'object') : [];
-  } catch {
-    return [];
-  }
-}
-
-/**
  * CENTRAL_ADMIN_ROOT_KEYSET is the licence trust root and the pin is the only anchor the gateway
  * has (nothing is baked in), so it must not be a key whose private half is published. A set that
  * is not parseable is left to parseRootKeySet, which reports it at its own call. Refuses with the
@@ -250,12 +225,7 @@ export function assertNoPublicTestTrustRoot(env: {
   const production =
     env.NODE_ENV === 'production' || env.APP_ENV === 'production' || env.FISCAL_PRODUCTION === '1';
   if (!production || !env.CENTRAL_ADMIN_ROOT_KEYSET) return;
-  const isTest = pinnedKeys(env.CENTRAL_ADMIN_ROOT_KEYSET).some(
-    (k) =>
-      (typeof k.public_key === 'string' && PUBLIC_TEST_KEYS.has(k.public_key)) ||
-      (typeof k.key_id === 'string' && PUBLIC_TEST_KEY_ID.test(k.key_id))
-  );
-  if (isTest) {
+  if (holdsPublicTestKey(env.CENTRAL_ADMIN_ROOT_KEYSET)) {
     throw new Error(
       'CENTRAL_ADMIN_ROOT_KEYSET pins a publicly known test key while NODE_ENV/APP_ENV=production ' +
         '(or FISCAL_PRODUCTION=1). Anyone could sign a licence for it. Pin the key set of the ' +
