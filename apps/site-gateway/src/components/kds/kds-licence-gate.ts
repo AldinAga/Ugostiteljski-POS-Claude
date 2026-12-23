@@ -1,9 +1,10 @@
 /**
  * Which local KDS calls the licence lets through (plan section 7, #321 section 6).
  *
- * The hard lock (components/hard-lock.ts) lets every GET through and answers non-GET routes it
- * does not know with 423, so it cannot be the gate for the kitchen: this one runs first in every
- * local KDS route, GET included.
+ * The hard lock (components/hard-lock.ts) lets every GET through except under a blocked licence
+ * and answers non-GET routes it does not know with 423, so it cannot be the gate for the kitchen
+ * (a plain expiry, a missing entitlement): this one runs first in every local KDS route, GET
+ * included.
  *
  *  - A real expiry keeps the kitchen working: the board can be read and an item that already
  *    exists can still be finished. Anything that would be NEW is 402 `subscription_expired`.

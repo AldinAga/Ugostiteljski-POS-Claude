@@ -281,6 +281,82 @@ function allowlistedRouteAction(method: string, path: string | null): string | u
 }
 
 /**
+ * A BLOCKED lock: suspended, revoked or cancelled. A plain term expiry is not (reads stay open),
+ * and neither is a missing activation or a suspected clock rollback (not part of the owner's
+ * decision; they keep today's behaviour). An ENTITLEMENT_EXPIRED the lock did not mark as a plain
+ * expiry counts as blocked: cancelled carries that code, and an absent marker fails closed, as
+ * judgeKdsLicence does.
+ */
+export function isBlockedLock(
+  state: Pick<HardLockState, 'isLocked' | 'reasonCode' | 'plainExpiry'>
+): boolean {
+  if (!state.isLocked) return false;
+  if (state.reasonCode === 'ENTITLEMENT_SUSPENDED' || state.reasonCode === 'INSTALLATION_REVOKED') {
+    return true;
+  }
+  return state.reasonCode === 'ENTITLEMENT_EXPIRED' && state.plainExpiry !== true;
+}
+
+/**
+ * The only GETs a BLOCKED gateway answers (exact anchored pathnames, never a prefix of an API):
+ *  - view, pay and close an already open bill: the gateway's own bill, payment, fiscal and
+ *    printer reads, and the three cloud reads behind them (cash session for a cash payment, the
+ *    table's cloud bills so a QR bill can be adopted, who is logged in);
+ *  - licence, lock state, pairing handshake and health (the same paths EXEMPT_ROUTES opens);
+ *  - the till and kitchen bundles, the operator pages and the fonts: public files with no data,
+ *    and without them the till could not even show why it is locked.
+ * Everything else, including every route not listed here, is refused with 423 (fail closed).
+ * Menu, floor plan, reports, history, the recent-receipts list, operator sync and config reads and
+ * the kitchen board are deliberately absent.
+ */
+const BLOCKED_READ_ROUTES: ReadonlyArray<{
+  path: RegExp;
+  query?: (q: URLSearchParams) => boolean;
+}> = [
+  { path: /^\/orders\/open$/ },
+  { path: /^\/orders\/[^/]+\/local$/ },
+  { path: /^\/orders\/[^/]+\/payments$/ },
+  { path: /^\/fiscal\/invoices\/[^/]+$/ },
+  // Without orderId this is the recent-receipts list (history), which stays locked.
+  { path: /^\/fiscal\/invoices$/, query: (q) => (q.get('orderId') ?? '') !== '' },
+  { path: /^\/fiscal\/profiles$/ },
+  { path: /^\/printers$/ },
+  { path: /^\/print\/jobs\/[^/]+$/ },
+  { path: /^\/api\/backend\/payments\/cash-sessions$/ },
+  { path: /^\/api\/backend\/orders$/ },
+  { path: /^\/api\/backend\/auth\/me$/ },
+  { path: /^\/api\/backend\/licence\/status$/ },
+  // The kitchen board is NOT readable under a blocked licence, but it is refused by its own route
+  // (judgeKdsLicence: 423 KDS_LICENCE_LOCKED), not here: kds-web tells a blocked board from an
+  // expired one by that body, and the generic 423 of this lock with ENTITLEMENT_EXPIRED (a
+  // cancelled subscription) would read as an expiry and keep the board on screen. main.ts always
+  // registers the local KDS routes; tested through the real route (hard-lock-blocked-reads.test.ts).
+  { path: /^\/api\/backend\/kds\/board$/ },
+  { path: /^\/hard-lock\/status$/ },
+  { path: /^\/api\/hard-lock\/status$/ },
+  { path: /^\/api\/entitlement\/status$/ },
+  { path: /^\/api\/setup-status$/ },
+  { path: /^\/api\/cloud-link$/ },
+  { path: /^\/api\/device$/ },
+  { path: /^\/api\/pairing\/requests(\/[^/]+)?$/ },
+  { path: /^\/(admin|admin\/app\.js|setup\.js|to-top\.js|nalepnica|nalepnica\.js)?$/ },
+  { path: /^\/fonts\/[^/]+\.woff2$/ },
+  { path: /^\/(kasa|kuhinja)(\/.*)?$/ },
+];
+
+/** True when a BLOCKED gateway may still answer this GET/HEAD url (path and, where listed, query). */
+export function isBlockedReadAllowed(url: string): boolean {
+  const path = cleanPathname(url);
+  if (path === null) return false;
+  if (isExemptRoute('GET', path)) return true;
+  const entry = BLOCKED_READ_ROUTES.find((r) => r.path.test(path));
+  if (!entry) return false;
+  if (!entry.query) return true;
+  const queryAt = url.indexOf('?');
+  return entry.query(new URLSearchParams(queryAt === -1 ? '' : url.slice(queryAt + 1)));
+}
+
+/**
  * The pathname of a request URL, or null when it is ambiguous. Fastify and an attacker can
  * read '/a/../pairing', '//pairing' or '/%70airing' differently, so anything with dot segments,
  * empty segments, backslashes, percent-escapes, ';' (path parameters) or '#' is treated as
@@ -327,7 +403,8 @@ function formatDate(iso: string | null): string {
  * - licence EXPIRED -> ENTITLEMENT_EXPIRED (ENTITLEMENT_SUSPENDED for a suspended subscription)
  * - VALID or GRACE -> unlocked (grace is the parent's own promise to keep working)
  * The allow-list (closing a bill, printing the receipt, login, licence refresh, status, health)
- * keeps working in every locked state; reads remain allowed. The reason codes are the ones the
+ * keeps working in every locked state. Reads remain allowed too, except under a BLOCKED lock
+ * (suspended, revoked, cancelled; isBlockedLock), where only BLOCKED_READ_ROUTES pass. The reason codes are the ones the
  * till already knows; INSTALLATION_REVOKED is the only new one.
  */
 export class HardLockManager {
@@ -730,7 +807,16 @@ export class HardLockManager {
     }
   ): Promise<void> {
     const method = request.method?.toUpperCase() ?? 'GET';
-    if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    // A CORS preflight carries no data and must work so the till can show the refusal.
+    if (method === 'OPTIONS') return;
+    if (method === 'GET' || method === 'HEAD') {
+      // Reads are open under a plain expiry (and unlocked), as always. Only a BLOCKED licence
+      // locks them, apart from the list above. The list is checked first so those calls never
+      // wait for an evaluation.
+      if (isBlockedReadAllowed(request.url ?? '')) return;
+      const readState = await this.getHardLockState();
+      if (!isBlockedLock(readState)) return;
+      this.refuse(reply, readState, 'unmapped_route');
       return;
     }
 
@@ -758,13 +844,21 @@ export class HardLockManager {
       return;
     }
 
+    this.refuse(reply, state, action ?? 'unmapped_route');
+  }
+
+  private refuse(
+    reply: { code: (n: number) => { send: (body: unknown) => void } },
+    state: HardLockState,
+    requestedAction: string
+  ): void {
     reply.code(423).send({
       error: 'Locked',
       message: 'Gateway je zaključan; dozvoljene su samo radnje sa liste.',
       reason: state.reason,
       reasonCode: state.reasonCode,
       allowlistedActions: state.allowlistedActions,
-      requestedAction: action ?? 'unmapped_route',
+      requestedAction,
       retryAfter: 60,
     });
   }
