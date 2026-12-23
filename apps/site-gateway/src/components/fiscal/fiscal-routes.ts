@@ -7,6 +7,7 @@ import {
   requireStornoApproval,
   type EmployeeAssertionVerifier,
 } from '../../core/employee-assertion.js';
+import { plainExpiryField } from '../lock-body.js';
 import {
   FiscalLockedError,
   FiscalLockStateUnknownError,
@@ -239,6 +240,7 @@ export function registerFiscalRoutes(
             message:
               'Gateway je zaključan; novi fiskalni dokument se ne izdaje. Samo već prihvaćen račun dobija fiskalni račun.',
             reasonCode: error.reasonCode,
+            ...plainExpiryField(error),
             requestedAction: 'create_fiscal',
           });
         }
