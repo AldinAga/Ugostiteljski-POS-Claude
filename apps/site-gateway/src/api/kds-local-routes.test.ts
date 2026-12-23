@@ -172,7 +172,17 @@ describe('local KDS routes (through the real cloud proxy)', () => {
   const cloudPatches = () => cloud.seen.filter((s) => s.method === 'PATCH');
   const outbox = () =>
     db.prepare(`SELECT id FROM outbox WHERE event_type = 'kds.item.bumped.offline'`).all();
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
+  // The background probe is fire-and-forget, so a test cannot await it. It starts when the route
+  // asks the selector `shouldProbe()` and ends in `report()` (after the probe has learned from the
+  // answer), so settle() waits for every started probe to have reported instead of sleeping a
+  // fixed time, which a loaded CI machine outlasts (CI run 51196473501).
+  // Only reports that arrive while a probe is in flight count: the request path reports too, but
+  // never with a probe pending (every request here is awaited).
+  let probesInFlight: number;
+  const settle = async () => {
+    await vi.waitFor(() => expect(probesInFlight).toBe(0), { timeout: 10_000, interval: 5 });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
 
   beforeEach(async () => {
     cloud = await startCloud();
@@ -181,6 +191,18 @@ describe('local KDS routes (through the real cloud proxy)', () => {
     tick = 0;
     licence = { isLocked: false, reasonCode: 'OK' };
     selector = new KdsSourceSelector({ now: () => tick, probeIntervalMs: 10_000 });
+    probesInFlight = 0;
+    const shouldProbe = selector.shouldProbe.bind(selector);
+    selector.shouldProbe = () => {
+      const probing = shouldProbe();
+      if (probing) probesInFlight += 1;
+      return probing;
+    };
+    const report = selector.report.bind(selector);
+    selector.report = (ok: boolean) => {
+      report(ok);
+      if (probesInFlight > 0) probesInFlight -= 1;
+    };
     kds = new LocalKdsService(db, logger, { now: () => new Date('2026-12-22T10:00:00.000Z') });
     screen = pair(db, 'kds-1', 'kds');
     till = pair(db, 'pos-1', 'pos');
