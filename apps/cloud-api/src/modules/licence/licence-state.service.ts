@@ -14,6 +14,14 @@ export interface RequestLicence {
   limits: Record<string, number | null>;
   /** Set exactly when state is EXPIRED. */
   reason?: LicenceReason;
+  /** true only for a genuine expiry (reason 'expired'); see resolveLicence. */
+  lapsedReadable?: boolean;
+  /**
+   * true when state NONE is the parent's own verdict ('none'), not a missing row. Central Admin
+   * sends a cancelled subscription as 'none', so this is the only way to tell a cancelled
+   * restaurant (may still settle open bills) from one that was never licensed.
+   */
+  parentNone?: boolean;
 }
 
 const EMPTY: RequestLicence = { state: 'NONE', modules: new Set(), limits: {} };
@@ -62,7 +70,8 @@ function expiredReason(row: LicenceRow): LicenceReason {
  */
 export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestLicence {
   // No row, never checked (status NULL) and the parent's own 'none' all mean "not licensed".
-  if (!row || !row.status || row.status === 'none') return EMPTY;
+  if (row?.status === 'none') return { ...EMPTY, parentNone: true };
+  if (!row || !row.status) return EMPTY;
 
   // The lapsed states keep their name but carry no modules, so nothing can be entitled by accident.
   const lock = (reason: LicenceReason): RequestLicence => ({
@@ -70,6 +79,8 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
     modules: new Set(),
     limits: {},
     reason,
+    // Only a genuine expiry may be read after the fact (the owner's rule); a block is locked completely.
+    lapsedReadable: reason === 'expired',
   });
   if (row.status === 'expired') return lock(expiredReason(row));
   if (row.status === 'revoked') return lock('revoked');

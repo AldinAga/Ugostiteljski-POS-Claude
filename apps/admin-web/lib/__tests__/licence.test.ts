@@ -5,6 +5,7 @@ import {
   formatDate,
   limitRowLabel,
   limitRows,
+  NO_LICENCE_TEXT,
   stateExplanation,
   stateLabel,
   usageLabel,
@@ -94,7 +95,8 @@ describe('usage', () => {
 });
 
 describe('formatDate', () => {
-  it('is dd.mm.yyyy. in UTC', () => expect(formatDate('2026-01-05T23:59:00Z')).toBe('05.01.2026.'));
+  it('is dd.mm.yyyy. in Belgrade time', () =>
+    expect(formatDate('2026-01-05T23:59:00Z')).toBe('06.01.2026.'));
   it('is null for empty or invalid', () => {
     expect(formatDate(null)).toBeNull();
     expect(formatDate('x')).toBeNull();
@@ -119,10 +121,10 @@ describe('bannerFor', () => {
     expect(b!.text).toBe('Licenca je istekla, radite u prelaznom roku do 03.01.2027.');
   });
   it('EXPIRED is a danger alert', () => {
-    expect(bannerFor(status({ state: 'EXPIRED' }), NOW)).toMatchObject({
+    expect(bannerFor(status({ state: 'EXPIRED', reason: 'expired' }), NOW)).toMatchObject({
       tone: 'danger',
       role: 'alert',
-      text: 'Licenca je istekla. Rad je ograničen.',
+      text: 'Licenca je istekla. Izmene su zaključane, a deo pregleda može biti nedostupan.',
     });
   });
   it('VALID warns only within 14 days', () => {
@@ -131,8 +133,12 @@ describe('bannerFor', () => {
       'Licenca ističe za 14 dana, 03.01.2027. Obnovite je na vreme.'
     );
     expect(bannerFor(status({ currentPeriodEnd: inDays(1) }), NOW)!.text).toBe(
-      'Sutra ističe licenca. Obnovite je danas.'
+      'Licenca ističe u roku od 24 sata, 21.12.2026. Obnovite je danas.'
     );
   });
-  it('NONE shows nothing', () => expect(bannerFor(status({ state: 'NONE' }), NOW)).toBeNull());
+  it('NONE is fully locked: alert with the no-licence text', () =>
+    expect(bannerFor(status({ state: 'NONE' }), NOW)).toMatchObject({
+      role: 'alert',
+      text: NO_LICENCE_TEXT,
+    }));
 });

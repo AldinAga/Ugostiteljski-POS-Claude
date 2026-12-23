@@ -1,61 +1,50 @@
 # Audit exceptions (temporary)
 
 Owner decision 2026-12-09: the CI security gate stays green with these findings allowed, and the
-dependencies are updated in a separate round with a full build and test pass. Nothing here is fixed;
-each row is a known, accepted exposure.
+dependencies are updated in a separate round with a full build and test pass. Deadline (owner decision
+2026-12-17): every exception is removed **before production, in December 2026**. As of 2026-12-23 no
+exception is open: the sections below record how each one was removed and what to check if it comes back.
+The order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrades-plan.md).
 
-Deadline (owner decision 2026-12-17): every row is removed **before production, in December 2026**. The
-order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrades-plan.md).
+CVE-2026-144291 (glob, GHSA-c6wh-w8c3-cv3g) was on this list until 2026-12-23. GitHub updated the advisory
+on 2026-12-21 so that it now covers only glob 14.0.0 through 14.0.5 (read with `gh api
+/advisories/GHSA-c6wh-w8c3-cv3g`). The lockfile has glob 14.0.9 and the old 7.1.6 and 7.2.3 copies, none in
+that range, and `pnpm audit --prod` with the allowlist emptied no longer lists it. The old glob 7 copies are
+deprecated but not flagged; the Expo SDK upgrade still retires them (see
+[`../deps/major-plan.md`](../deps/major-plan.md#expo-sdk-upgrade-owner-mobile)). If the advisory is widened
+again, the gate turns red and the row has to come back.
 
-One exception to that deadline, relayed on 2026-12-21 by the orchestrator session as the owner's decision
-(chat answer "move the deadline to the Expo upgrade"; not confirmed by the owner in this session):
-CVE-2026-144291 (glob 7, a dependency of the Expo CLI used by `apps/owner-mobile`) stays on the allowlist
-until the Expo SDK upgrade of the owner app, which must land **before that app's first store release**. The
-server does not depend on it: the production server release is not blocked by this row. The steps are in
-[`../deps/major-plan.md`](../deps/major-plan.md#expo-sdk-upgrade-owner-mobile).
-
-The same rule covers CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp), added 2026-12-22 after it
-turned the CI gate red on master. The advisory was published 2026-11-06; it reached the gate later.
-Why it is safe to allow: the only path is build tooling (owner-mobile, through expo, `@expo/cli`,
-`@expo/config-plugins`, xcode and `simple-plist`), so it never ships in the app or runs on the server, and
-it parses only the project's own Expo plist files during a build. The bug is uncontrolled recursion in the
-binary plist parser. Why not fix it now: the fix is plist 5, which is ESM-only, while `simple-plist` (latest
-1.3.1; 1.4.0 and 2.0.0-rc.0 still ask for `^3.0.5`) loads it with `require()` and expects the plist 3 API,
-so an override would break `expo prebuild` (not run; read from the package manifests). Deadline: the same
-Expo SDK upgrade, before the owner app's first store release; that upgrade must drop this row too (see
-[`../owner-mobile/expo-upgrade-plan.md`](../owner-mobile/expo-upgrade-plan.md)). Relayed by the orchestrator
-session as the owner's decision; not confirmed by the owner in this session.
+CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp, high, build tooling only) was on this list from
+2026-12-22 and is removed on 2026-12-23 by the scoped override `simple-plist>plist` to `^5.0.1`. It was
+deferred to the Expo SDK upgrade because plist 5 is ESM-only and `simple-plist` (latest 1.3.1) loads it with
+`require()`. That reading was too cautious: on Node 20.19 and newer `require()` can load an ES module that has
+no top-level await, and plist 5 is one. Checked on 2026-12-23 in a scratch project with Node 24: with
+`simple-plist` 1.3.1 and plist 5.2.2 (the version the lockfile now holds), `stringify` and `parse` round-trip
+an object (nested arrays, booleans, dates), a 50-level nested array parses, and files written and read with
+`writeFileSync`, `writeBinaryFileSync` and `readFileSync` come back equal (the binary one starts with `bplist`). The only consumer of plist in the lockfile is `simple-plist`,
+reached through `xcode` and `@expo/config-plugins`. `expo prebuild` itself was not run (no iOS project here),
+so the first prebuild after this change is the real test; if it fails, revert the override and the id goes
+back on `ignoreCves`. Drop the override with the Expo SDK upgrade when `simple-plist` asks for plist 5 itself
+(see [`../owner-mobile/expo-upgrade-plan.md`](../owner-mobile/expo-upgrade-plan.md)).
 
 CVE-2026-133245 (parse5 7.3.0, GHSA-wp8c-jm64-5g84, high, test tooling only) was on this list from 2026-12-22
 and is removed by the `jsdom` 29.1.1 move (admin-web, guest-web, kds-web, pos-web), which brings parse5 8.1.1.
 `pnpm audit --audit-level=high` and `pnpm audit --prod` both exit 0 with the id taken off `ignoreCves`.
 `jsdom` 29 needs Node 20.19 or newer, so the root `engines.node` is now `>=20.19.0`.
 
-CVE-2026-137058 (cron-parser 4.9.0, GHSA-r9w7-75q6-r884, moderate, CVSS 5.3) is added 2026-12-22. The
-advisory was published 2026-12-21 and turned the production audit red on master `63b294a1`, with no change
-in our code. The reported "high" in the audit summary is plist, which is allowed above and still counted
-there; cron-parser is the only advisory the audit lists. It is a production dependency: `bullmq` 5.81.3 in
-`apps/cloud-api` and `apps/cloud-worker` depends on `cron-parser` `^4.9.0`. Why it is not reachable from
-outside: the bug is heap exhaustion when `CronExpressionParser.parse()` expands a crafted cron field, and
-every pattern we pass to BullMQ is a string literal in `apps/cloud-worker/src/workers/index.ts` (`0 3 * * *`,
-`*/15 * * * *`, `* * * * *`, `0 * * * *`); no pattern comes from a request, a tenant setting or the database
-(checked by reading the worker and by grepping `repeat` and `pattern` in the two apps; not run). Why not fix
-it now: only cron-parser 5.10.1 and later are patched, and `bullmq` 5.x calls the cron-parser 4 API
-(`parseExpression`, seen in `bullmq/dist/cjs/classes/repeat.js`), so an override to 5.x breaks repeatable
-jobs; no bullmq 5.x release (up to 5.81.6) takes cron-parser 5. bullmq 6.0.0 depends on cron-parser 5.6.1 and
-6.7.15 on 5.10.7, so the fix comes with the bullmq 6 move, see
-[`../deps/major-plan.md`](../deps/major-plan.md). Deadline: before production, with the bullmq 6 move. Until
-then no cron pattern may come from user input, and a pull request that adds one has to remove this
-exception first. Owner decision 2026-12-22, relayed by the orchestrator session: the owner answered "Da,
-izuzetak do bullmq 6" to its question (exception for this one advisory only, deadline before production).
-This conflicts with the earlier plan that postponed bullmq 6 until after production: the deadline now means
-bullmq 6 has to land before production, or the owner has to move the deadline again. Not confirmed by the
-owner in this session.
+CVE-2026-137058 (cron-parser 4.9.0, GHSA-r9w7-75q6-r884, moderate, CVSS 5.3) was on this list from
+2026-12-22 and is removed by the bullmq 6 move (`apps/cloud-api` and `apps/cloud-worker`, bullmq 6.9.0), which
+brings cron-parser 5.10.7 (fixed from 5.10.1). The id is taken off `ignoreCves`. The rule that went with the
+exception, that no cron pattern may come from user input, stays good practice: every pattern is still a
+string literal in `apps/cloud-worker/src/workers/index.ts`. Owner decision 2026-12-22, relayed by the
+orchestrator session: "Da, izuzetak do bullmq 6", deadline before production.
 
-- Source: `pnpm audit --json` with `pnpm.auditConfig.ignoreCves` emptied, on the lockfile of branch ci/nas-runner.
-- Allowed by CVE: the `ignoreCves` list in the root `package.json`.
+- Source: `pnpm audit --json` on the lockfile of master.
+- Allowed by CVE: nothing. `pnpm.auditConfig.ignoreCves` is gone from the root `package.json`; if a new
+  advisory without a fix turns the gate red, add the block back with the owner's decision and a dated expiry.
 - Allowed by step: the "Audit development dependencies" step in `.github/workflows/ci.yml` runs with
-  `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id (the two esbuild rows).
+  `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id. No such advisory is
+  open today; a new one below high would stay visible and not fail the step.
 - Expo toolchain (tar, image-size, zod in `apps/owner-mobile`): fixed with scoped overrides in the root
   `package.json` (`@expo/cli>tar`, `cacache>tar`, `metro>image-size`, `babel-plugin-react-compiler>zod`) and
   `patches/metro@0.80.12.patch`. image-size 2 no longer accepts a file path, which metro 0.80 passes, so
@@ -69,17 +58,35 @@ owner in this session.
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-22: 3 advisories, all in production dependencies: two only through the Expo build
-toolchain (glob, plist) and one in the worker queue library (cron-parser, through bullmq). Measured with the
-allowlist emptied on master `947d935c` for plist; glob counted on 2026-12-20; it was 77 on 2026-12-09, 61 of
-them in production dependencies. Rows are removed as the upgrades in
-[`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
+Total on 2026-12-23: 0 advisories in production dependencies and no CVE id on the allowlist. Measured with
+`pnpm audit --prod --json` on this branch; it was 77 on 2026-12-09, 61 of them in production dependencies.
+The development-only advisories without a CVE id are fixed as well, see below.
 
-| Package     | Severity | CVE             | GHSA                | Affected | Fixed in | Prod | Title                                                                                                |
-| ----------- | -------- | --------------- | ------------------- | -------- | -------- | ---- | ---------------------------------------------------------------------------------------------------- |
-| glob        | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5 | >=14.0.6 | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces             |
-| plist       | high     | CVE-2026-124078 | GHSA-rwwr-mcmf-whxp | <5.0.1   | >=5.0.1  | yes  | plist has uncontrolled recursion in its binary property-list parser                                  |
-| cron-parser | moderate | CVE-2026-137058 | GHSA-r9w7-75q6-r884 | <=5.10.0 | >=5.10.1 | yes  | cron-parser: unbounded cron field expansion causes heap exhaustion in `CronExpressionParser.parse()` |
+### Development-only advisories without a CVE id (none left)
+
+There were two, both esbuild. pnpm 9.6 cannot allowlist an advisory without a CVE id, so they stayed visible
+and the CI development step runs with `--audit-level=high`. Both are now fixed with overrides, and
+`pnpm audit` on master lists nothing (measured 2026-12-23 on this branch after merging master). Each override
+has a removal condition below.
+
+The esbuild 0.18.20 row (GHSA-67mh-4wv8-2f99, moderate) was on this list until 2026-12-23. It came from
+`@esbuild-kit/core-utils` 3.3.2, which drizzle-kit 0.31.11 still depends on. The scoped override
+`@esbuild-kit/core-utils>esbuild` to `^0.25.12` moves it to the esbuild copy vite 6 already uses, so
+the 0.18.20 package is gone from the lockfile. `@esbuild-kit/core-utils` only calls esbuild's `transformSync`
+and `build`, which 0.25 keeps. Checked on 2026-12-23 in a scratch project: drizzle-kit 0.31.11 with esbuild 0.25.12
+loaded a TypeScript schema through `@esbuild-kit` and `drizzle-kit export` printed the right SQL. The repo's
+`db:migrate` was not run here (it needs a database).
+Drop the override when drizzle-kit 1.x is stable and no longer depends on `@esbuild-kit`.
+
+The esbuild 0.27.7 row (GHSA-g7r4-m6w7-qqqr, low) was on this list until 2026-12-23. It came from tsup 8.5.1
+(`packages/ui-mobile` build) and, through the same peer, from ts-jest. The range override
+`esbuild@>=0.27.3 <0.28.1` to `>=0.28.1 <1.0.0` moves both to esbuild 0.28.2, a copy the lockfile already had
+for `tsx`, so no new package is added. It is a range override on purpose: it cannot touch the 0.25.12 copy
+that vite 6 uses, which is what broke Vite 5 the last time an esbuild override was tried. tsup 8.5.1 asks
+for esbuild `^0.27.0`, so this goes one minor outside its range; checked on 2026-12-23 in a scratch copy of
+`packages/ui-mobile` (tsup 8.5.1, ts-jest 29.4.12, esbuild 0.28.2): `tsup` built the CJS, ESM and `.d.ts`
+bundles and the two jest suites (45 tests) passed. Drop the override when tsup moves to 9, which asks for
+esbuild `^0.28.2` itself.
 
 ## Plan to zero: what blocks each package and by when
 
@@ -102,5 +109,6 @@ Two things are open and need the owner if they fail their check:
 - **Nest 11** is done in the Nest 11 pull request (`@nestjs/core` and `file-type`, three ids).
 
 Order of the pull requests: Nest 11 (done), fast-xml-parser (done), uuid (done), glob 10 and 13 with
-minimatch (done), glob 7 copies (with the Expo SDK upgrade, see the exception below). Each removes its ids from `pnpm.auditConfig.ignoreCves` and its row above in the same PR,
+minimatch (done), glob 7 copies (no longer an audit finding since 2026-12-21, see above; they leave with the
+Expo SDK upgrade). Each removes its ids from `pnpm.auditConfig.ignoreCves` and its row above in the same PR,
 as in [`major-upgrades-plan.md`](./major-upgrades-plan.md#after-each-upgrade).

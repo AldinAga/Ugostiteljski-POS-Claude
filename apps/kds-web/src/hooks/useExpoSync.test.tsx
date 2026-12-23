@@ -84,14 +84,91 @@ describe('useExpoSync under the licence lock (402)', () => {
     useAuthStore.setState({ user: null });
   });
 
+  const gatewayRefused = (data: Record<string, unknown>) => ({ response: { status: 423, data } });
+  const slowPoll = () =>
+    act(async () => {
+      vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    });
+
+  describe('gateway lock vs cloud lock', () => {
+    beforeEach(() => useKDSStore.setState({ licenceLockFromGateway: false, stationMounts: 0 }));
+
+    it("a gateway block lifts on the gateway's next served read and shows its orders", async () => {
+      get.mockRejectedValueOnce(
+        gatewayRefused({ error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' })
+      );
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+
+      get.mockResolvedValue(feed('A'));
+      await slowPoll();
+      expect(useKDSStore.getState().licenceLocked).toBeNull();
+      expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+    });
+
+    it('a cloud block (402) stays after a served read; the status read decides', async () => {
+      get.mockRejectedValueOnce(refused('licence_blocked'));
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+
+      get.mockResolvedValue(feed('A'));
+      await slowPoll();
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      expect(result.current.orders).toEqual([]);
+    });
+
+    // No plainExpiry, as a gateway before #416 sends it for a cancelled subscription: only the
+    // KDS_LICENCE_LOCKED code makes this a block (the reasonCode alone reads as an expiry).
+    it('the KDS gate 423 blocks by its code, hides the saved snapshot, and lifts once served', async () => {
+      useAuthStore.setState({ user: { tenantId: 't1' } as never });
+      get.mockResolvedValueOnce(feed('A'));
+      const first = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      first.unmount();
+
+      get.mockRejectedValueOnce(
+        gatewayRefused({
+          statusCode: 423,
+          code: 'KDS_LICENCE_LOCKED',
+          message: 'x',
+          reasonCode: 'ENTITLEMENT_EXPIRED',
+        })
+      );
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+      expect(result.current.orders).toEqual([]);
+      expect(result.current.cachedAt).toBeNull();
+
+      get.mockResolvedValue(feed('B'));
+      await slowPoll();
+      expect(useKDSStore.getState().licenceLocked).toBeNull();
+      expect(result.current.orders.map((o) => o.orderId)).toEqual(['B']);
+    });
+
+    it("the generic 423's expired does not soften a gateway block", async () => {
+      useKDSStore.getState().lockLicence('blocked', true);
+      get.mockRejectedValue(gatewayRefused({ error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED' }));
+      renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe('blocked');
+      expect(useKDSStore.getState().licenceLockFromGateway).toBe(true);
+    });
+  });
+
   it('keeps the orders, raises the licence banner instead of "Nema veze", and slows to 60 s', async () => {
     get.mockResolvedValueOnce(feed('A'));
     const { result } = renderHook(() => useExpoSync('loc-1'));
     await act(async () => Promise.resolve());
 
-    get.mockRejectedValue(refused('no_entitlement'));
+    get.mockRejectedValue(refused());
     await tick();
-    expect(useKDSStore.getState().licenceLocked).toBe('none');
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
     expect(result.current.error).toBeNull();
     expect(result.current.refused).toBe(true);
     expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
@@ -147,6 +224,120 @@ describe('useExpoSync under the licence lock (402)', () => {
     });
     expect(result.current.orders.map((o) => o.orderId)).toEqual(['C']);
     expect(result.current.cachedAt).toBeNull();
+  });
+
+  const hardLocks = [
+    ['licence_blocked', 'blocked'],
+    ['no_entitlement', 'none'],
+  ] as const;
+
+  it.each(hardLocks)(
+    'a 402 %s (lock %s) does not bring back the saved snapshot',
+    async (code, lock) => {
+      useAuthStore.setState({ user: { tenantId: 't1' } as never });
+      get.mockResolvedValueOnce(feed('A'));
+      const first = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      first.unmount();
+
+      get.mockRejectedValue(refused(code));
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(useKDSStore.getState().licenceLocked).toBe(lock);
+      expect(result.current.orders).toEqual([]);
+      expect(result.current.cachedAt).toBeNull();
+    }
+  );
+
+  it.each(hardLocks.map(([, lock]) => lock))(
+    'under a %s lock an outage brings back no snapshot, even one written past the store',
+    async (lock) => {
+      useAuthStore.setState({ user: { tenantId: 't1' } as never });
+      get.mockResolvedValueOnce(feed('A'));
+      const first = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      first.unmount();
+
+      useKDSStore.setState({ licenceLocked: lock });
+      get.mockRejectedValue(new Error('Network Error'));
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(result.current.orders).toEqual([]);
+      expect(result.current.cachedAt).toBeNull();
+    }
+  );
+
+  it.each(hardLocks)(
+    'a 402 %s (lock %s) hides the orders it had, stays hidden on a served poll, and returns once lifted',
+    async (code, lock) => {
+      useAuthStore.setState({ user: { tenantId: 't1' } as never });
+      get.mockResolvedValueOnce(feed('A'));
+      const { result } = renderHook(() => useExpoSync('loc-1'));
+      await act(async () => Promise.resolve());
+      expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+
+      get.mockRejectedValue(refused(code));
+      await tick();
+      expect(useKDSStore.getState().licenceLocked).toBe(lock);
+      expect(result.current.orders).toEqual([]);
+      expect(result.current.lastUpdatedAt).toBeNull();
+      expect(localStorage.length).toBe(0);
+
+      // The cloud serves a read while the lock still says blocked: nothing shown, nothing saved.
+      get.mockResolvedValue(feed('B'));
+      await act(async () => {
+        vi.advanceTimersByTime(LICENCE_LOCK_POLL_INTERVAL_MS);
+        await Promise.resolve();
+      });
+      expect(result.current.orders).toEqual([]);
+      expect(localStorage.length).toBe(0);
+
+      // The status lifted the lock: read at once, no poll interval passes.
+      const calls = get.mock.calls.length;
+      await act(async () => {
+        useKDSStore.getState().setLicenceLocked(null);
+        await Promise.resolve();
+      });
+      expect(get).toHaveBeenCalledTimes(calls + 1);
+      expect(result.current.orders.map((o) => o.orderId)).toEqual(['B']);
+    }
+  );
+
+  it.each([
+    ['without a code', { response: { status: 402, data: {} } }, 'blocked'],
+    ['with an unknown code', refused('module_not_enabled'), 'blocked'],
+  ])('a 402 %s brings back no saved snapshot', async (_, err, lock) => {
+    useAuthStore.setState({ user: { tenantId: 't1' } as never });
+    get.mockResolvedValueOnce(feed('A'));
+    const first = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    first.unmount();
+
+    get.mockRejectedValue(err);
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(useKDSStore.getState().licenceLocked).toBe(lock);
+    expect(result.current.orders).toEqual([]);
+    expect(result.current.cachedAt).toBeNull();
+  });
+
+  it('a real expiry keeps the orders on screen', async () => {
+    get.mockResolvedValueOnce(feed('A'));
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    get.mockRejectedValue(refused());
+    await tick();
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
+    expect(result.current.orders.map((o) => o.orderId)).toEqual(['A']);
+  });
+
+  it('a successful poll under the lock asks for a status re-read, without lifting the lock', async () => {
+    useKDSStore.setState({ licenceLocked: 'expired', licenceRecheckSeq: 0 });
+    get.mockResolvedValue(feed('A'));
+    renderHook(() => useExpoSync('loc-1'));
+    await act(async () => Promise.resolve());
+    expect(useKDSStore.getState().licenceRecheckSeq).toBe(1);
+    expect(useKDSStore.getState().licenceLocked).toBe('expired');
   });
 });
 

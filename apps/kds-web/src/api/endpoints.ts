@@ -1,5 +1,12 @@
 import { api } from './client';
-import { BoardResponse, BumpRequest, ExpoResponse, KDSStation, RecallRequest } from '@/types/kds';
+import {
+  BoardResponse,
+  BumpRequest,
+  BumpResponse,
+  ExpoResponse,
+  KDSStation,
+  RecallRequest,
+} from '@/types/kds';
 
 export interface LoginRequest {
   /** Only after the user chose one of the restaurants of a 409 tenant_choice_required. */
@@ -57,7 +64,7 @@ export const boardApi = {
 
   /** Bump stavke na stanici: sent → preparing → ready. */
   bump: (itemId: string, body: BumpRequest) =>
-    api.patch<unknown>(`/kds/items/${itemId}/bump`, body),
+    api.patch<BumpResponse | undefined>(`/kds/items/${itemId}/bump`, body),
 
   /** Recall stavke (ready → preparing) — poništi pogrešan bump (FAZA 3 §27). */
   recall: (itemId: string, body: RecallRequest) =>
@@ -82,8 +89,8 @@ export const expoApi = {
   get: (locationId: string) => api.get<ExpoResponse>('/kds/expo', { params: { locationId } }),
 };
 
-/** cloud-api GET /licence/status (@SkipLicence: answers while locked); only `state` is read here. */
+/** cloud-api GET /licence/status (@SkipLicence: answers while locked); only `state` and `reason` are read here. */
 export type LicenceStateName = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 export const licenceApi = {
-  status: () => api.get<{ state: LicenceStateName }>('/licence/status'),
+  status: () => api.get<{ state: LicenceStateName; reason?: string | null }>('/licence/status'),
 };

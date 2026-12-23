@@ -696,4 +696,54 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     await app.close();
     db.close();
   });
+
+  // The till tells a cancelled subscription from an expiry by plainExpiry in the 423 body (the same
+  // field every other 423 of the gateway carries, components/lock-body.ts). This route builds its
+  // own body, so it has to carry the field itself.
+  it.each<[string, FiscalLockState, boolean | undefined]>([
+    ['a plain expiry', { ...locked, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true }, true],
+    [
+      'a cancelled subscription',
+      { ...locked, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: false },
+      false,
+    ],
+    [
+      'an expiry the lock did not mark as plain',
+      { ...locked, reasonCode: 'ENTITLEMENT_EXPIRED' },
+      false,
+    ],
+    // plainExpiry is only meaningful under ENTITLEMENT_EXPIRED; any other reason leaves it out.
+    ['a revoked installation', { ...locked, plainExpiry: true }, undefined],
+  ])('the route 423 body says %s with plainExpiry', async (_name, state, expected) => {
+    const { db, service, logger } = setup(state);
+    seedOrder(db, 'o-new', { createdAt: '2026-12-21 09:30:00' });
+    const app = Fastify();
+    app.addHook('onRequest', async (request) => {
+      (request as any).tenantId = 't';
+      (request as any).locationId = 'l';
+    });
+    registerFiscalRoutes(
+      app,
+      service,
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: makeKeyPair().publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
+    );
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      payload: sale('o-new', { tenantId: undefined, locationId: undefined }),
+    });
+    expect(res.statusCode).toBe(423);
+    const body = res.json();
+    expect(body.reasonCode).toBe(state.reasonCode);
+    if (expected === undefined) expect(body).not.toHaveProperty('plainExpiry');
+    else expect(body.plainExpiry).toBe(expected);
+    await app.close();
+    db.close();
+  });
 });

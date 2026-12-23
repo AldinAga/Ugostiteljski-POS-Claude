@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Config } from '../config/index.js';
+import { DEFAULT_HARD_LOCK_ACTIONS, type Config } from '../config/index.js';
 import { createGateway } from '../core/gateway.js';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../database/migrate.js';
 import {
   cleanPathname,
+  hardLockAllowlist,
   HardLockManager,
   installHardLock,
   locationPrinterLookup,
@@ -62,6 +63,7 @@ function routesFor(app: FastifyInstance, reached: string[]): void {
   app.post('/pairing/x', record('post-pairing-x'));
   app.delete('/pairing/devices/:id', record('delete-device-bare'));
   app.patch('/pairing/devices/:id', record('patch-device-bare'));
+  app.patch('/api/backend/kds/items/:id/bump', record('kds-bump'));
   app.post('/hard-lock/refresh', record('hard-lock-bare'));
   app.post('/api/hard-lock/refresh', record('hard-lock'));
   app.post('/api/hard-lock/brand-new', record('brand-new-hard-lock'));
@@ -98,6 +100,8 @@ async function lockedGateway(config: Partial<Config>, reached: string[]): Promis
     isLocked: true,
     reason: 'zaključano',
     reasonCode: 'ENTITLEMENT_EXPIRED',
+    // A plain expiry: reads stay open (a blocked licence is tested in hard-lock-blocked-reads.test.ts).
+    plainExpiry: true,
     allowlistedActions: [],
   });
   const app = createGateway(config as Config, silent);
@@ -534,6 +538,42 @@ describe('hard lock: allow-list by route', () => {
     });
     expect(print.statusCode).toBe(200);
     await app.close();
+  });
+
+  describe('kds_bump (the kitchen finishing an existing item after a real expiry)', () => {
+    const bumpUrl = '/api/backend/kds/items/i-1/bump';
+
+    it('is in the default list, and the config default is that same list (they cannot drift)', () => {
+      // What env-schema puts into a real config when the variable is not set.
+      const fromConfig = { ENTITLEMENT_HARD_LOCK_ACTIONS: DEFAULT_HARD_LOCK_ACTIONS };
+      expect(hardLockAllowlist(fromConfig)).toContain('kds_bump');
+      expect(hardLockAllowlist({})).toEqual(hardLockAllowlist(fromConfig));
+    });
+
+    it('passes the door with the production default, as the config really hands it over', async () => {
+      const reached: string[] = [];
+      const app = await lockedGateway(
+        { ENTITLEMENT_HARD_LOCK_ACTIONS: DEFAULT_HARD_LOCK_ACTIONS },
+        reached
+      );
+      expect((await app.inject({ method: 'PATCH', url: bumpUrl })).statusCode).toBe(200);
+      expect(reached).toEqual(['kds-bump']);
+      await app.close();
+    });
+
+    it('an EXPLICIT list without kds_bump is never widened: 423, on purpose', async () => {
+      const reached: string[] = [];
+      const app = await lockedGateway(
+        {
+          ENTITLEMENT_HARD_LOCK_ACTIONS:
+            'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health',
+        },
+        reached
+      );
+      expect((await app.inject({ method: 'PATCH', url: bumpUrl })).statusCode).toBe(423);
+      expect(reached).toEqual([]);
+      await app.close();
+    });
   });
 
   it('close_order stays on the allow-list by default', () => {

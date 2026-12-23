@@ -1,9 +1,18 @@
 import { create } from 'zustand';
-import { BoardOrder, BoardResponse, BumpTarget, ItemStatus } from '@/types/kds';
+import {
+  BoardItem,
+  BoardOrder,
+  BoardResponse,
+  BumpResponse,
+  BumpTarget,
+  ItemStatus,
+} from '@/types/kds';
 import { boardApi } from '@/api/endpoints';
 import { logger } from '@/utils/logger';
-import { licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
+import { useAuthStore } from '@/stores/authStore';
+import { isGatewayLock, isHardLock, licenceLockOf, type LicenceLock } from '@/utils/licenceLock';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
+import { clearBoardCaches, onBoardCachesCleared } from '@/utils/clearBoardCaches';
 
 interface KDSState {
   /** ID trenutne kuhinjske stanice. */
@@ -29,17 +38,46 @@ interface KDSState {
   bumpingIds: string[];
   /** Bump u letu: ciljni status + zadnji status koji je server javio (za rollback). */
   pendingBumps: Record<string, { to: BumpTarget; from: ItemStatus }>;
+  /**
+   * Bump koji je gateway primio u lokalni red (202): oblak ga još nema, pa stariji snimak table ne
+   * sme da vrati stavku nazad. Drži se dok tabla ne pokaže isti ili dalji status bez `pendingSync`,
+   * dok tabla ne javi `syncFailed`, dok stavka ne nestane iz `items` i `readyItems`, do uspešnog
+   * recall-a ili najviše QUEUED_BUMP_HOLD_MS.
+   */
+  queuedBumps: Record<string, { to: BumpTarget; at: number }>;
   /** Prekid komunikacije → prikaži u UI. */
   error: string | null;
   /**
-   * Licenca istekla/nije aktivirana: iz 402 (LicenceGuard) ili iz /licence/status. Skida se samo
-   * kad status kaže VALID/GRACE ili kad jedan upis (bump/recall) uspe, ne uspešnim čitanjem.
+   * Licencni lock: iz 402 (LicenceGuard) ili iz /licence/status. Skida ga samo status VALID/GRACE
+   * (ili pad sesije): pod pravim istekom čitanje i bump i dalje prolaze, pa uspeh nije dokaz obnove.
    */
   licenceLocked: LicenceLock | null;
+  /**
+   * Lock je došao od site gateway-a (423): to je njegova presuda (npr. sumnja na vraćen sat), pa ga
+   * oblačni /licence/status ne skida. Skida ga čitanje koje gateway opet služi (useBoardSync, Expo).
+   */
+  licenceLockFromGateway: boolean;
+  /** Broj montiranih useBoardSync-ova: bez njih niko ne skida gateway lock, pa se 423 tada upisuje kao oblačni. */
+  stationMounts: number;
+  addStationMount: (delta: 1 | -1) => void;
+  /** Raste kad 402 ili uspeh pod lockom traži da useLicenceStatus odmah ponovo pročita status. */
+  licenceRecheckSeq: number;
+  /** Raste sa svakim 402 lock-om: status pročitan pre njega je zastareo i ne sme da ga skine. */
+  licenceLockSeq: number;
   /** Zadnje čitanje je pravi neuspeh (ne 402): vraća čip i alarm i pod licencnim lockom. */
   readFailed: boolean;
   /** Board na ekranu je sačuvani snimak (vreme snimka), ne živo stanje. */
   cachedAt: number | null;
+  /** Odakle je tabla na ekranu: 'local' = lokalna kopija gateway-a (oblak nedostupan), ne živo stanje. */
+  boardSource: 'cloud' | 'local';
+  /** Kada je gateway poslednji put dobio ovu tablu od oblaka (ISO); null = nikad ili nepoznato. */
+  boardLastSyncedAt: string | null;
+  /** Gateway kaže da lokalna kopija još nije popunjena; odsutno = false. */
+  mirrorEmpty: boolean;
+  /** Raste kad bump traži jedno odmah-čitanje table (504 KDS_BUMP_RESULT_UNKNOWN); useBoardSync ga prati. */
+  boardRefreshSeq: number;
+  /** Kada je bump ostao bez poznatog ishoda (504): za kratku tihu napomenu, null = nema je. */
+  bumpOutcomeUnknownAt: number | null;
 
   setStation: (station: {
     id: string;
@@ -51,7 +89,13 @@ interface KDSState {
   setConnected: (connected: boolean) => void;
   setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
-  setLicenceLocked: (lock: LicenceLock | null) => void;
+  setLicenceLocked: (lock: LicenceLock | null, fromGateway?: boolean) => void;
+  /** 402 od LicenceGuard-a (ili 423 gateway-a): postavi lock i zatraži ponovno čitanje statusa. */
+  lockLicence: (lock: LicenceLock, fromGateway?: boolean) => void;
+  /** The gateway served again: its own lock (only) goes, to the lock it reports if any. */
+  liftGatewayLock: (lock?: LicenceLock | null) => void;
+  /** Uspešan rad dok je lock aktivan: zatraži ponovno čitanje statusa (možda je obnovljena). */
+  recheckLicenceIfLocked: () => void;
   setReadFailed: (failed: boolean) => void;
   /** Prazan board, živo čitanje odbijeno: prikaži poslednji sačuvani snimak ako ga ima. */
   restoreCachedBoard: () => void;
@@ -79,6 +123,69 @@ function sortOrders(orders: BoardOrder[]): BoardOrder[] {
   });
 }
 
+/** How long a bump queued on the gateway overrides an older board (design 5: at most 10 min). */
+export const QUEUED_BUMP_HOLD_MS = 10 * 60_000;
+
+const STATUS_RANK: Record<ItemStatus, number> = { sent: 0, preparing: 1, ready: 2 };
+
+/** An item the cloud cancelled that the gateway holds on the board (#442): shown, never live work. */
+export function isHeldItem(item: BoardItem): boolean {
+  return item.offBoard === true || item.status === 'cancelled';
+}
+
+/**
+ * The gateway added this order only to host items the cloud cancelled (#442): its status and age
+ * are the last known ones, not live work. An empty order is not one of these.
+ */
+export function hostsOnlyHeldItems(order: BoardOrder): boolean {
+  return (
+    order.items.length > 0 && order.items.every(isHeldItem) && (order.readyItems ?? []).length === 0
+  );
+}
+
+/** The gateway holds this item for one reason only: the cloud cancelled it, so a bump is refused. */
+function itemCancelled(err: unknown): boolean {
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 409 && res.data?.code === 'KDS_ITEM_CANCELLED';
+}
+
+/** The status a gateway `noop` reports, if it is one the board can show. */
+function noopStatus(status: unknown): BumpTarget | null {
+  return status === 'preparing' || status === 'ready' ? status : null;
+}
+
+/**
+ * The lock as state. A blocked licence (suspended/revoked/cancelled) or none at all (never licensed,
+ * cancelled subscription) may not read at all (owner's decision): the board leaves the screen and
+ * every saved copy is dropped, so a restart brings nothing back. lastUpdatedAt goes too, or the
+ * board after a lift would count as all-new and beep.
+ */
+function lockState(lock: LicenceLock | null, fromGateway = false): Partial<KDSState> {
+  const licenceLockFromGateway = lock !== null && fromGateway;
+  if (!isHardLock(lock)) return { licenceLocked: lock, licenceLockFromGateway };
+  // Also drops the gateway's queue (onBoardCachesCleared below): after a lift it would lay old
+  // statuses over the new board.
+  clearBoardCaches();
+  return {
+    licenceLocked: lock,
+    licenceLockFromGateway,
+    orders: [],
+    cachedAt: null,
+    lastUpdatedAt: null,
+  };
+}
+
+/** How long the "result unknown" notice stays (504 KDS_BUMP_RESULT_UNKNOWN). */
+export const BUMP_UNKNOWN_NOTICE_MS = 5_000;
+
+/** The gateway sent the bump to the cloud and got no answer: it may have been applied (#360). */
+function bumpResultUnknown(err: unknown): boolean {
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 504 && res.data?.code === 'KDS_BUMP_RESULT_UNKNOWN';
+}
+
 function finishBump(s: KDSState, itemId: string) {
   const pendingBumps = { ...s.pendingBumps };
   delete pendingBumps[itemId];
@@ -96,10 +203,21 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   lastUpdatedAt: null,
   bumpingIds: [],
   pendingBumps: {},
+  queuedBumps: {},
   error: null,
   licenceLocked: null,
+  licenceLockFromGateway: false,
+  stationMounts: 0,
+  addStationMount: (delta) => set((s) => ({ stationMounts: Math.max(0, s.stationMounts + delta) })),
+  licenceRecheckSeq: 0,
+  licenceLockSeq: 0,
   readFailed: false,
   cachedAt: null,
+  boardRefreshSeq: 0,
+  boardSource: 'cloud',
+  boardLastSyncedAt: null,
+  mirrorEmpty: false,
+  bumpOutcomeUnknownAt: null,
 
   setStation: (station) =>
     set({
@@ -123,6 +241,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       lastUpdatedAt: null,
       bumpingIds: [],
       pendingBumps: {},
+      queuedBumps: {},
       cachedAt: null,
       readFailed: false,
     }),
@@ -133,12 +252,31 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setError: (error) => set({ error }),
 
-  setLicenceLocked: (lock) => set({ licenceLocked: lock }),
+  setLicenceLocked: (lock, fromGateway) => set(lockState(lock, fromGateway)),
+
+  lockLicence: (lock, fromGateway) =>
+    set((s) => ({
+      // A refusal never softens a hard lock: the gateway's generic 423 says "expired" for a
+      // cancelled licence too. Only the status read (setLicenceLocked) may soften or lift it.
+      ...(isHardLock(s.licenceLocked) && !isHardLock(lock) ? {} : lockState(lock, fromGateway)),
+      licenceRecheckSeq: s.licenceRecheckSeq + 1,
+      licenceLockSeq: s.licenceLockSeq + 1,
+    })),
+
+  liftGatewayLock: (lock = null) => {
+    if (get().licenceLockFromGateway) set(lockState(lock, true));
+  },
+
+  recheckLicenceIfLocked: () => {
+    if (get().licenceLocked) set((s) => ({ licenceRecheckSeq: s.licenceRecheckSeq + 1 }));
+  },
 
   setReadFailed: (failed) => set({ readFailed: failed }),
 
   restoreCachedBoard: () => {
     const s = get();
+    // A hard lock shows no board, a saved one included.
+    if (isHardLock(s.licenceLocked)) return;
     const cached = loadBoardCache<BoardResponse>(boardCacheKey(s.locationId, s.stationId));
     if (!cached || !Array.isArray(cached.data.orders)) return;
     set({
@@ -150,27 +288,64 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setBoard: (board) => {
     const prev = get();
+    // Hard lock: a board the cloud (or the WS) still sends is neither shown nor saved. The read that
+    // carried it asks for a status re-read; once that lifts the lock the next poll shows it.
+    if (isHardLock(prev.licenceLocked)) return;
     // A snapshot older than an unconfirmed bump must not undo the cook's tap: keep the optimistic
     // status, but remember what the server said so a failed bump rolls back to that, not to a
     // status captured before the snapshot.
     const pendingBumps = { ...prev.pendingBumps };
+    // A bump the gateway queued holds the same way until the board catches up. It goes first, so
+    // a later failed bump rolls back to the queued status, never below what the gateway accepted.
+    const now = Date.now();
+    const boardItems = board.orders.flatMap((o) => [...o.items, ...(o.readyItems ?? [])]);
+    const queuedBumps = Object.fromEntries(
+      Object.entries(prev.queuedBumps).filter(
+        ([id, q]) => boardItems.some((i) => i.id === id) && now - q.at < QUEUED_BUMP_HOLD_MS
+      )
+    );
+    // Released when the cloud refused it (the board's status and mark win), or when the board shows
+    // the target or further as confirmed. A status the gateway itself still marks pendingSync is
+    // not the cloud's: the cloud's next older snapshot would make the item jump back.
+    for (const i of boardItems) {
+      const queued = queuedBumps[i.id];
+      if (
+        queued &&
+        (i.status === 'cancelled' ||
+          i.syncFailed ||
+          (!i.pendingSync && STATUS_RANK[i.status] >= STATUS_RANK[queued.to]))
+      )
+        delete queuedBumps[i.id];
+    }
     const orders = board.orders.map((o) => ({
       ...o,
       items: o.items.map((i) => {
+        // A held item is never shown with a live status, whatever tap is still in flight.
+        if (i.offBoard || i.status === 'cancelled') return i;
+        // The guard above leaves a live status; TS narrows i.status but not i itself.
+        let item = i as BoardItem & { status: ItemStatus };
+        const queued = queuedBumps[i.id];
+        // Held over an older status: say it still waits for the cloud, never show it as confirmed.
+        if (queued && STATUS_RANK[i.status] < STATUS_RANK[queued.to])
+          item = { ...i, status: queued.to, pendingSync: true };
         const pending = pendingBumps[i.id];
-        if (!pending) return i;
-        pendingBumps[i.id] = { ...pending, from: i.status };
-        return { ...i, status: pending.to };
+        if (pending) {
+          pendingBumps[i.id] = { ...pending, from: item.status };
+          item = { ...item, status: pending.to };
+        }
+        return item;
       }),
     }));
     const sorted = sortOrders(orders);
 
-    const prevOrderIds = new Set(prev.orders.map((o) => o.orderId));
-    const newOrderIds = new Set(sorted.map((o) => o.orderId));
+    // A host order of cancelled items is no new work: no sound, no "Nova porudžbina".
+    const live = (list: BoardOrder[]) => list.filter((o) => !hostsOnlyHeldItems(o));
+    const prevOrderIds = new Set(live(prev.orders).map((o) => o.orderId));
+    const newOrderIds = new Set(live(sorted).map((o) => o.orderId));
 
     // Novi (pridošli) order → signal za zvuk (radi u UI sloju).
     const incoming: BoardOrder[] = [];
-    for (const order of sorted) {
+    for (const order of live(sorted)) {
       if (!prevOrderIds.has(order.orderId)) incoming.push(order);
     }
     const removedCount = [...prevOrderIds].filter((id) => !newOrderIds.has(id)).length;
@@ -178,12 +353,16 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     set({
       orders: sorted,
       pendingBumps,
+      queuedBumps,
       lastUpdatedAt: Date.now(),
       stationName: board.station?.name ?? prev.stationName,
       stationCode: board.station?.code ?? prev.stationCode,
       error: null,
       cachedAt: null,
       isConnected: true,
+      boardSource: board.source === 'local' ? 'local' : 'cloud',
+      boardLastSyncedAt: board.lastSyncedAt ?? null,
+      mirrorEmpty: board.mirrorEmpty === true,
     });
     saveBoardCache(boardCacheKey(prev.locationId, prev.stationId), board);
 
@@ -203,7 +382,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // Pronađi stavku i njen trenutni status.
     const order = state.orders.find((o) => o.orderId === orderId);
     const item = order?.items.find((i) => i.id === itemId);
-    if (!order || !item) return;
+    // A held item has no bump: the gateway answers 409 KDS_ITEM_CANCELLED anyway.
+    if (!order || !item || item.offBoard || item.status === 'cancelled') return;
     if (item.status === toStatus) return;
     if (state.bumpingIds.includes(itemId)) return;
 
@@ -223,12 +403,51 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       ),
     }));
 
+    let res: BumpResponse | undefined;
     try {
-      await boardApi.bump(itemId, { orderId, toStatus });
+      res = await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
+      if (bumpResultUnknown(err)) {
+        // Neither a refusal nor an outage: no rollback (the cloud may have applied it), no error.
+        // Dropping the pending entry lets the one refreshed board decide the item's status.
+        logger.warn('Ishod bump-a nije poznat, osvežavamo tablu', { itemId, toStatus });
+        set((s) => ({
+          ...finishBump(s, itemId),
+          boardRefreshSeq: s.boardRefreshSeq + 1,
+          bumpOutcomeUnknownAt: Date.now(),
+        }));
+        return;
+      }
+      if (itemCancelled(err)) {
+        // Not an outage: the cloud cancelled the item. Show it the way the next board will (#442).
+        logger.warn('Stavka je otkazana u oblaku', { itemId, toStatus });
+        set((s) => ({
+          ...finishBump(s, itemId),
+          orders: s.orders.map((o) =>
+            o.orderId === orderId
+              ? {
+                  ...o,
+                  items: o.items.map((i) =>
+                    i.id === itemId
+                      ? {
+                          ...i,
+                          status: 'cancelled' as const,
+                          offBoard: true,
+                          syncFailed: true,
+                          syncFailedReason: 'item_cancelled',
+                          pendingSync: false,
+                        }
+                      : i
+                  ),
+                }
+              : o
+          ),
+        }));
+        return;
+      }
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       const lock = licenceLockOf(err);
-      if (lock) set({ licenceLocked: lock });
+      if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
       set((s) => {
         const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
@@ -247,8 +466,41 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       return;
     }
 
-    // The cloud accepted a write, so whatever locked the screen is over.
-    set((s) => ({ ...finishBump(s, itemId), licenceLocked: null }));
+    // Site gateway answers. Neither proves the cloud accepted a write, so the licence lock stays.
+    if (res?.noop) {
+      // Already at the target or further (another screen): show what the gateway has.
+      const current = noopStatus(res.status);
+      set((s) => ({
+        ...finishBump(s, itemId),
+        orders: current
+          ? s.orders.map((o) =>
+              o.orderId === orderId
+                ? {
+                    ...o,
+                    items: o.items.map((i) => (i.id === itemId ? { ...i, status: current } : i)),
+                  }
+                : o
+            )
+          : s.orders,
+      }));
+      return;
+    }
+    if (res?.pendingSync) {
+      // 202: committed to the gateway's queue. No rollback from here on. A hard lock that landed
+      // while it was in flight has emptied the queue; this answer must not refill it.
+      set((s) => ({
+        ...finishBump(s, itemId),
+        queuedBumps: isHardLock(s.licenceLocked)
+          ? s.queuedBumps
+          : { ...s.queuedBumps, [itemId]: { to: toStatus, at: Date.now() } },
+      }));
+      return;
+    }
+
+    // An accepted bump does not lift the lock: an expired licence still lets finishing work through.
+    // It only asks for an early status re-read, which lifts the lock if the licence was renewed.
+    set((s) => finishBump(s, itemId));
+    get().recheckLicenceIfLocked();
   },
 
   recallItem: async (orderId, itemId, reason) => {
@@ -258,18 +510,37 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     set((s) => ({ bumpingIds: [...s.bumpingIds, itemId] }));
     try {
       await boardApi.recall(itemId, { orderId, reason });
-      set({ licenceLocked: null });
       // No optimistic local mutation — the item lives in `readyItems`, and
       // the next board:sync/poll (triggered server-side by the recall's own
       // board-changed event) will move it back into `items`. Trying to
       // hand-roll that move here would duplicate getBoard's derivation logic
       // on the client for a case (recall) that isn't on the hot path.
+      // The recall replaces a queued bump of this item: its hold must not lay 'ready' back over it.
+      set((s) => {
+        const queuedBumps = { ...s.queuedBumps };
+        delete queuedBumps[itemId];
+        return { queuedBumps };
+      });
+      get().recheckLicenceIfLocked();
     } catch (err) {
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });
       const lock = licenceLockOf(err);
-      if (lock) set({ licenceLocked: lock });
+      if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }
   },
 }));
+
+// A lock belongs to the restaurant whose session saw it: a sign-out, a dropped session or another
+// tenant must not inherit it. Subscribed from here because authStore must not import this store
+// (boardCache -> authStore would close a cycle). Unpair is a full page load, which clears memory.
+useAuthStore.subscribe((s, prev) => {
+  const sessionEnded = prev.isAuthenticated && !s.isAuthenticated;
+  const tenantChanged = (s.user?.tenantId ?? null) !== (prev.user?.tenantId ?? null);
+  if (sessionEnded || tenantChanged) useKDSStore.getState().setLicenceLocked(null);
+});
+
+// Every path that drops the saved boards (sign-out, unpair, rejection, a hard lock) drops the
+// gateway's queued statuses with them.
+onBoardCachesCleared(() => useKDSStore.setState({ queuedBumps: {} }));

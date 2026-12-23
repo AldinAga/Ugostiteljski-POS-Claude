@@ -9,7 +9,12 @@ import {
   DEVICE_PENDING_MESSAGE,
 } from '@/utils/deviceRejected';
 import { boardCacheKey, loadBoardCache, saveBoardCache } from '@/utils/boardCache';
-import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import {
+  isGatewayLock,
+  isHardLock,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 import { logger } from '@/utils/logger';
 import { ExpoOrder } from '@/types/kds';
 
@@ -47,6 +52,18 @@ export function useExpoSync(locationId: string | null) {
     try {
       const res = await expoApi.get(lid);
       if (currentLocation.current !== lid) return;
+      // The gateway served again, so its own lock goes (first: a hard one would hide this answer).
+      // A cloud lock stays for the status read.
+      useKDSStore.getState().liftGatewayLock();
+      if (isHardLock(useKDSStore.getState().licenceLocked)) {
+        // Served anyway: the cloud answers, so no lock poll and no error; but nothing is shown or
+        // saved until the status re-read this asks for lifts the lock.
+        setRefused(false);
+        setOutage(false);
+        setError(null);
+        useKDSStore.getState().recheckLicenceIfLocked();
+        return;
+      }
       loadedLive.current = true;
       setOrders(res.orders);
       setError(null);
@@ -55,19 +72,24 @@ export function useExpoSync(locationId: string | null) {
       setCachedAt(null);
       setLastUpdatedAt(Date.now());
       saveBoardCache(boardCacheKey(lid, 'expo'), res.orders);
+      useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
       if (currentLocation.current !== lid) return;
-      if (!loadedLive.current) {
+      const lock = licenceLockOf(err);
+      // Locked first: a hard lock has already dropped the saved copy read below. Only a hard gateway
+      // lock is the gateway's own (the next served read lifts it); a soft one (the generic 423 says
+      // "expired" for a cancelled licence too) is left to the status read, which may block.
+      if (lock) useKDSStore.getState().lockLicence(lock, isGatewayLock(err) && isHardLock(lock));
+      // A hard lock (from this read or an earlier one) shows no snapshot either.
+      if (!loadedLive.current && !isHardLock(useKDSStore.getState().licenceLocked)) {
         const cached = loadBoardCache<ExpoOrder[]>(boardCacheKey(lid, 'expo'));
         if (cached && Array.isArray(cached.data)) {
           setOrders(cached.data);
           setCachedAt(cached.savedAt);
         }
       }
-      const lock = licenceLockOf(err);
       if (lock) {
         // The cloud is up and refusing; "Nema veze" would send someone to check the network.
-        useKDSStore.getState().setLicenceLocked(lock);
         setRefused(true);
         setOutage(false);
         setError(null);
@@ -116,6 +138,21 @@ export function useExpoSync(locationId: string | null) {
       currentLocation.current = null;
     };
   }, [locationId, fetchExpo]);
+
+  // A hard lock (from this screen's read or a Station bump) takes the orders off the screen.
+  // Lifting it reads at once instead of waiting out the slow lock poll.
+  const blocked = useKDSStore((s) => isHardLock(s.licenceLocked));
+  const wasBlocked = useRef(blocked);
+  useEffect(() => {
+    const lifted = wasBlocked.current && !blocked;
+    wasBlocked.current = blocked;
+    if (lifted) void fetchExpo();
+    if (!blocked) return;
+    loadedLive.current = false;
+    setOrders([]);
+    setCachedAt(null);
+    setLastUpdatedAt(null);
+  }, [blocked, fetchExpo]);
 
   useInterval(
     () => void fetchExpo(),

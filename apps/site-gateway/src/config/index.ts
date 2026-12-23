@@ -5,6 +5,16 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs';
 import * as util from 'util';
+import { holdsPublicTestKey } from '../installer/test-trust-root.js';
+
+/**
+ * What keeps working in hard lock when ENTITLEMENT_HARD_LOCK_ACTIONS is not set. The ONE list:
+ * env-schema fills it in as the config value, and components/hard-lock.ts reads it as its own
+ * default, so the two cannot drift (they had: a default that lacked kds_bump locked the kitchen
+ * on a real expiry in every deployment that did not set the variable).
+ */
+export const DEFAULT_HARD_LOCK_ACTIONS =
+  'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health,kds_bump';
 
 const ConfigSchema = Type.Object({
   NODE_ENV: Type.Optional(
@@ -47,12 +57,7 @@ const ConfigSchema = Type.Object({
   // live location. NODE_ENV cannot carry this, the installer writes production on staging boxes too.
   FISCAL_PRODUCTION: Type.Optional(Type.String()),
   LICENCE_HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000, minimum: 10000 })),
-  ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
-    Type.String({
-      default:
-        'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health',
-    })
-  ),
+  ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(Type.String({ default: DEFAULT_HARD_LOCK_ACTIONS })),
   // Outbox -> Cloud sync delivery
   SYNC_ENDPOINT_URL: Type.Optional(Type.String()),
   SYNC_POLL_INTERVAL_MS: Type.Optional(Type.Number({ default: 1000 })),
@@ -205,6 +210,32 @@ export function assertInsecureParentAllowed(env: {
   }
 }
 
+/**
+ * CENTRAL_ADMIN_ROOT_KEYSET is the licence trust root and the pin is the only anchor the gateway
+ * has (nothing is baked in), so in production it must not hold a key whose private half is
+ * published. holdsPublicTestKey reads the pin the way parseRootKeySet does and looks at both key
+ * arrays. Only that verdict stops the start: a pin the verifier cannot read keeps the gateway
+ * running and hard-locked (root_keyset_invalid, with the safe actions such as closing open bills
+ * still allowed), which is the state an operator can see and repair. Refuses with the variable
+ * name only: the value is never put in the message.
+ */
+export function assertNoPublicTestTrustRoot(env: {
+  NODE_ENV?: string;
+  APP_ENV?: string;
+  FISCAL_PRODUCTION?: string;
+  CENTRAL_ADMIN_ROOT_KEYSET?: string;
+}): void {
+  const production =
+    env.NODE_ENV === 'production' || env.APP_ENV === 'production' || env.FISCAL_PRODUCTION === '1';
+  if (production && holdsPublicTestKey(env.CENTRAL_ADMIN_ROOT_KEYSET)) {
+    throw new Error(
+      'CENTRAL_ADMIN_ROOT_KEYSET pins a publicly known test key while NODE_ENV/APP_ENV=production ' +
+        '(or FISCAL_PRODUCTION=1). Anyone could sign a licence for it. Pin the key set of the ' +
+        'production Centralni admin (GET /v1/keys) instead.'
+    );
+  }
+}
+
 /** Only '1' switches the flag on; absent or empty is off; anything else refuses to start. */
 export function parseSplitByItem(raw: string | undefined): boolean {
   if (raw === undefined || raw === '') return false;
@@ -256,6 +287,7 @@ export function loadConfig(): Config {
   }
   const env = envSchema({ schema: ConfigSchema }) as EnvConfig;
   assertInsecureParentAllowed(env);
+  assertNoPublicTestTrustRoot(env);
   parseSplitByItem(env.FISCAL_SPLIT_BY_ITEM);
   parseFiscalProduction(env.FISCAL_PRODUCTION);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');

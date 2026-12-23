@@ -3,6 +3,12 @@ import { CommitGate, runResource, type ResourceSink } from './resourceRun';
 import { __setSnapshotStorage, readSnapshot, snapshotCount, writeSnapshot } from './snapshotCache';
 import { MemoryDurableStore } from './durableStore';
 
+// Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži ovde zadate male timestamp-ove svežim.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1000);
+});
+
 /**
  * The screen state useResource owns, recorded so a test can assert what the
  * user would actually be looking at after a race.

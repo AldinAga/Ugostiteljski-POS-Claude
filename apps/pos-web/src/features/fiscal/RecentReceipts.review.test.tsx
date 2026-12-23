@@ -103,6 +103,7 @@ async function startAdvance() {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   mode = 'required';
   listed = [doc()];
   movements = [];
@@ -312,6 +313,40 @@ describe('unknown outcome of copy/storno: check the list, and warn on reopen', (
     await click('Storno');
     expect(host.textContent).toContain('Moguće da je storno već izdat — osvežite listu.');
   });
+
+  // A refusal of the SECOND request says nothing about the first, which may have been issued. A
+  // licence-lock 423 used to read "Nije izdato" and clear the warning, inviting a duplicate.
+  const licenceLocked = () =>
+    Object.assign(new Error('423'), {
+      isAxiosError: true,
+      response: {
+        status: 423,
+        data: { error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true },
+      },
+    });
+
+  it.each([
+    ['Kopija', 'Izdaj kopiju', 'kopija'],
+    ['Storno', 'Storniraj', 'storno'],
+  ])(
+    'a licence lock on the retry of an unknown %s stays unknown and keeps the warning',
+    async (open, issue, noun) => {
+      gateway.post
+        .mockRejectedValueOnce(new Error('Network Error'))
+        .mockRejectedValue(licenceLocked());
+      await mount();
+      await click(open);
+      await click(issue);
+      await click('Zatvori');
+      await click(open);
+      await click(issue);
+      expect(host.querySelector('[data-outcome="unknown"]')).not.toBeNull();
+      expect(host.textContent).not.toContain('Nije izdato');
+      await click('Zatvori');
+      await click(open);
+      expect(host.textContent).toContain(`Moguće da je ${noun}`);
+    }
+  );
 });
 
 describe('dialog accessibility', () => {

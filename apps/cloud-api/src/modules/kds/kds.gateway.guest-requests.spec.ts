@@ -31,7 +31,8 @@ describe('KdsGateway guest-request push', () => {
       guestEvents,
       // Every staff socket here holds its permissions; the refusals are pinned in
       // kds.gateway.permissions.spec.ts.
-      { canAccess: jest.fn(async () => true) } as any
+      { canAccess: jest.fn(async () => true) } as any,
+      { getForTenant: jest.fn(async () => ({ state: 'VALID', modules: new Set() })) } as any
     );
     gateway.onModuleInit();
   });

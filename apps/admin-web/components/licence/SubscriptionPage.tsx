@@ -6,8 +6,10 @@ import { PageHeader } from '@/components/PageHeader';
 import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
+import { LicenceExtras } from '@/components/licence/LicenceExtras';
+import { useBannerDismissed } from '@/lib/licenceBannerDismiss';
+import { licenceErrorText } from '@/lib/licenceError';
 import { getSupportContact } from '@/lib/env';
-import { LICENCE_STATUS_ENABLED } from '@/lib/licenceStatusFlag';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
   bannerFor,
@@ -16,6 +18,7 @@ import {
   formatDate,
   limitRowLabel,
   limitRows,
+  periodEndLabel,
   stateExplanation,
   stateLabel,
   usageRatio,
@@ -42,7 +45,7 @@ export default function SubscriptionPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
-        title="Pretplata i moduli"
+        title="Licenca"
         description="Stanje licence, iskorišćenost i moduli koje vaš lokal koristi."
       />
       <PermissionGate
@@ -53,7 +56,7 @@ export default function SubscriptionPage() {
           </p>
         }
       >
-        {LICENCE_STATUS_ENABLED ? <LicenceSection /> : <Unavailable />}
+        <LicenceSection />
         <ModulesList />
         <SupportLink />
       </PermissionGate>
@@ -67,7 +70,7 @@ function SupportLink() {
   return (
     <a
       href={href}
-      className="inline-flex min-h-10 items-center rounded-lg border border-gray-300 px-4 text-sm font-medium text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-100"
+      className="inline-flex min-h-11 items-center rounded-lg border border-gray-300 px-4 text-sm font-medium text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-100"
     >
       Kontakt podrška
     </a>
@@ -104,7 +107,7 @@ function LicenceSection() {
         <button
           type="button"
           onClick={() => q.refetch()}
-          className="min-h-10 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="min-h-11 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           Pokušaj ponovo
         </button>
@@ -112,12 +115,19 @@ function LicenceSection() {
     );
   }
   if (!q.data) return <Unavailable />;
-  return <LicenceCard status={q.data} />;
+  return (
+    <>
+      <LicenceCard status={q.data} />
+      <LicenceExtras status={q.data} refreshedAtMs={q.dataUpdatedAt} />
+    </>
+  );
 }
 
 function LicenceCard({ status }: { status: LicenceStatus }) {
   const now = new Date();
   const banner = bannerFor(status, now);
+  const closed = useBannerDismissed(banner?.level);
+  const stripShown = banner !== null && !(banner.dismissible && closed);
   const end = formatDate(status.state === 'GRACE' ? status.graceUntil : status.currentPeriodEnd);
   const days = daysLeft(status.currentPeriodEnd, now);
   const rows = limitRows(status);
@@ -127,8 +137,11 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
     >
       {banner && (
+        // While the header strip (LicenceBanner, on every page) is on screen it is the live region
+        // and this copy is visual only, so the sentence is not read twice. Once the owner has
+        // closed the strip (14/8/7/2 day warnings) this is the only place left, so it is exposed.
         <p
-          role={banner.role}
+          aria-hidden={stripShown ? 'true' : undefined}
           className={`flex items-center gap-2 rounded-md p-3 text-sm font-medium ${TONE_CLASS[banner.tone]}`}
         >
           <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
@@ -137,14 +150,14 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       )}
       <div>
         <h2 id="licence-heading" className="text-lg font-semibold admin-heading">
-          {stateLabel(status.state)}
+          {stateLabel(status.state, status.reason)}
         </h2>
         <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">
-          {stateExplanation(status.state)}
+          {stateExplanation(status.state, status.reason)}
         </p>
         {end && (
           <p className="mt-2 text-sm text-gray-900 dark:text-gray-100">
-            {status.state === 'GRACE' ? 'Prelazni rok traje do: ' : 'Licenca važi do: '}
+            {periodEndLabel(status.state)}
             <strong>{end}</strong>
             {status.state === 'VALID' && days !== null && days > 0 && ` (još ${days} d.)`}
           </p>
@@ -210,11 +223,11 @@ function ModulesList() {
   if (q.isError || !q.data) {
     return (
       <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-        Moduli nisu učitani.{' '}
+        {licenceErrorText(q.error, 'Moduli nisu učitani.')}{' '}
         <button
           type="button"
           onClick={() => q.refetch()}
-          className="min-h-10 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="min-h-11 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           Pokušaj ponovo
         </button>
@@ -261,7 +274,7 @@ function ModulesList() {
                   {isDisabledByTenant(reason) && canSettings ? (
                     <Link
                       href="/settings"
-                      className="inline-flex min-h-10 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+                      className="inline-flex min-h-11 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
                     >
                       Uključite ga u Podešavanjima
                     </Link>

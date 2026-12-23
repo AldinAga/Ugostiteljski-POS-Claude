@@ -19,7 +19,7 @@ Blok je bez uvlačenja, jer ga Prettier tako formatira u markdown-u. Pri lepljen
 ```yaml
 - name: Vendor integrity (vendored platform-* tarballs match the kit release)
   env:
-    KIT_SHA: 02a693ce2e72ed6910f8504d3b88890980586ab3 # kit: licensing 0.7.1, money 0.3.0, fiscal-rs 0.1.2, onboarding 0.1.0, legal-ids-rs 0.1.0
+    KIT_SHA: e86780b734c42d4bf4664d7171c0e6966a1d729c # kit: licensing 0.9.2, money 0.3.0, fiscal-rs 0.1.2, onboarding 0.1.0, legal-ids-rs 0.1.0, format-rs 0.1.0
   run: |
     set -euo pipefail
     curl -fsSL "https://raw.githubusercontent.com/AldinAga/Platform-Kit-Claude/${KIT_SHA}/tools/check-vendored-licensing.mjs" -o "$RUNNER_TEMP/check-vendored-licensing.mjs"

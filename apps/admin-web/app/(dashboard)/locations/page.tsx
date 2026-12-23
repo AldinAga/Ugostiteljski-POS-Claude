@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useCreateLocation,
@@ -254,9 +255,11 @@ export default function LocationsPage() {
                 ))}
               </select>
               {legalEntitiesQuery.isError && (
-                <span role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
-                  Nije moguće učitati pravne subjekte.
-                </span>
+                <QueryErrorNotice error={legalEntitiesQuery.error}>
+                  <span role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+                    Nije moguće učitati pravne subjekte.
+                  </span>
+                </QueryErrorNotice>
               )}
               {!legalEntitiesQuery.isLoading &&
                 !legalEntitiesQuery.isError &&
@@ -350,10 +353,12 @@ export default function LocationsPage() {
             Učitavanje…
           </p>
         ) : locationsQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
-            Nije moguće učitati lokacije
-            {locationsQuery.error instanceof Error ? `: ${locationsQuery.error.message}` : '.'}
-          </p>
+          <QueryErrorNotice error={locationsQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-700 dark:text-red-400">
+              Nije moguće učitati lokacije
+              {locationsQuery.error instanceof Error ? `: ${locationsQuery.error.message}` : '.'}
+            </p>
+          </QueryErrorNotice>
         ) : locations.length === 0 ? (
           <p className="p-6 text-center text-gray-600 dark:text-gray-400">
             {canManage ? 'Nema lokacija. Dodajte prvu lokaciju.' : 'Nema lokacija.'}

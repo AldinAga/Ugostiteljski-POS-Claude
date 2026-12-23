@@ -1388,7 +1388,13 @@ body {
 }
 
 /* Pressed: shrink, darken the surface and light the edge saffron, so the tap reads even under a finger. */
-.product-tile:active {
+/* Closed while the licence is locked: dimmed and inert, so it reads as unavailable, not broken. */
+.product-tile:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.product-tile:active:not(:disabled) {
   transform: scale(0.97);
   background-color: var(--color-bg-tertiary);
   border-color: var(--color-accent);
@@ -4116,4 +4122,94 @@ body {
 [class*='amount'],
 [class*='price'] {
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * "Nazad na vrh" (components/BackToTop.tsx). Fixed, but positioned against the scrolling panel it
+ * belongs to (--btt-right / --btt-bottom are that panel's distance from the viewport edge), so it
+ * never lands on the cart's "Naplati". The extra 40px lifts it over the "Developed by" badge when
+ * the panel runs to the bottom-right corner of the screen. Safe-area insets keep it clear of a
+ * home indicator or a notch. 48px: above the 44px touch minimum.
+ */
+.back-to-top {
+  position: fixed;
+  right: calc(var(--btt-right, 0px) + max(var(--spacing-md), env(safe-area-inset-right)));
+  bottom: calc(var(--btt-bottom, 0px) + 40px + max(var(--spacing-md), env(safe-area-inset-bottom)));
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+  animation: back-to-top-in var(--duration-fast) var(--ease-out);
+}
+
+.back-to-top svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* Inside a dialog the panel's bottom edge is already above the pinned actions bar. */
+.back-to-top--dialog {
+  bottom: calc(var(--btt-bottom, 0px) + var(--spacing-sm));
+  right: calc(var(--btt-right, 0px) + var(--spacing-sm));
+  z-index: 60;
+}
+
+@media (hover: hover) {
+  .back-to-top:hover {
+    background-color: var(--color-bg-tertiary);
+  }
+}
+
+.back-to-top:active {
+  transform: scale(0.96);
+}
+
+.back-to-top:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring), var(--shadow-md);
+}
+
+@keyframes back-to-top-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .back-to-top {
+    animation: none;
+  }
+  .back-to-top:active {
+    transform: none;
+  }
+}
+
+/* A page body that scrolls as a whole (recent receipts): the list must be reachable to its last row. */
+.pos-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--spacing-lg);
+}
+
+/* Stacked tablet layout: leave room under the cart so the button never covers "Naplati". */
+@media (max-width: 900px) {
+  .pos-body {
+    padding-bottom: 5rem;
+  }
 }

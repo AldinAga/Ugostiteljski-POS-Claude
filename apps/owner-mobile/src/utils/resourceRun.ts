@@ -17,8 +17,8 @@
 
 import { isOfflineError } from './freshness';
 import { classifyApiError } from '../api/apiErrors';
-import { licenceLockCode } from '../licence/licenceLock';
-import { readSnapshot, writeSnapshot } from './snapshotCache';
+import { isFullLicenceLock, licenceLockCode, licenceLockMode } from '../licence/licenceLock';
+import { isSnapshotExpired, readSnapshot, snapshotWipeEpoch, writeSnapshot } from './snapshotCache';
 
 /**
  * Decides which in-flight request is allowed to write to the screen.
@@ -108,6 +108,7 @@ export async function runResource<T>({
   now = Date.now,
 }: RunResourceOptions<T>): Promise<void> {
   const ticket = gate.begin();
+  const epoch = snapshotWipeEpoch();
   if (mode === 'refresh') sink.setRefreshing(true);
 
   try {
@@ -117,7 +118,9 @@ export async function runResource<T>({
     // correct and useful — it is the right answer for its own key, and the
     // user may well switch that filter back. Only an unmounted screen skips
     // the write, so a popped screen touches nothing at all.
-    if (gate.isOpen) writeSnapshot(key, result, at);
+    // A sign-out wipe since this request began means the response belongs to a
+    // session that no longer exists: do not resurrect it on disk.
+    if (gate.isOpen && epoch === snapshotWipeEpoch()) writeSnapshot(key, result, at);
     if (!gate.canCommit(ticket)) return;
     sink.setData(result);
     sink.setLastUpdatedAt(at);
@@ -137,7 +140,11 @@ export async function runResource<T>({
     }
     const lock = licenceLockCode(err);
     const wasOffline = isOfflineError(err);
-    const snapshot = readSnapshot<T>(key);
+    // Full lock (suspended, revoked, unknown reason) hides the cache too; every other failure keeps it.
+    const fullLock = isFullLicenceLock() || (lock !== null && licenceLockMode(lock) === 'full');
+    const snapshot = fullLock ? null : readSnapshot<T>(key, now());
+    // Full lock wins over age: its message is 'Pristup je zaključan.', not 'prestari'.
+    const tooOld = !fullLock && !snapshot && isSnapshotExpired(key, now());
     // A licence lock (402) takes this same path on purpose: the snapshot is kept and shown with
     // its "Podaci od" label, never deleted and never turned into an empty result.
     // "offline" means: what is on screen is NOT fresh from the server. That is
@@ -150,12 +157,21 @@ export async function runResource<T>({
       sink.setLastUpdatedAt(snapshot.fetchedAt);
       sink.setError(null);
     } else {
+      if (tooOld || fullLock) {
+        // Prestar snimak i puna blokada: nista iz kesa ne ostaje na ekranu.
+        sink.setData(null);
+        sink.setLastUpdatedAt(null);
+      }
       sink.setError(
-        lock
-          ? 'Nema sačuvanih podataka za ovaj prikaz.'
-          : wasOffline
-            ? 'Nema internet konekcije i nema sačuvanih podataka.'
-            : errorMessage
+        fullLock
+          ? 'Pristup je zaključan.'
+          : tooOld
+            ? 'Podaci su prestari, potrebna je veza.'
+            : lock
+              ? 'Nema sačuvanih podataka za ovaj prikaz.'
+              : wasOffline
+                ? 'Nema internet konekcije i nema sačuvanih podataka.'
+                : errorMessage
       );
     }
   } finally {

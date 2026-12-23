@@ -1,4 +1,5 @@
 import { AxiosError } from 'axios';
+import { licenceLockMessage, licenceLockOf } from './licenceLock';
 
 interface ApiErrorBody {
   message?: string | string[];
@@ -17,6 +18,10 @@ function isAxiosError(error: unknown): error is AxiosError<ApiErrorBody> {
  * the UI never silently hangs or shows nothing on failure.
  */
 export function extractErrorMessage(error: unknown, fallback = 'Došlo je do greške'): string {
+  // A locked licence is told apart by code, and its own words win over whatever the body's
+  // `message` says: the till promises what still works, the server's text does not.
+  const lock = licenceLockOf(error);
+  if (lock) return licenceLockMessage(lock);
   if (isAxiosError(error)) {
     const data = error.response?.data;
     if (data?.message) {

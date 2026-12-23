@@ -63,6 +63,17 @@ export class ParentDouble {
   offline = false;
   /** Heartbeat answers with this serverTime instead of the double's clock (a glitch or MITM). */
   serverTimeOverride: string | null = null;
+  /**
+   * The HTTP Date header on a 401. undefined = the double's own clock, like the real Center
+   * (Express always sets it); a string = that exact header value; null = no Date header at all.
+   */
+  dateHeader: string | null | undefined = undefined;
+  /**
+   * Does the heartbeat announce the newest revision? The real Center does not (it re-signs a
+   * licence only on GET /v1/license, see LicenceManager.heartbeat), so a test of renewal timing
+   * sets this false; true keeps the older tests' behaviour.
+   */
+  announceRevision = true;
   /** Awaited before answering the n-th GET /v1/keys (0-based). */
   keysHook: ((n: number) => Promise<void>) | null = null;
   private keysCalls = 0;
@@ -145,12 +156,12 @@ export class ParentDouble {
    * Rotates to a new signing key: the new set is signed by the current open-ended key, the old
    * key is retired (given an end date), so only a gateway that walks the chain trusts the new one.
    */
-  rotateKey(): SigningKey {
+  rotateKey(opts: { expiresAt?: Date } = {}): SigningKey {
     const at = this.now();
     const next = this.newKey(`key-${this.keys.length + 1}`, at);
     const signer = this.keys[this.keys.length - 1];
     this.keys.push(next);
-    this.publishKeySet(at, signer, iso(at));
+    this.publishKeySet(at, signer, iso(at), opts.expiresAt);
     return next;
   }
 
@@ -201,7 +212,7 @@ export class ParentDouble {
         }
         return json(200, {
           serverTime: this.serverTimeOverride ?? iso(this.now()),
-          latestRevision: this.licence?.payload.revision ?? null,
+          latestRevision: this.announceRevision ? (this.licence?.payload.revision ?? null) : null,
         });
       }
     }
@@ -276,11 +287,16 @@ export class ParentDouble {
     body: string,
     headers: Headers
   ): DoubleInstallation | Response {
+    const date = this.dateHeader === undefined ? this.now().toUTCString() : this.dateHeader;
     const unauthenticated = () =>
-      json(401, {
-        code: 'request_unauthenticated',
-        message: 'Zahtev nije potpisan ispravno ili je istekao.',
-      });
+      json(
+        401,
+        {
+          code: 'request_unauthenticated',
+          message: 'Zahtev nije potpisan ispravno ili je istekao.',
+        },
+        date === null ? {} : { date }
+      );
     const inst = this.installations.get(headers.get('x-installation-id') ?? '');
     if (!inst) return unauthenticated();
     const ts = Date.parse(headers.get('x-timestamp') ?? '');
@@ -343,7 +359,7 @@ export class ParentDouble {
     };
   }
 
-  private publishKeySet(at: Date, signer?: SigningKey, retireAt?: string): void {
+  private publishKeySet(at: Date, signer?: SigningKey, retireAt?: string, expiresAt?: Date): void {
     const signing = signer ?? this.keys[this.keys.length - 1];
     const entries: PublicKeyEntry[] = this.keys.map((k, i) => ({
       key_id: k.keyId,
@@ -354,7 +370,12 @@ export class ParentDouble {
     }));
     this.keySets.push(
       signKeySet(
-        { type: 'keyset', issued_at: iso(at), keys: entries },
+        {
+          type: 'keyset',
+          issued_at: iso(at),
+          keys: entries,
+          ...(expiresAt ? { expires_at: iso(expiresAt) } : {}),
+        },
         { keyId: signing.keyId, privateKeyPem: signing.privateKeyPem }
       )
     );

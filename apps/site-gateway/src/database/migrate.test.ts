@@ -36,7 +36,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -62,7 +62,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 
     // Read as MAX(version) = 12 (not 11), so only the v13 step runs -- and the row count must
     // collapse to exactly one, proving the fix self-heals the pre-fix double-row state.
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -102,7 +102,7 @@ describe('runMigrations v13 — payment status/void and order closed_at', () => 
     expect(pay.voided_at).toBeNull();
     const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
     expect(order.closed_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     db.close();
   });
 });
@@ -132,7 +132,7 @@ describe('runMigrations v14 — outbox dead-letter columns', () => {
     expect(row.retry_count).toBe(8);
     expect(row.rejection_count).toBe(0);
     expect(row.dead_lettered_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     db.close();
   });
 });
@@ -168,7 +168,7 @@ describe('runMigrations v15 — adopted cloud orders', () => {
     expect(order.stale_at).toBeNull();
     const pay = db.prepare('SELECT * FROM local_payments WHERE id = ?').get('pay-1') as any;
     expect(pay.adopted).toBe(0);
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     db.close();
   });
 });
@@ -199,7 +199,7 @@ describe('runMigrations v16 — stale_at for gateways that ran the earlier v15',
     expect(
       db.prepare('SELECT COUNT(*) AS n FROM local_orders WHERE stale_at IS NULL').get()
     ).toEqual({ n: 1 });
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     db.close();
   });
 });
@@ -276,7 +276,7 @@ describe('runMigrations v18 — terminals paired through the cloud', () => {
     expect(row.device_type).toBeNull();
     // Nothing is guessed: an old row has no cloud id, so the proxy refuses it honestly.
     expect(row.cloud_device_id).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     db.close();
   });
 });
@@ -318,7 +318,7 @@ describe('runMigrations v19 — a terminal can adopt itself on a new gateway add
     // and asks for a code after an address change, exactly as before.
     expect(row.locator_hash).toBeNull();
     expect(row.kitchen_station_id).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     db.close();
   });
 });
@@ -372,7 +372,7 @@ describe('runMigrations v20 — a new terminal asks to be approved', () => {
     expect(() => insert('pos', 'pending')).not.toThrow();
     expect(() => insert('mobile', 'pending')).toThrow(/CHECK/);
     expect(() => insert('kds', 'done')).toThrow(/CHECK/);
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     db.close();
   });
 });
@@ -399,7 +399,7 @@ describe('runMigrations v21 — a local approval on a till owes the cloud a with
     expect(
       (db.prepare('SELECT withdraw_owed FROM pairing_request').get() as any).withdraw_owed
     ).toBe(0);
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
     db.close();
   });
 });
@@ -442,7 +442,7 @@ describe('runMigrations v22 — offline approvers and owed could-not-apply repor
     expect(() => owe('r-1', 'not_applied')).not.toThrow();
     expect(() => owe('r-2', 'lost')).not.toThrow();
     expect(() => owe('r-3', 'approved')).toThrow(/CHECK/);
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
 
     // Running again changes nothing and throws nothing (the step is guarded).
     expect(() => runMigrations(db)).not.toThrow();
@@ -487,7 +487,155 @@ describe('runMigrations v26 — supervisor approval of a storno', () => {
         )
         .get()
     ).toEqual({ a: null, b: null });
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(28);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
+    db.close();
+  });
+});
+
+describe('runMigrations v30 — cloud board mirror', () => {
+  it('a v29 database gains the three mirror tables and the indexes, and every KDS row survives', () => {
+    // Build the REAL v29 shape: run the current schema, drop only what v30 added, set the version.
+    const db = new Database(':memory:');
+    runMigrations(db);
+    db.exec(`DROP TABLE kds_cloud_mirror_state; DROP TABLE kds_cloud_mirror_orders;
+             DROP TABLE kds_cloud_mirror_items;
+             DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (29);`);
+    db.prepare(
+      `INSERT INTO local_kds_items (tenant_id, item_id, location_id, local_order_id, status, local_revision, pending_sync, sent_at, updated_at)
+       VALUES ('t', 'i1', 'l', 'o1', 'preparing', 2, 1, 'x', 'x')`
+    ).run();
+    db.prepare(
+      `INSERT INTO kds_bump_log (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
+         base_revision, new_revision, dedupe_key, occurred_at)
+       VALUES ('b1', 't', 'l', 'd', 'o1', 'i1', 'queued', 'preparing', 1, 2, 'k', 'x')`
+    ).run();
+    db.prepare(
+      `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload) VALUES ('b1', 'order', 'o1', 'kds.item.bumped.offline', '{}')`
+    ).run();
+
+    runMigrations(db);
+
+    expect(columns(db, 'kds_cloud_mirror_state')).toEqual([
+      'tenant_id',
+      'location_id',
+      'station_key',
+      'last_synced_at',
+    ]);
+    expect(columns(db, 'kds_cloud_mirror_orders')).toEqual([
+      'tenant_id',
+      'location_id',
+      'station_key',
+      'order_id',
+      'order_json',
+    ]);
+    expect(columns(db, 'kds_cloud_mirror_items')).toEqual([
+      'tenant_id',
+      'location_id',
+      'station_key',
+      'item_id',
+      'order_id',
+      'status',
+      'item_json',
+      'sent_at',
+      'ready_at',
+    ]);
+    const indexes = (
+      db
+        .prepare(
+          `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'kds_cloud_mirror_items'`
+        )
+        .all() as Array<{ name: string }>
+    ).map((i) => i.name);
+    expect(indexes).toEqual(
+      expect.arrayContaining([
+        'idx_kds_cloud_mirror_items_item',
+        'idx_kds_cloud_mirror_items_order',
+      ])
+    );
+    // The existing kitchen state is exactly as it was.
+    expect(
+      db.prepare('SELECT status, local_revision, pending_sync FROM local_kds_items').all()
+    ).toEqual([{ status: 'preparing', local_revision: 2, pending_sync: 1 }]);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM kds_bump_log').get()).toEqual({ c: 1 });
+    expect(db.prepare('SELECT COUNT(*) AS c FROM outbox').get()).toEqual({ c: 1 });
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
+
+    // Mirror rows written now survive a second run of the migration (idempotent).
+    db.prepare(
+      `INSERT INTO kds_cloud_mirror_state (tenant_id, location_id, station_key, last_synced_at) VALUES ('t', 'l', '', 'x')`
+    ).run();
+    db.exec('DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (29);');
+    runMigrations(db);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM kds_cloud_mirror_state').get()).toEqual({ c: 1 });
+    db.close();
+  });
+
+  it('refuses a status the board cannot show, and a second row for one item of one screen', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const insert = (status: string) =>
+      db
+        .prepare(
+          `INSERT INTO kds_cloud_mirror_items (tenant_id, location_id, station_key, item_id, order_id, status, item_json, sent_at)
+           VALUES ('t', 'l', '', 'i', 'o', ?, '{}', 'x')`
+        )
+        .run(status);
+    expect(() => insert('cancelled')).toThrow(/CHECK/);
+    insert('sent');
+    expect(() => insert('ready')).toThrow(/UNIQUE|PRIMARY/);
+    db.close();
+  });
+});
+
+describe('runMigrations v29 — local kitchen state', () => {
+  it('a v28 database gains local_kds_items and kds_bump_log and keeps its rows', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    db.exec('DROP TABLE local_kds_items; DROP TABLE kds_bump_log;');
+    db.exec('DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (28);');
+    db.prepare(
+      `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload) VALUES ('o1', 'order', 'x', 't', '{}')`
+    ).run();
+
+    runMigrations(db);
+
+    expect(columns(db, 'local_kds_items')).toEqual(
+      expect.arrayContaining(['tenant_id', 'item_id', 'status', 'local_revision', 'pending_sync'])
+    );
+    expect(columns(db, 'kds_bump_log')).toEqual(
+      expect.arrayContaining(['dedupe_key', 'base_revision', 'sync_result'])
+    );
+    expect(db.prepare('SELECT COUNT(*) AS c FROM outbox').get()).toEqual({ c: 1 });
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(30);
+    db.close();
+  });
+
+  it('running the schema again on a v29 database is a no-op that keeps kitchen rows', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    db.prepare(
+      `INSERT INTO local_kds_items (tenant_id, item_id, location_id, local_order_id, sent_at, updated_at)
+       VALUES ('t', 'i', 'l', 'o', 'x', 'x')`
+    ).run();
+    db.exec('DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (28);');
+    runMigrations(db);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM local_kds_items').get()).toEqual({ c: 1 });
+    db.close();
+  });
+
+  it('refuses a status the board cannot show and a second row for one tenant and item', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const insert = (status: string) =>
+      db
+        .prepare(
+          `INSERT INTO local_kds_items (tenant_id, item_id, location_id, local_order_id, status, sent_at, updated_at)
+           VALUES ('t', 'i', 'l', 'o', ?, 'x', 'x')`
+        )
+        .run(status);
+    expect(() => insert('served')).toThrow();
+    insert('queued');
+    expect(() => insert('queued')).toThrow();
     db.close();
   });
 });

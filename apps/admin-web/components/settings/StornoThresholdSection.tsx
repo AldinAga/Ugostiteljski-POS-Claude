@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import { useLocations } from '@/hooks';
 import { useSaveStornoThreshold, useStornoThreshold } from '@/hooks/useStornoThreshold';
@@ -71,9 +72,11 @@ export function StornoThresholdSection() {
       ) : !locationId ? (
         <p className="py-4 text-sm text-gray-600 dark:text-gray-300">Nema lokacija.</p>
       ) : query.isError ? (
-        <p role="alert" className="text-sm text-red-700 dark:text-red-400">
-          {describeStornoError(query.error)}
-        </p>
+        <QueryErrorNotice error={query.error}>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+            {describeStornoError(query.error)}
+          </p>
+        </QueryErrorNotice>
       ) : query.data ? (
         <ThresholdForm key={locationId} data={query.data} />
       ) : null}

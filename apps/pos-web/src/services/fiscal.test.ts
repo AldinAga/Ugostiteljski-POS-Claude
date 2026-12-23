@@ -189,6 +189,91 @@ describe('issueFiscalInvoice', () => {
       expect(postMock).toHaveBeenCalledTimes(1);
     });
 
+    it('a network error with no response (the request may have landed) is never repeated', async () => {
+      postMock.mockRejectedValue(new Error('Network Error'));
+      await expect(issueFiscalInvoice(input)).rejects.toThrow('Network Error');
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('every try sends the very same input, and onRetry reports 1/3, 2/3, 3/3', async () => {
+      postMock.mockRejectedValue(unknown503());
+      const seen: Array<[number, number]> = [];
+      const promise = issueFiscalInvoice(input, { onRetry: (r, m) => seen.push([r, m]) });
+      const settled = expect(promise).rejects.toBeTruthy();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await settled;
+      expect(seen).toEqual([
+        [1, 3],
+        [2, 3],
+        [3, 3],
+      ]);
+      for (const n of [1, 2, 3, 4]) {
+        // No third argument: the request itself is never tied to the abort signal.
+        expect(postMock).toHaveBeenNthCalledWith(n, '/fiscal/invoices', input);
+      }
+    });
+
+    it('onResend fires after each wait, and an abort never touches a request already sent', async () => {
+      const controller = new AbortController();
+      let release!: () => void;
+      postMock.mockRejectedValueOnce(unknown503()).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(issued);
+          })
+      );
+      const resent = vi.fn();
+      const promise = issueFiscalInvoice(input, { signal: controller.signal, onResend: resent });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(resent).toHaveBeenCalledTimes(1);
+      expect(postMock).toHaveBeenCalledTimes(2);
+      // The second request is on its way: aborting now must not cut it off or throw.
+      controller.abort();
+      release();
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3' });
+    });
+
+    it.each([
+      ['0', 0, 1000],
+      ['negative', -5, 1000],
+      ['0.5', 0.5, 1000],
+      ['2', 2, 2000],
+      ['Infinity', Infinity, 5000],
+      ['NaN', Number.NaN, 5000],
+      ['a string', '7', 5000],
+      ['null', null, 5000],
+      ['missing', undefined, 5000],
+    ])('retryAfter %s waits %i ms', async (_n, retryAfter, expectedMs) => {
+      postMock.mockRejectedValueOnce(unknown503(retryAfter)).mockResolvedValueOnce(issued);
+      const promise = issueFiscalInvoice(input);
+      await vi.advanceTimersByTimeAsync(expectedMs - 1);
+      expect(postMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3' });
+      expect(postMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('aborting during the wait stops the retries at once', async () => {
+      postMock.mockRejectedValue(unknown503());
+      const controller = new AbortController();
+      const promise = issueFiscalInvoice(input, { signal: controller.signal });
+      const settled = expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+      await settled;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('an already aborted signal sends nothing', async () => {
+      const controller = new AbortController();
+      controller.abort();
+      await expect(issueFiscalInvoice(input, { signal: controller.signal })).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(postMock).not.toHaveBeenCalled();
+    });
+
     it('a nonsense retryAfter is clamped to 1-10 s', async () => {
       postMock.mockRejectedValueOnce(unknown503(9999)).mockResolvedValueOnce(issued);
       const promise = issueFiscalInvoice(input);

@@ -10,7 +10,12 @@ import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
 import { cloudFailureMessage, isConnectionOutage } from '@/utils/deviceRejected';
 import { BoardResponse } from '@/types/kds';
-import { licenceLockOf, LICENCE_LOCK_POLL_INTERVAL_MS } from '@/utils/licenceLock';
+import {
+  isGatewayLock,
+  isHardLock,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
 // apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
@@ -31,7 +36,7 @@ export const FALLBACK_POLL_INTERVAL_MS = 3000;
  *   na FALLBACK_POLL_INTERVAL_MS dok se veza ne vrati.
  * - Zvučni signal za pridošle narudžbe (ako je uključen u postavkama).
  */
-export function useBoardSync(): void {
+export function useBoardSync(): { readRefused: boolean } {
   const stationId = useKDSStore((s) => s.stationId);
   const locationId = useKDSStore((s) => s.locationId);
   const wsConnected = useKDSStore((s) => s.wsConnected);
@@ -57,6 +62,17 @@ export function useBoardSync(): void {
   // Bumped by every WS snapshot. A REST answer that was requested before one is older than it.
   const snapshotSeqRef = useRef(0);
 
+  // A served gateway read (this board, or Expo's feed) lifts a gateway lock, so leaving the station
+  // screen lifts it too: a screen whose reads are not refused would keep it for good. The next 423
+  // sets it again.
+  useEffect(() => {
+    useKDSStore.getState().addStationMount(1);
+    return () => {
+      useKDSStore.getState().addStationMount(-1);
+      useKDSStore.getState().liftGatewayLock();
+    };
+  }, []);
+
   const fetchBoard = useCallback(async () => {
     const sid = stationIdRef.current;
     const lid = locationIdRef.current;
@@ -65,17 +81,24 @@ export function useBoardSync(): void {
     try {
       const board = await boardApi.get(lid, sid);
       if (seq !== snapshotSeqRef.current) return;
+      // A gateway lock is the gateway's verdict, so only its own served board lifts it, to the lock
+      // that board reports (a plain expiry keeps 'expired'). First, or a hard lock drops the board.
+      useKDSStore.getState().liftGatewayLock(board.licenceLock);
       setBoardRef.current(board);
       setReadRefused(false);
       useKDSStore.getState().setReadFailed(false);
+      useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
       const store = useKDSStore.getState();
+      const lock = licenceLockOf(err);
+      // Locked first, so a hard lock does not bring back the saved board (restoreCachedBoard refuses).
+      // A 423 that lands after unmount locks as the cloud's: no board read is left to lift it.
+      if (lock) store.lockLicence(lock, isGatewayLock(err) && store.stationMounts > 0);
       // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
       if (store.orders.length === 0 && store.lastUpdatedAt === null) store.restoreCachedBoard();
-      const lock = licenceLockOf(err);
       if (lock) {
-        // Not an outage: the cloud refuses reads, so keep what is on screen and stop the 3 s retry loop.
-        store.setLicenceLocked(lock);
+        // Not an outage: the cloud refuses reads, so stop the 3 s retry loop. What is on screen stays
+        // under an expiry; a block has already emptied it (kdsStore lockState).
         setReadRefused(true);
         // The cloud answers: an earlier outage message is no longer true.
         setErrorRef.current(null);
@@ -145,6 +168,24 @@ export function useBoardSync(): void {
     if (active) void fetchBoard();
   }, [active, fetchBoard, stationId, locationId]);
 
+  // A lifted block left an empty board: read now, not after the slow lock poll, which would leave
+  // "no orders" (and an armed loss alarm) on screen for up to a minute.
+  const blocked = useKDSStore((s) => isHardLock(s.licenceLocked));
+  const wasBlocked = useRef(blocked);
+  useEffect(() => {
+    if (wasBlocked.current && !blocked && active) void fetchBoard();
+    wasBlocked.current = blocked;
+  }, [blocked, active, fetchBoard]);
+
+  // A bump with an unknown result (504) asks for one read now; the read itself never asks again.
+  const refreshSeq = useKDSStore((s) => s.boardRefreshSeq);
+  const seenRefreshSeq = useRef(refreshSeq);
+  useEffect(() => {
+    if (refreshSeq === seenRefreshSeq.current) return;
+    seenRefreshSeq.current = refreshSeq;
+    if (active) void fetchBoard();
+  }, [refreshSeq, active, fetchBoard]);
+
   // Reaguj na WS poruke i lokalne board promjene.
   useEffect(() => {
     let refetchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -186,4 +227,6 @@ export function useBoardSync(): void {
       if (refetchTimer) clearTimeout(refetchTimer);
     };
   }, [fetchBoard]);
+
+  return { readRefused };
 }

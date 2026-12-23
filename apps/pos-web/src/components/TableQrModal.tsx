@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { apiClient } from '@/api/client';
 import { config } from '@/utils/config';
 import { extractErrorMessage } from '@/utils/errors';
+import { DialogShell } from '@/features/fiscal/DialogShell';
 import { TouchButton } from './TouchButton';
 
 interface TableQrModalProps {
@@ -61,7 +62,7 @@ export function TableQrModal({ tableId, tableLabel, onClose }: TableQrModalProps
   }
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true">
+    <DialogShell label={`QR kod: ${tableLabel}`} onEscape={onClose}>
       <div className="modal-card qr-modal">
         <div className="qr-modal-screen-only">
           <h2 className="modal-title">{tableLabel}</h2>
@@ -95,6 +96,6 @@ export function TableQrModal({ tableId, tableLabel, onClose }: TableQrModalProps
           </TouchButton>
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }

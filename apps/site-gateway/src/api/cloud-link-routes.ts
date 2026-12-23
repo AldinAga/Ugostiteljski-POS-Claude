@@ -21,6 +21,7 @@ import {
   readClaimCode,
 } from '../components/announce-worker.js';
 import { getLocalConfig } from '../core/local-config.js';
+import { hardLockAllowlistWarning } from '../components/hard-lock-allowlist-check.js';
 
 export interface CloudLinkRouteDeps {
   config: Config;
@@ -41,6 +42,8 @@ export interface CloudLinkRouteDeps {
     activated: boolean;
     state: string;
     reason?: string;
+    clockWrong?: boolean;
+    clockSkewSeconds?: number | null;
     activationError: string | null;
   };
 }
@@ -91,6 +94,8 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
         state: s.state,
         reason: s.reason ?? null,
         activationError: s.activationError,
+        clockWrong: s.clockWrong ?? false,
+        clockSkewSeconds: s.clockSkewSeconds ?? null,
       };
     } catch {
       return null;
@@ -150,6 +155,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       linkedAt: stored?.linkedAt ?? null,
       cloudApiUrl: config.CLOUD_API_URL ?? null,
       licence: licenceSummary(),
+      hardLockAllowlistWarning: hardLockAllowlistWarning(config),
       employeeAssertionKeyConfigured: Boolean(config.EMPLOYEE_ASSERTION_PUBLIC_KEY),
       // A hand-set identity can be replaced by linking here; a live one made here cannot, a
       // revoked one (or one whose credential this machine cannot open) can.

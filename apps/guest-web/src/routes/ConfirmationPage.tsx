@@ -1,5 +1,6 @@
+import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Logo } from '@/components';
+import { GuestRequestBar, Logo } from '@/components';
 import { useT } from '@/i18n';
 import { useSessionStore } from '@/stores/session';
 import { useCartStore } from '@/stores/cart';
@@ -11,6 +12,13 @@ export function ConfirmationPage() {
   const session = useSessionStore((state) => state.session);
   const reset = useCartStore((state) => state.reset);
   const lastOrderId = useCartStore((state) => state.lastOrderId);
+
+  // An order that was already finished when this page loaded (re-scan of the same table in this
+  // tab) is dropped and the guest lands on the menu; the stored record is cleared by the store.
+  const dropLeftover = useCallback(() => {
+    useCartStore.setState({ lastOrderId: null });
+    navigate('/meni', { replace: true });
+  }, [navigate]);
 
   if (!session) {
     navigate('/', { replace: true });
@@ -31,10 +39,13 @@ export function ConfirmationPage() {
       />
       <h1 className="confirmation-title">{t('confirm.title')}</h1>
       <p>{t('confirm.body', { table: session.tableLabel })}</p>
-      <OrderStatusTracker orderId={lastOrderId} />
+      <OrderStatusTracker orderId={lastOrderId} onLeftover={dropLeftover} />
       <button type="button" className="guest-submit-button" onClick={handleOrderMore}>
         {t('confirm.orderMore')}
       </button>
+      {/* The menu redirects here once an order exists, so without the bar a guest could never ask for
+          the bill (or the waiter) after ordering. */}
+      <GuestRequestBar />
     </main>
   );
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   __setSnapshotStorage,
   clearSnapshots,
@@ -11,6 +11,12 @@ import {
   writeSnapshot,
 } from './snapshotCache';
 import type { DurableStore } from './durableStore';
+
+// Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži ovde zadate male timestamp-ove svežim.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1000);
+});
 
 /**
  * The store behind Phase 6 §39 — "show the last cached snapshot when offline,
@@ -78,6 +84,7 @@ describe('snapshotCache', () => {
   });
 
   it('round-trips data with its fetch timestamp', () => {
+    vi.setSystemTime(1_700_000_000_000); // a timestamp in the future would now count as expired
     writeSnapshot('alerts', [{ id: 1 }], 1_700_000_000_000);
     expect(readSnapshot<Array<{ id: number }>>('alerts')).toEqual({
       data: [{ id: 1 }],
@@ -125,6 +132,7 @@ describe('snapshotCache', () => {
 
 describe('snapshotCache durability', () => {
   it('SURVIVES A COLD START: a snapshot written before restart is readable after it', async () => {
+    vi.setSystemTime(1_700_000_000_000);
     writeSnapshot('analytics:daily:loc-1', [{ revenueMinor: 12_345 }], 1_700_000_000_000);
     await flushSnapshots();
 

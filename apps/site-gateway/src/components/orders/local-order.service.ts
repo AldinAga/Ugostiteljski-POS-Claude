@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import type { CloudOrderSnapshot } from './cloud-order-client.js';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from '../outbox-bearer.js';
+import { seedKdsItems } from '../kds/local-kds.service.js';
 
 /** Operator-facing reason on events of a bill the cloud closed (outbox dead-letter list). */
 export const STALE_DEAD_LETTER_REASON = 'račun zatvoren u oblaku';
@@ -938,6 +939,20 @@ export class LocalOrderService {
       for (const itemId of itemIds) {
         updateStmt.run(itemId, orderId);
       }
+
+      // The kitchen's own row for each item, in the same transaction as the send: an item that is
+      // "sent" always has a state the local board can show and a bump can move (local KDS plan).
+      seedKdsItems(
+        this.db,
+        pending.map((item) => ({
+          itemId: item.id,
+          tenantId: order.tenant_id,
+          locationId: order.location_id,
+          localOrderId: orderId,
+          stationId: item.kitchen_station,
+        })),
+        this.now().toISOString()
+      );
 
       this.db
         .prepare(

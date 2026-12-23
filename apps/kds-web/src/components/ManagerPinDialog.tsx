@@ -1,11 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { managerPinApi } from '@/api/endpoints';
 import { cloudFailureMessage, PIN_CLOUD_UNREACHABLE_MESSAGE } from '@/utils/deviceRejected';
-import { licenceLockOf, LICENCE_LOCK_MESSAGES } from '@/utils/licenceLock';
+import { isGatewayLock, licenceLockOf, licenceLockMessage } from '@/utils/licenceLock';
 import { useKDSStore } from '@/stores/kdsStore';
 import styles from './ManagerPinDialog.module.css';
 
 export const PIN_REFUSED_MESSAGE = 'Ovaj PIN nema dozvolu za ovu radnju.';
+// The PIN guards changing the station and unpairing, never finishing orders, so on an expiry the
+// dialog says this action is locked while the banner behind it keeps promising reading and finishing.
+export const PIN_LICENCE_EXPIRED_MESSAGE =
+  'Licenca je istekla, ova radnja nije moguća. Pregled i završavanje postojećih narudžbi i dalje rade.';
 const PIN_CHECK_FAILED_MESSAGE = 'Provera PIN-a nije uspela. Pokušajte ponovo.';
 const MAX_PIN_LENGTH = 12;
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -83,10 +87,21 @@ export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
       const locked = response?.status === 429;
       const message = data?.message ?? data?.error?.message;
       const licenceLock = licenceLockOf(err);
-      if (licenceLock) useKDSStore.getState().setLicenceLocked(licenceLock);
+      // verify-manager-pin is not on the gateway's allowlist, so its 423 is no board verdict: it
+      // locks as the cloud's (the status read lifts it) and keeps an existing gateway lock's mark.
+      // A cloud 402 is the cloud's verdict and takes the mark off, as everywhere else.
+      if (licenceLock)
+        useKDSStore
+          .getState()
+          .lockLicence(
+            licenceLock,
+            isGatewayLock(err) && useKDSStore.getState().licenceLockFromGateway
+          );
       setError(
         licenceLock
-          ? LICENCE_LOCK_MESSAGES[licenceLock]
+          ? licenceLock === 'expired'
+            ? PIN_LICENCE_EXPIRED_MESSAGE
+            : licenceLockMessage(licenceLock, false)
           : locked && message
             ? message
             : (cloudFailureMessage(err, PIN_CLOUD_UNREACHABLE_MESSAGE) ?? PIN_CHECK_FAILED_MESSAGE)

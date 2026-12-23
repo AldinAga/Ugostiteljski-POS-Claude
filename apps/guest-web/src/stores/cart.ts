@@ -5,7 +5,7 @@ import { useSessionStore } from '@/stores/session';
 import { t, useLangStore, type MessageKey } from '@/i18n';
 import { clearLastOrder, loadLastOrder, saveLastOrder } from '@/stores/lastOrder';
 import { newIdempotencyKey } from '@/utils/idempotency';
-import { cartSource, loadCart, saveCart } from '@/stores/cartPersist';
+import { cartSource, loadAttempt, loadCart, saveAttempt, saveCart } from '@/stores/cartPersist';
 import type { Product } from '@/stores/catalog';
 import { modifierDeltaMinor, type CartModifier } from '@/utils/modifierSelection';
 
@@ -30,6 +30,8 @@ interface CartState {
   error: string | null;
   /** Set when `error` is one of our own sentences, so the view re-translates it on a language switch. */
   errorKey: MessageKey | null;
+  /** The server refused ordering (licence/module): sending again cannot work, so the button locks. */
+  orderLocked: boolean;
   lastOrderId: string | null;
 
   addProduct: (product: Product, options?: { modifiers?: CartModifier[]; note?: string }) => void;
@@ -63,6 +65,8 @@ interface Attempt {
   sig: string;
   createKey: string;
   sendKey: string;
+  /** One durable id per cart line: add-item is deduped by it on the server, so a lost response is safe to retry. */
+  itemIds: string[];
   orderId: string | null;
   added: number;
 }
@@ -72,13 +76,17 @@ let attempt: Attempt | null = null;
 const cartSignature = (items: GuestCartItem[]) =>
   JSON.stringify(items.map((i) => [i.id, i.productId, i.quantity, i.note, i.modifiers]));
 
+// Every change to the attempt is mirrored to sessionStorage, so a reload cannot lose its keys.
+const persistAttempt = () => saveAttempt(cartSource(useSessionStore.getState().session), attempt);
+
 export const useCartStore = create<CartState>((set, get) => ({
   items: loadCart(cartSource(useSessionStore.getState().session)),
   isSubmitting: false,
   error: null,
   errorKey: null,
+  orderLocked: false,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
-  lastOrderId: loadLastOrder(useSessionStore.getState().session?.accessToken),
+  lastOrderId: loadLastOrder(cartSource(useSessionStore.getState().session)),
 
   // Tapping a product tile adds one, or increments the existing line for that product --
   // merged by productId so the cart reads as "2x Espresso," not two separate 1x lines, the
@@ -163,15 +171,18 @@ export const useCartStore = create<CartState>((set, get) => ({
     if (!session || items.length === 0) return;
 
     const sig = cartSignature(items);
+    attempt ??= loadAttempt(cartSource(session));
     if (!attempt || attempt.sig !== sig) {
       attempt = {
         sig,
         createKey: newIdempotencyKey(),
         sendKey: newIdempotencyKey(),
+        itemIds: items.map(() => newIdempotencyKey()),
         orderId: null,
         added: 0,
       };
     }
+    persistAttempt();
     const a = attempt;
 
     set({ isSubmitting: true, error: null, errorKey: null });
@@ -188,11 +199,14 @@ export const useCartStore = create<CartState>((set, get) => ({
           { headers: { 'Idempotency-Key': a.createKey } }
         );
         a.orderId = order.id;
+        persistAttempt();
       }
       const orderId = a.orderId;
 
-      for (const item of items.slice(a.added)) {
+      const firstLine = a.added; // a.added grows inside the loop
+      for (const [index, item] of items.slice(firstLine).entries()) {
         await apiClient.post(`/orders/${orderId}/items`, {
+          id: a.itemIds[firstLine + index],
           productId: item.productId,
           productName: item.productName,
           quantity: item.quantity,
@@ -202,6 +216,7 @@ export const useCartStore = create<CartState>((set, get) => ({
           employeeId: session.employeeId,
         });
         a.added += 1;
+        persistAttempt();
       }
 
       await apiClient.post(
@@ -211,7 +226,9 @@ export const useCartStore = create<CartState>((set, get) => ({
       );
 
       attempt = null;
-      saveLastOrder(orderId, session.accessToken);
+      persistAttempt();
+      const source = cartSource(session);
+      if (source) saveLastOrder(orderId, source);
       set({ items: [], isSubmitting: false, lastOrderId: orderId });
     } catch (err) {
       // The server's own (Serbian) sentence when it gave one -- e.g. „Porudžbinu sada vodi
@@ -221,14 +238,36 @@ export const useCartStore = create<CartState>((set, get) => ({
       // the generic text rather than a Serbian sentence in the middle of an English page.
       if (isServiceUnavailable(err)) {
         // Not retryable and the server text is a technical English sentence: say so plainly.
-        set({ isSubmitting: false, error: t('unavailable.order') });
+        set({
+          isSubmitting: false,
+          error: t('unavailable.order'),
+          errorKey: 'unavailable.order',
+          orderLocked: true,
+        });
         return;
       }
-      const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
+      // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
+      // after a reload would keep the guest on it with an unchanged cart, so the next tap starts
+      // a fresh order; the cart stays.
+      if ((err as { response?: { status?: number } } | null)?.response?.status === 409) {
+        attempt = null;
+        persistAttempt();
+      }
+      const httpStatus = (err as { response?: { status?: number } } | null)?.response?.status;
+      // Only a 4xx carries a sentence meant for the guest. A 5xx body is Nest's English default
+      // ("Internal server error") or a proxy page, so it never reaches the screen.
+      const fromServer =
+        useLangStore.getState().lang === 'sr' && !(httpStatus && httpStatus >= 500)
+          ? serverMessage(err)
+          : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
       const noResponse = !(err as { response?: unknown } | null)?.response;
-      const errorKey: MessageKey = noResponse ? 'order.retry.network' : 'cart.submitFailed';
+      const errorKey: MessageKey = noResponse
+        ? 'order.retry.network'
+        : httpStatus && httpStatus >= 500
+          ? 'order.retry.server'
+          : 'cart.submitFailed';
       set({
         isSubmitting: false,
         error: fromServer ?? t(errorKey),
@@ -239,20 +278,31 @@ export const useCartStore = create<CartState>((set, get) => ({
 
   reset: () => {
     attempt = null;
+    persistAttempt();
     clearLastOrder();
-    set({ items: [], error: null, errorKey: null, lastOrderId: null });
+    set({ items: [], error: null, errorKey: null, orderLocked: false, lastOrderId: null });
   },
 }));
+
+const CLEAN_REFUSAL = { error: null, errorKey: null, orderLocked: false } as const;
 
 // The session ended (401, re-scan, other table): the remembered order is not this guest's any more.
 useSessionStore.subscribe((state) => {
   if (!state.session) {
     clearLastOrder();
-    useCartStore.setState({ lastOrderId: null, items: [] });
+    useCartStore.setState({ lastOrderId: null, items: [], ...CLEAN_REFUSAL });
     attempt = null;
+    saveAttempt(null, null);
   } else {
     // A different table/tenant gets an empty cart; the same one gets its saved lines back.
-    useCartStore.setState({ items: loadCart(cartSource(state.session)) });
+    // A new session may belong to a restaurant whose licence is back, so a refusal does not carry over.
+    useCartStore.setState({
+      items: loadCart(cartSource(state.session)),
+      // Same table in this tab: the guest scanned again and keeps their own unfinished order;
+      // another table or tenant starts clean.
+      lastOrderId: loadLastOrder(cartSource(state.session)),
+      ...CLEAN_REFUSAL,
+    });
   }
 });
 

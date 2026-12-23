@@ -1,6 +1,7 @@
 import { createPrivateKey } from 'node:crypto';
 import {
   EMPTY_MEMORY,
+  MAX_CLOCK_SKEW_MS,
   acceptKeySet,
   createAccessResolver,
   evaluateLicense,
@@ -23,6 +24,7 @@ import {
   type LicenceClient,
 } from './licence-client.js';
 import { inFlightWork } from '../core/in-flight.js';
+import { decodePin } from '../installer/test-trust-root.js';
 
 /**
  * The site gateway as an on-prem installation of Centralni admin (phase 2, spec §6 and §12).
@@ -54,6 +56,15 @@ export interface LicenceSnapshot extends LicenceState {
   installationId: string | null;
   revision: number | null;
   subscriptionStatus: LicensePayload['subscription_status'] | null;
+  /**
+   * The subscription status signed into the STORED licence, which the gateway verified when it
+   * accepted it (applyEnvelope and activation store nothing that failed verification, and an older
+   * revision never replaces a newer one). Unlike subscriptionStatus it survives an evaluation the
+   * SDK refuses: a clock set back more than ~10 minutes gives INVALID/clock_rollback, which drops
+   * the status. It is read only to keep a signed block (suspended, cancelled) locked under such a
+   * refusal; it is not re-verified at read time and can be as old as the last refresh.
+   */
+  lastSignedSubscriptionStatus?: LicensePayload['subscription_status'] | null;
   expiryMode: LicensePayload['expiry_mode'] | null;
   validUntil: string | null;
   graceUntil: string | null;
@@ -65,6 +76,13 @@ export interface LicenceSnapshot extends LicenceState {
   lastContactAt: string | null;
   /** Did the last call to Centralni admin get an answer? Null before any call this process. */
   centralAdminReachable: boolean | null;
+  /**
+   * True while the last refused call was a signature refusal that the Center's own Date header
+   * traces to this device's clock. A diagnosis only: it never changes the licence state or the lock.
+   */
+  clockWrong: boolean;
+  /** Device clock minus the Center's, in seconds (positive = the device is ahead); null unless clockWrong. */
+  clockSkewSeconds: number | null;
 }
 
 export type ActivationOutcome = { ok: true } | { ok: false; retryable: boolean; message: string };
@@ -108,6 +126,18 @@ const MSG_UNAVAILABLE =
 const MSG_UNAUTHENTICATED =
   'Centralni admin nije prihvatio potpis gateway-a. Proverite da li sat gateway-a tačno ' +
   'pokazuje vreme (dozvoljeno odstupanje je 5 minuta).';
+const MSG_CLOCK_WRONG =
+  'Sat uređaja nije tačan. Podesite tačno vreme na uređaju; Centralni admin odbija potpisane ' +
+  'zahteve kada sat odstupa više od 5 minuta. Veza sa Centralnim adminom postoji; gateway nastavlja sam čim se sat podesi.';
+/**
+ * The clock is blamed only when the offset is beyond what the Center itself accepts (its window,
+ * MAX_CLOCK_SKEW_MS = 5 minutes) PLUS a margin for the time between signing and reading the
+ * response (the request timeout, 15 s). The Date header and our clock are read after the request,
+ * not at signing, so inside the window a 401 means something else (nonce, key, signature) and
+ * saying "clock" would be a false diagnosis; beyond window + margin the Center certainly refused
+ * for the clock. A skew in between stays the generic refusal text, which already mentions the clock.
+ */
+const CLOCK_WRONG_MIN_SKEW_MS = MAX_CLOCK_SKEW_MS + 15_000;
 const MSG_REVOKED = 'Instalacija je opozvana u Centralnom adminu.';
 const MSG_REVOKED_UNCONFIRMED =
   'Centralni admin javlja da je instalacija opozvana. Gateway se zaključava tek ako se to ' +
@@ -139,13 +169,10 @@ export function parseRootKeySet(
   const fail = (why: string): never => {
     throw new Error(`CENTRAL_ADMIN_ROOT_KEYSET nije ispravan skup ključeva (${why}).`);
   };
-  let text = raw.trim();
-  if (!text.startsWith('{')) {
-    text = Buffer.from(text, 'base64').toString('utf8').trim();
-  }
   let parsed: any;
   try {
-    parsed = JSON.parse(text);
+    // The same decoding the production start-up check reads the pin with (config/index.ts).
+    parsed = decodePin(raw);
   } catch {
     return fail('nije JSON');
   }
@@ -255,9 +282,12 @@ export class LicenceManager {
   private readonly heartbeatIntervalMs: number;
   private readonly licenceIntervalMs: number;
   private reachable: boolean | null = null;
+  /** Device clock minus the Center's Date at the last skew refusal; null = no clock diagnosis. */
+  private clockSkewMs: number | null = null;
   private activating = false;
   private lastLicenceFetchAt = 0;
   private lastKeySyncAt = 0;
+  private lastKeySetAlarmAt = 0;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   // The revocation-verdict counter. The database is read once (a restart keeps the count); after
   // that this copy is the truth, so a write that fails while reads work cannot pin the count at 1.
@@ -363,6 +393,9 @@ export class LicenceManager {
       );
       return { evaluation: null, reason: 'verifier_state_corrupt' };
     }
+    if (evaluation.state === 'INVALID' && evaluation.reason === 'expired_keyset') {
+      this.alarmExpiredKeySet();
+    }
     if (evaluation.state !== 'INVALID') {
       // The SDK hands back the memory to keep; persisting it after EVERY successful evaluation
       // is what makes highestRevision / maxIssuedAt survive a restart (rollback and replay guard).
@@ -371,6 +404,31 @@ export class LicenceManager {
       }
     }
     return { evaluation };
+  }
+
+  /**
+   * The trusted key set carries its own end (`expires_at`) and that has passed (kit 0.8+,
+   * `expired_keyset`). This says nothing about the licence itself: it is not a verdict, the stored
+   * licence is kept as it is, and the way out is a newer signed key set from `GET /v1/keys`
+   * (fetched on the next tick, and on the apply path below). Until one is accepted the licence
+   * cannot be verified, so the till stays locked (fail closed) and the lock reads "not valid".
+   * The log line is the alarm; it repeats at most every ten minutes.
+   */
+  private alarmExpiredKeySet(): void {
+    const at = this.now().getTime();
+    if (at - this.lastKeySetAlarmAt < 10 * 60 * 1000) return;
+    this.lastKeySetAlarmAt = at;
+    this.logger.error(
+      'The trusted key set has expired (expired_keyset); fetching a newer one from Centralni admin'
+    );
+  }
+
+  /** A licence the current key set cannot settle: fetch the key chain and try once more. */
+  private static needsKeys(evaluation: LicenseEvaluation): boolean {
+    return (
+      evaluation.state === 'INVALID' &&
+      (evaluation.reason === 'unknown_key' || evaluation.reason === 'expired_keyset')
+    );
   }
 
   /** Verifies the stored licence locally, right now. Never touches the network. */
@@ -384,6 +442,8 @@ export class LicenceManager {
       secret = null;
     }
     const payload = evaluation && evaluation.state !== 'INVALID' ? evaluation.payload : null;
+    // A revoked installation sends nothing, so an older diagnosis would never clear: hide it.
+    const clockSkewMs = record.revokedAt ? null : this.clockSkewMs;
     return {
       state: evaluation ? evaluation.state : 'INVALID',
       reason: evaluation
@@ -397,6 +457,7 @@ export class LicenceManager {
       installationId: record.installationId,
       revision: record.envelope?.payload?.revision ?? null,
       subscriptionStatus: payload?.subscription_status ?? null,
+      lastSignedSubscriptionStatus: record.envelope?.payload?.subscription_status ?? null,
       expiryMode: payload?.expiry_mode ?? null,
       validUntil: payload?.valid_until ?? null,
       graceUntil: payload?.grace_until ?? null,
@@ -407,6 +468,8 @@ export class LicenceManager {
       lastRefreshError: record.lastRefreshError,
       lastContactAt: record.lastContactAt,
       centralAdminReachable: this.reachable,
+      clockWrong: clockSkewMs !== null,
+      clockSkewSeconds: clockSkewMs === null ? null : Math.round(clockSkewMs / 1000),
     };
   }
 
@@ -496,7 +559,7 @@ export class LicenceManager {
         trusted,
         EMPTY_MEMORY
       );
-      if (evaluation.state === 'INVALID' && evaluation.reason === 'unknown_key') {
+      if (LicenceManager.needsKeys(evaluation)) {
         const walked = await this.walkKeyChain(trusted);
         trusted = walked.keySet;
         chain.push(...walked.accepted);
@@ -593,7 +656,8 @@ export class LicenceManager {
       this.trustedKeySet()!,
       this.store.getMemory()
     );
-    if (first.state === 'INVALID' && first.reason === 'unknown_key') {
+    if (LicenceManager.needsKeys(first)) {
+      if (first.state === 'INVALID' && first.reason === 'expired_keyset') this.alarmExpiredKeySet();
       // The only await on this path. Everything another apply, heartbeat or evaluation may have
       // stored meanwhile is re-read below, so this call cannot roll it back.
       await this.syncKeys();
@@ -625,6 +689,9 @@ export class LicenceManager {
         const sets = await this.client.keySetsSince(trusted.issued_at);
         let progressed = false;
         for (const set of sets) {
+          // No `now` on purpose, like the kit's own walkKeyChain: a set already past its own end
+          // is still a link, and refusing it would stop the walk before the newer set behind it.
+          // An expired trusted set is caught by evaluateLicense, not here.
           const acceptance = acceptKeySet(set, trusted);
           if (acceptance.ok) {
             trusted = acceptance.keySet;
@@ -692,7 +759,23 @@ export class LicenceManager {
     }
   }
 
+  /**
+   * Device clock minus the Center's, when this refusal is a signature refusal (401
+   * request_unauthenticated) whose HTTP Date is further from our own clock than CLOCK_WRONG_MIN_SKEW_MS; else null.
+   * A missing or unreadable Date proves nothing, so it is null as well.
+   */
+  private clockSkewFromRefusal(err: ParentRefusal): number | null {
+    if (err.status !== 401 || err.code !== 'request_unauthenticated' || !err.serverDate)
+      return null;
+    const server = Date.parse(err.serverDate);
+    if (Number.isNaN(server)) return null;
+    const skew = this.now().getTime() - server;
+    return Math.abs(skew) > CLOCK_WRONG_MIN_SKEW_MS ? skew : null;
+  }
+
   private handleCallError(err: unknown, at: string): void {
+    // Re-derived from this call alone: any other outcome means "no clock diagnosis".
+    this.clockSkewMs = null;
     if (err instanceof ParentRefusal) {
       this.reachable = true;
       if (err.code === 'installation_revoked') {
@@ -728,6 +811,16 @@ export class LicenceManager {
         return;
       }
       this.clearVerdicts();
+      const skewMs = this.clockSkewFromRefusal(err);
+      if (skewMs !== null) {
+        this.clockSkewMs = skewMs;
+        this.store.recordRefresh(at, MSG_CLOCK_WRONG, true);
+        this.logger.warn(
+          { skewSeconds: Math.round(skewMs / 1000) },
+          'Centralni admin refused the signature and its Date shows this device clock is off'
+        );
+        return;
+      }
       const message =
         err.code === 'request_unauthenticated'
           ? MSG_UNAUTHENTICATED
@@ -780,6 +873,7 @@ export class LicenceManager {
     try {
       const answer = await this.client.heartbeat(auth, this.version);
       this.reachable = true;
+      this.clockSkewMs = null;
       this.clearVerdicts();
       const serverTime = normalizeServerTime(answer.serverTime);
       if (serverTime) this.recordServerTime(serverTime);
@@ -791,9 +885,31 @@ export class LicenceManager {
     }
     const held = this.store.getEnvelope()?.payload?.revision ?? null;
     const stale = this.now().getTime() - this.lastLicenceFetchAt >= this.licenceIntervalMs;
-    if ((latestRevision !== null && (held === null || latestRevision > held)) || stale) {
+    // The Centralni admin re-signs a licence only on a GET and a revision rises only then, so a
+    // heartbeat never announces it. While the till is locked for a reason a new licence ends (the
+    // clock-rollback lock, an expired licence), ask every cycle (once per heartbeat; a 304 just
+    // keeps the lock) instead of waiting out the hourly interval: the owner who has just paid
+    // should not stand at a locked till for up to an hour.
+    if (
+      (latestRevision !== null && (held === null || latestRevision > held)) ||
+      stale ||
+      this.isLockedUntilNewLicence()
+    ) {
       await this.refreshLicence();
     }
+  }
+
+  /**
+   * The stored licence, judged locally (no network), is one a renewal would end: the verifier's
+   * clock_rollback verdict, or EXPIRED (past grace_until, or a suspended/cancelled status).
+   */
+  private isLockedUntilNewLicence(): boolean {
+    const { evaluation } = this.runEvaluation();
+    if (!evaluation) return false;
+    return (
+      evaluation.state === 'EXPIRED' ||
+      (evaluation.state === 'INVALID' && evaluation.reason === 'clock_rollback')
+    );
   }
 
   /** GET /v1/license with If-None-Match: the revision held. */
@@ -809,6 +925,7 @@ export class LicenceManager {
       const held = this.store.getEnvelope()?.payload?.revision ?? null;
       const answer = await this.client.getLicence(auth, held);
       this.reachable = true;
+      this.clockSkewMs = null;
       this.clearVerdicts();
       this.lastLicenceFetchAt = this.now().getTime();
       if (answer.status === 'not_modified') {
@@ -839,9 +956,24 @@ export class LicenceManager {
         await this.retryPendingActivation();
         // Key rotations are picked up hourly even when no licence needs them yet, so a gateway
         // that is offline across a rotation does not depend on one unknown_key to catch up.
-        if (this.now().getTime() - this.lastKeySyncAt >= this.licenceIntervalMs) {
+        // An expired trusted set is not left waiting for the hourly sync.
+        // A database error here (SQLITE_BUSY) must not cost the heartbeat: log it, go on, and the
+        // next tick looks again.
+        let keysExpired = false;
+        try {
+          const { evaluation } = this.runEvaluation();
+          keysExpired = evaluation?.state === 'INVALID' && evaluation.reason === 'expired_keyset';
+        } catch (err) {
+          this.logger.warn({ err }, 'Local licence evaluation failed before the refresh; retrying');
+        }
+        if (keysExpired || this.now().getTime() - this.lastKeySyncAt >= this.licenceIntervalMs) {
           this.lastKeySyncAt = this.now().getTime();
-          await this.syncKeys();
+          // Same as above: a failed key sync (SQLITE_BUSY, a parse error) must not skip the heartbeat.
+          try {
+            await this.syncKeys();
+          } catch (err) {
+            this.logger.warn({ err }, 'Key sync failed before the heartbeat; retrying later');
+          }
         }
         await this.heartbeat();
       })().catch((err) => this.logger.error({ err }, 'Licence refresh cycle threw'));

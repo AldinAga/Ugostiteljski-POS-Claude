@@ -28,7 +28,10 @@ vi.mock('../stores/ThemeContext', () => ({
 }));
 vi.mock('../licence/useLicenceLock', async () => {
   const lock = await import('../licence/licenceLock');
-  return { useLicenceLock: () => lock.getLicenceLock() };
+  return {
+    useLicenceLock: () => lock.getLicenceLock(),
+    useLicenceReason: () => lock.getLicenceReason(),
+  };
 });
 
 type El = ReactElement<{ children?: unknown; [k: string]: unknown }>;
@@ -63,6 +66,27 @@ describe('LicenceLockBanner', () => {
       expect(shown).toContain(title);
       expect(shown).toContain(body);
       expect(body).toMatch(/Obratite se podršci/);
+    }
+  );
+
+  it.each([undefined, 'expired', 'unknown'] as const)(
+    'no_entitlement says everything is locked, never that data stays visible (reason %s)',
+    (reason) => {
+      setLicenceLock('no_entitlement', reason);
+      const shown = texts(LicenceLockBanner()).join(' ');
+      expect(shown).toMatch(/zaključani i izmene i pregled podataka/);
+      expect(shown).not.toMatch(/vidljivi|istekla/);
+    }
+  );
+
+  it.each(['suspended', 'revoked', 'cancelled'] as const)(
+    'the banner shows the %s text, not the generic locked text',
+    async (reason) => {
+      const { REASON_TEXTS } = await import('../licence/reasonTexts');
+      setLicenceLock('licence_blocked', reason);
+      const shown = texts(LicenceLockBanner());
+      expect(shown).toContain(REASON_TEXTS[reason].title);
+      expect(shown).not.toContain('Pristup je zaključan');
     }
   );
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import {
   Archive,
   ChevronLeft,
@@ -266,9 +267,11 @@ export default function CatalogPage() {
           </p>
         )}
         {categoriesQuery.isError && (
-          <p role="alert" className="py-6 text-center text-sm text-red-600 dark:text-red-400">
-            Nije moguće učitati kategorije.
-          </p>
+          <QueryErrorNotice error={categoriesQuery.error}>
+            <p role="alert" className="py-6 text-center text-sm text-red-600 dark:text-red-400">
+              Nije moguće učitati kategorije.
+            </p>
+          </QueryErrorNotice>
         )}
 
         {!categoriesQuery.isLoading && !categoriesQuery.isError && (
@@ -419,9 +422,11 @@ export default function CatalogPage() {
           </p>
         )}
         {productsQuery.isError && (
-          <p role="alert" className="py-8 text-center text-red-600 dark:text-red-400">
-            Nije moguće učitati proizvode.
-          </p>
+          <QueryErrorNotice error={productsQuery.error}>
+            <p role="alert" className="py-8 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati proizvode.
+            </p>
+          </QueryErrorNotice>
         )}
         {deleteError && (
           <p role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">
