@@ -20,7 +20,10 @@ function httpError(
   error: { code?: unknown; reason?: unknown; message?: string; tenants?: unknown }
 ) {
   if (status === 402) {
-    escalateLicenceLock(lockLevelForCode(error.code));
+    escalateLicenceLock(lockLevelForCode(error.code), {
+      code: typeof error.code === 'string' ? error.code : undefined,
+      reason: typeof error.reason === 'string' ? error.reason : undefined,
+    });
     notifyLicenceRefused();
   }
   // The machine-readable `code` (when the server sends one) rides along so a screen can show

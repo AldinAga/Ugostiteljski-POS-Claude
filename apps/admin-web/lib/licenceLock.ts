@@ -12,6 +12,9 @@ const RANK: Record<LockLevel, number> = { none: 0, writes: 1, full: 2 };
 // the server. An unknown answer (network error, 401/403/5xx) keeps the last known state; it is
 // cleared only by a fetched VALID/GRACE/NONE or by a session change/end (utils/sessionAuth.ts).
 let level: LockLevel = 'none';
+/** Why the lock is on, in the 402 vocabulary; only meaningful while level is not 'none'. */
+export type LockInfo = { code?: string; reason?: string };
+let info: LockInfo = {};
 const listeners = new Set<() => void>();
 const fullBlockHandlers = new Set<() => void>();
 export function addFullBlockHandler(h: () => void): () => void {
@@ -19,7 +22,8 @@ export function addFullBlockHandler(h: () => void): () => void {
   fullBlockHandlers.add(own);
   return () => void fullBlockHandlers.delete(own);
 }
-export const setLicenceLockLevel = (next: LockLevel) => {
+export const setLicenceLockLevel = (next: LockLevel, why?: LockInfo) => {
+  info = next === 'none' ? {} : (why ?? (level === next ? info : {}));
   if (level === next) return;
   const enteringFull = next === 'full';
   level = next;
@@ -28,11 +32,14 @@ export const setLicenceLockLevel = (next: LockLevel) => {
   listeners.forEach((l) => l());
 };
 /** A 402 can only make the lock stricter; only a fetched status or a session end relaxes it. */
-export const escalateLicenceLock = (next: LockLevel) => {
-  if (RANK[next] > RANK[level]) setLicenceLockLevel(next);
+export const escalateLicenceLock = (next: LockLevel, why?: LockInfo) => {
+  if (RANK[next] > RANK[level]) setLicenceLockLevel(next, why);
+  // Same level, but this 402 says more than we knew (its reason): keep it for the pre-flight text.
+  else if (next !== 'none' && next === level && why?.reason) info = why;
 };
 export const setLicenceLocked = (v: boolean) => setLicenceLockLevel(v ? 'writes' : 'none');
 export const getLicenceLockLevel = () => level;
+export const getLicenceLockInfo = () => info;
 export const isLicenceLocked = () => level !== 'none';
 export const isLicenceReadBlocked = () => level === 'full';
 export const subscribeLicenceLock = (l: () => void) => {
@@ -52,6 +59,17 @@ export const lockLevelForStatus = (s: { state: string; reason?: string | null })
       ? 'writes'
       : 'full';
 
+/** Code and reason a fetched status stands for, so a refusal before the network reads like the server's. */
+export const lockInfoForStatus = (s: { state: string; reason?: string | null }): LockInfo =>
+  s.state === 'NONE'
+    ? { code: 'no_entitlement' }
+    : s.state === 'EXPIRED'
+      ? {
+          code: s.reason === 'expired' ? 'subscription_expired' : 'licence_blocked',
+          reason: s.reason ?? undefined,
+        }
+      : {};
+
 // Registered by useLicenceStatus (one per mounted instance): a refused write means our status may
 // be stale, so refetch it.
 const refusedHandlers = new Set<() => void>();
@@ -69,6 +87,11 @@ const ALWAYS_ALLOWED = new Set(['/auth/login', '/auth/owner-activation', '/auth/
 export function assertWritable(endpoint: string): void {
   if (level === 'none' || ALWAYS_ALLOWED.has(endpoint)) return;
   notifyLicenceRefused();
-  const code = level === 'full' ? 'licence_blocked' : 'subscription_expired';
-  throw Object.assign(new Error(licenceErrorMessage(402, code)), { code, status: 402 });
+  const code = info.code ?? (level === 'full' ? 'licence_blocked' : 'subscription_expired');
+  const reason = info.reason;
+  throw Object.assign(new Error(licenceErrorMessage(402, code, reason)), {
+    code,
+    reason,
+    status: 402,
+  });
 }
