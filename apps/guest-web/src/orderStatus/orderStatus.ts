@@ -66,8 +66,11 @@ interface OrderStatusState {
   failedPolls: number;
   /** Any good answer received for the order being tracked. */
   answered: boolean;
-  /** The very first good answer already said finished (a leftover order, see refresh). */
-  loadedFinished: boolean;
+  /**
+   * The order whose very first good answer already said finished (a leftover, see refresh). Holds
+   * the order id, not a flag, so it can never be mistaken for a later order's state.
+   */
+  leftoverOrderId: string | null;
   /** Bumped by reset() so an answer to an older poll cannot land on a newer order. */
   epoch: number;
   refresh: (orderId: string) => Promise<void>;
@@ -84,7 +87,7 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
   unavailable: false,
   failedPolls: 0,
   answered: false,
-  loadedFinished: false,
+  leftoverOrderId: null,
   epoch: 0,
 
   refresh: async (orderId) => {
@@ -104,7 +107,8 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
         failedPolls: 0,
         answered: true,
         // A cancelled order is shown to the guest with its message, never dropped silently.
-        loadedFinished: !get().answered && progress.finished && progress.step !== 'cancelled',
+        leftoverOrderId:
+          !get().answered && progress.finished && progress.step !== 'cancelled' ? orderId : null,
       });
     } catch (err) {
       if (get().epoch !== epoch) return;
@@ -132,7 +136,7 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
       unavailable: false,
       failedPolls: 0,
       answered: false,
-      loadedFinished: false,
+      leftoverOrderId: null,
       epoch: get().epoch + 1,
     }),
 }));

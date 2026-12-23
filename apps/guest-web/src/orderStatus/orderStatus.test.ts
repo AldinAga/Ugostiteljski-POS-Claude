@@ -104,7 +104,7 @@ describe('order status store', () => {
   it('flags an order that is already finished on the very first answer, and only then', async () => {
     get.mockResolvedValueOnce(resp({ served: 2 }, 'closed'));
     await useOrderStatusStore.getState().refresh('o1');
-    expect(useOrderStatusStore.getState().loadedFinished).toBe(true);
+    expect(useOrderStatusStore.getState().leftoverOrderId).toBe('o1');
 
     useOrderStatusStore.getState().reset();
     get.mockResolvedValueOnce(resp({ preparing: 1 }));
@@ -112,7 +112,7 @@ describe('order status store', () => {
     get.mockResolvedValueOnce(resp({ served: 1 }, 'closed'));
     await useOrderStatusStore.getState().refresh('o1');
     expect(useOrderStatusStore.getState().finished).toBe(true);
-    expect(useOrderStatusStore.getState().loadedFinished).toBe(false);
+    expect(useOrderStatusStore.getState().leftoverOrderId).toBeNull();
   });
 
   it('a cancelled order on the first answer is not flagged as a leftover', async () => {
@@ -120,7 +120,7 @@ describe('order status store', () => {
     await useOrderStatusStore.getState().refresh('o1');
     expect(useOrderStatusStore.getState().step).toBe('cancelled');
     expect(useOrderStatusStore.getState().finished).toBe(true);
-    expect(useOrderStatusStore.getState().loadedFinished).toBe(false);
+    expect(useOrderStatusStore.getState().leftoverOrderId).toBeNull();
   });
 
   it('a 404 stops the tracking without showing a step', async () => {

@@ -71,12 +71,13 @@ export function OrderStatusTracker({
   const step = useOrderStatusStore((s) => s.step);
   const unavailable = useOrderStatusStore((s) => s.unavailable);
   const stale = useOrderStatusStore((s) => s.failedPolls >= STALE_AFTER_FAILED_POLLS);
-  const loadedFinished = useOrderStatusStore((s) => s.loadedFinished);
+  const leftoverOrderId = useOrderStatusStore((s) => s.leftoverOrderId);
   const { t } = useT();
 
   useEffect(() => {
-    if (orderId && loadedFinished) onLeftover?.();
-  }, [orderId, loadedFinished, onLeftover]);
+    // Only for THIS order: a flag left over from an earlier one must never bounce a new order.
+    if (orderId && leftoverOrderId === orderId) onLeftover?.();
+  }, [orderId, leftoverOrderId, onLeftover]);
 
   useEffect(() => {
     if (!orderId) return;
