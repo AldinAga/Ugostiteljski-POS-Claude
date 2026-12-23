@@ -134,8 +134,10 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
     >
       {banner && (
+        // The header strip (LicenceBanner, on every page) is the live region; announcing the same
+        // sentence again here would read it twice, so this copy is visual only.
         <p
-          role={banner.role}
+          aria-hidden="true"
           className={`flex items-center gap-2 rounded-md p-3 text-sm font-medium ${TONE_CLASS[banner.tone]}`}
         >
           <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
