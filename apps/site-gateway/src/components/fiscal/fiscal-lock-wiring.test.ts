@@ -331,7 +331,7 @@ describe('main.ts wires the lock the way these tests assume', () => {
 
   it.each([
     'fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow())',
-    'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService)',
+    'registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService, backup)',
   ])('contains %s', (line) => {
     expect(main).toContain(line);
   });

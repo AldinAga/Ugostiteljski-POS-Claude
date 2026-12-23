@@ -346,6 +346,8 @@ const ADMIN_ONLY_ROUTES = new Set<string>([
   'GET /api/outbox/overview',
   'POST /api/outbox/requeue',
   'POST /api/outbox/skip',
+  // Copies the whole database to disk: operator only.
+  'POST /api/backup/run',
   // A paired till must never be able to read or re-point the link.
   'GET /api/cloud-link',
 ]);

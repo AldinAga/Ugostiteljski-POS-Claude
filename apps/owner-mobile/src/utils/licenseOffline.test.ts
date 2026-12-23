@@ -86,6 +86,30 @@ describe('licence offline cache', () => {
   });
 });
 
+describe('empty answer over an existing cache', () => {
+  it.each([null, ''])('a %j body keeps the old summary but flags it as not fresh', async (body) => {
+    get.mockResolvedValueOnce(SUMMARY);
+    await run(ownerA);
+    get.mockResolvedValueOnce(body);
+    const s = await run(ownerA);
+    expect(s.data).toEqual(SUMMARY);
+    expect(s.offline).toBe(true);
+  });
+});
+
+describe('any failure over a cache is flagged offline', () => {
+  it('a 5xx (answered, not a transport error) over the snapshot is still not fresh', async () => {
+    get.mockResolvedValueOnce(SUMMARY);
+    await run(ownerA);
+    get.mockRejectedValueOnce(
+      Object.assign(new Error('500'), { isAxiosError: true, response: { status: 500 } })
+    );
+    const s = await run(ownerA);
+    expect(s.data).toEqual(SUMMARY);
+    expect(s.offline).toBe(true);
+  });
+});
+
 describe('empty answers', () => {
   it.each([null, ''])('a %j body is an error and is never cached', async (body) => {
     get.mockResolvedValueOnce(body);

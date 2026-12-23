@@ -4,6 +4,8 @@
  * apps tell the owner the same thing about the same licence.
  */
 
+import { REASON_TEXTS, normalizeReason, type LicenceReason } from '../licence/reasonTexts';
+
 export type LicenseState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
 export interface LicenseStatus {
@@ -12,6 +14,8 @@ export interface LicenseStatus {
   /** ISO-8601 UTC end of the paid period. */
   currentPeriodEnd: string | null;
   graceUntil: string | null;
+  /** Why an EXPIRED state is EXPIRED (expired, suspended, revoked, cancelled). Untrusted wire value. */
+  reason?: unknown;
   /** Module keys. No names are sent, so the screen shows the key as is. */
   modules: string[];
   /** Free-form keys; `null` = unlimited, an absent key = unknown. */
@@ -73,17 +77,54 @@ export interface LicenseBanner {
 
 const dayWord = (n: number) => (n === 1 ? 'dan' : 'dana');
 
-function bannerFor(s: LicenseStatus, days: number | null): LicenseBanner | null {
-  if (!isKnownState(s.state)) return null;
+/** Cached answers older than this are not confirmed any more. */
+const MAX_CACHE_AGE_MS = 7 * DAY_MS;
+/** NTP steps and drift: a phone clock this far behind the fetch time is still plausible. */
+const CLOCK_SKEW_MS = 60_000;
+
+export interface LicenseContext {
+  /** True when the data on screen comes from the cache, whatever the cause (no connection, 5xx, empty answer). */
+  offline?: boolean;
+  /** When the data was fetched (ms); a phone clock before it, or too far after it, is not trusted. */
+  fetchedAt?: number | null;
+}
+
+const reasonOf = (s: LicenseStatus): LicenceReason =>
+  s.state === 'EXPIRED' ? normalizeReason(s.reason) : 'unknown';
+
+function bannerFor(
+  s: LicenseStatus,
+  days: number | null,
+  graceOver: boolean,
+  unconfirmed: boolean
+): LicenseBanner | null {
+  if (!isKnownState(s.state) || unconfirmed) return null;
   const expired: LicenseBanner = {
     tone: 'expired',
-    title: 'Licenca je istekla',
-    message: 'Rad je ograničen. Obratite se vlasniku licence da je obnovi.',
+    // The server sends EXPIRED for suspended too (docs/owner-mobile-license-backend-needs.md), so no "istekla".
+    title: 'Licenca nije aktivna',
+    message: 'Rad je ograničen. Obratite se vlasniku licence.',
   };
+  if (graceOver) {
+    return {
+      ...expired,
+      title: 'Licenca je istekla',
+      message:
+        'Prelazni rok je prošao. Rad je ograničen. Obratite se vlasniku licence da je obnovi.',
+    };
+  }
   if (s.state === 'EXPIRED' || s.state === 'NONE') {
-    return s.state === 'NONE'
-      ? { ...expired, title: 'Nema licence', message: 'Za ovaj restoran nije aktivirana licenca.' }
-      : expired;
+    if (s.state === 'NONE')
+      return {
+        ...expired,
+        title: 'Nema licence',
+        message: 'Za ovaj restoran nije aktivirana licenca.',
+      };
+    // Only the server's reason names the cause; without one the generic text stays.
+    const why = reasonOf(s);
+    return why === 'unknown'
+      ? expired
+      : { ...expired, title: REASON_TEXTS[why].title, message: REASON_TEXTS[why].body };
   }
   if (s.state === 'GRACE') {
     const until = formatDay(s.graceUntil);
@@ -116,6 +157,8 @@ export interface LicenseView {
   /** False for a state we do not understand: the screen then shows no modules. */
   known: boolean;
   active: boolean;
+  /** True when the answer is cached or clock-doubtful: the screen marks the modules as unconfirmed. */
+  unconfirmed: boolean;
   expiryText: string;
   banner: LicenseBanner | null;
   /** Raw module keys, nothing hidden or renamed. Empty when the licence is not active. */
@@ -130,20 +173,68 @@ function expiryTextFor(
   s: LicenseStatus,
   known: boolean,
   end: string | null,
-  days: number | null
+  days: number | null,
+  unconfirmed: boolean
 ): string {
-  if (!known) return '';
-  if (s.state === 'VALID') return end ? `Važi do ${end}` : 'Datum isteka nije poznat';
+  if (!known || unconfirmed) return '';
+  if (s.state === 'VALID') {
+    if (!end) return 'Datum isteka nije poznat';
+    // Online and valid but the date is past (phone clock, lag): do not print a past "valid until".
+    return days !== null && days <= 0
+      ? 'Licenca je aktivna, datum isteka nije potvrđen'
+      : `Važi do ${end}`;
+  }
   // EXPIRED, NONE, GRACE: never "Važi do"; a date is shown only when it really is in the past.
-  return end && days !== null && days <= 0 ? `Istekla ${end}` : '';
+  if (!end || days === null || days > 0) return '';
+  return s.state === 'EXPIRED' ? `Plaćeni period je završen ${end}` : `Istekla ${end}`;
 }
 
-export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
+export function buildLicenseView(
+  s: LicenseStatus,
+  now: Date,
+  ctx: LicenseContext = {}
+): LicenseView {
   const days = daysLeft(s.currentPeriodEnd, now);
-  const banner = bannerFor(s, days);
   const known = isKnownState(s.state);
+  const nowMs = now.getTime();
+  const fetched = typeof ctx.fetchedAt === 'number' ? ctx.fetchedAt : null;
+  const clockBack = fetched !== null && nowMs < fetched - CLOCK_SKEW_MS;
+  const tooOld = fetched !== null && nowMs - fetched > MAX_CACHE_AGE_MS;
+  const graceDays = daysLeft(s.graceUntil, now);
+  const graceMs = s.graceUntil ? Date.parse(s.graceUntil) : NaN;
+  // The server saw the grace window still running (graceUntil after the fetch) and it has ended
+  // since. A graceUntil at or before the fetch time contradicts the answer: unconfirmed, not expired.
+  const graceSeen = fetched === null || graceMs > fetched;
+  const graceOver =
+    s.state === 'GRACE' && !clockBack && graceSeen && graceDays !== null && graceDays <= 0;
+  const graceContradiction =
+    s.state === 'GRACE' && fetched !== null && !Number.isNaN(graceMs) && graceMs <= fetched;
+  const modulesOk = Array.isArray(s.modules);
+  // Cached or clock-doubtful VALID/GRACE: we cannot say it is still true, so nothing green.
+  const unconfirmed =
+    known &&
+    (s.state === 'VALID' || s.state === 'GRACE') &&
+    !graceOver &&
+    (clockBack ||
+      tooOld ||
+      graceContradiction ||
+      !modulesOk ||
+      // Cached VALID is never green: it cannot be confirmed until the server answers again.
+      (s.state === 'VALID' && ctx.offline === true));
+  const dateOk = days === null || days > 0;
+  const ageDays = fetched === null ? null : Math.max(0, Math.floor((nowMs - fetched) / DAY_MS));
+  const cachedAging =
+    unconfirmed &&
+    s.state === 'VALID' &&
+    ctx.offline === true &&
+    !clockBack &&
+    !tooOld &&
+    modulesOk &&
+    dateOk &&
+    ageDays !== null;
+  const banner = bannerFor(s, days, graceOver, unconfirmed);
   const lapsed = banner?.tone === 'expired';
-  const active = known && !lapsed && s.state !== 'GRACE' && s.state !== 'NONE';
+  const active = known && !lapsed && !unconfirmed && s.state !== 'GRACE' && s.state !== 'NONE';
   const end = formatDay(s.currentPeriodEnd);
   const usage = s.usage ?? {};
   return {
@@ -152,15 +243,26 @@ export function buildLicenseView(s: LicenseStatus, now: Date): LicenseView {
       ? 'Stanje licence trenutno nije poznato'
       : s.state === 'NONE'
         ? 'Nema licence'
-        : lapsed
-          ? 'Licenca je istekla'
-          : s.state === 'GRACE'
-            ? 'Prelazni rok'
-            : 'Licenca je aktivna',
+        : unconfirmed
+          ? cachedAging
+            ? `Licenca je aktivna (poslednja provera ${ageDays === 0 ? 'danas' : `pre ${ageDays} ${dayWord(ageDays!)}`}, nije potvrđeno)`
+            : 'Stanje se ne može potvrditi'
+          : graceOver
+            ? 'Licenca je istekla'
+            : lapsed
+              ? (banner?.title ?? 'Licenca nije aktivna')
+              : s.state === 'GRACE'
+                ? 'Prelazni rok'
+                : 'Licenca je aktivna',
     active,
-    expiryText: expiryTextFor(s, known, end, days),
+    unconfirmed,
+    expiryText: expiryTextFor(s, known, end, days, unconfirmed),
     banner,
-    modules: lapsed || !known ? [] : (s.modules ?? []),
+    // Array.isArray: the wire is not trusted, a string would crash the screen's map().
+    modules:
+      lapsed || !known || !Array.isArray(s.modules)
+        ? []
+        : s.modules.filter((m): m is string => typeof m === 'string'),
     showLimits: known && !lapsed,
     // A lapsed or unknown licence carries no limits; "no limits defined" would read as unlimited.
     limits:
