@@ -51,7 +51,8 @@ export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 function expired(snapshot: Snapshot<unknown>, now: number): boolean {
   const age = now - snapshot.fetchedAt;
   // Negative age = clock went backwards; the real age is unknowable, so do not trust the entry.
-  return age > MAX_SNAPSHOT_AGE_MS || age < -CLOCK_SKEW_TOLERANCE_MS;
+  // NaN compares false both ways, so a non-finite fetchedAt must be rejected explicitly.
+  return !Number.isFinite(age) || age > MAX_SNAPSHOT_AGE_MS || age < -CLOCK_SKEW_TOLERANCE_MS;
 }
 
 /**
