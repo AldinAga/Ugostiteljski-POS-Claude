@@ -130,6 +130,40 @@ describe('a clock that was set ahead and then corrected', () => {
     expect(await g.hardLock.forceRefresh()).toMatchObject({ isLocked: false });
   });
 
+  it('applyEnvelope: a licence issued after everything seen unlocks, one issued at the same time does not', async () => {
+    const g = await activated();
+    const installationId = g.store.getInstallationId()!;
+    const t0 = nowMs;
+    nowMs = t0 + 20 * DAY;
+    g.licence.evaluate();
+    nowMs = t0 + DAY;
+    expect(await g.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'CLOCK_TAMPER_SUSPECTED',
+    });
+
+    // Control: a higher revision signed at the very time of the stored one (issued_at == maxIssuedAt)
+    // does not end the watermark: the kit still reads it as a clock set back, so it is refused
+    // and the stored licence stays.
+    nowMs = t0;
+    const same = double.signFor(installationId, {}, 2);
+    nowMs = t0 + DAY;
+    expect(await g.licence.applyEnvelope(same)).toBe('invalid');
+    expect(g.store.getEnvelope()!.payload.revision).toBe(1);
+    expect(g.licence.evaluate()).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+    expect(await g.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'CLOCK_TAMPER_SUSPECTED',
+    });
+
+    // A licence issued after everything seen before, through the same apply path the heartbeat uses.
+    const newer = double.signFor(installationId, {}, 3);
+    expect(await g.licence.applyEnvelope(newer)).toBe('applied');
+    expect(g.licence.evaluate().state).toBe('VALID');
+    expect(g.store.getMemory().highestNow).toBe(new Date(t0 + DAY).toISOString());
+    expect(await g.hardLock.forceRefresh()).toMatchObject({ isLocked: false });
+  });
+
   it('the lock text says a new licence needs an internet connection to be fetched', async () => {
     const g = await activated();
     const t0 = nowMs;
