@@ -1427,22 +1427,21 @@ describe('local KDS routes (through the real cloud proxy)', () => {
       });
     });
 
-    describe('a bump on a mirrored item (blocked on chat 9: no event is made for it)', () => {
-      it('without the cloud it is refused honestly: 503, a clear code, no outbox event, nothing sent', async () => {
+    // The offline path has its own file: kds-mirror-offline-bump.test.ts.
+    describe('a bump on a mirrored item', () => {
+      it('without the cloud it is queued as an event and shown as not yet sent, nothing forwarded', async () => {
         cloud.board = { orders: qrBoard() };
         await get(BOARD);
         await cloudGoesDown();
         const sent = cloud.seen.length;
         const res = await bump('qi-1', { orderId: 'qr-1', toStatus: 'preparing' });
-        expect(res.statusCode).toBe(503);
-        expect(res.json()).toMatchObject({ code: 'KDS_MIRROR_BUMP_UNSUPPORTED' });
-        expect(res.json().message).toMatch(/oblaka/);
-        expect(outbox()).toHaveLength(0);
-        expect(db.prepare('SELECT COUNT(*) AS c FROM kds_bump_log').get()).toEqual({ c: 0 });
+        expect(res.statusCode).toBe(202);
+        expect(res.json()).toMatchObject({ status: 'preparing', pendingSync: true });
+        expect(outbox()).toHaveLength(1);
         expect(cloud.seen.length).toBe(sent); // nothing was forwarded to a dead cloud
         const after = await get(BOARD);
         const qr1 = after.json().orders.find((o: any) => o.orderId === 'qr-1');
-        expect(qr1.items[0]).toMatchObject({ id: 'qi-1', status: 'sent' }); // not moved
+        expect(qr1.items[0]).toMatchObject({ id: 'qi-1', status: 'preparing', pendingSync: true });
       });
 
       it('with the cloud answering it still goes to the cloud, as before', async () => {
