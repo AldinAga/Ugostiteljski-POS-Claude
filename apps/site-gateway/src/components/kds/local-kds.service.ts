@@ -29,10 +29,14 @@ import {
   MIRROR_MAX_AGE_HOURS,
   OFF_BOARD_KEY,
   forgetCloudBoard,
+  forgetCloudStations,
   isMirroredItem,
   isOffBoardItem,
+  readCloudStations,
   readMirror,
   writeCloudBoard,
+  writeCloudStations,
+  type CachedStation,
   type MirrorItemStatus,
 } from './kds-cloud-mirror.js';
 
@@ -1079,6 +1083,64 @@ export class LocalKdsService {
   /** Deletes this screen's copy (the cloud refused the terminal), including its sync time. */
   forgetCloudBoard(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, stationKey: string): void {
     forgetCloudBoard(this.db, scope, stationKey);
+  }
+
+  /** Records the cloud's station list for this tenant and location. False = not a list, nothing written. */
+  mirrorCloudStations(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
+    includeInactive: boolean,
+    body: string
+  ): boolean {
+    return writeCloudStations(this.db, scope, includeInactive, body, this.now().toISOString());
+  }
+
+  /** The last good station list the cloud gave, or null (never, or older than the cache allows). */
+  cloudStations(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
+    includeInactive: boolean
+  ): { stations: CachedStation[]; lastSyncedAt: string } | null {
+    return readCloudStations(this.db, scope, includeInactive, this.now().toISOString());
+  }
+
+  /** The cloud refused this terminal: its cached station lists go with it. */
+  forgetCloudStations(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): void {
+    forgetCloudStations(this.db, scope);
+  }
+
+  /**
+   * True while a kitchen tap on this item has not been answered by the cloud (queued, held, refused
+   * or dead-lettered). A recall sent to the cloud then would overtake the `ready` still waiting in
+   * the queue, so the cloud would see the recall before the finish it undoes.
+   */
+  hasUndeliveredBump(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, itemId: string): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT 1 FROM kds_bump_log
+         WHERE tenant_id = ? AND location_id = ? AND item_id = ?
+           AND (sync_result IS NULL OR sync_result LIKE 'held:%'
+                OR sync_result LIKE 'rejected:%' OR sync_result LIKE 'dead_lettered:%')
+         LIMIT 1`
+      )
+      .get(scope.tenantId, scope.locationId, itemId);
+    return row !== undefined;
+  }
+
+  /**
+   * The cloud took a recall: the item is back in preparation there, so the gateway's own row follows
+   * (the one place a local status moves backwards, and only because the cloud said so). Guarded on
+   * `ready` so a row that moved on in the meantime is left alone. No row (a mirrored item) = nothing
+   * to change; the next cloud board carries the new state.
+   */
+  applyRecallFromCloud(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, itemId: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE local_kds_items
+            SET status = 'preparing', ready_at = NULL, local_revision = local_revision + 1,
+                pending_sync = 0, updated_at = ?
+          WHERE tenant_id = ? AND location_id = ? AND item_id = ? AND status = 'ready'`
+      )
+      .run(this.now().toISOString(), scope.tenantId, scope.locationId, itemId);
+    return res.changes > 0;
   }
 
   /** A held off-board copy (cancelled in the cloud, tap refused): never bumpable. */

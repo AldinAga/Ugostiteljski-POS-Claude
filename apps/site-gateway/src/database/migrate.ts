@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 30;
+const SCHEMA_VERSION = 31;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -290,6 +290,10 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
   // IF NOT EXISTS), so no existing table changes and there is no ALTER step. Until the cloud has
   // answered a board once after the upgrade the mirror is empty, which the local board reports as
   // `mirrorEmpty` rather than as "no orders".
+
+  // v30 -> v31: kds_cloud_mirror_stations is a new table (schema.sql creates it with IF NOT EXISTS),
+  // so there is no ALTER step. Until the cloud has answered a station list once after the upgrade
+  // the cache is empty and the local station list says so (503) instead of inventing stations.
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {

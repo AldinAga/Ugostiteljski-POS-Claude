@@ -581,3 +581,17 @@ CREATE INDEX IF NOT EXISTS idx_kds_cloud_mirror_items_item
   ON kds_cloud_mirror_items(tenant_id, location_id, item_id);
 CREATE INDEX IF NOT EXISTS idx_kds_cloud_mirror_items_order
   ON kds_cloud_mirror_items(tenant_id, location_id, station_key, order_id);
+
+-- v31: the last good cloud answer to GET /kds/stations, so a kitchen screen can still choose its
+-- station when the cloud is unreachable. One row per tenant, location and the query's
+-- includeInactive flag ('0' or '1'): the active-only list must never be served for a request that
+-- asked for the inactive stations too. The body is the allow-listed station array as JSON, written
+-- only from a 200 that parses as an array of stations. New table, so there is no ALTER step.
+CREATE TABLE IF NOT EXISTS kds_cloud_mirror_stations (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  include_inactive TEXT NOT NULL CHECK (include_inactive IN ('0', '1')),
+  stations_json TEXT NOT NULL,
+  last_synced_at TEXT NOT NULL, -- ISO UTC of the last good cloud answer
+  PRIMARY KEY (tenant_id, location_id, include_inactive)
+);
