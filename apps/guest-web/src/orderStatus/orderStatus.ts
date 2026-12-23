@@ -103,7 +103,8 @@ export const useOrderStatusStore = create<OrderStatusState>((set, get) => ({
         ...progress,
         failedPolls: 0,
         answered: true,
-        loadedFinished: !get().answered && progress.finished,
+        // A cancelled order is shown to the guest with its message, never dropped silently.
+        loadedFinished: !get().answered && progress.finished && progress.step !== 'cancelled',
       });
     } catch (err) {
       if (get().epoch !== epoch) return;

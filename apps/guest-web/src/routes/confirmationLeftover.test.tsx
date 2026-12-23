@@ -72,6 +72,17 @@ describe('a leftover finished order after a re-scan', () => {
     expect(useCartStore.getState().lastOrderId).toBeNull();
   });
 
+  it('a cancelled order stays on the page with its message (guest was offline, staff cancelled)', async () => {
+    get.mockImplementation(async (url: string) =>
+      url.startsWith('/guest/orders/')
+        ? { orderId: 'old', orderStatus: 'cancelled', itemCounts: {} }
+        : []
+    );
+    await mount();
+    expect(host.querySelector('[data-testid="menu"]')).toBeNull();
+    expect(host.querySelector('.order-status-announce.is-cancelled')).not.toBeNull();
+  });
+
   it('an order that is still in progress stays on the confirmation page', async () => {
     get.mockImplementation(async (url: string) =>
       url.startsWith('/guest/orders/')

@@ -115,6 +115,14 @@ describe('order status store', () => {
     expect(useOrderStatusStore.getState().loadedFinished).toBe(false);
   });
 
+  it('a cancelled order on the first answer is not flagged as a leftover', async () => {
+    get.mockResolvedValueOnce(resp({ cancelled: 2 }, 'cancelled'));
+    await useOrderStatusStore.getState().refresh('o1');
+    expect(useOrderStatusStore.getState().step).toBe('cancelled');
+    expect(useOrderStatusStore.getState().finished).toBe(true);
+    expect(useOrderStatusStore.getState().loadedFinished).toBe(false);
+  });
+
   it('a 404 stops the tracking without showing a step', async () => {
     get.mockRejectedValue(httpError(404));
     await useOrderStatusStore.getState().refresh('o1');
