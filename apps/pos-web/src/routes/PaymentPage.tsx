@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Logo, TouchButton } from '@/components';
+import { Logo, LicenceLockBanner, TouchButton } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
 import { config } from '@/utils/config';
 import { getActiveTenantId } from '@/utils/tenant';
@@ -56,7 +56,8 @@ export function PaymentPage() {
   const [openShiftDialog, setOpenShiftDialog] = useState(false);
   // Under a licence lock the gateway refuses opening a shift (423, owner decision), so the
   // button would only lead to a refusal; the notice below says how the till works instead.
-  const licenceLock = useLicenceLockStore((s) => s.lock);
+  // Only the gateway's 423 refuses a shift; a cloud 402 does not, so it must not hide the button.
+  const licenceLock = useLicenceLockStore((s) => s.gateway);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastChangeMinor, setLastChangeMinor] = useState<number | null>(null);
@@ -420,6 +421,10 @@ export function PaymentPage() {
           Nazad
         </TouchButton>
       </header>
+
+      {/* Lets the cashier re-check after the owner renewed; without it a gateway lock would stay
+          on this screen until the next reload. */}
+      <LicenceLockBanner />
 
       {ledger.error && (
         <div className="banner banner--error" role="alert">

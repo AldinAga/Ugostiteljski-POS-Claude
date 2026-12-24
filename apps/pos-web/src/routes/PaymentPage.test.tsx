@@ -465,6 +465,46 @@ describe('PaymentPage — several payments on one bill', () => {
       }
     });
 
+    it('keeps offering to open a shift under a cloud 402, which does not refuse it', async () => {
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: { status: 402, data: { code: 'licence_blocked', message: 'x' } },
+      });
+      try {
+        await renderPage();
+
+        expect(button('Otvori smenu')).toBeTruthy();
+        expect(host.textContent).not.toContain('gotovina radi samo ako je smena već otvorena');
+      } finally {
+        useLicenceLockStore.getState().clear();
+      }
+    });
+
+    it('brings the shift button back after the banner re-check lifts the gateway lock', async () => {
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: { status: 423, data: { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' } },
+      });
+      gateway.post.mockImplementation(async (url: string) => {
+        if (url === '/api/entitlement/refresh') return { hardLock: { isLocked: false } };
+        throw new Error(`unexpected POST ${url}`);
+      });
+      try {
+        await renderPage();
+        expect(host.querySelector('[data-testid="licence-lock-banner"]')).not.toBeNull();
+
+        const recheck = [
+          ...host.querySelector('[data-testid="licence-lock-banner"]')!.querySelectorAll('button'),
+        ].find((b) => b.textContent?.trim() === 'Proveri ponovo') as HTMLButtonElement;
+        await click(recheck);
+
+        expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
+        expect(button('Otvori smenu')).toBeTruthy();
+      } finally {
+        useLicenceLockStore.getState().clear();
+      }
+    });
+
     it('defaults the float to 0', async () => {
       cloud.post.mockResolvedValue({ id: NEW_SESSION, status: 'open' });
       await renderPage();
