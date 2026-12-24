@@ -4,6 +4,7 @@ import { contrastRatio } from './contrast';
 import {
   buildLicenseView,
   daysLeft,
+  formatDay,
   toneColorKey,
   warningLevel,
   type BannerTone,
@@ -33,6 +34,36 @@ describe('daysLeft', () => {
   it('is null for missing or garbage dates', () => {
     expect(daysLeft(null, NOW)).toBeNull();
     expect(daysLeft('nope', NOW)).toBeNull();
+  });
+});
+
+describe('formatDay shows the date in Europe/Belgrade, not in UTC', () => {
+  it.each([
+    // winter, CET (UTC+1): 23:30 UTC on New Year's Eve is already 1 January in Belgrade
+    ['2026-12-31T23:30:00Z', '01.01.2027.'],
+    ['2026-12-31T22:59:00Z', '31.12.2026.'],
+    // summer, CEST (UTC+2)
+    ['2026-06-30T22:30:00Z', '01.07.2026.'],
+    ['2026-06-30T21:59:00Z', '30.06.2026.'],
+    // EU summer time starts 2026-03-29 01:00 UTC: the same 22:30 UTC is +1 the day before, +2 after
+    ['2026-03-28T22:30:00Z', '28.03.2026.'],
+    ['2026-03-29T22:30:00Z', '30.03.2026.'],
+    // and ends 2026-10-25 01:00 UTC
+    ['2026-10-24T21:30:00Z', '24.10.2026.'],
+    ['2026-10-25T22:30:00Z', '25.10.2026.'],
+  ])('%s is %s', (iso, expected) => {
+    expect(formatDay(iso)).toBe(expected);
+  });
+
+  it('is null for a missing or garbage date', () => {
+    expect(formatDay(null)).toBeNull();
+    expect(formatDay(undefined)).toBeNull();
+    expect(formatDay('nope')).toBeNull();
+  });
+
+  it('puts the Belgrade date on the licence screen', () => {
+    const v = buildLicenseView({ ...base, currentPeriodEnd: '2026-12-31T23:30:00Z' }, NOW);
+    expect(v.expiryText).toContain('01.01.2027.');
   });
 });
 
