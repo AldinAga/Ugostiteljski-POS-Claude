@@ -123,8 +123,16 @@ export class EmployeeController {
   @ApiOperation({ summary: 'Update employee' })
   async update(@Param('id') id: string, @Body() data: UpdateEmployeeDto, @Req() request: any) {
     // Re-activating an employee brings back a login; an automation key may deactivate, not revive.
-    if (request.authMethod === 'mcp' && data.isActive === true) {
-      throw new ForbiddenException('Automation keys cannot reactivate employees');
+    if (request.authMethod === 'mcp') {
+      if (data.isActive === true) {
+        throw new ForbiddenException('Automation keys cannot reactivate employees');
+      }
+      // The owner's e-mail is their login and password-reset address, and switching the owner off
+      // would lock the restaurant out: neither is something a key may do.
+      const touchesLogin = data.email !== undefined || data.isActive === false;
+      if (touchesLogin && (await this.rbac.isOwner(request.tenantId, id))) {
+        throw new ForbiddenException('Automation keys cannot change or deactivate an owner');
+      }
     }
     return publicEmployee(await this.employeeService.update(id, data, request.tenantId));
   }

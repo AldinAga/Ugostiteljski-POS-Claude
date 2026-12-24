@@ -64,6 +64,18 @@ export class RbacService {
     return false;
   }
 
+  /** Whether the employee holds the system role `owner` in this tenant. */
+  async isOwner(tenantId: string, employeeId: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ name: schema.roles.name, isSystem: schema.roles.isSystem })
+      .from(schema.employeeRoles)
+      .innerJoin(schema.roles, eq(schema.employeeRoles.roleId, schema.roles.id))
+      .where(
+        and(eq(schema.roles.tenantId, tenantId), eq(schema.employeeRoles.employeeId, employeeId))
+      );
+    return rows.some((r: any) => r.isSystem && String(r.name).toLowerCase() === 'owner');
+  }
+
   /**
    * Resolve the full set of effective permission keys for an employee.
    */

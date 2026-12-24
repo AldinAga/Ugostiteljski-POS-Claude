@@ -1,5 +1,6 @@
 import { Injectable, Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
+import { redactLogObject } from '../../common/logging/redaction';
 import { eq, and, desc, gte, lte, sql, like } from 'drizzle-orm';
 
 export interface AuditLogInput {
@@ -31,6 +32,19 @@ export interface AuditLogFilter {
   resourceId?: string;
 }
 
+/**
+ * Rows written before redaction existed still hold whatever a response carried (a gateway
+ * assertion, a webhook secret, credential hashes), so every read scrubs before/after/metadata.
+ */
+export function redactAuditRow<T extends Record<string, any>>(row: T): T {
+  return {
+    ...row,
+    before: redactLogObject(row.before ?? null),
+    after: redactLogObject(row.after ?? null),
+    metadata: redactLogObject(row.metadata ?? null),
+  };
+}
+
 @Injectable()
 export class AuditService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
@@ -48,9 +62,11 @@ export class AuditService {
         locationId: entry.locationId ?? null,
         correlationId: entry.correlationId ?? null,
         requestId: entry.requestId ?? null,
-        before: entry.before ?? null,
-        after: entry.after ?? null,
-        metadata: entry.metadata ?? null,
+        // Redacted on the way in and again on the way out: a response body stored here once
+        // carried an assertion, a webhook secret and credential hashes (see redactAuditRow).
+        before: redactLogObject(entry.before ?? null),
+        after: redactLogObject(entry.after ?? null),
+        metadata: redactLogObject(entry.metadata ?? null),
         ipAddress: entry.ipAddress ?? null,
         userAgent: entry.userAgent ?? null,
         createdAt: new Date(),
@@ -104,7 +120,7 @@ export class AuditService {
     ]);
 
     return {
-      data: rows,
+      data: rows.map(redactAuditRow),
       total: total[0]?.count ?? 0,
       limit,
       offset,
@@ -126,7 +142,7 @@ export class AuditService {
    * it identifies a trace, it does not authorize reading one.
    */
   async findByCorrelationId(correlationId: string, tenantId: string) {
-    return this.db
+    const rows = await this.db
       .select()
       .from(schema.auditLogs)
       .where(
@@ -136,6 +152,7 @@ export class AuditService {
         )
       )
       .orderBy(desc(schema.auditLogs.createdAt));
+    return rows.map(redactAuditRow);
   }
 
   /**
@@ -145,7 +162,7 @@ export class AuditService {
    * tenant-unique in any way the query can rely on.
    */
   async findByActor(actorType: string, actorId: string, tenantId: string, limit = 100) {
-    return this.db
+    const rows = await this.db
       .select()
       .from(schema.auditLogs)
       .where(
@@ -157,10 +174,11 @@ export class AuditService {
       )
       .orderBy(desc(schema.auditLogs.createdAt))
       .limit(limit);
+    return rows.map(redactAuditRow);
   }
 
   async exportRange(tenantId: string, fromDate: Date, toDate: Date) {
-    return this.db
+    const rows = await this.db
       .select()
       .from(schema.auditLogs)
       .where(
@@ -171,5 +189,6 @@ export class AuditService {
         )
       )
       .orderBy(desc(schema.auditLogs.createdAt));
+    return rows.map(redactAuditRow);
   }
 }

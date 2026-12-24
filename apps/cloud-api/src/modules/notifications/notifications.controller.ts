@@ -141,8 +141,13 @@ export class NotificationsController {
   @Get('notifications/push-tokens')
   @RequirePermission('notifications.manage_preferences')
   @ApiOperation({ summary: "List the current employee's active push tokens" })
-  listPushTokens(@Req() request: any) {
-    return this.notificationsService.listPushTokens(request.tenantId, request.employeeId);
+  async listPushTokens(@Req() request: any) {
+    const rows = await this.notificationsService.listPushTokens(
+      request.tenantId,
+      request.employeeId
+    );
+    // The token is the secret that lets anyone push to that phone; an automation key sees the rest.
+    return request.authMethod === 'mcp' ? rows.map(({ token, ...rest }: any) => rest) : rows;
   }
 
   @Delete('notifications/push-tokens/:tokenId')

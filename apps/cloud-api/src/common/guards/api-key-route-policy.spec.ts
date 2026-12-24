@@ -80,19 +80,52 @@ describe('employee responses', () => {
     for (const o of outs) expect(Object.keys(o)).toEqual(['id', 'isActive']);
   });
 
-  it('a key may deactivate an employee but not reactivate one', async () => {
+  it('a key may deactivate an employee but not reactivate one, and never touches an owner', async () => {
     const svc = { update: jest.fn(async () => ({ id: 'e1' })) };
-    const c = new (EmployeeController as any)(svc, ...Array(8).fill({}));
+    const owners = new Set(['owner-1']);
+    const rbac = { isOwner: jest.fn(async (_t: string, id: string) => owners.has(id)) };
+    const others = Array(8).fill({});
+    others[5] = rbac; // constructor slot of RbacService
+    const c = new (EmployeeController as any)(svc, ...others);
     const req = { tenantId: 't1', employeeId: 'o1', authMethod: 'mcp' };
     await expect(c.update('e1', { isActive: true } as any, req)).rejects.toBeInstanceOf(
       ForbiddenException
     );
     expect(svc.update).not.toHaveBeenCalled();
+    await expect(c.update('owner-1', { email: 'x@evil.rs' } as any, req)).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    await expect(c.update('owner-1', { isActive: false } as any, req)).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(svc.update).not.toHaveBeenCalled();
+    // The same edits on a non-owner, and on an owner by a signed-in person, go through.
+    await expect(c.update('e1', { email: 'a@b.rs' } as any, req)).resolves.toBeDefined();
+    await expect(
+      c.update('owner-1', { email: 'new@x.rs' } as any, { tenantId: 't1', authMethod: 'bearer' })
+    ).resolves.toBeDefined();
     await expect(c.update('e1', { isActive: false } as any, req)).resolves.toBeDefined();
     // A signed-in person may still reactivate.
     await expect(
       c.update('e1', { isActive: true } as any, { tenantId: 't1', authMethod: 'bearer' })
     ).resolves.toBeDefined();
+  });
+});
+
+describe('push tokens', () => {
+  it('an automation key never sees the token itself', async () => {
+    const rows = [{ id: 'p1', platform: 'web', token: 'SECRET-PUSH-TOKEN' }];
+    const svc = { listPushTokens: jest.fn(async () => rows) };
+    const c = new NotificationsController(svc as any);
+    const viaKey = await c.listPushTokens({ tenantId: 't', employeeId: 'e', authMethod: 'mcp' });
+    expect(JSON.stringify(viaKey)).not.toContain('SECRET-PUSH-TOKEN');
+    expect(viaKey).toEqual([{ id: 'p1', platform: 'web' }]);
+    const viaPerson = await c.listPushTokens({
+      tenantId: 't',
+      employeeId: 'e',
+      authMethod: 'bearer',
+    });
+    expect(viaPerson).toEqual(rows);
   });
 });
 
