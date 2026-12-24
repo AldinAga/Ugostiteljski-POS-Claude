@@ -15,6 +15,7 @@ vi.mock('@/services/print', () => ({ printReceipt }));
 import { PaymentPage } from './PaymentPage';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { __resetCashSessionCacheForTests } from '@/features/payment/useOpenCashSession';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
 
@@ -442,6 +443,66 @@ describe('PaymentPage — several payments on one bill', () => {
         methodType: 'cash',
         cashSessionId: NEW_SESSION,
       });
+    });
+
+    it('does not offer to open a shift while the gateway is licence-locked', async () => {
+      // The gateway refuses opening a shift with 423 under a lock (owner decision), so the
+      // button would only lead to a refusal. Say how the till works instead.
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: { status: 423, data: { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' } },
+      });
+      try {
+        await renderPage();
+
+        expect(
+          [...host.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Otvori smenu')
+        ).toBe(false);
+        expect(host.textContent).toContain('gotovina radi samo ako je smena već otvorena');
+        expect(host.textContent).toContain('kartica radi');
+      } finally {
+        useLicenceLockStore.getState().clear();
+      }
+    });
+
+    it('keeps offering to open a shift under a cloud 402, which does not refuse it', async () => {
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: { status: 402, data: { code: 'licence_blocked', message: 'x' } },
+      });
+      try {
+        await renderPage();
+
+        expect(button('Otvori smenu')).toBeTruthy();
+        expect(host.textContent).not.toContain('gotovina radi samo ako je smena već otvorena');
+      } finally {
+        useLicenceLockStore.getState().clear();
+      }
+    });
+
+    it('brings the shift button back after the banner re-check lifts the gateway lock', async () => {
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: { status: 423, data: { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' } },
+      });
+      gateway.post.mockImplementation(async (url: string) => {
+        if (url === '/api/entitlement/refresh') return { hardLock: { isLocked: false } };
+        throw new Error(`unexpected POST ${url}`);
+      });
+      try {
+        await renderPage();
+        expect(host.querySelector('[data-testid="licence-lock-banner"]')).not.toBeNull();
+
+        const recheck = [
+          ...host.querySelector('[data-testid="licence-lock-banner"]')!.querySelectorAll('button'),
+        ].find((b) => b.textContent?.trim() === 'Proveri ponovo') as HTMLButtonElement;
+        await click(recheck);
+
+        expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
+        expect(button('Otvori smenu')).toBeTruthy();
+      } finally {
+        useLicenceLockStore.getState().clear();
+      }
     });
 
     it('defaults the float to 0', async () => {
