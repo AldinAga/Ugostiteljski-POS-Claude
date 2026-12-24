@@ -33,7 +33,7 @@ import {
   VerifyManagerPinDto,
   VerifyPinDto,
 } from './auth.dto';
-import { RejectApiKey, SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { AllowApiKey, RejectApiKey, SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AllowKdsTerminal, RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
@@ -118,6 +118,7 @@ export class EmployeeController {
     return publicEmployee(await this.employeeService.findById(id, request.tenantId));
   }
 
+  @AllowApiKey() // non-owner edits and deactivation only; the handler refuses owners
   @Put(':id')
   @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Update employee' })
@@ -172,6 +173,7 @@ export class EmployeeController {
     return { updated: true };
   }
 
+  @AllowApiKey()
   @Delete(':id')
   @RequirePermission('tenancy.users.manage')
   @HttpCode(HttpStatus.NO_CONTENT)

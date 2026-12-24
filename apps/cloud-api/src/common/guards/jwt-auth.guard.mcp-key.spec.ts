@@ -1,12 +1,14 @@
 import { ExecutionContext, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import { RejectApiKey } from './jwt-auth.decorator';
+import { AllowApiKey, RejectApiKey } from './jwt-auth.decorator';
 
 const KEY = 'mk_' + 'A'.repeat(43);
 
 class Routes {
   open() {}
+  @AllowApiKey()
+  marked() {}
   @RejectApiKey()
   keys() {}
 }
@@ -77,8 +79,19 @@ describe('JwtAuthGuard with an automation key', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(ro.canActivate(ctx(Routes.prototype.open, req()))).resolves.toBe(true);
     await expect(
-      make(principal).guard.canActivate(ctx(Routes.prototype.open, req({ method: 'PATCH' })))
+      make(principal).guard.canActivate(ctx(Routes.prototype.marked, req({ method: 'PATCH' })))
     ).resolves.toBe(true);
+  });
+
+  it('a write key is refused on any mutating route nobody marked AllowApiKey', async () => {
+    const { guard } = make(principal);
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      await expect(
+        guard.canActivate(ctx(Routes.prototype.open, req({ method })))
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    // reads stay open without a marker
+    await expect(guard.canActivate(ctx(Routes.prototype.open, req()))).resolves.toBe(true);
   });
 
   it('a key cannot call a route marked RejectApiKey (key management)', async () => {

@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { REJECT_API_KEY_KEY, SKIP_AUTH_KEY } from './jwt-auth.decorator';
+import { ALLOW_API_KEY_KEY, REJECT_API_KEY_KEY, SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { MCP_KEY_PREFIX, McpKeyService } from '../../modules/auth/mcp-key.service';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
 import { MetricsService } from '../../modules/metrics/metrics.service';
@@ -108,8 +108,18 @@ export class JwtAuthGuard implements CanActivate {
       context.getClass(),
     ]);
     if (rejected) throw new ForbiddenException('Automation keys cannot call this route');
-    if (principal.scope === 'read' && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
-      throw new ForbiddenException('This automation key is read-only');
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+      if (principal.scope === 'read') {
+        throw new ForbiddenException('This automation key is read-only');
+      }
+      // Closed by default: only routes someone marked @AllowApiKey can be changed by a key.
+      const allowed = this.reflector.getAllAndOverride<boolean>(ALLOW_API_KEY_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]);
+      if (!allowed) {
+        throw new ForbiddenException('Automation keys cannot call this route');
+      }
     }
 
     request.employeeId = principal.employeeId;

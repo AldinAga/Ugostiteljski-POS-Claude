@@ -17,7 +17,7 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTableDto, UpdateTableDto, UpdateTableStatusDto } from './tenant.dto';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
-import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
+import { AllowApiKey, RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { GuestQrTokenService } from '../../common/guest-qr-token.service';
@@ -25,6 +25,7 @@ import { GuestQrTokenService } from '../../common/guest-qr-token.service';
 @ApiTags('tables')
 @Controller('tables')
 @RequireModule('tenancy')
+@AllowApiKey()
 export class TableController {
   constructor(
     private readonly tableService: TableService,
