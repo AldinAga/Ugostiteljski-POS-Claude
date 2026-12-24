@@ -17,6 +17,7 @@ import { LicenceClient } from '../src/licensing/licence-client.ts';
 import { LicenceManager, parseRootKeySet } from '../src/licensing/licence-manager.ts';
 import { LicenceStore } from '../src/licensing/licence-store.ts';
 import { ParentDouble } from '../src/test-support/parent-double.ts';
+import { holdsPublicTestKey } from '../src/installer/test-trust-root.js';
 import { installerDefaultsJson, isccArgs, readInputs } from './build.mjs';
 
 // docs/deploy/produkcija-ald1n.md: Centralni Admin is admin.<domain>; staging is *.stg.<domain>
@@ -240,6 +241,75 @@ describe('a staging parent cannot be reached from a production install', () => {
     expect(args).toContain(`/DCentralAdminUrl=${PROD_URL}`);
     expect(args.join(' ')).not.toMatch(/ProductionBuild/);
     expect(JSON.parse(installerDefaultsJson(inputs)).BUILD_ENV).toBe('production');
+  });
+
+  // Go-live step 10: the first production root is pinned into a production build for admin.ald1n.com
+  // without anyone passing it. The expected key is written out here (the value of GET
+  // https://admin.ald1n.com/v1/keys), not read back from build.mjs, so a wrong pin cannot pass.
+  const PRODUCTION_KEY_ID = 'sig-20261224004300-Q23U3T';
+  const PRODUCTION_PUBLIC_KEY = '8D0eh8rRV0-wwaN8XLq2FsWEIOURfFikFKn7Dh7w4CA';
+  // The set was issued 2026-12-24; the suite's clock sits earlier and parseRootKeySet refuses a future set.
+  const AFTER_ISSUE = new Date('2026-12-25T00:00:00.000Z');
+
+  it('a production build for admin.ald1n.com pins the production root by itself', () => {
+    const inputs = readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: PROD_URL });
+    const pinned = parseRootKeySet(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET, AFTER_ISSUE);
+    expect(pinned.keys).toHaveLength(1);
+    expect(pinned.keys[0]).toMatchObject({
+      key_id: PRODUCTION_KEY_ID,
+      public_key: PRODUCTION_PUBLIC_KEY,
+      active_until: null,
+    });
+    expect(inputs.missing.join('\n')).not.toMatch(/ROOT_KEYSET/);
+    // The wizard's .env gets exactly that pin.
+    const env = parseEnv(
+      mergeEnv('', inputs.defaults, {
+        root: 'C:\\ProgramData\\UgostiteljskiPOS\\Gateway',
+        version: '1.4.0',
+      })
+    );
+    expect(parseRootKeySet(env.CENTRAL_ADMIN_ROOT_KEYSET, AFTER_ISSUE).keys[0].public_key).toBe(
+      PRODUCTION_PUBLIC_KEY
+    );
+  });
+
+  it('the default production pin is not a published test key', () => {
+    const { defaults } = readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: PROD_URL });
+    expect(holdsPublicTestKey(defaults.CENTRAL_ADMIN_ROOT_KEYSET)).toBe(false);
+    // 32 bytes of Ed25519 key, base64url.
+    expect(Buffer.from(PRODUCTION_PUBLIC_KEY, 'base64url')).toHaveLength(32);
+  });
+
+  it('a pin given explicitly is used as given, not replaced by the default', () => {
+    const pin = JSON.stringify(double.rootKeySetEnvelope());
+    const inputs = readInputs({
+      ...base,
+      UGPOS_CENTRAL_ADMIN_URL: PROD_URL,
+      UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: pin,
+    });
+    expect(parseRootKeySet(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET, now())).toEqual(
+      double.rootKeySet()
+    );
+  });
+
+  it('another parent gets no production pin: it must pin its own key set', () => {
+    const inputs = readInputs({
+      ...base,
+      UGPOS_CENTRAL_ADMIN_URL: 'https://admin.customer-parent.com',
+    });
+    expect(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBeUndefined();
+    expect(inputs.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
+  });
+
+  it('a staging build never gets the production pin, whatever its address', () => {
+    for (const url of [STAGING_LAN_URL, STAGING_HTTPS_URL, PROD_URL]) {
+      const inputs = readInputs({
+        ...base,
+        UGPOS_BUILD_ENV: 'staging',
+        UGPOS_CENTRAL_ADMIN_URL: url,
+      });
+      expect(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBeUndefined();
+    }
   });
 
   it('a staging build still accepts the staging hosts', () => {

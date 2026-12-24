@@ -62,6 +62,12 @@ export const PREFLIGHT_DIST_FILES = [
   'installer/check-central-admin-url.js',
 ];
 
+/** The key set of admin.ald1n.com (its GET /v1/keys): a public value, read as the text the gateway pins. */
+export const PRODUCTION_ROOT_KEYSET = readFileSync(
+  new URL('./production-root-keyset.json', import.meta.url),
+  'utf8'
+).trim();
+
 function httpUrl(env, name) {
   const value = env[name]?.trim();
   if (!value) throw new Error(`${name} is required`);
@@ -115,12 +121,14 @@ export function readInputs(env) {
     throw new Error(`UGPOS_BUILD_ENV must be "production" or "staging": ${rawBuildEnv}`);
   }
   const production = buildEnv === 'production';
+  let centralAdminIsDefaultHost = false;
 
   if (env.UGPOS_CENTRAL_ADMIN_URL?.trim()) {
     const checked = checkCentralAdminUrl(env.UGPOS_CENTRAL_ADMIN_URL, buildEnv);
     if (!checked.ok)
       throw new Error(`UGPOS_CENTRAL_ADMIN_URL ${checked.problem}: ${env.UGPOS_CENTRAL_ADMIN_URL}`);
     defaults.CENTRAL_ADMIN_URL = checked.url;
+    centralAdminIsDefaultHost = !checked.foreign;
   } else if (production) {
     throw new Error('UGPOS_CENTRAL_ADMIN_URL is required in a production build');
   }
@@ -134,8 +142,14 @@ export function readInputs(env) {
         'Centralni admin this build talks to (GET /v1/keys)'
     );
   }
-  if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim())
+  if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim()) {
     defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET);
+  } else if (production && defaults.CENTRAL_ADMIN_URL && centralAdminIsDefaultHost) {
+    // The first production root (go-live step 10), public data from GET /v1/keys. Only for the default
+    // production host: a build for another parent must pin that parent's own key set, and a staging
+    // build never gets this one, so staging cannot be mistaken for production or the reverse.
+    defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(PRODUCTION_ROOT_KEYSET);
+  }
   if (!defaults.CENTRAL_ADMIN_URL) {
     missing.push(
       'UGPOS_CENTRAL_ADMIN_URL: nije zadat; gateway radi zaključan bez potpune konfiguracije Centralnog admina'

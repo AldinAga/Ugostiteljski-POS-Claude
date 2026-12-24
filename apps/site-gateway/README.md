@@ -138,6 +138,11 @@ an error naming `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET`, in a staging build as well, a
 APP_ENV `production` (or `FISCAL_PRODUCTION=1`) refuses to start with it, naming `CENTRAL_ADMIN_ROOT_KEYSET`.
 A pin the gateway cannot read is not a start-up error: it stays running and locked with `root_keyset_invalid`.
 
+A production build for `https://admin.ald1n.com` that gets no `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET` pins the
+first production root (`installer/production-root-keyset.json`, the public output of `GET /v1/keys`). A
+pin passed explicitly wins, a production build for any other address must bring its own, and a staging
+build never gets this one.
+
 The pin is its own root of trust. The signature proves the paste is intact, not that it is
 authentic: whoever writes the pin decides which licences this gateway accepts. The operator
 therefore checks the fingerprint (the `issued_at` and key ids from the start log) against
