@@ -20,12 +20,18 @@ import { RequireModule } from '../../common/guards/module.decorator';
 import { AuditAction } from '../audit/audit.decorator';
 import { AllowApiKey } from '../../common/guards/jwt-auth.decorator';
 
-/** Mirrors CORE_MODULES in @pos/module-registry (the restaurant can never run without them). */
-const CORE_MODULE_KEYS: ReadonlySet<string> = new Set([
+/**
+ * Modules an automation key may never switch off. The first four mirror CORE_MODULES in
+ * @pos/module-registry (the restaurant can never run without them); fiscalization and audit are
+ * legal and accountability records a key must not be able to silence.
+ */
+export const KEY_PROTECTED_MODULE_KEYS: ReadonlySet<string> = new Set([
   'identity',
   'tenancy',
   'modules',
   'subscription',
+  'fiscalization',
+  'audit',
 ]);
 
 /**
@@ -95,8 +101,8 @@ export class TenantModuleController {
   ) {
     if (!getModule(moduleKey)) throw new NotFoundException('Nepoznat modul.');
     // Switching a core module off locks the restaurant out and nobody could switch it back on.
-    if (request.authMethod === 'mcp' && CORE_MODULE_KEYS.has(moduleKey)) {
-      throw new ForbiddenException('Automation keys cannot change core modules');
+    if (request.authMethod === 'mcp' && KEY_PROTECTED_MODULE_KEYS.has(moduleKey)) {
+      throw new ForbiddenException('Automation keys cannot change core, fiscal or audit modules');
     }
     return this.tenantModuleService.setLocalDisable(this.tenantOf(request), moduleKey as any, {
       enabled: patch.enabled,

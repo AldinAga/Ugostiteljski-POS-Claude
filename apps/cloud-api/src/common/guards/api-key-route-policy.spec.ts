@@ -11,6 +11,12 @@ import { KdsController } from '../../modules/kds/kds.controller';
 import { NotificationsController } from '../../modules/notifications/notifications.controller';
 import { OnboardingController } from '../../modules/onboarding/onboarding.controller';
 import { TableController } from '../../modules/tenant/table.controller';
+import { CatalogController } from '../../modules/catalog/catalog.controller';
+import {
+  KEY_PROTECTED_MODULE_KEYS,
+  TenantModuleController,
+} from '../../modules/tenant/tenant-module.controller';
+import { buildPosManifest } from '@pos/module-registry';
 
 /**
  * An automation key (mk_) must never create access that outlives the key, mint a login, or read
@@ -100,7 +106,11 @@ describe('employee responses', () => {
     );
     expect(svc.update).not.toHaveBeenCalled();
     // The same edits on a non-owner, and on an owner by a signed-in person, go through.
-    await expect(c.update('e1', { email: 'a@b.rs' } as any, req)).resolves.toBeDefined();
+    // E-mail is the login name: a key sets it on nobody, owner or not (shadowing via lower(email)).
+    await expect(c.update('e1', { email: 'Owner@X.rs' } as any, req)).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(svc.update).not.toHaveBeenCalled();
     await expect(
       c.update('owner-1', { email: 'new@x.rs' } as any, { tenantId: 't1', authMethod: 'bearer' })
     ).resolves.toBeDefined();
@@ -133,6 +143,54 @@ describe('DELETE /employees/:id', () => {
     await c.delete('e1', { tenantId: 't1', authMethod: 'mcp' });
     await c.delete('owner-1', { tenantId: 't1', authMethod: 'bearer' });
     expect(svc.delete).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('modules a key may not switch off', () => {
+  const build = () => {
+    const svc = { setLocalDisable: jest.fn(async () => ({ ok: true })) };
+    return { svc, c: new TenantModuleController(svc as any) };
+  };
+  const body = { enabled: false } as any;
+
+  it.each(['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit'])(
+    'refuses %s for a key and never reaches the service',
+    async (key) => {
+      const { svc, c } = build();
+      await expect(
+        c.setLocalDisable(key, body, { tenantId: 't', employeeId: 'e', authMethod: 'mcp' })
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(svc.setLocalDisable).not.toHaveBeenCalled();
+    }
+  );
+
+  it('lets a key switch off an ordinary module, and a person switch off any', async () => {
+    const { svc, c } = build();
+    await c.setLocalDisable('inventory', body, {
+      tenantId: 't',
+      employeeId: 'e',
+      authMethod: 'mcp',
+    });
+    await c.setLocalDisable('audit', body, {
+      tenantId: 't',
+      employeeId: 'e',
+      authMethod: 'bearer',
+    });
+    expect(svc.setLocalDisable).toHaveBeenCalledTimes(2);
+  });
+
+  it('the protected list covers every module the registry marks core', () => {
+    const core = buildPosManifest('0.0.0')
+      .modules.filter((m) => m.core)
+      .map((m) => m.key);
+    for (const k of core) expect(KEY_PROTECTED_MODULE_KEYS.has(k)).toBe(true);
+  });
+});
+
+describe('tax profiles stay out of reach of a key', () => {
+  it('POST /catalog/tax-profiles carries @RejectApiKey (removing it fails this test)', () => {
+    const handler = CatalogController.prototype.createTaxProfile;
+    expect(Reflect.getMetadata(REJECT_API_KEY_KEY, handler)).toBe(true);
   });
 });
 

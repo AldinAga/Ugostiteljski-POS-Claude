@@ -128,11 +128,15 @@ export class EmployeeController {
       if (data.isActive === true) {
         throw new ForbiddenException('Automation keys cannot reactivate employees');
       }
-      // The owner's e-mail is their login and password-reset address, and switching the owner off
-      // would lock the restaurant out: neither is something a key may do.
-      const touchesLogin = data.email !== undefined || data.isActive === false;
-      if (touchesLogin && (await this.rbac.isOwner(request.tenantId, id))) {
-        throw new ForbiddenException('Automation keys cannot change or deactivate an owner');
+      // E-mail is the login name, and sign-in finds the account by lower(email) LIMIT 1: a key that
+      // wrote the owner's address (in other capitals) onto a waiter could shadow the owner. So a
+      // key never sets an e-mail on anyone.
+      if (data.email !== undefined) {
+        throw new ForbiddenException('Automation keys cannot change an employee e-mail');
+      }
+      // Switching the owner off would lock the restaurant out.
+      if (data.isActive === false && (await this.rbac.isOwner(request.tenantId, id))) {
+        throw new ForbiddenException('Automation keys cannot deactivate an owner');
       }
     }
     return publicEmployee(await this.employeeService.update(id, data, request.tenantId));
