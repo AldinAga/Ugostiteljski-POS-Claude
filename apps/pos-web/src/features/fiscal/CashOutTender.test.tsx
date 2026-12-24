@@ -253,8 +253,16 @@ describe('a payout whose answer never came has an unknown outcome', () => {
   };
   const noAnswer = { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout of 30000ms' };
 
+  const serverSide = (status: number) => ({
+    isAxiosError: true,
+    response: { status, data: { message: 'x' } },
+  });
+
   it.each([
     ['a gateway 504', gatewayTimeout],
+    ['a cloud-proxy 502 (reset after the write)', serverSide(502)],
+    ['a 500', serverSide(500)],
+    ['a 503', serverSide(503)],
     ['a timeout with no answer', noAnswer],
   ])(
     '%s: says the outcome is unknown, asks to check first, and repeats with the same key',
@@ -277,6 +285,40 @@ describe('a payout whose answer never came has an unknown outcome', () => {
       expect(cloud.post.mock.calls[1][1].idempotencyKey).toBe('fiscal-refund-cashout:r1');
     }
   );
+
+  it('a reused key on another shift means the payout already exists: recorded, not a failure', async () => {
+    listed = [refundRow(CASH)];
+    cloud.post.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 409,
+        data: { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Isti ključ je već upotrebljen' },
+      },
+    });
+    await mount();
+    await click('Isplati gotovinu iz kase');
+
+    expect(host.textContent).toContain('Povraćaj novca evidentiran.');
+    expect(host.textContent).not.toContain('nije evidentiran');
+    expect(button('Isplati gotovinu iz kase')).toBeUndefined();
+    expect(localStorage.getItem('pos.fiscal.cashout.r1')).toBe('cash');
+  });
+
+  it('a failed read before the POST does not claim the payout may have been booked', async () => {
+    listed = [refundRow(CASH)];
+    await mount();
+    cloud.get.mockImplementation(async (url: string) => {
+      if (url.includes('/movements')) {
+        throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' };
+      }
+      return { items: [{ id: 'shift-1', status: 'open' }] };
+    });
+    await click('Isplati gotovinu iz kase');
+
+    expect(cloud.post).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Isplata nije poslata');
+    expect(host.textContent).not.toContain('možda jeste upisana');
+  });
 
   it('a refusal that carries an answer is still "not recorded"', async () => {
     listed = [refundRow(CASH)];

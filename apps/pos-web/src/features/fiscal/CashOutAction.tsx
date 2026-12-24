@@ -34,15 +34,32 @@ const marker = (refundId: string) => `[${refundId}]`;
 /** The cloud's idempotency key for this storno's payout: a repeat returns the first movement. */
 const idempotencyKey = (refundId: string) => `fiscal-refund-cashout:${refundId}`;
 
+function axiosResponse(error: unknown): { found: boolean; status?: number; code?: unknown } {
+  if (!error || typeof error !== 'object' || !('isAxiosError' in error)) return { found: false };
+  const { response } = error as {
+    response?: { status?: number; data?: { code?: unknown } };
+  };
+  return { found: true, status: response?.status, code: response?.data?.code };
+}
+
 /**
- * A failure that says nothing about whether the payout was booked: the request went out but no
- * answer came (network drop, client timeout), or the gateway gave up waiting for the cloud (504).
- * Any other answer is a refusal and the payout is known not to be recorded.
+ * A POST failure that says nothing about whether the payout was booked: no answer came (network
+ * drop, client timeout) or the server side failed after it may have written (a 5xx: the gateway
+ * giving up on the cloud with 504, the cloud proxy's 502 after a reset, a 500 or 503). A 4xx is a
+ * refusal and the payout is known not to be recorded.
  */
 function outcomeUnknown(error: unknown): boolean {
-  if (!error || typeof error !== 'object' || !('isAxiosError' in error)) return false;
-  const { response } = error as { response?: { status?: number } };
-  return response ? response.status === 504 : true;
+  const { found, status } = axiosResponse(error);
+  return found && (status === undefined || status >= 500);
+}
+
+/**
+ * The cloud refuses a reused key with 409 IDEMPOTENCY_KEY_REUSED when the first payout sits on
+ * another shift (the key is unique per tenant). That payout exists, so this is not a failure.
+ */
+function alreadyBookedElsewhere(error: unknown): boolean {
+  const { status, code } = axiosResponse(error);
+  return status === 409 && code === 'IDEMPOTENCY_KEY_REUSED';
 }
 
 /**
@@ -132,9 +149,11 @@ export function CashOutAction({
   async function payOut(confirmed: boolean) {
     await payOutCash(kind, confirmed, () =>
       flight.run(async () => {
+        let posting = false;
         try {
           const { sessionId, found } = await inspect();
           if (!found) {
+            posting = true;
             await apiClient.post(`/payments/cash-sessions/${sessionId}/movements`, {
               type: 'refund',
               amountMinor,
@@ -146,6 +165,20 @@ export function CashOutAction({
           localStorage.setItem(ledgerKey(refundId), 'cash');
           setState({ kind: 'recorded' });
         } catch (error) {
+          if (!posting) {
+            // The read before the POST failed: nothing was sent, so there is no "maybe booked"
+            // from this attempt, but an earlier payout cannot be ruled out either.
+            setState({
+              kind: 'unknown',
+              reason: `Isplata nije poslata. ${extractErrorMessage(error, 'Provera smene nije uspela.')}`,
+            });
+            return;
+          }
+          if (alreadyBookedElsewhere(error)) {
+            localStorage.setItem(ledgerKey(refundId), 'cash');
+            setState({ kind: 'recorded' });
+            return;
+          }
           if (outcomeUnknown(error)) {
             // The POST may have been booked even though no answer came back. "Check again" reads
             // the shift's movements (the note marker) and only then offers the payout again,
