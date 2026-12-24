@@ -245,3 +245,49 @@ describe('the cash-out carries an idempotency key derived from the storno docume
     expect(cloud.post.mock.calls[1][1].idempotencyKey).toBe('fiscal-refund-cashout:r1');
   });
 });
+
+describe('a payout whose answer never came has an unknown outcome', () => {
+  const gatewayTimeout = {
+    isAxiosError: true,
+    response: { status: 504, data: { code: 'CLOUD_UNREACHABLE' } },
+  };
+  const noAnswer = { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout of 30000ms' };
+
+  it.each([
+    ['a gateway 504', gatewayTimeout],
+    ['a timeout with no answer', noAnswer],
+  ])(
+    '%s: says the outcome is unknown, asks to check first, and repeats with the same key',
+    async (_name, failure) => {
+      listed = [refundRow(CASH)];
+      cloud.post.mockRejectedValueOnce(failure);
+      await mount();
+      await click('Isplati gotovinu iz kase');
+
+      // The cloud may well have booked it: "not recorded" would invite a second payout.
+      expect(host.textContent).not.toContain('Povraćaj novca nije evidentiran');
+      expect(host.textContent).toContain('Ne znamo da li je povraćaj novca evidentiran');
+      expect(host.textContent).toContain('Proverite pre ponavljanja');
+      expect(button('Isplati gotovinu iz kase')).toBeUndefined();
+
+      await click('Proveri ponovo');
+      await click('Isplati gotovinu iz kase');
+      expect(cloud.post).toHaveBeenCalledTimes(2);
+      expect(cloud.post.mock.calls[0][1].idempotencyKey).toBe('fiscal-refund-cashout:r1');
+      expect(cloud.post.mock.calls[1][1].idempotencyKey).toBe('fiscal-refund-cashout:r1');
+    }
+  );
+
+  it('a refusal that carries an answer is still "not recorded"', async () => {
+    listed = [refundRow(CASH)];
+    cloud.post.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { message: 'Smena je zatvorena' } },
+    });
+    await mount();
+    await click('Isplati gotovinu iz kase');
+
+    expect(host.textContent).toContain('Povraćaj novca nije evidentiran');
+    expect(host.textContent).not.toContain('Ne znamo da li je povraćaj novca evidentiran');
+  });
+});

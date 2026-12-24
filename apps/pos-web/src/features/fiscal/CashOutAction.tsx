@@ -35,6 +35,17 @@ const marker = (refundId: string) => `[${refundId}]`;
 const idempotencyKey = (refundId: string) => `fiscal-refund-cashout:${refundId}`;
 
 /**
+ * A failure that says nothing about whether the payout was booked: the request went out but no
+ * answer came (network drop, client timeout), or the gateway gave up waiting for the cloud (504).
+ * Any other answer is a refusal and the payout is known not to be recorded.
+ */
+function outcomeUnknown(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('isAxiosError' in error)) return false;
+  const { response } = error as { response?: { status?: number } };
+  return response ? response.status === 504 : true;
+}
+
+/**
  * Guarded here as well as in the UI: a card or mixed document can never reach the POST, and an
  * unknown one only after the explicit confirmation. `run` is the whole payout; it is not called
  * when the guard refuses. Exported so the guard can be tested without a way to render the
@@ -135,6 +146,17 @@ export function CashOutAction({
           localStorage.setItem(ledgerKey(refundId), 'cash');
           setState({ kind: 'recorded' });
         } catch (error) {
+          if (outcomeUnknown(error)) {
+            // The POST may have been booked even though no answer came back. "Check again" reads
+            // the shift's movements (the note marker) and only then offers the payout again,
+            // with the same idempotency key, so a late first success cannot be paid twice.
+            setState({
+              kind: 'unknown',
+              reason:
+                'Server nije odgovorio na vreme, pa isplata možda jeste upisana. Proverite pre ponavljanja isplate.',
+            });
+            return;
+          }
           setState({
             kind: 'needed',
             error: `Povraćaj novca nije evidentiran: ${extractErrorMessage(error)}`,
