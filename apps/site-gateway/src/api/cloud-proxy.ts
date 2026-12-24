@@ -56,6 +56,10 @@ export interface CloudProxyOptions {
    * so nothing is forwarded; every call is answered here. Absent means not revoked.
    */
   linkRevoked?: () => boolean;
+  /** Longest wait for the cloud on a GET, HEAD or OPTIONS before a 504. Default 20 s. */
+  cloudReadTimeoutMs?: number;
+  /** Longest wait on a POST, PUT, PATCH or DELETE before a 504. Default 28 s; see DEFAULT_CLOUD_WRITE_TIMEOUT_MS. */
+  cloudWriteTimeoutMs?: number;
   /**
    * The gateway's own kitchen board and bump (api/kds-local-routes.ts). Absent means the kitchen
    * routes go to the cloud like every other `/api/backend/*` call.
@@ -220,11 +224,30 @@ export function rewriteSetCookie(cookie: string): string {
     .join('; ');
 }
 
+/**
+ * How long a forwarded call may wait for the cloud before the till is told "no answer" (a 504,
+ * CLOUD_UNREACHABLE). Without a value undici waits five minutes, while the till gives up on its own
+ * after 30 s (pos-web utils/config.ts), so the cashier saw an anonymous client timeout and the
+ * gateway kept a socket and a half-piped request open for minutes.
+ *
+ * Both stay below the till's 30 s, so the structured 504 arrives first. Giving up earlier changes
+ * nothing for the cloud: a request it is already working on is not cancelled by this, a payment can
+ * still be captured after the till was told 504 (the till has the same ambiguity at its own 30 s
+ * today). That is why retries after a 504 must carry the same idempotency key, which pos-web does for
+ * payments and orders (stores/cart.ts, features/payment/usePaymentSummary.ts) and cloud-api enforces
+ * with @Idempotent on payment.capture, cash_shift.close, order.create and order.send. Writes get the
+ * longer limit because a capture or a shift close can legitimately be slow.
+ */
+export const DEFAULT_CLOUD_READ_TIMEOUT_MS = 20_000;
+export const DEFAULT_CLOUD_WRITE_TIMEOUT_MS = 28_000;
+
 export async function registerCloudProxy(
   gateway: FastifyInstance,
   options: CloudProxyOptions
 ): Promise<void> {
   const { cloudApiUrl, deviceId, deviceCredential } = options;
+  const cloudReadTimeoutMs = options.cloudReadTimeoutMs ?? DEFAULT_CLOUD_READ_TIMEOUT_MS;
+  const cloudWriteTimeoutMs = options.cloudWriteTimeoutMs ?? DEFAULT_CLOUD_WRITE_TIMEOUT_MS;
   const allowedHostnames = (options.allowedHostnames ?? []).map((h) => h.trim().toLowerCase());
   const offlineLinkPossible = (): boolean => {
     try {
@@ -423,26 +446,35 @@ export async function registerCloudProxy(
       });
     }
 
-    await scope.register(httpProxy, {
-      upstream: cloudApiUrl,
-      prefix: '/api/backend',
-      rewritePrefix: '/api/v1',
-      replyOptions: {
-        // reply-from types the reply for any server (http2 too); this gateway's is plain http.
-        onError: (reply, ctx) => void replyUpstreamUnreachable(reply as FastifyReply, ctx),
-        rewriteRequestHeaders: (request, headers) => {
-          const forwarded: Record<string, string | string[] | undefined> = { ...headers };
-          for (const name of STRIPPED_CLIENT_HEADERS) delete forwarded[name];
-          return { ...forwarded, ...identityHeaders(request as FastifyRequest) };
+    const forwardTo = (httpMethods: string[], timeout: number) =>
+      scope.register(httpProxy, {
+        upstream: cloudApiUrl,
+        prefix: '/api/backend',
+        rewritePrefix: '/api/v1',
+        httpMethods,
+        replyOptions: {
+          timeout,
+          // reply-from types the reply for any server (http2 too); this gateway's is plain http.
+          onError: (reply, ctx) => void replyUpstreamUnreachable(reply as FastifyReply, ctx),
+          rewriteRequestHeaders: (request, headers) => {
+            const forwarded: Record<string, string | string[] | undefined> = { ...headers };
+            for (const name of STRIPPED_CLIENT_HEADERS) delete forwarded[name];
+            return { ...forwarded, ...identityHeaders(request as FastifyRequest) };
+          },
+          rewriteHeaders: (headers) => {
+            const setCookie = headers['set-cookie'];
+            if (!setCookie) return headers;
+            const list = Array.isArray(setCookie) ? setCookie : [setCookie];
+            return { ...headers, 'set-cookie': list.map(rewriteSetCookie) };
+          },
         },
-        rewriteHeaders: (headers) => {
-          const setCookie = headers['set-cookie'];
-          if (!setCookie) return headers;
-          const list = Array.isArray(setCookie) ? setCookie : [setCookie];
-          return { ...headers, 'set-cookie': list.map(rewriteSetCookie) };
-        },
-      },
-    });
+      });
+
+    // Two registrations of the same proxy that differ in their timeout only: a call the cloud does not
+    // answer in time gets a 504 here (see CloudProxyOptions.cloudReadTimeoutMs) instead of waiting out
+    // undici's five minutes. A method can belong to one of them only, so no route is registered twice.
+    await forwardTo(['GET', 'HEAD', 'OPTIONS'], cloudReadTimeoutMs);
+    await forwardTo(['POST', 'PUT', 'PATCH', 'DELETE'], cloudWriteTimeoutMs);
 
     await scope.register(httpProxy, {
       upstream: cloudApiUrl,

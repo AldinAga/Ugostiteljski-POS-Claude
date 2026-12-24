@@ -11,7 +11,12 @@ import {
   registerDeviceAuth,
   sha256Hex,
 } from '../core/device-auth.js';
-import { registerCloudProxy, upstreamFailureStatus } from './cloud-proxy.js';
+import {
+  DEFAULT_CLOUD_READ_TIMEOUT_MS,
+  DEFAULT_CLOUD_WRITE_TIMEOUT_MS,
+  registerCloudProxy,
+  upstreamFailureStatus,
+} from './cloud-proxy.js';
 
 /**
  * A till's PIN login (and every other forwarded call) while the cloud cannot be reached. The till
@@ -33,7 +38,10 @@ describe('forwarded call while the cloud cannot be reached', () => {
   /** Runs against the proxy scope, before the forward, so a test can make the forward fail with a given error. */
   let failBeforeForward: Error | undefined;
 
-  async function boot(cloudApiUrl: string) {
+  async function boot(
+    cloudApiUrl: string,
+    timeouts: { cloudReadTimeoutMs?: number; cloudWriteTimeoutMs?: number } = {}
+  ) {
     db = new Database(':memory:');
     db.pragma('foreign_keys = ON');
     runMigrations(db);
@@ -52,6 +60,7 @@ describe('forwarded call while the cloud cannot be reached', () => {
       cloudApiUrl,
       deviceId: 'gateway-1',
       deviceCredential: 'gateway-secret',
+      ...timeouts,
     });
     await app.listen({ host: '127.0.0.1', port: 0 });
     gatewayOrigin = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
@@ -186,9 +195,9 @@ describe('forwarded call while the cloud cannot be reached', () => {
     expect(res.json()).toEqual({ statusCode: 500, message: 'cloud bug' });
   });
 
-  // The 504 branch. A hanging cloud cannot be waited for here (the proxy sets no timeout of its own,
-  // so undici's headers timeout of five minutes applies), so the timeout error is raised in the
-  // proxy scope: the same error handler that answers a transport error on a request with a body.
+  // The 504 branch, per error code. The real hanging cloud is tested further down with a short
+  // timeout; here each code undici can raise is injected in the proxy scope, the same error handler
+  // that answers a transport error on a request with a body.
   it.each([
     'UND_ERR_HEADERS_TIMEOUT',
     'UND_ERR_BODY_TIMEOUT',
@@ -201,6 +210,69 @@ describe('forwarded call while the cloud cannot be reached', () => {
     expect(res.statusCode).toBe(504);
     expect(res.json()).toMatchObject({ error: { code: 'CLOUD_UNREACHABLE' } });
     expect(res.body).not.toContain(code);
+  });
+
+  // A cloud that takes the connection and never answers (a stalled upstream, a firewall that drops
+  // packets). Without a timeout of the proxy's own the till waited for undici's five minutes. Undici
+  // checks its timers about once a second, so a timeout fires up to ~1 s late: the tests leave room.
+  async function hangingCloud(answerAfterMs?: number): Promise<string> {
+    const sockets = new Set<net.Socket>();
+    const server = http.createServer((req, res) => {
+      req.resume();
+      if (answerAfterMs === undefined) return;
+      req.on('end', () =>
+        setTimeout(() => {
+          if (res.writableEnded || res.destroyed) return;
+          res.setHeader('content-type', 'application/json');
+          res.end('{"ok":true}');
+        }, answerAfterMs)
+      );
+    });
+    server.on('connection', (s) => sockets.add(s));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    closers.push(async () => {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((r) => server.close(() => r()));
+    });
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  it('GET to a cloud that never answers: 504 CLOUD_UNREACHABLE after the read timeout', async () => {
+    await boot(await hangingCloud(), { cloudReadTimeoutMs: 300, cloudWriteTimeoutMs: 5000 });
+    const started = Date.now();
+    const res = await getOrders();
+    expect(res.statusCode).toBe(504);
+    expect(res.json()).toMatchObject({ error: { code: 'CLOUD_UNREACHABLE' } });
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
+
+  it('POST (the PIN login) to a cloud that never answers: 504 after the write timeout', async () => {
+    await boot(await hangingCloud(), { cloudReadTimeoutMs: 5000, cloudWriteTimeoutMs: 300 });
+    const started = Date.now();
+    const res = await verifyPin();
+    expect(res.statusCode).toBe(504);
+    expect(res.json()).toMatchObject({ error: { code: 'CLOUD_UNREACHABLE' } });
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
+
+  it('reads and writes keep their own limits: a 2.5 s answer fails a GET (400 ms) and serves a POST (6 s)', async () => {
+    await boot(await hangingCloud(2500), { cloudReadTimeoutMs: 400, cloudWriteTimeoutMs: 6000 });
+    expect((await getOrders()).statusCode).toBe(504);
+    const post = await verifyPin();
+    expect(post.statusCode).toBe(200);
+    expect(post.json()).toEqual({ ok: true });
+  });
+
+  it('an answer inside the limit is passed on untouched', async () => {
+    await boot(await hangingCloud(50), { cloudReadTimeoutMs: 1000, cloudWriteTimeoutMs: 1000 });
+    expect((await getOrders()).statusCode).toBe(200);
+    expect((await verifyPin()).statusCode).toBe(200);
+  });
+
+  it('the defaults end the wait before the till gives up on its own after 30 s', () => {
+    expect(DEFAULT_CLOUD_READ_TIMEOUT_MS).toBeLessThan(30_000);
+    expect(DEFAULT_CLOUD_WRITE_TIMEOUT_MS).toBeLessThan(30_000);
+    expect(DEFAULT_CLOUD_WRITE_TIMEOUT_MS).toBeGreaterThanOrEqual(DEFAULT_CLOUD_READ_TIMEOUT_MS);
   });
 
   it('an error of the gateway itself is not dressed up as a cloud outage', async () => {
