@@ -140,6 +140,36 @@ describe('MCP automation keys (Postgres)', () => {
     await expect(svc.revoke(a.tenant.id, a.owner.id, k.id)).resolves.toBeUndefined();
   });
 
+  it('is refused when the restaurant is suspended or the employee is no longer an owner', async () => {
+    const a = await seed('gate');
+    const live = await svc.create(a.tenant.id, a.owner.id, { name: 'g', scope: 'write' });
+    expect(await svc.authenticate(live.key)).not.toBeNull();
+
+    await db
+      .update(schema.tenants)
+      .set({ status: 'suspended' })
+      .where(eq(schema.tenants.id, a.tenant.id));
+    expect(await svc.authenticate(live.key)).toBeNull();
+    await db
+      .update(schema.tenants)
+      .set({ status: 'active' })
+      .where(eq(schema.tenants.id, a.tenant.id));
+    expect(await svc.authenticate(live.key)).not.toBeNull();
+
+    // Demote the creator to a waiter: the key goes off, it does not become a waiter's key.
+    const roles = await db
+      .select()
+      .from(schema.roles)
+      .where(eq(schema.roles.tenantId, a.tenant.id));
+    const waiterRole = roles.find((r: any) => r.name === 'waiter')!;
+    const ownerRole = roles.find((r: any) => r.name === 'owner')!;
+    await db.delete(schema.employeeRoles).where(eq(schema.employeeRoles.employeeId, a.owner.id));
+    await db.insert(schema.employeeRoles).values({ employeeId: a.owner.id, roleId: waiterRole.id });
+    expect(await svc.authenticate(live.key)).toBeNull();
+    await db.insert(schema.employeeRoles).values({ employeeId: a.owner.id, roleId: ownerRole.id });
+    expect(await svc.authenticate(live.key)).not.toBeNull();
+  });
+
   it('caps the lifetime at 365 days and defaults to 90', async () => {
     const a = await seed('ttl');
     const day = 86_400_000;

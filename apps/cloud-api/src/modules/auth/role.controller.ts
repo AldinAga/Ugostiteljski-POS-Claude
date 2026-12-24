@@ -14,6 +14,7 @@ import { RoleService } from './role.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AssignPermissionDto, CreateRoleDto, UpdateRoleDto } from './auth.dto';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 /**
@@ -27,6 +28,7 @@ import { RequirePermission } from '../../common/guards/permissions.decorator';
 export class RoleController {
   constructor(private readonly roleService: RoleService) {}
 
+  @RejectApiKey()
   @Post()
   @RequirePermission('tenancy.roles.manage')
   @ApiOperation({ summary: 'Create a role' })
@@ -53,6 +55,7 @@ export class RoleController {
     return this.roleService.findById(id, request.tenantId);
   }
 
+  @RejectApiKey() // roles decide what a login can do; only a person changes them
   @Put(':id')
   @RequirePermission('tenancy.roles.manage')
   @ApiOperation({ summary: 'Update role' })
@@ -68,6 +71,7 @@ export class RoleController {
     await this.roleService.delete(id, request.tenantId);
   }
 
+  @RejectApiKey()
   @Post(':id/permissions')
   @RequirePermission('tenancy.roles.manage')
   @ApiOperation({ summary: 'Assign a permission to a role' })
@@ -80,6 +84,7 @@ export class RoleController {
     return { assigned: true };
   }
 
+  @RejectApiKey()
   @Delete(':id/permissions/:permissionKey')
   @RequirePermission('tenancy.roles.manage')
   @ApiOperation({ summary: 'Revoke a permission from a role' })

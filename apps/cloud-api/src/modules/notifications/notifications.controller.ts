@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { NotificationsService } from './notifications.service';
@@ -82,6 +83,7 @@ export class NotificationsController {
     return this.notificationsService.listWebhookEndpoints(request.tenantId);
   }
 
+  @RejectApiKey() // points outbound traffic at a URL and returns a signing secret
   @Post('notification-webhook-endpoints')
   @RequirePermission('notifications.rules.manage')
   @ApiOperation({
@@ -92,6 +94,7 @@ export class NotificationsController {
     return this.notificationsService.createWebhookEndpoint(request.tenantId, dto);
   }
 
+  @RejectApiKey()
   @Patch('notification-webhook-endpoints/:id')
   @RequirePermission('notifications.rules.manage')
   @ApiOperation({
@@ -127,6 +130,7 @@ export class NotificationsController {
     return this.notificationsService.setPreference(request.tenantId, request.employeeId, dto);
   }
 
+  @RejectApiKey()
   @Post('notifications/push-tokens')
   @RequirePermission('notifications.manage_preferences')
   @ApiOperation({ summary: 'Register/rotate a push token for the current employee/device (§49)' })

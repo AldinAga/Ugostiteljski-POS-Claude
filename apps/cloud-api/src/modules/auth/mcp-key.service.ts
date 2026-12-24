@@ -107,17 +107,22 @@ export class McpKeyService {
           eq(schema.employees.tenantId, schema.mcpApiKeys.tenantId)
         )
       )
+      .innerJoin(schema.tenants, eq(schema.tenants.id, schema.mcpApiKeys.tenantId))
       .where(
         and(
           eq(schema.mcpApiKeys.keyHash, hashMcpKey(key)),
           isNull(schema.mcpApiKeys.revokedAt),
           gt(schema.mcpApiKeys.expiresAt, new Date()),
-          eq(schema.employees.isActive, true)
+          eq(schema.employees.isActive, true),
+          // A suspended or deleted restaurant has no automation either.
+          eq(schema.tenants.status, 'active')
         )
       )
       .limit(1);
     const row = rows[0];
     if (!row) return null;
+    // Only an owner may hold a key: demoting the creator switches the key off, not down.
+    if (!(await this.isOwner(row.tenantId, row.employeeId))) return null;
 
     const stale = new Date(Date.now() - LAST_USED_REFRESH_MS);
     await this.db

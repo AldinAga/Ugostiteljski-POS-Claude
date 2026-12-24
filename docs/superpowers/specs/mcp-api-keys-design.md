@@ -32,7 +32,11 @@ Ključ ne može da pravi, lista ni opoziva ključeve: rute nose `@RejectApiKey()
 sa 403 kad je pozivalac ključ. Isto važi za rute koje bi ostavile trajan pristup posle opoziva ključa ili falsifikovale odobrenje osobe:
 `PUT /employees/:id/pin`, `POST /devices/pairing-codes`, `POST /devices/gateway-claims`,
 `POST /devices/terminal-requests/:id/approve`, `POST /onboarding/steps/owner_pin`, `POST /auth/approval-assertion`.
-Dodela uloga i dozvola ostaje dozvoljena ključu `write` (u granicama vlasnika; MCP spec je traži), uz audit "mcp".
+Posle pregleda (#539) ključ ne sme ni: `POST /employees`, dodelu/skidanje uloga, izmenu uloga i njihovih dozvola,
+`POST /auth/ws-ticket`, `POST /auth/gateway-assertion`, `PUT /delivery/settings`, izlazne webhook-ove i push tokene,
+`GET /tables/:id/qr-token`, niti reaktivaciju zaposlenog (`isActive: true`). `GET /kds/board` sa ključem je `readOnly`
+(bez SLA alarma). Ključ važi samo dok je restoran `active` i dok je njegov zaposleni i dalje vlasnik. Odgovori o
+zaposlenima nikad ne nose `pinHash`, `pinLookup` ni `passwordHash`.
 `POST /mcp-keys` sam upisuje audit bez ključa jer globalni interceptor čuva odgovor u `audit_logs.after`.
 Pozivalac mora biti prijavljena osoba (sesija), ne gost i ne terminal.
 

@@ -16,7 +16,6 @@ import {
   ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -34,7 +33,7 @@ import {
   VerifyManagerPinDto,
   VerifyPinDto,
 } from './auth.dto';
-import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { RejectApiKey, SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AllowKdsTerminal, RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
@@ -64,6 +63,15 @@ const NO_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000';
  * `request.tenantId` dolazi iz autentifikovanog tenant zaposlenog, nikad iz
  * URL/body/query parametra.
  */
+/** Credential hashes never leave the API, for any caller (they also end up in audit_logs.after). */
+export function publicEmployee<T extends Record<string, any>>(row: T) {
+  const { pinHash, pinLookup, passwordHash, ...rest } = row;
+  void pinHash;
+  void pinLookup;
+  void passwordHash;
+  return rest;
+}
+
 @ApiTags('employees')
 @Controller('employees')
 @RequireModule('identity')
@@ -80,19 +88,23 @@ export class EmployeeController {
     private readonly configService: ConfigService
   ) {}
 
+  @RejectApiKey() // a new employee with a PIN and a role is access that outlives the key
   @Post()
   @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Create an employee' })
   @ApiResponse({ status: 201, description: 'Employee created' })
   async create(@Body() data: CreateEmployeeDto, @Req() request: any) {
-    return this.employeeService.create({ ...data, tenantId: request.tenantId });
+    return publicEmployee(
+      await this.employeeService.create({ ...data, tenantId: request.tenantId })
+    );
   }
 
   @Get()
   @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: "List employees for the caller's tenant" })
   async findAll(@Req() request: any, @Query('activeOnly') activeOnly?: string) {
-    return this.employeeService.findByTenant(request.tenantId, activeOnly === 'true');
+    const rows = await this.employeeService.findByTenant(request.tenantId, activeOnly === 'true');
+    return rows.map(publicEmployee);
   }
 
   @Get(':id')
@@ -103,14 +115,18 @@ export class EmployeeController {
     description: "Employee not found (or does not belong to the caller's tenant)",
   })
   async findById(@Param('id') id: string, @Req() request: any) {
-    return this.employeeService.findById(id, request.tenantId);
+    return publicEmployee(await this.employeeService.findById(id, request.tenantId));
   }
 
   @Put(':id')
   @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Update employee' })
   async update(@Param('id') id: string, @Body() data: UpdateEmployeeDto, @Req() request: any) {
-    return this.employeeService.update(id, data, request.tenantId);
+    // Re-activating an employee brings back a login; an automation key may deactivate, not revive.
+    if (request.authMethod === 'mcp' && data.isActive === true) {
+      throw new ForbiddenException('Automation keys cannot reactivate employees');
+    }
+    return publicEmployee(await this.employeeService.update(id, data, request.tenantId));
   }
 
   @RejectApiKey() // setting a PIN would hand out a login that survives revoking the key
@@ -156,6 +172,7 @@ export class EmployeeController {
     await this.employeeService.delete(id, request.tenantId);
   }
 
+  @RejectApiKey() // roles decide what a login can do; only a person changes them
   @Post(':id/roles')
   @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Assign a role to an employee' })
@@ -164,6 +181,7 @@ export class EmployeeController {
     return { assigned: true };
   }
 
+  @RejectApiKey()
   @Delete(':id/roles/:roleId')
   @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Revoke a role from an employee' })

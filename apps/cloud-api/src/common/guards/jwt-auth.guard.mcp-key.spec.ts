@@ -101,9 +101,14 @@ describe('JwtAuthGuard with an automation key', () => {
   });
 
   it('a cookie never becomes a key (CSRF stays tied to cookie sessions)', async () => {
-    const { guard, mcpKeys } = make(
-      principal,
-      jest.fn(() => null)
+    // The session cookie itself holds an mk_ string and no Authorization header is sent.
+    const mcpKeys = { authenticate: jest.fn(async () => principal) };
+    const guard = new JwtAuthGuard(
+      new Reflector(),
+      { verifyAccessToken: jest.fn(() => null) } as any,
+      { recordAuthFailure: jest.fn() } as any,
+      { readTenant: jest.fn(() => KEY) } as any,
+      mcpKeys as any
     );
     const r: any = { method: 'POST', headers: {} };
     await expect(guard.canActivate(ctx(Routes.prototype.open, r))).rejects.toBeInstanceOf(

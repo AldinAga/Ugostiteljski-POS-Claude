@@ -1,0 +1,111 @@
+import { ForbiddenException } from '@nestjs/common';
+import { REJECT_API_KEY_KEY } from './jwt-auth.decorator';
+import { ApprovalController } from '../../modules/auth/approval.controller';
+import { AuthController } from '../../modules/auth/auth.controller';
+import { EmployeeController, publicEmployee } from '../../modules/auth/employee.controller';
+import { McpKeyController } from '../../modules/auth/mcp-key.controller';
+import { RoleController } from '../../modules/auth/role.controller';
+import { DeliverySettingsController } from '../../modules/delivery/delivery-settings.controller';
+import { DeviceController } from '../../modules/devices/device.controller';
+import { KdsController } from '../../modules/kds/kds.controller';
+import { NotificationsController } from '../../modules/notifications/notifications.controller';
+import { OnboardingController } from '../../modules/onboarding/onboarding.controller';
+import { TableController } from '../../modules/tenant/table.controller';
+
+/**
+ * An automation key (mk_) must never create access that outlives the key, mint a login, or read
+ * a secret. Each route below is one such path; deleting its @RejectApiKey() must fail this file.
+ */
+const REFUSED: Array<[string, any, string[]]> = [
+  ['employees', EmployeeController, ['create', 'setPin', 'assignRole', 'revokeRole']],
+  ['roles', RoleController, ['create', 'update', 'assignPermission', 'revokePermission']],
+  ['auth', AuthController, ['issueWsTicket', 'issueGatewayAssertion']],
+  ['approval', ApprovalController, ['issue']],
+  ['delivery settings', DeliverySettingsController, ['upsert']],
+  [
+    'notifications',
+    NotificationsController,
+    ['createWebhookEndpoint', 'updateWebhookEndpoint', 'registerPushToken'],
+  ],
+  ['tables', TableController, ['getQrToken']],
+  ['onboarding', OnboardingController, ['setOwnerPin']],
+  ['mcp keys (whole controller)', McpKeyController, []],
+];
+
+describe('routes an automation key must be refused on', () => {
+  it.each(REFUSED.filter(([, , m]) => m.length))('%s', (_name, ctrl, methods) => {
+    for (const m of methods) {
+      expect(typeof ctrl.prototype[m]).toBe('function');
+      expect([m, Reflect.getMetadata(REJECT_API_KEY_KEY, ctrl.prototype[m])]).toEqual([m, true]);
+    }
+  });
+
+  it('key management is refused as a whole controller', () => {
+    expect(Reflect.getMetadata(REJECT_API_KEY_KEY, McpKeyController)).toBe(true);
+  });
+
+  it('device enrolment and approval are refused', () => {
+    for (const m of ['claimGateway', 'generatePairingCode', 'approveTerminalRequest']) {
+      const found = typeof (DeviceController.prototype as any)[m] === 'function';
+      expect([
+        m,
+        found && Reflect.getMetadata(REJECT_API_KEY_KEY, (DeviceController.prototype as any)[m]),
+      ]).toEqual([m, true]);
+    }
+  });
+});
+
+describe('employee responses', () => {
+  it('never carry credential hashes', () => {
+    const row = { id: 'e1', firstName: 'A', pinHash: 'h1', pinLookup: 'l1', passwordHash: 'h2' };
+    expect(publicEmployee(row)).toEqual({ id: 'e1', firstName: 'A' });
+  });
+
+  it('list, get, create and update return no hashes', async () => {
+    const row = { id: 'e1', pinHash: 'h1', pinLookup: 'l1', passwordHash: 'h2', isActive: true };
+    const svc = {
+      create: jest.fn(async () => row),
+      findByTenant: jest.fn(async () => [row]),
+      findById: jest.fn(async () => row),
+      update: jest.fn(async () => row),
+    };
+    const c = new (EmployeeController as any)(svc, ...Array(8).fill({}));
+    const req = { tenantId: 't1', employeeId: 'o1' };
+    const outs = [
+      await c.create({} as any, req),
+      ...(await c.findAll(req)),
+      await c.findById('e1', req),
+      await c.update('e1', {} as any, req),
+    ];
+    for (const o of outs) expect(Object.keys(o)).toEqual(['id', 'isActive']);
+  });
+
+  it('a key may deactivate an employee but not reactivate one', async () => {
+    const svc = { update: jest.fn(async () => ({ id: 'e1' })) };
+    const c = new (EmployeeController as any)(svc, ...Array(8).fill({}));
+    const req = { tenantId: 't1', employeeId: 'o1', authMethod: 'mcp' };
+    await expect(c.update('e1', { isActive: true } as any, req)).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(svc.update).not.toHaveBeenCalled();
+    await expect(c.update('e1', { isActive: false } as any, req)).resolves.toBeDefined();
+    // A signed-in person may still reactivate.
+    await expect(
+      c.update('e1', { isActive: true } as any, { tenantId: 't1', authMethod: 'bearer' })
+    ).resolves.toBeDefined();
+  });
+});
+
+describe('KDS board', () => {
+  it('is read-only for an automation key, so a read raises no alert', () => {
+    const kds = { getBoard: jest.fn((_p: any) => ({})) };
+    const c = new KdsController(kds as any);
+    const call = (req: any) => {
+      (c as any).getBoard({ stationId: 's' }, req);
+      return kds.getBoard.mock.calls.at(-1)![0].readOnly;
+    };
+    const base = { tenantId: 't1', locationId: 'l1', licence: { state: 'VALID' } };
+    expect(call({ ...base, authMethod: 'mcp' })).toBe(true);
+    expect(call({ ...base, authMethod: 'bearer' })).toBe(false);
+  });
+});
