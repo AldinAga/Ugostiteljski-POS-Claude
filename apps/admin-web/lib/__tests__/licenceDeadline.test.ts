@@ -143,7 +143,7 @@ describe('deadlineFor', () => {
     // menu. The shift is locked: the gateway refuses to open or close it (owner decision).
     const [works, locked] = AFTER.split(' Sve ostalo je zaključano, među ostalim: ');
     expect(works).toBe(
-      'Kad prelazni rok istekne, radi samo: pregled i naplata već otvorenih računa na kasi; ' +
+      'Kad prelazni rok istekne, radi samo: pregled i naplata već otvorenih računa na kasi (gotovina samo ako je smena već otvorena); ' +
         'prikaz i označavanje stavki u kuhinji; ' +
         'pregled jelovnika, stolova i lokacija, uključujući QR meni za goste.'
     );
