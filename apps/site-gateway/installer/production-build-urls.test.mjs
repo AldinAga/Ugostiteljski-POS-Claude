@@ -428,9 +428,22 @@ describe('a staging parent cannot be reached from a production install', () => {
     // What the gateway's decodePin reads, the build reads: a BOM from PowerShell 5, URL-safe base64,
     // line breaks. The .env always gets standard base64 of the JSON text.
     describe('forms of the pin the gateway accepts', () => {
-      const json = JSON.stringify(set([okKey()]));
+      // key_id characters picked so the base64 of this JSON holds '+' and '/' and ends in '=': without
+      // them the URL-safe forms would be the standard form and these cases would prove nothing.
+      const json = JSON.stringify(set([okKey({ key_id: 'root???>>>' })]));
       const standard = Buffer.from(json).toString('base64');
+      const urlSafe = standard.replace(/\+/g, '-').replace(/\//g, '_');
+      const urlSafeUnpadded = urlSafe.replace(/=+$/, '');
       const envPin = (pin) => buildWith(pin).defaults.CENTRAL_ADMIN_ROOT_KEYSET;
+      it('the URL-safe forms differ from the standard one', () => {
+        expect(standard).toMatch(/\+/);
+        expect(standard).toMatch(/\//);
+        expect(standard).toMatch(/=$/);
+        expect(urlSafe).not.toBe(standard);
+        expect(urlSafeUnpadded).not.toBe(urlSafe);
+        expect(urlSafe).not.toMatch(/[+/]/);
+      });
+
       it.each([
         ['plain JSON', json],
         ['standard base64', standard],
@@ -439,11 +452,8 @@ describe('a staging parent cannot be reached from a production install', () => {
           'base64 with line breaks and a padded end',
           standard.replace(/(.{20})/g, '$1\r\n') + '\r\n',
         ],
-        ['URL-safe base64', standard.replace(/\+/g, '-').replace(/\//g, '_')],
-        [
-          'URL-safe base64 without padding',
-          standard.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
-        ],
+        ['URL-safe base64', urlSafe],
+        ['URL-safe base64 without padding', urlSafeUnpadded],
       ])('%s builds and the .env gets standard base64 of the JSON', (_name, pin) => {
         expect(envPin(pin)).toBe(standard);
         // The gateway reads back exactly the set that was checked.
