@@ -59,13 +59,33 @@ export function warningLevel(days: number | null): WarningLevel {
   return 'none';
 }
 
-/** dd.mm.gggg. in UTC, so the date does not depend on the phone's time zone. */
+/** 01:00 UTC on the last Sunday of the month: when EU summer time starts (March) and ends (October). */
+function lastSundayAt01Utc(year: number, month: number): number {
+  const lastDay = new Date(Date.UTC(year, month + 1, 0));
+  return Date.UTC(year, month, lastDay.getUTCDate() - lastDay.getUTCDay(), 1);
+}
+
+/**
+ * Europe/Belgrade's offset from UTC in ms: +1 h in winter, +2 h from the last Sunday of March to
+ * the last Sunday of October. Worked out by hand because Hermes may lack the ICU data for
+ * `timeZone` (see freshness.ts); the licence is the shop's, so its dates follow the shop's day.
+ */
+function belgradeOffsetMs(at: Date): number {
+  const t = at.getTime();
+  const year = at.getUTCFullYear();
+  const summer = t >= lastSundayAt01Utc(year, 2) && t < lastSundayAt01Utc(year, 9);
+  return (summer ? 2 : 1) * 3_600_000;
+}
+
+/** dd.mm.gggg. in Europe/Belgrade, whatever time zone the phone is set to. */
 export function formatDay(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
+  // Shift to Belgrade wall-clock time, then read it with the UTC getters.
+  const local = new Date(d.getTime() + belgradeOffsetMs(d));
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}.`;
+  return `${p(local.getUTCDate())}.${p(local.getUTCMonth() + 1)}.${local.getUTCFullYear()}.`;
 }
 
 export type BannerTone = 'notice' | 'urgent' | 'critical' | 'expired';
