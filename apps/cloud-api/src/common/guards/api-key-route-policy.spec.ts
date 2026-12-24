@@ -112,6 +112,30 @@ describe('employee responses', () => {
   });
 });
 
+describe('DELETE /employees/:id', () => {
+  const build = () => {
+    const svc = { delete: jest.fn(async () => undefined) };
+    const rbac = { isOwner: jest.fn(async (_t: string, id: string) => id === 'owner-1') };
+    const others = Array(8).fill({});
+    others[5] = rbac; // constructor slot of RbacService
+    return { svc, c: new (EmployeeController as any)(svc, ...others) };
+  };
+
+  it('a key cannot deactivate an owner, and the service is never reached', async () => {
+    const { svc, c } = build();
+    const req = { tenantId: 't1', employeeId: 'o1', authMethod: 'mcp' };
+    await expect(c.delete('owner-1', req)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(svc.delete).not.toHaveBeenCalled();
+  });
+
+  it('a key may still deactivate a non-owner, and a person may deactivate anyone', async () => {
+    const { svc, c } = build();
+    await c.delete('e1', { tenantId: 't1', authMethod: 'mcp' });
+    await c.delete('owner-1', { tenantId: 't1', authMethod: 'bearer' });
+    expect(svc.delete).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('push tokens', () => {
   it('an automation key never sees the token itself', async () => {
     const rows = [{ id: 'p1', platform: 'web', token: 'SECRET-PUSH-TOKEN' }];

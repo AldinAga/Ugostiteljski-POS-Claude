@@ -177,6 +177,10 @@ export class EmployeeController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Deactivate employee' })
   async delete(@Param('id') id: string, @Req() request: any) {
+    // Deactivating is the same as PUT isActive:false: a key must not switch an owner off.
+    if (request.authMethod === 'mcp' && (await this.rbac.isOwner(request.tenantId, id))) {
+      throw new ForbiddenException('Automation keys cannot change or deactivate an owner');
+    }
     await this.employeeService.delete(id, request.tenantId);
   }
 
