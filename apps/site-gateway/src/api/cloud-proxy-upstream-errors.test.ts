@@ -37,6 +37,8 @@ describe('forwarded call while the cloud cannot be reached', () => {
 
   /** Runs against the proxy scope, before the forward, so a test can make the forward fail with a given error. */
   let failBeforeForward: Error | undefined;
+  /** The method and timeout the proxy passed to reply-from, one entry per forwarded call. */
+  let forwarded: Array<{ method: string; timeout: number | undefined }>;
 
   async function boot(
     cloudApiUrl: string,
@@ -53,8 +55,14 @@ describe('forwarded call while the cloud cannot be reached', () => {
     till = { 'x-device-id': 'pos-1', 'x-device-credential': credential };
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
-    app.addHook('preHandler', async () => {
+    app.addHook('preHandler', async (request, reply) => {
       if (failBeforeForward) throw failBeforeForward;
+      // Records what the proxy hands to reply-from for this call, then forwards as usual.
+      const realFrom = (reply as any).from.bind(reply);
+      (reply as any).from = (url: string, opts: { timeout?: number }) => {
+        forwarded.push({ method: request.method, timeout: opts?.timeout });
+        return realFrom(url, opts);
+      };
     });
     await registerCloudProxy(app, {
       cloudApiUrl,
@@ -81,6 +89,7 @@ describe('forwarded call while the cloud cannot be reached', () => {
   beforeEach(() => {
     closers = [];
     failBeforeForward = undefined;
+    forwarded = [];
   });
 
   afterEach(async () => {
@@ -267,6 +276,69 @@ describe('forwarded call while the cloud cannot be reached', () => {
     await boot(await hangingCloud(50), { cloudReadTimeoutMs: 1000, cloudWriteTimeoutMs: 1000 });
     expect((await getOrders()).statusCode).toBe(200);
     expect((await verifyPin()).statusCode).toBe(200);
+  });
+
+  // The production path: registerCloudProxy gets no timeout options at all. The values are read from
+  // what the proxy hands to reply-from, so the test does not wait 20 s for a real timeout. Deleting
+  // the `??` fallbacks in registerCloudProxy leaves `undefined` here, which is undici's five minutes.
+  it('without options every method is forwarded with the default read or write timeout', async () => {
+    await boot(await refusedUrl());
+    const call = (method: string) =>
+      fetch(`${gatewayOrigin}/api/backend/orders`, {
+        method,
+        headers: { origin: gatewayOrigin, 'content-type': 'application/json', ...till },
+        ...(['GET', 'HEAD'].includes(method) ? {} : { body: '{}' }),
+      }).then((r) => r.text());
+    const methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
+    for (const method of methods) await call(method);
+    expect(forwarded).toEqual([
+      { method: 'GET', timeout: DEFAULT_CLOUD_READ_TIMEOUT_MS },
+      { method: 'HEAD', timeout: DEFAULT_CLOUD_READ_TIMEOUT_MS },
+      { method: 'POST', timeout: DEFAULT_CLOUD_WRITE_TIMEOUT_MS },
+      { method: 'PUT', timeout: DEFAULT_CLOUD_WRITE_TIMEOUT_MS },
+      { method: 'PATCH', timeout: DEFAULT_CLOUD_WRITE_TIMEOUT_MS },
+      { method: 'DELETE', timeout: DEFAULT_CLOUD_WRITE_TIMEOUT_MS },
+    ]);
+  });
+
+  it('options override the defaults, per direction', async () => {
+    await boot(await refusedUrl(), { cloudReadTimeoutMs: 1234, cloudWriteTimeoutMs: 5678 });
+    await getOrders();
+    await verifyPin();
+    expect(forwarded.map((f) => f.timeout)).toEqual([1234, 5678]);
+  });
+
+  // The timeout of reply-from is undici's headers and body timeout. After the headers, the body timeout
+  // is an idle limit: a cloud that stalls is cut, but by then the 200 is on the wire, so the till gets
+  // a cut-off body and not a 504. (A cloud that keeps dripping bytes is never cut by it; the till's own
+  // 30 s is the limit there. Not tested: it would take the full client timeout.)
+  it('a cloud that sends headers and then stalls is cut off within the limit, as a broken body', async () => {
+    const sockets = new Set<net.Socket>();
+    const server = http.createServer((req, res) => {
+      req.resume();
+      res.setHeader('content-type', 'application/json');
+      res.setHeader('content-length', '1000');
+      res.flushHeaders();
+      res.write('{"part":');
+    });
+    server.on('connection', (s) => sockets.add(s));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    closers.push(async () => {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((r) => server.close(() => r()));
+    });
+    await boot(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, {
+      cloudReadTimeoutMs: 400,
+      cloudWriteTimeoutMs: 400,
+    });
+    const started = Date.now();
+    const res = await fetch(`${gatewayOrigin}/api/backend/orders`, {
+      headers: { origin: gatewayOrigin, ...till },
+      signal: AbortSignal.timeout(6000),
+    });
+    expect(res.status).toBe(200);
+    await expect(res.text()).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(3500);
   });
 
   it('the defaults end the wait before the till gives up on its own after 30 s', () => {
