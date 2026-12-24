@@ -13,6 +13,8 @@ import { PinAttemptLimiter } from './pin-attempt-limiter';
 import { ApprovalController } from './approval.controller';
 import { RoleController } from './role.controller';
 import { EmployeeController } from './employee.controller';
+import { McpKeyService } from './mcp-key.service';
+import { McpKeyController } from './mcp-key.controller';
 import { PermissionGuard } from '../../common/guards/permission.guard';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
 import { AuthTokenService } from './auth-token.service';
@@ -111,8 +113,10 @@ if (
     Ed25519Service,
     EmployeeAssertionService,
     OwnerActivationService,
+    McpKeyService,
   ],
   controllers: [
+    McpKeyController,
     AuthController,
     OwnerActivationController,
     LoginDiscoveryController,
@@ -128,6 +132,7 @@ if (
     PermissionGuard,
     PasswordHasherService,
     AuthTokenService,
+    McpKeyService,
     WsTicketStore,
     // SyncService verifies the assertion carried back in offline void events.
     EmployeeAssertionService,

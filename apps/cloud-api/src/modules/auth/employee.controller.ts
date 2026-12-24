@@ -16,6 +16,7 @@ import {
   ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -112,6 +113,7 @@ export class EmployeeController {
     return this.employeeService.update(id, data, request.tenantId);
   }
 
+  @RejectApiKey() // setting a PIN would hand out a login that survives revoking the key
   @Put(':id/pin')
   @RequirePermission('tenancy.users.manage')
   @Header('Cache-Control', 'no-store')

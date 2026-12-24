@@ -12,6 +12,7 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
+import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -80,6 +81,7 @@ export class DeviceController {
     };
   }
 
+  @RejectApiKey() // enrolling a device is lasting access that outlives the key
   @Post('gateway-claims')
   @RequirePermission('settings.manage')
   // GatewayClaimService writes the one audit entry, naming the user; the interceptor would add an
@@ -125,6 +127,7 @@ export class DeviceController {
     return this.gatewayClaims.status(body.announceId, body.secret);
   }
 
+  @RejectApiKey()
   @Post('pairing-codes')
   @RequirePermission('settings.manage')
   // The response carries the plain code, which the interceptor would store in audit_logs.after;
@@ -277,6 +280,7 @@ export class DeviceController {
     return this.deviceService.listTerminalRequests(request.tenantId, locationId ?? '');
   }
 
+  @RejectApiKey()
   @Post('terminal-requests/:id/approve')
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Approve a waiting till or kitchen screen' })
