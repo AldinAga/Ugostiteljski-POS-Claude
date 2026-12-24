@@ -355,8 +355,6 @@ describe('offline kitchen, phase 3: station list and recall', () => {
     it.each([
       ['not yet sent', null],
       ['held', 'held:licence'],
-      ['refused', 'rejected:order_cancelled'],
-      ['dead-lettered', 'dead_lettered:max_attempts'],
     ])(
       'the cloud is up but the ready of this item is %s: 409, the recall would overtake it',
       async (_n, result) => {
@@ -365,6 +363,25 @@ describe('offline kitchen, phase 3: station list and recall', () => {
         const res = await recall();
         expect(res.statusCode).toBe(409);
         expect(res.json().code).toBe('KDS_RECALL_NEEDS_CLOUD');
+        expect(recallPatches).toBe(0);
+        expect(localRow()).toMatchObject({ status: 'ready' });
+      }
+    );
+
+    it.each([
+      ['refused', 'rejected:order_cancelled'],
+      ['dead-lettered', 'dead_lettered:max_attempts'],
+    ])(
+      'the ready of this item is %s: 409 KDS_RECALL_NOT_APPLICABLE, the cloud never had it, waiting for the link would never help',
+      async (_n, result) => {
+        seedLocalItem('ready');
+        seedBump(result);
+        const res = await recall();
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({
+          code: 'KDS_RECALL_NOT_APPLICABLE',
+          message: 'Stavka nije potvrđena u oblaku.',
+        });
         expect(recallPatches).toBe(0);
         expect(localRow()).toMatchObject({ status: 'ready' });
       }

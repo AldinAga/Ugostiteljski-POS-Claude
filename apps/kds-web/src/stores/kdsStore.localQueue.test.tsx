@@ -4,7 +4,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   BUMP_UNKNOWN_NOTICE_MS,
   QUEUED_BUMP_HOLD_MS,
+  RECALL_FAILED_MESSAGE,
+  RECALL_NOT_APPLICABLE_MESSAGE,
   RECALL_NOTICE_MS,
+  RECALL_UNKNOWN_MESSAGE,
   useKDSStore,
 } from '@/stores/kdsStore';
 import { clearBoardCaches } from '@/utils/clearBoardCaches';
@@ -497,6 +500,77 @@ describe('recall 409 KDS_RECALL_NEEDS_CLOUD (the gateway will not undo a ready i
     now.mockReturnValue(7_000_000 + RECALL_NOTICE_MS);
     renderStation();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+});
+
+describe('recall that fails otherwise (T-025): the cook is told, never left guessing', () => {
+  const recall = vi.mocked(boardApi.recall);
+
+  beforeEach(() => {
+    recall.mockReset();
+    useKDSStore.setState({
+      recallFailedNotice: null,
+      recallNeedsCloudAt: null,
+      boardRefreshSeq: 0,
+    } as never);
+  });
+
+  it('504 KDS_RECALL_RESULT_UNKNOWN: says the result is unknown and asks for one board read', async () => {
+    recall.mockRejectedValue({
+      response: { status: 504, data: { code: 'KDS_RECALL_RESULT_UNKNOWN' } },
+    });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    const st = useKDSStore.getState();
+    expect(st.recallFailedNotice?.text).toBe(RECALL_UNKNOWN_MESSAGE);
+    expect(st.boardRefreshSeq).toBe(1);
+    expect(st.licenceLocked).toBeNull();
+    expect(st.bumpingIds).toEqual([]);
+  });
+
+  it('another 409 (the cloud says no): a plain failure notice', async () => {
+    recall.mockRejectedValue({ response: { status: 409, data: { code: 'SOMETHING_ELSE' } } });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_FAILED_MESSAGE);
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('409 KDS_RECALL_NOT_APPLICABLE: says the cloud never confirmed the item', async () => {
+    recall.mockRejectedValue({
+      response: { status: 409, data: { code: 'KDS_RECALL_NOT_APPLICABLE' } },
+    });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_NOT_APPLICABLE_MESSAGE);
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('no answer at all: the same plain failure notice', async () => {
+    recall.mockRejectedValue(new Error('Network Error'));
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_FAILED_MESSAGE);
+  });
+
+  it('a licence lock shows the lock, not this notice', async () => {
+    recall.mockRejectedValue({ response: { status: 402, data: { code: 'KDS_LICENCE_LOCKED' } } });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice).toBeNull();
+  });
+
+  it('a successful recall clears an old notice; the notice is read politely and lets go', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(9_000_000);
+    recall.mockRejectedValue(new Error('Network Error'));
+    await useKDSStore.getState().recallItem('o1', 'i1');
+
+    const { unmount } = renderStation();
+    expect(screen.getByText(RECALL_FAILED_MESSAGE).closest('[aria-live="polite"]')).not.toBeNull();
+    unmount();
+    now.mockReturnValue(9_000_000 + RECALL_NOTICE_MS);
+    const second = renderStation();
+    expect(screen.queryByText(RECALL_FAILED_MESSAGE)).not.toBeInTheDocument();
+    second.unmount();
+
+    recall.mockResolvedValue({});
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice).toBeNull();
   });
 });
 

@@ -738,6 +738,10 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       if (!verdict.allow) return reply.status(verdict.status).send(verdict.body);
 
       if (deps.service.hasUndeliveredBump(kds, itemId)) return needsCloud(reply);
+      // The cloud refused (or never got) this ready: no link will ever make the recall possible.
+      if (deps.service.hasRefusedBump(kds, itemId)) {
+        return refuse(reply, 409, 'KDS_RECALL_NOT_APPLICABLE', 'Stavka nije potvrđena u oblaku.');
+      }
       if (selectorOf(kds).source() === 'local') return needsCloud(reply);
 
       let answer: CloudBoardAnswer;

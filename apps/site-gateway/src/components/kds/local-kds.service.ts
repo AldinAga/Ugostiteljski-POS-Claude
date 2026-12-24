@@ -1108,17 +1108,35 @@ export class LocalKdsService {
   }
 
   /**
-   * True while a kitchen tap on this item has not been answered by the cloud (queued, held, refused
-   * or dead-lettered). A recall sent to the cloud then would overtake the `ready` still waiting in
-   * the queue, so the cloud would see the recall before the finish it undoes.
+   * True while a kitchen tap on this item is still waiting for the cloud (queued or held). A recall
+   * sent to the cloud then would overtake the `ready` still in the queue, so the cloud would see the
+   * recall before the finish it undoes. Waiting for the link does help here.
    */
   hasUndeliveredBump(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, itemId: string): boolean {
+    return this.hasBumpWhere(scope, itemId, `sync_result IS NULL OR sync_result LIKE 'held:%'`);
+  }
+
+  /**
+   * True when the cloud will never have this item's `ready` (it refused, or the outbox gave up).
+   * Waiting for the link would never make a recall possible, so the screen must not promise it.
+   */
+  hasRefusedBump(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, itemId: string): boolean {
+    return this.hasBumpWhere(
+      scope,
+      itemId,
+      `sync_result LIKE 'rejected:%' OR sync_result LIKE 'dead_lettered:%'`
+    );
+  }
+
+  private hasBumpWhere(
+    scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
+    itemId: string,
+    condition: string
+  ): boolean {
     const row = this.db
       .prepare(
         `SELECT 1 FROM kds_bump_log
-         WHERE tenant_id = ? AND location_id = ? AND item_id = ?
-           AND (sync_result IS NULL OR sync_result LIKE 'held:%'
-                OR sync_result LIKE 'rejected:%' OR sync_result LIKE 'dead_lettered:%')
+         WHERE tenant_id = ? AND location_id = ? AND item_id = ? AND (${condition})
          LIMIT 1`
       )
       .get(scope.tenantId, scope.locationId, itemId);
