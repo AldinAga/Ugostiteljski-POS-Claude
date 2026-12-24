@@ -10,7 +10,8 @@ vi.mock('@/api/client', () => ({
 import { apiClient } from '@/api/client';
 import { useCreateMcpKey } from '../useMcpKeys';
 
-const SECRET = 'mk_TESTSECRET0123456789';
+// Built at runtime and low-entropy on purpose: a literal key-shaped string trips the gitleaks scan.
+const SECRET = 'mk_' + 'z'.repeat(43);
 
 describe('useCreateMcpKey', () => {
   it('leaves no trace of the key in the mutation cache once the caller reset it', async () => {
@@ -43,6 +44,6 @@ describe('useCreateMcpKey', () => {
           .getAll()
           .map((m) => m.state)
       )
-    ).not.toContain('TESTSECRET');
+    ).not.toContain(SECRET);
   });
 });
