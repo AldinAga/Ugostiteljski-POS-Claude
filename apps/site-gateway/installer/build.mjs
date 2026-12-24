@@ -86,10 +86,13 @@ function httpUrl(env, name) {
 // line must be one line, so JSON is base64-encoded and anything that is neither is refused here.
 function rootKeyset(raw) {
   const value = raw.trim();
+  // A key set, not just JSON: `{}`, `null`, `[]` or a number parse fine and would ship a gateway
+  // that locks itself (root_keyset_invalid) on the first start. It needs at least one key, in
+  // payload.keys or top-level keys, the two places parseRootKeySet reads.
   const parses = (text) => {
     try {
-      JSON.parse(text);
-      return true;
+      const set = JSON.parse(text);
+      return [set?.payload?.keys, set?.keys].some((keys) => Array.isArray(keys) && keys.length > 0);
     } catch {
       return false;
     }
@@ -97,7 +100,9 @@ function rootKeyset(raw) {
   if (parses(value)) return Buffer.from(value).toString('base64');
   if (/^[A-Za-z0-9+/=\s]+$/.test(value) && parses(Buffer.from(value, 'base64').toString('utf8')))
     return value.replace(/\s/g, '');
-  throw new Error('UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is neither JSON nor base64 of JSON');
+  throw new Error(
+    'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is neither a key set as JSON nor base64 of one (it needs at least one key)'
+  );
 }
 
 /**
@@ -149,6 +154,14 @@ export function readInputs(env) {
     // production host: a build for another parent must pin that parent's own key set, and a staging
     // build never gets this one, so staging cannot be mistaken for production or the reverse.
     defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(PRODUCTION_ROOT_KEYSET);
+  }
+  // A production till without the licence trust root would install locked. Staging builds may go
+  // without (they only get the warning below), a production build may not.
+  if (production && !defaults.CENTRAL_ADMIN_ROOT_KEYSET) {
+    throw new Error(
+      'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is required in a production build for this address: ' +
+        'pin the key set of the Centralni admin it talks to (GET /v1/keys)'
+    );
   }
   if (!defaults.CENTRAL_ADMIN_URL) {
     missing.push(

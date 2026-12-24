@@ -261,6 +261,12 @@ describe('a staging parent cannot be reached from a production install', () => {
       active_until: null,
     });
     expect(inputs.missing.join('\n')).not.toMatch(/ROOT_KEYSET/);
+    // Exact dates, written out: a pin issued or active at another time is another set.
+    const raw = JSON.parse(
+      Buffer.from(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET, 'base64').toString('utf8')
+    );
+    expect(raw.issued_at).toBe('2026-12-24T00:43:00.403Z');
+    expect(raw.keys[0].active_from).toBe('2026-12-24T00:43:00.403Z');
     // The wizard's .env gets exactly that pin.
     const env = parseEnv(
       mergeEnv('', inputs.defaults, {
@@ -275,6 +281,9 @@ describe('a staging parent cannot be reached from a production install', () => {
 
   it('the default production pin is not a published test key', () => {
     const { defaults } = readInputs({ ...base, UGPOS_CENTRAL_ADMIN_URL: PROD_URL });
+    // Defined first: holdsPublicTestKey(undefined) is false too, so without this a deleted default
+    // branch would leave this test green.
+    expect(typeof defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBe('string');
     expect(holdsPublicTestKey(defaults.CENTRAL_ADMIN_ROOT_KEYSET)).toBe(false);
     // 32 bytes of Ed25519 key, base64url.
     expect(Buffer.from(PRODUCTION_PUBLIC_KEY, 'base64url')).toHaveLength(32);
@@ -292,15 +301,48 @@ describe('a staging parent cannot be reached from a production install', () => {
     );
   });
 
-  it('another parent gets no production pin: it must pin its own key set', () => {
+  it('a production build for another parent must bring its own pin, it does not just warn', () => {
+    const other = { ...base, UGPOS_CENTRAL_ADMIN_URL: 'https://admin.customer-parent.com' };
+    expect(() => readInputs(other)).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is required/);
+    const pin = JSON.stringify(double.rootKeySetEnvelope());
+    const inputs = readInputs({ ...other, UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: pin });
+    expect(parseRootKeySet(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET, now())).toEqual(
+      double.rootKeySet()
+    );
+  });
+
+  it('a staging build without a pin still builds and only warns', () => {
     const inputs = readInputs({
       ...base,
+      UGPOS_BUILD_ENV: 'staging',
       UGPOS_CENTRAL_ADMIN_URL: 'https://admin.customer-parent.com',
     });
     expect(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBeUndefined();
     expect(inputs.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
   });
 
+  // JSON that is not a key set parses, so it used to be accepted and shipped a gateway that locks itself.
+  it.each([
+    ['an empty object', '{}'],
+    ['null', 'null'],
+    ['an array', '[]'],
+    ['a number', '5'],
+    ['a set with no keys', '{"issued_at":"2026-12-24T00:00:00Z","keys":[]}'],
+    ['a signed set with no keys', '{"payload":{"keys":[]}}'],
+    ['base64 of an empty object', Buffer.from('{}').toString('base64')],
+    ['base64 of null', Buffer.from('null').toString('base64')],
+  ])('a pin that is %s fails the build, production and staging alike', (_name, pin) => {
+    for (const buildEnv of ['production', 'staging']) {
+      expect(() =>
+        readInputs({
+          ...base,
+          UGPOS_BUILD_ENV: buildEnv,
+          UGPOS_CENTRAL_ADMIN_URL: PROD_URL,
+          UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: pin,
+        })
+      ).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
+    }
+  });
   it('a staging build never gets the production pin, whatever its address', () => {
     for (const url of [STAGING_LAN_URL, STAGING_HTTPS_URL, PROD_URL]) {
       const inputs = readInputs({
