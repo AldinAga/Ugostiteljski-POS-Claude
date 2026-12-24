@@ -16,12 +16,14 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateAreaDto, UpdateAreaDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowApiKey } from '../../common/guards/jwt-auth.decorator';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 
 @ApiTags('areas')
 @Controller('areas')
 @RequireModule('tenancy')
+@AllowApiKey()
 export class AreaController {
   constructor(private readonly areaService: AreaService) {}
 

@@ -10,6 +10,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { AllowApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { tenantOf } from '../../common/tenant/tenant-of';
 import { RosterService } from './shift-roster.service';
@@ -18,6 +19,7 @@ import { CreateRosterEntryDto, ListRosterEntriesDto } from './shift.dto';
 
 @ApiTags('raspored')
 @Controller('roster')
+@AllowApiKey()
 export class ShiftRosterController {
   constructor(
     private readonly rosterService: RosterService,

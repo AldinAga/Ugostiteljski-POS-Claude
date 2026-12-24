@@ -12,6 +12,7 @@ import {
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowApiKey } from '../../common/guards/jwt-auth.decorator';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
@@ -262,6 +263,7 @@ export class PaymentController {
   }
 
   // Discounts
+  @AllowApiKey() // the only payments route a key may call: a discount on an order
   @Post('discounts')
   @RequirePermission('orders.discount')
   @ApiOperation({ summary: 'Aplikuj popust' })

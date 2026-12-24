@@ -80,6 +80,15 @@ export const SENSITIVE_FIELD_NAMES: ReadonlySet<string> = new Set([
   'devicecredential',
   'xdevicecredential',
   'credentialhash',
+  'pinlookup',
+  'keyhash',
+  // Signed statements the gateway or a till accepts as proof of who someone is
+  'assertion',
+  'employeeassertion',
+  'gatewayassertion',
+  'approvalassertion',
+  'ticket',
+  'wsticket',
   // Tokens
   'token',
   'accesstoken',

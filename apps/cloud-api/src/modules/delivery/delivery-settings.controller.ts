@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Put, Req } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { tenantOf } from '../../common/tenant/tenant-of';
@@ -28,6 +29,7 @@ export class DeliverySettingsController {
     return this.deliverySettingsService.list(tenantOf(request));
   }
 
+  @RejectApiKey() // writes platform credentials and the webhook secret
   @Put()
   @RequirePermission('settings.manage')
   @ApiOperation({

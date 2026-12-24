@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Body,
   Controller,
   Get,
@@ -17,6 +18,21 @@ import { SetTenantModuleLocalDisableDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AuditAction } from '../audit/audit.decorator';
+import { AllowApiKey } from '../../common/guards/jwt-auth.decorator';
+
+/**
+ * Modules an automation key may never switch off. The first four mirror CORE_MODULES in
+ * @pos/module-registry (the restaurant can never run without them); fiscalization and audit are
+ * legal and accountability records a key must not be able to silence.
+ */
+export const KEY_PROTECTED_MODULE_KEYS: ReadonlySet<string> = new Set([
+  'identity',
+  'tenancy',
+  'modules',
+  'subscription',
+  'fiscalization',
+  'audit',
+]);
 
 /**
  * `/modules/:moduleKey` — the tenant's OWN admin voluntarily disabling (or
@@ -69,6 +85,7 @@ export class TenantModuleController {
     });
   }
 
+  @AllowApiKey() // non-core modules only: the core check is in the handler
   @Patch(':moduleKey')
   @AuditAction('modules.local_toggle', 'modules')
   @RequirePermission('tenancy.modules.manage')
@@ -83,6 +100,10 @@ export class TenantModuleController {
     @Req() request: any
   ) {
     if (!getModule(moduleKey)) throw new NotFoundException('Nepoznat modul.');
+    // Switching a core module off locks the restaurant out and nobody could switch it back on.
+    if (request.authMethod === 'mcp' && KEY_PROTECTED_MODULE_KEYS.has(moduleKey)) {
+      throw new ForbiddenException('Automation keys cannot change core, fiscal or audit modules');
+    }
     return this.tenantModuleService.setLocalDisable(this.tenantOf(request), moduleKey as any, {
       enabled: patch.enabled,
       setBy: request.employeeId,

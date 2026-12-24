@@ -29,6 +29,7 @@ import {
 
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowApiKey, RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
@@ -72,12 +73,14 @@ function assertImageFile(file?: {
 @ApiTags('catalog')
 @Controller('catalog')
 @RequireModule('catalog')
+@AllowApiKey() // menu, categories, products, modifiers, price lists; tax profiles opt out below
 export class CatalogController {
   constructor(
     private readonly catalogService: CatalogService,
     private readonly objectStorage: ObjectStorageService
   ) {}
 
+  @RejectApiKey() // tax rates are a fiscal setting; only a person changes them
   @Post('tax-profiles')
   @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Create a tax profile for the authenticated tenant' })

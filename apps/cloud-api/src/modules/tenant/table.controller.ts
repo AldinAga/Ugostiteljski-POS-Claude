@@ -17,6 +17,7 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTableDto, UpdateTableDto, UpdateTableStatusDto } from './tenant.dto';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
+import { AllowApiKey, RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { GuestQrTokenService } from '../../common/guest-qr-token.service';
@@ -24,6 +25,7 @@ import { GuestQrTokenService } from '../../common/guest-qr-token.service';
 @ApiTags('tables')
 @Controller('tables')
 @RequireModule('tenancy')
+@AllowApiKey()
 export class TableController {
   constructor(
     private readonly tableService: TableService,
@@ -70,6 +72,7 @@ export class TableController {
   // Confirms the table belongs to the caller's own tenant before signing anything for it --
   // the token itself only ever encodes the id (see GuestQrTokenService), but a staff member
   // must not be able to print a working QR code for a table that isn't theirs.
+  @RejectApiKey() // the token never expires, so a key must not be able to mint one
   @Get(':id/qr-token')
   @RequirePermission('pos.tables.manage')
   @ApiOperation({ summary: "Get the signed QR token for printing this table's guest-order code" })
