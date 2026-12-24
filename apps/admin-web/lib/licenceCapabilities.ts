@@ -25,9 +25,13 @@ const ALL_WORKS: Capability[] = [
   { works: true, text: 'Kasa, kuhinja i administracija rade u okviru uključenih modula i limita.' },
 ];
 
+// The server route is @AllowLapsedLicence, but the locked gateway refuses to open or close a shift
+// (owner decision 2026-12-23), so the user cannot do it and the text must not promise it.
+const SHIFT_LOCKED = 'Otvaranje i zatvaranje smene na kasi.';
+
 const EXPIRED_GENUINE: Capability[] = [
   { works: true, text: 'Pregled i naplata već otvorenih računa na kasi.' },
-  { works: true, text: 'Otvaranje i zatvaranje smene i presek smene na kasi.' },
+  { works: false, text: SHIFT_LOCKED },
   { works: true, text: 'Prikaz i označavanje stavki u kuhinji.' },
   { works: true, text: 'Pregled jelovnika, stolova i lokacija, uključujući QR meni za goste.' },
   { works: false, text: 'Nove porudžbine i dodavanje stavki.' },
@@ -37,7 +41,7 @@ const EXPIRED_GENUINE: Capability[] = [
 
 const BLOCKED: Capability[] = [
   { works: true, text: 'Pregled i naplata već otvorenih računa na kasi.' },
-  { works: true, text: 'Otvaranje i zatvaranje smene i presek smene na kasi.' },
+  { works: false, text: SHIFT_LOCKED },
   { works: false, text: 'Kuhinja i prikaz porudžbina u kuhinji.' },
   { works: false, text: 'Nove porudžbine i dodavanje stavki.' },
   { works: false, text: 'Izmene jelovnika, cena i podešavanja.' },
