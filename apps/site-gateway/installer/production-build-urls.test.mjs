@@ -17,7 +17,7 @@ import { LicenceClient } from '../src/licensing/licence-client.ts';
 import { LicenceManager, parseRootKeySet } from '../src/licensing/licence-manager.ts';
 import { LicenceStore } from '../src/licensing/licence-store.ts';
 import { ParentDouble } from '../src/test-support/parent-double.ts';
-import { holdsPublicTestKey } from '../src/installer/test-trust-root.js';
+import { decodePin, holdsPublicTestKey } from '../src/installer/test-trust-root.js';
 import { installerDefaultsJson, isccArgs, readInputs } from './build.mjs';
 
 // docs/deploy/produkcija-ald1n.md: Centralni Admin is admin.<domain>; staging is *.stg.<domain>
@@ -343,6 +343,126 @@ describe('a staging parent cannot be reached from a production install', () => {
       ).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
     }
   });
+  // The structural rules of parseRootKeySet: a pin the gateway refuses must stop the build, not the till.
+  describe('a pin the gateway would refuse', () => {
+    const okKey = (over = {}) => ({
+      key_id: 'root-1',
+      public_key: Buffer.alloc(32, 7).toString('base64url'),
+      active_from: '2026-12-01T00:00:00Z',
+      active_until: null,
+      ...over,
+    });
+    const set = (keys, issued_at = '2026-12-01T00:00:00Z') => ({ issued_at, keys });
+    // The key under test beside an open one, so the 'no key is open' rule cannot be what refuses the set.
+    const withOpenKey = (over) => set([okKey(), okKey({ key_id: 'root-2', ...over })]);
+    // The last of the 43 characters of a 32-byte key carries two spare bits that must be zero. Setting
+    // one reads as the same 32 bytes in Buffer, but the SDK's fromBase64Url (0.9.2) refuses text that
+    // does not re-encode to itself, so the till would stay locked.
+    const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const CANONICAL = Buffer.alloc(32, 7).toString('base64url');
+    const NON_CANONICAL = CANONICAL.slice(0, -1) + ALPHABET[ALPHABET.indexOf(CANONICAL.at(-1)) + 1];
+    const buildWith = (pin, buildEnv = 'production') =>
+      readInputs({
+        ...base,
+        UGPOS_BUILD_ENV: buildEnv,
+        UGPOS_CENTRAL_ADMIN_URL: PROD_URL,
+        UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: typeof pin === 'string' ? pin : JSON.stringify(pin),
+      });
+
+    it('control: a well-formed set builds, in both shapes', () => {
+      expect(() => buildWith(set([okKey()]))).not.toThrow();
+      expect(() => buildWith({ payload: { type: 'keyset', ...set([okKey()]) } })).not.toThrow();
+    });
+
+    it.each([
+      [
+        'a 31-byte public_key',
+        set([okKey({ public_key: Buffer.alloc(31, 7).toString('base64url') })]),
+      ],
+      [
+        'a 33-byte public_key',
+        set([okKey({ public_key: Buffer.alloc(33, 7).toString('base64url') })]),
+      ],
+      [
+        'a public_key with characters outside base64url',
+        set([okKey({ public_key: '+'.repeat(43) })]),
+      ],
+      ['a short placeholder public_key', set([okKey({ public_key: 'b' })])],
+      ['no key_id', set([okKey({ key_id: undefined })])],
+      ['no public_key', set([okKey({ public_key: undefined })])],
+      ['no issued_at', { keys: [okKey()] }],
+      ['an issued_at that is not an ISO UTC time', set([okKey()], 'yesterday')],
+      ['an issued_at with a UTC offset instead of Z', set([okKey()], '2026-12-01T00:00:00+01:00')],
+      ['no active_from', set([okKey({ active_from: undefined })])],
+      ['an active_from that is not a time', set([okKey({ active_from: 'soon' })])],
+      ['an active_until before active_from', withOpenKey({ active_until: '2026-11-01T00:00:00Z' })],
+      ['an active_until that is not a time', withOpenKey({ active_until: 'later' })],
+      ['an active_until without a Z', withOpenKey({ active_until: '2027-12-01T00:00:00' })],
+      [
+        'a public_key that is not canonical base64url (spare bits set)',
+        set([okKey({ public_key: NON_CANONICAL })]),
+      ],
+      ['no key left open', set([okKey({ active_until: '2027-12-01T00:00:00Z' })])],
+      ['two keys with one key_id', set([okKey(), okKey()])],
+      [
+        'a signed set with a short public_key',
+        { payload: { type: 'keyset', ...set([okKey({ public_key: 'b' })]) } },
+      ],
+    ])('refuses %s, production and staging alike', (_name, pin) => {
+      for (const buildEnv of ['production', 'staging']) {
+        expect(() => buildWith(pin, buildEnv)).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
+        // Also as base64, the form the .env carries.
+        expect(() =>
+          buildWith(Buffer.from(JSON.stringify(pin)).toString('base64'), buildEnv)
+        ).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
+      }
+    });
+
+    it('the non-canonical key is the same 32 bytes to Buffer, so only the canonical check refuses it', () => {
+      expect(NON_CANONICAL).not.toBe(CANONICAL);
+      expect(
+        Buffer.from(NON_CANONICAL, 'base64url').equals(Buffer.from(CANONICAL, 'base64url'))
+      ).toBe(true);
+    });
+
+    // What the gateway's decodePin reads, the build reads: a BOM from PowerShell 5, URL-safe base64,
+    // line breaks. The .env always gets standard base64 of the JSON text.
+    describe('forms of the pin the gateway accepts', () => {
+      const json = JSON.stringify(set([okKey()]));
+      const standard = Buffer.from(json).toString('base64');
+      const envPin = (pin) => buildWith(pin).defaults.CENTRAL_ADMIN_ROOT_KEYSET;
+      it.each([
+        ['plain JSON', json],
+        ['standard base64', standard],
+        ['base64 with a BOM before the JSON', Buffer.from('\uFEFF' + json).toString('base64')],
+        [
+          'base64 with line breaks and a padded end',
+          standard.replace(/(.{20})/g, '$1\r\n') + '\r\n',
+        ],
+        ['URL-safe base64', standard.replace(/\+/g, '-').replace(/\//g, '_')],
+        [
+          'URL-safe base64 without padding',
+          standard.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+        ],
+      ])('%s builds and the .env gets standard base64 of the JSON', (_name, pin) => {
+        expect(envPin(pin)).toBe(standard);
+        // The gateway reads back exactly the set that was checked.
+        expect(decodePin(envPin(pin))).toEqual(JSON.parse(json));
+      });
+    });
+
+    it('never puts the pin or a key in the message', () => {
+      const secretish = 'sig-do-not-print-this-id';
+      try {
+        buildWith(set([okKey({ key_id: secretish, public_key: 'short' })]));
+        expect.unreachable();
+      } catch (e) {
+        expect(String(e.message)).not.toContain(secretish);
+        expect(String(e.message)).not.toContain('short');
+      }
+    });
+  });
+
   it('a staging build never gets the production pin, whatever its address', () => {
     for (const url of [STAGING_LAN_URL, STAGING_HTTPS_URL, PROD_URL]) {
       const inputs = readInputs({
