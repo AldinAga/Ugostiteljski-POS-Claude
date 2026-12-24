@@ -343,6 +343,82 @@ describe('a staging parent cannot be reached from a production install', () => {
       ).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
     }
   });
+  // The structural rules of parseRootKeySet: a pin the gateway refuses must stop the build, not the till.
+  describe('a pin the gateway would refuse', () => {
+    const okKey = (over = {}) => ({
+      key_id: 'root-1',
+      public_key: Buffer.alloc(32, 7).toString('base64url'),
+      active_from: '2026-12-01T00:00:00Z',
+      active_until: null,
+      ...over,
+    });
+    const set = (keys, issued_at = '2026-12-01T00:00:00Z') => ({ issued_at, keys });
+    const buildWith = (pin, buildEnv = 'production') =>
+      readInputs({
+        ...base,
+        UGPOS_BUILD_ENV: buildEnv,
+        UGPOS_CENTRAL_ADMIN_URL: PROD_URL,
+        UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: typeof pin === 'string' ? pin : JSON.stringify(pin),
+      });
+
+    it('control: a well-formed set builds, in both shapes', () => {
+      expect(() => buildWith(set([okKey()]))).not.toThrow();
+      expect(() => buildWith({ payload: { type: 'keyset', ...set([okKey()]) } })).not.toThrow();
+    });
+
+    it.each([
+      [
+        'a 31-byte public_key',
+        set([okKey({ public_key: Buffer.alloc(31, 7).toString('base64url') })]),
+      ],
+      [
+        'a 33-byte public_key',
+        set([okKey({ public_key: Buffer.alloc(33, 7).toString('base64url') })]),
+      ],
+      [
+        'a public_key with characters outside base64url',
+        set([okKey({ public_key: '+'.repeat(43) })]),
+      ],
+      ['a short placeholder public_key', set([okKey({ public_key: 'b' })])],
+      ['no key_id', set([okKey({ key_id: undefined })])],
+      ['no public_key', set([okKey({ public_key: undefined })])],
+      ['no issued_at', { keys: [okKey()] }],
+      ['an issued_at that is not an ISO UTC time', set([okKey()], 'yesterday')],
+      ['an issued_at with a UTC offset instead of Z', set([okKey()], '2026-12-01T00:00:00+01:00')],
+      ['no active_from', set([okKey({ active_from: undefined })])],
+      ['an active_from that is not a time', set([okKey({ active_from: 'soon' })])],
+      [
+        'an active_until before active_from',
+        set([okKey({ active_until: '2026-11-01T00:00:00Z' })]),
+      ],
+      ['no key left open', set([okKey({ active_until: '2027-12-01T00:00:00Z' })])],
+      ['two keys with one key_id', set([okKey(), okKey()])],
+      [
+        'a signed set with a short public_key',
+        { payload: { type: 'keyset', ...set([okKey({ public_key: 'b' })]) } },
+      ],
+    ])('refuses %s, production and staging alike', (_name, pin) => {
+      for (const buildEnv of ['production', 'staging']) {
+        expect(() => buildWith(pin, buildEnv)).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
+        // Also as base64, the form the .env carries.
+        expect(() =>
+          buildWith(Buffer.from(JSON.stringify(pin)).toString('base64'), buildEnv)
+        ).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
+      }
+    });
+
+    it('never puts the pin or a key in the message', () => {
+      const secretish = 'sig-do-not-print-this-id';
+      try {
+        buildWith(set([okKey({ key_id: secretish, public_key: 'short' })]));
+        expect.unreachable();
+      } catch (e) {
+        expect(String(e.message)).not.toContain(secretish);
+        expect(String(e.message)).not.toContain('short');
+      }
+    });
+  });
+
   it('a staging build never gets the production pin, whatever its address', () => {
     for (const url of [STAGING_LAN_URL, STAGING_HTTPS_URL, PROD_URL]) {
       const inputs = readInputs({

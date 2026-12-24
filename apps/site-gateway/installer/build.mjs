@@ -82,17 +82,55 @@ function httpUrl(env, name) {
   return value.replace(/\/+$/, '');
 }
 
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+const isIsoUtc = (v) => typeof v === 'string' && ISO_UTC.test(v) && !Number.isNaN(Date.parse(v));
+
+/**
+ * The structural checks of parseRootKeySet (licensing/licence-manager.ts) on a decoded pin, so a pin
+ * the gateway would refuse stops the build instead of the till. Same two shapes: a signed set reads
+ * payload.issued_at and payload.keys, a bare one the top level. Not checked here: the signature (it
+ * needs the SDK) and "issued_at more than 24 h ahead" (that depends on the clock of the day).
+ * @returns {string | null} what is wrong, never a key or key id, or null
+ */
+export function keySetProblem(set) {
+  const signed = set?.payload?.type === 'keyset';
+  const source = signed ? set.payload : set;
+  if (typeof source?.issued_at !== 'string' || !Array.isArray(source?.keys))
+    return 'it has no issued_at and keys';
+  if (!isIsoUtc(source.issued_at)) return 'issued_at is not an ISO UTC time';
+  if (source.keys.length === 0) return 'it has no keys';
+  const ids = new Set();
+  for (const k of source.keys) {
+    if (typeof k?.key_id !== 'string' || typeof k?.public_key !== 'string')
+      return 'a key has no key_id or public_key';
+    if (ids.has(k.key_id)) return 'two keys share a key_id';
+    ids.add(k.key_id);
+    // base64url of exactly 32 bytes (an Ed25519 public key): 43 characters, no padding.
+    if (
+      !/^[A-Za-z0-9_-]+$/.test(k.public_key) ||
+      Buffer.from(k.public_key, 'base64url').length !== 32
+    )
+      return 'a public_key is not base64url of 32 bytes';
+    if (!isIsoUtc(k.active_from)) return 'a key has no valid active_from';
+    if (k.active_until !== null) {
+      if (!isIsoUtc(k.active_until) || Date.parse(k.active_from) > Date.parse(k.active_until))
+        return 'a key has an invalid active_until';
+    }
+  }
+  if (!source.keys.some((k) => k.active_until === null))
+    return 'no key is open (active_until null)';
+  return null;
+}
+
 // The gateway reads CENTRAL_ADMIN_ROOT_KEYSET as JSON or base64 of it (config/index.ts); the .env
 // line must be one line, so JSON is base64-encoded and anything that is neither is refused here.
 function rootKeyset(raw) {
   const value = raw.trim();
-  // A key set, not just JSON: `{}`, `null`, `[]` or a number parse fine and would ship a gateway
-  // that locks itself (root_keyset_invalid) on the first start. It needs at least one key, in
-  // payload.keys or top-level keys, the two places parseRootKeySet reads.
+  // A key set the gateway will accept, not just JSON: `{}`, `null` or a key of the wrong length
+  // parse fine and would ship a gateway that locks itself (root_keyset_invalid) on first start.
   const parses = (text) => {
     try {
-      const set = JSON.parse(text);
-      return [set?.payload?.keys, set?.keys].some((keys) => Array.isArray(keys) && keys.length > 0);
+      return keySetProblem(JSON.parse(text)) === null;
     } catch {
       return false;
     }

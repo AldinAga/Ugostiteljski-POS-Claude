@@ -45,6 +45,19 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+// A key set the gateway accepts (parseRootKeySet): 43-character base64url public key = 32 bytes.
+const VALID_KEYSET = JSON.stringify({
+  issued_at: '2026-12-01T00:00:00Z',
+  keys: [
+    {
+      key_id: 'root-1',
+      public_key: Buffer.alloc(32, 7).toString('base64url'),
+      active_from: '2026-12-01T00:00:00Z',
+      active_until: null,
+    },
+  ],
+});
+
 const required = {
   UGPOS_CLOUD_API_URL: 'http://cloud.test:13000',
   UGPOS_ADMIN_WEB_URL: 'http://admin.test:13001/',
@@ -65,7 +78,7 @@ describe('readInputs', () => {
   });
 
   it('base64-encodes the root keyset and never emits CENTRAL_ADMIN_ALLOW_INSECURE', () => {
-    const keyset = '{"keys":[{"kid":"a","x":"b"}]}';
+    const keyset = VALID_KEYSET;
     const inputs = readInputs({
       ...required,
       UGPOS_CENTRAL_ADMIN_URL: 'http://central.test',
@@ -103,7 +116,7 @@ describe('readInputs', () => {
 
     const withoutUrl = readInputs({
       ...required,
-      UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: '{"keys":[{"kid":"a"}]}',
+      UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: VALID_KEYSET,
     });
     expect(withoutUrl.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_URL/);
     expect(withoutUrl.missing.join('\n')).not.toMatch(/UGPOS_CENTRAL_ADMIN_URL \/ UGPOS/);
