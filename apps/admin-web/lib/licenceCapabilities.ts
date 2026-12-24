@@ -27,10 +27,13 @@ const ALL_WORKS: Capability[] = [
 
 // The server route is @AllowLapsedLicence, but the locked gateway refuses to open or close a shift
 // (owner decision 2026-12-23), so the user cannot do it and the text must not promise it.
+// Same meaning as on the till: without a shift opened earlier, cash is refused and only card works.
+const TILL_OPEN =
+  'Pregled i naplata već otvorenih računa na kasi (gotovina samo ako je smena već otvorena).';
 const SHIFT_LOCKED = 'Otvaranje i zatvaranje smene na kasi.';
 
 const EXPIRED_GENUINE: Capability[] = [
-  { works: true, text: 'Pregled i naplata već otvorenih računa na kasi.' },
+  { works: true, text: TILL_OPEN },
   { works: false, text: SHIFT_LOCKED },
   { works: true, text: 'Prikaz i označavanje stavki u kuhinji.' },
   { works: true, text: 'Pregled jelovnika, stolova i lokacija, uključujući QR meni za goste.' },
@@ -40,7 +43,7 @@ const EXPIRED_GENUINE: Capability[] = [
 ];
 
 const BLOCKED: Capability[] = [
-  { works: true, text: 'Pregled i naplata već otvorenih računa na kasi.' },
+  { works: true, text: TILL_OPEN },
   { works: false, text: SHIFT_LOCKED },
   { works: false, text: 'Kuhinja i prikaz porudžbina u kuhinji.' },
   { works: false, text: 'Nove porudžbine i dodavanje stavki.' },
