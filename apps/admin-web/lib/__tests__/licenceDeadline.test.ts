@@ -139,16 +139,16 @@ describe('deadlineFor', () => {
   });
 
   it('the lock sentence is built from the "Šta radi, a šta ne" list and covers everything else', () => {
-    // What works is every @AllowLapsedLicence family in cloud-api: open bills and payment, the
-    // shift (open, close, summary), the kitchen, and menu/table/location reads with the QR menu.
+    // What works is open bills and payment, the kitchen, and menu/table/location reads with the QR
+    // menu. The shift is locked: the gateway refuses to open or close it (owner decision).
     const [works, locked] = AFTER.split(' Sve ostalo je zaključano, među ostalim: ');
     expect(works).toBe(
       'Kad prelazni rok istekne, radi samo: pregled i naplata već otvorenih računa na kasi; ' +
-        'otvaranje i zatvaranje smene i presek smene na kasi; prikaz i označavanje stavki u kuhinji; ' +
+        'prikaz i označavanje stavki u kuhinji; ' +
         'pregled jelovnika, stolova i lokacija, uključujući QR meni za goste.'
     );
     expect(locked).toBe(
-      'nove porudžbine i dodavanje stavki; izmene jelovnika, cena i podešavanja; izveštaji, analitika, magacin i osoblje.'
+      'otvaranje i zatvaranje smene na kasi; nove porudžbine i dodavanje stavki; izmene jelovnika, cena i podešavanja; izveštaji, analitika, magacin i osoblje.'
     );
   });
 

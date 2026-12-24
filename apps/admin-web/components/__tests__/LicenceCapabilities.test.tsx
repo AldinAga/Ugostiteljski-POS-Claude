@@ -13,7 +13,7 @@ describe('LicenceCapabilities', () => {
     expect(items).toHaveLength(6);
     expect(items[5].textContent).toMatch(/^Ne radi: Izveštaji/);
     expect(items[0].textContent).toMatch(/^Radi: Pregled i naplata/);
-    expect(items[1].textContent).toMatch(/^Radi: Otvaranje i zatvaranje smene/);
+    expect(items[1].textContent).toMatch(/^Ne radi: Otvaranje i zatvaranje smene/);
     expect(items[2].textContent).toMatch(/^Ne radi: Kuhinja/);
     expect(screen.getByRole('heading', { name: 'Šta radi, a šta ne' })).toBeTruthy();
   });

@@ -8,7 +8,8 @@ const lines = (s: LicenceStatus) =>
   capabilitiesFor(s).map((c) => `${c.works ? 'DA' : 'NE'} ${c.text}`);
 
 const TILL = 'DA Pregled i naplata već otvorenih računa na kasi.';
-const SHIFT = 'DA Otvaranje i zatvaranje smene i presek smene na kasi.';
+// The locked gateway refuses to open or close a shift, so this must read "NE" (owner decision).
+const SHIFT = 'NE Otvaranje i zatvaranje smene na kasi.';
 const MENU = 'DA Pregled jelovnika, stolova i lokacija, uključujući QR meni za goste.';
 const KDS_OK = 'DA Prikaz i označavanje stavki u kuhinji.';
 const KDS_NO = 'NE Kuhinja i prikaz porudžbina u kuhinji.';
