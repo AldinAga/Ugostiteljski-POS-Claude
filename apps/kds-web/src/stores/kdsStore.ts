@@ -80,6 +80,8 @@ interface KDSState {
   bumpOutcomeUnknownAt: number | null;
   /** Kada je recall odbijen jer traži vezu (409 KDS_RECALL_NEEDS_CLOUD): za kratku napomenu, null = nema je. */
   recallNeedsCloudAt: number | null;
+  /** Recall koji nije uspeo iz bilo kog drugog razloga (504 bez ishoda, drugi 409, mreža): kratka napomena. */
+  recallFailedNotice: { text: string; at: number } | null;
 
   setStation: (station: {
     id: string;
@@ -192,6 +194,17 @@ function bumpResultUnknown(err: unknown): boolean {
 export const RECALL_NOTICE_MS = 5_000;
 export const RECALL_NEEDS_CLOUD_MESSAGE = 'Vraćanje stavke radi kad se veza vrati.';
 
+export const RECALL_UNKNOWN_MESSAGE =
+  'Nije poznato da li je promena primljena. Osvežite tablu pa proverite stavku.';
+export const RECALL_FAILED_MESSAGE = 'Vraćanje stavke nije uspelo.';
+
+/** The gateway forwarded the recall and got no answer: the cloud may have applied it (not idempotent). */
+function recallResultUnknown(err: unknown): boolean {
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 504 && res.data?.code === 'KDS_RECALL_RESULT_UNKNOWN';
+}
+
 /** The gateway never undoes a ready item itself: offline, or with a bump not yet delivered, it refuses. */
 function recallNeedsCloud(err: unknown): boolean {
   const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
@@ -232,6 +245,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   mirrorEmpty: false,
   bumpOutcomeUnknownAt: null,
   recallNeedsCloudAt: null,
+  recallFailedNotice: null,
 
   setStation: (station) =>
     set((s) => ({
@@ -546,9 +560,18 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
         delete queuedBumps[itemId];
         return { queuedBumps };
       });
-      set({ recallNeedsCloudAt: null });
+      set({ recallNeedsCloudAt: null, recallFailedNotice: null });
       get().recheckLicenceIfLocked();
     } catch (err) {
+      if (recallResultUnknown(err)) {
+        // Not a refusal: the cloud may have undone it. No retry from here; one board read decides.
+        logger.warn('Ishod recall-a nije poznat, osvežavamo tablu', { itemId, orderId });
+        set((s) => ({
+          boardRefreshSeq: s.boardRefreshSeq + 1,
+          recallFailedNotice: { text: RECALL_UNKNOWN_MESSAGE, at: Date.now() },
+        }));
+        return;
+      }
       if (recallNeedsCloud(err)) {
         // Not an error and not a lock: the item stays as it is; a short notice says why.
         logger.warn('Recall čeka vezu sa oblakom', { itemId, orderId });
@@ -558,6 +581,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       logger.error('Recall stavke nije uspio', { itemId, orderId, err });
       const lock = licenceLockOf(err);
       if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
+      // A lock has its own screen; every other failure used to end in silence.
+      else set({ recallFailedNotice: { text: RECALL_FAILED_MESSAGE, at: Date.now() } });
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }

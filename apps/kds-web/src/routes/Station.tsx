@@ -43,6 +43,7 @@ export function Station() {
   const licenceLocked = useKDSStore((s) => s.licenceLocked);
   const bumpOutcomeUnknownAt = useKDSStore((s) => s.bumpOutcomeUnknownAt);
   const recallNeedsCloudAt = useKDSStore((s) => s.recallNeedsCloudAt);
+  const recallFailedNotice = useKDSStore((s) => s.recallFailedNotice);
   // When the server's elapsed times were taken: the live sync, or the saved snapshot after a restart.
   const elapsedBase = lastUpdatedAt ?? cachedAt;
 
@@ -176,6 +177,9 @@ export function Station() {
             : ''}
           {recallNeedsCloudAt !== null && now - recallNeedsCloudAt < RECALL_NOTICE_MS
             ? RECALL_NEEDS_CLOUD_MESSAGE
+            : ''}
+          {recallFailedNotice && now - recallFailedNotice.at < RECALL_NOTICE_MS
+            ? recallFailedNotice.text
             : ''}
         </span>
         {/* After a reload the browser blocks sound until a tap; new orders would arrive silently.
