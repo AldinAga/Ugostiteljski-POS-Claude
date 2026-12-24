@@ -7,6 +7,7 @@ import { getActiveTenantId } from '@/utils/tenant';
 import { formatMinor } from '@/utils/money';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import {
   issueFiscalInvoice,
   getFiscalComplianceMode,
@@ -53,6 +54,9 @@ export function PaymentPage() {
     adopt: adoptCashSession,
   } = useOpenCashSession(locationId);
   const [openShiftDialog, setOpenShiftDialog] = useState(false);
+  // Under a licence lock the gateway refuses opening a shift (423, owner decision), so the
+  // button would only lead to a refusal; the notice below says how the till works instead.
+  const licenceLock = useLicenceLockStore((s) => s.lock);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastChangeMinor, setLastChangeMinor] = useState<number | null>(null);
@@ -606,7 +610,9 @@ export function PaymentPage() {
                   <span>
                     {cashSession.status === 'unknown'
                       ? cashSession.reason
-                      : 'Nema otvorene smene — otvorite kasu'}
+                      : licenceLock
+                        ? 'Licenca je zaključana: gotovina radi samo ako je smena već otvorena, kartica radi.'
+                        : 'Nema otvorene smene — otvorite kasu'}
                   </span>
                   <div className="cash-blocked__actions">
                     <TouchButton variant="secondary" size="md" onClick={retryCashSession}>
@@ -615,7 +621,7 @@ export function PaymentPage() {
                     {/* Only when the cloud said no shift is open. After a FAILED lookup a
                         shift may well be open already, and opening one there is how a second
                         shift appeared next to the real one. */}
-                    {cashSession.status === 'none' && (
+                    {cashSession.status === 'none' && !licenceLock && (
                       <TouchButton
                         variant="primary"
                         size="md"

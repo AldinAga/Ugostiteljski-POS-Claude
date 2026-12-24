@@ -15,6 +15,7 @@ vi.mock('@/services/print', () => ({ printReceipt }));
 import { PaymentPage } from './PaymentPage';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { __resetCashSessionCacheForTests } from '@/features/payment/useOpenCashSession';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
 
@@ -442,6 +443,26 @@ describe('PaymentPage — several payments on one bill', () => {
         methodType: 'cash',
         cashSessionId: NEW_SESSION,
       });
+    });
+
+    it('does not offer to open a shift while the gateway is licence-locked', async () => {
+      // The gateway refuses opening a shift with 423 under a lock (owner decision), so the
+      // button would only lead to a refusal. Say how the till works instead.
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: { status: 423, data: { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' } },
+      });
+      try {
+        await renderPage();
+
+        expect(
+          [...host.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Otvori smenu')
+        ).toBe(false);
+        expect(host.textContent).toContain('gotovina radi samo ako je smena već otvorena');
+        expect(host.textContent).toContain('kartica radi');
+      } finally {
+        useLicenceLockStore.getState().clear();
+      }
     });
 
     it('defaults the float to 0', async () => {
