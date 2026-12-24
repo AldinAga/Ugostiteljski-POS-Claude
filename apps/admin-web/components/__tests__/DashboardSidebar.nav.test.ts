@@ -31,6 +31,7 @@ const OWNER = [
     'analytics.reports.view',
     'settings.manage',
     'tenancy.modules.manage',
+    'tenancy.roles.manage',
   ]),
 ];
 
@@ -71,6 +72,12 @@ describe('admin-web sidebar gating', () => {
     expect(names(OWNER)).toContain('Licenca');
     expect(names(CASHIER)).not.toContain('Licenca');
     expect(names(['settings.manage'])).not.toContain('Licenca');
+  });
+
+  it('lists MCP ključevi only for tenancy.roles.manage, the key the owner-only routes carry', () => {
+    expect(names(OWNER)).toContain('MCP ključevi');
+    expect(names(CASHIER)).not.toContain('MCP ključevi');
+    expect(names(['settings.manage', 'tenancy.modules.manage'])).not.toContain('MCP ključevi');
   });
 
   it('an employee with no permissions sees only the dashboard', () => {
