@@ -5,6 +5,7 @@ import {
   BUMP_UNKNOWN_NOTICE_MS,
   QUEUED_BUMP_HOLD_MS,
   RECALL_FAILED_MESSAGE,
+  RECALL_NOT_APPLICABLE_MESSAGE,
   RECALL_NOTICE_MS,
   RECALL_UNKNOWN_MESSAGE,
   useKDSStore,
@@ -530,6 +531,15 @@ describe('recall that fails otherwise (T-025): the cook is told, never left gues
     recall.mockRejectedValue({ response: { status: 409, data: { code: 'SOMETHING_ELSE' } } });
     await useKDSStore.getState().recallItem('o1', 'i1');
     expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_FAILED_MESSAGE);
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('409 KDS_RECALL_NOT_APPLICABLE: says the cloud never confirmed the item', async () => {
+    recall.mockRejectedValue({
+      response: { status: 409, data: { code: 'KDS_RECALL_NOT_APPLICABLE' } },
+    });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_NOT_APPLICABLE_MESSAGE);
     expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
   });
 

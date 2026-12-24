@@ -197,6 +197,14 @@ export const RECALL_NEEDS_CLOUD_MESSAGE = 'Vraćanje stavke radi kad se veza vra
 export const RECALL_UNKNOWN_MESSAGE =
   'Nije poznato da li je promena primljena. Osvežite tablu pa proverite stavku.';
 export const RECALL_FAILED_MESSAGE = 'Vraćanje stavke nije uspelo.';
+/** 409 KDS_RECALL_NOT_APPLICABLE: the cloud refused or never received this item's finish. */
+export const RECALL_NOT_APPLICABLE_MESSAGE = 'Stavka nije potvrđena u oblaku.';
+
+function recallNotApplicable(err: unknown): boolean {
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 409 && res.data?.code === 'KDS_RECALL_NOT_APPLICABLE';
+}
 
 /** The gateway forwarded the recall and got no answer: the cloud may have applied it (not idempotent). */
 function recallResultUnknown(err: unknown): boolean {
@@ -582,7 +590,12 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       const lock = licenceLockOf(err);
       if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
       // A lock has its own screen; every other failure used to end in silence.
-      else set({ recallFailedNotice: { text: RECALL_FAILED_MESSAGE, at: Date.now() } });
+      else {
+        const text = recallNotApplicable(err)
+          ? RECALL_NOT_APPLICABLE_MESSAGE
+          : RECALL_FAILED_MESSAGE;
+        set({ recallFailedNotice: { text, at: Date.now() } });
+      }
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }
