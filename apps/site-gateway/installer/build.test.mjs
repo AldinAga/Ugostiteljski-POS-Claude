@@ -101,7 +101,10 @@ describe('readInputs', () => {
     expect(withoutKeyset.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
     expect(withoutKeyset.missing.join('\n')).not.toMatch(/UGPOS_CENTRAL_ADMIN_URL \/ UGPOS/);
 
-    const withoutUrl = readInputs({ ...required, UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: '{"keys":[]}' });
+    const withoutUrl = readInputs({
+      ...required,
+      UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: '{"keys":[{"kid":"a"}]}',
+    });
     expect(withoutUrl.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_URL/);
     expect(withoutUrl.missing.join('\n')).not.toMatch(/UGPOS_CENTRAL_ADMIN_URL \/ UGPOS/);
   });

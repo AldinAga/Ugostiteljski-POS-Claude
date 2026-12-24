@@ -140,8 +140,9 @@ A pin the gateway cannot read is not a start-up error: it stays running and lock
 
 A production build for `https://admin.ald1n.com` that gets no `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET` pins the
 first production root (`installer/production-root-keyset.json`, the public output of `GET /v1/keys`). A
-pin passed explicitly wins, a production build for any other address must bring its own, and a staging
-build never gets this one.
+pin passed explicitly wins, a production build for any other address must bring its own (the build stops
+without one), and a staging build never gets this one and only warns. A pin
+that is not a key set with at least one key (`{}`, `null`, `[]`) stops every build.
 
 The pin is its own root of trust. The signature proves the paste is intact, not that it is
 authentic: whoever writes the pin decides which licences this gateway accepts. The operator
