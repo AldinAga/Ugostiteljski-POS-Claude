@@ -21,7 +21,7 @@ interface CashOutActionProps {
 
 type State =
   | { kind: 'checking' }
-  | { kind: 'recorded' }
+  | { kind: 'recorded'; elsewhere?: true }
   | { kind: 'needed'; error?: string }
   | { kind: 'confirming' }
   | { kind: 'unknown'; reason: string };
@@ -89,9 +89,10 @@ export async function payOutCash(
  *
  * Idempotent: the POST carries a key derived from the storno document id, which the cloud turns
  * into "return the first movement" (unique per tenant), so a lost response or a second tap cannot
- * pay twice. The same key on another shift is refused (409) rather than answered with the first
- * movement, so after a shift change the payout shows as not recorded with the cloud's reason and
- * never as a second payment. The note marker and the re-read of the open shift before every
+ * pay twice. The same key on another shift is refused (409 IDEMPOTENCY_KEY_REUSED) rather than
+ * answered with the first movement; that means the payout already exists on the earlier shift, so
+ * the screen says it is recorded there and tells the cashier not to pay it out of this drawer
+ * again. The note marker and the re-read of the open shift before every
  * offer and post stay as defence in depth: they also find payouts booked before keys existed,
  * and show "recorded" without a POST.
  */
@@ -176,7 +177,7 @@ export function CashOutAction({
           }
           if (alreadyBookedElsewhere(error)) {
             localStorage.setItem(ledgerKey(refundId), 'cash');
-            setState({ kind: 'recorded' });
+            setState({ kind: 'recorded', elsewhere: true });
             return;
           }
           if (outcomeUnknown(error)) {
@@ -216,7 +217,9 @@ export function CashOutAction({
     case 'recorded':
       return (
         <div className="banner banner--success" role="status">
-          Povraćaj novca evidentiran.
+          {state.elsewhere
+            ? 'Isplata za ovaj storno je već upisana, verovatno u ranijoj smeni. Ne dajte novac ponovo iz ove fioke.'
+            : 'Povraćaj novca evidentiran.'}
         </div>
       );
     case 'unknown':

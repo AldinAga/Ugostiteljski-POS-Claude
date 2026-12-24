@@ -298,7 +298,11 @@ describe('a payout whose answer never came has an unknown outcome', () => {
     await mount();
     await click('Isplati gotovinu iz kase');
 
-    expect(host.textContent).toContain('Povraćaj novca evidentiran.');
+    // The cashier must learn that the money was already paid out (maybe on an earlier shift) and
+    // must not hand it over again from this drawer.
+    expect(host.textContent).toContain('Isplata za ovaj storno je već upisana');
+    expect(host.textContent).toContain('ranijoj smeni');
+    expect(host.textContent).toContain('Ne dajte novac ponovo iz ove fioke');
     expect(host.textContent).not.toContain('nije evidentiran');
     expect(button('Isplati gotovinu iz kase')).toBeUndefined();
     expect(localStorage.getItem('pos.fiscal.cashout.r1')).toBe('cash');
