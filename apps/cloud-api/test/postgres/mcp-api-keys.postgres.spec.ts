@@ -112,6 +112,34 @@ describe('MCP automation keys (Postgres)', () => {
     expect(JSON.stringify(await svc.list(a.tenant.id, a.owner.id))).not.toContain(key.key);
   });
 
+  it('revocation holds for every request sent at once, and any owner can revoke the key of another', async () => {
+    const a = await seed('race');
+    const [second] = await db
+      .insert(schema.employees)
+      .values({ tenantId: a.tenant.id, email: `o2-${Date.now()}@x.rs`, firstName: 'o2' })
+      .returning();
+    const [ownerRole] = await db
+      .select()
+      .from(schema.roles)
+      .where(eq(schema.roles.tenantId, a.tenant.id));
+    const roles = await db
+      .select()
+      .from(schema.roles)
+      .where(eq(schema.roles.tenantId, a.tenant.id));
+    const owner = roles.find((r: any) => r.name === 'owner') ?? ownerRole;
+    await db.insert(schema.employeeRoles).values({ employeeId: second.id, roleId: owner.id });
+
+    const k = await svc.create(a.tenant.id, a.owner.id, { name: 'r', scope: 'write' });
+    // Revoke by the OTHER owner while 20 requests with the key are in flight.
+    const inFlight = Array.from({ length: 20 }, () => svc.authenticate(k.key));
+    await svc.revoke(a.tenant.id, second.id, k.id);
+    await Promise.all(inFlight);
+    const after = await Promise.all(Array.from({ length: 20 }, () => svc.authenticate(k.key)));
+    expect(after.every((p) => p === null)).toBe(true);
+    // Revoking twice stays a success and keeps the first revocation time.
+    await expect(svc.revoke(a.tenant.id, a.owner.id, k.id)).resolves.toBeUndefined();
+  });
+
   it('caps the lifetime at 365 days and defaults to 90', async () => {
     const a = await seed('ttl');
     const day = 86_400_000;

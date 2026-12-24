@@ -22,11 +22,11 @@ MCP server (`apps/admin-mcp`) ga prosleđuje kao `Authorization: Bearer mk_...`,
 
 ## 2. Rute za ključeve (`/mcp-keys`, modul `identity`)
 
-| Ruta | Dozvola | Napomena |
-| --- | --- | --- |
+| Ruta                                             | Dozvola                                                               | Napomena                                                        |
+| ------------------------------------------------ | --------------------------------------------------------------------- | --------------------------------------------------------------- |
 | `POST /mcp-keys` `{name, scope, expiresInDays?}` | `tenancy.roles.manage` + zaposleni mora imati sistemsku ulogu `owner` | vraća `{id, key, keyPrefix, scope, expiresAt}`, `key` samo ovde |
-| `GET /mcp-keys` | isto | lista ključeva tenanta, bez heša |
-| `DELETE /mcp-keys/:id` | isto | postavlja `revoked_at`; tuđi tenant 404 |
+| `GET /mcp-keys`                                  | isto                                                                  | lista ključeva tenanta, bez heša                                |
+| `DELETE /mcp-keys/:id`                           | isto                                                                  | postavlja `revoked_at`; tuđi tenant 404                         |
 
 Ključ ne može da pravi, lista ni opoziva ključeve: rute nose `@RejectApiKey()`, a `JwtAuthGuard` ih odbija
 sa 403 kad je pozivalac ključ. Isto važi za rute koje bi ostavile trajan pristup posle opoziva ključa ili falsifikovale odobrenje osobe:

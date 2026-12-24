@@ -108,6 +108,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   notification_preferences: reset(),
   push_tokens: reset(),
   guest_requests: reset(),
+  mcp_api_keys: reset(),
 
   // --- reset, scoped through the parent FK ---
   areas: reset(child('location_id', 'locations')),
@@ -161,6 +162,7 @@ export const DEMO_RESET_DELETE_ORDER: readonly string[] = [
   'notification_events',
   'notification_preferences',
   'push_tokens',
+  'mcp_api_keys',
   'shift_roster_entries',
   'shifts',
   'idempotency_keys',
