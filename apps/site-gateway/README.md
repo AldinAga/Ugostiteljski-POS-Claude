@@ -539,12 +539,18 @@ documentation (command line, `NextButtonClick`, `SuppressibleMsgBox`), not run.
 Without one of the two required values the build refuses to start. A production
 build also refuses to start without the root keyset: for admin.ald1n.com it is
 pinned by default, for any other address `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET` must be
-given, and a pin the gateway would refuse (not a key set, a `public_key` that is not
-base64url of 32 bytes, a missing `issued_at`/`active_from` and so on) stops every build,
-staging too. Other missing optional values, and the root keyset in a staging build,
-are listed in the first build step ("inputs and toolchain cache"), each with a `!`\nprefix. A gateway installed without the root keyset runs, but stays hard-locked (see
-"Licence" above) until `CENTRAL_ADMIN_ROOT_KEYSET` is added to `.env` and the service is
-restarted.
+given. The build reads the pin the way the gateway does (JSON, or base64 of it with
+either alphabet and an optional BOM) and checks its structure: `issued_at` and
+`active_from`/`active_until` as UTC times, unique `key_id`, `public_key` as
+canonical base64url of 32 bytes, at least one open key. Any pin that fails stops
+every build, staging too, and the `.env` always gets it as standard base64. It does
+NOT check the signature of a signed set, nor that `issued_at` is not more than 24 h
+ahead (that depends on the clock when the gateway starts), so a pin can pass the
+build and still lock the gateway (`root_keyset_invalid`). Other missing optional
+values, and the root keyset in a staging build, are listed in the first build step
+("inputs and toolchain cache"), each with a `!` prefix. A gateway installed without
+the root keyset runs, but stays hard-locked (see "Licence" above) until
+`CENTRAL_ADMIN_ROOT_KEYSET` is added to `.env` and the service is restarted.
 `CENTRAL_ADMIN_ALLOW_INSECURE` is never written by the build or the installer.
 
 Runtime defaults such as `CLOUD_API_URL`, `CENTRAL_ADMIN_URL` and the three key

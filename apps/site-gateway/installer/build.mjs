@@ -26,7 +26,7 @@ import AdmZip from 'adm-zip';
 // The address rules are shared with configure.js and Setup: one plain-JS file, so this build runs on
 // Node 20 without type stripping (a test asserts the import chain holds no .ts).
 import { checkCentralAdminUrl, parseBuildEnv } from '../src/installer/central-admin-url.js';
-import { holdsPublicTestKey } from '../src/installer/test-trust-root.js';
+import { holdsPublicTestKey, pinText } from '../src/installer/test-trust-root.js';
 
 const SERVICE_EXE = 'UgostiteljskiPOS-Gateway.exe';
 
@@ -105,12 +105,13 @@ export function keySetProblem(set) {
       return 'a key has no key_id or public_key';
     if (ids.has(k.key_id)) return 'two keys share a key_id';
     ids.add(k.key_id);
-    // base64url of exactly 32 bytes (an Ed25519 public key): 43 characters, no padding.
-    if (
-      !/^[A-Za-z0-9_-]+$/.test(k.public_key) ||
-      Buffer.from(k.public_key, 'base64url').length !== 32
-    )
-      return 'a public_key is not base64url of 32 bytes';
+    // Canonical base64url of exactly 32 bytes (an Ed25519 public key): 43 characters, no padding. The
+    // SDK's fromBase64Url (0.9.2) refuses text that does not re-encode to itself, e.g. a last character
+    // whose spare bits are not zero, although Buffer reads it as the same bytes.
+    if (!/^[A-Za-z0-9_-]+$/.test(k.public_key)) return 'a public_key is not base64url of 32 bytes';
+    const keyBytes = Buffer.from(k.public_key, 'base64url');
+    if (keyBytes.length !== 32 || keyBytes.toString('base64url') !== k.public_key)
+      return 'a public_key is not canonical base64url of 32 bytes';
     if (!isIsoUtc(k.active_from)) return 'a key has no valid active_from';
     if (k.active_until !== null) {
       if (!isIsoUtc(k.active_until) || Date.parse(k.active_from) > Date.parse(k.active_until))
@@ -125,22 +126,21 @@ export function keySetProblem(set) {
 // The gateway reads CENTRAL_ADMIN_ROOT_KEYSET as JSON or base64 of it (config/index.ts); the .env
 // line must be one line, so JSON is base64-encoded and anything that is neither is refused here.
 function rootKeyset(raw) {
-  const value = raw.trim();
+  // The very decoding the gateway applies (decodePin): JSON, or base64 of it, standard or URL-safe,
+  // with a BOM dropped (PowerShell 5 writes one). What it accepts here, it accepts at start-up.
+  const text = pinText(raw);
+  let problem;
+  try {
+    problem = keySetProblem(JSON.parse(text));
+  } catch {
+    throw new Error('UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is neither JSON nor base64 of JSON');
+  }
   // A key set the gateway will accept, not just JSON: `{}`, `null` or a key of the wrong length
   // parse fine and would ship a gateway that locks itself (root_keyset_invalid) on first start.
-  const parses = (text) => {
-    try {
-      return keySetProblem(JSON.parse(text)) === null;
-    } catch {
-      return false;
-    }
-  };
-  if (parses(value)) return Buffer.from(value).toString('base64');
-  if (/^[A-Za-z0-9+/=\s]+$/.test(value) && parses(Buffer.from(value, 'base64').toString('utf8')))
-    return value.replace(/\s/g, '');
-  throw new Error(
-    'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is neither a key set as JSON nor base64 of one (it needs at least one key)'
-  );
+  if (problem)
+    throw new Error(`UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is not a usable key set: ${problem}`);
+  // One line of standard base64 into the .env, whatever form the pin came in.
+  return Buffer.from(text).toString('base64');
 }
 
 /**

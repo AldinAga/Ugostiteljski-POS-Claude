@@ -17,7 +17,7 @@ import { LicenceClient } from '../src/licensing/licence-client.ts';
 import { LicenceManager, parseRootKeySet } from '../src/licensing/licence-manager.ts';
 import { LicenceStore } from '../src/licensing/licence-store.ts';
 import { ParentDouble } from '../src/test-support/parent-double.ts';
-import { holdsPublicTestKey } from '../src/installer/test-trust-root.js';
+import { decodePin, holdsPublicTestKey } from '../src/installer/test-trust-root.js';
 import { installerDefaultsJson, isccArgs, readInputs } from './build.mjs';
 
 // docs/deploy/produkcija-ald1n.md: Centralni Admin is admin.<domain>; staging is *.stg.<domain>
@@ -353,6 +353,14 @@ describe('a staging parent cannot be reached from a production install', () => {
       ...over,
     });
     const set = (keys, issued_at = '2026-12-01T00:00:00Z') => ({ issued_at, keys });
+    // The key under test beside an open one, so the 'no key is open' rule cannot be what refuses the set.
+    const withOpenKey = (over) => set([okKey(), okKey({ key_id: 'root-2', ...over })]);
+    // The last of the 43 characters of a 32-byte key carries two spare bits that must be zero. Setting
+    // one reads as the same 32 bytes in Buffer, but the SDK's fromBase64Url (0.9.2) refuses text that
+    // does not re-encode to itself, so the till would stay locked.
+    const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const CANONICAL = Buffer.alloc(32, 7).toString('base64url');
+    const NON_CANONICAL = CANONICAL.slice(0, -1) + ALPHABET[ALPHABET.indexOf(CANONICAL.at(-1)) + 1];
     const buildWith = (pin, buildEnv = 'production') =>
       readInputs({
         ...base,
@@ -387,9 +395,12 @@ describe('a staging parent cannot be reached from a production install', () => {
       ['an issued_at with a UTC offset instead of Z', set([okKey()], '2026-12-01T00:00:00+01:00')],
       ['no active_from', set([okKey({ active_from: undefined })])],
       ['an active_from that is not a time', set([okKey({ active_from: 'soon' })])],
+      ['an active_until before active_from', withOpenKey({ active_until: '2026-11-01T00:00:00Z' })],
+      ['an active_until that is not a time', withOpenKey({ active_until: 'later' })],
+      ['an active_until without a Z', withOpenKey({ active_until: '2027-12-01T00:00:00' })],
       [
-        'an active_until before active_from',
-        set([okKey({ active_until: '2026-11-01T00:00:00Z' })]),
+        'a public_key that is not canonical base64url (spare bits set)',
+        set([okKey({ public_key: NON_CANONICAL })]),
       ],
       ['no key left open', set([okKey({ active_until: '2027-12-01T00:00:00Z' })])],
       ['two keys with one key_id', set([okKey(), okKey()])],
@@ -405,6 +416,39 @@ describe('a staging parent cannot be reached from a production install', () => {
           buildWith(Buffer.from(JSON.stringify(pin)).toString('base64'), buildEnv)
         ).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET/);
       }
+    });
+
+    it('the non-canonical key is the same 32 bytes to Buffer, so only the canonical check refuses it', () => {
+      expect(NON_CANONICAL).not.toBe(CANONICAL);
+      expect(
+        Buffer.from(NON_CANONICAL, 'base64url').equals(Buffer.from(CANONICAL, 'base64url'))
+      ).toBe(true);
+    });
+
+    // What the gateway's decodePin reads, the build reads: a BOM from PowerShell 5, URL-safe base64,
+    // line breaks. The .env always gets standard base64 of the JSON text.
+    describe('forms of the pin the gateway accepts', () => {
+      const json = JSON.stringify(set([okKey()]));
+      const standard = Buffer.from(json).toString('base64');
+      const envPin = (pin) => buildWith(pin).defaults.CENTRAL_ADMIN_ROOT_KEYSET;
+      it.each([
+        ['plain JSON', json],
+        ['standard base64', standard],
+        ['base64 with a BOM before the JSON', Buffer.from('\uFEFF' + json).toString('base64')],
+        [
+          'base64 with line breaks and a padded end',
+          standard.replace(/(.{20})/g, '$1\r\n') + '\r\n',
+        ],
+        ['URL-safe base64', standard.replace(/\+/g, '-').replace(/\//g, '_')],
+        [
+          'URL-safe base64 without padding',
+          standard.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+        ],
+      ])('%s builds and the .env gets standard base64 of the JSON', (_name, pin) => {
+        expect(envPin(pin)).toBe(standard);
+        // The gateway reads back exactly the set that was checked.
+        expect(decodePin(envPin(pin))).toEqual(JSON.parse(json));
+      });
     });
 
     it('never puts the pin or a key in the message', () => {

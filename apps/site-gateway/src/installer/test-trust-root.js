@@ -25,11 +25,22 @@ const PUBLIC_TEST_KEY_ID = /^test-vector-key/;
  * @returns {any}
  */
 export function decodePin(raw) {
+  return JSON.parse(pinText(raw));
+}
+
+/**
+ * The JSON text of a pin: the pin itself when it starts with '{', otherwise its base64 decoded
+ * (Node's 'base64' also reads the URL-safe alphabet) and trimmed, which drops a BOM. installer/build.mjs
+ * writes this text, re-encoded as standard base64, into the .env so the gateway reads what the build checked.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function pinText(raw) {
   let text = raw.trim();
   if (!text.startsWith('{')) {
     text = Buffer.from(text, 'base64').toString('utf8').trim();
   }
-  return JSON.parse(text);
+  return text;
 }
 
 /** @param {any} k */
