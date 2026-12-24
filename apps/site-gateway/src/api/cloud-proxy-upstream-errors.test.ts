@@ -11,7 +11,7 @@ import {
   registerDeviceAuth,
   sha256Hex,
 } from '../core/device-auth.js';
-import { registerCloudProxy } from './cloud-proxy.js';
+import { registerCloudProxy, upstreamFailureStatus } from './cloud-proxy.js';
 
 /**
  * A till's PIN login (and every other forwarded call) while the cloud cannot be reached. The till
@@ -30,6 +30,9 @@ describe('forwarded call while the cloud cannot be reached', () => {
   let till: Record<string, string>;
   let gatewayOrigin: string;
 
+  /** Runs against the proxy scope, before the forward, so a test can make the forward fail with a given error. */
+  let failBeforeForward: Error | undefined;
+
   async function boot(cloudApiUrl: string) {
     db = new Database(':memory:');
     db.pragma('foreign_keys = ON');
@@ -42,6 +45,9 @@ describe('forwarded call while the cloud cannot be reached', () => {
     till = { 'x-device-id': 'pos-1', 'x-device-credential': credential };
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
+    app.addHook('preHandler', async () => {
+      if (failBeforeForward) throw failBeforeForward;
+    });
     await registerCloudProxy(app, {
       cloudApiUrl,
       deviceId: 'gateway-1',
@@ -65,6 +71,7 @@ describe('forwarded call while the cloud cannot be reached', () => {
 
   beforeEach(() => {
     closers = [];
+    failBeforeForward = undefined;
   });
 
   afterEach(async () => {
@@ -72,6 +79,16 @@ describe('forwarded call while the cloud cannot be reached', () => {
     for (const close of closers) await close();
     db.close();
   });
+
+  // A GET carries no body, so a transport failure reaches reply-from's own onError and not Fastify's
+  // error handler: the other of the two paths the 502/503/504 mapping has to cover.
+  const getOrders = async () => {
+    const res = await fetch(`${gatewayOrigin}/api/backend/orders`, {
+      headers: { origin: gatewayOrigin, ...till },
+    });
+    const body = await res.text();
+    return { statusCode: res.status, body, json: () => JSON.parse(body) };
+  };
 
   /** An address nothing listens on: the connection is refused. */
   async function refusedUrl(): Promise<string> {
@@ -131,5 +148,103 @@ describe('forwarded call while the cloud cannot be reached', () => {
     const res = await verifyPin();
     expect(res.statusCode).toBe(500);
     expect(res.json()).toEqual({ statusCode: 500, message: 'cloud bug' });
+  });
+  it('GET, connection refused: 503 from the onError path, never 500', async () => {
+    await boot(await refusedUrl());
+    const res = await getOrders();
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ error: { code: 'CLOUD_UNREACHABLE' } });
+  });
+
+  it('GET, socket reset: 502 from the onError path, never 500', async () => {
+    const server = http.createServer((req) => req.socket.destroy());
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    closers.push(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    });
+    await boot(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const res = await getOrders();
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toMatchObject({ error: { code: 'CLOUD_UNREACHABLE' } });
+  });
+
+  it('GET, the cloud answers 500 itself: passes through, not turned into 503', async () => {
+    const server = http.createServer((req, res) => {
+      res.statusCode = 500;
+      res.setHeader('content-type', 'application/json');
+      res.end('{"statusCode":500,"message":"cloud bug"}');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    closers.push(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    });
+    await boot(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const res = await getOrders();
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ statusCode: 500, message: 'cloud bug' });
+  });
+
+  // The 504 branch. A hanging cloud cannot be waited for here (the proxy sets no timeout of its own,
+  // so undici's headers timeout of five minutes applies), so the timeout error is raised in the
+  // proxy scope: the same error handler that answers a transport error on a request with a body.
+  it.each([
+    'UND_ERR_HEADERS_TIMEOUT',
+    'UND_ERR_BODY_TIMEOUT',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'ETIMEDOUT',
+  ])('a %s while forwarding answers 504, not 500 and not 503', async (code) => {
+    await boot(await refusedUrl());
+    failBeforeForward = Object.assign(new Error('timed out'), { code });
+    const res = await verifyPin();
+    expect(res.statusCode).toBe(504);
+    expect(res.json()).toMatchObject({ error: { code: 'CLOUD_UNREACHABLE' } });
+    expect(res.body).not.toContain(code);
+  });
+
+  it('an error of the gateway itself is not dressed up as a cloud outage', async () => {
+    await boot(await refusedUrl());
+    failBeforeForward = new Error('gateway bug');
+    const res = await verifyPin();
+    expect(res.statusCode).toBe(500);
+    expect(res.body).not.toContain('CLOUD_UNREACHABLE');
+  });
+});
+
+describe('upstreamFailureStatus', () => {
+  const err = (code: string, cause?: string) =>
+    Object.assign(new Error('x'), { code }, cause ? { cause: { code: cause } } : {});
+
+  it.each([
+    ['UND_ERR_HEADERS_TIMEOUT', 504],
+    ['UND_ERR_BODY_TIMEOUT', 504],
+    ['UND_ERR_CONNECT_TIMEOUT', 504],
+    ['ETIMEDOUT', 504],
+    ['FST_REPLY_FROM_GATEWAY_TIMEOUT', 504],
+    ['FST_REPLY_FROM_HTTP_REQUEST_TIMEOUT', 504],
+    ['ECONNRESET', 502],
+    ['UND_ERR_SOCKET', 502],
+    ['EPIPE', 502],
+    ['ECONNREFUSED', 503],
+    ['ENOTFOUND', 503],
+    ['EHOSTUNREACH', 503],
+    ['ENETUNREACH', 503],
+    ['EAI_AGAIN', 503],
+  ])('%s is %i', (code, status) => {
+    expect(upstreamFailureStatus(err(code))).toBe(status);
+  });
+
+  it('reads the code from the cause when the wrapper has another one', () => {
+    expect(
+      upstreamFailureStatus(err('FST_REPLY_FROM_INTERNAL_SERVER_ERROR', 'UND_ERR_HEADERS_TIMEOUT'))
+    ).toBe(504);
+    expect(upstreamFailureStatus(err('UND_ERR_UNKNOWN', 'ECONNRESET'))).toBe(502);
+  });
+
+  it('anything else, and a value that is no error at all, is 503', () => {
+    expect(upstreamFailureStatus(err('SOMETHING_ELSE'))).toBe(503);
+    expect(upstreamFailureStatus(null)).toBe(503);
+    expect(upstreamFailureStatus('boom')).toBe(503);
   });
 });
