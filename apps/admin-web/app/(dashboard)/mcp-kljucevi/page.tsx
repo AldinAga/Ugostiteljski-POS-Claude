@@ -191,7 +191,8 @@ function McpKeysContent() {
             )}
           </div>
           <p className="mt-3 text-gray-700 dark:text-gray-200">
-            Upišite ključ u fajl restorana za MCP server. Ne šaljite ga u chat, mejl ni poruke.
+            Ključ predajte administratoru sistema bezbednim putem (ne e-poštom i ne u četu); on ga
+            upisuje na MCP server.
           </p>
         </section>
       )}

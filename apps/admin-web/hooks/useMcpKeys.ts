@@ -23,6 +23,9 @@ export function useCreateMcpKey() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateMcpKeyBody) => apiClient.post<CreatedMcpKey>('/mcp-keys', body),
+    // The result holds the full key. Without this the MutationCache keeps it for 5 minutes after
+    // reset(); with 0 the mutation is dropped as soon as nothing observes it.
+    gcTime: 0,
     onSuccess: () => qc.invalidateQueries({ queryKey: MCP_KEYS_KEY }),
   });
 }

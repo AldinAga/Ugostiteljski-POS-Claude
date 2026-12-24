@@ -26,7 +26,7 @@ export const SCOPE_LABEL: Record<McpKeyScope, string> = {
 export const SCOPE_COPY: Record<McpKeyScope, string> = {
   read: 'Može da pregleda podatke restorana, bez ikakve izmene.',
   write:
-    'Može i da menja: meni, cene, stolove, magacin, raspored i popuste. Biraj samo ako je zaista potrebno.',
+    'Može i da menja: meni, cene, stolove, magacin, raspored i popuste. Može da deaktivira zaposlene koji nisu vlasnik (briše im PIN, a ključ ga ne može vratiti) i da gasi sporedne module, na primer porudžbine i plaćanja. Biraj samo ako je zaista potrebno.',
 };
 
 export const EXPIRY_DAYS_DEFAULT = 90;

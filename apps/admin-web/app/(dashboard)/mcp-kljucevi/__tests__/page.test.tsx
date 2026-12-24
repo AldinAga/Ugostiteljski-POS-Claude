@@ -108,7 +108,10 @@ describe('MCP keys page', () => {
     expect(createKey).toHaveBeenCalledWith({ name: 'Asistent', scope: 'write', expiresInDays: 30 });
     expect(screen.getByTestId('mcp-new-key').textContent).toBe(SECRET);
     expect(screen.getByText(/samo jednom/)).toBeTruthy();
-    expect(screen.getByText(/fajl restorana za MCP server/)).toBeTruthy();
+    expect(screen.getByText(/predajte administratoru sistema bezbednim putem/)).toBeTruthy();
+    // The scope copy names the destructive extras of "write".
+    expect(document.body.textContent).toMatch(/deaktivira zaposlene koji nisu vlasnik/);
+    expect(document.body.textContent).toMatch(/gasi sporedne module/);
     // The secret must not be kept by the mutation cache, in storage or in the address.
     expect(resetCreate).toHaveBeenCalled();
     expect(JSON.stringify({ ...localStorage })).not.toContain('TESTSECRET');
