@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'crypto';
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
+import { lockEmployeeRow } from './mcp-key-revocation';
 
 export const MCP_KEY_PREFIX = 'mk_';
 export type McpKeyScope = 'read' | 'write';
@@ -33,27 +34,34 @@ export class McpKeyService {
     employeeId: string,
     input: { name: string; scope: McpKeyScope; expiresInDays?: number }
   ) {
-    if (!(await this.isOwner(tenantId, employeeId))) {
-      throw new ForbiddenException('Only the restaurant owner can create automation keys');
-    }
     const days = Math.min(
       Math.max(Math.floor(input.expiresInDays ?? DEFAULT_TTL_DAYS), 1),
       MAX_TTL_DAYS
     );
     const key = MCP_KEY_PREFIX + randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + days * 86_400_000);
-    const [row] = await this.db
-      .insert(schema.mcpApiKeys)
-      .values({
-        tenantId,
-        employeeId,
-        name: input.name,
-        keyPrefix: key.slice(MCP_KEY_PREFIX.length, MCP_KEY_PREFIX.length + 8),
-        keyHash: hashMcpKey(key),
-        scope: input.scope,
-        expiresAt,
-      })
-      .returning();
+    // One transaction under the employee-row lock: the check (still active, still owner) and the
+    // insert see the same state, and a concurrent PIN change, deactivation or role change either
+    // finishes first (and this refuses) or waits for this commit and then revokes the new key.
+    const row = await this.db.transaction(async (tx: any) => {
+      const employee = await lockEmployeeRow(tx, tenantId, employeeId);
+      if (!employee?.isActive || !(await this.isOwner(tenantId, employeeId, tx))) {
+        throw new ForbiddenException('Only the restaurant owner can create automation keys');
+      }
+      const [inserted] = await tx
+        .insert(schema.mcpApiKeys)
+        .values({
+          tenantId,
+          employeeId,
+          name: input.name,
+          keyPrefix: key.slice(MCP_KEY_PREFIX.length, MCP_KEY_PREFIX.length + 8),
+          keyHash: hashMcpKey(key),
+          scope: input.scope,
+          expiresAt,
+        })
+        .returning();
+      return inserted;
+    });
     // The only moment the full key exists outside the caller's hands.
     return { id: row.id, key, keyPrefix: row.keyPrefix, scope: row.scope, expiresAt };
   }
@@ -149,8 +157,12 @@ export class McpKeyService {
     }
   }
 
-  private async isOwner(tenantId: string, employeeId: string): Promise<boolean> {
-    const rows = await this.db
+  private async isOwner(
+    tenantId: string,
+    employeeId: string,
+    exec: any = this.db
+  ): Promise<boolean> {
+    const rows = await exec
       .select({ name: schema.roles.name, isSystem: schema.roles.isSystem })
       .from(schema.employeeRoles)
       .innerJoin(schema.roles, eq(schema.employeeRoles.roleId, schema.roles.id))
