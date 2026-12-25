@@ -128,7 +128,6 @@ export class EmployeeService implements OnModuleInit {
         .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
         .returning({ id: schema.employees.id });
       if (!rows.length) throw new NotFoundException('Employee not found');
-      // A new PIN means the credential changed (possibly because it leaked): keys go with it.
     };
     try {
       if (exec === this.db) await this.db.transaction(write);

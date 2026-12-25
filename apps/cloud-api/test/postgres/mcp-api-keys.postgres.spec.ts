@@ -197,28 +197,52 @@ describe('MCP automation keys (Postgres)', () => {
     describe('a session older than the last change to the account cannot create a key', () => {
       const secondsAgo = (n: number) => Math.floor(Date.now() / 1000) - n;
       const input = { name: 'n', scope: 'write' as const };
+      /** Puts the account's last change an hour back, so a 10-minute-old session postdates it. */
+      const ageAccount = (employeeId: string) =>
+        db
+          .update(schema.employees)
+          .set({ updatedAt: new Date(Date.now() - 3_600_000) })
+          .where(eq(schema.employees.id, employeeId));
+      const tenKeyAttempt = (a: { tenant: { id: string }; owner: { id: string } }) =>
+        createKey(a.tenant.id, a.owner.id, input, secondsAgo(600));
 
+      // Each case first proves the 10-minute-old session is ACCEPTED (so the refusal that follows
+      // can only come from the change), then makes the change, then expects the refusal.
       it('refuses a token issued before a PIN change, accepts one issued after', async () => {
         const a = await seed('age-pin');
         const employees = new EmployeeService(db as any, hasher, PIN_KEY);
+        await ageAccount(a.owner.id);
+        expect(await tenKeyAttempt(a)).toHaveProperty('key');
         await employees.setPin(a.tenant.id, a.owner.id, '5139');
-        await expect(createKey(a.tenant.id, a.owner.id, input, secondsAgo(600))).rejects.toThrow(
-          /sign in again/i
-        );
+        await expect(tenKeyAttempt(a)).rejects.toThrow(/sign in again/i);
         expect(await createKey(a.tenant.id, a.owner.id, input)).toHaveProperty('key');
       });
 
-      it('refuses a token issued before a role change', async () => {
+      it('refuses a token issued before a role is assigned', async () => {
         const a = await seed('age-role');
         const employees = new EmployeeService(db as any, hasher, PIN_KEY);
         const [extra] = await db
           .insert(schema.roles)
           .values({ tenantId: a.tenant.id, name: 'extra', isSystem: false })
           .returning();
+        await ageAccount(a.owner.id);
+        expect(await tenKeyAttempt(a)).toHaveProperty('key');
         await employees.assignRole(a.owner.id, extra.id, a.tenant.id);
-        await expect(createKey(a.tenant.id, a.owner.id, input, secondsAgo(600))).rejects.toThrow(
-          /sign in again/i
-        );
+        await expect(tenKeyAttempt(a)).rejects.toThrow(/sign in again/i);
+      });
+
+      it('refuses a token issued before a role is removed', async () => {
+        const a = await seed('age-unrole');
+        const employees = new EmployeeService(db as any, hasher, PIN_KEY);
+        const [extra] = await db
+          .insert(schema.roles)
+          .values({ tenantId: a.tenant.id, name: 'extra', isSystem: false })
+          .returning();
+        await db.insert(schema.employeeRoles).values({ employeeId: a.owner.id, roleId: extra.id });
+        await ageAccount(a.owner.id);
+        expect(await tenKeyAttempt(a)).toHaveProperty('key');
+        await employees.revokeRole(a.owner.id, extra.id, a.tenant.id);
+        await expect(tenKeyAttempt(a)).rejects.toThrow(/sign in again/i);
       });
 
       it('refuses a token that carries no issue time', async () => {
