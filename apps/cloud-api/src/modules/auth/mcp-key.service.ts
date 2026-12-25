@@ -32,7 +32,8 @@ export class McpKeyService {
   async create(
     tenantId: string,
     employeeId: string,
-    input: { name: string; scope: McpKeyScope; expiresInDays?: number }
+    input: { name: string; scope: McpKeyScope; expiresInDays?: number },
+    session: { tokenIssuedAt?: number } = {}
   ) {
     const days = Math.min(
       Math.max(Math.floor(input.expiresInDays ?? DEFAULT_TTL_DAYS), 1),
@@ -47,6 +48,16 @@ export class McpKeyService {
       const employee = await lockEmployeeRow(tx, tenantId, employeeId);
       if (!employee?.isActive || !(await this.isOwner(tenantId, employeeId, tx))) {
         throw new ForbiddenException('Only the restaurant owner can create automation keys');
+      }
+      // A session older than the last PIN, role or profile change (employees.updated_at, which
+      // each of those writes) may still be a valid 15-minute token, but it predates the change
+      // that might have been made to lock a thief out. A token without an issue time is refused
+      // too. Sign in again and retry.
+      const changedAt = employee.updatedAt ? new Date(employee.updatedAt).getTime() : 0;
+      if (typeof session.tokenIssuedAt !== 'number' || session.tokenIssuedAt * 1000 < changedAt) {
+        throw new ForbiddenException(
+          'Sign in again before creating an automation key: this session is older than the last change to your account'
+        );
       }
       const [inserted] = await tx
         .insert(schema.mcpApiKeys)

@@ -82,6 +82,7 @@ export class JwtAuthGuard implements CanActivate {
     request.tenantId = decoded.tenantId;
     request.authMethod = bearerToken ? 'bearer' : 'cookie';
     request.jti = decoded.jti;
+    request.tokenIssuedAt = decoded.iat;
     // Undefined for every staff token; set only for a QR-guest session (see AccessTokenPayload).
     request.guestTableId = decoded.guestTableId;
     return true;

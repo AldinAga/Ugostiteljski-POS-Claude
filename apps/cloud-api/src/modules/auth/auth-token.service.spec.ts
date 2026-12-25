@@ -22,6 +22,15 @@ describe('AuthTokenService', () => {
     });
   });
 
+  it('hands the JWT issue time (iat, whole seconds) through verifyAccessToken', () => {
+    const before = Math.floor(Date.now() / 1000);
+    const { token } = service.issueAccessToken('emp-1', 'tenant-1');
+    const iat = service.verifyAccessToken(token)?.iat;
+    expect(typeof iat).toBe('number');
+    expect(iat).toBeGreaterThanOrEqual(before);
+    expect(iat).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+  });
+
   it('returns null for a tampered token', () => {
     const { token } = service.issueAccessToken('emp-1', 'tenant-1');
     const tampered = token.slice(0, -2) + 'xx';

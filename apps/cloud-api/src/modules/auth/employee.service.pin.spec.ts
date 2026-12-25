@@ -22,6 +22,14 @@ function writeDb(outcome: { rows?: Row[]; error?: unknown }) {
   const db: any = {
     // The employee write and the key revocation share one transaction; the fake just runs it.
     transaction: jest.fn(async (fn: (tx: any) => Promise<unknown>) => fn(db)),
+    // The employee-row lock (SELECT ... FOR UPDATE) taken before every credential change.
+    select: jest.fn(() => ({
+      from: jest.fn(() => ({
+        where: jest.fn(() => ({
+          for: jest.fn(() => Promise.resolve([{ id: 'e1', isActive: true, updatedAt: null }])),
+        })),
+      })),
+    })),
     update: jest.fn((table: unknown) => ({
       set: jest.fn((v: Row) => {
         if (table === schema.mcpApiKeys) {

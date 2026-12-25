@@ -114,6 +114,10 @@ export class EmployeeService implements OnModuleInit {
     if (!isValidPin(pin)) throw pinFormatError();
     const pinHash = await this.passwordHasher.hash(pin);
     const write = async (tx: any) => {
+      // Revoke first, write second: if the PIN write is refused (taken, not found) the whole
+      // transaction rolls back and the keys are still alive, which is what the tests prove.
+      await lockEmployeeRow(tx, tenantId, employeeId);
+      await revokeEmployeeKeys(tx, tenantId, employeeId);
       const rows: Array<{ id: string }> = await tx
         .update(schema.employees)
         .set({
@@ -124,8 +128,6 @@ export class EmployeeService implements OnModuleInit {
         .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
         .returning({ id: schema.employees.id });
       if (!rows.length) throw new NotFoundException('Employee not found');
-      // A new PIN means the credential changed (possibly because it leaked): keys go with it.
-      await revokeEmployeeKeys(tx, tenantId, employeeId);
     };
     try {
       if (exec === this.db) await this.db.transaction(write);
@@ -315,8 +317,13 @@ export class EmployeeService implements OnModuleInit {
         .onConflictDoNothing({
           target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId],
         });
-      // A key was issued under the standing the employee had; a role change ends it.
+      // A key was issued under the standing the employee had; a role change ends it, and the
+      // bump of updated_at is what makes key creation refuse a session older than this change.
       await revokeEmployeeKeys(tx, tenantId, employeeId);
+      await tx
+        .update(schema.employees)
+        .set({ updatedAt: new Date() })
+        .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)));
     });
   }
 
@@ -333,6 +340,10 @@ export class EmployeeService implements OnModuleInit {
           )
         );
       await revokeEmployeeKeys(tx, tenantId, employeeId);
+      await tx
+        .update(schema.employees)
+        .set({ updatedAt: new Date() })
+        .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)));
     });
   }
 

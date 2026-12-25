@@ -11,9 +11,13 @@ export async function lockEmployeeRow(
   exec: any,
   tenantId: string,
   employeeId: string
-): Promise<{ id: string; isActive: boolean } | undefined> {
+): Promise<{ id: string; isActive: boolean; updatedAt: Date | null } | undefined> {
   const rows = await exec
-    .select({ id: schema.employees.id, isActive: schema.employees.isActive })
+    .select({
+      id: schema.employees.id,
+      isActive: schema.employees.isActive,
+      updatedAt: schema.employees.updatedAt,
+    })
     .from(schema.employees)
     .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
     .for('update');

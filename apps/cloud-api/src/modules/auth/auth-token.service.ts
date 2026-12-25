@@ -18,6 +18,8 @@ export interface AccessTokenPayload {
   // (requireStaffPrincipal in guest-requests/guest-principal.ts). Not refused globally: the
   // guest-ordering flow uses this same token on the menu and order routes.
   guestTableId?: string;
+  /** Issue time in whole seconds (JWT `iat`); lets a sensitive action refuse an older session. */
+  iat?: number;
 }
 
 export interface WsTicketPayload {
@@ -95,6 +97,7 @@ export class AuthTokenService {
         jti: decoded.jti ?? this.legacySessionId(token),
         ...(decoded.tokenType === undefined ? { legacy: true } : {}),
         ...(typeof decoded.guestTableId === 'string' ? { guestTableId: decoded.guestTableId } : {}),
+        ...(typeof decoded.iat === 'number' ? { iat: decoded.iat } : {}),
       };
     } catch {
       return null;
