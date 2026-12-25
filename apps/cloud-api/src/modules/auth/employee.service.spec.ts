@@ -13,6 +13,7 @@ function q(rows: Row[]) {
     limit: jest.fn(() => q(rows)),
     orderBy: jest.fn(() => q(rows)),
     returning: jest.fn(() => Promise.resolve(rows)),
+    for: jest.fn(() => Promise.resolve(rows)), // SELECT ... FOR UPDATE (employee row lock)
     then: promise.then.bind(promise),
     catch: promise.catch.bind(promise),
   };
@@ -23,7 +24,9 @@ function makeDb(employeeRow: Row | null, opts: { updateRows?: Row[] } = {}) {
   const selectResult = employeeRow ? [employeeRow] : [];
   const updateRows = opts.updateRows ?? (employeeRow ? [employeeRow] : []);
 
-  return {
+  const db: any = {
+    // The write and the key revocation share one transaction; the fake just runs it.
+    transaction: jest.fn(async (fn: (tx: any) => Promise<unknown>) => fn(db)),
     select: jest.fn((_cols?: any) => ({
       from: jest.fn((table: any) =>
         table === schema.employeeRoles
@@ -48,6 +51,7 @@ function makeDb(employeeRow: Row | null, opts: { updateRows?: Row[] } = {}) {
       where: jest.fn().mockResolvedValue(undefined),
     })),
   };
+  return db;
 }
 
 const passwordHasher = {} as PasswordHasherService;

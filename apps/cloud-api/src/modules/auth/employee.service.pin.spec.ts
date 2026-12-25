@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { EmployeeService } from './employee.service';
+import * as schema from '../../database/schema';
 import { pinLookup } from '../../common/auth/pin-lookup';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
 
@@ -15,12 +16,18 @@ const hasher = {
 
 // A db whose update/insert chains end in the given outcome, capturing what was written.
 function writeDb(outcome: { rows?: Row[]; error?: unknown }) {
-  const written: { set?: Row; values?: Row } = {};
+  const written: { set?: Row; values?: Row; revoked?: boolean } = {};
   const finish = () =>
     outcome.error ? Promise.reject(outcome.error) : Promise.resolve(outcome.rows ?? []);
-  const db = {
-    update: jest.fn(() => ({
+  const db: any = {
+    // The employee write and the key revocation share one transaction; the fake just runs it.
+    transaction: jest.fn(async (fn: (tx: any) => Promise<unknown>) => fn(db)),
+    update: jest.fn((table: unknown) => ({
       set: jest.fn((v: Row) => {
+        if (table === schema.mcpApiKeys) {
+          written.revoked = true;
+          return { where: jest.fn(() => Promise.resolve([])) };
+        }
         written.set = v;
         return { where: jest.fn(() => ({ returning: jest.fn(finish) })) };
       }),
@@ -53,11 +60,14 @@ describe('EmployeeService.setPin', () => {
     const { db, written } = writeDb({ rows: [{ id: 'e1' }] });
     const service = new EmployeeService(db as any, hasher, PIN_KEY);
     await service.setPin('t1', 'e1', '4821');
-    expect(db.update).toHaveBeenCalledTimes(1);
+    const employeeWrites = db.update.mock.calls.filter((c: any[]) => c[0] !== schema.mcpApiKeys);
+    expect(employeeWrites).toHaveLength(1);
     expect(written.set).toMatchObject({
       pinHash: 'argon2:4821',
       pinLookup: pinLookup(PIN_KEY, 't1', '4821'),
     });
+    // The new PIN ends the employee's automation keys in the same transaction.
+    expect(written.revoked).toBe(true);
   });
 
   it.each(['123', '1234567', 'abcd', '12 34', ''])(
@@ -137,8 +147,9 @@ describe('EmployeeService: deactivation drops the PIN', () => {
     const { db, written } = writeDb({ rows: [{ id: 'e1' }] });
     const service = new EmployeeService(db as any, hasher, PIN_KEY);
     await service.delete('e1', 't1');
-    expect(db.update).toHaveBeenCalledTimes(1);
+    expect(db.update.mock.calls.filter((c: any[]) => c[0] !== schema.mcpApiKeys)).toHaveLength(1);
     expect(written.set).toMatchObject({ isActive: false, pinHash: null, pinLookup: null });
+    expect(written.revoked).toBe(true); // keys end with the employee, in the same transaction
   });
 
   it('update with isActive:false does the same', async () => {
