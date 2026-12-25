@@ -10,6 +10,7 @@ import * as schema from '../../database/schema';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import * as crypto from 'node:crypto';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
+import { lockEmployeeRow, revokeEmployeeKeys } from './mcp-key-revocation';
 import { isValidPin, PIN_LOOKUP_KEY, pinLookup } from '../../common/auth/pin-lookup';
 
 const PIN_INDEX = 'employees_pin_lookup_tenant_idx';
@@ -112,9 +113,8 @@ export class EmployeeService implements OnModuleInit {
   ): Promise<void> {
     if (!isValidPin(pin)) throw pinFormatError();
     const pinHash = await this.passwordHasher.hash(pin);
-    let rows: Array<{ id: string }>;
-    try {
-      rows = await exec
+    const write = async (tx: any) => {
+      const rows: Array<{ id: string }> = await tx
         .update(schema.employees)
         .set({
           pinHash,
@@ -123,10 +123,17 @@ export class EmployeeService implements OnModuleInit {
         })
         .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
         .returning({ id: schema.employees.id });
+      if (!rows.length) throw new NotFoundException('Employee not found');
+      // A new PIN means the credential changed (possibly because it leaked): keys go with it.
+      await revokeEmployeeKeys(tx, tenantId, employeeId);
+    };
+    try {
+      if (exec === this.db) await this.db.transaction(write);
+      else await write(exec);
     } catch (err) {
+      if (err instanceof NotFoundException) throw err;
       return rethrowPinTaken(err);
     }
-    if (!rows.length) throw new NotFoundException('Employee not found');
   }
 
   /**
@@ -260,26 +267,32 @@ export class EmployeeService implements OnModuleInit {
     }>,
     tenantId: string
   ) {
-    const [employee] = await this.db
-      .update(schema.employees)
-      // A deactivated employee gives up their PIN in the same statement (see delete()).
-      .set({ ...data, ...(data.isActive === false ? NO_PIN : {}), updatedAt: new Date() })
-      .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
-      .returning();
-    if (!employee) throw new NotFoundException('Employee not found');
-    return employee;
+    return this.db.transaction(async (tx: any) => {
+      const [employee] = await tx
+        .update(schema.employees)
+        // A deactivated employee gives up their PIN in the same statement (see delete()).
+        .set({ ...data, ...(data.isActive === false ? NO_PIN : {}), updatedAt: new Date() })
+        .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
+        .returning();
+      if (!employee) throw new NotFoundException('Employee not found');
+      if (data.isActive === false) await revokeEmployeeKeys(tx, tenantId, id);
+      return employee;
+    });
   }
 
   async delete(id: string, tenantId: string) {
-    const updated = await this.db
-      .update(schema.employees)
-      // pin_lookup is unique per restaurant, so a leaver who keeps theirs would hold a PIN nobody
-      // else can ever be given. Cleared together with the flag: one statement, no window in which
-      // an inactive employee still owns a PIN.
-      .set({ isActive: false, ...NO_PIN, updatedAt: new Date() })
-      .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
-      .returning({ id: schema.employees.id });
-    if (!updated.length) throw new NotFoundException('Employee not found');
+    await this.db.transaction(async (tx: any) => {
+      const updated = await tx
+        .update(schema.employees)
+        // pin_lookup is unique per restaurant, so a leaver who keeps theirs would hold a PIN nobody
+        // else can ever be given. Cleared together with the flag: one statement, no window in which
+        // an inactive employee still owns a PIN.
+        .set({ isActive: false, ...NO_PIN, updatedAt: new Date() })
+        .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
+        .returning({ id: schema.employees.id });
+      if (!updated.length) throw new NotFoundException('Employee not found');
+      await revokeEmployeeKeys(tx, tenantId, id);
+    });
   }
 
   async assignRole(employeeId: string, roleId: string, tenantId: string) {
@@ -290,28 +303,37 @@ export class EmployeeService implements OnModuleInit {
     // the employee let a tenant admin bind ANOTHER tenant's role onto their own
     // staff, which `getRoles` then disclosed by name.
     await this.ensureRoleBelongsToTenant(roleId, tenantId);
-    await this.db
-      .insert(schema.employeeRoles)
-      .values({
-        employeeId,
-        roleId,
-        assignedAt: new Date(),
-      })
-      .onConflictDoNothing({
-        target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId],
-      });
+    await this.db.transaction(async (tx: any) => {
+      await lockEmployeeRow(tx, tenantId, employeeId); // serialise with key creation
+      await tx
+        .insert(schema.employeeRoles)
+        .values({
+          employeeId,
+          roleId,
+          assignedAt: new Date(),
+        })
+        .onConflictDoNothing({
+          target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId],
+        });
+      // A key was issued under the standing the employee had; a role change ends it.
+      await revokeEmployeeKeys(tx, tenantId, employeeId);
+    });
   }
 
   async revokeRole(employeeId: string, roleId: string, tenantId: string) {
     await this.ensureEmployee(employeeId, tenantId);
-    await this.db
-      .delete(schema.employeeRoles)
-      .where(
-        and(
-          eq(schema.employeeRoles.employeeId, employeeId),
-          eq(schema.employeeRoles.roleId, roleId)
-        )
-      );
+    await this.db.transaction(async (tx: any) => {
+      await lockEmployeeRow(tx, tenantId, employeeId); // serialise with key creation
+      await tx
+        .delete(schema.employeeRoles)
+        .where(
+          and(
+            eq(schema.employeeRoles.employeeId, employeeId),
+            eq(schema.employeeRoles.roleId, roleId)
+          )
+        );
+      await revokeEmployeeKeys(tx, tenantId, employeeId);
+    });
   }
 
   /**

@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
+import { EmployeeService } from '../../src/modules/auth/employee.service';
 import { McpKeyService, hashMcpKey } from '../../src/modules/auth/mcp-key.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
@@ -97,6 +98,88 @@ describe('MCP automation keys (Postgres)', () => {
       .set({ isActive: false })
       .where(eq(schema.employees.id, a.owner.id));
     expect(await svc.authenticate(live.key)).toBeNull();
+  });
+
+  describe('a key does not outlive the credential or standing it was issued under', () => {
+    const hasher = { hash: async (s: string) => `h:${s}`, verify: async () => true } as any;
+    const PIN_KEY = 'postgres-tier-pin-lookup-key-not-a-secret-0123456789';
+
+    async function liveKey() {
+      const a = await seed('rev');
+      const employees = new EmployeeService(db as any, hasher, PIN_KEY);
+      const k = await svc.create(a.tenant.id, a.owner.id, { name: 'k', scope: 'write' });
+      expect(await svc.authenticate(k.key)).not.toBeNull();
+      const [extraRole] = await db
+        .insert(schema.roles)
+        .values({ tenantId: a.tenant.id, name: 'extra', isSystem: false })
+        .returning();
+      return { a, employees, k, extraRole };
+    }
+    const stored = async (id: string) =>
+      (await db.select().from(schema.mcpApiKeys).where(eq(schema.mcpApiKeys.id, id)))[0];
+
+    it('a new PIN revokes the key in the same transaction', async () => {
+      const { a, employees, k } = await liveKey();
+      await employees.setPin(a.tenant.id, a.owner.id, '4821');
+      expect((await stored(k.id)).revokedAt).not.toBeNull();
+      expect(await svc.authenticate(k.key)).toBeNull();
+    });
+
+    it('deactivating through update or delete revokes the key', async () => {
+      const first = await liveKey();
+      await first.employees.update(first.a.owner.id, { isActive: false }, first.a.tenant.id);
+      expect((await stored(first.k.id)).revokedAt).not.toBeNull();
+      const second = await liveKey();
+      await second.employees.delete(second.a.owner.id, second.a.tenant.id);
+      expect((await stored(second.k.id)).revokedAt).not.toBeNull();
+    });
+
+    it('assigning or removing a role revokes the key', async () => {
+      const first = await liveKey();
+      await first.employees.assignRole(first.a.owner.id, first.extraRole.id, first.a.tenant.id);
+      expect((await stored(first.k.id)).revokedAt).not.toBeNull();
+      const second = await liveKey();
+      await second.employees.revokeRole(second.a.owner.id, second.extraRole.id, second.a.tenant.id);
+      expect((await stored(second.k.id)).revokedAt).not.toBeNull();
+    });
+
+    it('an unrelated edit and another employee’s PIN leave the key alone', async () => {
+      const { a, employees, k } = await liveKey();
+      await employees.update(a.owner.id, { firstName: 'Renamed' } as any, a.tenant.id);
+      await employees.setPin(a.tenant.id, a.waiter.id, '7355');
+      expect((await stored(k.id)).revokedAt).toBeNull();
+      expect(await svc.authenticate(k.key)).not.toBeNull();
+    });
+
+    it('creating a key for a deactivated or demoted owner is refused and inserts nothing', async () => {
+      const first = await seed('gone');
+      await db
+        .update(schema.employees)
+        .set({ isActive: false })
+        .where(eq(schema.employees.id, first.owner.id));
+      await expect(
+        svc.create(first.tenant.id, first.owner.id, { name: 'x', scope: 'write' })
+      ).rejects.toThrow(/owner/i);
+      const second = await seed('demoted');
+      await db
+        .delete(schema.employeeRoles)
+        .where(eq(schema.employeeRoles.employeeId, second.owner.id));
+      await expect(
+        svc.create(second.tenant.id, second.owner.id, { name: 'x', scope: 'write' })
+      ).rejects.toThrow(/owner/i);
+      const keys = await db
+        .select()
+        .from(schema.mcpApiKeys)
+        .where(eq(schema.mcpApiKeys.tenantId, first.tenant.id));
+      expect(keys).toEqual([]);
+    });
+
+    it('a refused PIN (taken) rolls the revocation back with it', async () => {
+      const { a, employees, k } = await liveKey();
+      await employees.setPin(a.tenant.id, a.waiter.id, '9024');
+      await expect(employees.setPin(a.tenant.id, a.owner.id, '9024')).rejects.toThrow();
+      expect((await stored(k.id)).revokedAt).toBeNull();
+    });
   });
 
   it("another restaurant's owner cannot see or revoke this restaurant's keys", async () => {
