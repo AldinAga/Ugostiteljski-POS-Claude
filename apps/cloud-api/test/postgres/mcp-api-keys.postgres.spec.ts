@@ -18,6 +18,15 @@ describe('MCP automation keys (Postgres)', () => {
     await closePostgresTestDb();
   });
 
+  /** A fresh session by default: issued a minute after any seed write, so it never predates one. */
+  const freshIat = () => Math.floor(Date.now() / 1000) + 60;
+  const createKey = (
+    tenantId: string,
+    employeeId: string,
+    input: { name: string; scope: 'read' | 'write'; expiresInDays?: number },
+    tokenIssuedAt: number | undefined = freshIat()
+  ) => svc.create(tenantId, employeeId, input, { tokenIssuedAt });
+
   async function seed(tag: string) {
     const suffix = `${tag}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const [tenant] = await db
@@ -47,7 +56,7 @@ describe('MCP automation keys (Postgres)', () => {
 
   it('creates a key once, stores only its hash, and authenticates it to the stored tenant and employee', async () => {
     const a = await seed('a');
-    const created = await svc.create(a.tenant.id, a.owner.id, { name: 'Claude', scope: 'write' });
+    const created = await createKey(a.tenant.id, a.owner.id, { name: 'Claude', scope: 'write' });
     expect(created.key).toMatch(/^mk_[A-Za-z0-9_-]{43}$/);
 
     const [row] = await db
@@ -67,24 +76,24 @@ describe('MCP automation keys (Postgres)', () => {
 
   it('only the restaurant owner can create, list or revoke keys', async () => {
     const a = await seed('own');
-    await expect(
-      svc.create(a.tenant.id, a.waiter.id, { name: 'x', scope: 'read' })
-    ).rejects.toThrow(/owner/i);
+    await expect(createKey(a.tenant.id, a.waiter.id, { name: 'x', scope: 'read' })).rejects.toThrow(
+      /owner/i
+    );
     await expect(svc.list(a.tenant.id, a.waiter.id)).rejects.toThrow(/owner/i);
-    const k = await svc.create(a.tenant.id, a.owner.id, { name: 'k', scope: 'read' });
+    const k = await createKey(a.tenant.id, a.owner.id, { name: 'k', scope: 'read' });
     await expect(svc.revoke(a.tenant.id, a.waiter.id, k.id)).rejects.toThrow(/owner/i);
   });
 
   it('refuses an expired key, a revoked key, an unknown key and a deactivated employee', async () => {
     const a = await seed('life');
-    const expired = await svc.create(a.tenant.id, a.owner.id, { name: 'e', scope: 'read' });
+    const expired = await createKey(a.tenant.id, a.owner.id, { name: 'e', scope: 'read' });
     await db
       .update(schema.mcpApiKeys)
       .set({ expiresAt: new Date(Date.now() - 1000) })
       .where(eq(schema.mcpApiKeys.id, expired.id));
     expect(await svc.authenticate(expired.key)).toBeNull();
 
-    const revoked = await svc.create(a.tenant.id, a.owner.id, { name: 'r', scope: 'read' });
+    const revoked = await createKey(a.tenant.id, a.owner.id, { name: 'r', scope: 'read' });
     expect(await svc.authenticate(revoked.key)).not.toBeNull();
     await svc.revoke(a.tenant.id, a.owner.id, revoked.id);
     expect(await svc.authenticate(revoked.key)).toBeNull();
@@ -92,7 +101,7 @@ describe('MCP automation keys (Postgres)', () => {
     expect(await svc.authenticate('mk_' + 'A'.repeat(43))).toBeNull();
     expect(await svc.authenticate('not-a-key')).toBeNull();
 
-    const live = await svc.create(a.tenant.id, a.owner.id, { name: 'l', scope: 'read' });
+    const live = await createKey(a.tenant.id, a.owner.id, { name: 'l', scope: 'read' });
     await db
       .update(schema.employees)
       .set({ isActive: false })
@@ -107,7 +116,7 @@ describe('MCP automation keys (Postgres)', () => {
     async function liveKey() {
       const a = await seed('rev');
       const employees = new EmployeeService(db as any, hasher, PIN_KEY);
-      const k = await svc.create(a.tenant.id, a.owner.id, { name: 'k', scope: 'write' });
+      const k = await createKey(a.tenant.id, a.owner.id, { name: 'k', scope: 'write' });
       expect(await svc.authenticate(k.key)).not.toBeNull();
       const [extraRole] = await db
         .insert(schema.roles)
@@ -158,14 +167,14 @@ describe('MCP automation keys (Postgres)', () => {
         .set({ isActive: false })
         .where(eq(schema.employees.id, first.owner.id));
       await expect(
-        svc.create(first.tenant.id, first.owner.id, { name: 'x', scope: 'write' })
+        createKey(first.tenant.id, first.owner.id, { name: 'x', scope: 'write' })
       ).rejects.toThrow(/owner/i);
       const second = await seed('demoted');
       await db
         .delete(schema.employeeRoles)
         .where(eq(schema.employeeRoles.employeeId, second.owner.id));
       await expect(
-        svc.create(second.tenant.id, second.owner.id, { name: 'x', scope: 'write' })
+        createKey(second.tenant.id, second.owner.id, { name: 'x', scope: 'write' })
       ).rejects.toThrow(/owner/i);
       const keys = await db
         .select()
@@ -177,15 +186,65 @@ describe('MCP automation keys (Postgres)', () => {
     it('a refused PIN (taken) rolls the revocation back with it', async () => {
       const { a, employees, k } = await liveKey();
       await employees.setPin(a.tenant.id, a.waiter.id, '9024');
-      await expect(employees.setPin(a.tenant.id, a.owner.id, '9024')).rejects.toThrow();
+      // The revocation runs before the PIN write, so the key is already revoked inside the
+      // transaction when the unique index refuses the PIN. Without the transaction (or if the
+      // rollback failed) the key would stay revoked and this test fails.
+      await expect(employees.setPin(a.tenant.id, a.owner.id, '9024')).rejects.toThrow(/PIN/);
       expect((await stored(k.id)).revokedAt).toBeNull();
+      expect(await svc.authenticate(k.key)).not.toBeNull();
+    });
+
+    describe('a session older than the last change to the account cannot create a key', () => {
+      const secondsAgo = (n: number) => Math.floor(Date.now() / 1000) - n;
+      const input = { name: 'n', scope: 'write' as const };
+
+      it('refuses a token issued before a PIN change, accepts one issued after', async () => {
+        const a = await seed('age-pin');
+        const employees = new EmployeeService(db as any, hasher, PIN_KEY);
+        await employees.setPin(a.tenant.id, a.owner.id, '5139');
+        await expect(createKey(a.tenant.id, a.owner.id, input, secondsAgo(600))).rejects.toThrow(
+          /sign in again/i
+        );
+        expect(await createKey(a.tenant.id, a.owner.id, input)).toHaveProperty('key');
+      });
+
+      it('refuses a token issued before a role change', async () => {
+        const a = await seed('age-role');
+        const employees = new EmployeeService(db as any, hasher, PIN_KEY);
+        const [extra] = await db
+          .insert(schema.roles)
+          .values({ tenantId: a.tenant.id, name: 'extra', isSystem: false })
+          .returning();
+        await employees.assignRole(a.owner.id, extra.id, a.tenant.id);
+        await expect(createKey(a.tenant.id, a.owner.id, input, secondsAgo(600))).rejects.toThrow(
+          /sign in again/i
+        );
+      });
+
+      it('refuses a token that carries no issue time', async () => {
+        const a = await seed('age-none');
+        await expect(
+          svc.create(a.tenant.id, a.owner.id, input, { tokenIssuedAt: undefined })
+        ).rejects.toThrow(/sign in again/i);
+      });
+
+      it('nothing was inserted by the refused attempts', async () => {
+        const a = await seed('age-count');
+        await createKey(a.tenant.id, a.owner.id, input, secondsAgo(600)).catch(() => undefined);
+        expect(
+          await db
+            .select()
+            .from(schema.mcpApiKeys)
+            .where(eq(schema.mcpApiKeys.tenantId, a.tenant.id))
+        ).toEqual([]);
+      });
     });
   });
 
   it("another restaurant's owner cannot see or revoke this restaurant's keys", async () => {
     const a = await seed('t1');
     const b = await seed('t2');
-    const key = await svc.create(a.tenant.id, a.owner.id, { name: 'a', scope: 'write' });
+    const key = await createKey(a.tenant.id, a.owner.id, { name: 'a', scope: 'write' });
 
     expect(await svc.list(b.tenant.id, b.owner.id)).toEqual([]);
     await expect(svc.revoke(b.tenant.id, b.owner.id, key.id)).rejects.toThrow(/not found/i);
@@ -212,7 +271,7 @@ describe('MCP automation keys (Postgres)', () => {
     const owner = roles.find((r: any) => r.name === 'owner') ?? ownerRole;
     await db.insert(schema.employeeRoles).values({ employeeId: second.id, roleId: owner.id });
 
-    const k = await svc.create(a.tenant.id, a.owner.id, { name: 'r', scope: 'write' });
+    const k = await createKey(a.tenant.id, a.owner.id, { name: 'r', scope: 'write' });
     // Revoke by the OTHER owner while 20 requests with the key are in flight.
     const inFlight = Array.from({ length: 20 }, () => svc.authenticate(k.key));
     await svc.revoke(a.tenant.id, second.id, k.id);
@@ -225,7 +284,7 @@ describe('MCP automation keys (Postgres)', () => {
 
   it('is refused when the restaurant is suspended or the employee is no longer an owner', async () => {
     const a = await seed('gate');
-    const live = await svc.create(a.tenant.id, a.owner.id, { name: 'g', scope: 'write' });
+    const live = await createKey(a.tenant.id, a.owner.id, { name: 'g', scope: 'write' });
     expect(await svc.authenticate(live.key)).not.toBeNull();
 
     await db
@@ -256,8 +315,8 @@ describe('MCP automation keys (Postgres)', () => {
   it('caps the lifetime at 365 days and defaults to 90', async () => {
     const a = await seed('ttl');
     const day = 86_400_000;
-    const def = await svc.create(a.tenant.id, a.owner.id, { name: 'd', scope: 'read' });
-    const max = await svc.create(a.tenant.id, a.owner.id, {
+    const def = await createKey(a.tenant.id, a.owner.id, { name: 'd', scope: 'read' });
+    const max = await createKey(a.tenant.id, a.owner.id, {
       name: 'm',
       scope: 'read',
       expiresInDays: 99999,

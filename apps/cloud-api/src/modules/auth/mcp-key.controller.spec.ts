@@ -13,9 +13,17 @@ describe('McpKeyController', () => {
     const out = await c.create({ name: 'n', scope: 'write' } as any, {
       tenantId: 't1',
       employeeId: 'e1',
+      tokenIssuedAt: 1_700_000_000,
     });
     expect(out.key).toBe(key);
-    expect(keys.create).toHaveBeenCalledWith('t1', 'e1', { name: 'n', scope: 'write' });
+    // The session's issue time travels to the service, which refuses a session older than the
+    // last PIN or role change.
+    expect(keys.create).toHaveBeenCalledWith(
+      't1',
+      'e1',
+      { name: 'n', scope: 'write' },
+      { tokenIssuedAt: 1_700_000_000 }
+    );
     expect(audit.log).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(audit.log.mock.calls[0])).not.toContain(key);
     expect(audit.log.mock.calls[0][0]).toMatchObject({ tenantId: 't1', action: 'mcp_key.create' });

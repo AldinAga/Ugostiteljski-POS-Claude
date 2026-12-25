@@ -69,7 +69,9 @@ export class McpKeyController {
   @RequirePermission('tenancy.roles.manage')
   @ApiOperation({ summary: 'Create an automation key (shown once)' })
   async create(@Body() dto: CreateMcpKeyDto, @Req() request: any) {
-    const created = await this.keys.create(request.tenantId, request.employeeId, dto);
+    const created = await this.keys.create(request.tenantId, request.employeeId, dto, {
+      tokenIssuedAt: request.tokenIssuedAt,
+    });
     await this.audit.log({
       tenantId: request.tenantId,
       actorType: 'employee',
