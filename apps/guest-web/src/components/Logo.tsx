@@ -26,6 +26,9 @@ export function Logo({
       {logoUrl ? (
         <img
           src={logoUrl}
+          width={32}
+          height={32}
+          decoding="async"
           alt={tenantName ? t('logo.altNamed', { name: tenantName }) : t('logo.alt')}
           className="logo-mark logo-mark-image"
         />
