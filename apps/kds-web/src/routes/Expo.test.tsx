@@ -161,6 +161,28 @@ describe('Expo', () => {
     expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
   });
 
+  it('says the cloud orders are not shown while the gateway answers from its own rows', () => {
+    setSync({ orders: [order('A')], localOnly: true });
+    renderExpo();
+    expect(
+      screen.getByText(/Nije uživo\. Porudžbine iz oblaka \(QR\) nisu prikazane/)
+    ).toBeInTheDocument();
+    expect(screen.getByText('Sto A')).toBeInTheDocument();
+  });
+
+  it('an empty local answer is not claimed to be a quiet kitchen', () => {
+    setSync({ orders: [], localOnly: true });
+    renderExpo();
+    expect(screen.getByText('Nema porudžbina sa kase')).toBeInTheDocument();
+    expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+  });
+
+  it('a live answer shows no such notice', () => {
+    setSync({ orders: [order('A')], localOnly: false });
+    renderExpo();
+    expect(screen.queryByText(/nisu prikazane/)).toBeNull();
+  });
+
   it('shows the empty state', () => {
     renderExpo();
     expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();

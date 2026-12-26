@@ -66,7 +66,11 @@ export interface CloudProxyOptions {
    */
   localKds?: Omit<
     LocalKdsRouteDeps,
-    'fetchCloudBoard' | 'forwardCloudBump' | 'fetchCloudStations' | 'forwardCloudRecall'
+    | 'fetchCloudBoard'
+    | 'forwardCloudBump'
+    | 'fetchCloudStations'
+    | 'fetchCloudExpo'
+    | 'forwardCloudRecall'
   > & {
     /** How long the cloud may take to answer a board request before the local one is served. */
     cloudBoardTimeoutMs?: number;
@@ -425,6 +429,17 @@ export async function registerCloudProxy(
           return callCloud(
             request,
             `/api/v1/kds/stations${query}`,
+            { method: 'GET' },
+            cloudBoardTimeoutMs
+          );
+        },
+        fetchCloudExpo: (request) => {
+          const query = request.url.includes('?')
+            ? request.url.slice(request.url.indexOf('?'))
+            : '';
+          return callCloud(
+            request,
+            `/api/v1/kds/expo${query}`,
             { method: 'GET' },
             cloudBoardTimeoutMs
           );

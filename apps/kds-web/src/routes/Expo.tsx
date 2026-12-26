@@ -39,6 +39,7 @@ export function Expo() {
     refused,
     cachedAt,
     outage,
+    localOnly,
   } = useExpoSync(locationId || null);
   const { isFullscreen, toggleFullscreen } = useFullscreen();
   // A blocked licence or none at all shows no orders (owner's decision), whichever screen raised it.
@@ -126,6 +127,13 @@ export function Expo() {
         </div>
       )}
 
+      {/* The gateway answered from its own rows: not live, and the cloud's orders are not in the list. */}
+      {!blocked && localOnly && (
+        <div className={station.warningText} role="status">
+          Nije uživo. Porudžbine iz oblaka (QR) nisu prikazane dok nema veze.
+        </div>
+      )}
+
       {!locationId ? (
         <div className={station.empty}>
           <h2>Nije podešena lokacija</h2>
@@ -152,6 +160,12 @@ export function Expo() {
         // The read fails (or was never allowed): an empty last read is stale, "no orders" would be a claim we cannot make.
         <div className={station.empty}>
           <h2>Narudžbe trenutno nisu dostupne</h2>
+        </div>
+      ) : sorted.length === 0 && localOnly ? (
+        // Only the till's own orders are known here: an empty list is not a quiet kitchen.
+        <div className={station.empty}>
+          <h2>Nema porudžbina sa kase</h2>
+          <p>Porudžbine iz oblaka (QR) nisu prikazane dok nema veze.</p>
         </div>
       ) : sorted.length === 0 ? (
         <div className={station.empty}>
