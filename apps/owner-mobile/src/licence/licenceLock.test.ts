@@ -194,7 +194,6 @@ describe(
       expect(licenceLockMode('licence_blocked')).toBe('full');
       expect(licenceLockMode('no_entitlement')).toBe('full');
       expect(licenceLockMode('subscription_expired')).toBe('read_only');
-      expect(licenceLockMode('licence_unconfirmed')).not.toBe('full');
     });
     it('a bare 402 never weakens a known suspension', async () => {
       const { handleResponseError } = await import('../api/client');

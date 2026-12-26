@@ -92,8 +92,11 @@ describe('NONE x context', () => {
       NOW,
       CONTEXTS[ctx]
     );
-    expect(v.statusLabel).toBe('Nema licence');
-    expect(v.banner?.title).toBe('Nema licence');
+    // NONE is also "cancelled" (no reason sent), so the text is neutral and the same as the lock banner's.
+    expect(v.statusLabel).toBe('Licenca nije aktivna');
+    expect(v.banner?.title).toBe('Licenca nije aktivna');
+    expect(v.banner?.message).toBe(licenceLockMessage('no_entitlement').body);
+    expect(v.banner?.message).not.toMatch(/nije aktivirana/);
     expect(v.banner?.tone).toBe('expired');
     expect(toneColorKey('expired')).toBe('error');
     expect(v.active).toBe(false);
