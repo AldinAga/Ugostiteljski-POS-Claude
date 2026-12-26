@@ -47,6 +47,8 @@ export function syncFailedText(reason: string | null | undefined, offBoard = fal
     // The gateway's fixed codes for a held item (#442); the cloud's "ignored" covers a cancelled
     // item and a closed order alike, so transition_not_allowed cannot say more than that.
     if (r === 'item_cancelled') return 'Stavka je otkazana u oblaku';
+    // Voided at the till on the gateway, with the cloud possibly unreachable.
+    if (r === 'item_cancelled_at_till') return 'Stavka je otkazana na kasi';
     if (r === 'transition_not_allowed') return 'Stavka je otkazana ili je narudžba zatvorena';
     if (r === 'order_not_found') return 'Oblak ne poznaje ovu narudžbu';
     if (r === 'no_kitchen_ticket') return 'Oblak nema kuhinjski nalog';
