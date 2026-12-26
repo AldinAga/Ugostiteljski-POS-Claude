@@ -43,7 +43,8 @@ export function deriveProgress(r: GuestOrderStatusResponse): Progress {
   if (r.orderStatus === 'cancelled' || r.orderStatus === 'voided') {
     return { step: 'cancelled', finished: true };
   }
-  const n = (status: string) => r.itemCounts[status] ?? 0;
+  // A reply without itemCounts must read as "nothing sent", not throw and look like a lost connection.
+  const n = (status: string) => r.itemCounts?.[status] ?? 0;
   const sent = n('sent');
   const preparing = n('preparing');
   const ready = n('ready');
@@ -51,7 +52,10 @@ export function deriveProgress(r: GuestOrderStatusResponse): Progress {
   const closed = r.orderStatus === 'closed';
 
   if (active === 0) {
-    return n('served') > 0 ? { step: 'ready', finished: true } : { step: null, finished: closed };
+    if (n('served') > 0) return { step: 'ready', finished: true };
+    // Every line was voided/cancelled: the guest must be told, and polling must stop.
+    if (n('voided') + n('cancelled') > 0) return { step: 'cancelled', finished: true };
+    return { step: null, finished: closed };
   }
   const step: OrderStep =
     ready === active ? 'ready' : preparing > 0 || ready > 0 ? 'preparing' : 'received';

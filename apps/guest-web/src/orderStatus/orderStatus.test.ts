@@ -48,6 +48,16 @@ describe('deriveProgress', () => {
     expect(deriveProgress(resp({ voided: 1, cancelled: 1, ready: 1 })).step).toBe('ready');
   });
 
+  it('all lines voided or cancelled on an open order is cancelled, not an endless empty state', () => {
+    expect(deriveProgress(resp({ voided: 2 }))).toEqual({ step: 'cancelled', finished: true });
+    expect(deriveProgress(resp({ cancelled: 1, voided: 1 })).step).toBe('cancelled');
+  });
+
+  it('a reply without itemCounts is "nothing sent yet", not a crash', () => {
+    const r = { orderId: 'o1', orderStatus: 'sent' } as unknown as Parameters<typeof deriveProgress>[0];
+    expect(deriveProgress(r)).toEqual({ step: null, finished: false });
+  });
+
   it('everything served finishes the tracking as "ready"', () => {
     expect(deriveProgress(resp({ served: 2 }))).toEqual({ step: 'ready', finished: true });
   });
