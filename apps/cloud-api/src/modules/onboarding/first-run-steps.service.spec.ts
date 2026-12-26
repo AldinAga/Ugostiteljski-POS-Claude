@@ -5,6 +5,21 @@ import { FirstRunStepsService } from './first-run-steps.service';
  * Input validation only: it must refuse before any transaction opens. Everything that depends on
  * SQL is proven in test/postgres/onboarding-location.postgres.spec.ts.
  */
+describe('FirstRunStepsService.setOwnerPin', () => {
+  it("keeps the owner's session: the first PIN is not a reset", async () => {
+    const tx = {};
+    const db = { transaction: async (fn: any) => fn(tx) };
+    const setPin = jest.fn(async () => undefined);
+    const service = new FirstRunStepsService(
+      db as any,
+      { claimStep: jest.fn(async () => true) } as any,
+      { setPin } as any
+    );
+    await service.setOwnerPin('t1', 'e1', '4821');
+    expect(setPin).toHaveBeenCalledWith('t1', 'e1', '4821', tx, { keepSessions: true });
+  });
+});
+
 describe('FirstRunStepsService.createLocation input', () => {
   const tenantId = '11111111-1111-4111-8111-111111111111';
   const db = {
