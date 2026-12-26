@@ -36,6 +36,8 @@ export function useExpoSync(locationId: string | null) {
   const [outage, setOutage] = useState(false);
   /** Orders on screen are the saved snapshot from this time, not live. */
   const [cachedAt, setCachedAt] = useState<number | null>(null);
+  /** The gateway answered from its own copy: not live. since is the time of the copy it had. */
+  const [localCopy, setLocalCopy] = useState<{ since: string | null; empty: boolean } | null>(null);
 
   // Holds the locationId the latest fetch belongs to; cleared on unmount, so a
   // response for a previous location (or after unmount) is dropped.
@@ -71,7 +73,13 @@ export function useExpoSync(locationId: string | null) {
       setOutage(false);
       setCachedAt(null);
       setLastUpdatedAt(Date.now());
-      saveBoardCache(boardCacheKey(lid, 'expo'), res.orders);
+      if (res.source === 'local') {
+        setLocalCopy({ since: res.lastSyncedAt ?? null, empty: res.mirrorEmpty === true });
+        // Not saved: a local answer is already a copy, and an empty unknown must not replace a snapshot.
+      } else {
+        setLocalCopy(null);
+        saveBoardCache(boardCacheKey(lid, 'expo'), res.orders);
+      }
       useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
       if (currentLocation.current !== lid) return;
@@ -131,6 +139,7 @@ export function useExpoSync(locationId: string | null) {
     setRefused(false);
     setOutage(false);
     setCachedAt(null);
+    setLocalCopy(null);
     setLastUpdatedAt(null);
     setLoading(!!locationId);
     void fetchExpo();
@@ -151,6 +160,7 @@ export function useExpoSync(locationId: string | null) {
     loadedLive.current = false;
     setOrders([]);
     setCachedAt(null);
+    setLocalCopy(null);
     setLastUpdatedAt(null);
   }, [blocked, fetchExpo]);
 
@@ -159,5 +169,5 @@ export function useExpoSync(locationId: string | null) {
     !locationId ? null : refused ? LICENCE_LOCK_POLL_INTERVAL_MS : EXPO_POLL_INTERVAL_MS
   );
 
-  return { orders, error, loading, lastUpdatedAt, refused, cachedAt, outage };
+  return { orders, error, loading, lastUpdatedAt, refused, cachedAt, outage, localCopy };
 }

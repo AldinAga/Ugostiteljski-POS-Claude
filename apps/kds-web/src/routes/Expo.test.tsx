@@ -161,6 +161,39 @@ describe('Expo', () => {
     expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
   });
 
+  it('says Nije uživo od HH:MM when the gateway answered from its own copy', () => {
+    setSync({
+      orders: [order('A')],
+      localCopy: { since: new Date('2026-12-23T09:41:00').toISOString(), empty: false },
+    });
+    renderExpo();
+    expect(screen.getByText('Nije uživo od 09:41')).toBeInTheDocument();
+    expect(screen.getByText('Sto A')).toBeInTheDocument();
+  });
+
+  it('says Nije uživo without a time when the gateway never had the cloud view', () => {
+    setSync({ orders: [order('A')], localCopy: { since: null, empty: false } });
+    renderExpo();
+    expect(screen.getByText('Nije uživo')).toBeInTheDocument();
+  });
+
+  it('an empty local answer with nothing ever copied is not claimed to be a quiet kitchen', () => {
+    setSync({ orders: [], localCopy: { since: null, empty: true } });
+    renderExpo();
+    expect(screen.getByText(/Lokalna kopija još nije popunjena/)).toBeInTheDocument();
+    expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
+  });
+
+  it('an empty local answer that WAS copied is a quiet kitchen, dated', () => {
+    setSync({
+      orders: [],
+      localCopy: { since: new Date('2026-12-23T09:41:00').toISOString(), empty: false },
+    });
+    renderExpo();
+    expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();
+    expect(screen.getByText('Nije uživo od 09:41')).toBeInTheDocument();
+  });
+
   it('shows the empty state', () => {
     renderExpo();
     expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();

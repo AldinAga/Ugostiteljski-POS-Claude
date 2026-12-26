@@ -64,6 +64,8 @@ const mirrorRank = (status: string): number =>
 
 /** How long a finished (ready) item stays on the board, as the cloud's RECALL_WINDOW_SECONDS. */
 export const READY_WINDOW_SECONDS = 300;
+/** How long a finished local item stays on the offline expo view (the cloud board's 300 s is too short for a pass). */
+export const EXPO_READY_WINDOW_SECONDS = 3600;
 // There is deliberately no age cut on an open item: the cloud board has none, so a ticket sent
 // yesterday and never bumped is still on this board. Only the cloud COPY has a 12 h bound, and that
 // is "not refreshed for 12 h" (kds-cloud-mirror.ts MIRROR_MAX_AGE_HOURS), never the item's own age.
@@ -1141,6 +1143,9 @@ export class LocalKdsService {
   expoRows(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): ExpoRow[] {
     const nowIso = this.now().toISOString();
     const oldest = new Date(Date.parse(nowIso) - MIRROR_MAX_AGE_HOURS * 3_600_000).toISOString();
+    const readyAfter = new Date(
+      Date.parse(nowIso) - EXPO_READY_WINDOW_SECONDS * 1000
+    ).toISOString();
     const rows: ExpoRow[] = [];
 
     const local = this.db
@@ -1167,8 +1172,17 @@ export class LocalKdsService {
       table_id: string | null;
       local_sequence: number;
     }>;
+    // An order whose every item is finished waits on the pass only so long: one nobody collected for
+    // the window is no longer something the pass is waiting on. An order with a dish still cooking
+    // keeps its finished stations, however long ago they finished (the cell shows what is left).
+    const waiting = new Map<string, boolean>();
+    for (const r of local) {
+      const stillOnPass = r.status !== 'ready' || r.ready_at === null || r.ready_at >= readyAfter;
+      waiting.set(r.local_order_id, (waiting.get(r.local_order_id) ?? false) || stillOnPass);
+    }
     const headers = new Map<string, Record<string, any> | null>();
     for (const r of local) {
+      if (!waiting.get(r.local_order_id)) continue;
       if (!headers.has(r.local_order_id)) {
         headers.set(r.local_order_id, findMirrorOrder(this.db, scope, r.local_order_id));
       }

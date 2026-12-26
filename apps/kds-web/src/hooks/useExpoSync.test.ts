@@ -39,6 +39,31 @@ describe('useExpoSync', () => {
     expect(result.current.lastUpdatedAt).not.toBeNull();
   });
 
+  it('a gateway answer from its own copy is marked as such, with the time', async () => {
+    get.mockResolvedValue({
+      orders: [order('a')],
+      source: 'local',
+      lastSyncedAt: '2026-12-23T09:41:00.000Z',
+    });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {});
+    expect(result.current.localCopy).toEqual({ since: '2026-12-23T09:41:00.000Z', empty: false });
+  });
+
+  it('mirrorEmpty from the gateway is passed on, and a later live answer clears the mark', async () => {
+    get
+      .mockResolvedValueOnce({ orders: [], source: 'local', lastSyncedAt: null, mirrorEmpty: true })
+      .mockResolvedValueOnce({ orders: [order('a')] });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {});
+    expect(result.current.localCopy).toEqual({ since: null, empty: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(result.current.localCopy).toBeNull();
+    expect(result.current.orders).toEqual([order('a')]);
+  });
+
   it('refreshes after 3000 ms', async () => {
     get
       .mockResolvedValueOnce({ orders: [order('a')] })

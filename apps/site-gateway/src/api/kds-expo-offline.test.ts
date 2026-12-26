@@ -467,6 +467,37 @@ describe('offline kitchen: the expo view', () => {
     });
   });
 
+  describe('what the local rows put on the pass', () => {
+    const ids = async () => (await expo()).json().orders.map((o: any) => o.orderId);
+
+    it('a finished item stays on the pass for the expo window, not for ever', async () => {
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'ready', { readyAt: '2026-12-23T09:30:00.000Z' }); // 30 min
+      order('lo-2');
+      item('i2', 'lo-2', 'grill', 'ready', { readyAt: '2026-12-23T08:30:00.000Z' }); // 90 min
+      cloudKnownDown();
+      expect(await ids()).toEqual(['lo-1']);
+    });
+
+    it('a finished item of an order the till marked stale is not shown', async () => {
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'ready');
+      db.prepare(`UPDATE local_orders SET stale_at = ? WHERE id = 'lo-1'`).run(NOW_ISO);
+      cloudKnownDown();
+      expect(await ids()).toEqual([]);
+    });
+
+    it('a cloud that fails mid-request (not yet judged down) still gets the local view', async () => {
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'queued');
+      mode = 'down'; // the socket is destroyed: fetching the cloud's expo throws
+      const res = await expo();
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['x-kds-source']).toBe('local');
+      expect(res.json().orders.map((o: any) => o.orderId)).toEqual(['lo-1']);
+    });
+  });
+
   describe('the local view says how old it is, and when it knows nothing', () => {
     it('no copy and nothing of our own: an empty list means unknown (mirrorEmpty), not quiet', async () => {
       cloudKnownDown();
