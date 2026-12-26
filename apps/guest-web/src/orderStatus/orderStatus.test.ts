@@ -54,7 +54,9 @@ describe('deriveProgress', () => {
   });
 
   it('a reply without itemCounts is "nothing sent yet", not a crash', () => {
-    const r = { orderId: 'o1', orderStatus: 'sent' } as unknown as Parameters<typeof deriveProgress>[0];
+    const r = { orderId: 'o1', orderStatus: 'sent' } as unknown as Parameters<
+      typeof deriveProgress
+    >[0];
     expect(deriveProgress(r)).toEqual({ step: null, finished: false });
   });
 
