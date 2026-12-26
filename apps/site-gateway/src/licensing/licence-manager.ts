@@ -35,7 +35,7 @@ import { decodePin } from '../installer/test-trust-root.js';
  * it locally with @platform/licensing against the pinned trusted key set, every time, and never
  * needs the network. The network only refreshes it: a heartbeat every 5 minutes (records the
  * server's time, the rollback guard's anchor) and GET /v1/license when the heartbeat reports a
- * newer revision or at least hourly.
+ * newer revision or when a licence interval (10 minutes) has passed.
  *
  * What it never does: unlock because it does not know. No installation, no licence, an
  * unverifiable licence, a revoked installation -- all evaluate INVALID and hard-lock.
@@ -121,6 +121,15 @@ function packageUtc(value: unknown): number {
   if (Number.isNaN(ms)) return NaN;
   return new Date(ms).toISOString().slice(0, 19) === value.slice(0, 19) ? ms : NaN;
 }
+
+/**
+ * How often the licence (GET /v1/license) and the key set (GET /v1/keys) are fetched when nothing
+ * announces a change. The heartbeat never announces a suspension (the Centralni admin re-signs only
+ * on a GET), so this is how long a paid-up restaurant, or one that was suspended, can be out of date
+ * on a till that stays unlocked. Was an hour; ten minutes is one conditional GET (a 304 when
+ * unchanged) per gateway. The check runs on heartbeat ticks, so see intervalElapsed for the rhythm.
+ */
+export const DEFAULT_LICENCE_INTERVAL_MS = 10 * 60 * 1000;
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -320,7 +329,7 @@ export class LicenceManager {
       safeModeAllowed: new Set(options.safeModeAllowed ?? []),
     });
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 5 * 60 * 1000;
-    this.licenceIntervalMs = options.licenceIntervalMs ?? 60 * 60 * 1000;
+    this.licenceIntervalMs = options.licenceIntervalMs ?? DEFAULT_LICENCE_INTERVAL_MS;
     this.revalidateKeySet();
   }
 
@@ -950,12 +959,12 @@ export class LicenceManager {
       return;
     }
     const held = this.store.getEnvelope()?.payload?.revision ?? null;
-    const stale = this.now().getTime() - this.lastLicenceFetchAt >= this.licenceIntervalMs;
+    const stale = this.intervalElapsed(this.lastLicenceFetchAt);
     // The Centralni admin re-signs a licence only on a GET and a revision rises only then, so a
     // heartbeat never announces it. While the till is locked for a reason a new licence ends (the
     // clock-rollback lock, an expired licence), ask every cycle (once per heartbeat; a 304 just
-    // keeps the lock) instead of waiting out the hourly interval: the owner who has just paid
-    // should not stand at a locked till for up to an hour.
+    // keeps the lock) instead of waiting out the licence interval: the owner who has just paid
+    // should not stand at a locked till for up to one interval.
     if (
       (latestRevision !== null && (held === null || latestRevision > held)) ||
       stale ||
@@ -963,6 +972,16 @@ export class LicenceManager {
     ) {
       await this.refreshLicence();
     }
+  }
+
+  /**
+   * Whether a licence interval has passed since `since`. Checked only on heartbeat ticks, and the
+   * time is recorded after the answer arrived, so the next-but-one tick lands a few hundred ms short
+   * of a full interval and the fetch would slip to every third tick (15 min). Half a heartbeat of
+   * margin keeps it on every second tick without ever fetching on two consecutive ticks.
+   */
+  private intervalElapsed(since: number): boolean {
+    return this.now().getTime() - since >= this.licenceIntervalMs - this.heartbeatIntervalMs / 2;
   }
 
   /**
@@ -1013,16 +1032,16 @@ export class LicenceManager {
 
   // ---- timers ---------------------------------------------------------------------------------
 
-  /** Heartbeat every 5 minutes; the licence is pulled by the heartbeat (new revision or hourly). */
+  /** Heartbeat every 5 minutes; the licence is pulled by the heartbeat (new revision or each licence interval). */
   start(): void {
     if (this.heartbeatTimer || !this.client) return;
     const tick = () => {
       // Tracked so a shutdown keeps the database open until a refresh already running settled.
       const cycle = (async () => {
         await this.retryPendingActivation();
-        // Key rotations are picked up hourly even when no licence needs them yet, so a gateway
-        // that is offline across a rotation does not depend on one unknown_key to catch up.
-        // An expired trusted set is not left waiting for the hourly sync.
+        // Key rotations are picked up each licence interval even when no licence needs them yet, so a
+        // gateway that is offline across a rotation does not depend on one unknown_key to catch up.
+        // An expired trusted set is not left waiting for the next sync.
         // A database error here (SQLITE_BUSY) must not cost the heartbeat: log it, go on, and the
         // next tick looks again.
         let keysExpired = false;
@@ -1032,7 +1051,7 @@ export class LicenceManager {
         } catch (err) {
           this.logger.warn({ err }, 'Local licence evaluation failed before the refresh; retrying');
         }
-        if (keysExpired || this.now().getTime() - this.lastKeySyncAt >= this.licenceIntervalMs) {
+        if (keysExpired || this.intervalElapsed(this.lastKeySyncAt)) {
           this.lastKeySyncAt = this.now().getTime();
           // Same as above: a failed key sync (SQLITE_BUSY, a parse error) must not skip the heartbeat.
           try {

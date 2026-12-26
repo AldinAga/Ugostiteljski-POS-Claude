@@ -14,7 +14,7 @@ import { registerHealthRoutes } from '../api/health.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore } from './licence-store.js';
 import { LicenceClient } from './licence-client.js';
-import { LicenceManager } from './licence-manager.js';
+import { DEFAULT_LICENCE_INTERVAL_MS, LicenceManager } from './licence-manager.js';
 import { TrustedClock } from './trusted-clock.js';
 
 /**
@@ -100,6 +100,9 @@ function openDb(): Database.Database {
   return opened;
 }
 
+/** Set by a test through world(): lets one case hold the regular licence GET off (see (f)). */
+let licenceIntervalOverride: number | undefined;
+
 async function boot(): Promise<Gw> {
   const store = new LicenceStore(db, dataDir);
   const client = new LicenceClient({ baseUrl: double.baseUrl, fetchImpl, now: clock });
@@ -111,6 +114,7 @@ async function boot(): Promise<Gw> {
     version: '1.4.0',
     safeModeAllowed: hardLockAllowlist(config),
     now: clock,
+    licenceIntervalMs: licenceIntervalOverride,
   });
   const trusted = new TrustedClock(db, { memory: () => store.getMemory(), now: clock });
   const hardLock = new HardLockManager(config, { licence, clock: trusted, db }, logger);
@@ -147,7 +151,11 @@ async function advance(ms: number): Promise<void> {
 const advanceTo = (ms: number) => advance(ms - Date.now());
 
 /** A fresh world: activated on the story's licence, heartbeat timer running, line up. */
-async function world(terms: Partial<LicenceTerms> = STORY_TERMS): Promise<void> {
+async function world(
+  terms: Partial<LicenceTerms> = STORY_TERMS,
+  opts: { licenceIntervalMs?: number } = {}
+): Promise<void> {
+  licenceIntervalOverride = opts.licenceIntervalMs;
   vi.useFakeTimers({
     now: T0,
     toFake: ['Date', 'performance', 'setInterval', 'clearInterval'],
@@ -291,11 +299,11 @@ describe('licence lifecycle, offline first: activation to renewal in one story',
         bump: 200,
       });
       expect(gw.licence.decide('orders')).toEqual({ allowed: true, reason: 'ok' });
-      // 5-minute heartbeat: 24 in two hours (+1 for the immediate first tick), the licence GET hourly.
+      // 5-minute heartbeat: 24 in two hours (+1 for the immediate first tick), the licence GET every interval.
       const warm = takeCounts();
       expect(warm.heartbeats).toBeGreaterThanOrEqual(24);
       expect(warm.heartbeats).toBeLessThanOrEqual(26);
-      expect(warm.licenceGets).toBe(2);
+      expect(warm.licenceGets).toBe((2 * HOUR) / DEFAULT_LICENCE_INTERVAL_MS);
 
       // (3) CONNECTION LOSS: 72 hours, hour by hour. Nothing may break or lock because the parent
       // is silent while valid_until has not passed; the heartbeat retries on its 5-minute rhythm.
@@ -319,12 +327,12 @@ describe('licence lifecycle, offline first: activation to renewal in one story',
         });
         expect(p.error, label).toMatch(UNREACHABLE);
         expect(p.reason, label).toBe('OK');
-        // No tight loop: one heartbeat per 5 minutes (12 an hour) and the hourly key sync; no licence
+        // No tight loop: one heartbeat per 5 minutes (12 an hour) and a key sync per interval; no licence
         // GET is even tried while the heartbeat itself cannot get through.
         expect(c.heartbeats, label).toBeGreaterThanOrEqual(11);
         expect(c.heartbeats, label).toBeLessThanOrEqual(13);
         expect(c.licenceGets, label).toBe(0);
-        expect(c.total, label).toBeLessThanOrEqual(14);
+        expect(c.total, label).toBeLessThanOrEqual(13 + HOUR / DEFAULT_LICENCE_INTERVAL_MS + 1);
         // The last successful contact is the moment the line went down, and does not move.
         expect(Date.parse(p.contactAt!), label).toBeLessThanOrEqual(LOSS);
         expect(Date.parse(p.contactAt!), label).toBeGreaterThanOrEqual(LOSS - 5 * MIN);
@@ -704,9 +712,13 @@ describe('licence lifecycle: variants that matter offline', () => {
     '(f) while online, a renewal that reaches an already locked till is picked up on the next 5-minute cycle, not after up to an hour',
     LONG,
     async () => {
-      // Online all along, a short licence: valid 48 h, grace 1 h. The hourly licence GET runs on the
-      // hour, so the lock (49 h + 1 ms) falls just after one; the owner pays 15 minutes later.
-      await world({ validUntil: new Date(T0 + 48 * HOUR), graceUntil: new Date(T0 + 49 * HOUR) });
+      // Online all along, a short licence: valid 48 h, grace 1 h. The regular licence GET is held to
+      // an hour here (it runs on the hour), so the lock (49 h + 1 ms) falls just after one and the owner
+      // pays 15 minutes later: only the ask-while-locked rule can pick the renewal up in 5 minutes.
+      await world(
+        { validUntil: new Date(T0 + 48 * HOUR), graceUntil: new Date(T0 + 49 * HOUR) },
+        { licenceIntervalMs: HOUR }
+      );
       await advanceTo(T0 + 49 * HOUR + 15 * MIN);
       expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true, reachable: true });
 
@@ -842,14 +854,19 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
     return takeCounts();
   }
 
-  async function expiredAndLocked(): Promise<void> {
-    await world(SHORT);
+  /**
+   * The regular licence GET can be held off (an hour) so that what is asked after the licence expired
+   * is only the isLockedUntilNewLicence ask: with the 10-minute interval a regular GET would also fall
+   * in these windows and the tests would pass without that rule.
+   */
+  async function expiredAndLocked(licenceIntervalMs?: number): Promise<void> {
+    await world(SHORT, { licenceIntervalMs });
     await advanceTo(T0 + 49 * HOUR + 15 * MIN); // a tick instant (multiple of 5 min)
     expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true, reachable: true });
   }
 
   it(
-    'asks exactly once per heartbeat cycle, not in a loop and not hourly; after renewal it is hourly again',
+    'asks exactly once per heartbeat cycle, not in a loop and not on the normal interval; after renewal it is back on the interval',
     LONG,
     async () => {
       await expiredAndLocked();
@@ -858,7 +875,7 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
       for (let i = 1; i <= 12; i++) {
         const c = await cycle();
         expect(c, `expired cycle ${i}`).toMatchObject({ heartbeats: 1, licenceGets: 1 });
-        expect(c.total, `expired cycle ${i}`).toBeLessThanOrEqual(3); // + the hourly key sync
+        expect(c.total, `expired cycle ${i}`).toBeLessThanOrEqual(3); // + the key sync
       }
       expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true });
 
@@ -868,10 +885,13 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
       expect(renewalCycle).toMatchObject({ heartbeats: 1, licenceGets: 1 });
       expect(await probe()).toMatchObject({ state: 'VALID', revision: 2, locked: false });
 
-      // Back to the normal cadence: no GET on most cycles, one when the hour is up (2 h = 24 cycles).
+      // Back to the normal cadence: no GET on most cycles, one when the interval is up (24 cycles).
+      const every = DEFAULT_LICENCE_INTERVAL_MS / CYCLE;
       const perCycle: number[] = [];
       for (let i = 1; i <= 24; i++) perCycle.push((await cycle()).licenceGets);
-      expect(perCycle).toEqual(Array.from({ length: 24 }, (_, i) => ((i + 1) % 12 === 0 ? 1 : 0)));
+      expect(perCycle).toEqual(
+        Array.from({ length: 24 }, (_, i) => ((i + 1) % every === 0 ? 1 : 0))
+      );
     }
   );
 
@@ -883,7 +903,7 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
     'a failing GET (%s) is tried at most once per heartbeat: no retry storm, and the renewal still lands once it works',
     LONG,
     async (_label, fault) => {
-      await expiredAndLocked();
+      await expiredAndLocked(HOUR);
       licenceGetFault = fault;
 
       for (let i = 1; i <= 12; i++) {
