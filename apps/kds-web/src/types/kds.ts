@@ -206,10 +206,8 @@ export interface ExpoOrder {
 
 export interface ExpoResponse {
   orders: ExpoOrder[];
-  /** Set by the gateway when it answered from its own copy (the cloud was away). */
+  /** Set by the gateway when it answered from its own rows (the cloud was away). */
   source?: 'local';
-  /** Gateway answer: when it last had the cloud's kitchen view; null = never. */
-  lastSyncedAt?: string | null;
-  /** Gateway answer: nothing local and nothing ever copied, so an empty list means unknown. */
-  mirrorEmpty?: boolean;
+  /** Gateway answer: orders the cloud holds (QR, a till through the cloud) are not in orders. */
+  cloudOrdersHidden?: boolean;
 }

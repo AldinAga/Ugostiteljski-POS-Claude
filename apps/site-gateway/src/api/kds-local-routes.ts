@@ -337,7 +337,13 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       // A request that carried an employee session was judged by that session: its 401 is an
       // expired login, which says nothing about the terminal (same rule as the copy's deletion).
       if (!carriesEmployeeSession(request)) refusedScreens.set(screenKey(kds), answer);
-    } else refusedScreens.delete(screenKey(kds));
+    } else if (answer.status >= 200 && answer.status < 300) {
+      // The cloud accepted this terminal again. Any other answer (a 404, a 409, a licence 402 that is
+      // not an expiry) says nothing about whether it still refuses it, so the refusal stands.
+      refusedScreens.delete(screenKey(kds));
+    } else if (answer.status === 402 && /"code"\s*:\s*"subscription_expired"/.test(answer.body)) {
+      refusedScreens.delete(screenKey(kds));
+    }
   };
   /** The cloud's last refusal of this screen, replayed, or null when it has not refused it. */
   const replayRefusal = (reply: FastifyReply, kds: KdsScope) => {
@@ -761,18 +767,6 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
   // shows after the outbox delivers it. Tenant and location come from the terminal, never the query.
   if (deps.fetchCloudExpo) {
     const fetchExpo = deps.fetchCloudExpo;
-    // The last good expo answer is kept for the local view; a refusal of the terminal drops it.
-    const mirrorExpo = (request: FastifyRequest, kds: KdsScope, answer: CloudBoardAnswer) => {
-      try {
-        if (answer.status === 401 || answer.status === 403) {
-          if (!carriesEmployeeSession(request)) deps.service.forgetCloudExpo(kds);
-        } else if (answer.status === 200) {
-          deps.service.mirrorCloudExpo(kds, answer.body);
-        }
-      } catch (err) {
-        request.log.warn?.({ err }, 'Could not mirror the cloud KDS expo view');
-      }
-    };
     scope.get('/api/backend/kds/expo', async (request, reply) => {
       const kds = localScope(request);
       if (!kds) return refuse(reply, 400, 'KDS_LOCATION_REQUIRED', 'Uređaj nema lokaciju.');
@@ -809,23 +803,13 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
               o.tableName ??
               ((o.tableId && tableNames.get(`${kds.tenantId}|${o.tableId}`)) || null),
           }));
-          // The cloud's own line for every order it last said was in the kitchen, except those built
-          // above from rows of ours (a local order, or one with a tap the cloud has not answered).
-          const built = new Set(lines.map((o) => o.orderId));
-          const copy = deps.service.cloudExpo(kds);
-          const fromCloud = (copy?.orders ?? []).filter((o) => !built.has(o.orderId));
-          const all = [...lines, ...fromCloud] as Array<{ oldestQueuedAt?: unknown }>;
-          all.sort(
-            (x, y) => Date.parse(String(x.oldestQueuedAt)) - Date.parse(String(y.oldestQueuedAt))
-          );
-          // When the gateway last knew the cloud's kitchen view; kds-web shows it as "Nije uživo od".
-          // No copy of any kind and nothing of our own = the empty list means unknown, not quiet.
-          const lastSyncedAt = deps.service.cloudKnownSince(kds);
+          // Only the orders this gateway runs itself: a copy of the cloud's orders (QR, a till that
+          // works through the cloud) could be hours old and bring back finished, cancelled or paid
+          // ones. The screen is told so, instead of showing a quiet kitchen it cannot vouch for.
           return reply.header('x-kds-source', 'local').send({
-            orders: all,
+            orders: lines,
             source: 'local',
-            lastSyncedAt,
-            mirrorEmpty: lastSyncedAt === null && all.length === 0,
+            cloudOrdersHidden: true,
           });
         } catch (err) {
           request.log.warn?.({ err }, 'Could not build the local KDS expo view');
@@ -855,7 +839,6 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       }
       selector.report(true);
       noteRefusal(request, kds, answer);
-      mirrorExpo(request, kds, answer);
       if (answer.status === 402 && /"code"\s*:\s*"subscription_expired"/.test(answer.body)) {
         return serveLocalExpo();
       }

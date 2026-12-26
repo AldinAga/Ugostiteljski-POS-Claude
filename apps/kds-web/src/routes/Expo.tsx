@@ -22,14 +22,6 @@ import styles from './Expo.module.css';
 
 // NaN in a comparator makes the order undefined; an invalid date counts as oldest.
 const queuedMs = (o: ExpoOrder) => Date.parse(o.oldestQueuedAt) || 0;
-/** "Nije uživo od HH:MM" for the gateway's own copy; no time when it never had the cloud's view. */
-function localLabel(since: string | null): string {
-  const at = since ? new Date(since) : null;
-  return at && !Number.isNaN(at.getTime())
-    ? `Nije uživo od ${at.toLocaleTimeString('hr-HR', { hour: '2-digit', minute: '2-digit' })}`
-    : 'Nije uživo';
-}
-
 // Stable, so the sort memo and the ready announcer do not see a new list every render.
 const NO_ORDERS: ExpoOrder[] = [];
 
@@ -47,7 +39,7 @@ export function Expo() {
     refused,
     cachedAt,
     outage,
-    localCopy,
+    localOnly,
   } = useExpoSync(locationId || null);
   const { isFullscreen, toggleFullscreen } = useFullscreen();
   // A blocked licence or none at all shows no orders (owner's decision), whichever screen raised it.
@@ -135,10 +127,10 @@ export function Expo() {
         </div>
       )}
 
-      {/* The gateway answered from its own copy: say so, and since when (the Header chip does the same). */}
-      {!blocked && localCopy && (
+      {/* The gateway answered from its own rows: not live, and the cloud's orders are not in the list. */}
+      {!blocked && localOnly && (
         <div className={station.warningText} role="status">
-          {localLabel(localCopy.since)}
+          Nije uživo. Porudžbine iz oblaka (QR) nisu prikazane dok nema veze.
         </div>
       )}
 
@@ -169,10 +161,11 @@ export function Expo() {
         <div className={station.empty}>
           <h2>Narudžbe trenutno nisu dostupne</h2>
         </div>
-      ) : sorted.length === 0 && localCopy?.empty ? (
-        // Nothing local and nothing ever copied: an empty list is unknown, not a quiet kitchen.
+      ) : sorted.length === 0 && localOnly ? (
+        // Only the till's own orders are known here: an empty list is not a quiet kitchen.
         <div className={station.empty}>
-          <h2>Lokalna kopija još nije popunjena. Sačekaj vezu sa oblakom.</h2>
+          <h2>Nema porudžbina sa kase</h2>
+          <p>Porudžbine iz oblaka (QR) nisu prikazane dok nema veze.</p>
         </div>
       ) : sorted.length === 0 ? (
         <div className={station.empty}>

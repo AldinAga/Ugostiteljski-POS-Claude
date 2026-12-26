@@ -595,15 +595,3 @@ CREATE TABLE IF NOT EXISTS kds_cloud_mirror_stations (
   last_synced_at TEXT NOT NULL, -- ISO UTC of the last good cloud answer
   PRIMARY KEY (tenant_id, location_id, include_inactive)
 );
-
--- v32: the last good cloud answer to GET /kds/expo, one row per tenant and location. The local
--- expo view uses it to know which orders were still in the kitchen when the cloud last answered, so
--- a stale copy of a station board cannot bring back an order the cloud had finished or cancelled.
--- Written only from a 200 that parses as an expo answer. New table, so there is no ALTER step.
-CREATE TABLE IF NOT EXISTS kds_cloud_mirror_expo (
-  tenant_id TEXT NOT NULL,
-  location_id TEXT NOT NULL,
-  orders_json TEXT NOT NULL,
-  last_synced_at TEXT NOT NULL, -- ISO UTC of the last good cloud answer
-  PRIMARY KEY (tenant_id, location_id)
-);

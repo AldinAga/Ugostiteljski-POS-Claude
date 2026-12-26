@@ -12,7 +12,6 @@ import {
 } from '../core/device-auth.js';
 import { LocalKdsService } from '../components/kds/local-kds.service.js';
 import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
-import { readCloudExpo, writeCloudExpo } from '../components/kds/kds-cloud-mirror.js';
 import { registerCloudProxy } from './cloud-proxy.js';
 
 /**
@@ -57,7 +56,7 @@ const CLOUD_EXPO = {
   ],
 };
 
-type Mode = 'ok' | 'down' | 'bad502' | 'expired402' | 'refuse401';
+type Mode = 'ok' | 'down' | 'bad502' | 'expired402' | 'refuse401' | 'missing404';
 
 describe('offline kitchen: the expo view', () => {
   let db: Database.Database;
@@ -240,6 +239,10 @@ describe('offline kitchen: the expo view', () => {
             res.statusCode = 401;
             return void res.end('{"statusCode":401}');
           }
+          if (mode === 'missing404') {
+            res.statusCode = 404;
+            return void res.end('{"statusCode":404}');
+          }
           return void res.end(JSON.stringify(CLOUD_EXPO));
         }
         if (req.url?.startsWith('/api/v1/kds/board')) {
@@ -358,6 +361,24 @@ describe('offline kitchen: the expo view', () => {
       expect((await expo()).headers['x-kds-source']).toBe('local');
     });
 
+    it('expo: an answer that is neither 2xx nor an expired subscription does not forget the refusal', async () => {
+      mode = 'refuse401';
+      await expo();
+      mode = 'missing404';
+      expect((await expo()).statusCode).toBe(404); // passed through, as before
+      mode = 'bad502';
+      expect((await expo()).statusCode).toBe(401); // still refused
+    });
+
+    it('expo: a subscription_expired answer from the cloud forgets the refusal (the local view serves)', async () => {
+      mode = 'refuse401';
+      await expo();
+      mode = 'expired402';
+      expect((await expo()).headers['x-kds-source']).toBe('local');
+      mode = 'bad502';
+      expect((await expo()).headers['x-kds-source']).toBe('local');
+    });
+
     it('board: a 401 and then two failures is still a 401, not the local board', async () => {
       mode = 'refuse401';
       expect((await board()).statusCode).toBe(401);
@@ -369,104 +390,6 @@ describe('offline kitchen: the expo view', () => {
       }
     });
   });
-  describe("the cloud's last good expo answer decides which of its orders are live", () => {
-    /** The screen reads expo once while the cloud answers, which keeps that answer. */
-    const readWhileLive = async () => expect((await expo()).statusCode).toBe(200);
-    const ids = async () => (await expo()).json().orders.map((o: any) => o.orderId);
-
-    it('an order the answer no longer lists is not brought back by an old station board copy', async () => {
-      mirrorOrder('c-old', { orderNumber: 3, status: 'sent' });
-      mirrorItem('ci-old', 'c-old', 'grill', 'sent');
-      await readWhileLive();
-      await goOffline();
-      expect(await ids()).toEqual(['cloud-only']);
-    });
-
-    it("the answer's own line is shown as the cloud gave it", async () => {
-      await readWhileLive();
-      await goOffline();
-      const res = await expo();
-      expect(res.headers['x-kds-source']).toBe('local');
-      expect(res.json().orders).toEqual(CLOUD_EXPO.orders);
-    });
-
-    it('an order the answer lists is shown once, from the answer, not rebuilt from an older board copy', async () => {
-      mirrorOrder('cloud-only', { orderNumber: 7, status: 'sent' });
-      mirrorItem('m1', 'cloud-only', 'grill', 'sent');
-      await readWhileLive();
-      db.prepare(
-        `UPDATE kds_cloud_mirror_state SET last_synced_at = '2026-12-23T10:00:30.000Z'`
-      ).run();
-      await goOffline();
-      const orders = (await expo()).json().orders;
-      expect(orders).toEqual(CLOUD_EXPO.orders);
-    });
-
-    it('a board copy synced AFTER the answer is an order sent since: it is shown', async () => {
-      await readWhileLive();
-      mirrorOrder('c-new', { orderNumber: 8, status: 'sent' });
-      mirrorItem('ci-new', 'c-new', 'grill', 'sent');
-      db.prepare(
-        `UPDATE kds_cloud_mirror_state SET last_synced_at = '2026-12-23T10:00:30.000Z'`
-      ).run();
-      await goOffline();
-      expect(await ids()).toEqual(expect.arrayContaining(['cloud-only', 'c-new']));
-    });
-
-    it('a tap of ours the cloud has not answered rebuilds that order from the item rows', async () => {
-      mirrorOrder('cloud-only', { orderNumber: 7, status: 'sent' });
-      mirrorItem('m1', 'cloud-only', 'grill', 'sent');
-      await readWhileLive();
-      unansweredBump('m1', 'cloud-only', 'ready', '2026-12-23T09:59:00.000Z');
-      await goOffline();
-      const [o] = (await expo()).json().orders;
-      expect(o).toMatchObject({ orderId: 'cloud-only', overallState: 'READY', allReady: true });
-    });
-
-    it('a refusal of the terminal drops the kept answer', async () => {
-      await readWhileLive();
-      expect(db.prepare('SELECT COUNT(*) AS c FROM kds_cloud_mirror_expo').get()).toEqual({ c: 1 });
-      mode = 'refuse401';
-      expect((await expo()).statusCode).toBe(401);
-      expect(db.prepare('SELECT COUNT(*) AS c FROM kds_cloud_mirror_expo').get()).toEqual({ c: 0 });
-    });
-
-    it('a 200 that is not an expo answer does not replace the kept one', () => {
-      const scope = { tenantId: 'tenant-a', locationId: 'loc-a' };
-      expect(writeCloudExpo(db, scope, JSON.stringify(CLOUD_EXPO), NOW_ISO)).toBe(true);
-      for (const bad of [
-        'not json',
-        '{}',
-        '{"orders":[{"orderId":1,"stations":[]}]}',
-        '{"orders":[{"orderId":"x"}]}',
-      ]) {
-        expect(writeCloudExpo(db, scope, bad, '2026-12-23T11:00:00.000Z')).toBe(false);
-      }
-      expect(readCloudExpo(db, scope, NOW_ISO)).toMatchObject({
-        orders: [{ orderId: 'cloud-only' }],
-        lastSyncedAt: NOW_ISO,
-      });
-    });
-
-    it("another location's answer is never read", async () => {
-      writeCloudExpo(
-        db,
-        { tenantId: 'tenant-a', locationId: 'loc-b' },
-        JSON.stringify(CLOUD_EXPO),
-        NOW_ISO
-      );
-      writeCloudExpo(
-        db,
-        { tenantId: 'tenant-b', locationId: 'loc-a' },
-        JSON.stringify(CLOUD_EXPO),
-        NOW_ISO
-      );
-      cloudKnownDown();
-      const res = await expo();
-      expect(res.json()).toMatchObject({ orders: [], lastSyncedAt: null, mirrorEmpty: true });
-    });
-  });
-
   describe('what the local rows put on the pass', () => {
     const ids = async () => (await expo()).json().orders.map((o: any) => o.orderId);
 
@@ -495,37 +418,6 @@ describe('offline kitchen: the expo view', () => {
       expect(res.statusCode).toBe(200);
       expect(res.headers['x-kds-source']).toBe('local');
       expect(res.json().orders.map((o: any) => o.orderId)).toEqual(['lo-1']);
-    });
-  });
-
-  describe('the local view says how old it is, and when it knows nothing', () => {
-    it('no copy and nothing of our own: an empty list means unknown (mirrorEmpty), not quiet', async () => {
-      cloudKnownDown();
-      expect((await expo()).json()).toMatchObject({
-        orders: [],
-        lastSyncedAt: null,
-        mirrorEmpty: true,
-      });
-    });
-
-    it('our own order and no copy: lastSyncedAt is null but the list is not empty-unknown', async () => {
-      order('lo-1');
-      item('i1', 'lo-1', 'grill', 'queued');
-      cloudKnownDown();
-      expect((await expo()).json()).toMatchObject({ lastSyncedAt: null, mirrorEmpty: false });
-    });
-
-    it('with the cloud answer kept, it says since when', async () => {
-      expect((await expo()).statusCode).toBe(200);
-      cloudKnownDown();
-      expect((await expo()).json()).toMatchObject({ lastSyncedAt: NOW_ISO, mirrorEmpty: false });
-    });
-
-    it('a station board copy alone also dates the view', async () => {
-      mirrorOrder('c1', { orderNumber: 1, status: 'sent' });
-      mirrorItem('ci1', 'c1', 'grill', 'sent');
-      cloudKnownDown();
-      expect((await expo()).json()).toMatchObject({ lastSyncedAt: NOW_ISO, mirrorEmpty: false });
     });
   });
 
@@ -653,15 +545,6 @@ describe('offline kitchen: the expo view', () => {
       expect((await expo()).json().orders.map((o: any) => o.orderId)).toEqual(['lo-2', 'lo-1']);
     });
 
-    it('a local order and a cloud-copy order are ordered together, oldest first', async () => {
-      order('lo-1');
-      item('i1', 'lo-1', 'grill', 'queued', { sentAt: '2026-12-23T09:58:00.000Z' });
-      mirrorOrder('cloud-1', { orderNumber: 41, status: 'sent' });
-      mirrorItem('m1', 'cloud-1', 'grill', 'sent', { sentAt: '2026-12-23T09:30:00.000Z' });
-      await goOffline();
-      expect((await expo()).json().orders.map((o: any) => o.orderId)).toEqual(['cloud-1', 'lo-1']);
-    });
-
     it('a cloud already known to be down is not asked on every poll, even if it would answer', async () => {
       order('lo-1');
       item('i1', 'lo-1', 'grill', 'queued');
@@ -695,83 +578,38 @@ describe('offline kitchen: the expo view', () => {
     });
   });
 
-  describe('orders the cloud owns (QR, a till that works through the cloud): its last board copy', () => {
-    it('shows the copy with the cloud number, table and area, per station', async () => {
-      mirrorOrder('cloud-1', {
-        orderNumber: 41,
-        status: 'sent',
-        tableId: 't9',
-        tableName: 'Sto 9',
-        areaName: 'Bašta',
-      });
-      mirrorItem('m1', 'cloud-1', 'grill', 'ready', { readyAt: '2026-12-23T09:50:00.000Z' });
-      mirrorItem('m2', 'cloud-1', 'bar', 'sent');
-      await goOffline();
-      const [o] = (await expo()).json().orders;
-      expect(o).toMatchObject({
-        orderId: 'cloud-1',
-        orderNumber: 41,
-        tableId: 't9',
-        tableName: 'Sto 9',
-        areaName: 'Bašta',
-        overallState: 'PARTIALLY_READY',
-        allReady: false,
-      });
-      expect(o.stations.map((s: any) => [s.stationCode, s.status])).toEqual([
-        ['grill', 'ready'],
-        ['bar', 'queued'],
-      ]);
-    });
+  describe('orders the cloud owns (QR, a till that works through the cloud) are not shown offline', () => {
+    const ids = async () => (await expo()).json().orders.map((o: any) => o.orderId);
 
-    it('a bump tapped here and not yet answered goes over the copy', async () => {
+    it('a board copy of a cloud order is not brought onto the pass, and the answer says so', async () => {
       mirrorOrder('cloud-1', { orderNumber: 41, status: 'sent' });
       mirrorItem('m1', 'cloud-1', 'grill', 'ready', { readyAt: '2026-12-23T09:50:00.000Z' });
       mirrorItem('m2', 'cloud-1', 'bar', 'sent');
-      unansweredBump('m2', 'cloud-1', 'ready', '2026-12-23T09:58:00.000Z');
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'queued');
       await goOffline();
-      const [o] = (await expo()).json().orders;
-      expect(o).toMatchObject({
-        overallState: 'READY',
-        allReady: true,
-        allReadyAt: '2026-12-23T09:58:00.000Z',
+      const res = await expo();
+      expect(res.headers['x-kds-source']).toBe('local');
+      expect(res.json()).toMatchObject({ source: 'local', cloudOrdersHidden: true });
+      expect(await ids()).toEqual(['lo-1']);
+    });
+
+    it('a cloud answer seen earlier does not come back either: nothing of the cloud is kept for this view', async () => {
+      expect((await expo()).statusCode).toBe(200); // the cloud answers, listing cloud-only
+      await goOffline();
+      expect(await ids()).toEqual([]);
+      expect(
+        db.prepare(`SELECT name FROM sqlite_master WHERE name = 'kds_cloud_mirror_expo'`).all()
+      ).toEqual([]);
+    });
+
+    it('an empty gateway says the same: the orders of the cloud are not shown, not that the kitchen is quiet', async () => {
+      await goOffline();
+      expect((await expo()).json()).toEqual({
+        orders: [],
+        source: 'local',
+        cloudOrdersHidden: true,
       });
-    });
-
-    it('an item that has a local row is counted once, by its local state', async () => {
-      order('lo-1');
-      item('x', 'lo-1', 'grill', 'preparing');
-      mirrorOrder('lo-1', { orderNumber: 55, status: 'sent' });
-      mirrorItem('x', 'lo-1', 'grill', 'ready');
-      await goOffline();
-      const [o] = (await expo()).json().orders;
-      expect(o.orderNumber).toBe(55); // the card the kitchen already knows
-      expect(o.stations).toHaveLength(1);
-      expect(o.stations[0]).toMatchObject({ status: 'preparing', ticketCount: 1 });
-    });
-
-    it('an item the till voided, or the cloud cancelled, is not shown from a stale copy', async () => {
-      order('lo-1');
-      item('v', 'lo-1', 'grill', 'queued', { voided: true });
-      db.prepare(`DELETE FROM local_kds_items WHERE item_id = 'v'`).run(); // taken over, no kitchen row
-      mirrorOrder('lo-1', { orderNumber: 55, status: 'sent' });
-      mirrorItem('v', 'lo-1', 'grill', 'sent');
-      mirrorItem('gone', 'lo-1', 'bar', 'sent', { offBoard: true });
-      await goOffline();
-      expect((await expo()).json().orders).toEqual([]);
-    });
-
-    it('the same item on two screens copies is one ticket, from the freshest copy', async () => {
-      mirrorOrder('cloud-1', { orderNumber: 41, status: 'sent' }, '');
-      mirrorItem('m1', 'cloud-1', 'grill', 'sent', { stationKey: '' });
-      mirrorOrder('cloud-1', { orderNumber: 41, status: 'sent' }, 'st-grill');
-      mirrorItem('m1', 'cloud-1', 'grill', 'preparing', { stationKey: 'st-grill' });
-      db.prepare(
-        `UPDATE kds_cloud_mirror_state SET last_synced_at = '2026-12-23T09:00:00.000Z' WHERE station_key = ''`
-      ).run();
-      await goOffline();
-      const [o] = (await expo()).json().orders;
-      expect(o.stations).toHaveLength(1);
-      expect(o.stations[0]).toMatchObject({ ticketCount: 1, status: 'preparing' });
     });
   });
 

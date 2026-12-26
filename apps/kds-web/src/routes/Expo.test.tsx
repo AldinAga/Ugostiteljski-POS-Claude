@@ -161,37 +161,26 @@ describe('Expo', () => {
     expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
   });
 
-  it('says Nije uživo od HH:MM when the gateway answered from its own copy', () => {
-    setSync({
-      orders: [order('A')],
-      localCopy: { since: new Date('2026-12-23T09:41:00').toISOString(), empty: false },
-    });
+  it('says the cloud orders are not shown while the gateway answers from its own rows', () => {
+    setSync({ orders: [order('A')], localOnly: true });
     renderExpo();
-    expect(screen.getByText('Nije uživo od 09:41')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Nije uživo\. Porudžbine iz oblaka \(QR\) nisu prikazane/)
+    ).toBeInTheDocument();
     expect(screen.getByText('Sto A')).toBeInTheDocument();
   });
 
-  it('says Nije uživo without a time when the gateway never had the cloud view', () => {
-    setSync({ orders: [order('A')], localCopy: { since: null, empty: false } });
+  it('an empty local answer is not claimed to be a quiet kitchen', () => {
+    setSync({ orders: [], localOnly: true });
     renderExpo();
-    expect(screen.getByText('Nije uživo')).toBeInTheDocument();
-  });
-
-  it('an empty local answer with nothing ever copied is not claimed to be a quiet kitchen', () => {
-    setSync({ orders: [], localCopy: { since: null, empty: true } });
-    renderExpo();
-    expect(screen.getByText(/Lokalna kopija još nije popunjena/)).toBeInTheDocument();
+    expect(screen.getByText('Nema porudžbina sa kase')).toBeInTheDocument();
     expect(screen.queryByText('Nema narudžbi u pripremi')).toBeNull();
   });
 
-  it('an empty local answer that WAS copied is a quiet kitchen, dated', () => {
-    setSync({
-      orders: [],
-      localCopy: { since: new Date('2026-12-23T09:41:00').toISOString(), empty: false },
-    });
+  it('a live answer shows no such notice', () => {
+    setSync({ orders: [order('A')], localOnly: false });
     renderExpo();
-    expect(screen.getByText('Nema narudžbi u pripremi')).toBeInTheDocument();
-    expect(screen.getByText('Nije uživo od 09:41')).toBeInTheDocument();
+    expect(screen.queryByText(/nisu prikazane/)).toBeNull();
   });
 
   it('shows the empty state', () => {

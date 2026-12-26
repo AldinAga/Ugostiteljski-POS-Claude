@@ -29,18 +29,14 @@ import {
   MIRROR_MAX_AGE_HOURS,
   OFF_BOARD_KEY,
   forgetCloudBoard,
-  forgetCloudExpo,
   forgetCloudStations,
   isMirroredItem,
   findMirrorOrder,
   isOffBoardItem,
-  readCloudExpo,
   readCloudStations,
   readMirror,
   writeCloudBoard,
-  writeCloudExpo,
   writeCloudStations,
-  type CachedExpoOrder,
   type CachedStation,
   type MirrorItemStatus,
 } from './kds-cloud-mirror.js';
@@ -1122,23 +1118,16 @@ export class LocalKdsService {
   }
 
   /**
-   * The live items of the expo view (see kds-local-expo.ts), local rows first, then the cloud's
-   * copy of orders this gateway holds no kitchen row for.
+   * The live items of the expo view (see kds-local-expo.ts): the orders this gateway runs itself.
    *
    * - Local rows: queued/preparing always; ready only while the order is open (a paid order stays
    *   on the board by its items, rule 4, but a finished dish of a closed bill is not expedited).
    *   Voided and cancelled items are not rows. Nothing older than MIRROR_MAX_AGE_HOURS.
-   * - Cloud copy: the freshest copy of each item over every screen's station key, minus items with
-   *   a local row or voided here, minus off-board copies; a bump tapped here and not yet answered
-   *   goes over it (forward only), as on the board.
    *
-   * The last good GET /kds/expo answer (cloudExpo) decides which cloud orders are still live, and
-   * the route shows its own line for each of them; board copies only supply the item rows of an
-   * order with a tap of ours still unanswered, and of an order newer than that answer.
-   *
-   * shortcut: an order rebuilt from board copies lacks the stations whose ready items aged off the
-   * cloud board (READY_WINDOW_SECONDS); with no expo answer yet (never fetched since the upgrade)
-   * every board copy counts, as before. Upgrade: overlay a tap onto the answer's own line.
+   * Orders the cloud holds and this gateway has no kitchen row for (QR guest orders, a till that works
+   * through the cloud) are NOT shown: a station board copy of them can be hours old and bring back an
+   * order the cloud has since finished, cancelled or had paid, and the one cloud answer that could say
+   * which are still live goes just as stale. The route says so on the screen (cloudOrdersHidden).
    */
   expoRows(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): ExpoRow[] {
     const nowIso = this.now().toISOString();
@@ -1201,90 +1190,6 @@ export class LocalKdsService {
       });
     }
 
-    const copies = this.db
-      .prepare(
-        `SELECT i.item_id, i.order_id, i.status, i.item_json, i.sent_at, i.ready_at, o.order_json,
-                s.last_synced_at AS synced
-         FROM kds_cloud_mirror_items i
-         JOIN kds_cloud_mirror_state s
-           ON s.tenant_id = i.tenant_id AND s.location_id = i.location_id
-          AND s.station_key = i.station_key
-         JOIN kds_cloud_mirror_orders o
-           ON o.tenant_id = i.tenant_id AND o.location_id = i.location_id
-          AND o.station_key = i.station_key AND o.order_id = i.order_id
-         WHERE i.tenant_id = ? AND i.location_id = ? AND s.last_synced_at >= ?
-           AND json_extract(i.item_json, '$.${OFF_BOARD_KEY}') IS NOT 1
-           AND NOT EXISTS (SELECT 1 FROM local_kds_items k
-                            WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
-                              AND k.item_id = i.item_id)
-           AND NOT EXISTS (SELECT 1 FROM local_order_items oi
-                             JOIN local_orders lo ON lo.id = oi.local_order_id
-                            WHERE oi.id = i.item_id AND oi.status = 'voided'
-                              AND lo.tenant_id = i.tenant_id AND lo.location_id = i.location_id)
-         ORDER BY s.last_synced_at DESC, i.item_id ASC`
-      )
-      .all(scope.tenantId, scope.locationId, oldest) as Array<{
-      item_id: string;
-      order_id: string;
-      status: MirrorItemStatus;
-      item_json: string;
-      sent_at: string;
-      ready_at: string | null;
-      order_json: string;
-      synced: string;
-    }>;
-    const overlays = this.mirrorOverlays(scope);
-    // The last good expo answer says which orders were still in the kitchen when the cloud last
-    // answered. A station board copy that was not refreshed since (a screen nobody watches) still
-    // lists items the cloud has served or cancelled; those orders are not brought back from it. An
-    // order the expo answer does not know is shown from a board copy only when that copy is NEWER
-    // than the answer (it was sent after it), and an order the answer does know is taken from the
-    // answer itself (expoCopyOrders) unless a tap of ours is still unanswered on one of its items.
-    const live = this.cloudExpo(scope);
-    const liveIds = live ? new Set(live.orders.map((o) => o.orderId)) : null;
-    const seen = new Set<string>();
-    const fresh: Array<{
-      c: (typeof copies)[number];
-      item: Record<string, any>;
-      order: Record<string, any>;
-    }> = [];
-    for (const c of copies) {
-      if (seen.has(c.item_id)) continue; // the freshest copy came first
-      seen.add(c.item_id);
-      try {
-        fresh.push({ c, item: JSON.parse(c.item_json), order: JSON.parse(c.order_json) });
-      } catch {
-        // a copy we cannot read is skipped, never a reason to lose the rest
-      }
-    }
-    const tapped = new Set<string>();
-    for (const { c } of fresh) {
-      const pending = overlays.get(c.item_id)?.pending;
-      const copyStatus: ExpoItemStatus = c.status === 'sent' ? 'queued' : c.status;
-      if (pending !== undefined && RANK[pending.status] > RANK[copyStatus]) tapped.add(c.order_id);
-    }
-    for (const { c, item, order } of fresh) {
-      if (live && liveIds && !tapped.has(c.order_id)) {
-        if (liveIds.has(c.order_id)) continue; // the answer's own line is used
-        if (c.synced <= live.lastSyncedAt) continue; // gone from the kitchen since the answer
-      }
-      const copyStatus: ExpoItemStatus = c.status === 'sent' ? 'queued' : c.status;
-      const pending = overlays.get(c.item_id)?.pending;
-      const ahead = pending !== undefined && RANK[pending.status] > RANK[copyStatus];
-      const status: ExpoItemStatus = ahead ? (pending.status as ExpoItemStatus) : copyStatus;
-      rows.push({
-        orderId: c.order_id,
-        orderNumber: order.orderNumber ?? c.order_id.slice(0, 8),
-        orderStatus: order.status ?? 'sent',
-        tableId: order.tableId ?? null,
-        tableName: order.tableName ?? null,
-        areaName: order.areaName ?? null,
-        stationKey: typeof item.kitchenStation === 'string' ? item.kitchenStation : null,
-        status,
-        sentAt: c.sent_at,
-        readyAt: ahead ? (pending.readyAt ?? c.ready_at) : c.ready_at,
-      });
-    }
     return rows;
   }
 
@@ -1322,43 +1227,6 @@ export class LocalKdsService {
   /** The cloud refused this terminal: its cached station lists go with it. */
   forgetCloudStations(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): void {
     forgetCloudStations(this.db, scope);
-  }
-
-  /** Records the cloud's answer to GET /kds/expo. False = not an expo answer, nothing written. */
-  mirrorCloudExpo(scope: Pick<KdsScope, 'tenantId' | 'locationId'>, body: string): boolean {
-    return writeCloudExpo(this.db, scope, body, this.now().toISOString());
-  }
-
-  /** The last good expo answer the cloud gave, or null (never, or older than the mirror allows). */
-  cloudExpo(
-    scope: Pick<KdsScope, 'tenantId' | 'locationId'>
-  ): { orders: CachedExpoOrder[]; lastSyncedAt: string } | null {
-    return readCloudExpo(this.db, scope, this.now().toISOString());
-  }
-
-  /** The cloud refused this terminal: its expo copy goes with it. */
-  forgetCloudExpo(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): void {
-    forgetCloudExpo(this.db, scope);
-  }
-
-  /**
-   * When the gateway last had any answer of the cloud's kitchen view for this location (the expo
-   * copy or any station's board copy), or null when it never did. What the screen shows as
-   * "Nije uživo od".
-   */
-  cloudKnownSince(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): string | null {
-    const row = this.db
-      .prepare(
-        `SELECT MAX(t) AS at FROM (
-           SELECT MAX(last_synced_at) AS t FROM kds_cloud_mirror_state
-            WHERE tenant_id = ? AND location_id = ?
-           UNION ALL
-           SELECT MAX(last_synced_at) AS t FROM kds_cloud_mirror_expo
-            WHERE tenant_id = ? AND location_id = ?)`
-      )
-      .get(scope.tenantId, scope.locationId, scope.tenantId, scope.locationId) as
-      { at: string | null } | undefined;
-    return row?.at ?? null;
   }
 
   /**
