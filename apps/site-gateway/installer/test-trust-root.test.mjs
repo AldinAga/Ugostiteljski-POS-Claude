@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { assertNoPublicTestTrustRoot } from '../src/config/index.ts';
 import { readInputs } from './build.mjs';
@@ -36,7 +36,12 @@ const signed = (...keys) =>
   });
 const b64 = (text) => Buffer.from(text).toString('base64');
 
+// A production build also needs a usable update public key (A1); generated, not stored.
+const UPDATE_KEY = generateKeyPairSync('ed25519')
+  .publicKey.export({ format: 'der', type: 'spki' })
+  .toString('base64');
 const build = (buildEnv, pin) => ({
+  UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: UPDATE_KEY,
   UGPOS_CLOUD_API_URL: 'https://pos.ald1n.com',
   UGPOS_ADMIN_WEB_URL: 'https://pos.ald1n.com',
   UGPOS_BUILD_ENV: buildEnv,

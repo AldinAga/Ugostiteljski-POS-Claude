@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -120,6 +121,97 @@ describe('readInputs', () => {
     });
     expect(withoutUrl.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_URL/);
     expect(withoutUrl.missing.join('\n')).not.toMatch(/UGPOS_CENTRAL_ADMIN_URL \/ UGPOS/);
+  });
+});
+
+describe('a production build stops without its trust inputs (A1)', () => {
+  const spki = (type) =>
+    generateKeyPairSync(type, type === 'rsa' ? { modulusLength: 2048 } : undefined)
+      .publicKey.export({ format: 'der', type: 'spki' })
+      .toString('base64');
+  const UPDATE_KEY = spki('ed25519');
+  const production = {
+    UGPOS_CLOUD_API_URL: 'https://cloud.example.test',
+    UGPOS_ADMIN_WEB_URL: 'https://pos.example.test',
+    UGPOS_BUILD_ENV: 'production',
+    UGPOS_CENTRAL_ADMIN_URL: 'https://admin.ald1n.com',
+    UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: UPDATE_KEY,
+  };
+
+  it('builds with the address, the root and the update key; only the signature is a warning', () => {
+    const inputs = readInputs(production);
+    expect(inputs.defaults.CENTRAL_ADMIN_URL).toBe('https://admin.ald1n.com');
+    expect(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBeTruthy();
+    expect(inputs.defaults.UPDATE_TRUSTED_PUBLIC_KEY).toBe(UPDATE_KEY);
+    expect(inputs.signCommand).toBeUndefined();
+    expect(inputs.missing.some((l) => l.startsWith('UGPOS_SIGN_COMMAND'))).toBe(true);
+    expect(inputs.missing.some((l) => l.includes('UPDATE_TRUSTED_PUBLIC_KEY'))).toBe(false);
+  });
+
+  it('fails without the Central admin address', () => {
+    const { UGPOS_CENTRAL_ADMIN_URL, ...without } = production;
+    expect(() => readInputs(without)).toThrow(/UGPOS_CENTRAL_ADMIN_URL is required/);
+    expect(() => readInputs({ ...production, UGPOS_CENTRAL_ADMIN_URL: '  ' })).toThrow(
+      /UGPOS_CENTRAL_ADMIN_URL is required/
+    );
+  });
+
+  it('fails without the root key set when the address is not the default host', () => {
+    expect(() =>
+      readInputs({ ...production, UGPOS_CENTRAL_ADMIN_URL: 'https://central.restoran-primer.com' })
+    ).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is required/);
+  });
+
+  it('fails without the update public key', () => {
+    const { UGPOS_UPDATE_TRUSTED_PUBLIC_KEY, ...without } = production;
+    expect(() => readInputs(without)).toThrow(/UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is required/);
+    expect(() => readInputs({ ...production, UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: ' ' })).toThrow(
+      /UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is required/
+    );
+  });
+
+  it('fails on an update key the gateway could not use, without printing it', () => {
+    const rsa = spki('rsa');
+    const bad = [
+      ['text that is no key', 'definitely-not-a-key'],
+      ['an RSA key', rsa],
+      ['an empty key id', `:${UPDATE_KEY}`],
+      // The gateway would drop the bad entry and trust one key fewer; the build refuses the value.
+      ['a bad entry next to a good one', `ok:${UPDATE_KEY} typo:${UPDATE_KEY.slice(0, 40)}`],
+    ];
+    for (const [, value] of bad) {
+      let message = '';
+      try {
+        readInputs({ ...production, UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: value });
+      } catch (err) {
+        message = String(err.message);
+      }
+      expect(message).toMatch(/UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is not usable/);
+      expect(message).not.toContain(value);
+    }
+  });
+
+  it('accepts the rotation form, several keys and a bare key', () => {
+    const second = spki('ed25519');
+    for (const value of [
+      `k1:${UPDATE_KEY}`,
+      `k1:${UPDATE_KEY},k2:${second}`,
+      `k1:${UPDATE_KEY} ${second}`,
+    ]) {
+      expect(
+        readInputs({ ...production, UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: value }).defaults
+          .UPDATE_TRUSTED_PUBLIC_KEY
+      ).toBe(value);
+    }
+  });
+
+  it('a staging build without these still only warns', () => {
+    const inputs = readInputs({ ...required });
+    expect(inputs.missing.join('\n')).toMatch(/UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: nije zadat/);
+    // ...and a staging build does not read a key it cannot use either: nothing is refused there.
+    expect(() =>
+      readInputs({ ...required, UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: 'not-checked-in-staging' })
+    ).not.toThrow();
   });
 });
 

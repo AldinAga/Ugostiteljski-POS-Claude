@@ -2,10 +2,13 @@
 // service host and the pre-flight checks under installer/out/stage, proves the bundled node.exe
 // loads the staged native addon, then compiles installer/gateway.iss with Inno Setup.
 // Mirrors infrastructure/docker/Dockerfile.site-gateway. Every failing step exits 1 with its name.
+// A production build (UGPOS_BUILD_ENV=production) stops without the Central admin address, its root
+// key set and the update public key; only the Setup.exe signature stays a warning until a
+// certificate exists.
 //
 //   UGPOS_CLOUD_API_URL=... UGPOS_ADMIN_WEB_URL=... node installer/build.mjs
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 import {
   copyFileSync,
   cpSync,
@@ -123,6 +126,37 @@ export function keySetProblem(set) {
   return null;
 }
 
+/**
+ * What the gateway's parseTrustedKeys (update/update-manifest.ts) would do with this value, as a
+ * build-time refusal: entries "keyId:base64Spki" (or a bare base64 key), separated by commas or
+ * whitespace, each an Ed25519 SPKI key. The gateway silently drops a bad entry; the build refuses
+ * the whole value instead, so a typo in a second key cannot ship as "one key fewer".
+ * @returns {string | null} what is wrong, never the key itself, or null
+ */
+export function updateKeyProblem(raw) {
+  const entries = String(raw ?? '')
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (entries.length === 0) return 'it has no key';
+  for (const entry of entries) {
+    const sep = entry.indexOf(':');
+    const keyId = sep === -1 ? '*' : entry.slice(0, sep);
+    const keyB64 = sep === -1 ? entry : entry.slice(sep + 1);
+    if (!keyId) return 'an entry has an empty key id before ":"';
+    try {
+      const key = createPublicKey({
+        key: Buffer.from(keyB64, 'base64'),
+        format: 'der',
+        type: 'spki',
+      });
+      if (key.asymmetricKeyType !== 'ed25519') return 'an entry is not an Ed25519 key';
+    } catch {
+      return 'an entry is not a base64 SPKI public key';
+    }
+  }
+  return null;
+}
+
 // The gateway reads CENTRAL_ADMIN_ROOT_KEYSET as JSON or base64 of it (config/index.ts); the .env
 // line must be one line, so JSON is base64-encoded and anything that is neither is refused here.
 function rootKeyset(raw) {
@@ -210,6 +244,20 @@ export function readInputs(env) {
     missing.push(
       'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: nije zadat; bez ključa Centralnog admina gateway radi zaključan'
     );
+  }
+  // The update key decides which updates a till installs. Without it a production gateway never
+  // updates (the worker does not start); with a key it cannot read, the same. Both stop a production
+  // build, a staging one only gets the warning below. Names the variable, never the key.
+  const updateKey = env.UGPOS_UPDATE_TRUSTED_PUBLIC_KEY?.trim();
+  if (production) {
+    if (!updateKey) {
+      throw new Error(
+        'UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is required in a production build: the public key ' +
+          'the update manifests are signed with (installer/signing/keygen.mjs)'
+      );
+    }
+    const problem = updateKeyProblem(updateKey);
+    if (problem) throw new Error(`UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is not usable: ${problem}`);
   }
   for (const key of ['EMPLOYEE_ASSERTION_PUBLIC_KEY', 'UPDATE_TRUSTED_PUBLIC_KEY']) {
     const value = env[`UGPOS_${key}`]?.trim();
