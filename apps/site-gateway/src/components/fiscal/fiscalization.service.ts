@@ -1036,13 +1036,45 @@ export class FiscalizationService {
         'Fiskalizacija nije podešena za ovu lokaciju. Obavestite supervizora.'
       );
     }
-    const claimed = this.db
-      .prepare(
-        `UPDATE fiscal_documents
-            SET status = 'failed_retryable', attempt_count = 0, next_attempt_at = NULL
-          WHERE id = ? AND tenant_id = ? AND location_id = ? AND status = 'failed_terminal'`
-      )
-      .run(doc.id, doc.tenant_id, doc.location_id);
+    // A payment that was voided after the receipt gave up: the money is no longer taken, so a
+    // fiscal receipt for it would be a false one.
+    if (doc.status === 'failed_terminal' && this.paymentNoLongerCovers(doc)) {
+      return refused(
+        'PAYMENT_VOIDED',
+        'Uplata za ovaj račun je poništena, račun se ne šalje. Obavestite supervizora.'
+      );
+    }
+    // The claim and its record are one transaction: no resend without who did it and who approved.
+    const claimed = this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE fiscal_documents
+              SET status = 'failed_retryable', attempt_count = 0, next_attempt_at = NULL
+            WHERE id = ? AND tenant_id = ? AND location_id = ? AND status = 'failed_terminal'`
+        )
+        .run(doc.id, doc.tenant_id, doc.location_id);
+      if (result.changes === 1) {
+        this.db
+          .prepare(
+            `INSERT INTO fiscal_resends (id, fiscal_document_id, tenant_id, location_id,
+               resent_by_employee_id, approved_by_employee_id, approval_assertion,
+               previous_attempt_count, previous_error)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            randomUUID(),
+            doc.id,
+            doc.tenant_id,
+            doc.location_id,
+            employee.employeeId,
+            employee.approval?.approverId ?? '',
+            employee.approval?.assertion ?? '',
+            doc.attempt_count,
+            doc.last_error
+          );
+      }
+      return result;
+    })();
     const now = this.getById(doc.id) ?? doc;
     if (claimed.changes !== 1) {
       // Lost the claim: someone else already resent it (or it was never given up).
@@ -1059,6 +1091,29 @@ export class FiscalizationService {
       'Fiscal document put back in the queue by a person'
     );
     return { kind: 'document', document: now };
+  }
+
+  /**
+   * True when this gateway has the order and its captured payments no longer reach the receipt's
+   * total (a payment was voided). Only a normal sale is judged: an advance has no order payments
+   * here. An order this gateway does not know cannot be judged, so it is not refused on a guess.
+   */
+  private paymentNoLongerCovers(doc: FiscalDocumentRow): boolean {
+    if (doc.invoice_type !== 'Normal') return false;
+    const orderId = realOrderId(doc.order_id);
+    const known = this.db
+      .prepare(`SELECT 1 AS x FROM local_orders WHERE id = ? AND tenant_id = ? AND location_id = ?`)
+      .get(orderId, doc.tenant_id, doc.location_id);
+    if (!known) return false;
+    const captured = (
+      this.db
+        .prepare(
+          `SELECT COALESCE(SUM(amount_minor), 0) AS s FROM local_payments
+            WHERE local_order_id = ? AND tenant_id = ? AND location_id = ? AND status = 'captured'`
+        )
+        .get(orderId, doc.tenant_id, doc.location_id) as { s: number }
+    ).s;
+    return captured < doc.total_amount_minor;
   }
 
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {

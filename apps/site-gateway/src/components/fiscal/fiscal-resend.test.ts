@@ -192,6 +192,66 @@ describe('POST /fiscal/invoices/:id/resend', () => {
     expect(JSON.stringify(h.requests[1])).toBe(firstBody);
   });
 
+  const audit = () =>
+    h.db.prepare('SELECT * FROM fiscal_resends').all() as Array<Record<string, unknown>>;
+  /** The order the gateway knows, with one payment of the given status for the full amount. */
+  function seedOrder(orderId: string, paymentStatus: 'captured' | 'voided') {
+    h.db
+      .prepare(
+        `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, created_at)
+         VALUES (?, ?, ?, '2026-12-27', 1, '2026-12-27 09:00:00')`
+      )
+      .run(orderId, TENANT, LOCATION);
+    h.db
+      .prepare(
+        `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
+         VALUES (?, ?, ?, ?, 10000, ?)`
+      )
+      .run(`pay-${orderId}`, orderId, TENANT, LOCATION, paymentStatus);
+  }
+
+  it('records who resent it, who approved it and what it had failed with, in the same step', async () => {
+    const id = await givenGivenUpSale();
+    const token = approval(id);
+    expect((await resend(id, token)).statusCode).toBe(202);
+    expect(audit()).toEqual([
+      expect.objectContaining({
+        fiscal_document_id: id,
+        tenant_id: TENANT,
+        location_id: LOCATION,
+        resent_by_employee_id: 'emp-1',
+        approved_by_employee_id: 'sup-1',
+        approval_assertion: token,
+        previous_attempt_count: 1,
+        previous_error: expect.stringContaining('Odbijeno'),
+      }),
+    ]);
+  });
+
+  it('a refused resend leaves no record, and a double tap leaves exactly one', async () => {
+    const id = await givenGivenUpSale();
+    await resend(id); // no approval: refused
+    expect(audit()).toEqual([]);
+    await Promise.all([resend(id, approval(id)), resend(id, approval(id))]);
+    expect(audit()).toHaveLength(1);
+  });
+
+  it('is refused when the payment of that receipt was voided (409 PAYMENT_VOIDED), queueing nothing', async () => {
+    const id = await givenGivenUpSale('order-v');
+    seedOrder('order-v', 'voided');
+    const res = await resend(id, approval(id));
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('PAYMENT_VOIDED');
+    expect(row(id).status).toBe('failed_terminal');
+    expect(audit()).toEqual([]);
+  });
+
+  it('is allowed while the order still holds its full captured payment', async () => {
+    const id = await givenGivenUpSale('order-p');
+    seedOrder('order-p', 'captured');
+    expect((await resend(id, approval(id))).statusCode).toBe(202);
+  });
+
   it('a double tap queues it once: the second answer is 409 ALREADY_QUEUED and nothing extra is sent', async () => {
     const id = await givenGivenUpSale();
     // Two supervisors approved at once (two distinct tokens): only the claim UPDATE decides.

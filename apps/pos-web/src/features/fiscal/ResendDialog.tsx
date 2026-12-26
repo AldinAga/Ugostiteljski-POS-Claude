@@ -27,6 +27,18 @@ function gatewayMessage(error: unknown): string {
 }
 
 /**
+ * No answer at all (the connection dropped) or a server error: the gateway may have put the
+ * receipt back in the queue before the answer got lost, so "it did not work" would be a guess.
+ */
+function outcomeUnknown(error: unknown): boolean {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  return status === undefined || status >= 500;
+}
+
+const UNKNOWN_MESSAGE =
+  'Nije potvrđeno da je račun vraćen u red. Zatvorite i proverite status računa u listi pre nego što pokušate ponovo.';
+
+/**
  * Sends a receipt that gave up (the PFR never took it) back to the queue. A supervisor's PIN is
  * always required, and the screen says what a wrong tap costs: if the device DID issue the receipt
  * earlier, a resend can be a second one on the books, so it must be checked on the device first.
@@ -38,9 +50,13 @@ export function ResendDialog({ document, currency, employeeId, onClose }: Resend
   const [checked, setChecked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [queued, setQueued] = useState(false);
+  // The answer was lost: it may or may not be queued. Nothing more is sent from here; the list is
+  // re-read on close and shows the truth.
+  const [unknown, setUnknown] = useState(false);
+  const settled = queued || unknown;
   const amount = formatMinor(document.total_amount_minor, currency);
   const when = new Date(document.created_at).toLocaleString('sr-RS');
-  const ready = !!employeeId && checked && pin.length >= 4 && !queued;
+  const ready = !!employeeId && checked && pin.length >= 4 && !settled;
 
   async function handleResend() {
     if (!ready) return;
@@ -59,7 +75,12 @@ export function ResendDialog({ document, currency, employeeId, onClose }: Resend
         await resendFiscalInvoice(document.id, employeeId as string);
         setQueued(true);
       } catch (e) {
-        setError(gatewayMessage(e));
+        if (outcomeUnknown(e)) {
+          setUnknown(true);
+          setError(UNKNOWN_MESSAGE);
+        } else {
+          setError(gatewayMessage(e));
+        }
       } finally {
         clearApprovalAssertion();
       }
@@ -69,7 +90,7 @@ export function ResendDialog({ document, currency, employeeId, onClose }: Resend
   return (
     <DialogShell
       label="Ponovno slanje računa"
-      onEscape={flight.busy ? undefined : () => onClose(queued)}
+      onEscape={flight.busy ? undefined : () => onClose(settled)}
     >
       <div className="modal-card item-dialog">
         <div className="item-dialog-head">
@@ -80,7 +101,7 @@ export function ResendDialog({ document, currency, employeeId, onClose }: Resend
             Račun od {when}, iznos {amount}, nije fiskalizovan. Vraćate ga u red za slanje; šalje se
             isti račun, ne novi.
           </p>
-          {!queued && (
+          {!settled && (
             <>
               <div className="banner banner--warning" role="alert">
                 Proverite na PFR uređaju da račun nije već izdat. Ako jeste, ne šaljite ga ponovo.
@@ -122,11 +143,11 @@ export function ResendDialog({ document, currency, employeeId, onClose }: Resend
             variant="secondary"
             size="lg"
             disabled={flight.busy}
-            onClick={() => onClose(queued)}
+            onClick={() => onClose(settled)}
           >
-            {queued ? 'Zatvori' : 'Odustani'}
+            {settled ? 'Zatvori' : 'Odustani'}
           </TouchButton>
-          {!queued && (
+          {!settled && (
             <TouchButton
               variant="danger"
               size="lg"

@@ -10,7 +10,9 @@ vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 import { RecentReceipts } from './RecentReceipts';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
 import type { FiscalDocumentListItem } from '@/services/fiscal';
+import { AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { clearApprovalAssertion, readApprovalAssertion } from '@/utils/approvalAssertion';
+import { clearEmployeeAssertion, setEmployeeAssertion } from '@/utils/employeeAssertion';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -90,6 +92,7 @@ async function render(permissions: string[], documents: FiscalDocumentListItem[]
 beforeEach(() => {
   localStorage.clear();
   clearApprovalAssertion();
+  clearEmployeeAssertion();
   cloud.get.mockReset();
   cloud.post.mockReset();
   gateway.get.mockReset();
@@ -135,9 +138,21 @@ describe('"Pošalji ponovo" for a receipt the PFR never took', () => {
 
   it('asks the cloud for an approval for THIS document, resends with it, then forgets it', async () => {
     cloud.post.mockResolvedValue({ approval: 'signed-approval', expiresAt: 'x' });
-    let headerSeen: string | null = 'unset';
-    gateway.post.mockImplementation(async () => {
-      headerSeen = readApprovalAssertion();
+    setEmployeeAssertion('employee-assertion-1');
+    // The real request interceptor decides which headers a URL gets: run the request config through
+    // it, so a route the interceptor does not know (the gateway would answer 403) fails this test.
+    let sent: { employee: unknown; approval: unknown } | null = null;
+    // Loaded before the tap: loading it inside the mock is slower than the dialog's act() step.
+    const real = await vi.importActual<typeof import('@/api/gatewayClient')>('@/api/gatewayClient');
+    gateway.post.mockImplementation(async (url: string) => {
+      const headers = real.withDeviceAuthHeaders({
+        url,
+        headers: new AxiosHeaders(),
+      } as InternalAxiosRequestConfig).headers;
+      sent = {
+        employee: headers.get(real.EMPLOYEE_ASSERTION_HEADER),
+        approval: headers.get(real.APPROVAL_ASSERTION_HEADER),
+      };
       return { document: doc({ status: 'failed_retryable' }) };
     });
     await render(['pos.payments.refund'], [doc()]);
@@ -154,7 +169,7 @@ describe('"Pošalji ponovo" for a receipt the PFR never took', () => {
     expect(gateway.post).toHaveBeenCalledWith('/fiscal/invoices/doc-1/resend', {
       employeeId: 'emp-1',
     });
-    expect(headerSeen).toBe('signed-approval');
+    expect(sent).toEqual({ employee: 'employee-assertion-1', approval: 'signed-approval' });
     expect(readApprovalAssertion()).toBeNull();
     expect(host.textContent).toContain('vraćen u red');
     expect(host.innerHTML).not.toContain('4821');
@@ -173,6 +188,36 @@ describe('"Pošalji ponovo" for a receipt the PFR never took', () => {
     expect(host.textContent).toContain('PIN nije prihvaćen');
     expect(host.textContent).not.toContain('vraćen u red');
   });
+
+  it.each([
+    ['no answer at all', new Error('Network Error')],
+    [
+      'a server error',
+      Object.assign(new Error('boom'), { response: { status: 500, data: { error: 'x' } } }),
+    ],
+  ])(
+    'with %s it says "not confirmed", offers no second tap, and re-reads the list on close',
+    async (_name, failure) => {
+      cloud.post.mockResolvedValue({ approval: 'signed-approval', expiresAt: 'x' });
+      gateway.post.mockRejectedValue(failure);
+      await render(['pos.payments.refund'], [doc()]);
+      await click('Pošalji ponovo');
+      await tickCheckbox();
+      await setValue(pinInput(), '4821');
+      await clickConfirm();
+
+      expect(host.textContent).toContain('Nije potvrđeno da je račun vraćen u red');
+      expect(host.textContent).not.toContain('Račun nije vraćen u red.');
+      expect(
+        [...host.querySelectorAll('button')].filter((b) => b.textContent === 'Pošalji ponovo')
+      ).toHaveLength(1); // only the row's button: the dialog's confirm is gone
+      expect(readApprovalAssertion()).toBeNull();
+
+      const listReads = gateway.get.mock.calls.length;
+      await click('Zatvori');
+      expect(gateway.get.mock.calls.length).toBeGreaterThan(listReads);
+    }
+  );
 
   it('shows the gateway reason when it answers 409 (already queued) and does not claim success', async () => {
     cloud.post.mockResolvedValue({ approval: 'signed-approval', expiresAt: 'x' });
