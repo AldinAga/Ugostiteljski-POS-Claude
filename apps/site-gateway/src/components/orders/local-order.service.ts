@@ -871,6 +871,21 @@ export class LocalOrderService {
         .run(itemId, orderId).changes;
       if (changed === 0) return;
 
+      // The kitchen's row follows the till: a dish already sent must not just vanish from the
+      // board (a cook may be mid-way through it), it stays struck through as cancelled. 'local' =
+      // cancelled here, with the cloud possibly unreachable. A row already finished by the cloud
+      // (cancelled) is left alone, and an item never sent has no kitchen row at all.
+      const nowIso = this.now().toISOString();
+      this.db
+        .prepare(
+          `UPDATE local_kds_items
+           SET status = 'cancelled', cancelled_at = ?, cancelled_by = 'local',
+               local_revision = local_revision + 1, updated_at = ?
+           WHERE tenant_id = ? AND item_id = ? AND local_order_id = ?
+             AND status IN ('queued', 'preparing', 'ready')`
+        )
+        .run(nowIso, nowIso, order.tenant_id, itemId, orderId);
+
       this.db
         .prepare(
           `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)

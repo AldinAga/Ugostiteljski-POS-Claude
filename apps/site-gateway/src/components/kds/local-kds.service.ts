@@ -836,7 +836,7 @@ export class LocalKdsService {
     const rows = this.db
       .prepare(
         `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.local_revision,
-                k.pending_sync, k.sent_at, k.ready_at,
+                k.pending_sync, k.sent_at, k.ready_at, k.cancelled_by,
                 (SELECT b.sync_result FROM kds_bump_log b
                   WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
                   ORDER BY b.new_revision DESC LIMIT 1) AS last_sync_result,
@@ -848,9 +848,12 @@ export class LocalKdsService {
          JOIN local_orders o ON o.id = k.local_order_id
               AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
          WHERE k.tenant_id = ? AND k.location_id = ?
-           AND oi.status <> 'voided'
+           AND (oi.status <> 'voided' OR (k.status = 'cancelled' AND k.cancelled_by = 'local'))
            AND ((k.status IN ('queued', 'preparing', 'ready')
                  AND (k.status <> 'ready' OR k.ready_at >= ?))
+                -- Cancelled at the till (voidItem) after it was sent: stays struck through for the
+                -- hold time, so the kitchen sees the cancel instead of the dish vanishing.
+                OR (k.status = 'cancelled' AND k.cancelled_by = 'local' AND k.cancelled_at >= ?)
                 -- Cancelled in the cloud (by its snapshot) after the kitchen tapped it, and that tap
                 -- was refused: the kitchen must still see it, flagged, until the hold runs out.
                 OR (k.status = 'cancelled'
@@ -865,7 +868,7 @@ export class LocalKdsService {
                                         OR b.sync_result LIKE 'delivered:transition_not_allowed%'))))
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
-      .all(scope.tenantId, scope.locationId, readyAfter, heldSince) as BoardRow[];
+      .all(scope.tenantId, scope.locationId, readyAfter, heldSince, heldSince) as BoardRow[];
 
     let unroutedCount = 0;
     let otherStationCount = 0;
@@ -911,7 +914,12 @@ export class LocalKdsService {
       }
       // A held item is one the cloud cancelled (its snapshot set the row): its own status is
       // `cancelled`, never what the kitchen tapped, so no screen offers a button for it.
-      const syncFailed = held ? 'item_cancelled' : syncFailureReason(r.last_sync_result);
+      // Its own reason when the till cancelled it: "cancelled in the cloud" would be false here.
+      const syncFailed = held
+        ? r.cancelled_by === 'local'
+          ? 'item_cancelled_at_till'
+          : 'item_cancelled'
+        : syncFailureReason(r.last_sync_result);
       const item: LocalBoardItem = {
         id: r.item_id,
         productName: r.product_name,
@@ -1179,6 +1187,7 @@ interface BoardRow {
   status: KdsItemStatus;
   local_revision: number;
   pending_sync: number;
+  cancelled_by: 'local' | 'cloud' | null;
   last_sync_result: string | null;
   sent_at: string;
   ready_at: string | null;
