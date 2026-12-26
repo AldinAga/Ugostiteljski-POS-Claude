@@ -248,14 +248,14 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     ...overrides,
   });
 
-  async function pairDevice(tenantId: string, locationId?: string) {
+  async function pairDevice(tenantId: string, locationId?: string, deviceType = 'site_gateway') {
     // Pairing codes are minted against `request.tenantId` (the stand-in middleware
     // below), so switch the acting tenant for the duration of this call.
     actingTenantId = tenantId;
     const gen = await httpCall(app, 'POST', `${DEVICES}/pairing-codes`, {
       tenantId,
       ...(locationId ? { locationId } : {}),
-      deviceType: 'site_gateway',
+      deviceType,
     });
     expect(gen.status).toBe(201);
     const redeem = await httpCall(app, 'POST', `${DEVICES}/pairing-codes/redeem`, {
@@ -493,6 +493,23 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       expect(res.status).toBe(400);
       expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
     });
+  });
+
+  it('refuses a till (pos) on its own valid credential with 403 and applies NO business effect', async () => {
+    const till = await pairDevice(TENANT_A, LOCATION_A, 'pos');
+    const res = await httpCall(app, 'POST', SYNC, orderEvent('evt-till'), {
+      'x-device-id': till.id,
+      'x-device-credential': till.credential,
+    });
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(res.body)).toContain('SYNC_EVENT_GATEWAY_ONLY');
+    expect(orderService.create).not.toHaveBeenCalled();
+    // Control: the same event from the gateway of the same tenant is applied.
+    const ok = await httpCall(app, 'POST', SYNC, orderEvent('evt-till'), {
+      'x-device-id': deviceA.id,
+      'x-device-credential': deviceA.credential,
+    });
+    expect(ok.status).toBe(200);
   });
 
   it('rejects an unauthenticated delivery with 401 and applies NO business effect', async () => {
