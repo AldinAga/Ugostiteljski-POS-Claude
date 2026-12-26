@@ -29,10 +29,9 @@ Do vašeg odgovora deo kase ostaje isključen ili nenapisan. Uz svako pitanje do
 
 ## 4. Kad je licenca zaključana (dopuna pitanju 4)
 
-Zaključana kasa izdaje fiskalni račun samo za porudžbinu otvorenu pre zaključavanja, plaćenu u celini, za iznos koji se slaže sa porudžbinom. Storno, avans, kopija i nova porudžbina ne prolaze.
+Zaključana kasa izdaje fiskalni račun samo za porudžbinu otvorenu pre zaključavanja, plaćenu u celini, za iznos koji se slaže sa porudžbinom. Storno, avans, kopija i nova porudžbina ne prolaze. Izuzetak: račun koji je gost otvorio QR kodom pre zaključavanja, a kasa ga je preuzela iz oblaka tek tokom njega, računa se kao nov i ne dobija fiskalni račun.
 
 17. Gost se vrati sa računom ili je naplaćeno pogrešno dok je licenca zaključana: sme li storno da sačeka obnovu licence, i do kada? Zašto pitamo: danas se storno ne izdaje dok traje zaključavanje, pa račun ostaje na snazi.
-18. Sme li gost da dobije kopiju već izdatog računa dok je licenca zaključana, ili kopija može kasnije? Zašto pitamo: kopija se danas ne izdaje pod zaključavanjem, a ponovna štampa starog računa takođe nije dozvoljena.
+18. Sme li gost da dobije kopiju već izdatog računa dok je licenca zaključana, ili kopija može kasnije? Zašto pitamo: nova kopija kao fiskalni dokument se danas ne izdaje pod zaključavanjem, dok se račun plaćene porudžbine i dalje može odštampati na štampaču.
 19. Račun za porudžbinu otvorenu pre zaključavanja, ali plaćenu posle njega: da li se fiskalizuje u trenutku plaćanja? Zašto pitamo: tako radimo danas (račun sa datumom plaćanja, ne otvaranja); potvrdite da je to u redu.
-
-Odluka vlasnika, ne računovođe: licenca ima modul „fiskalizacija“, a gateway ga ne proverava pre izdavanja računa; račun se izdaje i kad modul nije u paketu. Polazište je da fiskalizacija ne sme da zavisi od paketa softvera. Do odluke ostaje ovako.
+20. Gost je QR kodom otvorio račun pre zaključavanja, ali ga je kasa preuzela tek dok je licenca zaključana: plaćen je, a fiskalni račun se ne izdaje. Sme li taj račun da sačeka obnovu licence, ili ga treba fiskalizovati čim se plati? Zašto pitamo: kasa gleda vreme preuzimanja, a ne vreme kad je gost otvorio račun, pa je takav račun ostao bez fiskalnog računa.
