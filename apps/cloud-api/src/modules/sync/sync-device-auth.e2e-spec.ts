@@ -248,14 +248,14 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     ...overrides,
   });
 
-  async function pairDevice(tenantId: string, locationId?: string) {
+  async function pairDevice(tenantId: string, locationId?: string, deviceType = 'site_gateway') {
     // Pairing codes are minted against `request.tenantId` (the stand-in middleware
     // below), so switch the acting tenant for the duration of this call.
     actingTenantId = tenantId;
     const gen = await httpCall(app, 'POST', `${DEVICES}/pairing-codes`, {
       tenantId,
       ...(locationId ? { locationId } : {}),
-      deviceType: 'site_gateway',
+      deviceType,
     });
     expect(gen.status).toBe(201);
     const redeem = await httpCall(app, 'POST', `${DEVICES}/pairing-codes/redeem`, {
@@ -493,6 +493,41 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       expect(res.status).toBe(400);
       expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
     });
+  });
+
+  // A till or kitchen screen no longer gets a typed pairing code (it pairs through its gateway), so
+  // the non-gateway device that still holds a cloud credential here is a print agent.
+  it('refuses a non-gateway device (print_agent) on its own valid credential with 403 and applies NO business effect', async () => {
+    const till = await pairDevice(TENANT_A, LOCATION_A, 'print_agent');
+    const res = await httpCall(app, 'POST', SYNC, orderEvent('evt-till'), {
+      'x-device-id': till.id,
+      'x-device-credential': till.credential,
+    });
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(res.body)).toContain('SYNC_DEVICE_GATEWAY_ONLY');
+    expect(orderService.create).not.toHaveBeenCalled();
+
+    // The same till cannot read another till's bill, take over a QR bill, or read the KDS mirror.
+    const tillAuth = { 'x-device-id': till.id, 'x-device-credential': till.credential };
+    const ORDER = '44444444-4444-4444-8444-444444444444';
+    orderAdoption.adoptForDevice.mockClear();
+    for (const [method, path, body] of [
+      ['GET', `/api/v1/sync/orders/${ORDER}/snapshot`, undefined],
+      ['POST', `/api/v1/sync/orders/${ORDER}/adopt`, { tableId: U('t'), version: '1@x' }],
+      ['POST', `/api/v1/sync/orders/${ORDER}/release`, undefined],
+      ['GET', '/api/v1/sync/kds/mirror', undefined],
+      ['GET', '/api/v1/sync/kds/boards', undefined],
+    ] as const) {
+      const r = await httpCall(app, method, path, body, tillAuth);
+      expect([method, path, r.status]).toEqual([method, path, 403]);
+    }
+    expect(orderAdoption.adoptForDevice).not.toHaveBeenCalled();
+    // Control: the same event from the gateway of the same tenant is applied.
+    const ok = await httpCall(app, 'POST', SYNC, orderEvent('evt-till'), {
+      'x-device-id': deviceA.id,
+      'x-device-credential': deviceA.credential,
+    });
+    expect(ok.status).toBe(200);
   });
 
   it('rejects an unauthenticated delivery with 401 and applies NO business effect', async () => {

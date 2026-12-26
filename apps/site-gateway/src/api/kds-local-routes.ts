@@ -137,9 +137,13 @@ function overlayPendingBumps(
   answer: CloudBoardAnswer,
   pending: ReturnType<LocalKdsService['pendingItems']>,
   failed: ReturnType<LocalKdsService['failedItems']>,
-  held: ReturnType<LocalKdsService['heldOrders']> = []
+  held: ReturnType<LocalKdsService['heldOrders']> = [],
+  voided: ReadonlySet<string> = new Set()
 ): string {
-  if (answer.status !== 200 || (pending.length === 0 && failed.length === 0 && held.length === 0)) {
+  if (
+    answer.status !== 200 ||
+    (pending.length === 0 && failed.length === 0 && held.length === 0 && voided.size === 0)
+  ) {
     return answer.body;
   }
   let board: {
@@ -154,10 +158,31 @@ function overlayPendingBumps(
   const byId = new Map(pending.map((p) => [p.itemId, p]));
   const failedById = new Map(failed.map((f) => [f.itemId, f]));
   let changed = false;
+  // A dish voided at the till that the cloud has not heard about yet (the void is still queued, or
+  // dead-lettered) is still LIVE on the cloud's board, in any list and at any status. The till's
+  // word wins here: the cloud copy leaves the board and the struck-through held copy is added below.
+  // Every voided id, not only the held ones: a void with no kitchen row, or one older than the
+  // hold time, has no held copy but is still live on the cloud's board until the cloud hears it.
+  const isTillCancelled = (item: CloudBoardItem) =>
+    typeof item.id === 'string' && voided.has(item.id);
+  // Orders that had a dish when the cloud sent them: if this function leaves one with none, the
+  // card would be a number and a table with nothing under it, so it is dropped (below). An order the
+  // cloud itself sent empty is left as it came.
+  const hadDishes = new Set(
+    board.orders.filter((o) => (o.items?.length ?? 0) + (o.readyItems?.length ?? 0) > 0)
+  );
   for (const order of board.orders) {
+    if (Array.isArray(order.readyItems) && order.readyItems.some(isTillCancelled)) {
+      changed = true;
+      order.readyItems = order.readyItems.filter((i) => !isTillCancelled(i));
+    }
     if (!Array.isArray(order.items)) continue;
     const stay: CloudBoardItem[] = [];
     for (const item of order.items) {
+      if (isTillCancelled(item)) {
+        changed = true;
+        continue;
+      }
       const local = typeof item.id === 'string' ? byId.get(item.id) : undefined;
       const cloudRank = CLOUD_RANK[String(item.status)] ?? 0;
       // The cloud refused the kitchen's latest bump and still shows an older status: say so, and
@@ -204,6 +229,11 @@ function overlayPendingBumps(
       board.orders.push({ ...extra, items, readyItems } as never);
     }
   }
+  const before = board.orders.length;
+  board.orders = board.orders.filter(
+    (o) => !hadDishes.has(o) || (o.items?.length ?? 0) + (o.readyItems?.length ?? 0) > 0
+  );
+  if (board.orders.length !== before) changed = true;
   return changed ? JSON.stringify(board) : answer.body;
 }
 
@@ -398,7 +428,8 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
           answer,
           deps.service.pendingItems(kds),
           deps.service.failedItems(kds),
-          held
+          held,
+          deps.service.voidedItemIds(kds)
         )
       );
   };
