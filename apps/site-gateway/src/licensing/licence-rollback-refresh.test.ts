@@ -33,6 +33,8 @@ let gwMs: number;
 let attempts: string[];
 /** When on, a GET /v1/license makes the parent sign a NEW revision at the true time first. */
 let resignOnGet: boolean;
+/** How long a GET /v1/license takes: the clock moves on while the gateway waits for the answer. */
+let getTakesMs: number;
 
 const gwNow = () => new Date(gwMs);
 const licenceGets = () => attempts.filter((a) => a === 'GET /v1/license').length;
@@ -46,6 +48,7 @@ beforeEach(() => {
   gwMs = realMs;
   attempts = [];
   resignOnGet = false;
+  getTakesMs = 0;
   double = new ParentDouble(new Date(realMs));
   // The parent checks request timestamps against the gateway clock, so a set-back clock is not
   // refused as skew; its serverTime and a re-signed issued_at are the true time (see below).
@@ -70,7 +73,12 @@ const fetchImpl = (async (input: any, init?: any) => {
       double.now = keep;
     }
   }
-  return double.fetch(input, init);
+  const answer = await double.fetch(input, init);
+  if (method === 'GET' && url.pathname === '/v1/license') {
+    realMs += getTakesMs;
+    gwMs += getTakesMs;
+  }
+  return answer;
 }) as typeof fetch;
 
 function gateway(opts: { client?: boolean } = {}) {
@@ -195,6 +203,23 @@ describe('outside the rollback lock the licence keeps its normal cadence', () =>
     expect(heartbeats()).toBe(24);
     expect(DEFAULT_LICENCE_INTERVAL_MS).toBe(10 * 60 * 1000); // the promise: a change reaches a till within 10 min
     expect(licenceGets()).toBe(12);
+  });
+});
+
+describe('a licence GET that takes time does not push the next one to every third heartbeat', () => {
+  it('with a 200 ms GET the licence is still asked on every second 5-minute heartbeat', async () => {
+    const g = await activated();
+    getTakesMs = 200;
+    // Heartbeats start 5 minutes apart on the timer; a GET's 200 ms is spent inside its heartbeat.
+    tick(5);
+    await g.licence.heartbeat(); // 5 min after activation: not yet
+    tick(5);
+    await g.licence.heartbeat(); // 10 min: the first GET
+    tick(5 - getTakesMs / MIN);
+    await g.licence.heartbeat(); // 5 min later: no
+    tick(5 - getTakesMs / MIN);
+    await g.licence.heartbeat(); // 9 min 59.6 s after the last GET ended: still due
+    expect(licenceGets()).toBe(2);
   });
 });
 

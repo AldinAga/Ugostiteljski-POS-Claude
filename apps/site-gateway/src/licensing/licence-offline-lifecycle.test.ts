@@ -100,6 +100,9 @@ function openDb(): Database.Database {
   return opened;
 }
 
+/** Set by a test through world(): lets one case hold the regular licence GET off (see (f)). */
+let licenceIntervalOverride: number | undefined;
+
 async function boot(): Promise<Gw> {
   const store = new LicenceStore(db, dataDir);
   const client = new LicenceClient({ baseUrl: double.baseUrl, fetchImpl, now: clock });
@@ -111,6 +114,7 @@ async function boot(): Promise<Gw> {
     version: '1.4.0',
     safeModeAllowed: hardLockAllowlist(config),
     now: clock,
+    licenceIntervalMs: licenceIntervalOverride,
   });
   const trusted = new TrustedClock(db, { memory: () => store.getMemory(), now: clock });
   const hardLock = new HardLockManager(config, { licence, clock: trusted, db }, logger);
@@ -147,7 +151,11 @@ async function advance(ms: number): Promise<void> {
 const advanceTo = (ms: number) => advance(ms - Date.now());
 
 /** A fresh world: activated on the story's licence, heartbeat timer running, line up. */
-async function world(terms: Partial<LicenceTerms> = STORY_TERMS): Promise<void> {
+async function world(
+  terms: Partial<LicenceTerms> = STORY_TERMS,
+  opts: { licenceIntervalMs?: number } = {}
+): Promise<void> {
+  licenceIntervalOverride = opts.licenceIntervalMs;
   vi.useFakeTimers({
     now: T0,
     toFake: ['Date', 'performance', 'setInterval', 'clearInterval'],
@@ -704,9 +712,13 @@ describe('licence lifecycle: variants that matter offline', () => {
     '(f) while online, a renewal that reaches an already locked till is picked up on the next 5-minute cycle, not after up to an hour',
     LONG,
     async () => {
-      // Online all along, a short licence: valid 48 h, grace 1 h. The hourly licence GET runs on the
-      // hour, so the lock (49 h + 1 ms) falls just after one; the owner pays 15 minutes later.
-      await world({ validUntil: new Date(T0 + 48 * HOUR), graceUntil: new Date(T0 + 49 * HOUR) });
+      // Online all along, a short licence: valid 48 h, grace 1 h. The regular licence GET is held to
+      // an hour here (it runs on the hour), so the lock (49 h + 1 ms) falls just after one and the owner
+      // pays 15 minutes later: only the ask-while-locked rule can pick the renewal up in 5 minutes.
+      await world(
+        { validUntil: new Date(T0 + 48 * HOUR), graceUntil: new Date(T0 + 49 * HOUR) },
+        { licenceIntervalMs: HOUR }
+      );
       await advanceTo(T0 + 49 * HOUR + 15 * MIN);
       expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true, reachable: true });
 
@@ -842,8 +854,13 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
     return takeCounts();
   }
 
-  async function expiredAndLocked(): Promise<void> {
-    await world(SHORT);
+  /**
+   * The regular licence GET can be held off (an hour) so that what is asked after the licence expired
+   * is only the isLockedUntilNewLicence ask: with the 10-minute interval a regular GET would also fall
+   * in these windows and the tests would pass without that rule.
+   */
+  async function expiredAndLocked(licenceIntervalMs?: number): Promise<void> {
+    await world(SHORT, { licenceIntervalMs });
     await advanceTo(T0 + 49 * HOUR + 15 * MIN); // a tick instant (multiple of 5 min)
     expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true, reachable: true });
   }
@@ -886,7 +903,7 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
     'a failing GET (%s) is tried at most once per heartbeat: no retry storm, and the renewal still lands once it works',
     LONG,
     async (_label, fault) => {
-      await expiredAndLocked();
+      await expiredAndLocked(HOUR);
       licenceGetFault = fault;
 
       for (let i = 1; i <= 12; i++) {
