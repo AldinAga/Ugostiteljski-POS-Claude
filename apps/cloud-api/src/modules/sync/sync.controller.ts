@@ -100,12 +100,6 @@ export class SyncController {
     // request.tenantId and request.deviceId are set by SyncDeviceAuthGuard from the
     // authenticated device row — never from the body (gatewayId) or the x-tenant-id
     // header. The device id is the actor on the audit rows this event writes.
-    // Only a Site Gateway delivers here. A till or any other paired device on its cloud credential
-    // would otherwise choose the time of what it sends (occurredAt, businessDate, a KDS bump) and
-    // could place a void inside an expired employee assertion's window.
-    if (request.device?.deviceType !== 'site_gateway') {
-      throw new ForbiddenException('SYNC_EVENT_GATEWAY_ONLY');
-    }
     return this.syncService.ingestEvent(
       request.tenantId,
       request.deviceId,

@@ -504,8 +504,24 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       'x-device-credential': till.credential,
     });
     expect(res.status).toBe(403);
-    expect(JSON.stringify(res.body)).toContain('SYNC_EVENT_GATEWAY_ONLY');
+    expect(JSON.stringify(res.body)).toContain('SYNC_DEVICE_GATEWAY_ONLY');
     expect(orderService.create).not.toHaveBeenCalled();
+
+    // The same till cannot read another till's bill, take over a QR bill, or read the KDS mirror.
+    const tillAuth = { 'x-device-id': till.id, 'x-device-credential': till.credential };
+    const ORDER = '44444444-4444-4444-8444-444444444444';
+    orderAdoption.adoptForDevice.mockClear();
+    for (const [method, path, body] of [
+      ['GET', `/api/v1/sync/orders/${ORDER}/snapshot`, undefined],
+      ['POST', `/api/v1/sync/orders/${ORDER}/adopt`, { tableId: U('t'), version: '1@x' }],
+      ['POST', `/api/v1/sync/orders/${ORDER}/release`, undefined],
+      ['GET', '/api/v1/sync/kds/mirror', undefined],
+      ['GET', '/api/v1/sync/kds/boards', undefined],
+    ] as const) {
+      const r = await httpCall(app, method, path, body, tillAuth);
+      expect([method, path, r.status]).toEqual([method, path, 403]);
+    }
+    expect(orderAdoption.adoptForDevice).not.toHaveBeenCalled();
     // Control: the same event from the gateway of the same tenant is applied.
     const ok = await httpCall(app, 'POST', SYNC, orderEvent('evt-till'), {
       'x-device-id': deviceA.id,
