@@ -154,7 +154,13 @@ describe('access tokens end at a credential change (Postgres)', () => {
       .values({ tenantId: s.tenant.id, email: `w-${Date.now()}@x.rs`, firstName: 'w' })
       .returning();
     const otherToken = jwt.sign(
-      { employeeId: other.id, tenantId: s.tenant.id, tokenType: 'access', jti: 'j2' },
+      {
+        employeeId: other.id,
+        tenantId: s.tenant.id,
+        tokenType: 'access',
+        jti: 'j2',
+        iat: Math.floor(Date.now() / 1000) - 60,
+      },
       { expiresIn: 900 }
     );
     await s.employees.setPin(s.tenant.id, s.employee.id, '2468');

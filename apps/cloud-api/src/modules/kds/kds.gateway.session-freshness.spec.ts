@@ -21,7 +21,7 @@ describe('KdsGateway refuses a token issued before the last credential change', 
       } as any,
       {} as any,
       new KdsEventsService(),
-      {} as any,
+      { identifyRequest: () => null, enforcementEnabled: false } as any,
       new GuestRequestsEventsService(),
       { canAccess: jest.fn(async () => true) } as any,
       { getForTenant: jest.fn(async () => ({ state: 'VALID', modules: new Set() })) } as any,
@@ -66,6 +66,20 @@ describe('KdsGateway refuses a token issued before the last credential change', 
     const socket = await authFrame(gateway);
     expect(sessions.isStale).not.toHaveBeenCalled();
     expect(socket.close).not.toHaveBeenCalled();
+  });
+
+  it('an open socket is closed on its next permission re-check once the session went stale', async () => {
+    const { gateway, sessions } = build(staff, false);
+    const socket = await authFrame(gateway);
+    expect((gateway as any).clients.has(socket)).toBe(true);
+    sessions.isStale.mockResolvedValue(true); // the PIN was reset after sign-in
+    const state = (gateway as any).clients.get(socket);
+    expect(state.tokenIat).toBe(100);
+    await expect((gateway as any).checkPermission(state, 'orders.read', socket)).resolves.toBe(
+      false
+    );
+    expect(socket.close).toHaveBeenCalledWith(1008, 'unauthorized');
+    expect((gateway as any).clients.has(socket)).toBe(false);
   });
 
   it('query mode: a stale staff token is refused at the handshake', async () => {

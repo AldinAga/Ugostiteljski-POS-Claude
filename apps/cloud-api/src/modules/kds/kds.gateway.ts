@@ -83,6 +83,12 @@ interface ClientState {
   tenantId: string;
   /** Set for an employee socket; absent for a kitchen screen (see SocketPrincipal). */
   employeeId?: string;
+  /**
+   * Issue time (seconds) of the access token this socket authenticated with. Kept so a re-check
+   * can tell the socket's session ended with a later PIN, role or deactivation change. Absent for
+   * a ws-ticket socket (the ticket was minted behind JwtAuthGuard moments before).
+   */
+  tokenIat?: number;
   /** Set only for a kitchen screen authenticated through its gateway. */
   principal?: Extract<SocketPrincipal, { kind: 'kdsTerminal' }>;
   locationId?: string;
@@ -243,6 +249,19 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       allowed =
         KDS_TERMINAL_PERMISSIONS.includes(permission) &&
         (await this.kdsTerminalStillActive(state, principal, client));
+    } else if (
+      state.tokenIat !== undefined &&
+      !state.isGuest &&
+      this.sessions &&
+      (await this.sessions.isStale(state.tenantId, principal.employeeId, state.tokenIat))
+    ) {
+      // The PIN, role or active flag changed after this socket signed in: end it, not just mute it.
+      this.logger.warn('KDS WS closed: session predates the last credential change');
+      if (client) {
+        this.clients.delete(client);
+        client.close(1008, 'unauthorized');
+      }
+      allowed = false;
     } else {
       allowed = await this.rbacService.canAccess(state.tenantId, principal.employeeId, permission);
     }
@@ -545,6 +564,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     return {
       tenantId: decoded.tenantId,
       employeeId: decoded.employeeId,
+      ...('iat' in decoded && typeof decoded.iat === 'number' ? { tokenIat: decoded.iat } : {}),
       isGuest: 'guestTableId' in decoded && typeof decoded.guestTableId === 'string',
     };
   }

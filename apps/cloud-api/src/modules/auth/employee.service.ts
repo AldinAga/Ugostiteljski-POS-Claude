@@ -131,13 +131,13 @@ export class EmployeeService implements OnModuleInit {
           pinHash,
           pinLookup: pinLookup(this.pinLookupKey, tenantId, pin),
           updatedAt: new Date(),
+          // Access tokens issued before this moment stop working (JwtAuthGuard), so a token
+          // stolen before the reset cannot outlive it. Same statement as the PIN itself.
+          ...(options.keepSessions ? {} : { credentialsChangedAt: new Date() }),
         })
         .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
         .returning({ id: schema.employees.id });
       if (!rows.length) throw new NotFoundException('Employee not found');
-      // Access tokens issued before this moment stop working (JwtAuthGuard), so a token stolen
-      // before the reset cannot outlive it.
-      if (!options.keepSessions) await markCredentialsChanged(tx, tenantId, employeeId);
     };
     try {
       if (exec === this.db) await this.db.transaction(write);
@@ -285,14 +285,15 @@ export class EmployeeService implements OnModuleInit {
       const [row] = await tx
         .update(schema.employees)
         // A deactivated employee gives up their PIN in the same statement (see delete()).
-        .set({ ...data, ...(data.isActive === false ? NO_PIN : {}), updatedAt: new Date() })
+        .set({
+          ...data,
+          ...(data.isActive === false ? { ...NO_PIN, credentialsChangedAt: new Date() } : {}),
+          updatedAt: new Date(),
+        })
         .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
         .returning();
       if (!row) throw new NotFoundException('Employee not found');
-      if (data.isActive === false) {
-        await revokeEmployeeKeys(tx, tenantId, id);
-        await markCredentialsChanged(tx, tenantId, id);
-      }
+      if (data.isActive === false) await revokeEmployeeKeys(tx, tenantId, id);
       return row;
     });
     this.sessions?.forget(tenantId, id);
@@ -306,12 +307,16 @@ export class EmployeeService implements OnModuleInit {
         // pin_lookup is unique per restaurant, so a leaver who keeps theirs would hold a PIN nobody
         // else can ever be given. Cleared together with the flag: one statement, no window in which
         // an inactive employee still owns a PIN.
-        .set({ isActive: false, ...NO_PIN, updatedAt: new Date() })
+        .set({
+          isActive: false,
+          ...NO_PIN,
+          credentialsChangedAt: new Date(),
+          updatedAt: new Date(),
+        })
         .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
         .returning({ id: schema.employees.id });
       if (!updated.length) throw new NotFoundException('Employee not found');
       await revokeEmployeeKeys(tx, tenantId, id);
-      await markCredentialsChanged(tx, tenantId, id);
     });
     this.sessions?.forget(tenantId, id);
   }
