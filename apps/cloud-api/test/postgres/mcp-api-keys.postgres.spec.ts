@@ -148,6 +148,12 @@ describe('MCP automation keys (Postgres)', () => {
       await first.employees.assignRole(first.a.owner.id, first.extraRole.id, first.a.tenant.id);
       expect((await stored(first.k.id)).revokedAt).not.toBeNull();
       const second = await liveKey();
+      // Removing a role the employee never held changes nothing, so give them it first (directly,
+      // which leaves the key alone) and then take it away.
+      await db
+        .insert(schema.employeeRoles)
+        .values({ employeeId: second.a.owner.id, roleId: second.extraRole.id });
+      expect((await stored(second.k.id)).revokedAt).toBeNull();
       await second.employees.revokeRole(second.a.owner.id, second.extraRole.id, second.a.tenant.id);
       expect((await stored(second.k.id)).revokedAt).not.toBeNull();
     });
