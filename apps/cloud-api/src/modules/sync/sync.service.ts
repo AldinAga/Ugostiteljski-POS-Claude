@@ -221,9 +221,7 @@ export class SyncService {
     authenticatedDeviceId: string | undefined,
     dto: SyncEventDto,
     /** The authenticated device's location (SyncDeviceAuthGuard), when it is bound to one. */
-    authenticatedLocationId?: string,
-    /** The authenticated device's type; only a `site_gateway` may vouch for when an event happened. */
-    authenticatedDeviceType?: string
+    authenticatedLocationId?: string
   ): Promise<SyncIngestResult> {
     if (!authenticatedTenantId) {
       // Defence in depth: the controller only reaches here past SyncDeviceAuthGuard,
@@ -279,8 +277,7 @@ export class SyncService {
       effectiveTenantId,
       authenticatedDeviceId,
       dto,
-      authenticatedLocationId,
-      authenticatedDeviceType === 'site_gateway'
+      authenticatedLocationId
     );
 
     // The order (or the line) is not on the cloud yet, or never will be: the answer is final for
@@ -376,8 +373,7 @@ export class SyncService {
     tenantId: string,
     deviceId: string,
     dto: SyncEventDto,
-    deviceLocationId?: string,
-    trustEventTime = false
+    deviceLocationId?: string
   ): Promise<ApplyOutcome> {
     await this.assertEventInDeviceLocation(tenantId, deviceId, dto, deviceLocationId);
     switch (dto.eventType) {
@@ -394,9 +390,9 @@ export class SyncService {
         await this.applyOrderPaymentRecordedOffline(tenantId, deviceId, dto);
         break;
       case 'order.payment_voided.offline':
-        return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto, trustEventTime);
+        return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
       case 'order.item_voided.offline':
-        return this.applyOrderItemVoidedOffline(tenantId, deviceId, dto, trustEventTime);
+        return this.applyOrderItemVoidedOffline(tenantId, deviceId, dto);
       case 'fiscal.document.created':
       case 'fiscal.document.failed':
         return this.applyFiscalDocument(tenantId, deviceId, dto, deviceLocationId);
@@ -858,22 +854,14 @@ export class SyncService {
   private async applyOrderPaymentVoidedOffline(
     tenantId: string,
     deviceId: string,
-    dto: SyncEventDto,
-    trustEventTime: boolean
+    dto: SyncEventDto
   ): Promise<ApplyOutcome> {
     const payload = dto.payload as unknown as OrderPaymentVoidedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
     if (!payload.clientPaymentId || !UUID_RE.test(payload.clientPaymentId)) {
       return { rejected: 'missing_or_invalid_client_payment_id' };
     }
-    await this.authorizeOfflineVoid(
-      tenantId,
-      deviceId,
-      dto,
-      payload,
-      'payments.void',
-      trustEventTime
-    );
+    await this.authorizeOfflineVoid(tenantId, deviceId, dto, payload, 'payments.void');
     try {
       await this.paymentService.voidPayment(payload.clientPaymentId, tenantId, {
         employeeId: payload.employeeId ?? undefined,
@@ -924,8 +912,7 @@ export class SyncService {
   private async applyOrderItemVoidedOffline(
     tenantId: string,
     deviceId: string,
-    dto: SyncEventDto,
-    trustEventTime: boolean
+    dto: SyncEventDto
   ): Promise<ApplyOutcome> {
     const payload = dto.payload as unknown as OrderItemVoidedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
@@ -938,14 +925,7 @@ export class SyncService {
     // (queued before it existed) is judged as the stricter, sent case.
     const wasSent = payload.wasSent !== false;
     const permissionKey = wasSent ? 'orders.cancel_sent_item' : 'orders.add_item';
-    await this.authorizeOfflineVoid(
-      tenantId,
-      deviceId,
-      dto,
-      payload,
-      permissionKey,
-      trustEventTime
-    );
+    await this.authorizeOfflineVoid(tenantId, deviceId, dto, payload, permissionKey);
     try {
       await this.orderService.voidItem(clientOrderId, payload.clientItemId, {
         tenantId,
@@ -1006,8 +986,7 @@ export class SyncService {
     deviceId: string,
     dto: SyncEventDto,
     payload: OfflineVoidActor,
-    permissionKey: 'payments.void' | 'orders.cancel_sent_item' | 'orders.add_item',
-    trustEventTime: boolean
+    permissionKey: 'payments.void' | 'orders.cancel_sent_item' | 'orders.add_item'
   ): Promise<void> {
     const employeeId = payload.employeeId;
     if (!employeeId || !UUID_RE.test(employeeId)) {
@@ -1016,10 +995,7 @@ export class SyncService {
     if (typeof payload.employeeAssertion !== 'string' || !payload.employeeAssertion) {
       return this.refuseVoid(tenantId, deviceId, dto, 'missing_employee_assertion');
     }
-    // Only a Site Gateway holds a queue that can legitimately be hours old. Any other credential
-    // (a till on its cloud login) is judged at delivery time, so it cannot backdate a void into an
-    // assertion's window.
-    const at = trustEventTime ? parseEventTime(dto.occurredAt) : new Date();
+    const at = parseEventTime(dto.occurredAt);
     if (!at) {
       return this.refuseVoid(
         tenantId,
