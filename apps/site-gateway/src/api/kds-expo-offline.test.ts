@@ -12,6 +12,7 @@ import {
 } from '../core/device-auth.js';
 import { LocalKdsService } from '../components/kds/local-kds.service.js';
 import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
+import { readCloudExpo, writeCloudExpo } from '../components/kds/kds-cloud-mirror.js';
 import { registerCloudProxy } from './cloud-proxy.js';
 
 /**
@@ -368,6 +369,135 @@ describe('offline kitchen: the expo view', () => {
       }
     });
   });
+  describe("the cloud's last good expo answer decides which of its orders are live", () => {
+    /** The screen reads expo once while the cloud answers, which keeps that answer. */
+    const readWhileLive = async () => expect((await expo()).statusCode).toBe(200);
+    const ids = async () => (await expo()).json().orders.map((o: any) => o.orderId);
+
+    it('an order the answer no longer lists is not brought back by an old station board copy', async () => {
+      mirrorOrder('c-old', { orderNumber: 3, status: 'sent' });
+      mirrorItem('ci-old', 'c-old', 'grill', 'sent');
+      await readWhileLive();
+      await goOffline();
+      expect(await ids()).toEqual(['cloud-only']);
+    });
+
+    it("the answer's own line is shown as the cloud gave it", async () => {
+      await readWhileLive();
+      await goOffline();
+      const res = await expo();
+      expect(res.headers['x-kds-source']).toBe('local');
+      expect(res.json().orders).toEqual(CLOUD_EXPO.orders);
+    });
+
+    it('an order the answer lists is shown once, from the answer, not rebuilt from an older board copy', async () => {
+      mirrorOrder('cloud-only', { orderNumber: 7, status: 'sent' });
+      mirrorItem('m1', 'cloud-only', 'grill', 'sent');
+      await readWhileLive();
+      db.prepare(
+        `UPDATE kds_cloud_mirror_state SET last_synced_at = '2026-12-23T10:00:30.000Z'`
+      ).run();
+      await goOffline();
+      const orders = (await expo()).json().orders;
+      expect(orders).toEqual(CLOUD_EXPO.orders);
+    });
+
+    it('a board copy synced AFTER the answer is an order sent since: it is shown', async () => {
+      await readWhileLive();
+      mirrorOrder('c-new', { orderNumber: 8, status: 'sent' });
+      mirrorItem('ci-new', 'c-new', 'grill', 'sent');
+      db.prepare(
+        `UPDATE kds_cloud_mirror_state SET last_synced_at = '2026-12-23T10:00:30.000Z'`
+      ).run();
+      await goOffline();
+      expect(await ids()).toEqual(expect.arrayContaining(['cloud-only', 'c-new']));
+    });
+
+    it('a tap of ours the cloud has not answered rebuilds that order from the item rows', async () => {
+      mirrorOrder('cloud-only', { orderNumber: 7, status: 'sent' });
+      mirrorItem('m1', 'cloud-only', 'grill', 'sent');
+      await readWhileLive();
+      unansweredBump('m1', 'cloud-only', 'ready', '2026-12-23T09:59:00.000Z');
+      await goOffline();
+      const [o] = (await expo()).json().orders;
+      expect(o).toMatchObject({ orderId: 'cloud-only', overallState: 'READY', allReady: true });
+    });
+
+    it('a refusal of the terminal drops the kept answer', async () => {
+      await readWhileLive();
+      expect(db.prepare('SELECT COUNT(*) AS c FROM kds_cloud_mirror_expo').get()).toEqual({ c: 1 });
+      mode = 'refuse401';
+      expect((await expo()).statusCode).toBe(401);
+      expect(db.prepare('SELECT COUNT(*) AS c FROM kds_cloud_mirror_expo').get()).toEqual({ c: 0 });
+    });
+
+    it('a 200 that is not an expo answer does not replace the kept one', () => {
+      const scope = { tenantId: 'tenant-a', locationId: 'loc-a' };
+      expect(writeCloudExpo(db, scope, JSON.stringify(CLOUD_EXPO), NOW_ISO)).toBe(true);
+      for (const bad of [
+        'not json',
+        '{}',
+        '{"orders":[{"orderId":1,"stations":[]}]}',
+        '{"orders":[{"orderId":"x"}]}',
+      ]) {
+        expect(writeCloudExpo(db, scope, bad, '2026-12-23T11:00:00.000Z')).toBe(false);
+      }
+      expect(readCloudExpo(db, scope, NOW_ISO)).toMatchObject({
+        orders: [{ orderId: 'cloud-only' }],
+        lastSyncedAt: NOW_ISO,
+      });
+    });
+
+    it("another location's answer is never read", async () => {
+      writeCloudExpo(
+        db,
+        { tenantId: 'tenant-a', locationId: 'loc-b' },
+        JSON.stringify(CLOUD_EXPO),
+        NOW_ISO
+      );
+      writeCloudExpo(
+        db,
+        { tenantId: 'tenant-b', locationId: 'loc-a' },
+        JSON.stringify(CLOUD_EXPO),
+        NOW_ISO
+      );
+      cloudKnownDown();
+      const res = await expo();
+      expect(res.json()).toMatchObject({ orders: [], lastSyncedAt: null, mirrorEmpty: true });
+    });
+  });
+
+  describe('the local view says how old it is, and when it knows nothing', () => {
+    it('no copy and nothing of our own: an empty list means unknown (mirrorEmpty), not quiet', async () => {
+      cloudKnownDown();
+      expect((await expo()).json()).toMatchObject({
+        orders: [],
+        lastSyncedAt: null,
+        mirrorEmpty: true,
+      });
+    });
+
+    it('our own order and no copy: lastSyncedAt is null but the list is not empty-unknown', async () => {
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'queued');
+      cloudKnownDown();
+      expect((await expo()).json()).toMatchObject({ lastSyncedAt: null, mirrorEmpty: false });
+    });
+
+    it('with the cloud answer kept, it says since when', async () => {
+      expect((await expo()).statusCode).toBe(200);
+      cloudKnownDown();
+      expect((await expo()).json()).toMatchObject({ lastSyncedAt: NOW_ISO, mirrorEmpty: false });
+    });
+
+    it('a station board copy alone also dates the view', async () => {
+      mirrorOrder('c1', { orderNumber: 1, status: 'sent' });
+      mirrorItem('ci1', 'c1', 'grill', 'sent');
+      cloudKnownDown();
+      expect((await expo()).json()).toMatchObject({ lastSyncedAt: NOW_ISO, mirrorEmpty: false });
+    });
+  });
+
   describe('the cloud is away: the gateway builds the view from its own rows', () => {
     it('one order, two stations: names from the cached list, aggregate status as the cloud derives it', async () => {
       order('lo-1');

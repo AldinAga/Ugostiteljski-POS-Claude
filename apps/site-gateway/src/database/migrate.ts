@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /** Exported so restore.ts can refuse a backup written by a newer gateway than this one. */
-export const SCHEMA_VERSION = 31;
+export const SCHEMA_VERSION = 32;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -295,6 +295,10 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
   // v30 -> v31: kds_cloud_mirror_stations is a new table (schema.sql creates it with IF NOT EXISTS),
   // so there is no ALTER step. Until the cloud has answered a station list once after the upgrade
   // the cache is empty and the local station list says so (503) instead of inventing stations.
+
+  // v31 -> v32: kds_cloud_mirror_expo is a new table (schema.sql creates it with IF NOT EXISTS), so there
+  // is no ALTER step. Until the cloud has answered GET /kds/expo once after the upgrade the local expo
+  // view falls back to the station board copies, as before.
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {

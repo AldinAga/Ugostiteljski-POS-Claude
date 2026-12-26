@@ -332,9 +332,12 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
   // again, never shown the local board (a 502 after a 401 must not hand a refused terminal the
   // kitchen's orders).
   const refusedScreens = new Map<string, CloudBoardAnswer>();
-  const noteRefusal = (kds: KdsScope, answer: CloudBoardAnswer) => {
-    if (answer.status === 401 || answer.status === 403) refusedScreens.set(screenKey(kds), answer);
-    else refusedScreens.delete(screenKey(kds));
+  const noteRefusal = (request: FastifyRequest, kds: KdsScope, answer: CloudBoardAnswer) => {
+    if (answer.status === 401 || answer.status === 403) {
+      // A request that carried an employee session was judged by that session: its 401 is an
+      // expired login, which says nothing about the terminal (same rule as the copy's deletion).
+      if (!carriesEmployeeSession(request)) refusedScreens.set(screenKey(kds), answer);
+    } else refusedScreens.delete(screenKey(kds));
   };
   /** The cloud's last refusal of this screen, replayed, or null when it has not refused it. */
   const replayRefusal = (reply: FastifyReply, kds: KdsScope) => {
@@ -470,7 +473,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
             // Any answer below 500 is a reachable cloud, a 401/403 included: it is there and refuses
             // THIS terminal. The screen must go back to the cloud path so that refusal reaches it
             // (a revoked terminal kept on the local board would keep its orders and keep bumping).
-            if (answer.status < 500) noteRefusal(kds, answer);
+            if (answer.status < 500) noteRefusal(request, kds, answer);
             selector.report(answer.status < 500);
           },
           () => selector.report(false)
@@ -509,7 +512,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     }
     if (answer.status >= 500) return degraded();
     selector.report(true);
-    noteRefusal(kds, answer);
+    noteRefusal(request, kds, answer);
     // The cloud no longer accepts this terminal (revoked, session gone): its stale board must not
     // keep being shown on the next failure. Every query of this screen, not just this one.
     if (answer.status === 401 || answer.status === 403) {
@@ -758,6 +761,18 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
   // shows after the outbox delivers it. Tenant and location come from the terminal, never the query.
   if (deps.fetchCloudExpo) {
     const fetchExpo = deps.fetchCloudExpo;
+    // The last good expo answer is kept for the local view; a refusal of the terminal drops it.
+    const mirrorExpo = (request: FastifyRequest, kds: KdsScope, answer: CloudBoardAnswer) => {
+      try {
+        if (answer.status === 401 || answer.status === 403) {
+          if (!carriesEmployeeSession(request)) deps.service.forgetCloudExpo(kds);
+        } else if (answer.status === 200) {
+          deps.service.mirrorCloudExpo(kds, answer.body);
+        }
+      } catch (err) {
+        request.log.warn?.({ err }, 'Could not mirror the cloud KDS expo view');
+      }
+    };
     scope.get('/api/backend/kds/expo', async (request, reply) => {
       const kds = localScope(request);
       if (!kds) return refuse(reply, 400, 'KDS_LOCATION_REQUIRED', 'Uređaj nema lokaciju.');
@@ -794,7 +809,24 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
               o.tableName ??
               ((o.tableId && tableNames.get(`${kds.tenantId}|${o.tableId}`)) || null),
           }));
-          return reply.header('x-kds-source', 'local').send({ orders: lines, source: 'local' });
+          // The cloud's own line for every order it last said was in the kitchen, except those built
+          // above from rows of ours (a local order, or one with a tap the cloud has not answered).
+          const built = new Set(lines.map((o) => o.orderId));
+          const copy = deps.service.cloudExpo(kds);
+          const fromCloud = (copy?.orders ?? []).filter((o) => !built.has(o.orderId));
+          const all = [...lines, ...fromCloud] as Array<{ oldestQueuedAt?: unknown }>;
+          all.sort(
+            (x, y) => Date.parse(String(x.oldestQueuedAt)) - Date.parse(String(y.oldestQueuedAt))
+          );
+          // When the gateway last knew the cloud's kitchen view; kds-web shows it as "Nije uživo od".
+          // No copy of any kind and nothing of our own = the empty list means unknown, not quiet.
+          const lastSyncedAt = deps.service.cloudKnownSince(kds);
+          return reply.header('x-kds-source', 'local').send({
+            orders: all,
+            source: 'local',
+            lastSyncedAt,
+            mirrorEmpty: lastSyncedAt === null && all.length === 0,
+          });
         } catch (err) {
           request.log.warn?.({ err }, 'Could not build the local KDS expo view');
           return refuse(
@@ -822,7 +854,8 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         return serveLocalExpo();
       }
       selector.report(true);
-      noteRefusal(kds, answer);
+      noteRefusal(request, kds, answer);
+      mirrorExpo(request, kds, answer);
       if (answer.status === 402 && /"code"\s*:\s*"subscription_expired"/.test(answer.body)) {
         return serveLocalExpo();
       }

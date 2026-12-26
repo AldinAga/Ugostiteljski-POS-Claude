@@ -464,6 +464,81 @@ export function forgetCloudStations(db: Database.Database, scope: MirrorScope): 
   );
 }
 
+/** Cap on the orders of one expo answer kept as the last good copy. */
+export const MAX_EXPO_ORDERS = 500;
+
+/** One expo order as the cloud answered it (kept as is: this view is shown, not interpreted). */
+export type CachedExpoOrder = Record<string, unknown> & { orderId: string };
+
+/**
+ * Stores the cloud's last good answer to GET /kds/expo for this tenant and location. False (and
+ * nothing written) when the body is not an expo answer: the previous copy and its time stay, an
+ * old time being the honest "not live since". The copy tells the local expo view which orders
+ * were still in the kitchen when the cloud last answered, so a stale board copy cannot bring back
+ * an order the cloud had already finished or cancelled.
+ */
+export function writeCloudExpo(
+  db: Database.Database,
+  scope: MirrorScope,
+  body: string,
+  nowIso: string
+): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const orders = (parsed as { orders?: unknown } | null)?.orders;
+  if (!Array.isArray(orders) || orders.length > MAX_EXPO_ORDERS) return false;
+  for (const o of orders) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
+    if (typeof (o as { orderId?: unknown }).orderId !== 'string') return false;
+    if (!Array.isArray((o as { stations?: unknown }).stations)) return false;
+  }
+  db.prepare(
+    `INSERT INTO kds_cloud_mirror_expo (tenant_id, location_id, orders_json, last_synced_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT (tenant_id, location_id)
+     DO UPDATE SET orders_json = excluded.orders_json, last_synced_at = excluded.last_synced_at`
+  ).run(scope.tenantId, scope.locationId, JSON.stringify(orders), nowIso);
+  return true;
+}
+
+/** The last good expo answer, or null when there is none or it is older than the mirror's bound. */
+export function readCloudExpo(
+  db: Database.Database,
+  scope: MirrorScope,
+  nowIso: string
+): { orders: CachedExpoOrder[]; lastSyncedAt: string } | null {
+  const row = db
+    .prepare(
+      `SELECT orders_json, last_synced_at FROM kds_cloud_mirror_expo
+       WHERE tenant_id = ? AND location_id = ?`
+    )
+    .get(scope.tenantId, scope.locationId) as
+    { orders_json: string; last_synced_at: string } | undefined;
+  if (!row) return null;
+  const oldest = new Date(Date.parse(nowIso) - MIRROR_MAX_AGE_HOURS * 3_600_000).toISOString();
+  if (row.last_synced_at < oldest) return null;
+  try {
+    return {
+      orders: JSON.parse(row.orders_json) as CachedExpoOrder[],
+      lastSyncedAt: row.last_synced_at,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The cloud refused this terminal: its expo copy must not outlive that. */
+export function forgetCloudExpo(db: Database.Database, scope: MirrorScope): void {
+  db.prepare(`DELETE FROM kds_cloud_mirror_expo WHERE tenant_id = ? AND location_id = ?`).run(
+    scope.tenantId,
+    scope.locationId
+  );
+}
+
 /** Bounded cleanup, run inside every write. Exported for the tests that prove each bound. */
 export function pruneMirror(db: Database.Database, scope: MirrorScope, nowIso: string): void {
   const nowMs = Date.parse(nowIso);
