@@ -1,0 +1,305 @@
+import Database from 'better-sqlite3';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runMigrations } from '../../database/migrate.js';
+import {
+  DeviceAuthService,
+  generateDeviceCredential,
+  registerDeviceAuth,
+  sha256Hex,
+} from '../../core/device-auth.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
+import {
+  makeApproval,
+  makeAssertion,
+  makeKeyPair,
+  type TestKeyPair,
+} from '../../test-support/employee-assertion.js';
+import { registerFiscalRoutes } from './fiscal-routes.js';
+import { FiscalizationService } from './fiscalization.service.js';
+import {
+  FiscalProviderError,
+  type FiscalInvoiceRequest,
+  type FiscalizationProvider,
+} from './types.js';
+
+/**
+ * POST /fiscal/invoices/:id/resend: a person puts a receipt that gave up (failed_terminal) back in
+ * the queue. Through the HTTP routes with a real SQLite schema; only the PFR is a counting fake.
+ * The point of every test is the same: ONE document, never a second one, and nothing sent without
+ * a supervisor.
+ */
+
+const TENANT = 'tenant-resend';
+const LOCATION = 'loc-resend';
+
+interface Harness {
+  db: Database.Database;
+  app: FastifyInstance;
+  service: FiscalizationService;
+  emp: Record<string, string>;
+  noPermission: Record<string, string>;
+  otherTenant: Record<string, string>;
+  keys: TestKeyPair;
+  requests: FiscalInvoiceRequest[];
+  failures: FiscalProviderError[];
+}
+
+function addDevice(db: Database.Database, id: string, tenant: string, location: string) {
+  const credential = generateDeviceCredential();
+  db.prepare(
+    `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+     VALUES (?, 'site-resend', ?, ?, ?, ?, 'active')`
+  ).run(id, id, sha256Hex(credential), tenant, location);
+  db.prepare(
+    `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, active, storno_approval_threshold_minor)
+     VALUES (?, ?, ?, 'mock', 1, 0)`
+  ).run(`profile-${id}`, tenant, location);
+  return { 'x-device-id': id, 'x-device-credential': credential };
+}
+
+function makeHarness(): Harness {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  runMigrations(db);
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+  const keys = makeKeyPair();
+  const as = (device: Record<string, string>, tenant: string, permissions: string[]) => ({
+    ...device,
+    'x-employee-assertion': makeAssertion(keys, {
+      tenant_id: tenant,
+      employee_id: 'emp-1',
+      permissions,
+    }),
+  });
+  const device = addDevice(db, 'dev-main', TENANT, LOCATION);
+  const emp = as(device, TENANT, ['pos.payments.refund']);
+  const noPermission = as(device, TENANT, []);
+  const otherTenant = as(addDevice(db, 'dev-other', 'tenant-other', LOCATION), 'tenant-other', [
+    'pos.payments.refund',
+  ]);
+
+  const requests: FiscalInvoiceRequest[] = [];
+  const failures: FiscalProviderError[] = [];
+  let n = 0;
+  const provider: FiscalizationProvider = {
+    issueInvoice: async (_profile, request) => {
+      requests.push(request);
+      const failure = failures.shift();
+      if (failure) throw failure;
+      n += 1;
+      return {
+        invoiceNumber: `REAL-${n}`,
+        verificationUrl: 'https://example.invalid/v',
+        qrCodeBase64: 'qr',
+        signature: 'sig',
+        taxItems: [],
+        invoiceImageBase64: 'img',
+        sdcDateTime: '2026-12-27T10:00:00.0000000+01:00',
+        totalAmount: 0,
+      };
+    },
+  };
+  const service = new FiscalizationService(db, logger, { provider });
+  const app = Fastify();
+  registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
+  registerFiscalRoutes(
+    app,
+    service,
+    logger,
+    new EmployeeAssertionVerifier({
+      publicKey: keys.publicKey,
+      now: () => new Date(),
+      logger,
+      observeIssuedAt: () => {},
+    })
+  );
+  return { db, app, service, emp, noPermission, otherTenant, keys, requests, failures };
+}
+
+const saleBody = (orderId: string) => ({
+  orderId,
+  totalAmountMinor: 10000,
+  items: [
+    { name: 'Espreso', taxLabel: 'Đ', totalAmountMinor: 10000, unitPriceMinor: 5000, quantity: 2 },
+  ],
+  payments: [{ amountMinor: 10000, paymentType: 'Cash' }],
+});
+
+describe('POST /fiscal/invoices/:id/resend', () => {
+  let h: Harness;
+  beforeEach(() => {
+    h = makeHarness();
+  });
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  const row = (id: string) =>
+    h.db.prepare('SELECT * FROM fiscal_documents WHERE id = ?').get(id) as {
+      status: string;
+      attempt_count: number;
+      invoice_number: string | null;
+    };
+  const docCount = () =>
+    (h.db.prepare('SELECT COUNT(*) AS c FROM fiscal_documents').get() as { c: number }).c;
+  const approval = (docId: string) =>
+    makeApproval(h.keys, {
+      tenant_id: TENANT,
+      approver_id: 'sup-1',
+      requester_id: 'emp-1',
+      document_id: docId,
+    });
+  const resend = (id: string, token?: string, headers = h.emp) =>
+    h.app.inject({
+      method: 'POST',
+      url: `/fiscal/invoices/${id}/resend`,
+      headers: token ? { ...headers, 'x-approval-assertion': token } : headers,
+    });
+
+  /** A sale the PFR rejected for good: failed_terminal after its first attempt. */
+  async function givenGivenUpSale(orderId = 'order-1') {
+    h.failures.push(new FiscalProviderError('Odbijeno', false, 'REJECTED'));
+    await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody(orderId),
+    });
+    const doc = h.db.prepare('SELECT id, status FROM fiscal_documents').get() as {
+      id: string;
+      status: string;
+    };
+    expect(doc.status).toBe('failed_terminal');
+    return doc.id;
+  }
+
+  it('with a supervisor approval puts the SAME document back in the queue; the worker then sends it once with the same body', async () => {
+    const id = await givenGivenUpSale();
+    const firstBody = JSON.stringify(h.requests[0]);
+
+    const res = await resend(id, approval(id));
+    expect(res.statusCode).toBe(202);
+    expect(row(id)).toMatchObject({ status: 'failed_retryable', attempt_count: 0 });
+    // The route itself sends nothing: only the worker does.
+    expect(h.requests).toHaveLength(1);
+
+    await h.service.tick();
+    expect(row(id)).toMatchObject({ status: 'succeeded', invoice_number: 'REAL-1' });
+    expect(docCount()).toBe(1);
+    expect(h.requests).toHaveLength(2);
+    expect(JSON.stringify(h.requests[1])).toBe(firstBody);
+  });
+
+  it('a double tap queues it once: the second answer is 409 ALREADY_QUEUED and nothing extra is sent', async () => {
+    const id = await givenGivenUpSale();
+    // Two supervisors approved at once (two distinct tokens): only the claim UPDATE decides.
+    const [a, b] = await Promise.all([resend(id, approval(id)), resend(id, approval(id))]);
+
+    expect([a.statusCode, b.statusCode].sort()).toEqual([202, 409]);
+    const loser = a.statusCode === 409 ? a : b;
+    expect(loser.json().code).toBe('ALREADY_QUEUED');
+    await h.service.tick();
+    await h.service.tick();
+    expect(h.requests).toHaveLength(2); // the original attempt + exactly one resend
+    expect(docCount()).toBe(1);
+  });
+
+  it('replaying the same approval token is refused (single use), so a second tap cannot ride on it', async () => {
+    const id = await givenGivenUpSale();
+    const token = approval(id);
+    expect((await resend(id, token)).statusCode).toBe(202);
+    const again = await resend(id, token);
+    expect(again.statusCode).toBe(403);
+    expect(again.json().code).toBe('APPROVAL_INVALID');
+    await h.service.tick();
+    expect(h.requests).toHaveLength(2);
+  });
+
+  it('a receipt that already succeeded is 409 ALREADY_FISCALIZED and is not touched', async () => {
+    const res0 = await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody('order-ok'),
+    });
+    const id = res0.json().document.id as string;
+    const res = await resend(id, approval(id));
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('ALREADY_FISCALIZED');
+    expect(row(id)).toMatchObject({ status: 'succeeded', invoice_number: 'REAL-1' });
+    expect(h.requests).toHaveLength(1);
+  });
+
+  it('a receipt that is still waiting its turn (failed_retryable) is 409 ALREADY_QUEUED', async () => {
+    h.failures.push(new FiscalProviderError('PFR nedostupan', true, 'NETWORK_ERROR'));
+    await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody('order-wait'),
+    });
+    const { id } = h.db.prepare('SELECT id FROM fiscal_documents').get() as { id: string };
+    expect(row(id).status).toBe('failed_retryable');
+    const res = await resend(id, approval(id));
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('ALREADY_QUEUED');
+  });
+
+  it('a failed storno is not resent (NOT_RESENDABLE): a storno is issued again from the till', async () => {
+    const sale = await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody('order-r'),
+    });
+    const saleId = sale.json().document.id as string;
+    h.failures.push(new FiscalProviderError('Odbijeno', false, 'REJECTED'));
+    await h.app.inject({
+      method: 'POST',
+      url: `/fiscal/invoices/${saleId}/refund`,
+      headers: { ...h.emp, 'x-approval-assertion': approval(saleId) },
+    });
+    const refund = h.db
+      .prepare(`SELECT id, status FROM fiscal_documents WHERE transaction_type = 'Refund'`)
+      .get() as { id: string; status: string };
+    expect(refund.status).toBe('failed_terminal');
+
+    const res = await resend(refund.id, approval(refund.id));
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('NOT_RESENDABLE');
+    expect(row(refund.id).status).toBe('failed_terminal');
+  });
+
+  it('without a supervisor approval it is 403 APPROVAL_REQUIRED and the receipt stays given up', async () => {
+    const id = await givenGivenUpSale();
+    const res = await resend(id);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('APPROVAL_REQUIRED');
+    expect(res.json().error).toMatch(/ponovno slanje/i);
+    expect(row(id).status).toBe('failed_terminal');
+  });
+
+  it('an approval issued for another document is refused (APPROVAL_INVALID)', async () => {
+    const id = await givenGivenUpSale();
+    const res = await resend(id, approval('some-other-document'));
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('APPROVAL_INVALID');
+    expect(row(id).status).toBe('failed_terminal');
+  });
+
+  it('an employee without the refund permission is 403 even with an approval', async () => {
+    const id = await givenGivenUpSale();
+    const res = await resend(id, approval(id), h.noPermission);
+    expect(res.statusCode).toBe(403);
+    expect(row(id).status).toBe('failed_terminal');
+  });
+
+  it("another tenant's document is a 404 that reveals nothing, even without an approval", async () => {
+    const id = await givenGivenUpSale();
+    const res = await resend(id, undefined, h.otherTenant);
+    expect(res.statusCode).toBe(404);
+    expect(row(id).status).toBe('failed_terminal');
+  });
+});

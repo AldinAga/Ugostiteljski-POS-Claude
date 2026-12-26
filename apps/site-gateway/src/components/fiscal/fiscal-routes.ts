@@ -308,6 +308,64 @@ export function registerFiscalRoutes(
     return reply.send(fiscalService.queueStatus(scope));
   });
 
+  // A receipt that gave up (failed_terminal) goes back in the queue on a person's say-so: the
+  // refund permission AND a supervisor's approval every time (it is rare, and a wrong resend of an
+  // already-issued receipt is a duplicate on the books). Same document, same RequestId; the worker
+  // sends it. Cross-tenant and cross-location ids 404 like the routes below.
+  gateway.post(
+    '/fiscal/invoices/:id/resend',
+    {
+      schema: {
+        params: Type.Object(
+          { id: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const scope = resolveTenantScope(request, reply, {});
+      if (!scope) return reply;
+      const employee = requireEmployeePermission(
+        request,
+        reply,
+        employeeAuth,
+        'pos.payments.refund'
+      );
+      if (!employee) return reply;
+      const { id } = request.params as { id: string };
+      // A document outside this scope must answer 404 before any approval prompt reveals it exists.
+      if (!fiscalService.getScoped(scope, id)) {
+        return reply.status(404).send({ error: 'Fiscal document not found' });
+      }
+      const approver = requireStornoApproval(
+        request,
+        reply,
+        employeeAuth,
+        id,
+        employee.employeeId,
+        'ponovno slanje ovog računa'
+      );
+      if (!approver) return reply;
+      try {
+        const result = fiscalService.resend(scope, id, {
+          employeeId: employee.employeeId,
+          assertion: employee.assertion,
+          approval: approver,
+        });
+        if (result.kind === 'not_found') {
+          return reply.status(404).send({ error: 'Fiscal document not found' });
+        }
+        if (result.kind === 'refused') {
+          return reply.status(409).send({ error: result.message, code: result.code });
+        }
+        return reply.status(202).send({ document: result.document });
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to resend fiscal document');
+        return reply.status(500).send({ error: 'Failed to resend fiscal document' });
+      }
+    }
+  );
+
   // Refund and Copy are built by the gateway from the stored original; the till sends no body.
   // Cross-tenant and cross-location ids 404 (never 403) like GET /fiscal/invoices/:id; a document
   // that exists but cannot be refunded/copied is a 409 with a Serbian reason and a stable code.

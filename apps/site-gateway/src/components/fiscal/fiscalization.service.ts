@@ -675,7 +675,7 @@ export class FiscalizationService {
   }
 
   /** The document, only if it belongs to this tenant AND location; otherwise null (-> 404). */
-  private getScoped(scope: FiscalScope, documentId: string): FiscalDocumentRow | null {
+  getScoped(scope: FiscalScope, documentId: string): FiscalDocumentRow | null {
     const doc = this.getById(documentId);
     if (!doc || doc.tenant_id !== scope.tenantId || doc.location_id !== scope.locationId) {
       return null;
@@ -1005,6 +1005,60 @@ export class FiscalizationService {
     const profile = this.getActiveProfile(original.tenant_id, original.location_id);
     if (!profile) return false;
     return original.total_amount_minor > (profile.storno_approval_threshold_minor ?? 0);
+  }
+
+  /**
+   * A person puts a receipt that gave up (`failed_terminal`) back in the queue. It is the SAME
+   * document, so the worker sends the same RequestId and body (fiscal-retry-idempotency.test.ts):
+   * if the PFR did take an earlier attempt, a device that deduplicates by RequestId answers with
+   * that receipt instead of issuing a second one. No new row is created and nothing is sent from
+   * here; the next worker tick does the sending, so a double tap and the worker cannot both send.
+   *
+   * The guard is the UPDATE itself (claim, don't check-then-write): it only matches a row that is
+   * still `failed_terminal`, and `changes` says whether this call won. Only a sale can be resent;
+   * a failed storno already gives up its slot and is simply issued again from the till.
+   */
+  resend(scope: FiscalScope, documentId: string, employee: FiscalEmployee): FlowResult {
+    const doc = this.getScoped(scope, documentId);
+    if (!doc) return { kind: 'not_found' };
+    if (doc.transaction_type !== 'Sale' || doc.invoice_type === 'Copy') {
+      return refused('NOT_RESENDABLE', 'Ovaj dokument se ne može poslati ponovo.');
+    }
+    if (!doc.request_payload) {
+      return refused(
+        'REQUEST_UNAVAILABLE',
+        'Za ovaj račun nema sačuvanih stavki, ne može se poslati ponovo. Obavestite supervizora.'
+      );
+    }
+    if (!this.getActiveProfile(doc.tenant_id, doc.location_id)) {
+      return refused(
+        'FISCAL_PROFILE_NOT_CONFIGURED',
+        'Fiskalizacija nije podešena za ovu lokaciju. Obavestite supervizora.'
+      );
+    }
+    const claimed = this.db
+      .prepare(
+        `UPDATE fiscal_documents
+            SET status = 'failed_retryable', attempt_count = 0, next_attempt_at = NULL
+          WHERE id = ? AND tenant_id = ? AND location_id = ? AND status = 'failed_terminal'`
+      )
+      .run(doc.id, doc.tenant_id, doc.location_id);
+    const now = this.getById(doc.id) ?? doc;
+    if (claimed.changes !== 1) {
+      // Lost the claim: someone else already resent it (or it was never given up).
+      return now.status === 'succeeded'
+        ? refused('ALREADY_FISCALIZED', 'Račun je već fiskalizovan.')
+        : refused('ALREADY_QUEUED', 'Račun je već vraćen u red za slanje.');
+    }
+    this.logger.warn(
+      {
+        documentId: doc.id,
+        employeeId: employee.employeeId,
+        approverId: employee.approval?.approverId,
+      },
+      'Fiscal document put back in the queue by a person'
+    );
+    return { kind: 'document', document: now };
   }
 
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {

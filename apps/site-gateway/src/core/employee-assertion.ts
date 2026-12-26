@@ -413,7 +413,8 @@ export function requireStornoApproval(
   reply: FastifyReply,
   verifier: EmployeeAssertionVerifier,
   documentId: string,
-  employeeId: string
+  employeeId: string,
+  subject = 'ovaj storno'
 ): { approverId: string; assertion: string } | null {
   const raw = readHeader(request.headers[APPROVAL_ASSERTION_HEADER]);
   const result = verifier.verifyApproval(raw, {
@@ -425,7 +426,7 @@ export function requireStornoApproval(
   if (result.reason === 'MISSING') {
     reply.status(403).send({
       code: 'APPROVAL_REQUIRED',
-      error: 'Za ovaj storno je potrebno odobrenje supervizora.',
+      error: `Za ${subject} je potrebno odobrenje supervizora.`,
     });
     return null;
   }
