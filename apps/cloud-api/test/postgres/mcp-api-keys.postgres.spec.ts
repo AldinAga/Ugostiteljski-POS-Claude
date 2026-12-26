@@ -269,6 +269,11 @@ describe('MCP automation keys (Postgres)', () => {
 
       it('nothing was inserted by the refused attempts', async () => {
         const a = await seed('age-count');
+        // A real change just happened, so the 10-minute-old session below is refused.
+        await db
+          .update(schema.employees)
+          .set({ credentialsChangedAt: new Date() })
+          .where(eq(schema.employees.id, a.owner.id));
         await createKey(a.tenant.id, a.owner.id, input, secondsAgo(600)).catch(() => undefined);
         expect(
           await db
