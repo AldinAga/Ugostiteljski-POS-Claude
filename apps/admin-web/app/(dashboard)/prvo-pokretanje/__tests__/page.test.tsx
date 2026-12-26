@@ -134,6 +134,22 @@ describe('Prvo pokretanje wizard', () => {
     expect(stepCall).toHaveBeenCalledWith('tables', { count: 12 });
   });
 
+  it('after the last step points to staff and licence, which the wizard does not cover', () => {
+    progress = progressWith(['location', 'stations', 'owner_pin', 'menu', 'tables', 'connect']);
+    render(<PrvoPokretanjePage />);
+    const next = screen.getByRole('navigation', { name: 'Šta dalje' });
+    expect(
+      within(next)
+        .getByRole('link', { name: /osoblje/ })
+        .getAttribute('href')
+    ).toBe('/staff');
+    expect(
+      within(next)
+        .getByRole('link', { name: /licencu/ })
+        .getAttribute('href')
+    ).toBe('/pretplata');
+  });
+
   it('links Povezivanje to /locations/connect', () => {
     progress = progressWith(['location', 'stations', 'owner_pin', 'menu', 'tables']);
     render(<PrvoPokretanjePage />);
