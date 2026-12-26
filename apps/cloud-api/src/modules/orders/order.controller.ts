@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
@@ -59,6 +60,16 @@ export class OrderController {
     // This prevents cross-tenant order creation where an attacker in Tenant A
     // could pass tenantId: "tenant-b-id" in the body to create orders for Tenant B.
     // The TenancyGuard validates request.tenantId matches the JWT's tenant claim.
+    // An automation key takes the venue's currency and business day from the server: letting a
+    // caller set them would book an order into another day or currency.
+    if (
+      request.authMethod === 'mcp' &&
+      (data.currency !== undefined || data.businessDate !== undefined)
+    ) {
+      throw new BadRequestException(
+        'currency and businessDate are set by the server for an API key'
+      );
+    }
     const order = { ...data, tenantId: request.tenantId };
     // From the token claim: a QR guest may not open a new bill at a table whose bill a till has
     // taken over (it would never be charged there). Staff calls are unchanged.
