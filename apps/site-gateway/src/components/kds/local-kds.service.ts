@@ -1147,8 +1147,9 @@ export class LocalKdsService {
               AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
          WHERE k.tenant_id = ? AND k.location_id = ?
            AND oi.status <> 'voided' AND k.sent_at >= ?
+           AND o.stale_at IS NULL
            AND (k.status IN ('queued', 'preparing')
-                OR (k.status = 'ready' AND o.closed_at IS NULL AND o.stale_at IS NULL))
+                OR (k.status = 'ready' AND o.closed_at IS NULL))
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
       .all(scope.tenantId, scope.locationId, oldest) as Array<{

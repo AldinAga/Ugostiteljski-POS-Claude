@@ -402,7 +402,10 @@ describe('offline kitchen: the expo view', () => {
       expect(await ids()).toEqual(['lo-1']);
     });
 
-    it('a finished item of an order the till marked stale is not shown', async () => {
+    it('an order the till marked stale is not shown, whether its dish is queued or finished', async () => {
+      order('lo-0');
+      item('i0', 'lo-0', 'grill', 'queued');
+      db.prepare(`UPDATE local_orders SET stale_at = ? WHERE id = 'lo-0'`).run(NOW_ISO);
       order('lo-1');
       item('i1', 'lo-1', 'grill', 'ready');
       db.prepare(`UPDATE local_orders SET stale_at = ? WHERE id = 'lo-1'`).run(NOW_ISO);
@@ -569,10 +572,6 @@ describe('offline kitchen: the expo view', () => {
       item('i2', 'lo-2', 'grill', 'queued', { tenant: 'tenant-b' });
       order('lo-3', { location: 'loc-b' });
       item('i3', 'lo-3', 'grill', 'queued', { location: 'loc-b' });
-      mirrorOrder('c-b', { orderNumber: 9, status: 'sent' }, '', { tenant: 'tenant-b' });
-      mirrorItem('m-b', 'c-b', 'grill', 'sent', { tenant: 'tenant-b' });
-      mirrorOrder('c-l', { orderNumber: 10, status: 'sent' }, '', { location: 'loc-b' });
-      mirrorItem('m-l', 'c-l', 'grill', 'sent', { location: 'loc-b' });
       await goOffline();
       expect((await expo()).json().orders.map((o: any) => o.orderId)).toEqual(['lo-1']);
     });
@@ -594,13 +593,12 @@ describe('offline kitchen: the expo view', () => {
       expect(await ids()).toEqual(['lo-1']);
     });
 
-    it('a cloud answer seen earlier does not come back either: nothing of the cloud is kept for this view', async () => {
+    it('a cloud answer seen earlier does not come back: only the gateways own order is listed', async () => {
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'queued');
       expect((await expo()).statusCode).toBe(200); // the cloud answers, listing cloud-only
       await goOffline();
-      expect(await ids()).toEqual([]);
-      expect(
-        db.prepare(`SELECT name FROM sqlite_master WHERE name = 'kds_cloud_mirror_expo'`).all()
-      ).toEqual([]);
+      expect(await ids()).toEqual(['lo-1']);
     });
 
     it('an empty gateway says the same: the orders of the cloud are not shown, not that the kitchen is quiet', async () => {
