@@ -206,14 +206,6 @@ describe('offline kitchen: the expo view', () => {
       over.readyAt ?? (status === 'ready' ? '2026-12-23T09:50:00.000Z' : null)
     );
   }
-  function unansweredBump(itemId: string, orderId: string, to: 'preparing' | 'ready', at: string) {
-    db.prepare(
-      `INSERT INTO kds_bump_log
-         (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
-          base_revision, new_revision, dedupe_key, occurred_at, sync_result)
-       VALUES (?, 'tenant-a', 'loc-a', 'kds-1', ?, ?, 'sent', ?, 0, 1, ?, ?, NULL)`
-    ).run(`b-${itemId}`, orderId, itemId, to, `k-${itemId}`, at);
-  }
 
   beforeEach(async () => {
     mode = 'ok';
