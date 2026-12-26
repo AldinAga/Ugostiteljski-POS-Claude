@@ -197,11 +197,11 @@ describe('MCP automation keys (Postgres)', () => {
     describe('a session older than the last change to the account cannot create a key', () => {
       const secondsAgo = (n: number) => Math.floor(Date.now() / 1000) - n;
       const input = { name: 'n', scope: 'write' as const };
-      /** Puts the account's last change an hour back, so a 10-minute-old session postdates it. */
+      /** Puts the account's last credential change an hour back, so a 10-minute-old session postdates it. */
       const ageAccount = (employeeId: string) =>
         db
           .update(schema.employees)
-          .set({ updatedAt: new Date(Date.now() - 3_600_000) })
+          .set({ credentialsChangedAt: new Date(Date.now() - 3_600_000) })
           .where(eq(schema.employees.id, employeeId));
       const tenKeyAttempt = (a: { tenant: { id: string }; owner: { id: string } }) =>
         createKey(a.tenant.id, a.owner.id, input, secondsAgo(600));
