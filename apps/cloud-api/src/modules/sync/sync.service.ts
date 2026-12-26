@@ -1025,8 +1025,16 @@ export class SyncService {
     }
     // But a deactivated employee (or a suspended tenant) is refused even inside the window: the
     // assertion is a 12-hour bearer statement and cannot be revoked on the gateway.
-    if (!(await this.assertions.findActiveEmployee(tenantId, employeeId))) {
+    const active = await this.assertions.findActiveEmployee(tenantId, employeeId);
+    if (!active) {
       return this.refuseVoid(tenantId, deviceId, dto, 'employee_inactive');
+    }
+    // A PIN, role or deactivation change after the assertion was issued ends it for every void that
+    // happened from that moment on. A void that happened BEFORE the change was legitimate when it
+    // was made (the gateway was offline) and still applies.
+    const changedAt = active.credentialsChangedAt;
+    if (changedAt && changedAt > verified.issuedAt && at >= changedAt) {
+      return this.refuseVoid(tenantId, deviceId, dto, 'employee_credentials_changed');
     }
   }
 

@@ -90,9 +90,12 @@ function makeAssertions() {
   const rbac = {
     getEffectivePermissions: async (t: string, e: string) => grants[`${t}|${e}`] ?? [],
   };
+  const changedAt = new Map<string, Date>();
   const employees = {
     findActiveInActiveTenant: jest.fn(async (t: string, e: string) =>
-      active.has(`${t}|${e}`) ? { locationId: null } : null
+      active.has(`${t}|${e}`)
+        ? { locationId: null, credentialsChangedAt: changedAt.get(`${t}|${e}`) ?? null }
+        : null
     ),
   };
   const privateKey = SIGNING_KEYS.privateKey
@@ -115,6 +118,8 @@ function makeAssertions() {
   return Object.assign(service, {
     /** Test hook: the employee is deactivated (or their tenant suspended) after issue. */
     deactivate: (t: string, e: string) => active.delete(`${t}|${e}`),
+    /** Test hook: the employee's PIN or role changed at this instant (employees.credentials_changed_at). */
+    changeCredentials: (t: string, e: string, at: Date) => changedAt.set(`${t}|${e}`, at),
   });
 }
 
@@ -1125,6 +1130,61 @@ describe('SyncService', () => {
       it('refuses a void by an employee deactivated since (I1)', async () => {
         assertions.deactivate(AUTHENTICATED_TENANT, MANAGER);
         await refused(signed(voidEventDto), 'employee_inactive');
+      });
+
+      describe('a PIN or role change after the assertion was issued', () => {
+        const MINUTE = 60_000;
+        // `signed()` issues the assertion now; the change below is placed relative to that.
+        it('refuses a void that happened after the change', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() + 1 * MINUTE)
+          );
+          const event = signed(voidEventDto);
+          await refused(
+            { ...event, occurredAt: new Date(Date.now() + 2 * MINUTE).toISOString() },
+            'employee_credentials_changed'
+          );
+        });
+
+        it('still applies a void that happened before the change (offline, legitimate then)', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() + 5 * MINUTE)
+          );
+          const event = signed(voidEventDto);
+          const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+          paymentService = { ...makePaymentService(), voidPayment: voidMock };
+          service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+          db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+          const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+            ...event,
+            occurredAt: new Date().toISOString(),
+          });
+          expect(result.status).toBe('accepted');
+          expect(voidMock).toHaveBeenCalled();
+        });
+
+        it('does not touch an assertion issued after the change', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() - 5 * MINUTE)
+          );
+          const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+          paymentService = { ...makePaymentService(), voidPayment: voidMock };
+          service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+          db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+          const result = await service.ingestEvent(
+            AUTHENTICATED_TENANT,
+            AUTHENTICATED_DEVICE,
+            signed(voidEventDto)
+          );
+          expect(result.status).toBe('accepted');
+          expect(voidMock).toHaveBeenCalled();
+        });
       });
 
       it('a gateway-format occurredAt (SQLite "YYYY-MM-DD HH:MM:SS", UTC) is read as UTC', async () => {

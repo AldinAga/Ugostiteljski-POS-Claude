@@ -107,7 +107,7 @@ export interface ApprovalClaim {
 }
 
 export type AssertionVerification =
-  { ok: true; permissions: ReadonlySet<string> } | { ok: false; reason: string };
+  { ok: true; permissions: ReadonlySet<string>; issuedAt: Date } | { ok: false; reason: string };
 
 @Injectable()
 export class EmployeeAssertionService {
@@ -317,7 +317,7 @@ export class EmployeeAssertionService {
       return { ok: false, reason: 'OUTSIDE_VALIDITY_WINDOW' };
     }
     if (!Array.isArray(payload.permissions)) return { ok: false, reason: 'MALFORMED' };
-    return { ok: true, permissions: new Set(payload.permissions) };
+    return { ok: true, permissions: new Set(payload.permissions), issuedAt: new Date(issued) };
   }
 
   private signingKey(): { privateKey: string; keyId: string } {

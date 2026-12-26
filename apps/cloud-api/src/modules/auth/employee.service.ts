@@ -198,9 +198,12 @@ export class EmployeeService implements OnModuleInit {
   async findActiveInActiveTenant(
     tenantId: string,
     employeeId: string
-  ): Promise<{ locationId: string | null } | null> {
+  ): Promise<{ locationId: string | null; credentialsChangedAt: Date | null } | null> {
     const [row] = await this.db
-      .select({ locationId: schema.employees.locationId })
+      .select({
+        locationId: schema.employees.locationId,
+        credentialsChangedAt: schema.employees.credentialsChangedAt,
+      })
       .from(schema.employees)
       .innerJoin(schema.tenants, eq(schema.tenants.id, schema.employees.tenantId))
       .where(
@@ -212,7 +215,12 @@ export class EmployeeService implements OnModuleInit {
         )
       )
       .limit(1);
-    return row ? { locationId: row.locationId ?? null } : null;
+    return row
+      ? {
+          locationId: row.locationId ?? null,
+          credentialsChangedAt: row.credentialsChangedAt ?? null,
+        }
+      : null;
   }
 
   async findById(id: string, tenantId: string) {
