@@ -63,6 +63,45 @@ const createInput = {
   pin: '4821',
 };
 
+describe('EmployeeService.setPin sessions', () => {
+  it('stamps credentials_changed_at in the PIN statement and forgets the cached answer', async () => {
+    const { db, written } = writeDb({ rows: [{ id: 'e1' }] });
+    const sessions = { forget: jest.fn() };
+    await new EmployeeService(db as any, hasher, PIN_KEY, sessions as any).setPin(
+      't1',
+      'e1',
+      '4821'
+    );
+    expect(written.set?.credentialsChangedAt).toBeInstanceOf(Date);
+    expect(sessions.forget).toHaveBeenCalledWith('t1', 'e1');
+  });
+
+  it('keepSessions leaves the stamp alone', async () => {
+    const { db, written } = writeDb({ rows: [{ id: 'e1' }] });
+    await new EmployeeService(db as any, hasher, PIN_KEY).setPin('t1', 'e1', '4821', db, {
+      keepSessions: true,
+    });
+    expect(written.set).not.toHaveProperty('credentialsChangedAt');
+  });
+
+  it('a refused PIN does not forget anything (nothing changed)', async () => {
+    const { db } = writeDb({ rows: [] });
+    const sessions = { forget: jest.fn() };
+    await expect(
+      new EmployeeService(db as any, hasher, PIN_KEY, sessions as any).setPin('t1', 'e1', '4821')
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(sessions.forget).not.toHaveBeenCalled();
+  });
+
+  it('deactivation and role changes forget it too', async () => {
+    const { db } = writeDb({ rows: [{ id: 'e1' }] });
+    const sessions = { forget: jest.fn() };
+    const svc = new EmployeeService(db as any, hasher, PIN_KEY, sessions as any);
+    await svc.delete('e1', 't1');
+    expect(sessions.forget).toHaveBeenCalledWith('t1', 'e1');
+  });
+});
+
 describe('EmployeeService.setPin', () => {
   it('writes pin_hash and pin_lookup in the same UPDATE', async () => {
     const { db, written } = writeDb({ rows: [{ id: 'e1' }] });

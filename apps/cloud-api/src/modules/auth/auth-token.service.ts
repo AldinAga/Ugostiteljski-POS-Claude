@@ -27,6 +27,8 @@ export interface WsTicketPayload {
   tenantId: string;
   tokenType: 'ws-ticket';
   jti: string;
+  /** Issue time (seconds); lets a socket tell its session ended with a later credential change. */
+  iat?: number;
 }
 
 /**
@@ -169,6 +171,7 @@ export class AuthTokenService {
         tenantId: decoded.tenantId,
         tokenType: 'ws-ticket',
         jti: decoded.jti,
+        iat: decoded.iat,
       };
     } catch {
       return null;

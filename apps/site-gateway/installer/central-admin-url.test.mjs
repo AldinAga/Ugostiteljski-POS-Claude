@@ -3,6 +3,7 @@
 // of its own. Everything here is pure and runs on every OS, so the Ubuntu CI covers it. The CLI
 // tests of configure.js (configure.test.ts) are Windows-only; see "Manual check of the wizard"
 // in the gateway README for what a Windows run adds.
+import { generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -201,6 +202,9 @@ describe('the build environment is never a default', () => {
       UGPOS_ADMIN_WEB_URL: 'https://pos.ald1n.com',
       UGPOS_BUILD_ENV: 'production',
       UGPOS_CENTRAL_ADMIN_URL: 'https://admin.ald1n.com',
+      UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: generateKeyPairSync('ed25519')
+        .publicKey.export({ format: 'der', type: 'spki' })
+        .toString('base64'),
     });
     const text = installerDefaultsJson(inputs);
     expect(JSON.parse(text)).toMatchObject({
