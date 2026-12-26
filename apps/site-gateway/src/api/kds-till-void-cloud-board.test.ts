@@ -322,6 +322,47 @@ describe('a dish voided at the till, the cloud board still lists it', () => {
       ).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: ITEM_A })]));
     });
 
+    it("another tenant's bump of the same item id and location id does not make this dish look finished", async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get();
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      db.prepare(
+        `INSERT INTO kds_bump_log
+           (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
+            base_revision, new_revision, dedupe_key, occurred_at)
+         VALUES ('b-t', 'tenant-OTHER', 'loc-a', 'kds-9', ?, ?, 'queued', 'ready', 0, 1, 'k-t', ?)`
+      ).run(ORDER, ITEM_A, new Date(T0).toISOString());
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      expect((kitchenRows()[0] as { ready_at: string | null }).ready_at).toBeNull();
+    });
+
+    it('a ready tap the cloud already took does not count: it may have been recalled there since', async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get(); // the copy says "sent"
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      expect(kds.bumpMirrored(SCOPE, ITEM_A, { orderId: ORDER, toStatus: 'ready' }).kind).toBe(
+        'accepted'
+      );
+      // The cloud took the tap; the kitchen then recalled the dish there (never logged here).
+      db.prepare(`UPDATE kds_bump_log SET sync_result = 'applied' WHERE item_id = ?`).run(ITEM_A);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      expect((kitchenRows()[0] as { ready_at: string | null }).ready_at).toBeNull();
+    });
+
+    it('a ready tap the cloud has only held (licence) still counts as the time the dish was ready', async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get();
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      expect(kds.bumpMirrored(SCOPE, ITEM_A, { orderId: ORDER, toStatus: 'ready' }).kind).toBe(
+        'accepted'
+      );
+      db.prepare(`UPDATE kds_bump_log SET sync_result = 'held:licence' WHERE item_id = ?`).run(
+        ITEM_A
+      );
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      expect((kitchenRows()[0] as { ready_at: string | null }).ready_at).not.toBeNull();
+    });
+
     it("another location's bump of the same item id does not make this dish look finished", async () => {
       board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
       await get();
