@@ -85,8 +85,15 @@ function httpUrl(env, name) {
   return value.replace(/\/+$/, '');
 }
 
-const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
-const isIsoUtc = (v) => typeof v === 'string' && ISO_UTC.test(v) && !Number.isNaN(Date.parse(v));
+// The rule of the licensing package (its parseUtc), not a looser one: at most 3 decimals on the second,
+// and a date that exists (2026-02-30 is refused, not rolled to 1 March). The gateway applies the same
+// rule in licensing/licence-manager.ts (packageUtc), so a pin passes here only if the till will take it.
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const isIsoUtc = (v) => {
+  if (typeof v !== 'string' || !ISO_UTC.test(v)) return false;
+  const ms = Date.parse(v);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 19) === v.slice(0, 19);
+};
 
 /**
  * The structural checks of parseRootKeySet (licensing/licence-manager.ts) on a decoded pin, so a pin
