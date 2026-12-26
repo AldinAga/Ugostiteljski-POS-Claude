@@ -86,9 +86,9 @@ interface ClientState {
   /** Set for an employee socket; absent for a kitchen screen (see SocketPrincipal). */
   employeeId?: string;
   /**
-   * Issue time (seconds) of the access token this socket authenticated with. Kept so a re-check
-   * can tell the socket's session ended with a later PIN, role or deactivation change. Absent for
-   * a ws-ticket socket (the ticket was minted behind JwtAuthGuard moments before).
+   * Issue time (seconds) of the access token or ws-ticket this socket authenticated with. Kept so
+   * a re-check can tell the socket's session ended with a later PIN, role or deactivation change.
+   * Absent for a kitchen screen (no employee) and for a token without an iat.
    */
   tokenIat?: number;
   /** Set only for a kitchen screen authenticated through its gateway. */
@@ -267,6 +267,8 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     } else {
       allowed = await this.rbacService.canAccess(state.tenantId, principal.employeeId, permission);
     }
+    // Keys now carry the session issue time, so they multiply with every reconnect: bound the map.
+    if (this.permissionCache.size >= 10_000) this.permissionCache.clear();
     this.permissionCache.set(cacheKey(state, permission), { allowed, at: Date.now() });
     return allowed;
   }
