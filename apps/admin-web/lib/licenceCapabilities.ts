@@ -22,7 +22,8 @@ export interface Capability {
  * NONE with a parent status the client cannot see is left out on purpose.
  */
 const ALL_WORKS: Capability[] = [
-  { works: true, text: 'Kasa, kuhinja i administracija rade u okviru uključenih modula i limita.' },
+  // Modules only: the licence limits are reported by the server but never enforced by it.
+  { works: true, text: 'Kasa, kuhinja i administracija rade u okviru modula iz licence.' },
 ];
 
 // The server route is @AllowLapsedLicence, but the locked gateway refuses to open or close a shift

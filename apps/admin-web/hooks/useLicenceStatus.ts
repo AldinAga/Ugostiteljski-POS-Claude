@@ -16,7 +16,7 @@ export const LICENCE_STATUS_KEY = ['licence-status'] as const;
 
 export const LOCKED_REFETCH_MS = 60_000;
 
-/** GET /licence/status (not in the backend yet). 403/404 are answers, not transient errors. */
+/** GET /licence/status (answers even while locked). 403/404 are answers, not transient errors. */
 export function useLicenceStatus(enabled = true) {
   const tenantId = useAuthStore((s) => s.user?.tenantId) ?? null;
   const qc = useQueryClient();
