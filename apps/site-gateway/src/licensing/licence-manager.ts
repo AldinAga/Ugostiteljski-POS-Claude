@@ -577,9 +577,16 @@ export class LicenceManager {
         recorded = true;
         this.store.writeSecret({ ...secret, pendingActivationCode: null });
       } catch (err) {
-        // Nothing, or not all, was written: the code and the key stay pending, so the same pair is
-        // sent again and the parent answers with the same installation.
-        this.logger.error({ err }, 'Activation answer could not be stored');
+        this.logger.error({ err, recorded }, 'Activation answer could not be stored');
+        if (recorded) {
+          // The installation id IS stored (only clearing the pending code failed): a retry would meet
+          // 'already activated', so it is not offered. The next licence refresh fetches the licence.
+          const stored = `Aktivacija je zabeležena, ali čuvanje nije završeno (${errorText(err)}); licenca se učitava pri sledećem osvežavanju.`;
+          this.tryRecordActivationError(stored);
+          return { ok: false, retryable: false, message: stored };
+        }
+        // Nothing was written: the code and the key stay pending, so the same pair is sent again and
+        // the parent answers with the same installation.
         const message = `Aktivacija nije zabeležena (${errorText(err)}); gateway će ponoviti isti kod i ključ.`;
         this.tryRecordActivationError(message);
         return { ok: false, retryable: true, message };

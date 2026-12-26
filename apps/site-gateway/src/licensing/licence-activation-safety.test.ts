@@ -104,9 +104,32 @@ describe('nothing after the parent answers may lose the installation', () => {
     expect(secretFile().pendingActivationCode ?? null).toBeNull();
     expect(g.store.getRecord().activationError).toMatch(/instalacija je zabeležena/);
 
+    // Stored but not yet licensed: no licence is shown as valid before the refresh fetches it.
+    expect(g.licence.evaluate().state).toBe('INVALID');
+
     await g.licence.refreshLicence();
     expect(g.licence.evaluate().state).toBe('VALID');
     expect(g.store.getEnvelope()?.payload.installation_id).toBe(inst.id);
+  });
+
+  it('when only clearing the pending code fails the id is stored, and no retry is offered', async () => {
+    const g = gateway();
+    const code = double.issueActivationCode();
+    const write = g.store.writeSecret.bind(g.store);
+    vi.spyOn(g.store, 'writeSecret').mockImplementation((secret: any) => {
+      if (g.store.getInstallationId() !== null) throw new Error('EPERM');
+      return write(secret);
+    });
+
+    const outcome = await g.licence.activate(code);
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      retryable: false,
+      message: expect.stringMatching(/zabeležena/),
+    });
+    expect(outcome.ok === false && outcome.message).not.toMatch(/ponoviti isti kod/);
+    expect(g.store.getInstallationId()).toBe([...double.installations.values()][0].id);
   });
 
   it('a failing disk write keeps the code and the key, and the same pair gets the same installation back', async () => {
