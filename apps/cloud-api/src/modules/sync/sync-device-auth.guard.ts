@@ -96,6 +96,15 @@ export class SyncDeviceAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid device credential');
     }
 
+    // Every /sync route is the Site Gateway's. A till or any other paired device on its own cloud
+    // credential would otherwise choose the time of what it sends (occurredAt, a KDS bump), read
+    // another till's bill, or take over a QR guest's bill. The credential is valid, the caller is
+    // not the right kind of device: 403, not 401.
+    if (device.deviceType !== 'site_gateway') {
+      this.logger.warn(`Rejected /sync request from non-gateway device ${deviceId}`);
+      throw new ForbiddenException('SYNC_DEVICE_GATEWAY_ONLY');
+    }
+
     // A tenant claim that disagrees with the authenticated device is an attack
     // signal, not a routing hint — reject it loudly rather than silently
     // overriding it. (The body-level `dto.tenantId` equivalent of this check
