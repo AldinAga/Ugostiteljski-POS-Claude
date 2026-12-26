@@ -241,6 +241,16 @@ describe('offline kitchen: the expo view', () => {
           }
           return void res.end(JSON.stringify(CLOUD_EXPO));
         }
+        if (req.url?.startsWith('/api/v1/kds/board')) {
+          if (mode === 'refuse401') {
+            res.statusCode = 401;
+            return void res.end('{"statusCode":401}');
+          }
+          if (mode === 'bad502') {
+            res.statusCode = 502;
+            return void res.end('upstream');
+          }
+        }
         res.end('{}');
       });
     });
@@ -297,6 +307,67 @@ describe('offline kitchen: the expo view', () => {
     });
   });
 
+  describe('a screen the cloud refused stays refused while the cloud cannot be asked', () => {
+    const board = (who = screen) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/backend/kds/board?locationId=loc-a',
+        headers: { host: LAN_HOST, ...who },
+      });
+    beforeEach(() => {
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'queued');
+    });
+
+    it('expo: a 401 and then a 502 is still a 401, not the local view', async () => {
+      mode = 'refuse401';
+      expect((await expo()).statusCode).toBe(401);
+      mode = 'bad502';
+      const res = await expo();
+      expect(res.statusCode).toBe(401);
+      expect(res.headers['x-kds-source']).toBe('cloud');
+      expect(res.body).not.toContain('lo-1');
+    });
+
+    it('expo: also when the cloud is then known to be down, and under a real expiry', async () => {
+      mode = 'refuse401';
+      await expo();
+      cloudKnownDown();
+      expect((await expo()).statusCode).toBe(401);
+      licence = { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true };
+      expect((await expo()).statusCode).toBe(401);
+    });
+
+    it("expo: another terminal is not affected by this one's refusal", async () => {
+      mode = 'refuse401';
+      await expo();
+      mode = 'bad502';
+      const other = pair('kds-2', 'kds');
+      const res = await expo(other);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['x-kds-source']).toBe('local');
+    });
+
+    it('expo: once the cloud accepts the screen again the refusal is forgotten', async () => {
+      mode = 'refuse401';
+      await expo();
+      mode = 'ok';
+      expect((await expo()).statusCode).toBe(200);
+      mode = 'bad502';
+      expect((await expo()).headers['x-kds-source']).toBe('local');
+    });
+
+    it('board: a 401 and then two failures is still a 401, not the local board', async () => {
+      mode = 'refuse401';
+      expect((await board()).statusCode).toBe(401);
+      mode = 'bad502';
+      for (let i = 0; i < 3; i += 1) {
+        const res = await board();
+        expect(res.statusCode).not.toBe(200);
+        expect(res.headers['x-kds-source']).not.toBe('local');
+      }
+    });
+  });
   describe('the cloud is away: the gateway builds the view from its own rows', () => {
     it('one order, two stations: names from the cached list, aggregate status as the cloud derives it', async () => {
       order('lo-1');

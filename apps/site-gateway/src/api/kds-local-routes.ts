@@ -328,10 +328,20 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
 
   // Screens whose last cloud answer was a 401/403: the cloud refuses this terminal, so a bump from it
   // goes to the cloud (which refuses it too) instead of being accepted on the local board.
-  const refusedScreens = new Set<string>();
+  // The refusal itself is kept: while the cloud cannot be asked, the screen is told the same thing
+  // again, never shown the local board (a 502 after a 401 must not hand a refused terminal the
+  // kitchen's orders).
+  const refusedScreens = new Map<string, CloudBoardAnswer>();
   const noteRefusal = (kds: KdsScope, answer: CloudBoardAnswer) => {
-    if (answer.status === 401 || answer.status === 403) refusedScreens.add(screenKey(kds));
+    if (answer.status === 401 || answer.status === 403) refusedScreens.set(screenKey(kds), answer);
     else refusedScreens.delete(screenKey(kds));
+  };
+  /** The cloud's last refusal of this screen, replayed, or null when it has not refused it. */
+  const replayRefusal = (reply: FastifyReply, kds: KdsScope) => {
+    const answer = refusedScreens.get(screenKey(kds));
+    if (!answer) return null;
+    if (answer.contentType) reply.header('content-type', answer.contentType);
+    return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
   };
 
   // kds-web asks by the station's UUID, but a local row carries the station CODE (as the cloud's
@@ -366,6 +376,8 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     stationId: string | undefined,
     licenceLock: 'expired' | null
   ) => {
+    const refused = replayRefusal(reply, kds);
+    if (refused) return refused;
     const { keys, code, stationFilter } = resolveStation(stationId);
     if (stationFilter === 'unresolved') {
       request.log.warn?.(
@@ -755,6 +767,8 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       const selector = selectorOf(kds);
 
       const serveLocalExpo = () => {
+        const refused = replayRefusal(reply, kds);
+        if (refused) return refused;
         try {
           const stations =
             deps.service.cloudStations(kds, true)?.stations ??
