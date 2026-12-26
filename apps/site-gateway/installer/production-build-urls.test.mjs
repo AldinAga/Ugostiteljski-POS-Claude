@@ -5,6 +5,7 @@
 // The parent is ParentDouble: key sets are signed with the real SDK, so a chain that is walked here
 // was verified with real Ed25519 signatures. Key material is generated at run time, never written
 // into this file.
+import { generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,10 +31,15 @@ const logger = { info() {}, warn() {}, error() {}, debug() {} };
 
 // UGPOS_ADMIN_WEB_URL is admin-web (Upravljanje lokalom), a different product from Centralni Admin;
 // it lives on pos.ald1n.com next to cloud-api.
+// A production build also needs the update public key (A1); generated here, never written to disk.
+const UPDATE_KEY = generateKeyPairSync('ed25519')
+  .publicKey.export({ format: 'der', type: 'spki' })
+  .toString('base64');
 const base = {
   UGPOS_CLOUD_API_URL: 'https://pos.ald1n.com',
   UGPOS_ADMIN_WEB_URL: 'https://pos.ald1n.com',
   UGPOS_BUILD_ENV: 'production',
+  UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: UPDATE_KEY,
 };
 
 let nowMs;

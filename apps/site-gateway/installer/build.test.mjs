@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -22,6 +23,7 @@ import {
   packageNameOf,
   parseIsccVersion,
   readInputs,
+  updateKeyProblem,
   REQUIRED_STAGE_FILES,
   sha256File,
   STARTUP_SMOKE,
@@ -34,6 +36,7 @@ import {
   workspaceIsFresh,
 } from './build.mjs';
 import AdmZip from 'adm-zip';
+import { parseTrustedKeys } from '../src/update/update-manifest.ts';
 
 const dirs = [];
 function tempDir() {
@@ -120,6 +123,152 @@ describe('readInputs', () => {
     });
     expect(withoutUrl.missing.join('\n')).toMatch(/UGPOS_CENTRAL_ADMIN_URL/);
     expect(withoutUrl.missing.join('\n')).not.toMatch(/UGPOS_CENTRAL_ADMIN_URL \/ UGPOS/);
+  });
+});
+
+describe('a production build stops without its trust inputs (A1)', () => {
+  const spki = (type) =>
+    generateKeyPairSync(type, type === 'rsa' ? { modulusLength: 2048 } : undefined)
+      .publicKey.export({ format: 'der', type: 'spki' })
+      .toString('base64');
+  const UPDATE_KEY = spki('ed25519');
+  const production = {
+    UGPOS_CLOUD_API_URL: 'https://cloud.example.test',
+    UGPOS_ADMIN_WEB_URL: 'https://pos.example.test',
+    UGPOS_BUILD_ENV: 'production',
+    UGPOS_CENTRAL_ADMIN_URL: 'https://admin.ald1n.com',
+    UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: UPDATE_KEY,
+  };
+
+  it('builds with the address, the root and the update key; only the signature is a warning', () => {
+    const inputs = readInputs(production);
+    expect(inputs.defaults.CENTRAL_ADMIN_URL).toBe('https://admin.ald1n.com');
+    expect(inputs.defaults.CENTRAL_ADMIN_ROOT_KEYSET).toBeTruthy();
+    expect(inputs.defaults.UPDATE_TRUSTED_PUBLIC_KEY).toBe(UPDATE_KEY);
+    expect(inputs.signCommand).toBeUndefined();
+    expect(inputs.missing.some((l) => l.startsWith('UGPOS_SIGN_COMMAND'))).toBe(true);
+    expect(inputs.missing.some((l) => l.includes('UPDATE_TRUSTED_PUBLIC_KEY'))).toBe(false);
+  });
+
+  it('fails without the Central admin address', () => {
+    const { UGPOS_CENTRAL_ADMIN_URL, ...without } = production;
+    expect(() => readInputs(without)).toThrow(/UGPOS_CENTRAL_ADMIN_URL is required/);
+    expect(() => readInputs({ ...production, UGPOS_CENTRAL_ADMIN_URL: '  ' })).toThrow(
+      /UGPOS_CENTRAL_ADMIN_URL is required/
+    );
+  });
+
+  it('fails without the root key set when the address is not the default host', () => {
+    expect(() =>
+      readInputs({ ...production, UGPOS_CENTRAL_ADMIN_URL: 'https://central.restoran-primer.com' })
+    ).toThrow(/UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is required/);
+  });
+
+  it('fails without the update public key', () => {
+    const { UGPOS_UPDATE_TRUSTED_PUBLIC_KEY, ...without } = production;
+    expect(() => readInputs(without)).toThrow(/UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is required/);
+    expect(() => readInputs({ ...production, UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: ' ' })).toThrow(
+      /UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is required/
+    );
+  });
+
+  it('fails on an update key the gateway could not use, without printing it', () => {
+    const rsa = spki('rsa');
+    const bad = [
+      ['text that is no key', 'definitely-not-a-key'],
+      ['an RSA key', rsa],
+      ['an empty key id', `:${UPDATE_KEY}`],
+      // The gateway would drop the bad entry and trust one key fewer; the build refuses the value.
+      ['a bad entry next to a good one', `ok:${UPDATE_KEY} typo:${UPDATE_KEY.slice(0, 40)}`],
+      ['a bad entry after a comma', `ok:${UPDATE_KEY},typo:${UPDATE_KEY.slice(0, 40)}`],
+      // The whole line pasted from a .env, or a quoted value: the key id would be garbage and
+      // the gateway would refuse every update.
+      ['a NAME= prefix', `UPDATE_TRUSTED_PUBLIC_KEY=k1:${UPDATE_KEY}`],
+      ['a quoted value', `"k1:${UPDATE_KEY}"`],
+      ['a single-quoted bare key', `'${UPDATE_KEY}'`],
+      // The gateway keeps one key per id and silently drops the earlier one.
+      ['the same id twice', `k1:${UPDATE_KEY},k1:${spki('ed25519')}`],
+      ['two bare keys', `${UPDATE_KEY} ${spki('ed25519')}`],
+      // configure.js refuses a line break in a .env value, so the till would fail after the build.
+      ['a line break between keys', `k1:${UPDATE_KEY}\nk2:${spki('ed25519')}`],
+      ['a key id with a space-free but illegal character', `k 1!:${UPDATE_KEY}`],
+      ['a key id that starts with a dot', `.k1:${UPDATE_KEY}`],
+      ['a key id of 65 characters', `${'a'.repeat(65)}:${UPDATE_KEY}`],
+    ];
+    for (const [, value] of bad) {
+      let message = '';
+      try {
+        readInputs({ ...production, UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: value });
+      } catch (err) {
+        message = String(err.message);
+      }
+      expect(message).toMatch(/UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is not usable/);
+      expect(message).not.toContain(value);
+    }
+  });
+
+  it('keeps the key id rule of keygen.mjs and agrees with the gateway parser', () => {
+    const keygen = readFileSync(new URL('./signing/keygen.mjs', import.meta.url), 'utf8');
+    const rule = keygen.match(/const KEY_ID_RE = (\/.*\/);/)?.[1];
+    expect(rule).toBe('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/');
+    // Whatever the build accepts, parseTrustedKeys must keep every entry; whatever it would drop
+    // or merge, the build must refuse. Same verdict over a table of shapes.
+    const a = spki('ed25519');
+    const b = spki('ed25519');
+    const shapes = [
+      a,
+      `k1:${a}`,
+      `k1:${a},k2:${b}`,
+      `k1:${a} ${b}`.replace(` ${b}`, ` k2:${b}`),
+      `${a} k2:${b}`,
+      `k1:${a},k1:${b}`,
+      `${a} ${b}`,
+      `"k1:${a}"`,
+      `UPDATE_TRUSTED_PUBLIC_KEY=${a}`,
+      `k1:${a.slice(0, 40)}`,
+      `k1:${spki('rsa')}`,
+      `:${a}`,
+      `k1:${a}\nk2:${b}`,
+    ];
+    for (const value of shapes) {
+      const parts = value.split(/[\s,]+/).filter(Boolean);
+      // A kept key whose id is garbage (quotes, NAME=) is as good as dropped: no manifest names it.
+      const idsOk = parts.every(
+        (p) => !p.includes(':') || /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(p.split(':')[0])
+      );
+      const gatewayKeepsAll =
+        parts.length > 0 &&
+        idsOk &&
+        !/[\r\n]/.test(value) &&
+        parseTrustedKeys(value).size === parts.length;
+      expect(
+        updateKeyProblem(value) === null,
+        `verdict for a ${value.length}-character value`
+      ).toBe(gatewayKeepsAll);
+    }
+  });
+
+  it('accepts the rotation form, several keys and a bare key', () => {
+    const second = spki('ed25519');
+    for (const value of [
+      `k1:${UPDATE_KEY}`,
+      `k1:${UPDATE_KEY},k2:${second}`,
+      `k1:${UPDATE_KEY} ${second}`,
+    ]) {
+      expect(
+        readInputs({ ...production, UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: value }).defaults
+          .UPDATE_TRUSTED_PUBLIC_KEY
+      ).toBe(value);
+    }
+  });
+
+  it('a staging build without these still only warns', () => {
+    const inputs = readInputs({ ...required });
+    expect(inputs.missing.join('\n')).toMatch(/UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: nije zadat/);
+    // ...and a staging build does not read a key it cannot use either: nothing is refused there.
+    expect(() =>
+      readInputs({ ...required, UGPOS_UPDATE_TRUSTED_PUBLIC_KEY: 'not-checked-in-staging' })
+    ).not.toThrow();
   });
 });
 
