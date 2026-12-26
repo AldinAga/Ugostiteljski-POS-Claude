@@ -105,7 +105,8 @@ export class SyncController {
       request.deviceId,
       dto,
       // Binds offline order creates to the device's own location (review R1).
-      request.locationId
+      request.locationId,
+      request.device?.deviceType
     );
   }
 

@@ -120,7 +120,6 @@ function makeAssertions() {
 
 // Captured once, before any spy: spying again in every beforeEach would wrap the previous spy.
 const REAL_APPLY_EVENT = (SyncService.prototype as any).applyEvent;
-
 describe('SyncService', () => {
   let db: any;
   let orderService: ReturnType<typeof makeOrderService>;
@@ -189,6 +188,8 @@ describe('SyncService', () => {
         defaultLocation = (args[2]?.payload as any)?.locationId ?? 'loc-default';
         args[3] = defaultLocation;
       }
+      // Callers are Site Gateways unless a test says otherwise (the device type is the 5th argument).
+      args[4] ??= 'site_gateway';
       return (realIngest as any).apply(this, args);
     });
     orderService = makeOrderService();
@@ -1120,6 +1121,56 @@ describe('SyncService', () => {
       it('refuses a void with no occurredAt (the window cannot be checked)', async () => {
         const { occurredAt: _omit, ...event } = signed(voidEventDto);
         await refused(event as SyncEventDto, 'employee_assertion_invalid');
+      });
+
+      describe('who may vouch for when a void happened', () => {
+        const THIRTEEN_HOURS = 13 * 60 * 60 * 1000;
+        const onlyDateFaked = [
+          'setTimeout',
+          'clearTimeout',
+          'setInterval',
+          'clearInterval',
+          'setImmediate',
+          'clearImmediate',
+          'nextTick',
+          'queueMicrotask',
+          'performance',
+          'hrtime',
+        ] as const;
+
+        afterEach(() => jest.useRealTimers());
+
+        // The assertion is signed now; delivery happens 13 h later (past its 12 h life), and the
+        // event claims it happened at signing time.
+        async function deliverLate(deviceType: string) {
+          const event = signed(voidEventDto);
+          const happened = new Date().toISOString();
+          const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+          paymentService = { ...makePaymentService(), voidPayment: voidMock };
+          service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+          db.insert.mockReturnValue({ values: makeInsertChain([{ id: 'row-1' }]).values });
+          jest.useFakeTimers({ now: Date.now() + THIRTEEN_HOURS, doNotFake: [...onlyDateFaked] });
+          const attempt = service.ingestEvent(
+            AUTHENTICATED_TENANT,
+            AUTHENTICATED_DEVICE,
+            { ...event, occurredAt: happened },
+            (voidEventDto.payload as any).locationId ?? 'loc-default',
+            deviceType
+          );
+          return { attempt, voidMock };
+        }
+
+        it('a Site Gateway may deliver a void hours after it happened', async () => {
+          const { attempt, voidMock } = await deliverLate('site_gateway');
+          await expect(attempt).resolves.toMatchObject({ status: 'accepted' });
+          expect(voidMock).toHaveBeenCalled();
+        });
+
+        it('a till on its cloud credential cannot backdate occurredAt into an expired window', async () => {
+          const { attempt, voidMock } = await deliverLate('pos');
+          await expect(attempt).rejects.toBeInstanceOf(UnprocessableEntityException);
+          expect(voidMock).not.toHaveBeenCalled();
+        });
       });
 
       it('refuses a void by an employee deactivated since (I1)', async () => {
