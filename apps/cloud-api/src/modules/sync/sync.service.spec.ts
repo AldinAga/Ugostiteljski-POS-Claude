@@ -1143,8 +1143,49 @@ describe('SyncService', () => {
           );
           const event = signed(voidEventDto);
           await refused(
-            { ...event, occurredAt: new Date(Date.now() + 2 * MINUTE).toISOString() },
+            { ...event, occurredAt: new Date(Date.now() + 10 * MINUTE).toISOString() },
             'employee_credentials_changed'
+          );
+        });
+
+        it('gives a gateway clock a few minutes of slack after the change', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() + 1 * MINUTE)
+          );
+          const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+          paymentService = { ...makePaymentService(), voidPayment: voidMock };
+          service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+          db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+          const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+            ...signed(voidEventDto),
+            occurredAt: new Date(Date.now() + 2 * MINUTE).toISOString(),
+          });
+          expect(result.status).toBe('accepted');
+        });
+
+        it('keeps the refused void visible: the audit row carries when it happened', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() + 1 * MINUTE)
+          );
+          const happened = new Date(Date.now() + 10 * MINUTE).toISOString();
+          const auditValues = expectAuditOnRefusal();
+          await expect(
+            service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+              ...signed(voidEventDto),
+              occurredAt: happened,
+            })
+          ).rejects.toBeInstanceOf(UnprocessableEntityException);
+          expect(auditValues).toHaveBeenCalledWith(
+            expect.objectContaining({
+              metadata: expect.objectContaining({
+                reason: 'employee_credentials_changed',
+                occurredAt: happened,
+              }),
+            })
           );
         });
 

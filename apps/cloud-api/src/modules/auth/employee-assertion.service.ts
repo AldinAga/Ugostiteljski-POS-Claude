@@ -137,8 +137,10 @@ export class EmployeeAssertionService {
       throw new ForbiddenException('Zaposleni ili firma nisu aktivni.');
     }
 
-    const effective = new Set(await this.rbac.getEffectivePermissions(tenantId, employeeId));
+    // Taken BEFORE the permissions are read: a role change landing in between is then stamped after
+    // issuedAt, so the sync check refuses this assertion instead of trusting stale permissions.
     const issuedAt = new Date();
+    const effective = new Set(await this.rbac.getEffectivePermissions(tenantId, employeeId));
     const payload: AssertionPayload = {
       typ: 'pos.employee_assertion',
       v: 1,

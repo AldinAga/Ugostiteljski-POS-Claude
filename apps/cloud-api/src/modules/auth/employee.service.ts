@@ -339,7 +339,7 @@ export class EmployeeService implements OnModuleInit {
     await this.ensureRoleBelongsToTenant(roleId, tenantId);
     await this.db.transaction(async (tx: any) => {
       await lockEmployeeRow(tx, tenantId, employeeId); // serialise with key creation
-      await tx
+      const inserted = await tx
         .insert(schema.employeeRoles)
         .values({
           employeeId,
@@ -348,7 +348,11 @@ export class EmployeeService implements OnModuleInit {
         })
         .onConflictDoNothing({
           target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId],
-        });
+        })
+        .returning({ roleId: schema.employeeRoles.roleId });
+      // Granting a role the employee already holds changes nothing: no session, key or offline
+      // assertion should end because of it.
+      if (!inserted.length) return;
       // A key was issued under the standing the employee had; a role change ends it, and so does
       // every access token issued before it.
       await revokeEmployeeKeys(tx, tenantId, employeeId);
@@ -361,14 +365,16 @@ export class EmployeeService implements OnModuleInit {
     await this.ensureEmployee(employeeId, tenantId);
     await this.db.transaction(async (tx: any) => {
       await lockEmployeeRow(tx, tenantId, employeeId); // serialise with key creation
-      await tx
+      const removed = await tx
         .delete(schema.employeeRoles)
         .where(
           and(
             eq(schema.employeeRoles.employeeId, employeeId),
             eq(schema.employeeRoles.roleId, roleId)
           )
-        );
+        )
+        .returning({ roleId: schema.employeeRoles.roleId });
+      if (!removed.length) return; // the employee never held it: nothing changed
       await revokeEmployeeKeys(tx, tenantId, employeeId);
       await markCredentialsChanged(tx, tenantId, employeeId);
     });

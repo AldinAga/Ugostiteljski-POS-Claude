@@ -58,6 +58,7 @@ function withoutBearer(payload: SyncEventDto['payload']): SyncEventDto['payload'
  * receipt image and the full request (items, buyer data); the inbox keeps those, but a refusal
  * audit must not duplicate them into a second, wider-read table.
  */
+const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 const FISCAL_AUDIT_STRIPPED = ['invoice_image_base64', 'qr_code_base64', 'request_payload'];
 function auditPayload(dto: SyncEventDto): SyncEventDto['payload'] {
   const payload = withoutBearer(dto.payload);
@@ -1031,9 +1032,15 @@ export class SyncService {
     }
     // A PIN, role or deactivation change after the assertion was issued ends it for every void that
     // happened from that moment on. A void that happened BEFORE the change was legitimate when it
-    // was made (the gateway was offline) and still applies.
+    // was made (the gateway was offline) and still applies. The gateway's clock is not the cloud's,
+    // so a void within CLOCK_SKEW_TOLERANCE_MS after the change is still given the benefit of the
+    // doubt (shortcut: a few minutes of window, tighten when gateways sync time).
     const changedAt = active.credentialsChangedAt;
-    if (changedAt && changedAt > verified.issuedAt && at >= changedAt) {
+    if (
+      changedAt &&
+      changedAt > verified.issuedAt &&
+      at.getTime() >= changedAt.getTime() + CLOCK_SKEW_TOLERANCE_MS
+    ) {
       return this.refuseVoid(tenantId, deviceId, dto, 'employee_credentials_changed');
     }
   }
@@ -1083,6 +1090,9 @@ export class SyncService {
         aggregateId: dto.aggregateId,
         reason,
         detail: detail ?? null,
+        // When it happened on the gateway: what an operator needs to judge a refused void, which the
+        // gateway's dead-letter list can requeue once the cause is fixed.
+        occurredAt: dto.occurredAt ?? null,
         claimedGatewayId: dto.gatewayId ?? null,
         payload: auditPayload(dto),
       },
