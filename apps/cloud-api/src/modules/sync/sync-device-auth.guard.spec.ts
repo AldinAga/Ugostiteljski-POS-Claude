@@ -29,6 +29,7 @@ const activeDevice = {
   id: DEVICE_ID,
   tenantId: TENANT_A,
   locationId: 'loc-1',
+  deviceType: 'site_gateway',
   status: 'active',
   credentialHash: sha256Hex(CREDENTIAL),
 };
@@ -42,6 +43,21 @@ describe('SyncDeviceAuthGuard', () => {
     await expect(guard.canActivate(ctx)).rejects.toBeInstanceOf(UnauthorizedException);
     expect(deviceService.findByIdForCredentialAuth).not.toHaveBeenCalled();
   });
+
+  it.each(['pos', 'kds', 'backoffice_terminal', 'print_agent', 'owner_mobile'])(
+    'refuses a %s device on its own valid credential with 403, and sets no tenant context',
+    async (deviceType) => {
+      const guard = new SyncDeviceAuthGuard(makeDeviceService({ ...activeDevice, deviceType }));
+      const { ctx, request } = makeContext({
+        'x-device-id': DEVICE_ID,
+        'x-device-credential': CREDENTIAL,
+      });
+
+      await expect(guard.canActivate(ctx)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(request.tenantId).toBeUndefined();
+      expect(request.deviceId).toBeUndefined();
+    }
+  );
 
   it('rejects a device id with no credential', async () => {
     const guard = new SyncDeviceAuthGuard(makeDeviceService(activeDevice));
