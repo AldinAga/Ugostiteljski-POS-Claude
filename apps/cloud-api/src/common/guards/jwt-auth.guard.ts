@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import { ALLOW_API_KEY_KEY, REJECT_API_KEY_KEY, SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { MCP_KEY_PREFIX, McpKeyService } from '../../modules/auth/mcp-key.service';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
+import { SessionFreshnessService } from '../../modules/auth/session-freshness.service';
 import { MetricsService } from '../../modules/metrics/metrics.service';
 import { SessionCookieService } from '../auth';
 
@@ -30,7 +31,10 @@ export class JwtAuthGuard implements CanActivate {
     private readonly metricsService: MetricsService,
     private readonly sessionCookies: SessionCookieService,
     // Optional so a module assembled without it fails closed (every mk_ key is refused).
-    @Optional() private readonly mcpKeys?: McpKeyService
+    @Optional() private readonly mcpKeys?: McpKeyService,
+    // Optional so the guard-level specs and e2e doubles that build it by hand keep working; the
+    // real module always provides it (see the wiring test in session-freshness.spec.ts).
+    @Optional() private readonly sessions?: SessionFreshnessService
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -74,6 +78,19 @@ export class JwtAuthGuard implements CanActivate {
     // after the token is read and before request.tenantId is set from it, because that
     // assignment would overwrite whatever an earlier guard established.
     if (terminal && decoded.tenantId !== terminal.tenantId) {
+      this.metricsService.recordAuthFailure('jwt', 'invalid_token');
+      throw new UnauthorizedException('Invalid or expired token');
+    }
+
+    // A token issued before the employee's last PIN, role or active-flag change is a session that
+    // change was meant to end (a stolen token must not outlive a reset). QR-guest tokens carry no
+    // staff credentials, and KDS or gateway terminals authenticate with their own credential, not
+    // an access token. Same 401 as any other bad token, so nothing reveals why.
+    if (
+      this.sessions &&
+      !decoded.guestTableId &&
+      (await this.sessions.isStale(decoded.tenantId, decoded.employeeId, decoded.iat))
+    ) {
       this.metricsService.recordAuthFailure('jwt', 'invalid_token');
       throw new UnauthorizedException('Invalid or expired token');
     }

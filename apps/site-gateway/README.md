@@ -407,12 +407,21 @@ also picks up the parent's `node_modules/@types`. The first build takes about
 | ------------------------------------- | ---------- | ----------------------------------------------------------------- |
 | `UGPOS_CLOUD_API_URL`                 | yes        | `CLOUD_API_URL`, pre-flight cloud check                           |
 | `UGPOS_ADMIN_WEB_URL`                 | yes        | "Otvori Upravljanje lokalom" button                               |
-| `UGPOS_CENTRAL_ADMIN_URL`             | no         | `CENTRAL_ADMIN_URL`                                               |
+| `UGPOS_CENTRAL_ADMIN_URL`             | production | `CENTRAL_ADMIN_URL`                                               |
 | `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET`     | production | `CENTRAL_ADMIN_ROOT_KEYSET` (base64); default for admin.ald1n.com |
 | `UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` | no         | `EMPLOYEE_ASSERTION_PUBLIC_KEY`                                   |
-| `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | no         | `UPDATE_TRUSTED_PUBLIC_KEY`                                       |
+| `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | production | `UPDATE_TRUSTED_PUBLIC_KEY` (Ed25519, see below)                  |
 | `UGPOS_SIGN_COMMAND`                  | no         | Authenticode signing (see below)                                  |
 | `UGPOS_BUILD_ENV`                     | yes        | `production` or `staging`, no default                             |
+
+A `production` build stops, before it builds anything, without the Central admin address, its root key
+set (the default for `admin.ald1n.com`) and the update public key. Only the Setup.exe signature stays a
+warning (`UGPOS_SIGN_COMMAND`) until a certificate exists. The update key is the public key the update
+manifests are signed with (`installer/signing/keygen.mjs`): `keyId:base64Spki` entries or a bare key,
+separated by commas or spaces, every entry an Ed25519 SPKI key. The gateway drops an unusable entry
+silently; the build refuses the whole value instead, naming the variable and never printing the key.
+`UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` is still only reported as missing. A `staging` build keeps the
+warnings.
 
 `UGPOS_BUILD_ENV` must be set to exactly `production` or `staging`; the build fails otherwise (an
 unset or mistyped value never means staging). It is written to `installer-defaults.json` as

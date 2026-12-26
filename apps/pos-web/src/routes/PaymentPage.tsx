@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Logo, LicenceLockBanner, TouchButton } from '@/components';
+import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
 import { config } from '@/utils/config';
 import { getActiveTenantId } from '@/utils/tenant';
@@ -90,6 +91,10 @@ export function PaymentPage() {
   const fiscalAbort = useRef<AbortController | null>(null);
   const unmounted = useRef(false);
   const blockedActions = useRef<HTMLDivElement | null>(null);
+  // Narrow layout scrolls the whole grid, wide layout scrolls each column on its own.
+  const layoutRef = useRef<HTMLDivElement | null>(null);
+  const billRef = useRef<HTMLDivElement | null>(null);
+  const actionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     unmounted.current = false;
@@ -432,8 +437,8 @@ export function PaymentPage() {
         </div>
       )}
 
-      <div className="payment-layout">
-        <div className="payment-layout__bill">
+      <div className="payment-layout" ref={layoutRef}>
+        <div className="payment-layout__bill" ref={billRef}>
           {summary ? (
             <PaymentLedger
               summary={summary}
@@ -468,7 +473,7 @@ export function PaymentPage() {
           <div className="toast-lane" />
         </div>
 
-        <div className="payment-layout__action">
+        <div className="payment-layout__action" ref={actionRef}>
           {showResult ? (
             <div className="fiscal-result">
               {closingTender && closingTender.tenderedMinor > 0 && (
@@ -643,6 +648,11 @@ export function PaymentPage() {
           ) : null}
         </div>
       </div>
+
+      {/* "Nazad na vrh" for a long bill; each button hides itself until its own panel scrolled. */}
+      <BackToTop scrollRef={layoutRef} />
+      <BackToTop scrollRef={billRef} />
+      <BackToTop scrollRef={actionRef} />
 
       {openShiftDialog && (
         <OpenCashSessionDialog
