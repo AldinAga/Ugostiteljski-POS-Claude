@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Logo, LicenceLockBanner, TouchButton } from '@/components';
 import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
+import { gatewayClient } from '@/api/gatewayClient';
 import { config } from '@/utils/config';
 import { getActiveTenantId } from '@/utils/tenant';
 import { formatMinor } from '@/utils/money';
@@ -27,6 +28,8 @@ import { toFiscalPayments } from '@/features/payment/paymentMath';
 import { OpenCashSessionDialog } from '@/features/payment/OpenCashSessionDialog';
 import { isCashBlocked, useOpenCashSession } from '@/features/payment/useOpenCashSession';
 import { usePaymentSummary, type PaymentSummary } from '@/features/payment/usePaymentSummary';
+import { SplitByItemsPanel } from '@/features/splitByItems/SplitByItemsPanel';
+import type { Allocation, ItemBalance } from '@/features/splitByItems/itemSplitMath';
 
 const FISCAL_RESULT_AUTO_CONTINUE_MS = 8000; // auto-advance so a busy cashier is never stuck here
 
@@ -96,6 +99,18 @@ export function PaymentPage() {
   const billRef = useRef<HTMLDivElement | null>(null);
   const actionRef = useRef<HTMLDivElement | null>(null);
 
+  // Split by items (behind config.features.splitByItems, off by default): the cashier picks lines,
+  // the picked amount is then taken with the usual tender and booked with its allocations.
+  const [byItems, setByItems] = useState(false);
+  const [balances, setBalances] = useState<ItemBalance[] | null>(null);
+  const [balancesError, setBalancesError] = useState<string | null>(null);
+  const [claim, setClaim] = useState<{ allocations: Allocation[]; totalMinor: number } | null>(
+    null
+  );
+  const [splitNotice, setSplitNotice] = useState<string | null>(null);
+  const paidMinor = ledger.summary?.paidMinor;
+  const splitActive = config.features.splitByItems && byItems;
+
   useEffect(() => {
     unmounted.current = false;
     return () => {
@@ -113,6 +128,27 @@ export function PaymentPage() {
     if (fiscalBlocked && !isRetryingFiscal)
       blockedActions.current?.querySelector('button')?.focus();
   }, [fiscalBlocked, isRetryingFiscal, fiscalResult]);
+
+  // What is left to pay per line. Re-read after every payment (paidMinor moves), so a line another
+  // guest just paid never stays selectable. A failure leaves the whole-bill tender available.
+  useEffect(() => {
+    if (!splitActive || !orderId) return;
+    let cancelled = false;
+    gatewayClient
+      .get<ItemBalance[]>(`/orders/${orderId}/item-balances`)
+      .then((next) => {
+        if (cancelled) return;
+        setBalances(next);
+        setBalancesError(null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setBalancesError('Podela po stavkama trenutno nije dostupna. Naplatite ceo račun.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [splitActive, orderId, paidMinor]);
 
   // Fetch the location's fiscal compliance mode up front so a payment-time fiscal failure can
   // be judged correctly. The fetch never blocks the payment flow; when it cannot produce an
@@ -355,6 +391,14 @@ export function PaymentPage() {
     if (billMismatch(ledger.summary)) return false;
     // Cash waits for the shift lookup (final review I4); the panel disables it too.
     if (submission.methodType === 'cash' && cashSession.status === 'loading') return false;
+    // The allocations must add up to the booked amount. A cash tender below the picked total
+    // would book less than the lines claim, so it is refused here instead of by a 409.
+    const allocations = splitActive && claim ? claim.allocations : undefined;
+    if (allocations && submission.amountMinor !== claim?.totalMinor) {
+      setSplitNotice('Primljeno mora pokriti ceo iznos odabranih stavki.');
+      return false;
+    }
+    setSplitNotice(null);
     // Disable immediately (isSubmitting flips synchronously before the network call resolves)
     // so a double-tap can never fire two capture requests — the payment id covers the
     // network-retry case, this covers the UI-level double-click case.
@@ -372,11 +416,13 @@ export function PaymentPage() {
               methodType: 'cash',
               amountMinor: submission.amountMinor,
               cashSessionId: cashSession.status === 'open' ? cashSession.id : undefined,
+              allocations,
             }
           : {
               methodType: 'card',
               amountMinor: submission.amountMinor,
               reference: submission.reference,
+              allocations,
             }
       );
     } catch {
@@ -384,6 +430,8 @@ export function PaymentPage() {
       return false; // the hook already put the Serbian reason in the error banner
     }
     setIsSubmitting(false);
+    // Booked: the next guest picks their own lines from the re-read balances.
+    if (allocations) setClaim(null);
 
     const tender: ClosingTender =
       submission.methodType === 'cash'
@@ -406,6 +454,8 @@ export function PaymentPage() {
   const cashBlocked = isCashBlocked(cashSession);
   const showResult = fiscalResult !== null || isFinalizing;
   const mismatch = billMismatch(summary);
+  const showSplitToggle =
+    config.features.splitByItems && !!summary && !summary.closed && !showResult && !mismatch;
   // Owner/admin sessions carry every permission key (RbacService.getEffectivePermissions).
   const canVoid = user?.permissions?.includes('payments.void') === true;
 
@@ -474,6 +524,47 @@ export function PaymentPage() {
         </div>
 
         <div className="payment-layout__action" ref={actionRef}>
+          {showSplitToggle && (
+            <div className="segmented" role="group" aria-label="Način naplate">
+              <button
+                type="button"
+                className="segmented__option"
+                aria-pressed={!byItems}
+                disabled={isSubmitting}
+                onClick={() => {
+                  setByItems(false);
+                  setClaim(null);
+                  setSplitNotice(null);
+                }}
+              >
+                Ceo račun
+              </button>
+              <button
+                type="button"
+                className="segmented__option"
+                aria-pressed={byItems}
+                disabled={isSubmitting}
+                onClick={() => setByItems(true)}
+              >
+                Po stavkama
+              </button>
+            </div>
+          )}
+          {showSplitToggle && splitActive && claim && (
+            <TouchButton
+              variant="secondary"
+              size="md"
+              disabled={isSubmitting}
+              onClick={() => setClaim(null)}
+            >
+              Izmeni stavke
+            </TouchButton>
+          )}
+          {splitNotice && (
+            <div className="banner banner--error" role="alert">
+              {splitNotice}
+            </div>
+          )}
           {showResult ? (
             <div className="fiscal-result">
               {closingTender && closingTender.tenderedMinor > 0 && (
@@ -607,8 +698,35 @@ export function PaymentPage() {
                 Izdaj fiskalni račun
               </TouchButton>
             </div>
+          ) : summary && splitActive && !claim ? (
+            balances ? (
+              <SplitByItemsPanel
+                lines={billItems.map((item) => ({
+                  orderItemId: item.id,
+                  name: item.productName,
+                  quantity: item.quantity,
+                }))}
+                balances={balances}
+                currency={currency}
+                submitting={isSubmitting}
+                confirmLabel="Dalje"
+                onConfirm={(allocations, totalMinor) => {
+                  setSplitNotice(null);
+                  setClaim({ allocations, totalMinor });
+                }}
+              />
+            ) : balancesError ? (
+              <div className="banner banner--error" role="alert">
+                {balancesError}
+              </div>
+            ) : (
+              <div className="payment-summary payment-summary--loading" role="status">
+                Učitavanje stavki…
+              </div>
+            )
           ) : summary ? (
             <AddPaymentPanel
+              fixedDueMinor={splitActive ? claim?.totalMinor : undefined}
               remainingMinor={summary.remainingMinor}
               paymentsCount={summary.payments.length}
               currency={currency}

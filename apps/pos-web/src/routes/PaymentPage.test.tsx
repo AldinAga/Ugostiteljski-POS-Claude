@@ -3,6 +3,7 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { formatMinor } from '@/utils/money';
+import { config } from '@/utils/config';
 
 const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 const cloud = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -55,6 +56,8 @@ function fakeLedger(totalMinor: number) {
 }
 
 let ledger: ReturnType<typeof fakeLedger>;
+/** What GET /orders/:id/item-balances answers; a test swaps it to throw or to show other lines. */
+let itemBalances: () => unknown;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -69,6 +72,7 @@ function installGateway() {
   gateway.get.mockImplementation(async (url: string) => {
     if (url === `/orders/${ORDER_ID}/payments`) return ledger.summary();
     if (url === '/fiscal/profiles') return { profiles: [], effectiveComplianceMode: 'optional' };
+    if (url === `/orders/${ORDER_ID}/item-balances`) return itemBalances();
     throw new Error(`unexpected GET ${url}`);
   });
   gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
@@ -158,6 +162,9 @@ describe('PaymentPage — several payments on one bill', () => {
     printReceipt.mockResolvedValue(undefined);
     cloud.get.mockResolvedValue({ items: [{ id: SESSION_ID, status: 'open' }] });
     ledger = fakeLedger(10000);
+    itemBalances = () => [
+      { orderItemId: 'i1', lineTotalMinor: 10000, allocatedMinor: 0, remainingMinor: 10000 },
+    ];
     installGateway();
     useAuthStore.setState({
       user: { id: 'emp-1', permissions: ['payments.void'] } as never,
@@ -246,6 +253,109 @@ describe('PaymentPage — several payments on one bill', () => {
     // Card never carries the cash shift (R1 is about cash movements only).
     expect(body).not.toHaveProperty('cashSessionId');
     expect(typeof body.id).toBe('string');
+  });
+
+  describe('split by items', () => {
+    const features = config.features as { splitByItems: boolean };
+    const twoLines = () => {
+      useCartStore.setState({
+        items: [
+          {
+            id: 'i1',
+            productId: 'p1',
+            productName: 'Ćevapi',
+            quantity: 1,
+            unitPriceMinor: 6000,
+            lineTotalMinor: 6000,
+            status: 'sent',
+            modifiers: [],
+            note: null,
+          },
+          {
+            id: 'i2',
+            productId: 'p2',
+            productName: 'Pivo',
+            quantity: 2,
+            unitPriceMinor: 2000,
+            lineTotalMinor: 4000,
+            status: 'sent',
+            modifiers: [],
+            note: null,
+          },
+        ],
+      });
+      itemBalances = () => [
+        { orderItemId: 'i1', lineTotalMinor: 6000, allocatedMinor: 0, remainingMinor: 6000 },
+        { orderItemId: 'i2', lineTotalMinor: 4000, allocatedMinor: 0, remainingMinor: 4000 },
+      ];
+    };
+    const pickLine = (index: number) =>
+      click(host.querySelectorAll<HTMLButtonElement>('.split-items__pick')[index]);
+
+    afterEach(() => {
+      features.splitByItems = false;
+    });
+
+    it('is invisible while the flag is off: no switch, no balances request, no allocations', async () => {
+      await renderPage();
+      expect(host.textContent).not.toContain('Po stavkama');
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+
+      expect(gateway.get).not.toHaveBeenCalledWith(`/orders/${ORDER_ID}/item-balances`);
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).not.toHaveProperty('allocations');
+    });
+
+    it('books the picked lines with their allocations and the matching amount', async () => {
+      features.splitByItems = true;
+      twoLines();
+      await renderPage();
+      await click(button('Po stavkama'));
+      await pickLine(1);
+      await click(button('Dalje'));
+      // The tender is chosen next, for exactly the picked 4.000.
+      expect(host.textContent).toContain(formatMinor(4000, 'RSD'));
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+
+      const [body] = posts(`/orders/${ORDER_ID}/payments`);
+      expect(body).toMatchObject({
+        methodType: 'card',
+        amountMinor: 4000,
+        allocations: [{ orderItemId: 'i2', amountMinor: 4000 }],
+      });
+    });
+
+    it('refuses a cash tender below the picked total and books nothing', async () => {
+      features.splitByItems = true;
+      twoLines();
+      await renderPage();
+      await click(button('Po stavkama'));
+      await pickLine(0);
+      await click(button('Dalje'));
+      await tapDigits('10'); // 10 din. handed over for a 60 din. line
+      await click(button('Naplati gotovinom'));
+
+      expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(0);
+      expect(host.textContent).toContain('Primljeno mora pokriti ceo iznos odabranih stavki.');
+    });
+
+    it('says so when the balances cannot be read and still lets the whole bill be paid', async () => {
+      features.splitByItems = true;
+      itemBalances = () => {
+        throw new Error('gateway too old');
+      };
+      await renderPage();
+      await click(button('Po stavkama'));
+
+      expect(host.textContent).toContain('Podela po stavkama trenutno nije dostupna');
+      await click(button('Ceo račun'));
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+      const [body] = posts(`/orders/${ORDER_ID}/payments`);
+      expect(body).toMatchObject({ amountMinor: 10000 });
+      expect(body).not.toHaveProperty('allocations');
+    });
   });
 
   it('cash change shown but only share booked', async () => {
