@@ -57,7 +57,7 @@ export interface BoardItem {
   syncFailed?: boolean;
   /**
    * Site gateway only: the gateway's raw reason (English, may hold JSON). Never shown as is. On an
-   * offBoard item one of: item_cancelled, order_not_found, no_kitchen_ticket, invalid_payload,
+   * offBoard item one of: item_cancelled, item_cancelled_at_till, order_not_found, no_kitchen_ticket, invalid_payload,
    * transition_not_allowed, unknown.
    */
   syncFailedReason?: string | null;

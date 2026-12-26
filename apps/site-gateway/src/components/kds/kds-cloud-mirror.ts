@@ -590,6 +590,61 @@ export function readMirror(
   return { lastSyncedAt: state.last_synced_at, items };
 }
 
+/**
+ * What the cloud board last showed of one item, from any station's copy (the freshest sent_at wins):
+ * its kitchen station, status and times. Null = no screen has ever shown it to this gateway. Used when
+ * the till voids an item the gateway holds no kitchen row for (a cloud or QR order taken over).
+ */
+export function findMirrorItem(
+  db: Database.Database,
+  scope: MirrorScope,
+  itemId: string
+): {
+  station: string | null;
+  status: MirrorItemStatus;
+  sentAt: string;
+  readyAt: string | null;
+} | null {
+  const row = db
+    .prepare(
+      `SELECT status, sent_at, ready_at, json_extract(item_json, '$.kitchenStation') AS station
+       FROM kds_cloud_mirror_items
+       WHERE tenant_id = ? AND location_id = ? AND item_id = ?
+       ORDER BY sent_at DESC LIMIT 1`
+    )
+    .get(scope.tenantId, scope.locationId, itemId) as
+    | { status: MirrorItemStatus; sent_at: string; ready_at: string | null; station: string | null }
+    | undefined;
+  return row
+    ? {
+        station: typeof row.station === 'string' && row.station ? row.station : null,
+        status: row.status,
+        sentAt: row.sent_at,
+        readyAt: row.ready_at,
+      }
+    : null;
+}
+
+/** The order card header the cloud board last showed (number, table, type ...), or null. */
+export function findMirrorOrder(
+  db: Database.Database,
+  scope: MirrorScope,
+  orderId: string
+): Record<string, any> | null {
+  const row = db
+    .prepare(
+      `SELECT order_json FROM kds_cloud_mirror_orders
+       WHERE tenant_id = ? AND location_id = ? AND order_id = ? LIMIT 1`
+    )
+    .get(scope.tenantId, scope.locationId, orderId) as { order_json: string } | undefined;
+  if (!row) return null;
+  try {
+    return JSON.parse(row.order_json);
+  } catch {
+    return null;
+  }
+}
+
 /** True when the mirror holds the item only as an off-board (cancelled, refused) copy. */
 export function isOffBoardItem(db: Database.Database, scope: MirrorScope, itemId: string): boolean {
   return (

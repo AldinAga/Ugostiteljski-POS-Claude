@@ -31,6 +31,7 @@ import {
   forgetCloudBoard,
   forgetCloudStations,
   isMirroredItem,
+  findMirrorOrder,
   isOffBoardItem,
   readCloudStations,
   readMirror,
@@ -836,7 +837,7 @@ export class LocalKdsService {
     const rows = this.db
       .prepare(
         `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.local_revision,
-                k.pending_sync, k.sent_at, k.ready_at,
+                k.pending_sync, k.sent_at, k.ready_at, k.cancelled_by,
                 (SELECT b.sync_result FROM kds_bump_log b
                   WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
                   ORDER BY b.new_revision DESC LIMIT 1) AS last_sync_result,
@@ -848,9 +849,15 @@ export class LocalKdsService {
          JOIN local_orders o ON o.id = k.local_order_id
               AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
          WHERE k.tenant_id = ? AND k.location_id = ?
-           AND oi.status <> 'voided'
+           AND (oi.status <> 'voided' OR (k.status = 'cancelled' AND k.cancelled_by = 'local'))
            AND ((k.status IN ('queued', 'preparing', 'ready')
                  AND (k.status <> 'ready' OR k.ready_at >= ?))
+                -- Cancelled at the till (voidItem) after it was sent: stays struck through for the
+                -- hold time, so the kitchen sees the cancel instead of the dish vanishing.
+                -- Not a dish that was ready long ago (it already left the board): a late void must not
+                -- bring it back for 12 h.
+                OR (k.status = 'cancelled' AND k.cancelled_by = 'local' AND k.cancelled_at >= ?
+                    AND (k.ready_at IS NULL OR k.ready_at >= ?))
                 -- Cancelled in the cloud (by its snapshot) after the kitchen tapped it, and that tap
                 -- was refused: the kitchen must still see it, flagged, until the hold runs out.
                 OR (k.status = 'cancelled'
@@ -865,7 +872,14 @@ export class LocalKdsService {
                                         OR b.sync_result LIKE 'delivered:transition_not_allowed%'))))
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
-      .all(scope.tenantId, scope.locationId, readyAfter, heldSince) as BoardRow[];
+      .all(
+        scope.tenantId,
+        scope.locationId,
+        readyAfter,
+        heldSince,
+        readyAfter,
+        heldSince
+      ) as BoardRow[];
 
     let unroutedCount = 0;
     let otherStationCount = 0;
@@ -887,31 +901,60 @@ export class LocalKdsService {
 
       let order = orders.get(r.local_order_id);
       if (!order) {
-        order = {
-          orderId: r.local_order_id,
-          // The cloud number does not exist yet; the screen shows the local one and says so.
-          orderNumber: `L-${r.local_sequence}`,
-          orderNumberPending: true,
-          localOnly: true,
-          status: 'sent',
-          type: r.order_type,
-          guestCount: r.guest_count,
-          tableId: r.table_id,
-          tableName: null,
-          areaName: null,
-          note: r.order_note,
-          openedAt: r.sent_at,
-          elapsedSeconds: secondsBetween(r.sent_at, nowMs),
-          slaState: 'ok',
-          items: [],
-          readyItems: [],
-          cancelledItems: [],
-        };
+        // An order the cloud board has shown (taken over from the cloud, or a QR order) keeps the
+        // card the kitchen already knows: its number, table and age, not "L-n" and a fresh clock.
+        const known = findMirrorOrder(this.db, scope, r.local_order_id);
+        order = known
+          ? {
+              orderId: r.local_order_id,
+              orderNumber: known.orderNumber ?? r.local_order_id.slice(0, 8),
+              orderNumberPending: false,
+              localOnly: false,
+              mirrored: true,
+              status: known.status ?? 'sent',
+              type: known.type ?? r.order_type,
+              guestCount: known.guestCount ?? r.guest_count,
+              tableId: known.tableId ?? r.table_id,
+              tableName: known.tableName ?? null,
+              areaName: known.areaName ?? null,
+              note: known.note ?? r.order_note,
+              openedAt: known.openedAt ?? r.sent_at,
+              elapsedSeconds: secondsBetween(known.openedAt ?? r.sent_at, nowMs),
+              slaState: 'ok',
+              items: [],
+              readyItems: [],
+              cancelledItems: [],
+            }
+          : {
+              orderId: r.local_order_id,
+              // The cloud number does not exist yet; the screen shows the local one and says so.
+              orderNumber: `L-${r.local_sequence}`,
+              orderNumberPending: true,
+              localOnly: true,
+              status: 'sent',
+              type: r.order_type,
+              guestCount: r.guest_count,
+              tableId: r.table_id,
+              tableName: null,
+              areaName: null,
+              note: r.order_note,
+              openedAt: r.sent_at,
+              elapsedSeconds: secondsBetween(r.sent_at, nowMs),
+              slaState: 'ok',
+              items: [],
+              readyItems: [],
+              cancelledItems: [],
+            };
         orders.set(r.local_order_id, order);
       }
       // A held item is one the cloud cancelled (its snapshot set the row): its own status is
       // `cancelled`, never what the kitchen tapped, so no screen offers a button for it.
-      const syncFailed = held ? 'item_cancelled' : syncFailureReason(r.last_sync_result);
+      // Its own reason when the till cancelled it: "cancelled in the cloud" would be false here.
+      const syncFailed = held
+        ? r.cancelled_by === 'local'
+          ? 'item_cancelled_at_till'
+          : 'item_cancelled'
+        : syncFailureReason(r.last_sync_result);
       const item: LocalBoardItem = {
         id: r.item_id,
         productName: r.product_name,
@@ -1179,6 +1222,7 @@ interface BoardRow {
   status: KdsItemStatus;
   local_revision: number;
   pending_sync: number;
+  cancelled_by: 'local' | 'cloud' | null;
   last_sync_result: string | null;
   sent_at: string;
   ready_at: string | null;
