@@ -664,6 +664,27 @@ export function registerOrderRoutes(
     }
   );
 
+  // Split by item: same shape as cloud-api GET /orders/:id/item-balances.
+  gateway.get(
+    '/orders/:localOrderId/item-balances',
+    {
+      schema: {
+        params: Type.Object(
+          { localOrderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { localOrderId } = request.params as { localOrderId: string };
+      const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
+      if (!order) {
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+      }
+      return reply.send(localOrderService.getItemBalances(localOrderId));
+    }
+  );
+
   gateway.post(
     '/orders/:localOrderId/payments/:paymentId/void',
     {

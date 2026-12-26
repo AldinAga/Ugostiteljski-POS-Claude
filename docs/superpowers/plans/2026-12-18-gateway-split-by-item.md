@@ -33,7 +33,7 @@ Alokacije storniranog placanja ostaju radi revizije, ali se ne racunaju (join na
 1. Ako placanje nosi alokacije, njihov zbir je tacno `amountMinor` (napojnica ne ulazi). Inace `ALLOCATION_MISMATCH`.
 2. Svaki iznos je ceo broj > 0, stavka se u jednom placanju pominje jednom.
 3. Stavka mora pripadati tom racunu i ne sme biti stornirana (`ALLOCATION_ITEM_INVALID`).
-4. Prekoracenje po stavci offline je dozvoljeno (cloud ga prima uz audit `order.overpaid`); `remainingMinor` stavke se ne spusta ispod 0.
+4. Po stavci vazi gornja granica kao u cloudu: alokacija preko preostalog iznosa stavke se odbija (409 ALLOCATION_EXCEEDS_ITEM); provera i upis su u istoj SQLite transakciji. Ruta GET /orders/:id/item-balances vraca {orderItemId, lineTotalMinor, allocatedMinor, remainingMinor}.
 5. Postojeca zastita ostaje: ukupno placeno <= zbir stavki (`OVERPAYMENT`), zatvoren racun ne prima novac.
 6. Izvedeno: kad sva zivih placanja nose alokacije i racun se zatvori (placeno == zbir stavki), svaka stavka je pokrivena do kraja. Test to dokazuje.
 7. Storno stavke koja ima zivu alokaciju se odbija (`ITEM_HAS_PAYMENT`, prvo storniraj placanje); cloud bi ga odbio kao `item_paid_on_cloud`.

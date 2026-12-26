@@ -211,27 +211,31 @@ describe('split by item: LocalOrderService', () => {
     ).toBe('ALLOCATION_ITEM_INVALID');
   });
 
-  it('accepts an offline overshoot per item (cloud audits order.overpaid) and clamps the balance at 0', () => {
+  it('refuses a payment past what is left on the item, and records nothing', () => {
     svc.recordPayment(orderId, { amountMinor: 1000, allocations: alloc([[a, 1000]]) });
-    // A is already fully paid by another till: the extra share is accepted, not refused.
+    // A is fully paid already: one more minor unit is over its remaining (0).
     const extra = randomUUID();
     expect(
       guardCode(() =>
         svc.recordPayment(orderId, { id: extra, amountMinor: 1, allocations: alloc([[a, 1]]) })
       )
-    ).toBeUndefined();
-    expect(liveAllocs(extra)).toEqual([{ order_item_id: a, amount_minor: 1 }]);
-    expect(svc.getItemBalances(orderId).find((r) => r.itemId === a)).toMatchObject({
-      lineTotalMinor: 1000,
-      allocatedMinor: 1001,
-      remainingMinor: 0, // never negative
+    ).toBe('ALLOCATION_EXCEEDS_ITEM');
+    expect(liveAllocs(extra)).toEqual([]);
+    expect(svc.getItemBalances(orderId).find((r) => r.orderItemId === a)).toMatchObject({
+      allocatedMinor: 1000,
+      remainingMinor: 0,
     });
 
-    // B (2500) shared: 1000 + 1501 goes one minor unit past its total and is still recorded.
+    // B (2500) shared: 1000 + 1500 fills it exactly, 1501 would pass it by one.
     svc.recordPayment(orderId, { amountMinor: 1000, allocations: alloc([[b, 1000]]) });
-    svc.recordPayment(orderId, { amountMinor: 1501, allocations: alloc([[b, 1501]]) });
-    expect(svc.getItemBalances(orderId).find((r) => r.itemId === b)).toMatchObject({
-      allocatedMinor: 2501,
+    expect(
+      guardCode(() =>
+        svc.recordPayment(orderId, { amountMinor: 1501, allocations: alloc([[b, 1501]]) })
+      )
+    ).toBe('ALLOCATION_EXCEEDS_ITEM');
+    svc.recordPayment(orderId, { amountMinor: 1500, allocations: alloc([[b, 1500]]) });
+    expect(svc.getItemBalances(orderId).find((r) => r.orderItemId === b)).toMatchObject({
+      allocatedMinor: 2500,
       remainingMinor: 0,
     });
   });
@@ -340,17 +344,17 @@ describe('split by item: LocalOrderService', () => {
       ]),
     });
     const balances = svc.getItemBalances(orderId);
-    expect(balances.find((r) => r.itemId === a)).toMatchObject({
+    expect(balances.find((r) => r.orderItemId === a)).toMatchObject({
       lineTotalMinor: 1000,
       allocatedMinor: 1000,
       remainingMinor: 0,
     });
-    expect(balances.find((r) => r.itemId === b)).toMatchObject({
+    expect(balances.find((r) => r.orderItemId === b)).toMatchObject({
       lineTotalMinor: 2500,
       allocatedMinor: 0,
       remainingMinor: 2500,
     });
-    expect(balances.find((r) => r.itemId === c)).toMatchObject({
+    expect(balances.find((r) => r.orderItemId === c)).toMatchObject({
       lineTotalMinor: 600,
       allocatedMinor: 300,
       remainingMinor: 300,
@@ -425,8 +429,33 @@ describe('split by item: POST /orders/:id/payments', () => {
     const body = res.json();
     expect(body.allocations).toEqual([{ orderItemId: itemId, amountMinor: 400 }]);
     expect(body.summary.itemBalances).toEqual([
-      { itemId, lineTotalMinor: 800, allocatedMinor: 400, remainingMinor: 400 },
+      { orderItemId: itemId, lineTotalMinor: 800, allocatedMinor: 400, remainingMinor: 400 },
     ]);
+  });
+
+  it('serves the same balances on GET /orders/:id/item-balances (cloud shape)', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/orders/${orderId}/item-balances`,
+      headers,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual([
+      { orderItemId: itemId, lineTotalMinor: 800, allocatedMinor: 0, remainingMinor: 800 },
+    ]);
+    const none = await app.inject({ method: 'GET', url: '/orders/nope/item-balances', headers });
+    expect(none.statusCode).toBe(404);
+  });
+
+  it('answers 409 ALLOCATION_EXCEEDS_ITEM past the item remaining over HTTP', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/payments`,
+      headers,
+      payload: { amountMinor: 900, allocations: [{ orderItemId: itemId, amountMinor: 900 }] },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('ALLOCATION_EXCEEDS_ITEM');
   });
 
   it('answers 409 ORDER_CLOSED once the bill is paid in full', async () => {

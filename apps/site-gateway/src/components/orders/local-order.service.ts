@@ -169,7 +169,8 @@ export type PaymentGuardCode =
   | 'ITEM_VOID_BELOW_PAID'
   | 'ALLOCATION_MISMATCH'
   | 'ALLOCATION_ITEM_INVALID'
-  | 'ITEM_HAS_PAYMENT';
+  | 'ITEM_HAS_PAYMENT'
+  | 'ALLOCATION_EXCEEDS_ITEM';
 
 /**
  * Business-rule refusal from recordPayment/voidPayment/addItem/voidItem. The route maps it to
@@ -251,10 +252,11 @@ export interface PaymentAllocationInput {
 }
 
 export interface ItemBalance {
-  itemId: string;
+  /** Same name as cloud-api GET /orders/:id/item-balances. */
+  orderItemId: string;
   lineTotalMinor: number;
   allocatedMinor: number;
-  /** lineTotalMinor - allocatedMinor, clamped at 0 (offline overshoot is allowed). */
+  /** lineTotalMinor - allocatedMinor; never negative, because a payment past it is refused. */
   remainingMinor: number;
 }
 
@@ -1128,9 +1130,16 @@ export class LocalOrderService {
         if (!item || item.local_order_id !== orderId || item.status === 'voided') {
           throw new PaymentGuardError('ALLOCATION_ITEM_INVALID', 'Stavka nije na ovom računu');
         }
-        // No per-item ceiling: money already taken offline is never refused because another till
-        // got to the item first; the cloud audits order.overpaid. The order-level remainder above
-        // is still enforced.
+        // Per-item ceiling, same as the cloud's remaining per line: what other captured payments
+        // already took plus this share may not pass the line total. The check and the insert are
+        // in one SQLite transaction, so two tills cannot both take the last minor unit.
+        if (this.getAllocatedMinor(a.orderItemId) + a.amountMinor > item.line_total_minor) {
+          throw new PaymentGuardError(
+            'ALLOCATION_EXCEEDS_ITEM',
+            'Iznos prelazi preostalo za stavku',
+            Math.max(0, item.line_total_minor - this.getAllocatedMinor(a.orderItemId))
+          );
+        }
         insertAllocation.run(randomUUID(), id, orderId, a.orderItemId, a.amountMinor);
       }
 
@@ -1293,7 +1302,7 @@ export class LocalOrderService {
   getItemBalances(orderId: string): ItemBalance[] {
     const rows = this.db
       .prepare(
-        `SELECT i.id AS itemId, i.line_total_minor AS lineTotalMinor,
+        `SELECT i.id AS orderItemId, i.line_total_minor AS lineTotalMinor,
                 COALESCE((SELECT SUM(pa.amount_minor) FROM local_payment_allocations pa
                           JOIN local_payments p ON p.id = pa.payment_id
                           WHERE pa.order_item_id = i.id AND p.status = 'captured'), 0) AS allocatedMinor
@@ -1302,7 +1311,6 @@ export class LocalOrderService {
          ORDER BY i.created_at ASC, i.rowid ASC`
       )
       .all(orderId) as Array<Omit<ItemBalance, 'remainingMinor'>>;
-    // Offline overshoot is allowed, so allocated can exceed the line: remaining never goes negative.
     return rows.map((r) => ({
       ...r,
       remainingMinor: Math.max(0, r.lineTotalMinor - r.allocatedMinor),
