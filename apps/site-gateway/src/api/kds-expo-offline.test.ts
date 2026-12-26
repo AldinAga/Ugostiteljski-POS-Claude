@@ -421,6 +421,25 @@ describe('offline kitchen: the expo view', () => {
       expect((await expo()).json().orders.map((o: any) => o.orderId)).toEqual(['lo-2', 'lo-1']);
     });
 
+    it('a local order and a cloud-copy order are ordered together, oldest first', async () => {
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'queued', { sentAt: '2026-12-23T09:58:00.000Z' });
+      mirrorOrder('cloud-1', { orderNumber: 41, status: 'sent' });
+      mirrorItem('m1', 'cloud-1', 'grill', 'sent', { sentAt: '2026-12-23T09:30:00.000Z' });
+      await goOffline();
+      expect((await expo()).json().orders.map((o: any) => o.orderId)).toEqual(['cloud-1', 'lo-1']);
+    });
+
+    it('a cloud already known to be down is not asked on every poll, even if it would answer', async () => {
+      order('lo-1');
+      item('i1', 'lo-1', 'grill', 'queued');
+      await goOffline();
+      mode = 'ok'; // it would answer now, but the screen has not been told to probe yet
+      const res = await expo();
+      expect(res.headers['x-kds-source']).toBe('local');
+      expect(expoGets).toBe(0);
+    });
+
     it('older than the board keeps anything (12 h) is not shown', async () => {
       order('lo-1');
       item('i1', 'lo-1', 'grill', 'queued', { sentAt: '2026-12-22T21:00:00.000Z' });
