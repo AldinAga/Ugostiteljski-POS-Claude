@@ -13,7 +13,7 @@ function fakeSocket() {
 
 describe('KdsGateway refuses a token issued before the last credential change', () => {
   const build = (payload: any, stale: boolean) => {
-    const sessions = { isStale: jest.fn(async () => stale) };
+    const sessions = { isStale: jest.fn(async (..._args: any[]) => stale) };
     const gateway = new KdsGateway(
       {
         verifyAccessToken: jest.fn(() => payload),
@@ -83,7 +83,7 @@ describe('KdsGateway refuses a token issued before the last credential change', 
   });
 
   it('a ticket socket (what kds-web and pos-web use) carries the ticket iat and is closed the same way', async () => {
-    const sessions = { isStale: jest.fn(async () => false) };
+    const sessions = { isStale: jest.fn(async (..._args: any[]) => false) };
     const ticket = { employeeId: 'e1', tenantId: 't1', tokenType: 'ws-ticket', jti: 'j', iat: 200 };
     const gateway = new KdsGateway(
       {
