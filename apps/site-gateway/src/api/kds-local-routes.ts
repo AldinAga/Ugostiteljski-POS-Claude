@@ -3,6 +3,7 @@
  *
  *   GET   /api/backend/kds/board                  the kitchen board, from the cloud or from here
  *   PATCH /api/backend/kds/items/:itemId/bump     move an item forward, through the local queue
+ *   GET   /api/backend/kds/expo                   the expo view, from the cloud or from here
  *
  * They are registered by cloud-proxy.ts inside its own scope, after the onRequest hook (so the
  * terminal is authenticated and the Origin is checked) and next to the http-proxy wildcard, which
@@ -24,6 +25,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { HardLockState } from '../components/hard-lock.js';
 import { judgeKdsLicence } from '../components/kds/kds-licence-gate.js';
+import {
+  UNROUTED_STATION_ID,
+  UNROUTED_STATION_NAME,
+  buildExpo,
+} from '../components/kds/kds-local-expo.js';
 import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
 import type { KdsScope, LocalKdsService } from '../components/kds/local-kds.service.js';
 
@@ -54,6 +60,11 @@ export interface LocalKdsRouteDeps {
    * the stations route is not served here and goes to the cloud like every other call.
    */
   fetchCloudStations?: (request: FastifyRequest) => Promise<CloudBoardAnswer>;
+  /**
+   * Asks the cloud for the expo view (GET /kds/expo, same query), as the terminal. Absent = the expo
+   * route is not served here and goes to the cloud like every other call.
+   */
+  fetchCloudExpo?: (request: FastifyRequest) => Promise<CloudBoardAnswer>;
   /**
    * Sends a recall to the cloud as the terminal, unchanged. Absent = the recall route is not served
    * here and goes to the cloud like every other call.
@@ -722,6 +733,84 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
         }
       } catch (err) {
         request.log.warn?.({ err }, 'Could not cache the KDS station list');
+      }
+      if (answer.contentType) reply.header('content-type', answer.contentType);
+      return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);
+    });
+  }
+
+  // GET /kds/expo: the cloud's answer while it answers; when it does not (down, 5xx, a real licence
+  // expiry), the gateway's own view built from its kitchen rows and the cloud's last board copy
+  // (kds-local-expo.ts), in the same shape. A 200 from the cloud is passed on untouched: its tickets
+  // are the source of truth, and the screen polls again within seconds, so an unsynced local bump
+  // shows after the outbox delivers it. Tenant and location come from the terminal, never the query.
+  if (deps.fetchCloudExpo) {
+    const fetchExpo = deps.fetchCloudExpo;
+    scope.get('/api/backend/kds/expo', async (request, reply) => {
+      const kds = localScope(request);
+      if (!kds) return refuse(reply, 400, 'KDS_LOCATION_REQUIRED', 'Uređaj nema lokaciju.');
+
+      const verdict = judgeKdsLicence(await deps.getLicenceState(), { kind: 'read' });
+      if (!verdict.allow) return reply.status(verdict.status).send(verdict.body);
+      const selector = selectorOf(kds);
+
+      const serveLocalExpo = () => {
+        try {
+          const stations =
+            deps.service.cloudStations(kds, true)?.stations ??
+            deps.service.cloudStations(kds, false)?.stations ??
+            [];
+          const lines = buildExpo(deps.service.expoRows(kds), (key) => {
+            if (!key) {
+              return {
+                stationId: UNROUTED_STATION_ID,
+                stationCode: null,
+                stationName: UNROUTED_STATION_NAME,
+              };
+            }
+            const hit = stations.find((s) => s.id === key || s.code === key);
+            if (hit) return { stationId: hit.id, stationCode: hit.code, stationName: hit.name };
+            // Not in the cached list (never fetched): the key is a code, or a UUID with no name.
+            return UUID.test(key)
+              ? { stationId: key, stationCode: null, stationName: null }
+              : { stationId: key, stationCode: key, stationName: key };
+          }).map((o) => ({
+            ...o,
+            tableName:
+              o.tableName ??
+              ((o.tableId && tableNames.get(`${kds.tenantId}|${o.tableId}`)) || null),
+          }));
+          return reply.header('x-kds-source', 'local').send({ orders: lines, source: 'local' });
+        } catch (err) {
+          request.log.warn?.({ err }, 'Could not build the local KDS expo view');
+          return refuse(
+            reply,
+            503,
+            'KDS_LOCAL_UNAVAILABLE',
+            'Expo nije dostupan bez veze sa oblakom. Pokušajte kad se veza vrati.'
+          );
+        }
+      };
+
+      if (verdict.licenceLock === 'expired') return serveLocalExpo();
+      // A cloud already known to be down is not waited for on every poll.
+      if (selector.source() === 'local' && !selector.shouldProbe()) return serveLocalExpo();
+
+      let answer: CloudBoardAnswer;
+      try {
+        answer = await fetchExpo(request);
+      } catch {
+        selector.report(false);
+        return serveLocalExpo();
+      }
+      if (answer.status >= 500) {
+        selector.report(false);
+        return serveLocalExpo();
+      }
+      selector.report(true);
+      noteRefusal(kds, answer);
+      if (answer.status === 402 && /"code"\s*:\s*"subscription_expired"/.test(answer.body)) {
+        return serveLocalExpo();
       }
       if (answer.contentType) reply.header('content-type', answer.contentType);
       return reply.header('x-kds-source', 'cloud').status(answer.status).send(answer.body);

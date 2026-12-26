@@ -40,6 +40,7 @@ import {
   type CachedStation,
   type MirrorItemStatus,
 } from './kds-cloud-mirror.js';
+import type { ExpoItemStatus, ExpoRow } from './kds-local-expo.js';
 
 export type KdsItemStatus = 'queued' | 'preparing' | 'ready' | 'cancelled';
 export type KdsBumpTarget = 'preparing' | 'ready';
@@ -1112,6 +1113,133 @@ export class LocalKdsService {
     options: { stationId?: string | string[] | null; mirrorKey?: string } = {}
   ): LocalBoardOrder[] {
     return this.board(scope, { ...options, heldOnly: true }).orders;
+  }
+
+  /**
+   * The live items of the expo view (see kds-local-expo.ts), local rows first, then the cloud's
+   * copy of orders this gateway holds no kitchen row for.
+   *
+   * - Local rows: queued/preparing always; ready only while the order is open (a paid order stays
+   *   on the board by its items, rule 4, but a finished dish of a closed bill is not expedited).
+   *   Voided and cancelled items are not rows. Nothing older than MIRROR_MAX_AGE_HOURS.
+   * - Cloud copy: the freshest copy of each item over every screen's station key, minus items with
+   *   a local row or voided here, minus off-board copies; a bump tapped here and not yet answered
+   *   goes over it (forward only), as on the board.
+   *
+   * shortcut: the copy only holds what a cloud board showed, and that board drops a ready item
+   * after READY_WINDOW_SECONDS, so a cloud-origin order whose station finished long ago shows
+   * without that station until the cloud answers again; upgrade by mirroring GET /kds/expo itself.
+   */
+  expoRows(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): ExpoRow[] {
+    const nowIso = this.now().toISOString();
+    const oldest = new Date(Date.parse(nowIso) - MIRROR_MAX_AGE_HOURS * 3_600_000).toISOString();
+    const rows: ExpoRow[] = [];
+
+    const local = this.db
+      .prepare(
+        `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.sent_at, k.ready_at,
+                o.table_id, o.local_sequence
+         FROM local_kds_items k
+         JOIN local_order_items oi ON oi.id = k.item_id AND oi.local_order_id = k.local_order_id
+         JOIN local_orders o ON o.id = k.local_order_id
+              AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
+         WHERE k.tenant_id = ? AND k.location_id = ?
+           AND oi.status <> 'voided' AND k.sent_at >= ?
+           AND (k.status IN ('queued', 'preparing')
+                OR (k.status = 'ready' AND o.closed_at IS NULL AND o.stale_at IS NULL))
+         ORDER BY k.sent_at ASC, k.item_id ASC`
+      )
+      .all(scope.tenantId, scope.locationId, oldest) as Array<{
+      item_id: string;
+      local_order_id: string;
+      station_id: string | null;
+      status: ExpoItemStatus;
+      sent_at: string;
+      ready_at: string | null;
+      table_id: string | null;
+      local_sequence: number;
+    }>;
+    const headers = new Map<string, Record<string, any> | null>();
+    for (const r of local) {
+      if (!headers.has(r.local_order_id)) {
+        headers.set(r.local_order_id, findMirrorOrder(this.db, scope, r.local_order_id));
+      }
+      const known = headers.get(r.local_order_id);
+      rows.push({
+        orderId: r.local_order_id,
+        orderNumber: known?.orderNumber ?? `L-${r.local_sequence}`,
+        orderStatus: known?.status ?? 'sent',
+        tableId: known?.tableId ?? r.table_id,
+        tableName: known?.tableName ?? null,
+        areaName: known?.areaName ?? null,
+        stationKey: r.station_id,
+        status: r.status,
+        sentAt: r.sent_at,
+        readyAt: r.ready_at,
+      });
+    }
+
+    const copies = this.db
+      .prepare(
+        `SELECT i.item_id, i.order_id, i.status, i.item_json, i.sent_at, i.ready_at, o.order_json
+         FROM kds_cloud_mirror_items i
+         JOIN kds_cloud_mirror_state s
+           ON s.tenant_id = i.tenant_id AND s.location_id = i.location_id
+          AND s.station_key = i.station_key
+         JOIN kds_cloud_mirror_orders o
+           ON o.tenant_id = i.tenant_id AND o.location_id = i.location_id
+          AND o.station_key = i.station_key AND o.order_id = i.order_id
+         WHERE i.tenant_id = ? AND i.location_id = ? AND s.last_synced_at >= ?
+           AND json_extract(i.item_json, '$.${OFF_BOARD_KEY}') IS NOT 1
+           AND NOT EXISTS (SELECT 1 FROM local_kds_items k
+                            WHERE k.tenant_id = i.tenant_id AND k.location_id = i.location_id
+                              AND k.item_id = i.item_id)
+           AND NOT EXISTS (SELECT 1 FROM local_order_items oi
+                             JOIN local_orders lo ON lo.id = oi.local_order_id
+                            WHERE oi.id = i.item_id AND oi.status = 'voided'
+                              AND lo.tenant_id = i.tenant_id AND lo.location_id = i.location_id)
+         ORDER BY s.last_synced_at DESC, i.item_id ASC`
+      )
+      .all(scope.tenantId, scope.locationId, oldest) as Array<{
+      item_id: string;
+      order_id: string;
+      status: MirrorItemStatus;
+      item_json: string;
+      sent_at: string;
+      ready_at: string | null;
+      order_json: string;
+    }>;
+    const overlays = this.mirrorOverlays(scope);
+    const seen = new Set<string>();
+    for (const c of copies) {
+      if (seen.has(c.item_id)) continue; // the freshest copy came first
+      seen.add(c.item_id);
+      let item: Record<string, any>;
+      let order: Record<string, any>;
+      try {
+        item = JSON.parse(c.item_json);
+        order = JSON.parse(c.order_json);
+      } catch {
+        continue; // a copy we cannot read is skipped, never a reason to lose the rest
+      }
+      const copyStatus: ExpoItemStatus = c.status === 'sent' ? 'queued' : c.status;
+      const pending = overlays.get(c.item_id)?.pending;
+      const ahead = pending !== undefined && RANK[pending.status] > RANK[copyStatus];
+      const status: ExpoItemStatus = ahead ? (pending.status as ExpoItemStatus) : copyStatus;
+      rows.push({
+        orderId: c.order_id,
+        orderNumber: order.orderNumber ?? c.order_id.slice(0, 8),
+        orderStatus: order.status ?? 'sent',
+        tableId: order.tableId ?? null,
+        tableName: order.tableName ?? null,
+        areaName: order.areaName ?? null,
+        stationKey: typeof item.kitchenStation === 'string' ? item.kitchenStation : null,
+        status,
+        sentAt: c.sent_at,
+        readyAt: ahead ? (pending.readyAt ?? c.ready_at) : c.ready_at,
+      });
+    }
+    return rows;
   }
 
   /** Records the cloud's board answer for this screen. False = not a board, nothing written. */
