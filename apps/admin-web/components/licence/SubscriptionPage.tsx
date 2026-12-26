@@ -9,7 +9,7 @@ import { useLicenceStatus } from '@/hooks/useLicenceStatus';
 import { LicenceDeadline } from '@/components/licence/LicenceDeadline';
 import { LicenceExtras } from '@/components/licence/LicenceExtras';
 import { useBannerDismissed } from '@/lib/licenceBannerDismiss';
-import { licenceErrorText } from '@/lib/licenceError';
+import { isLicenceError, licenceErrorText } from '@/lib/licenceError';
 import { getSupportContact } from '@/lib/env';
 import { PERMISSIONS } from '@/lib/permissions';
 import {
@@ -214,13 +214,16 @@ function ModulesList() {
     return (
       <p role="alert" className="text-sm text-red-700 dark:text-red-300">
         {licenceErrorText(q.error, 'Moduli nisu učitani.')}{' '}
-        <button
-          type="button"
-          onClick={() => q.refetch()}
-          className="min-h-11 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
-        >
-          Pokušaj ponovo
-        </button>
+        {/* GET /modules is refused for the whole lapsed or blocked period; a retry cannot succeed. */}
+        {!isLicenceError(q.error) && (
+          <button
+            type="button"
+            onClick={() => q.refetch()}
+            className="min-h-11 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          >
+            Pokušaj ponovo
+          </button>
+        )}
       </p>
     );
   }

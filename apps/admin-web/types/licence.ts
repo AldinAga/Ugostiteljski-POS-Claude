@@ -1,5 +1,6 @@
-// GET /licence/status. The endpoint is not in cloud-api yet; this is the contract agreed with the
-// backend chat. `limits` keys are free-form; `usage` only covers locations/devices/users.
+// GET /licence/status (cloud-api LicenceStatusService). `limits` keys come from Centralni admin and
+// are free-form; the server only reports them and never enforces them. `usage` only covers
+// locations/devices/users.
 
 export type LicenceState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
