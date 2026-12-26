@@ -82,6 +82,20 @@ describe('warningLevel edges', () => {
   });
 });
 
+describe('last-day banner follows the Belgrade calendar day', () => {
+  // [now, end, title]: hours left < 24 but the Belgrade date of the end decides "danas" or "sutra".
+  it.each([
+    ['2026-12-20T10:00:00Z', '2026-12-20T22:59:00Z', 'Licenca ističe danas'], // 23:59 CET, same day
+    ['2026-12-20T10:00:00Z', '2026-12-20T23:30:00Z', 'Licenca ističe sutra'], // 00:30 CET on the 21st
+    ['2027-07-01T10:00:00Z', '2027-07-01T21:59:00Z', 'Licenca ističe danas'], // 23:59 CEST, same day
+    ['2027-07-01T10:00:00Z', '2027-07-01T22:30:00Z', 'Licenca ističe sutra'], // 00:30 CEST on the 2nd
+    ['2027-03-27T22:30:00Z', '2027-03-28T00:00:00Z', 'Licenca ističe sutra'], // 23:30 CET, DST night
+  ])('%s -> %s: %s', (now, end, title) => {
+    const v = buildLicenseView({ ...base, currentPeriodEnd: end }, new Date(now));
+    expect(v.banner?.title).toBe(title);
+  });
+});
+
 describe('banner per threshold', () => {
   it('has a different tone and title at 14, 7 and 1 day', () => {
     const b = [14, 7, 1].map((d) => view({ currentPeriodEnd: endIn(d) }).banner);

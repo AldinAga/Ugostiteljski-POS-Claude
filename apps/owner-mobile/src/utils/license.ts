@@ -114,6 +114,7 @@ const reasonOf = (s: LicenseStatus): LicenceReason =>
 
 function bannerFor(
   s: LicenseStatus,
+  now: Date,
   days: number | null,
   graceOver: boolean,
   suppressed: boolean,
@@ -164,7 +165,11 @@ function bannerFor(
   if (level === 'd1') {
     return {
       tone: 'critical',
-      title: days === 1 ? 'Licenca ističe sutra' : 'Licenca ističe danas',
+      // days is 1 for anything under 24 h, so the Belgrade date decides between today and tomorrow.
+      title:
+        formatDay(s.currentPeriodEnd) === formatDay(now.toISOString())
+          ? 'Licenca ističe danas'
+          : 'Licenca ističe sutra',
       message: `Obnovite pretplatu odmah da rad restorana ne bi bio prekinut.${note}`,
     };
   }
@@ -260,7 +265,7 @@ export function buildLicenseView(
     ageDays !== null;
   // Only a VALID answer on a trusted phone clock keeps its date and warning while unconfirmed.
   const suppressed = unconfirmed && !(s.state === 'VALID' && !clockBack);
-  const banner = bannerFor(s, days, graceOver, suppressed, unconfirmed);
+  const banner = bannerFor(s, now, days, graceOver, suppressed, unconfirmed);
   const lapsed = banner?.tone === 'expired';
   const active = known && !lapsed && !unconfirmed && s.state !== 'GRACE' && s.state !== 'NONE';
   const end = formatDay(s.currentPeriodEnd);
