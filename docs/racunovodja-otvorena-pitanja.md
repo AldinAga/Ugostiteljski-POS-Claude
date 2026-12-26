@@ -26,3 +26,13 @@ Do vašeg odgovora deo kase ostaje isključen ili nenapisan. Uz svako pitanje do
 14. Sme li se izdati kopija avansnog računa? Zašto pitamo: kopija je ograničena na običnu prodaju i refundaciju.
 15. Jesu li Z i X izveštaji obavezni, dnevno ili periodično? Zašto pitamo: u kasi ih nema.
 16. Kako se postupa sa gotovinom u evrima i koji dokument se izdaje? Zašto pitamo: kasa nema evro.
+
+## 4. Kad je licenca zaključana (dopuna pitanju 4)
+
+Zaključana kasa izdaje fiskalni račun samo za porudžbinu otvorenu pre zaključavanja, plaćenu u celini, za iznos koji se slaže sa porudžbinom. Storno, avans, kopija i nova porudžbina ne prolaze.
+
+17. Gost se vrati sa računom ili je naplaćeno pogrešno dok je licenca zaključana: sme li storno da sačeka obnovu licence, i do kada? Zašto pitamo: danas se storno ne izdaje dok traje zaključavanje, pa račun ostaje na snazi.
+18. Sme li gost da dobije kopiju već izdatog računa dok je licenca zaključana, ili kopija može kasnije? Zašto pitamo: kopija se danas ne izdaje pod zaključavanjem, a ponovna štampa starog računa takođe nije dozvoljena.
+19. Račun za porudžbinu otvorenu pre zaključavanja, ali plaćenu posle njega: da li se fiskalizuje u trenutku plaćanja? Zašto pitamo: tako radimo danas (račun sa datumom plaćanja, ne otvaranja); potvrdite da je to u redu.
+
+Odluka vlasnika, ne računovođe: licenca ima modul „fiskalizacija“, a gateway ga ne proverava pre izdavanja računa; račun se izdaje i kad modul nije u paketu. Polazište je da fiskalizacija ne sme da zavisi od paketa softvera. Do odluke ostaje ovako.
