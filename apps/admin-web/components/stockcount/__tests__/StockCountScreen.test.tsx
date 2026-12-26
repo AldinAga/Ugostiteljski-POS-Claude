@@ -15,16 +15,21 @@ const get = apiClient.get as ReturnType<typeof vi.fn>;
 function setup(
   status: StockCount['status'] = 'draft',
   lines: unknown[] = [],
-  kafaOnHand = '5.000000'
+  kafaOnHand = '5.000000',
+  failing?: 'detail' | 'levels'
 ) {
-  get.mockImplementation(async (url: string) =>
-    url.startsWith('/inventory/stock-counts/')
-      ? { id: 'c1', status, lines }
-      : [
-          { inventoryProductId: 'p1', name: 'Kafa', onHand: kafaOnHand },
-          { inventoryProductId: 'p2', name: 'Čaj', onHand: '2.000000' },
-        ]
-  );
+  const serverError = () => Object.assign(new Error('Internal Server Error'), { status: 500 });
+  get.mockImplementation(async (url: string) => {
+    if (url.startsWith('/inventory/stock-counts/')) {
+      if (failing === 'detail') throw serverError();
+      return { id: 'c1', status, lines };
+    }
+    if (failing === 'levels') throw serverError();
+    return [
+      { inventoryProductId: 'p1', name: 'Kafa', onHand: kafaOnHand },
+      { inventoryProductId: 'p2', name: 'Čaj', onHand: '2.000000' },
+    ];
+  });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
@@ -142,6 +147,22 @@ describe('StockCountScreen', () => {
     expect(screen.getByText(/Status: Nacrt/)).toBeTruthy();
     expect(patch).toHaveBeenCalledTimes(1);
     expect(patch.mock.calls[0][0]).toContain('/start');
+  });
+
+  it('a non-402 failure loading the counted lines warns that the entries may be incomplete', async () => {
+    setup('in_progress', [], '5.000000', 'detail');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/Nije moguće učitati već unete količine popisa/);
+    // The stock list still loads, so counting is not blocked by the warning.
+    expect(await screen.findByLabelText('Izbrojano: Kafa')).toBeTruthy();
+  });
+
+  it('a non-402 failure loading stock levels shows one error and no table', async () => {
+    setup('in_progress', [], '5.000000', 'levels');
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.map((a) => a.textContent)).toEqual(['Nije moguće učitati stanje zaliha.']);
+    expect(screen.queryByLabelText('Izbrojano: Kafa')).toBeNull();
+    expect(screen.queryByText('Nema artikala za prikaz.')).toBeNull();
   });
 
   it('two quick blurs on a draft send one start and both lines', async () => {

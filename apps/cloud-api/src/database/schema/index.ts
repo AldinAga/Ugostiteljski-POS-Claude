@@ -369,6 +369,9 @@ export const employees = pgTable(
     // Null = no wage on file. The labor report must show "unknown", not treat
     // this as a free-of-cost hour — see shift-reporting.service.ts.
     hourlyRateMinor: integer('hourly_rate_minor'),
+    // Set when the PIN, a role or the active flag changes. JwtAuthGuard refuses an access token
+    // issued before it, so a token stolen before a reset cannot outlive the reset. NULL = never.
+    credentialsChangedAt: timestamp('credentials_changed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -398,6 +401,34 @@ export const employeeRoles = pgTable(
   (table) => ({
     pk: uniqueIndex('employee_roles_pk').on(table.employeeId, table.roleId),
     roleIdx: index('employee_roles_role_idx').on(table.roleId),
+  })
+);
+
+// Automation keys (MCP). One row = one key of one restaurant, acting as the employee who made it.
+// Only the SHA-256 of the key is stored; see docs/superpowers/specs/mcp-api-keys-design.md.
+export const mcpApiKeys = pgTable(
+  'mcp_api_keys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    employeeId: uuid('employee_id')
+      .notNull()
+      .references(() => employees.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 100 }).notNull(),
+    keyPrefix: varchar('key_prefix', { length: 8 }).notNull(),
+    keyHash: varchar('key_hash', { length: 64 }).notNull(),
+    scope: varchar('scope', { length: 10 }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    hashIdx: uniqueIndex('mcp_api_keys_hash_idx').on(table.keyHash),
+    tenantIdx: index('mcp_api_keys_tenant_idx').on(table.tenantId, table.createdAt),
+    scopeChk: check('mcp_api_keys_scope_chk', sql`${table.scope} IN ('read', 'write')`),
   })
 );
 

@@ -470,6 +470,20 @@
       "when": 1791400000000,
       "tag": "0066_order_items_kds_list_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1791500000000,
+      "tag": "0067_mcp_api_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1791600000000,
+      "tag": "0068_employee_credentials_changed_at",
+      "breakpoints": true
     }
   ]
 }

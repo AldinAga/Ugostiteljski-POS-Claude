@@ -14,6 +14,7 @@ import {
 import { ApiHeader, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SyncService } from './sync.service';
 import { OrderAdoptionService, type DeviceScope } from './order-adoption.service';
+import { KdsOfflineSyncService } from './kds-offline-sync.service';
 import { AdoptOrderDto, SyncEventDto } from './sync.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
@@ -64,7 +65,8 @@ import {
 export class SyncController {
   constructor(
     private readonly syncService: SyncService,
-    private readonly orderAdoption: OrderAdoptionService
+    private readonly orderAdoption: OrderAdoptionService,
+    private readonly kdsSync: KdsOfflineSyncService
   ) {}
 
   @Post('events')
@@ -105,6 +107,28 @@ export class SyncController {
       // Binds offline order creates to the device's own location (review R1).
       request.locationId
     );
+  }
+
+  // Gateway KDS mirror (design 3.3 point 8). Licence is checked in the service: /sync/* is
+  // @SkipAuth, so LicenceGuard does not see it.
+  @Get('kds/mirror')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(SyncDeviceAuthGuard)
+  @ApiOperation({ summary: 'KDS ogledalo za Site Gateway (device-credential authenticated)' })
+  async kdsMirror(@Req() request: any) {
+    const scope = deviceScope(request);
+    return this.kdsSync.getMirror(scope.tenantId, scope.locationId);
+  }
+
+  @Get('kds/boards')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(SyncDeviceAuthGuard)
+  @ApiOperation({ summary: 'KDS table i Expo za Site Gateway (device-credential authenticated)' })
+  async kdsBoards(@Req() request: any) {
+    const scope = deviceScope(request);
+    return this.kdsSync.getBoards(scope.tenantId, scope.locationId);
   }
 
   // A Site Gateway confirms a bill it holds is still open here (resume, review R-C).

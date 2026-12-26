@@ -56,11 +56,18 @@ export interface CloudProxyOptions {
    * so nothing is forwarded; every call is answered here. Absent means not revoked.
    */
   linkRevoked?: () => boolean;
+  /** Longest wait for the cloud on a GET, HEAD or OPTIONS before a 504. Default 20 s. */
+  cloudReadTimeoutMs?: number;
+  /** Longest wait on a POST, PUT, PATCH or DELETE before a 504. Default 28 s; see DEFAULT_CLOUD_WRITE_TIMEOUT_MS. */
+  cloudWriteTimeoutMs?: number;
   /**
    * The gateway's own kitchen board and bump (api/kds-local-routes.ts). Absent means the kitchen
    * routes go to the cloud like every other `/api/backend/*` call.
    */
-  localKds?: Omit<LocalKdsRouteDeps, 'fetchCloudBoard' | 'forwardCloudBump'> & {
+  localKds?: Omit<
+    LocalKdsRouteDeps,
+    'fetchCloudBoard' | 'forwardCloudBump' | 'fetchCloudStations' | 'forwardCloudRecall'
+  > & {
     /** How long the cloud may take to answer a board request before the local one is served. */
     cloudBoardTimeoutMs?: number;
     /**
@@ -136,6 +143,70 @@ export function judgeOrigin(
   return origin.toLowerCase() === `http://${host.toLowerCase()}` ? 'ok' : 'forbidden';
 }
 
+const TIMEOUT_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'ETIMEDOUT',
+  'FST_REPLY_FROM_TIMEOUT',
+  'FST_REPLY_FROM_GATEWAY_TIMEOUT',
+  'FST_REPLY_FROM_HTTP_REQUEST_TIMEOUT',
+]);
+const RESET_CODES = new Set(['ECONNRESET', 'UND_ERR_SOCKET', 'EPIPE']);
+const UNREACHABLE_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EAI_AGAIN',
+]);
+
+/**
+ * A failure of the connection to the cloud, as opposed to anything the gateway's own code threw.
+ * A request WITH a body (the PIN login is one) is piped to the cloud, and a transport error on that
+ * pipe reaches Fastify's error handler raw instead of reply-from's onError, so both need this.
+ */
+function isUpstreamTransportError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code !== 'string') return false;
+  return (
+    TIMEOUT_CODES.has(code) ||
+    RESET_CODES.has(code) ||
+    UNREACHABLE_CODES.has(code) ||
+    code.startsWith('UND_ERR_') ||
+    code.startsWith('FST_REPLY_FROM_')
+  );
+}
+
+/**
+ * The status for a forward that never got an answer from the cloud. @fastify/reply-from answers 500
+ * for a refused connection, a reset socket and an unreachable network, and a till reads a 500 as
+ * "the cloud broke" (a PIN that failed) instead of "no internet" (work offline). 504 = no answer in
+ * time, 502 = the connection broke, 503 = nothing to connect to (refused, DNS, no route). Exported
+ * so the rule is stated once.
+ */
+export function upstreamFailureStatus(error: unknown): 502 | 503 | 504 {
+  const e = error as { code?: unknown; cause?: { code?: unknown } } | null;
+  for (const code of [e?.cause?.code, e?.code]) {
+    if (typeof code !== 'string') continue;
+    if (TIMEOUT_CODES.has(code)) return 504;
+    if (RESET_CODES.has(code)) return 502;
+  }
+  return 503;
+}
+
+/** Answers a forward that failed in transport. The body names no address and no internal error. */
+function replyUpstreamUnreachable(reply: FastifyReply, { error }: { error: unknown }) {
+  const status = upstreamFailureStatus(error);
+  reply.log.warn?.({ err: error }, 'Forwarded call did not reach the cloud');
+  return reply.status(status).send({
+    error: {
+      code: 'CLOUD_UNREACHABLE',
+      message: 'Veza sa oblakom trenutno ne radi.',
+    },
+  });
+}
+
 function refuseOrigin(reply: FastifyReply) {
   return reply.status(403).send({
     error: {
@@ -153,11 +224,30 @@ export function rewriteSetCookie(cookie: string): string {
     .join('; ');
 }
 
+/**
+ * How long a forwarded call may wait for the cloud before the till is told "no answer" (a 504,
+ * CLOUD_UNREACHABLE). Without a value undici waits five minutes, while the till gives up on its own
+ * after 30 s (pos-web utils/config.ts), so the cashier saw an anonymous client timeout and the
+ * gateway kept a socket and a half-piped request open for minutes.
+ *
+ * Both stay below the till's 30 s, so the structured 504 arrives first. Giving up earlier changes
+ * nothing for the cloud: a request it is already working on is not cancelled by this, a payment can
+ * still be captured after the till was told 504 (the till has the same ambiguity at its own 30 s
+ * today). That is why retries after a 504 must carry the same idempotency key, which pos-web does for
+ * payments and orders (stores/cart.ts, features/payment/usePaymentSummary.ts) and cloud-api enforces
+ * with @Idempotent on payment.capture, cash_shift.close, order.create and order.send. Writes get the
+ * longer limit because a capture or a shift close can legitimately be slow.
+ */
+export const DEFAULT_CLOUD_READ_TIMEOUT_MS = 20_000;
+export const DEFAULT_CLOUD_WRITE_TIMEOUT_MS = 28_000;
+
 export async function registerCloudProxy(
   gateway: FastifyInstance,
   options: CloudProxyOptions
 ): Promise<void> {
   const { cloudApiUrl, deviceId, deviceCredential } = options;
+  const cloudReadTimeoutMs = options.cloudReadTimeoutMs ?? DEFAULT_CLOUD_READ_TIMEOUT_MS;
+  const cloudWriteTimeoutMs = options.cloudWriteTimeoutMs ?? DEFAULT_CLOUD_WRITE_TIMEOUT_MS;
   const allowedHostnames = (options.allowedHostnames ?? []).map((h) => h.trim().toLowerCase());
   const offlineLinkPossible = (): boolean => {
     try {
@@ -199,6 +289,11 @@ export async function registerCloudProxy(
   };
 
   await gateway.register(async (scope) => {
+    scope.setErrorHandler((error, _request, reply) => {
+      if (isUpstreamTransportError(error)) return replyUpstreamUnreachable(reply, { error });
+      // Anything else is not the connection's fault: Fastify's own handler answers it as before.
+      return reply.send(error);
+    });
     scope.addHook('onRequest', async (request, reply) => {
       if (linkRevoked()) {
         // First, before anything else: forwarding would send the dead gateway credential to the
@@ -323,6 +418,24 @@ export async function registerCloudProxy(
             cloudBoardTimeoutMs
           );
         },
+        fetchCloudStations: (request) => {
+          const query = request.url.includes('?')
+            ? request.url.slice(request.url.indexOf('?'))
+            : '';
+          return callCloud(
+            request,
+            `/api/v1/kds/stations${query}`,
+            { method: 'GET' },
+            cloudBoardTimeoutMs
+          );
+        },
+        forwardCloudRecall: (request, itemId, body) =>
+          callCloud(
+            request,
+            `/api/v1/kds/items/${encodeURIComponent(itemId)}/recall`,
+            { method: 'PATCH', body: JSON.stringify(body ?? {}) },
+            cloudBumpTimeoutMs
+          ),
         forwardCloudBump: (request, itemId, body) =>
           callCloud(
             request,
@@ -333,24 +446,35 @@ export async function registerCloudProxy(
       });
     }
 
-    await scope.register(httpProxy, {
-      upstream: cloudApiUrl,
-      prefix: '/api/backend',
-      rewritePrefix: '/api/v1',
-      replyOptions: {
-        rewriteRequestHeaders: (request, headers) => {
-          const forwarded: Record<string, string | string[] | undefined> = { ...headers };
-          for (const name of STRIPPED_CLIENT_HEADERS) delete forwarded[name];
-          return { ...forwarded, ...identityHeaders(request as FastifyRequest) };
+    const forwardTo = (httpMethods: string[], timeout: number) =>
+      scope.register(httpProxy, {
+        upstream: cloudApiUrl,
+        prefix: '/api/backend',
+        rewritePrefix: '/api/v1',
+        httpMethods,
+        replyOptions: {
+          timeout,
+          // reply-from types the reply for any server (http2 too); this gateway's is plain http.
+          onError: (reply, ctx) => void replyUpstreamUnreachable(reply as FastifyReply, ctx),
+          rewriteRequestHeaders: (request, headers) => {
+            const forwarded: Record<string, string | string[] | undefined> = { ...headers };
+            for (const name of STRIPPED_CLIENT_HEADERS) delete forwarded[name];
+            return { ...forwarded, ...identityHeaders(request as FastifyRequest) };
+          },
+          rewriteHeaders: (headers) => {
+            const setCookie = headers['set-cookie'];
+            if (!setCookie) return headers;
+            const list = Array.isArray(setCookie) ? setCookie : [setCookie];
+            return { ...headers, 'set-cookie': list.map(rewriteSetCookie) };
+          },
         },
-        rewriteHeaders: (headers) => {
-          const setCookie = headers['set-cookie'];
-          if (!setCookie) return headers;
-          const list = Array.isArray(setCookie) ? setCookie : [setCookie];
-          return { ...headers, 'set-cookie': list.map(rewriteSetCookie) };
-        },
-      },
-    });
+      });
+
+    // Two registrations of the same proxy that differ in their timeout only: a call the cloud does not
+    // answer in time gets a 504 here (see CloudProxyOptions.cloudReadTimeoutMs) instead of waiting out
+    // undici's five minutes. A method can belong to one of them only, so no route is registered twice.
+    await forwardTo(['GET', 'HEAD', 'OPTIONS'], cloudReadTimeoutMs);
+    await forwardTo(['POST', 'PUT', 'PATCH', 'DELETE'], cloudWriteTimeoutMs);
 
     await scope.register(httpProxy, {
       upstream: cloudApiUrl,

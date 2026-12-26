@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { BUMP_UNKNOWN_NOTICE_MS, QUEUED_BUMP_HOLD_MS, useKDSStore } from '@/stores/kdsStore';
+import {
+  BUMP_UNKNOWN_NOTICE_MS,
+  QUEUED_BUMP_HOLD_MS,
+  RECALL_FAILED_MESSAGE,
+  RECALL_NOT_APPLICABLE_MESSAGE,
+  RECALL_NOTICE_MS,
+  RECALL_UNKNOWN_MESSAGE,
+  useKDSStore,
+} from '@/stores/kdsStore';
 import { clearBoardCaches } from '@/utils/clearBoardCaches';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { boardApi } from '@/api/endpoints';
@@ -440,6 +448,132 @@ describe('504 KDS_BUMP_RESULT_UNKNOWN (sent, no answer from the cloud)', () => {
   });
 });
 
+describe('recall 409 KDS_RECALL_NEEDS_CLOUD (the gateway will not undo a ready item offline)', () => {
+  const needsCloud = {
+    response: { status: 409, data: { statusCode: 409, code: 'KDS_RECALL_NEEDS_CLOUD' } },
+  };
+  const NOTICE = 'Vraćanje stavke radi kad se veza vrati.';
+  const recall = vi.mocked(boardApi.recall);
+
+  beforeEach(() => {
+    recall.mockReset();
+    useKDSStore.setState({ recallNeedsCloudAt: null } as never);
+  });
+
+  it('keeps the item as it is and says so, with no outage, error or lock', async () => {
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'preparing')])));
+    recall.mockRejectedValue(needsCloud);
+
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    const st = useKDSStore.getState();
+    expect(st.recallNeedsCloudAt).not.toBeNull();
+    expect(st.bumpingIds).toEqual([]);
+    expect(st.error).toBeNull();
+    expect(st.readFailed).toBe(false);
+    expect(st.licenceLocked).toBeNull();
+  });
+
+  it('any other recall failure raises no such notice', async () => {
+    recall.mockRejectedValue({ response: { status: 409, data: { code: 'SOMETHING_ELSE' } } });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('a successful recall clears an old notice', async () => {
+    useKDSStore.setState({ recallNeedsCloudAt: 1 } as never);
+    recall.mockResolvedValue({});
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('shows the Serbian notice politely, then lets it go', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(7_000_000);
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'preparing')])));
+    recall.mockRejectedValue(needsCloud);
+    await useKDSStore.getState().recallItem('o1', 'i1');
+
+    const { unmount } = renderStation();
+    const notice = screen.getByText(NOTICE);
+    expect(notice.closest('[aria-live="polite"]')).not.toBeNull();
+    unmount();
+
+    now.mockReturnValue(7_000_000 + RECALL_NOTICE_MS);
+    renderStation();
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+});
+
+describe('recall that fails otherwise (T-025): the cook is told, never left guessing', () => {
+  const recall = vi.mocked(boardApi.recall);
+
+  beforeEach(() => {
+    recall.mockReset();
+    useKDSStore.setState({
+      recallFailedNotice: null,
+      recallNeedsCloudAt: null,
+      boardRefreshSeq: 0,
+    } as never);
+  });
+
+  it('504 KDS_RECALL_RESULT_UNKNOWN: says the result is unknown and asks for one board read', async () => {
+    recall.mockRejectedValue({
+      response: { status: 504, data: { code: 'KDS_RECALL_RESULT_UNKNOWN' } },
+    });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    const st = useKDSStore.getState();
+    expect(st.recallFailedNotice?.text).toBe(RECALL_UNKNOWN_MESSAGE);
+    expect(st.boardRefreshSeq).toBe(1);
+    expect(st.licenceLocked).toBeNull();
+    expect(st.bumpingIds).toEqual([]);
+  });
+
+  it('another 409 (the cloud says no): a plain failure notice', async () => {
+    recall.mockRejectedValue({ response: { status: 409, data: { code: 'SOMETHING_ELSE' } } });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_FAILED_MESSAGE);
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('409 KDS_RECALL_NOT_APPLICABLE: says the cloud never confirmed the item', async () => {
+    recall.mockRejectedValue({
+      response: { status: 409, data: { code: 'KDS_RECALL_NOT_APPLICABLE' } },
+    });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_NOT_APPLICABLE_MESSAGE);
+    expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
+  });
+
+  it('no answer at all: the same plain failure notice', async () => {
+    recall.mockRejectedValue(new Error('Network Error'));
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_FAILED_MESSAGE);
+  });
+
+  it('a licence lock shows the lock, not this notice', async () => {
+    recall.mockRejectedValue({ response: { status: 402, data: { code: 'KDS_LICENCE_LOCKED' } } });
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice).toBeNull();
+  });
+
+  it('a successful recall clears an old notice; the notice is read politely and lets go', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(9_000_000);
+    recall.mockRejectedValue(new Error('Network Error'));
+    await useKDSStore.getState().recallItem('o1', 'i1');
+
+    const { unmount } = renderStation();
+    expect(screen.getByText(RECALL_FAILED_MESSAGE).closest('[aria-live="polite"]')).not.toBeNull();
+    unmount();
+    now.mockReturnValue(9_000_000 + RECALL_NOTICE_MS);
+    const second = renderStation();
+    expect(screen.queryByText(RECALL_FAILED_MESSAGE)).not.toBeInTheDocument();
+    second.unmount();
+
+    recall.mockResolvedValue({});
+    await useKDSStore.getState().recallItem('o1', 'i1');
+    expect(useKDSStore.getState().recallFailedNotice).toBeNull();
+  });
+});
+
 function renderStation() {
   return render(
     <MemoryRouter initialEntries={['/station/st-1']}>
@@ -485,6 +619,69 @@ describe('lokalni broj narudžbe (V2) i neusklađena stavka', () => {
     renderStation();
     expect(screen.getByText('#9')).toBeInTheDocument();
     expect(screen.queryByText(/čeka oblak/)).not.toBeInTheDocument();
+  });
+
+  describe('posle povratka veze (vežba ispada, T-019 i T-023)', () => {
+    const announced = () => {
+      const seen: string[][] = [];
+      const on = (e: Event) =>
+        seen.push(
+          (e as CustomEvent<{ incoming: BoardOrder[] }>).detail.incoming.map((o) => o.orderId)
+        );
+      window.addEventListener('kds:board-changed', on);
+      return { seen, stop: () => window.removeEventListener('kds:board-changed', on) };
+    };
+
+    it('an order already shown as L-3 is not announced again under its cloud number', () => {
+      const local = order('local-3', [item('i1', 'sent'), item('i2', 'sent')], {
+        orderNumber: 'L-3',
+        orderNumberPending: true,
+        localOnly: true,
+      });
+      useKDSStore.getState().setBoard(board(local));
+      const { seen, stop } = announced();
+
+      // The cloud's board: same items, the order now has its own id and number.
+      useKDSStore
+        .getState()
+        .setBoard(
+          board(order('cloud-4', [item('i1', 'sent'), item('i2', 'sent')], { orderNumber: '4' }))
+        );
+      stop();
+      expect(seen.flat()).not.toContain('cloud-4');
+    });
+
+    it('a genuinely new order (new items) is still announced', () => {
+      useKDSStore.getState().setBoard(board(order('o-a', [item('i1', 'sent')])));
+      const { seen, stop } = announced();
+      useKDSStore
+        .getState()
+        .setBoard(board(order('o-a', [item('i1', 'sent')]), order('o-b', [item('i9', 'sent')])));
+      stop();
+      expect(seen.flat()).toEqual(['o-b']);
+    });
+
+    it('a held cancelled item loses "čeka oblak" and the L- number', () => {
+      const held = {
+        ...item('i1', 'sent', {
+          offBoard: true,
+          syncFailed: true,
+          syncFailedReason: 'item_cancelled',
+        }),
+        status: 'cancelled' as const,
+      };
+      useKDSStore
+        .getState()
+        .setBoard(
+          board(
+            order('o-a', [held], { orderNumber: 'L-2', orderNumberPending: true, localOnly: true })
+          )
+        );
+      renderStation();
+      expect(screen.getByText('Jelo i1')).toBeInTheDocument();
+      expect(screen.queryByText(/čeka oblak/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/L-2/)).not.toBeInTheDocument();
+    });
   });
 
   it('marks an item the cloud has not confirmed with text, not only colour', () => {

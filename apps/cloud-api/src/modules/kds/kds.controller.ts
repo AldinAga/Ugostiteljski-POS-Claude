@@ -136,7 +136,8 @@ export class KdsController {
       stationId: query.stationId,
       businessDate: query.businessDate,
       tenantId: this.tenantOf(request),
-      readOnly: request.licence?.state === 'EXPIRED',
+      // An automation key only looks: a board read must not claim SLA alerts or raise notifications.
+      readOnly: request.licence?.state === 'EXPIRED' || request.authMethod === 'mcp',
     });
   }
 

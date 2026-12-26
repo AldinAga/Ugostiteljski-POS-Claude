@@ -2,10 +2,13 @@
 // service host and the pre-flight checks under installer/out/stage, proves the bundled node.exe
 // loads the staged native addon, then compiles installer/gateway.iss with Inno Setup.
 // Mirrors infrastructure/docker/Dockerfile.site-gateway. Every failing step exits 1 with its name.
+// A production build (UGPOS_BUILD_ENV=production) stops without the Central admin address, its root
+// key set and the update public key; only the Setup.exe signature stays a warning until a
+// certificate exists.
 //
 //   UGPOS_CLOUD_API_URL=... UGPOS_ADMIN_WEB_URL=... node installer/build.mjs
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 import {
   copyFileSync,
   cpSync,
@@ -26,7 +29,7 @@ import AdmZip from 'adm-zip';
 // The address rules are shared with configure.js and Setup: one plain-JS file, so this build runs on
 // Node 20 without type stripping (a test asserts the import chain holds no .ts).
 import { checkCentralAdminUrl, parseBuildEnv } from '../src/installer/central-admin-url.js';
-import { holdsPublicTestKey } from '../src/installer/test-trust-root.js';
+import { holdsPublicTestKey, pinText } from '../src/installer/test-trust-root.js';
 
 const SERVICE_EXE = 'UgostiteljskiPOS-Gateway.exe';
 
@@ -62,6 +65,12 @@ export const PREFLIGHT_DIST_FILES = [
   'installer/check-central-admin-url.js',
 ];
 
+/** The key set of admin.ald1n.com (its GET /v1/keys): a public value, read as the text the gateway pins. */
+export const PRODUCTION_ROOT_KEYSET = readFileSync(
+  new URL('./production-root-keyset.json', import.meta.url),
+  'utf8'
+).trim();
+
 function httpUrl(env, name) {
   const value = env[name]?.trim();
   if (!value) throw new Error(`${name} is required`);
@@ -76,22 +85,115 @@ function httpUrl(env, name) {
   return value.replace(/\/+$/, '');
 }
 
+// The rule of the licensing package (its parseUtc), not a looser one: at most 3 decimals on the second,
+// and a date that exists (2026-02-30 is refused, not rolled to 1 March). The gateway applies the same
+// rule in licensing/licence-manager.ts (packageUtc), so a pin passes here only if the till will take it.
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const isIsoUtc = (v) => {
+  if (typeof v !== 'string' || !ISO_UTC.test(v)) return false;
+  const ms = Date.parse(v);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 19) === v.slice(0, 19);
+};
+
+/**
+ * The structural checks of parseRootKeySet (licensing/licence-manager.ts) on a decoded pin, so a pin
+ * the gateway would refuse stops the build instead of the till. Same two shapes: a signed set reads
+ * payload.issued_at and payload.keys, a bare one the top level. Not checked here: the signature (it
+ * needs the SDK) and "issued_at more than 24 h ahead" (that depends on the clock of the day).
+ * @returns {string | null} what is wrong, never a key or key id, or null
+ */
+export function keySetProblem(set) {
+  const signed = set?.payload?.type === 'keyset';
+  const source = signed ? set.payload : set;
+  if (typeof source?.issued_at !== 'string' || !Array.isArray(source?.keys))
+    return 'it has no issued_at and keys';
+  if (!isIsoUtc(source.issued_at)) return 'issued_at is not an ISO UTC time';
+  if (source.keys.length === 0) return 'it has no keys';
+  const ids = new Set();
+  for (const k of source.keys) {
+    if (typeof k?.key_id !== 'string' || typeof k?.public_key !== 'string')
+      return 'a key has no key_id or public_key';
+    if (ids.has(k.key_id)) return 'two keys share a key_id';
+    ids.add(k.key_id);
+    // Canonical base64url of exactly 32 bytes (an Ed25519 public key): 43 characters, no padding. The
+    // SDK's fromBase64Url (0.9.2) refuses text that does not re-encode to itself, e.g. a last character
+    // whose spare bits are not zero, although Buffer reads it as the same bytes.
+    if (!/^[A-Za-z0-9_-]+$/.test(k.public_key)) return 'a public_key is not base64url of 32 bytes';
+    const keyBytes = Buffer.from(k.public_key, 'base64url');
+    if (keyBytes.length !== 32 || keyBytes.toString('base64url') !== k.public_key)
+      return 'a public_key is not canonical base64url of 32 bytes';
+    if (!isIsoUtc(k.active_from)) return 'a key has no valid active_from';
+    if (k.active_until !== null) {
+      if (!isIsoUtc(k.active_until) || Date.parse(k.active_from) > Date.parse(k.active_until))
+        return 'a key has an invalid active_until';
+    }
+  }
+  if (!source.keys.some((k) => k.active_until === null))
+    return 'no key is open (active_until null)';
+  return null;
+}
+
+// The key id rule of installer/signing/keygen.mjs (a test keeps the two equal): keygen cannot be
+// imported, it is a command-line script.
+const UPDATE_KEY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * What the gateway's parseTrustedKeys (update/update-manifest.ts) would do with this value, as a
+ * build-time refusal: entries "keyId:base64Spki" (or a bare base64 key), separated by commas or
+ * whitespace, each an Ed25519 SPKI key. The gateway silently drops a bad entry; the build refuses
+ * the whole value instead, so a typo in a second key cannot ship as "one key fewer".
+ * @returns {string | null} what is wrong, never the key itself, or null
+ */
+export function updateKeyProblem(raw) {
+  const text = String(raw ?? '');
+  // configure.js refuses a line break in a .env value (envLiteral), and the gateway reads the
+  // whole value as one line: a break would pass this build and fail on the till.
+  if (/[\r\n]/.test(text)) return 'it contains a line break';
+  const entries = text.split(/[\s,]+/).filter(Boolean);
+  if (entries.length === 0) return 'it has no key';
+  // The gateway keeps one key per id (a Map): a repeated id, or two bare keys, silently loses one.
+  const seen = new Set();
+  for (const entry of entries) {
+    const sep = entry.indexOf(':');
+    const keyId = sep === -1 ? '*' : entry.slice(0, sep);
+    const keyB64 = sep === -1 ? entry : entry.slice(sep + 1);
+    if (sep !== -1 && !UPDATE_KEY_ID_RE.test(keyId))
+      return 'a key id is not letters, digits and . _ - (no quotes, no NAME= prefix)';
+    if (seen.has(keyId)) return 'two keys share a key id (or there are two bare keys)';
+    seen.add(keyId);
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(keyB64)) return 'an entry is not plain base64';
+    try {
+      const key = createPublicKey({
+        key: Buffer.from(keyB64, 'base64'),
+        format: 'der',
+        type: 'spki',
+      });
+      if (key.asymmetricKeyType !== 'ed25519') return 'an entry is not an Ed25519 key';
+    } catch {
+      return 'an entry is not a base64 SPKI public key';
+    }
+  }
+  return null;
+}
+
 // The gateway reads CENTRAL_ADMIN_ROOT_KEYSET as JSON or base64 of it (config/index.ts); the .env
 // line must be one line, so JSON is base64-encoded and anything that is neither is refused here.
 function rootKeyset(raw) {
-  const value = raw.trim();
-  const parses = (text) => {
-    try {
-      JSON.parse(text);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (parses(value)) return Buffer.from(value).toString('base64');
-  if (/^[A-Za-z0-9+/=\s]+$/.test(value) && parses(Buffer.from(value, 'base64').toString('utf8')))
-    return value.replace(/\s/g, '');
-  throw new Error('UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is neither JSON nor base64 of JSON');
+  // The very decoding the gateway applies (decodePin): JSON, or base64 of it, standard or URL-safe,
+  // with a BOM dropped (PowerShell 5 writes one). What it accepts here, it accepts at start-up.
+  const text = pinText(raw);
+  let problem;
+  try {
+    problem = keySetProblem(JSON.parse(text));
+  } catch {
+    throw new Error('UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is neither JSON nor base64 of JSON');
+  }
+  // A key set the gateway will accept, not just JSON: `{}`, `null` or a key of the wrong length
+  // parse fine and would ship a gateway that locks itself (root_keyset_invalid) on first start.
+  if (problem)
+    throw new Error(`UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is not a usable key set: ${problem}`);
+  // One line of standard base64 into the .env, whatever form the pin came in.
+  return Buffer.from(text).toString('base64');
 }
 
 /**
@@ -115,12 +217,14 @@ export function readInputs(env) {
     throw new Error(`UGPOS_BUILD_ENV must be "production" or "staging": ${rawBuildEnv}`);
   }
   const production = buildEnv === 'production';
+  let centralAdminIsDefaultHost = false;
 
   if (env.UGPOS_CENTRAL_ADMIN_URL?.trim()) {
     const checked = checkCentralAdminUrl(env.UGPOS_CENTRAL_ADMIN_URL, buildEnv);
     if (!checked.ok)
       throw new Error(`UGPOS_CENTRAL_ADMIN_URL ${checked.problem}: ${env.UGPOS_CENTRAL_ADMIN_URL}`);
     defaults.CENTRAL_ADMIN_URL = checked.url;
+    centralAdminIsDefaultHost = !checked.foreign;
   } else if (production) {
     throw new Error('UGPOS_CENTRAL_ADMIN_URL is required in a production build');
   }
@@ -134,8 +238,22 @@ export function readInputs(env) {
         'Centralni admin this build talks to (GET /v1/keys)'
     );
   }
-  if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim())
+  if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim()) {
     defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET);
+  } else if (production && defaults.CENTRAL_ADMIN_URL && centralAdminIsDefaultHost) {
+    // The first production root (go-live step 10), public data from GET /v1/keys. Only for the default
+    // production host: a build for another parent must pin that parent's own key set, and a staging
+    // build never gets this one, so staging cannot be mistaken for production or the reverse.
+    defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(PRODUCTION_ROOT_KEYSET);
+  }
+  // A production till without the licence trust root would install locked. Staging builds may go
+  // without (they only get the warning below), a production build may not.
+  if (production && !defaults.CENTRAL_ADMIN_ROOT_KEYSET) {
+    throw new Error(
+      'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is required in a production build for this address: ' +
+        'pin the key set of the Centralni admin it talks to (GET /v1/keys)'
+    );
+  }
   if (!defaults.CENTRAL_ADMIN_URL) {
     missing.push(
       'UGPOS_CENTRAL_ADMIN_URL: nije zadat; gateway radi zaključan bez potpune konfiguracije Centralnog admina'
@@ -145,6 +263,20 @@ export function readInputs(env) {
     missing.push(
       'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: nije zadat; bez ključa Centralnog admina gateway radi zaključan'
     );
+  }
+  // The update key decides which updates a till installs. Without it a production gateway never
+  // updates (the worker does not start); with a key it cannot read, the same. Both stop a production
+  // build, a staging one only gets the warning below. Names the variable, never the key.
+  const updateKey = env.UGPOS_UPDATE_TRUSTED_PUBLIC_KEY?.trim();
+  if (production) {
+    if (!updateKey) {
+      throw new Error(
+        'UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is required in a production build: the public key ' +
+          'the update manifests are signed with (installer/signing/keygen.mjs)'
+      );
+    }
+    const problem = updateKeyProblem(updateKey);
+    if (problem) throw new Error(`UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is not usable: ${problem}`);
   }
   for (const key of ['EMPLOYEE_ASSERTION_PUBLIC_KEY', 'UPDATE_TRUSTED_PUBLIC_KEY']) {
     const value = env[`UGPOS_${key}`]?.trim();

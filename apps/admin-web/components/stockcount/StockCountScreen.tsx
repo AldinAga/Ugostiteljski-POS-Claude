@@ -11,6 +11,7 @@ import {
   useStockLevels,
 } from '@/hooks';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { isLicenceError, licenceErrorText } from '@/lib/licenceError';
 import { formatQuantity } from '@/lib/money';
 import {
   countVariance,
@@ -56,6 +57,8 @@ export default function StockCountScreen({
   const levels = useStockLevels(tenantId, { warehouseId: count.warehouseId, activeOnly: true });
   // The list row can be stale; the detail carries the counted lines (only counted products).
   const detail = useStockCount(tenantId, count.id);
+  const licenceRead = [detail, levels].find((q) => q.isError && isLicenceError(q.error));
+  const licenceReadText = licenceRead ? licenceErrorText(licenceRead.error, null) : null;
   const start = useStartStockCount();
   const startedRef = useRef(false);
   const startingRef = useRef<Promise<void> | null>(null);
@@ -202,7 +205,9 @@ export default function StockCountScreen({
         </button>
       </div>
 
-      {error && (
+      {/* One licence message for the whole screen: two refused reads and a refused write say the same thing. */}
+      {licenceRead && <QueryErrorNotice error={licenceRead.error}>{null}</QueryErrorNotice>}
+      {error && error !== licenceReadText && (
         <p
           role="alert"
           className="rounded border border-red-500 px-3 py-2 text-red-700 dark:text-red-300"
@@ -210,15 +215,13 @@ export default function StockCountScreen({
           {error}
         </p>
       )}
-      {detail.isError && (
-        <QueryErrorNotice error={detail.error}>
-          <p
-            role="alert"
-            className="rounded border border-red-500 px-3 py-2 text-red-700 dark:text-red-300"
-          >
-            Nije moguće učitati već unete količine popisa. Prikazani unosi možda nisu potpuni.
-          </p>
-        </QueryErrorNotice>
+      {detail.isError && !isLicenceError(detail.error) && (
+        <p
+          role="alert"
+          className="rounded border border-red-500 px-3 py-2 text-red-700 dark:text-red-300"
+        >
+          Nije moguće učitati već unete količine popisa. Prikazani unosi možda nisu potpuni.
+        </p>
       )}
       {mismatched.length > 0 && (
         <p
@@ -245,11 +248,11 @@ export default function StockCountScreen({
           Učitavanje…
         </p>
       ) : levels.isError ? (
-        <QueryErrorNotice error={levels.error}>
+        isLicenceError(levels.error) ? null : (
           <p role="alert" className="text-red-700 dark:text-red-300">
             Nije moguće učitati stanje zaliha.
           </p>
-        </QueryErrorNotice>
+        )
       ) : items.length === 0 ? (
         <p className="text-gray-600 dark:text-gray-300">Nema artikala za prikaz.</p>
       ) : (

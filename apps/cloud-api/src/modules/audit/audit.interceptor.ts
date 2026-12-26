@@ -62,6 +62,7 @@ export class AuditInterceptor implements NestInterceptor {
             correlationId,
             requestId,
             after: result,
+            metadata: request.auditMetadata,
             ipAddress,
             userAgent,
           });

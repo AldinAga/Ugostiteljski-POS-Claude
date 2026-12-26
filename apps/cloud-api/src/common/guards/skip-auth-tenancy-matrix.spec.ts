@@ -40,6 +40,8 @@ describe('@SkipAuth without @SkipTenancy route matrix', () => {
     ['POST /devices/pairing-codes/redeem', DeviceController, 'redeemPairingCode'],
     ['GET /devices/trust-keys', DeviceController, 'trustKeys'],
     ['POST /sync/events', SyncController, 'ingestEvent'],
+    ['GET /sync/kds/mirror', SyncController, 'kdsMirror'],
+    ['GET /sync/kds/boards', SyncController, 'kdsBoards'],
   ] as const;
 
   it.each(routes)('%s skips both global guards after the reorder', async (_name, type, method) => {

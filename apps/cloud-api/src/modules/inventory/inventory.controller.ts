@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Put, Patch, Delete, Param, Body, Query, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { InventoryService } from './inventory.service';
 import {
@@ -28,6 +29,7 @@ import {
 // override it with 'procurement' per handler (procurement depends on inventory, so a
 // procurement route still needs both on the licence).
 @RequireModule('inventory')
+@AllowApiKey()
 @Controller('inventory')
 export class InventoryController {
   constructor(private readonly inventoryService: InventoryService) {}

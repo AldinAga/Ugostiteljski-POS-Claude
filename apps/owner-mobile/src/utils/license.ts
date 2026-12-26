@@ -59,13 +59,33 @@ export function warningLevel(days: number | null): WarningLevel {
   return 'none';
 }
 
-/** dd.mm.gggg. in UTC, so the date does not depend on the phone's time zone. */
+/** 01:00 UTC on the last Sunday of the month: when EU summer time starts (March) and ends (October). */
+function lastSundayAt01Utc(year: number, month: number): number {
+  const lastDay = new Date(Date.UTC(year, month + 1, 0));
+  return Date.UTC(year, month, lastDay.getUTCDate() - lastDay.getUTCDay(), 1);
+}
+
+/**
+ * Europe/Belgrade's offset from UTC in ms: +1 h in winter, +2 h from the last Sunday of March to
+ * the last Sunday of October. Worked out by hand because Hermes may lack the ICU data for
+ * `timeZone` (see freshness.ts); the licence is the shop's, so its dates follow the shop's day.
+ */
+function belgradeOffsetMs(at: Date): number {
+  const t = at.getTime();
+  const year = at.getUTCFullYear();
+  const summer = t >= lastSundayAt01Utc(year, 2) && t < lastSundayAt01Utc(year, 9);
+  return (summer ? 2 : 1) * 3_600_000;
+}
+
+/** dd.mm.gggg. in Europe/Belgrade, whatever time zone the phone is set to. */
 export function formatDay(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
+  // Shift to Belgrade wall-clock time, then read it with the UTC getters.
+  const local = new Date(d.getTime() + belgradeOffsetMs(d));
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}.`;
+  return `${p(local.getUTCDate())}.${p(local.getUTCMonth() + 1)}.${local.getUTCFullYear()}.`;
 }
 
 export type BannerTone = 'notice' | 'urgent' | 'critical' | 'expired';
@@ -96,9 +116,10 @@ function bannerFor(
   s: LicenseStatus,
   days: number | null,
   graceOver: boolean,
+  suppressed: boolean,
   unconfirmed: boolean
 ): LicenseBanner | null {
-  if (!isKnownState(s.state) || unconfirmed) return null;
+  if (!isKnownState(s.state) || suppressed) return null;
   const expired: LicenseBanner = {
     tone: 'expired',
     // The server sends EXPIRED for suspended too (docs/owner-mobile-license-backend-needs.md), so no "istekla".
@@ -138,17 +159,19 @@ function bannerFor(
   // The server is the source of truth: a VALID state with a past date (phone clock, lag) is not
   // turned into "expired" here. The date only drives the "expires in N days" warning.
   if (level === 'expired' || level === 'none' || days === null) return null;
+  // A cached VALID keeps its warning, marked as unconfirmed data (never green).
+  const note = unconfirmed ? ' Podatak nije potvrđen sa servera.' : '';
   if (level === 'd1') {
     return {
       tone: 'critical',
       title: days === 1 ? 'Licenca ističe sutra' : 'Licenca ističe danas',
-      message: 'Obnovite pretplatu odmah da rad restorana ne bi bio prekinut.',
+      message: `Obnovite pretplatu odmah da rad restorana ne bi bio prekinut.${note}`,
     };
   }
   return {
     tone: level === 'd7' ? 'urgent' : 'notice',
     title: `Licenca ističe za ${days} ${dayWord(days)}`,
-    message: level === 'd7' ? 'Obnovite pretplatu ove sedmice.' : 'Planirajte obnovu pretplate.',
+    message: `${level === 'd7' ? 'Obnovite pretplatu ove sedmice.' : 'Planirajte obnovu pretplate.'}${note}`,
   };
 }
 
@@ -174,11 +197,14 @@ function expiryTextFor(
   known: boolean,
   end: string | null,
   days: number | null,
-  unconfirmed: boolean
+  unconfirmed: boolean,
+  suppressed: boolean
 ): string {
-  if (!known || unconfirmed) return '';
+  if (!known || suppressed) return '';
   if (s.state === 'VALID') {
     if (!end) return 'Datum isteka nije poznat';
+    // Cached: the date is shown as last known data, never as confirmed.
+    if (unconfirmed) return days !== null && days <= 0 ? '' : `Važi do ${end} (nepotvrđeno)`;
     // Online and valid but the date is past (phone clock, lag): do not print a past "valid until".
     return days !== null && days <= 0
       ? 'Licenca je aktivna, datum isteka nije potvrđen'
@@ -232,7 +258,9 @@ export function buildLicenseView(
     modulesOk &&
     dateOk &&
     ageDays !== null;
-  const banner = bannerFor(s, days, graceOver, unconfirmed);
+  // Only a VALID answer on a trusted phone clock keeps its date and warning while unconfirmed.
+  const suppressed = unconfirmed && !(s.state === 'VALID' && !clockBack);
+  const banner = bannerFor(s, days, graceOver, suppressed, unconfirmed);
   const lapsed = banner?.tone === 'expired';
   const active = known && !lapsed && !unconfirmed && s.state !== 'GRACE' && s.state !== 'NONE';
   const end = formatDay(s.currentPeriodEnd);
@@ -256,7 +284,7 @@ export function buildLicenseView(
                 : 'Licenca je aktivna',
     active,
     unconfirmed,
-    expiryText: expiryTextFor(s, known, end, days, unconfirmed),
+    expiryText: expiryTextFor(s, known, end, days, unconfirmed, suppressed),
     banner,
     // Array.isArray: the wire is not trusted, a string would crash the screen's map().
     modules:

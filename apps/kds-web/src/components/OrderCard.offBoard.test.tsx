@@ -106,6 +106,7 @@ describe('held (offBoard) item on the card', () => {
 
   it.each([
     ['item_cancelled', 'Stavka je otkazana u oblaku'],
+    ['item_cancelled_at_till', 'Stavka je otkazana na kasi'],
     ['transition_not_allowed', 'Stavka je otkazana ili je narudžba zatvorena'],
     ['order_not_found', 'Oblak ne poznaje ovu narudžbu'],
     ['no_kitchen_ticket', 'Oblak nema kuhinjski nalog'],

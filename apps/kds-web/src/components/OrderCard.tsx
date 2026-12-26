@@ -47,6 +47,8 @@ export function syncFailedText(reason: string | null | undefined, offBoard = fal
     // The gateway's fixed codes for a held item (#442); the cloud's "ignored" covers a cancelled
     // item and a closed order alike, so transition_not_allowed cannot say more than that.
     if (r === 'item_cancelled') return 'Stavka je otkazana u oblaku';
+    // Voided at the till on the gateway, with the cloud possibly unreachable.
+    if (r === 'item_cancelled_at_till') return 'Stavka je otkazana na kasi';
     if (r === 'transition_not_allowed') return 'Stavka je otkazana ili je narudžba zatvorena';
     if (r === 'order_not_found') return 'Oblak ne poznaje ovu narudžbu';
     if (r === 'no_kitchen_ticket') return 'Oblak nema kuhinjski nalog';
@@ -297,7 +299,11 @@ export const OrderCard = memo(
       >
         <header className={styles.header}>
           <div className={styles.headerLeft}>
-            {order.orderNumberPending ? (
+            {heldOnly && order.orderNumberPending ? (
+              // Only cancelled items left: no work waits for the cloud, so the gateway's stale local
+              // number and "čeka oblak" are not shown; the cloud number is not known here.
+              <span className={styles.orderNumber}>Otkazano</span>
+            ) : order.orderNumberPending ? (
               // Local number until the cloud's arrives; the card is keyed by orderId, so the swap
               // changes this text in place.
               <span className={styles.orderNumber}>

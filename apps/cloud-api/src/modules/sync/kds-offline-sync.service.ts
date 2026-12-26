@@ -8,9 +8,10 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { KdsService } from '../kds/kds.service';
+import { getStationSlaThresholds } from '../kds/kds-sla.util';
 import { LicenceStateService } from '../licence/licence-state.service';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,6 +54,109 @@ export class KdsOfflineSyncService {
     @Optional() private readonly licence?: LicenceStateService
   ) {}
 
+  /**
+   * Licence gate shared by the bump and the two mirror reads (same 402 bodies as LicenceGuard):
+   * no licence or a blocked one (suspended/revoked/cancelled) holds; a genuine expiry still reads.
+   * Returns true under a genuine expiry.
+   */
+  private async assertReadable(tenantId: string): Promise<boolean> {
+    if (!this.licence) return false;
+    const licence = await this.licence.getForTenant(tenantId);
+    if (licence.state === 'NONE') {
+      throw new HttpException(
+        { statusCode: 402, message: 'Nema aktivne licence.', code: 'no_entitlement' },
+        HttpStatus.PAYMENT_REQUIRED
+      );
+    }
+    if (licence.state === 'EXPIRED' && licence.reason !== 'expired') {
+      throw new HttpException(
+        {
+          statusCode: 402,
+          message: 'Licenca je blokirana.',
+          code: 'licence_blocked',
+          reason: licence.reason ?? 'unknown',
+        },
+        HttpStatus.PAYMENT_REQUIRED
+      );
+    }
+    return licence.state === 'EXPIRED';
+  }
+
+  /** Stations, tables, areas and product routing of the device's location (gateway mirror). */
+  async getMirror(tenantId: string, locationId: string) {
+    await this.assertReadable(tenantId);
+    const stations = await this.kds.listStations(locationId, tenantId);
+    const areaRows = await this.db
+      .select({ id: schema.areas.id, name: schema.areas.name })
+      .from(schema.areas)
+      .innerJoin(schema.locations, eq(schema.areas.locationId, schema.locations.id))
+      .where(
+        and(
+          eq(schema.areas.locationId, locationId),
+          eq(schema.locations.tenantId, tenantId),
+          eq(schema.areas.isActive, true)
+        )
+      );
+    const tableRows = await this.db
+      .select({
+        id: schema.tables.id,
+        name: schema.tables.name,
+        number: schema.tables.number,
+        areaId: schema.tables.areaId,
+      })
+      .from(schema.tables)
+      .innerJoin(schema.areas, eq(schema.tables.areaId, schema.areas.id))
+      .innerJoin(schema.locations, eq(schema.areas.locationId, schema.locations.id))
+      .where(
+        and(
+          eq(schema.areas.locationId, locationId),
+          eq(schema.locations.tenantId, tenantId),
+          eq(schema.tables.isActive, true)
+        )
+      );
+    const routing = await this.db
+      .select({ productId: schema.products.id, kitchenStation: schema.products.kitchenStation })
+      .from(schema.products)
+      .where(
+        and(eq(schema.products.tenantId, tenantId), isNotNull(schema.products.kitchenStation))
+      );
+    return {
+      fetchedAt: new Date().toISOString(),
+      stations: stations.map((s: any) => {
+        const t = getStationSlaThresholds(s);
+        return {
+          id: s.id,
+          code: s.code,
+          name: s.name,
+          isActive: s.isActive,
+          displayOrder: s.displayOrder,
+          slaWarningSeconds: t.warningSeconds,
+          slaCriticalSeconds: t.criticalSeconds,
+        };
+      }),
+      tables: tableRows,
+      areas: areaRows,
+      productRouting: routing,
+    };
+  }
+
+  /** Every active station's board plus Expo, read-only (no SLA alarm is claimed). */
+  async getBoards(tenantId: string, locationId: string) {
+    await this.assertReadable(tenantId);
+    const stations = await this.kds.listStations(locationId, tenantId);
+    const boards: Record<string, unknown> = {};
+    for (const s of stations) {
+      boards[s.id] = await this.kds.getBoard({
+        locationId,
+        stationId: s.id,
+        tenantId,
+        readOnly: true,
+      });
+    }
+    const expo = await this.kds.getExpo({ locationId, tenantId });
+    return { fetchedAt: new Date().toISOString(), boards, expo };
+  }
+
   async applyBump(
     tenantId: string,
     deviceLocationId: string,
@@ -88,28 +192,7 @@ export class KdsOfflineSyncService {
     // A held event (blocked licence, no licence) answers HTTP 402 and writes nothing, so the
     // gateway keeps it queued and resends it when the licence is back (contract r3, point 7).
     // A genuine expiry still applies, as PATCH /kds/items/:id/bump does after #302.
-    let expired = false;
-    if (this.licence) {
-      const licence = await this.licence.getForTenant(tenantId);
-      expired = licence.state === 'EXPIRED';
-      if (licence.state === 'NONE') {
-        throw new HttpException(
-          { statusCode: 402, message: 'Nema aktivne licence.', code: 'no_entitlement' },
-          HttpStatus.PAYMENT_REQUIRED
-        );
-      }
-      if (licence.state === 'EXPIRED' && licence.reason !== 'expired') {
-        throw new HttpException(
-          {
-            statusCode: 402,
-            message: 'Licenca je blokirana.',
-            code: 'licence_blocked',
-            reason: licence.reason ?? 'unknown',
-          },
-          HttpStatus.PAYMENT_REQUIRED
-        );
-      }
-    }
+    const expired = await this.assertReadable(tenantId);
 
     const notFound: KdsBumpOutcome = {
       status: 'rejected',

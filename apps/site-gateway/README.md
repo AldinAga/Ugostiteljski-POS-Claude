@@ -138,6 +138,12 @@ an error naming `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET`, in a staging build as well, a
 APP_ENV `production` (or `FISCAL_PRODUCTION=1`) refuses to start with it, naming `CENTRAL_ADMIN_ROOT_KEYSET`.
 A pin the gateway cannot read is not a start-up error: it stays running and locked with `root_keyset_invalid`.
 
+A production build for `https://admin.ald1n.com` that gets no `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET` pins the
+first production root (`installer/production-root-keyset.json`, the public output of `GET /v1/keys`). A
+pin passed explicitly wins, a production build for any other address must bring its own (the build stops
+without one), and a staging build never gets this one and only warns. A pin
+that is not a key set with at least one key (`{}`, `null`, `[]`) stops every build.
+
 The pin is its own root of trust. The signature proves the paste is intact, not that it is
 authentic: whoever writes the pin decides which licences this gateway accepts. The operator
 therefore checks the fingerprint (the `issued_at` and key ids from the start log) against
@@ -397,16 +403,25 @@ also picks up the parent's `node_modules/@types`. The first build takes about
 6 minutes (it installs the production dependencies into a scratch workspace,
 `installer/out/ws`, and later builds reuse that cache).
 
-| Variable                              | Required | Becomes                                 |
-| ------------------------------------- | -------- | --------------------------------------- |
-| `UGPOS_CLOUD_API_URL`                 | yes      | `CLOUD_API_URL`, pre-flight cloud check |
-| `UGPOS_ADMIN_WEB_URL`                 | yes      | "Otvori Upravljanje lokalom" button     |
-| `UGPOS_CENTRAL_ADMIN_URL`             | no       | `CENTRAL_ADMIN_URL`                     |
-| `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET`     | no       | `CENTRAL_ADMIN_ROOT_KEYSET` (base64)    |
-| `UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` | no       | `EMPLOYEE_ASSERTION_PUBLIC_KEY`         |
-| `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | no       | `UPDATE_TRUSTED_PUBLIC_KEY`             |
-| `UGPOS_SIGN_COMMAND`                  | no       | Authenticode signing (see below)        |
-| `UGPOS_BUILD_ENV`                     | yes      | `production` or `staging`, no default   |
+| Variable                              | Required   | Becomes                                                           |
+| ------------------------------------- | ---------- | ----------------------------------------------------------------- |
+| `UGPOS_CLOUD_API_URL`                 | yes        | `CLOUD_API_URL`, pre-flight cloud check                           |
+| `UGPOS_ADMIN_WEB_URL`                 | yes        | "Otvori Upravljanje lokalom" button                               |
+| `UGPOS_CENTRAL_ADMIN_URL`             | production | `CENTRAL_ADMIN_URL`                                               |
+| `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET`     | production | `CENTRAL_ADMIN_ROOT_KEYSET` (base64); default for admin.ald1n.com |
+| `UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` | no         | `EMPLOYEE_ASSERTION_PUBLIC_KEY`                                   |
+| `UGPOS_UPDATE_TRUSTED_PUBLIC_KEY`     | production | `UPDATE_TRUSTED_PUBLIC_KEY` (Ed25519, see below)                  |
+| `UGPOS_SIGN_COMMAND`                  | no         | Authenticode signing (see below)                                  |
+| `UGPOS_BUILD_ENV`                     | yes        | `production` or `staging`, no default                             |
+
+A `production` build stops, before it builds anything, without the Central admin address, its root key
+set (the default for `admin.ald1n.com`) and the update public key. Only the Setup.exe signature stays a
+warning (`UGPOS_SIGN_COMMAND`) until a certificate exists. The update key is the public key the update
+manifests are signed with (`installer/signing/keygen.mjs`): `keyId:base64Spki` entries or a bare key,
+separated by commas or spaces, every entry an Ed25519 SPKI key. The gateway drops an unusable entry
+silently; the build refuses the whole value instead, naming the variable and never printing the key.
+`UGPOS_EMPLOYEE_ASSERTION_PUBLIC_KEY` is still only reported as missing. A `staging` build keeps the
+warnings.
 
 `UGPOS_BUILD_ENV` must be set to exactly `production` or `staging`; the build fails otherwise (an
 unset or mistyped value never means staging). It is written to `installer-defaults.json` as
@@ -530,10 +545,20 @@ silent uninstall can reach is a `SuppressibleMsgBox` with the default answer OK 
 4); the Yes/No and wizard-button boxes are never reached silently. This was read from the Inno Setup
 documentation (command line, `NextButtonClick`, `SuppressibleMsgBox`), not run.
 
-Without one of the two required values the build refuses to start. Missing
-optional values are listed in the first build step ("inputs and toolchain
-cache"), each with a `!` prefix. Without the root keyset the
-gateway installs and runs, but stays hard-locked (see "Licence" above) until
+Without one of the two required values the build refuses to start. A production
+build also refuses to start without the root keyset: for admin.ald1n.com it is
+pinned by default, for any other address `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET` must be
+given. The build reads the pin the way the gateway does (JSON, or base64 of it with
+either alphabet and an optional BOM) and checks its structure: `issued_at` and
+`active_from`/`active_until` as UTC times, unique `key_id`, `public_key` as
+canonical base64url of 32 bytes, at least one open key. Any pin that fails stops
+every build, staging too, and the `.env` always gets it as standard base64. It does
+NOT check the signature of a signed set, nor that `issued_at` is not more than 24 h
+ahead (that depends on the clock when the gateway starts), so a pin can pass the
+build and still lock the gateway (`root_keyset_invalid`). Other missing optional
+values, and the root keyset in a staging build, are listed in the first build step
+("inputs and toolchain cache"), each with a `!` prefix. A gateway installed without
+the root keyset runs, but stays hard-locked (see "Licence" above) until
 `CENTRAL_ADMIN_ROOT_KEYSET` is added to `.env` and the service is restarted.
 `CENTRAL_ADMIN_ALLOW_INSECURE` is never written by the build or the installer.
 

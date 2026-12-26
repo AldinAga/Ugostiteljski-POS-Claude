@@ -344,6 +344,126 @@ export function forgetCloudBoard(
   })();
 }
 
+/** A cached station list not refreshed for this long is not served (same bound as the board copy). */
+export const STATIONS_MAX_AGE_HOURS = MIRROR_MAX_AGE_HOURS;
+/** Cap on one station answer, so a broken answer cannot grow the table without bound. */
+export const MAX_STATIONS = 200;
+
+/** A station as kds-web reads it (KDSStation); anything else the cloud sent is dropped. */
+export interface CachedStation {
+  id: string;
+  tenantId: string;
+  locationId: string;
+  code: string;
+  name: string;
+  displayOrder: number;
+  settings: Record<string, unknown>;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function stationOf(v: unknown): CachedStation | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const s = v as Record<string, unknown>;
+  const id = str(s.id);
+  const code = str(s.code);
+  if (!id || !code) return null;
+  const settings =
+    s.settings && typeof s.settings === 'object' && !Array.isArray(s.settings)
+      ? (s.settings as Record<string, unknown>)
+      : {};
+  return {
+    id,
+    tenantId: str(s.tenantId) ?? '',
+    locationId: str(s.locationId) ?? '',
+    code,
+    name: str(s.name) ?? code,
+    displayOrder: int(s.displayOrder) ?? 0,
+    settings,
+    isActive: s.isActive !== false,
+    createdAt: str(s.createdAt) ?? '',
+    updatedAt: str(s.updatedAt) ?? '',
+  };
+}
+
+/**
+ * Stores the cloud's answer to GET /kds/stations for one tenant, location and includeInactive flag.
+ * Returns false (and writes nothing) when the body is not an array of stations; the previous copy
+ * and its time stay, because an old time is the honest "not live since". A throw means "the cache
+ * is unavailable" and never fails the request the screen is waiting for.
+ */
+export function writeCloudStations(
+  db: Database.Database,
+  scope: MirrorScope,
+  includeInactive: boolean,
+  body: string,
+  nowIso: string
+): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(parsed) || parsed.length > MAX_STATIONS) return false;
+  const stations: CachedStation[] = [];
+  for (const raw of parsed) {
+    const station = stationOf(raw);
+    if (!station) return false;
+    stations.push(station);
+  }
+  db.prepare(
+    `INSERT INTO kds_cloud_mirror_stations
+       (tenant_id, location_id, include_inactive, stations_json, last_synced_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (tenant_id, location_id, include_inactive)
+     DO UPDATE SET stations_json = excluded.stations_json, last_synced_at = excluded.last_synced_at`
+  ).run(
+    scope.tenantId,
+    scope.locationId,
+    includeInactive ? '1' : '0',
+    JSON.stringify(stations),
+    nowIso
+  );
+  return true;
+}
+
+/** The cached station list, or null when there is none or it is older than STATIONS_MAX_AGE_HOURS. */
+export function readCloudStations(
+  db: Database.Database,
+  scope: MirrorScope,
+  includeInactive: boolean,
+  nowIso: string
+): { stations: CachedStation[]; lastSyncedAt: string } | null {
+  const row = db
+    .prepare(
+      `SELECT stations_json, last_synced_at FROM kds_cloud_mirror_stations
+       WHERE tenant_id = ? AND location_id = ? AND include_inactive = ?`
+    )
+    .get(scope.tenantId, scope.locationId, includeInactive ? '1' : '0') as
+    { stations_json: string; last_synced_at: string } | undefined;
+  if (!row) return null;
+  const oldest = new Date(Date.parse(nowIso) - STATIONS_MAX_AGE_HOURS * 3_600_000).toISOString();
+  if (row.last_synced_at < oldest) return null;
+  try {
+    return {
+      stations: JSON.parse(row.stations_json) as CachedStation[],
+      lastSyncedAt: row.last_synced_at,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The cloud refused this terminal: its station lists must not outlive that. */
+export function forgetCloudStations(db: Database.Database, scope: MirrorScope): void {
+  db.prepare(`DELETE FROM kds_cloud_mirror_stations WHERE tenant_id = ? AND location_id = ?`).run(
+    scope.tenantId,
+    scope.locationId
+  );
+}
+
 /** Bounded cleanup, run inside every write. Exported for the tests that prove each bound. */
 export function pruneMirror(db: Database.Database, scope: MirrorScope, nowIso: string): void {
   const nowMs = Date.parse(nowIso);
@@ -468,6 +588,70 @@ export function readMirror(
     }
   }
   return { lastSyncedAt: state.last_synced_at, items };
+}
+
+/**
+ * What the cloud board last showed of one item, from any station's copy (the freshest sent_at wins):
+ * its kitchen station, status and times. Null = no screen has ever shown it to this gateway. Used when
+ * the till voids an item the gateway holds no kitchen row for (a cloud or QR order taken over).
+ */
+export function findMirrorItem(
+  db: Database.Database,
+  scope: MirrorScope,
+  itemId: string
+): {
+  station: string | null;
+  status: MirrorItemStatus;
+  sentAt: string;
+  readyAt: string | null;
+} | null {
+  const row = db
+    .prepare(
+      // Freshest COPY first (when it was taken), not the latest sent_at: two screens copy the same
+      // item at different times, and the older copy can carry the later sent_at.
+      `SELECT i.status, i.sent_at, i.ready_at, json_extract(i.item_json, '$.kitchenStation') AS station
+       FROM kds_cloud_mirror_items i
+       LEFT JOIN kds_cloud_mirror_state s
+         ON s.tenant_id = i.tenant_id AND s.location_id = i.location_id
+        AND s.station_key = i.station_key
+       WHERE i.tenant_id = ? AND i.location_id = ? AND i.item_id = ?
+       ORDER BY s.last_synced_at DESC, i.sent_at DESC LIMIT 1`
+    )
+    .get(scope.tenantId, scope.locationId, itemId) as
+    | { status: MirrorItemStatus; sent_at: string; ready_at: string | null; station: string | null }
+    | undefined;
+  return row
+    ? {
+        station: typeof row.station === 'string' && row.station ? row.station : null,
+        status: row.status,
+        sentAt: row.sent_at,
+        readyAt: row.ready_at,
+      }
+    : null;
+}
+
+/** The order card header the cloud board last showed (number, table, type ...), or null. */
+export function findMirrorOrder(
+  db: Database.Database,
+  scope: MirrorScope,
+  orderId: string
+): Record<string, any> | null {
+  const row = db
+    .prepare(
+      `SELECT o.order_json FROM kds_cloud_mirror_orders o
+       LEFT JOIN kds_cloud_mirror_state s
+         ON s.tenant_id = o.tenant_id AND s.location_id = o.location_id
+        AND s.station_key = o.station_key
+       WHERE o.tenant_id = ? AND o.location_id = ? AND o.order_id = ?
+       ORDER BY s.last_synced_at DESC LIMIT 1`
+    )
+    .get(scope.tenantId, scope.locationId, orderId) as { order_json: string } | undefined;
+  if (!row) return null;
+  try {
+    return JSON.parse(row.order_json);
+  } catch {
+    return null;
+  }
 }
 
 /** True when the mirror holds the item only as an off-board (cancelled, refused) copy. */

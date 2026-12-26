@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import BackToTop from '@/components/BackToTop';
 
 export default function NotFound() {
   return (
@@ -13,6 +14,7 @@ export default function NotFound() {
           Natrag na nadzornu ploču
         </Link>
       </div>
+      <BackToTop />
     </div>
   );
 }

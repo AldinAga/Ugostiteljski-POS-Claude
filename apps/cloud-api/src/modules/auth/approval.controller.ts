@@ -10,6 +10,7 @@ import {
   Res,
   UnauthorizedException,
 } from '@nestjs/common';
+import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -57,6 +58,7 @@ export class ApprovalController {
    * Only a PIN that matches AND holds the approve permission is a success for the limiter, so
    * this cannot be used to list which PINs belong to supervisors.
    */
+  @RejectApiKey() // a manager approval must come from a person, never from automation
   @Post('approval-assertion')
   @RequirePermission('pos.payments.refund')
   @HttpCode(HttpStatus.OK)

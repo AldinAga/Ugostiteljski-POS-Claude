@@ -93,7 +93,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       backend.licenceAnswer = () => ({ status: 200, body: status('VALID') });
       await page.goto('/pretplata');
       await expect(page.getByRole('heading', { name: 'Licenca je aktivna' })).toBeVisible();
-      await expect(page.getByText('(još 30 d.)')).toBeVisible();
+      await expect(page.getByTestId('licence-deadline')).toContainText('još 30 dana');
       await expect(page.getByRole('heading', { name: 'Moduli', exact: true })).toBeVisible();
       await expect(page.getByText('Kuhinjski ekran')).toBeVisible();
       // Limit sa korišćenjem: traka. Bez korišćenja ili neograničen: samo tekst.

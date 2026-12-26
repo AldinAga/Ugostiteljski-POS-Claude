@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/PageHeader';
 import PermissionGate, { usePermission } from '@/components/PermissionGate';
 import { useModules } from '@/hooks/useModules';
 import { useLicenceStatus } from '@/hooks/useLicenceStatus';
+import { LicenceDeadline } from '@/components/licence/LicenceDeadline';
 import { LicenceExtras } from '@/components/licence/LicenceExtras';
 import { useBannerDismissed } from '@/lib/licenceBannerDismiss';
 import { licenceErrorText } from '@/lib/licenceError';
@@ -14,11 +15,8 @@ import { PERMISSIONS } from '@/lib/permissions';
 import {
   bannerFor,
   TONE_CLASS,
-  daysLeft,
-  formatDate,
   limitRowLabel,
   limitRows,
-  periodEndLabel,
   stateExplanation,
   stateLabel,
   usageRatio,
@@ -128,14 +126,13 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
   const banner = bannerFor(status, now);
   const closed = useBannerDismissed(banner?.level);
   const stripShown = banner !== null && !(banner.dismissible && closed);
-  const end = formatDate(status.state === 'GRACE' ? status.graceUntil : status.currentPeriodEnd);
-  const days = daysLeft(status.currentPeriodEnd, now);
   const rows = limitRows(status);
   return (
     <section
       aria-labelledby="licence-heading"
       className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
     >
+      <LicenceDeadline status={status} now={now} />
       {banner && (
         // While the header strip (LicenceBanner, on every page) is on screen it is the live region
         // and this copy is visual only, so the sentence is not read twice. Once the owner has
@@ -155,13 +152,6 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
         <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">
           {stateExplanation(status.state, status.reason)}
         </p>
-        {end && (
-          <p className="mt-2 text-sm text-gray-900 dark:text-gray-100">
-            {periodEndLabel(status.state)}
-            <strong>{end}</strong>
-            {status.state === 'VALID' && days !== null && days > 0 && ` (još ${days} d.)`}
-          </p>
-        )}
       </div>
       {rows.length > 0 ? (
         <ul className="space-y-3" aria-label="Limiti i iskorišćenost">
