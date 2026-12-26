@@ -31,6 +31,7 @@ import {
   forgetCloudBoard,
   forgetCloudStations,
   isMirroredItem,
+  findMirrorOrder,
   isOffBoardItem,
   readCloudStations,
   readMirror,
@@ -900,26 +901,50 @@ export class LocalKdsService {
 
       let order = orders.get(r.local_order_id);
       if (!order) {
-        order = {
-          orderId: r.local_order_id,
-          // The cloud number does not exist yet; the screen shows the local one and says so.
-          orderNumber: `L-${r.local_sequence}`,
-          orderNumberPending: true,
-          localOnly: true,
-          status: 'sent',
-          type: r.order_type,
-          guestCount: r.guest_count,
-          tableId: r.table_id,
-          tableName: null,
-          areaName: null,
-          note: r.order_note,
-          openedAt: r.sent_at,
-          elapsedSeconds: secondsBetween(r.sent_at, nowMs),
-          slaState: 'ok',
-          items: [],
-          readyItems: [],
-          cancelledItems: [],
-        };
+        // An order the cloud board has shown (taken over from the cloud, or a QR order) keeps the
+        // card the kitchen already knows: its number, table and age, not "L-n" and a fresh clock.
+        const known = findMirrorOrder(this.db, scope, r.local_order_id);
+        order = known
+          ? {
+              orderId: r.local_order_id,
+              orderNumber: known.orderNumber ?? r.local_order_id.slice(0, 8),
+              orderNumberPending: false,
+              localOnly: false,
+              mirrored: true,
+              status: known.status ?? 'sent',
+              type: known.type ?? r.order_type,
+              guestCount: known.guestCount ?? r.guest_count,
+              tableId: known.tableId ?? r.table_id,
+              tableName: known.tableName ?? null,
+              areaName: known.areaName ?? null,
+              note: known.note ?? r.order_note,
+              openedAt: known.openedAt ?? r.sent_at,
+              elapsedSeconds: secondsBetween(known.openedAt ?? r.sent_at, nowMs),
+              slaState: 'ok',
+              items: [],
+              readyItems: [],
+              cancelledItems: [],
+            }
+          : {
+              orderId: r.local_order_id,
+              // The cloud number does not exist yet; the screen shows the local one and says so.
+              orderNumber: `L-${r.local_sequence}`,
+              orderNumberPending: true,
+              localOnly: true,
+              status: 'sent',
+              type: r.order_type,
+              guestCount: r.guest_count,
+              tableId: r.table_id,
+              tableName: null,
+              areaName: null,
+              note: r.order_note,
+              openedAt: r.sent_at,
+              elapsedSeconds: secondsBetween(r.sent_at, nowMs),
+              slaState: 'ok',
+              items: [],
+              readyItems: [],
+              cancelledItems: [],
+            };
         orders.set(r.local_order_id, order);
       }
       // A held item is one the cloud cancelled (its snapshot set the row): its own status is

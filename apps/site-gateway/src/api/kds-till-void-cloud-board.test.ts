@@ -191,19 +191,102 @@ describe('a dish voided at the till, the cloud board still lists it', () => {
     }
   );
 
-  it('an order of the cloud with no kitchen row here (taken over, QR): the void still shows', async () => {
-    sentOrder();
-    // sendToKitchen ran here for the test's sake; an adopted order has no such row.
-    db.prepare(`DELETE FROM local_kds_items WHERE item_id = ?`).run(ITEM_A);
-    orders.voidItem(ORDER, ITEM_A, VOID);
-    board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+  describe('an order taken over from the cloud (adoptFromCloud), no kitchen row of its own', () => {
+    const ITEM_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const snapshotItem = (id: string, status: string) => ({
+      id,
+      productId: null,
+      productName: `Jelo ${id.slice(0, 4)}`,
+      quantity: 1,
+      unitPriceMinor: 10000,
+      lineTotalMinor: 10000,
+      status,
+      note: null,
+      modifiers: [],
+    });
+    const adopt = (items: Array<ReturnType<typeof snapshotItem>>) =>
+      orders.adoptFromCloud(
+        {
+          id: ORDER,
+          status: 'in_progress',
+          locationId: 'loc-a',
+          tableId: 'table-61',
+          areaId: null,
+          currency: 'RSD',
+          businessDate: '2026-12-22',
+          totalMinor: items.length * 10000,
+          paidMinor: 0,
+          adoptedByDeviceId: null,
+          version: 'v1',
+          items,
+          payments: [],
+        },
+        { tenantId: 'tenant-a', locationId: 'loc-a' }
+      );
+    const kitchenRows = () =>
+      db.prepare(`SELECT item_id, station_id, ready_at, status FROM local_kds_items`).all();
 
-    const copiesOfA = copies(await get(), ITEM_A);
-    expect(copiesOfA).toHaveLength(1);
-    expect(copiesOfA[0]).toMatchObject({
-      status: 'cancelled',
-      offBoard: true,
-      syncFailedReason: 'item_cancelled_at_till',
+    it('the void shows once on the card the kitchen knows: number, table, age, station', async () => {
+      // The screen polls the cloud board first, so the gateway holds a copy of it.
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get();
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      expect(kitchenRows()).toEqual([]); // adoption never ran sendToKitchen
+      clock = T0 + 2 * 60_000;
+      orders.voidItem(ORDER, ITEM_A, VOID);
+
+      const res = await get(); // the cloud still lists A: it has not heard of the void
+      const card = (res.json().orders as any[]).find((o) => o.orderId === ORDER);
+      expect(copies(res, ITEM_A)).toHaveLength(1);
+      expect(copies(res, ITEM_A)[0]).toMatchObject({
+        status: 'cancelled',
+        offBoard: true,
+        syncFailedReason: 'item_cancelled_at_till',
+        kitchenStation: 'grill',
+      });
+      expect(kitchenRows()).toMatchObject([{ item_id: ITEM_A, station_id: 'grill' }]);
+      // Not "L-1" and a clock from zero: the cloud's own number, table and age.
+      expect(card).toMatchObject({ orderNumber: 61, tableName: 'Sto 61' });
+    });
+
+    it('the same card when the cloud is gone: the local board shows it with the cloud number', async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get();
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      const local = kds
+        .board(SCOPE, { mirrorKey: 'grill' })
+        .orders.find((o) => o.orderId === ORDER)!;
+      expect(local.orderNumber).toBe(61);
+      expect(local).toMatchObject({ localOnly: false, orderNumberPending: false });
+      expect(local.elapsedSeconds).toBeGreaterThan(5 * 60 - 1);
+      expect(local.items.map((i) => [i.id, i.status])).toEqual(
+        expect.arrayContaining([[ITEM_A, 'cancelled']])
+      );
+    });
+
+    it('a dish served long ago stays off the board after a late void', async () => {
+      const readyAt = new Date(T0 - 60_000).toISOString();
+      board = {
+        orders: [cloudOrder([cloudItem(ITEM_B)], [{ ...cloudItem(ITEM_C, 'ready'), readyAt }])],
+      };
+      await get();
+      adopt([
+        snapshotItem(ITEM_B, 'in_progress'),
+        snapshotItem(ITEM_C, 'served'), // adoption folds served into sent and keeps no time
+      ]);
+      clock = T0 + 3 * HOUR;
+      orders.voidItem(ORDER, ITEM_C, VOID);
+      board = { orders: [cloudOrder([cloudItem(ITEM_B)])] };
+
+      expect(copies(await get(), ITEM_C)).toEqual([]);
+      expect(kitchenRows()).toMatchObject([{ item_id: ITEM_C, ready_at: readyAt }]);
+    });
+
+    it('no screen ever showed the dish to this gateway: nothing to cancel, no row is invented', async () => {
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      expect(kitchenRows()).toEqual([]);
     });
   });
 

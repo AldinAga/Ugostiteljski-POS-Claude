@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import type { CloudOrderSnapshot } from './cloud-order-client.js';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from '../outbox-bearer.js';
+import { findMirrorItem } from '../kds/kds-cloud-mirror.js';
 import { seedKdsItems } from '../kds/local-kds.service.js';
 
 /** Operator-facing reason on events of a bill the cloud closed (outbox dead-letter list). */
@@ -885,28 +886,40 @@ export class LocalOrderService {
              AND status IN ('queued', 'preparing', 'ready')`
         )
         .run(nowIso, nowIso, order.tenant_id, itemId, orderId);
-      // A sent item with no kitchen row at all is one the kitchen sees through the cloud's board
-      // copy (an adopted cloud or QR order): its sendToKitchen never ran here. Without a row the
-      // dish would just disappear, so it gets one, already cancelled. INSERT OR IGNORE: a row the
-      // cloud already cancelled (or one that exists) is left as it is.
+      // A sent item with no kitchen row at all is one the kitchen sees only through the cloud's
+      // board copy (an adopted cloud or QR order): its sendToKitchen never ran here. Without a row
+      // the dish would just disappear, so it gets one, already cancelled. Everything the row needs
+      // comes from that copy, because adoption keeps none of it (no station, 'served' folded into
+      // 'sent', no times): the station, when it was sent, and when it was ready (a dish ready long
+      // ago has left the board and must stay off it). No copy = no screen ever showed the dish to
+      // this gateway, so there is nothing to cancel. INSERT OR IGNORE: an existing row stays.
       if (kitchen.changes === 0 && wasSent) {
-        this.db
-          .prepare(
-            `INSERT OR IGNORE INTO local_kds_items
-               (tenant_id, item_id, location_id, local_order_id, station_id, status, local_revision,
-                pending_sync, sent_at, cancelled_at, cancelled_by, updated_at)
-             VALUES (?, ?, ?, ?, ?, 'cancelled', 1, 0, ?, ?, 'local', ?)`
-          )
-          .run(
-            order.tenant_id,
-            itemId,
-            order.location_id,
-            orderId,
-            current.kitchen_station ?? null,
-            nowIso,
-            nowIso,
-            nowIso
-          );
+        const copy = findMirrorItem(
+          this.db,
+          { tenantId: order.tenant_id, locationId: order.location_id },
+          itemId
+        );
+        if (copy) {
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO local_kds_items
+                 (tenant_id, item_id, location_id, local_order_id, station_id, status,
+                  local_revision, pending_sync, sent_at, ready_at, cancelled_at, cancelled_by,
+                  updated_at)
+               VALUES (?, ?, ?, ?, ?, 'cancelled', 1, 0, ?, ?, ?, 'local', ?)`
+            )
+            .run(
+              order.tenant_id,
+              itemId,
+              order.location_id,
+              orderId,
+              copy.station ?? current.kitchen_station ?? null,
+              copy.sentAt,
+              copy.status === 'ready' ? (copy.readyAt ?? copy.sentAt) : null,
+              nowIso,
+              nowIso
+            );
+        }
       }
 
       this.db
