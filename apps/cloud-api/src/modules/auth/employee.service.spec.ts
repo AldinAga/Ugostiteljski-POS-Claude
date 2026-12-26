@@ -44,7 +44,9 @@ function makeDb(employeeRow: Row | null, opts: { updateRows?: Row[] } = {}) {
     })),
     insert: jest.fn(() => ({
       values: jest.fn(() => ({
-        onConflictDoNothing: jest.fn().mockResolvedValue(undefined),
+        onConflictDoNothing: jest.fn(() => ({
+          returning: jest.fn().mockResolvedValue([{ roleId: 'role-1' }]),
+        })),
       })),
     })),
     delete: jest.fn(() => ({
