@@ -13,6 +13,8 @@
     "lint": "eslint src/ --ext .ts,.tsx",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:browser": "playwright test",
+    "test:browser:typecheck": "tsc -p e2e/tsconfig.json --noEmit",
     "clean": "rm -rf dist node_modules"
   },
   "dependencies": {
@@ -45,6 +47,7 @@
     "react-native-web": "~0.19.10"
   },
   "devDependencies": {
+    "@playwright/test": "^1.62.1",
     "@types/react": "^18.2.79",
     "babel-preset-expo": "~11.0.0",
     "eslint": "^8.57.0",
