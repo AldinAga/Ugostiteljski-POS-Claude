@@ -57,3 +57,7 @@ Cloud strana (chat 9, drugi PR): `applyOrderPaymentRecordedOffline` treba da pro
 - Kasa UI (izbor stavki): B3, chat 4.
 - Zbir gatewaya (suma stavki) naspram cloud `orders.total_minor` nije proveren uzivo; ovde je gateway izvor istine za svoju zastitu.
 - Fiskal: gateway ruta prima tendere u telu zahteva i ne cita `local_payments`; nije menjana i ovde nije posebno testirana.
+
+## Preuzet racun (adopt)
+
+Cloud snapshot vraca payments[].allocations samo za CAPTURED uplate (delimicno vracena uplata ne drzi stavku kao placenu), jedan zapis po stavci (dupli redovi iste stavke se sabiraju) i nikad red bez stavke. Gateway ih upisuje u local_payment_allocations posle stavki. Schema gateway-a je 32; zivi gateway na 31 dobija tabelu pri pokretanju (test nadogradnje u migrate.test.ts).
