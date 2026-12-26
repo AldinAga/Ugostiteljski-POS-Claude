@@ -197,11 +197,11 @@ describe('MCP automation keys (Postgres)', () => {
     describe('a session older than the last change to the account cannot create a key', () => {
       const secondsAgo = (n: number) => Math.floor(Date.now() / 1000) - n;
       const input = { name: 'n', scope: 'write' as const };
-      /** Puts the account's last change an hour back, so a 10-minute-old session postdates it. */
+      /** Puts the account's last credential change an hour back, so a 10-minute-old session postdates it. */
       const ageAccount = (employeeId: string) =>
         db
           .update(schema.employees)
-          .set({ updatedAt: new Date(Date.now() - 3_600_000) })
+          .set({ credentialsChangedAt: new Date(Date.now() - 3_600_000) })
           .where(eq(schema.employees.id, employeeId));
       const tenKeyAttempt = (a: { tenant: { id: string }; owner: { id: string } }) =>
         createKey(a.tenant.id, a.owner.id, input, secondsAgo(600));
@@ -245,6 +245,21 @@ describe('MCP automation keys (Postgres)', () => {
         await expect(tenKeyAttempt(a)).rejects.toThrow(/sign in again/i);
       });
 
+      it('refuses a token issued in the same second as the change (key creation is stricter than the guard)', async () => {
+        const a = await seed('age-same-second');
+        const nowSecond = Math.floor(Date.now() / 1000);
+        await db
+          .update(schema.employees)
+          .set({ credentialsChangedAt: new Date(nowSecond * 1000 + 500) })
+          .where(eq(schema.employees.id, a.owner.id));
+        await expect(createKey(a.tenant.id, a.owner.id, input, nowSecond)).rejects.toThrow(
+          /sign in again/i
+        );
+        expect(await createKey(a.tenant.id, a.owner.id, input, nowSecond + 1)).toHaveProperty(
+          'key'
+        );
+      });
+
       it('refuses a token that carries no issue time', async () => {
         const a = await seed('age-none');
         await expect(
@@ -254,6 +269,11 @@ describe('MCP automation keys (Postgres)', () => {
 
       it('nothing was inserted by the refused attempts', async () => {
         const a = await seed('age-count');
+        // A real change just happened, so the 10-minute-old session below is refused.
+        await db
+          .update(schema.employees)
+          .set({ credentialsChangedAt: new Date() })
+          .where(eq(schema.employees.id, a.owner.id));
         await createKey(a.tenant.id, a.owner.id, input, secondsAgo(600)).catch(() => undefined);
         expect(
           await db
