@@ -119,6 +119,26 @@ describe('access tokens end at a credential change (Postgres)', () => {
     expect(await b.passes(tokenB)).toBe(false);
   });
 
+  it('every credential change forgets the cached answer for that employee, and a failed one does not', async () => {
+    const s = await setup('forget');
+    const spy = { forget: jest.fn() };
+    const employees = new EmployeeService(db as any, hasher, PIN_KEY, spy as any);
+    const [extra] = await db
+      .insert(schema.roles)
+      .values({ tenantId: s.tenant.id, name: 'extra', isSystem: false })
+      .returning();
+    await employees.assignRole(s.employee.id, extra.id, s.tenant.id);
+    await employees.revokeRole(s.employee.id, extra.id, s.tenant.id);
+    await employees.update(s.employee.id, { isActive: false }, s.tenant.id);
+    expect(spy.forget).toHaveBeenCalledTimes(3);
+    expect(spy.forget).toHaveBeenCalledWith(s.tenant.id, s.employee.id);
+    spy.forget.mockClear();
+    await expect(
+      employees.update('00000000-0000-4000-8000-000000000000', { isActive: false }, s.tenant.id)
+    ).rejects.toThrow();
+    expect(spy.forget).not.toHaveBeenCalled();
+  });
+
   it('an unrelated edit, or another employee being changed, leaves the token alone', async () => {
     const s = await setup('neutral');
     const other = (
@@ -154,7 +174,13 @@ describe('access tokens end at a credential change (Postgres)', () => {
       .values({ tenantId: s.tenant.id, email: `w-${Date.now()}@x.rs`, firstName: 'w' })
       .returning();
     const otherToken = jwt.sign(
-      { employeeId: other.id, tenantId: s.tenant.id, tokenType: 'access', jti: 'j2' },
+      {
+        employeeId: other.id,
+        tenantId: s.tenant.id,
+        tokenType: 'access',
+        jti: 'j2',
+        iat: Math.floor(Date.now() / 1000) - 60,
+      },
       { expiresIn: 900 }
     );
     await s.employees.setPin(s.tenant.id, s.employee.id, '2468');

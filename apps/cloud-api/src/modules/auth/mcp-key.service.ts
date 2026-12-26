@@ -56,10 +56,9 @@ export class McpKeyService {
       const changedAt = employee.credentialsChangedAt
         ? new Date(employee.credentialsChangedAt).getTime()
         : 0;
-      if (
-        typeof session.tokenIssuedAt !== 'number' ||
-        session.tokenIssuedAt < Math.floor(changedAt / 1000)
-      ) {
+      // Stricter than the guard's whole-second rule: a key is a standing credential, so a session
+      // from the same second as the change is refused too.
+      if (typeof session.tokenIssuedAt !== 'number' || session.tokenIssuedAt * 1000 < changedAt) {
         throw new ForbiddenException(
           'Sign in again before creating an automation key: this session is older than the last change to your account'
         );

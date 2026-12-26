@@ -60,6 +60,34 @@ describe('SessionFreshnessService', () => {
   });
 });
 
+describe('SessionFreshnessService generation', () => {
+  it('a read that started before forget() does not put its older answer back in the cache', async () => {
+    let release!: (v: any) => void;
+    let calls = 0;
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => {
+              calls++;
+              return calls === 1
+                ? new Promise((r) => (release = r))
+                : Promise.resolve([{ changedAt: new Date(5_000_000) }]);
+            },
+          }),
+        }),
+      }),
+    } as any;
+    const svc = new SessionFreshnessService(db);
+    const inFlight = svc.isStale('t', 'e', 100); // reads "never changed"
+    svc.forget('t', 'e'); // a PIN reset commits meanwhile
+    release([{ changedAt: null }]);
+    expect(await inFlight).toBe(false);
+    expect(await svc.isStale('t', 'e', 100)).toBe(true); // not served from the stale cache
+    expect(calls).toBe(2);
+  });
+});
+
 describe('JwtAuthGuard refuses a token issued before the last credential change', () => {
   const jwt = new JwtService({ secret: 'test-secret-do-not-use-in-prod' });
   const tokens = new AuthTokenService(jwt);

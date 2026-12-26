@@ -71,7 +71,9 @@ function cacheKey(state: ClientState, permission: string): string {
   const principal = principalOf(state);
   const who =
     principal.kind === 'employee' ? principal.employeeId : `terminal:${principal.terminalId}`;
-  return `${state.tenantId}:${who}:${permission}`;
+  // The session's issue time is part of the key: a socket whose session was ended must not write
+  // its refusal over the answer of a fresh socket of the same employee, nor read its answer.
+  return `${state.tenantId}:${who}:${state.tokenIat ?? ''}:${permission}`;
 }
 
 function resolveAuthTimeoutMs(): number {
@@ -83,6 +85,12 @@ interface ClientState {
   tenantId: string;
   /** Set for an employee socket; absent for a kitchen screen (see SocketPrincipal). */
   employeeId?: string;
+  /**
+   * Issue time (seconds) of the access token or ws-ticket this socket authenticated with. Kept so
+   * a re-check can tell the socket's session ended with a later PIN, role or deactivation change.
+   * Absent for a kitchen screen (no employee) and for a token without an iat.
+   */
+  tokenIat?: number;
   /** Set only for a kitchen screen authenticated through its gateway. */
   principal?: Extract<SocketPrincipal, { kind: 'kdsTerminal' }>;
   locationId?: string;
@@ -243,9 +251,24 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       allowed =
         KDS_TERMINAL_PERMISSIONS.includes(permission) &&
         (await this.kdsTerminalStillActive(state, principal, client));
+    } else if (
+      state.tokenIat !== undefined &&
+      !state.isGuest &&
+      this.sessions &&
+      (await this.sessions.isStale(state.tenantId, principal.employeeId, state.tokenIat))
+    ) {
+      // The PIN, role or active flag changed after this socket signed in: end it, not just mute it.
+      this.logger.warn('KDS WS closed: session predates the last credential change');
+      if (client) {
+        this.clients.delete(client);
+        client.close(1008, 'unauthorized');
+      }
+      allowed = false;
     } else {
       allowed = await this.rbacService.canAccess(state.tenantId, principal.employeeId, permission);
     }
+    // Keys now carry the session issue time, so they multiply with every reconnect: bound the map.
+    if (this.permissionCache.size >= 10_000) this.permissionCache.clear();
     this.permissionCache.set(cacheKey(state, permission), { allowed, at: Date.now() });
     return allowed;
   }
@@ -545,6 +568,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     return {
       tenantId: decoded.tenantId,
       employeeId: decoded.employeeId,
+      ...('iat' in decoded && typeof decoded.iat === 'number' ? { tokenIat: decoded.iat } : {}),
       isGuest: 'guestTableId' in decoded && typeof decoded.guestTableId === 'string',
     };
   }
