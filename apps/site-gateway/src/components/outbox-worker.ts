@@ -404,6 +404,8 @@ interface SnapshotRequestRow {
 }
 
 /** After a pass with a failed hook call, the next pass waits this long (clean passes chain at once). */
+/** The shortest time between two wakes of the rows that are backing off (see wakeAfterOutage). */
+export const WAKE_MIN_GAP_MS = 60_000;
 const SNAPSHOT_REPLAY_EVERY_MS = 60_000;
 
 /** Upper bound on poll rounds per pollOnce, so one call cannot monopolise the worker. */
@@ -442,6 +444,8 @@ export class OutboxWorker {
    * wakeAfterOutage.
    */
   private transportFailed = true;
+  /** When rows were last woken, so a row that fails on connectivity every time cannot keep waking itself. */
+  private lastWakeAt = 0;
   private snapshotHook: ((ctx: SyncAnswerContext) => void | Promise<void>) | undefined;
   private nextSnapshotReplayAt = 0;
   private snapshotPass: Promise<void> | null = null;
@@ -632,11 +636,17 @@ export class OutboxWorker {
    * (no refusal, no unknown answer) and never a licence hold, which has its own timer. retry_count
    * stays, so the stuck alarm and the next backoff still reflect how long a row has been failing.
    * It runs once per outage (transportFailed), so a row the cloud keeps failing with an HTTP
-   * status is not retried on every delivery of another row.
+   * status is not retried on every delivery of another row. And at most once per WAKE_MIN_GAP_MS:
+   * a row whose own delivery always fails on connectivity (it sets transportFailed again each time)
+   * would otherwise have its backoff cleared by every other row that gets through, be retried in
+   * every round, and hold up the payments queued behind it. While the gap runs the flag stays set,
+   * so the wake still happens, just later.
    */
   private wakeAfterOutage(): void {
     if (!this.transportFailed) return;
+    if (Date.now() - this.lastWakeAt < WAKE_MIN_GAP_MS) return;
     this.transportFailed = false;
+    this.lastWakeAt = Date.now();
     try {
       const woken = this.db
         .prepare(
