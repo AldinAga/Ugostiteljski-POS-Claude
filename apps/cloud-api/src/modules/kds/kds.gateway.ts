@@ -71,7 +71,9 @@ function cacheKey(state: ClientState, permission: string): string {
   const principal = principalOf(state);
   const who =
     principal.kind === 'employee' ? principal.employeeId : `terminal:${principal.terminalId}`;
-  return `${state.tenantId}:${who}:${permission}`;
+  // The session's issue time is part of the key: a socket whose session was ended must not write
+  // its refusal over the answer of a fresh socket of the same employee, nor read its answer.
+  return `${state.tenantId}:${who}:${state.tokenIat ?? ''}:${permission}`;
 }
 
 function resolveAuthTimeoutMs(): number {

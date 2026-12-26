@@ -245,6 +245,21 @@ describe('MCP automation keys (Postgres)', () => {
         await expect(tenKeyAttempt(a)).rejects.toThrow(/sign in again/i);
       });
 
+      it('refuses a token issued in the same second as the change (key creation is stricter than the guard)', async () => {
+        const a = await seed('age-same-second');
+        const nowSecond = Math.floor(Date.now() / 1000);
+        await db
+          .update(schema.employees)
+          .set({ credentialsChangedAt: new Date(nowSecond * 1000 + 500) })
+          .where(eq(schema.employees.id, a.owner.id));
+        await expect(createKey(a.tenant.id, a.owner.id, input, nowSecond)).rejects.toThrow(
+          /sign in again/i
+        );
+        expect(await createKey(a.tenant.id, a.owner.id, input, nowSecond + 1)).toHaveProperty(
+          'key'
+        );
+      });
+
       it('refuses a token that carries no issue time', async () => {
         const a = await seed('age-none');
         await expect(
