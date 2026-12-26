@@ -97,6 +97,35 @@ describe('a dish voided at the till reaches the kitchen board', () => {
     });
   });
 
+  it("voidedItemIds lists this location's voided dishes only, not another tenant's or location's", () => {
+    sent();
+    orders.voidItem('order-1', 'order-1-grill', VOID);
+    for (const [id, tenant, location] of [
+      ['order-b', 'tenant-b', 'loc-a'],
+      ['order-l', 'tenant-a', 'loc-b'],
+    ] as const) {
+      orders.createOrder({
+        id,
+        tenantId: tenant,
+        locationId: location,
+        employeeId: 'emp-1',
+        type: 'dine_in',
+        currency: 'RSD',
+        businessDate: '2026-12-22',
+      });
+      orders.addItem(id, {
+        id: `${id}-x`,
+        productName: 'Tuđe jelo',
+        quantity: 1,
+        unitPriceMinor: 100,
+        kitchenStation: 'grill',
+      });
+      orders.voidItem(id, `${id}-x`, VOID);
+    }
+
+    expect([...kds.voidedItemIds(SCOPE)]).toEqual(['order-1-grill']);
+  });
+
   it('a dish the cook already started is flagged too, and cannot be bumped any more', () => {
     sent();
     kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
