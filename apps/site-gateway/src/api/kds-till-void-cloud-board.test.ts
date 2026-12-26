@@ -299,6 +299,27 @@ describe('a dish voided at the till, the cloud board still lists it', () => {
       expect(copies(res, ITEM_B)).toHaveLength(1);
     });
 
+    it('an order whose only dish the till voided is not left as a card with nothing under it', async () => {
+      adopt([snapshotItem(ITEM_A, 'in_progress')]);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      board = { orders: [cloudOrder([cloudItem(ITEM_A)])] }; // the cloud has not heard of the void
+
+      const res = await get();
+      expect((res.json().orders as any[]).map((o) => o.orderId)).not.toContain(ORDER);
+    });
+
+    it('...but an order the cloud itself sent without a dish is passed on as it came', async () => {
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      board = {
+        orders: [cloudOrder([cloudItem(ITEM_B)]), { ...cloudOrder([]), orderId: 'empty-1' }],
+      };
+
+      const res = await get();
+      const ids = (res.json().orders as any[]).map((o) => o.orderId);
+      expect(ids).toEqual(expect.arrayContaining([ORDER, 'empty-1']));
+    });
+
     it('a dish the kitchen finished offline stays off the board after a late void', async () => {
       board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
       await get(); // the copy says "sent"

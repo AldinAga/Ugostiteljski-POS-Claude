@@ -79,7 +79,15 @@ export class ParentDouble {
   private keysCalls = 0;
   private forgedActivation: SigningKey | null = null;
 
-  readonly activationCodes = new Map<string, { used: boolean; subscriptionLive: boolean }>();
+  /**
+   * `installationId` and `publicKey` are filled when the code is used: the same code with the same
+   * key is answered with the same installation again (Admin Panel #152, 72 h), a different key is
+   * refused as used.
+   */
+  readonly activationCodes = new Map<
+    string,
+    { used: boolean; subscriptionLive: boolean; installationId?: string; publicKey?: string }
+  >();
   readonly installations = new Map<string, DoubleInstallation>();
   readonly calls: Array<{ method: string; path: string; status: number }> = [];
   private readonly nonces = new Set<string>();
@@ -228,6 +236,18 @@ export class ParentDouble {
         message: 'Aktivacioni kod nije pronađen.',
       });
     }
+    if (
+      entry.used &&
+      entry.installationId &&
+      entry.publicKey === publicKey &&
+      this.installations.get(entry.installationId)?.status === 'active'
+    ) {
+      return json(201, {
+        installationId: entry.installationId,
+        license: this.licence,
+        keySet: this.keySets[this.keySets.length - 1],
+      });
+    }
     if (entry.used) {
       return json(409, {
         code: 'activation_code_used',
@@ -245,6 +265,8 @@ export class ParentDouble {
     }
     entry.used = true;
     const id = randomUUID();
+    entry.installationId = id;
+    entry.publicKey = publicKey;
     this.installations.set(id, { id, publicKey, status: 'active' });
     if (this.forgedActivation) {
       // A man in the middle: a key set signed by a key the root never vouched for, and a
