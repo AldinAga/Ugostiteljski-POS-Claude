@@ -12,6 +12,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { AllowApiKey, RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { licenceRefusal } from '../licence/licence-refusal';
@@ -38,6 +39,7 @@ import {
 
 @ApiTags('narudžbe')
 @Controller('orders')
+@AllowApiKey() // orders, items, kitchen, cancel and close for MCP; confirmation is the MCP server's job
 @RequireModule('orders')
 export class OrderController {
   constructor(
@@ -315,6 +317,7 @@ export class OrderController {
   // orders.force_close ALONE: a manager role need not hold orders.send, and a waiter's
   // orders.send opens nothing here. Reason is mandatory; the service records it with the actor.
   @Post(':id/force-close')
+  @RejectApiKey() // skips payment checks: money bypass stays with a person until the owner decides
   @HttpCode(200)
   @RequirePermission('orders.force_close')
   @ApiOperation({ summary: 'Prinudno zatvori neplaćenu narudžbu (menadžer, uz razlog)' })

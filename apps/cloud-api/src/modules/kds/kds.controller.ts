@@ -10,6 +10,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { AllowApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
@@ -27,6 +28,7 @@ import {
 
 @ApiTags('kds')
 @Controller('kds')
+@AllowApiKey() // stations, bump and recall for MCP
 @RequireModule('production')
 export class KdsController {
   constructor(private readonly kdsService: KdsService) {}

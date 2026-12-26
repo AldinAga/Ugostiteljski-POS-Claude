@@ -17,6 +17,9 @@ const EXPECTED_PREFIXES = [
   '/areas',
   '/tables',
   '/roster',
+  '/orders', // orders, items, kitchen, cancel, close (force-close is refused below)
+  '/kds', // stations, bump, recall
+  '/guest-requests',
 ];
 const EXPECTED_EXACT = [
   'POST /payments/discounts',
@@ -25,7 +28,7 @@ const EXPECTED_EXACT = [
   'DELETE /employees/:id',
 ];
 /** Under an allowed prefix but still refused: fiscal or credential-like. */
-const EXPECTED_REJECTED = ['POST /catalog/tax-profiles'];
+const EXPECTED_REJECTED = ['POST /catalog/tax-profiles', 'POST /orders/:id/force-close'];
 
 const walk = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
